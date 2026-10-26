@@ -17,6 +17,7 @@ import dbConnect from "@/lib/db";
 import SubscriptionEvent from "@/models/admin/SubscriptionEvent";
 import { type SubscriptionEventType, type OrganizationTier } from "@/lib/constants/statuses";
 
+/** Returns true when a new event was written, false for an idempotent duplicate. */
 export async function appendSubscriptionEvent(params: {
   tenantId: string;
   type: SubscriptionEventType;
@@ -25,7 +26,7 @@ export async function appendSubscriptionEvent(params: {
   currency?: string;
   externalEventId?: string;
   meta?: Record<string, unknown>;
-}): Promise<void> {
+}): Promise<boolean> {
   await dbConnect();
   try {
     await SubscriptionEvent.create({
@@ -38,10 +39,11 @@ export async function appendSubscriptionEvent(params: {
       externalEventId: params.externalEventId,
       meta: params.meta,
     });
+    return true;
   } catch (err: any) {
     if (params.externalEventId && (err?.code === 11000 || err?.message?.includes("E11000"))) {
       // Idempotent duplicate: event with this externalEventId has already been recorded
-      return;
+      return false;
     }
     throw err;
   }

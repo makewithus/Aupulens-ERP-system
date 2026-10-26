@@ -68,6 +68,8 @@ interface DashboardKpis {
   contractedMrr: number;
   contractedArr: number;
   mrrLabel: string;
+  recurringMrr: number;
+  recurringArr: number;
   storageUsedBytesTotal: number;
   unavailable: { field: string; reason: string }[];
 }
@@ -83,7 +85,7 @@ interface DashboardSummary {
   adminUserCount: number;
   auditEventsToday: number;
   aiUsage: AiUsageSummary;
-  billing: { available: false; reason: string };
+  billing: { available: boolean; reason: string };
   kpis: DashboardKpis;
   panels: DashboardPanels;
 }
@@ -219,6 +221,8 @@ export default function PlatformDashboardPage() {
           />
           <StatCard title="MRR (contracted)" value={summary ? `₹${summary.kpis.contractedMrr?.toLocaleString("en-IN")}` : undefined} />
           <StatCard title="ARR (contracted)" value={summary ? `₹${summary.kpis.contractedArr?.toLocaleString("en-IN")}` : undefined} />
+          <StatCard title="MRR (AutoPay recurring)" value={summary ? `₹${summary.kpis.recurringMrr?.toLocaleString("en-IN")}` : undefined} />
+          <StatCard title="ARR (AutoPay recurring)" value={summary ? `₹${summary.kpis.recurringArr?.toLocaleString("en-IN")}` : undefined} />
           <StatCard title="Storage Used" value={summary ? formatBytesNumber(summary.kpis.storageUsedBytesTotal) : undefined} />
           <EmptyStatTile label="API Usage" reason={summary?.kpis.unavailable.find((u) => u.field === "API Usage")?.reason} />
           <StatCard

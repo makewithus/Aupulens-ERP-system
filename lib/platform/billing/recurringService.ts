@@ -5,7 +5,7 @@ import PlatformSubscription, {
   PLATFORM_SUBSCRIPTION_STATUS,
 } from "@/models/platform/PlatformSubscription";
 import PlatformPayment, { PLATFORM_PAYMENT_STATUS } from "@/models/platform/PlatformPayment";
-import { appendSubscriptionEvent } from "@/lib/billing/appendSubscriptionEvent";
+import { recordBillingEvent } from "./billingEvents";
 import { invalidateEntitlementsCache, resolveEntitlements } from "@/lib/platform/entitlements/resolve";
 import { PLAN_DEFINITIONS } from "@/lib/platform/entitlements/planCatalog";
 import {
@@ -13,6 +13,10 @@ import {
   BILLING_CYCLE_VALUES,
   PLAN_KEY,
   PLAN_KEY_VALUES,
+  PLATFORM_ALERT_TYPE,
+  PLATFORM_EVENT_CATEGORY,
+  PLATFORM_EVENT_TYPE,
+  PLATFORM_SEVERITY,
   SUBSCRIPTION_EVENT_TYPE,
   type BillingCycle,
   type PlanKeyType,
@@ -21,6 +25,7 @@ import {
   cancelRazorpaySubscription,
   createRazorpaySubscription,
   fetchRazorpayPayment,
+  fetchRazorpayPlan,
   fetchRazorpaySubscription,
   verifyRazorpayCheckoutSignature,
   type RazorpayPaymentRecord,
@@ -29,15 +34,9 @@ import {
 import { CheckoutError, PLAN_RANKS, bridgePlanKeyToTier } from "./checkoutService";
 import { createOrGetPlatformInvoice } from "./invoiceService";
 import { graceEndFor } from "./accessWindow";
-
-/**
- * Razorpay plan_id for a catalogue plan + cycle, from server env
- * (e.g. RAZORPAY_PLAN_ID_PRO_MONTHLY). The Razorpay plan must be created in the
- * dashboard at the catalogue price; null means AutoPay is not configured for it.
- */
-export function getRazorpayPlanId(planKey: string, billingCycle: string): string | null {
-  return process.env[`RAZORPAY_PLAN_ID_${planKey.toUpperCase()}_${billingCycle.toUpperCase()}`]?.trim() || null;
-}
+import { getApprovedPlanPrice, PlanPricingError } from "./planPricing";
+import { emitPlatformAlert } from "@/lib/platform/alerts/emit";
+import { emitPlatformAuditEvent } from "@/lib/platform/audit/emit";
 
 export type ApplyResult =
   | { applied: true; tenantId: string; planKey: PlanKeyType; extended: boolean }
@@ -59,7 +58,10 @@ export async function createRecurringCheckout(params: {
   if (!planDef || planDef.isCustom || planKey === PLAN_KEY.FREE) {
     throw new CheckoutError(`Plan "${planKey}" cannot be purchased with AutoPay.`, 400);
   }
-  const planId = getRazorpayPlanId(planKey, billingCycle);
+  const approved = await getApprovedPlanPrice(planKey, billingCycle).catch((e) => {
+    throw e instanceof PlanPricingError ? new CheckoutError(e.message, e.statusCode) : e;
+  });
+  const planId = approved.razorpayPlanId;
   if (!planId) {
     throw new CheckoutError("AutoPay is not configured for this plan yet.", 503);
   }
@@ -105,7 +107,8 @@ export async function createRecurringCheckout(params: {
     planId,
     totalCount: billingCycle === BILLING_CYCLE.YEARLY ? 10 : 120,
     startAt,
-    notes: { tenantId, planKey, billingCycle },
+    // razorpayPlanId pins the contract to the plan (and price) approved at creation time.
+    notes: { tenantId, planKey, billingCycle, razorpayPlanId: planId },
   });
 
   return {
@@ -113,6 +116,16 @@ export async function createRecurringCheckout(params: {
     keyId: process.env.RAZORPAY_KEY_ID || "",
     firstChargeAt: startAt ? new Date(startAt * 1000) : null,
   };
+}
+
+/**
+ * Recurring amount when an event carries no payment: an existing contract keeps its recorded amount;
+ * a new one is priced by its own Razorpay plan (what Razorpay will actually charge).
+ */
+async function contractAmount(razorpayPlanId: string, existingAmount?: number): Promise<number> {
+  if (typeof existingAmount === "number" && existingAmount > 0) return existingAmount;
+  const rzpPlan = await fetchRazorpayPlan(razorpayPlanId);
+  return rzpPlan.item.amount / 100;
 }
 
 /** Browser callback after the customer authorises the subscription in Razorpay Checkout. */
@@ -163,9 +176,17 @@ export async function applyRazorpaySubscriptionState(
     !planKey ||
     !billingCycle ||
     !(PLAN_KEY_VALUES as readonly string[]).includes(planKey) ||
-    !(BILLING_CYCLE_VALUES as readonly string[]).includes(billingCycle) ||
-    getRazorpayPlanId(planKey, billingCycle) !== rzpSub.plan_id
+    !(BILLING_CYCLE_VALUES as readonly string[]).includes(billingCycle)
   ) {
+    return { applied: false, reason: "unassociated subscription" };
+  }
+  // A linked contract keeps its own Razorpay plan (existing subscribers keep their price); a new one
+  // must be on the plan our server chose when creating it, else the plan approved for that key now.
+  const expectedPlanId = linked
+    ? linked.razorpayPlanId ?? rzpSub.plan_id
+    : rzpSub.notes?.razorpayPlanId ??
+      (await getApprovedPlanPrice(planKey, billingCycle).catch(() => null))?.razorpayPlanId;
+  if (expectedPlanId !== rzpSub.plan_id) {
     return { applied: false, reason: "unassociated subscription" };
   }
   if (rzpSub.status !== "active" && rzpSub.status !== "authenticated") {
@@ -204,7 +225,7 @@ export async function applyRazorpaySubscriptionState(
           planKey,
           billingCycle,
           status: PLATFORM_SUBSCRIPTION_STATUS.ACTIVE,
-          amount: payment ? payment.amount / 100 : (billingCycle === BILLING_CYCLE.YEARLY ? PLAN_DEFINITIONS[planKey].priceYearly : PLAN_DEFINITIONS[planKey].priceMonthly),
+          amount: payment ? payment.amount / 100 : await contractAmount(rzpSub.plan_id, sameContract ? current?.amount : undefined),
           currency: "INR",
           currentPeriodStart: periodStart,
           currentPeriodEnd: periodEnd,
@@ -232,7 +253,7 @@ export async function applyRazorpaySubscriptionState(
     await OrganizationEntitlement.findOneAndUpdate({ tenantId }, entitlementUpdate, { upsert: true });
     invalidateEntitlementsCache(tenantId);
 
-    await appendSubscriptionEvent({
+    await recordBillingEvent({
       tenantId,
       type: sameContract ? SUBSCRIPTION_EVENT_TYPE.RENEWED : SUBSCRIPTION_EVENT_TYPE.UPGRADED,
       tier: bridgePlanKeyToTier(planKey),
@@ -299,12 +320,20 @@ export async function markRenewalFailed(razorpaySubscriptionId: string): Promise
     { $set: { status: PLATFORM_SUBSCRIPTION_STATUS.PAST_DUE, gracePeriodEndsAt } },
   );
   if (res.modifiedCount > 0) {
-    await appendSubscriptionEvent({
+    await recordBillingEvent({
       tenantId: sub.tenantId,
       type: SUBSCRIPTION_EVENT_TYPE.PAYMENT_FAILED,
       tier: bridgePlanKeyToTier(sub.planKey),
       externalEventId: `renewal_failed:${razorpaySubscriptionId}:${new Date(sub.currentPeriodEnd).getTime()}`,
       meta: { subscriptionId: razorpaySubscriptionId, gracePeriodEndsAt },
+    });
+    // Once per failed period (the status transition above only succeeds once); never throws.
+    await emitPlatformAlert({
+      tenantId: sub.tenantId,
+      alertType: PLATFORM_ALERT_TYPE.PAYMENT_FAILURE,
+      severity: PLATFORM_SEVERITY.WARNING,
+      message: `Renewal payment failed for ${sub.tenantId} (${sub.planKey}). Paid access ends ${gracePeriodEndsAt.toISOString().slice(0, 10)} unless a retry succeeds.`,
+      metadata: { razorpaySubscriptionId, gracePeriodEndsAt },
     });
   }
   return { applied: true, tenantId: sub.tenantId, planKey: sub.planKey, extended: false };
@@ -330,7 +359,7 @@ export async function markRecurringCanceled(rzpSub: RazorpaySubscriptionRecord):
       { $set: { paidAccessEndsAt: accessEnd } },
     );
     invalidateEntitlementsCache(sub.tenantId);
-    await appendSubscriptionEvent({
+    await recordBillingEvent({
       tenantId: sub.tenantId,
       type: SUBSCRIPTION_EVENT_TYPE.CANCELED,
       tier: bridgePlanKeyToTier(sub.planKey),
@@ -342,7 +371,10 @@ export async function markRecurringCanceled(rzpSub: RazorpaySubscriptionRecord):
 }
 
 /** Customer cancellation: stop future renewals, keep paid access until the paid-through date. */
-export async function cancelRecurringAtPeriodEnd(tenantId: string): Promise<{ accessUntil: Date }> {
+export async function cancelRecurringAtPeriodEnd(
+  tenantId: string,
+  actor: { id: string; role: string } = { id: "unknown", role: "unknown" },
+): Promise<{ accessUntil: Date }> {
   await connectDB();
   const sub = await PlatformSubscription.findOne({ tenantId }).lean();
   if (!sub?.razorpaySubscriptionId || sub.status === PLATFORM_SUBSCRIPTION_STATUS.CANCELED) {
@@ -360,5 +392,17 @@ export async function cancelRecurringAtPeriodEnd(tenantId: string): Promise<{ ac
     { $set: { paidAccessEndsAt: new Date(sub.currentPeriodEnd) } },
   );
   invalidateEntitlementsCache(tenantId);
+  await emitPlatformAuditEvent({
+    actor,
+    actorType: "tenant_user",
+    tenantId,
+    eventCategory: PLATFORM_EVENT_CATEGORY.SUBSCRIPTION,
+    eventType: PLATFORM_EVENT_TYPE.PLAN_CANCELLED,
+    severity: PLATFORM_SEVERITY.WARNING,
+    entityType: "PlatformSubscription",
+    entityId: sub.razorpaySubscriptionId,
+    oldValue: { cancelAtPeriodEnd: false },
+    newValue: { cancelAtPeriodEnd: true, accessUntil: sub.currentPeriodEnd },
+  });
   return { accessUntil: new Date(sub.currentPeriodEnd) };
 }

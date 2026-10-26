@@ -25,6 +25,17 @@ const {
 }));
 
 vi.mock("@/auth", () => ({ auth: mockAuth }));
+// Admin-managed Plan documents; tests set planStore.docs (default: none, i.e. catalogue prices).
+const planStore = vi.hoisted(() => ({ docs: [] as Array<Record<string, any>> }));
+vi.mock("@/models/platform/Plan", () => {
+  const chain = (v: unknown) => ({ select: () => ({ lean: async () => v }), lean: async () => v });
+  return {
+    default: {
+      findOne: (q: { key: string }) => chain(planStore.docs.find((d) => d.key === q.key) ?? null),
+      find: () => chain(planStore.docs),
+    },
+  };
+});
 vi.mock("@/lib/db", () => ({ default: vi.fn().mockResolvedValue(undefined) }));
 vi.mock("@/lib/org/rbac", () => ({ requireOrgAdmin: mockRequireOrgAdmin }));
 

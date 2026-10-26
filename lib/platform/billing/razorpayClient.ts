@@ -455,6 +455,54 @@ export async function createRazorpayOrder(params: {
   return (await res.json()) as RazorpayOrderRecord;
 }
 
+export interface RazorpayPlanRecord {
+  id: string;
+  entity: "plan";
+  period: "daily" | "weekly" | "monthly" | "yearly";
+  interval: number;
+  item: { amount: number; currency: string; name?: string };
+}
+
+let mockPlansMap: Map<string, RazorpayPlanRecord> | null = null;
+
+export function __setMockRazorpayPlans(plans?: RazorpayPlanRecord[]): void {
+  mockPlansMap = plans ? new Map(plans.map((p) => [p.id, p])) : null;
+}
+
+/** Fetches a Razorpay plan so its fixed amount and period can be checked against our price. */
+export async function fetchRazorpayPlan(planId: string): Promise<RazorpayPlanRecord> {
+  if (!planId || !planId.trim()) {
+    throw new RazorpayClientError("planId is required.", 400);
+  }
+
+  if (mockPlansMap) {
+    const mockPlan = mockPlansMap.get(planId);
+    if (!mockPlan) {
+      throw new RazorpayClientError(`Failed to fetch plan "${planId}" from Razorpay: Not Found`, 404);
+    }
+    return mockPlan;
+  }
+
+  const res = await fetch(`https://api.razorpay.com/v1/plans/${encodeURIComponent(planId)}`, {
+    method: "GET",
+    headers: {
+      Authorization: getAuthHeader(),
+      "Content-Type": "application/json",
+    },
+  });
+
+  if (!res.ok) {
+    const errorBody = await res.json().catch(() => ({}));
+    throw new RazorpayClientError(
+      `Failed to fetch plan "${planId}" from Razorpay: ${res.statusText}`,
+      res.status,
+      errorBody,
+    );
+  }
+
+  return (await res.json()) as RazorpayPlanRecord;
+}
+
 /**
  * Fetches the authoritative order (amount + server-written notes) from Razorpay's API.
  */

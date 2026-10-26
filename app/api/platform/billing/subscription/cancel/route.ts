@@ -25,7 +25,10 @@ export async function POST() {
       );
     }
 
-    const result = await cancelRecurringAtPeriodEnd(tenantId);
+    const result = await cancelRecurringAtPeriodEnd(tenantId, {
+      id: String((session.user as any).id ?? session.user.email ?? "unknown"),
+      role: String((session.user as any).role ?? "org_admin"),
+    });
 
     return NextResponse.json({
       success: true,

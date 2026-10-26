@@ -1069,8 +1069,9 @@ export default function OrganizationDetailPage() {
           </Card>
         </TabsContent>
 
-        <TabsContent value="billing">
-          <EmptyStateCard data={tabData.billing as any} />
+        <TabsContent value="billing" className="space-y-4">
+          {!tabData.billing && <EmptyStateCard />}
+          {tabData.billing && <BillingTab data={tabData.billing as any} />}
         </TabsContent>
 
         <TabsContent value="usage" className="space-y-4">
@@ -1560,6 +1561,74 @@ function formatBytes(bytes: number): string {
   const units = ["B", "KB", "MB", "GB", "TB"];
   const i = Math.min(units.length - 1, Math.floor(Math.log(bytes) / Math.log(1024)));
   return `${(bytes / Math.pow(1024, i)).toFixed(i === 0 ? 0 : 1)} ${units[i]}`;
+}
+
+const formatBillingDate = (d?: string | null) => (d ? new Date(d).toLocaleDateString() : "—");
+const formatInr = (n?: number | null) => (typeof n === "number" ? `₹${n.toLocaleString("en-IN")}` : "—");
+
+function BillingTab({ data }: { data: any }) {
+  const sub = data.subscription;
+  return (
+    <>
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">Platform subscription</CardTitle>
+        </CardHeader>
+        <CardContent className="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm">
+          {sub ? (
+            <>
+              <Field label="Plan" value={`${sub.planKey} (${sub.billingCycle})`} />
+              <Field label="Status" value={<Badge variant="outline" className="capitalize">{sub.status}</Badge>} />
+              <Field label="Amount" value={formatInr(sub.amount)} />
+              <Field label="AutoPay" value={sub.autoPay ? (sub.cancelAtPeriodEnd ? "Canceled at period end" : "Active") : "Not enrolled"} />
+              <Field label="Current period" value={`${formatBillingDate(sub.currentPeriodStart)} – ${formatBillingDate(sub.currentPeriodEnd)}`} />
+              <Field label="Paid access until" value={formatBillingDate(data.paidAccessEndsAt)} />
+              <Field label="Grace ends" value={formatBillingDate(sub.gracePeriodEndsAt)} />
+              <Field label="Razorpay subscription" value={sub.razorpaySubscriptionId ?? "—"} />
+            </>
+          ) : (
+            <p className="text-sm text-neutral-400 italic col-span-full">No platform subscription has been purchased.</p>
+          )}
+        </CardContent>
+      </Card>
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">Invoices</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-2 text-sm">
+          {data.invoices.length === 0 && <p className="text-neutral-400 italic">No invoices.</p>}
+          {data.invoices.map((i: any) => (
+            <div key={i.id} className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2">
+              <span className="font-medium">{i.invoiceNumber}</span>
+              <span>{formatInr(i.amount)}</span>
+              <span className="text-neutral-500">{formatBillingDate(i.paidAt)}</span>
+              {i.specimen && <Badge variant="outline">Specimen — not a tax invoice</Badge>}
+              <a className="text-primary underline" href={`/api/platform/billing/invoices/${i.id}/pdf`} target="_blank" rel="noreferrer">
+                PDF
+              </a>
+            </div>
+          ))}
+        </CardContent>
+      </Card>
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">Payments</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-2 text-sm">
+          {data.payments.length === 0 && <p className="text-neutral-400 italic">No payments.</p>}
+          {data.payments.map((p: any) => (
+            <div key={p.id} className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2">
+              <span className="font-mono text-xs break-all">{p.razorpayPaymentId}</span>
+              <span>{formatInr(p.amount)}</span>
+              <Badge variant="outline" className="capitalize">{p.status}</Badge>
+              <span className="text-neutral-500">{formatBillingDate(p.capturedAt)}</span>
+              {p.errorDescription && <span className="text-destructive text-xs">{p.errorDescription}</span>}
+            </div>
+          ))}
+        </CardContent>
+      </Card>
+    </>
+  );
 }
 
 function EmptyStateCard({ data }: { data?: { available: boolean; reason: string } }) {

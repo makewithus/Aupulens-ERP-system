@@ -189,4 +189,63 @@ describe.skipIf(!RUN)("billing lifecycle against the testing database (local sig
     invalidate(TENANT_EXPIRED);
     expect((await resolveEntitlements(TENANT_EXPIRED)).planKey).toBe("free");
   });
+
+  describe("Global Admin views of the same records (real gateway, real AdminRole)", () => {
+    const admin = { id: "it-admin", role: "global_admin", sessionId: "it" };
+
+    it("records billing audit events once each, including the tenant-user cancellation", async () => {
+      const PlatformAuditLog = (await import("@/models/platform/PlatformAuditLog")).default;
+      const rows = await PlatformAuditLog.find({ tenantId: TENANT, eventCategory: "subscription" }).lean();
+      const count = (t: string) => rows.filter((r) => r.eventType === t).length;
+      expect(count("subscription_activated")).toBe(1); // redelivered activation was not re-audited
+      expect(count("subscription_renewed")).toBe(2); // period 2 and period 3
+      expect(count("payment_failed")).toBe(1); // pending + payment.failed in the same period
+      const cancel = rows.find((r) => r.eventType === "plan_cancelled");
+      expect(cancel?.actorType).toBe("tenant_user");
+    });
+
+    it("raises exactly one payment-failure alert for the failed period", async () => {
+      const PlatformAlert = (await import("@/models/platform/PlatformAlert")).default;
+      expect(await PlatformAlert.countDocuments({ tenantId: TENANT, alertType: "payment_failure" })).toBe(1);
+    });
+
+    it("Billing tab shows this tenant only, and is denied to a role without the capability", async () => {
+      const { getOrganizationBilling } = await import("@/lib/platform/organizations/detail");
+      const billing = (await getOrganizationBilling(admin as never, "billing acceptance test", TENANT)) as any;
+      expect(billing.subscription).toMatchObject({ autoPay: true, cancelAtPeriodEnd: true, razorpaySubscriptionId: SUB_ID });
+      expect(billing.paidAccessEndsAt).toBeTruthy();
+
+      const other = (await getOrganizationBilling(admin as never, "billing acceptance test", TENANT_EXPIRED)) as any;
+      expect(other.subscription.razorpaySubscriptionId).toBe(SUB_ID_EXPIRED);
+
+      await expect(
+        getOrganizationBilling({ id: "it-nobody", role: "it_role_without_capabilities", sessionId: "it" } as never, "denied", TENANT),
+      ).rejects.toThrow(/lacks required capability/);
+    });
+
+    it("global search finds the UAT platform invoice and its Razorpay payment", async () => {
+      const { globalSearch } = await import("@/lib/platform/search/globalSearch");
+      const PlatformInvoice = (await import("@/models/platform/PlatformInvoice")).default;
+      const inv = await PlatformInvoice.findOne({ invoiceNumber: "AUP-INV-2026-00001" }).lean();
+
+      const byNumber = await globalSearch(admin as never, "billing acceptance test", "AUP-INV-2026-00001");
+      expect(byNumber).toEqual(expect.arrayContaining([expect.objectContaining({ type: "platform_invoice", label: "AUP-INV-2026-00001" })]));
+      const byPayment = await globalSearch(admin as never, "billing acceptance test", inv!.razorpayPaymentId);
+      expect(byPayment).toEqual(expect.arrayContaining([expect.objectContaining({ type: "transaction", link: `/platform/organizations/${inv!.tenantId}?tab=billing` })]));
+    });
+
+    it("dashboard KPIs count platform subscriptions and recurring (AutoPay-only) revenue", async () => {
+      const { getDashboardKpis } = await import("@/lib/platform/dashboard");
+      const { computeRecurringRevenue } = await import("@/lib/platform/billing/analyticsService");
+      const kpis = (await getDashboardKpis(admin as never, "billing acceptance test")) as any;
+
+      const active = await PlatformSubscription.find({ status: "active" }).lean();
+      expect(kpis.activeSubscriptions).toBe(active.length);
+      expect(kpis.recurringMrr).toBe(computeRecurringRevenue(active).mrr);
+      // The UAT one-time Enterprise period (no Razorpay subscription) is active but not recurring.
+      const oneTime = active.filter((s) => !s.razorpaySubscriptionId);
+      expect(oneTime.length).toBeGreaterThan(0);
+      expect(kpis.recurringMrr).toBe(computeRecurringRevenue(active.filter((s) => s.razorpaySubscriptionId)).mrr);
+    });
+  });
 });

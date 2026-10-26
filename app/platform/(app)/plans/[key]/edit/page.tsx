@@ -19,6 +19,7 @@ interface PlanDetail {
   description: string;
   priceMonthly: number;
   priceYearly: number;
+  razorpayPlanIds: { monthly: string; yearly: string };
   active: boolean;
   features: {
     modules: string[];
@@ -91,6 +92,7 @@ export default function EditPlanPage() {
           description: plan.description,
           priceMonthly: plan.priceMonthly,
           priceYearly: plan.priceYearly,
+          razorpayPlanIds: plan.razorpayPlanIds,
           active: plan.active,
           features: plan.features,
           reason,
@@ -170,6 +172,22 @@ export default function EditPlanPage() {
                 onChange={(e) => updateField("priceYearly", Number(e.target.value))}
               />
             </div>
+          </div>
+          <div className="grid grid-cols-2 gap-4">
+            {(["monthly", "yearly"] as const).map((cycle) => (
+              <div key={cycle}>
+                <Label>Razorpay plan ID ({cycle} AutoPay)</Label>
+                <Input
+                  value={plan.razorpayPlanIds?.[cycle] ?? ""}
+                  placeholder="plan_..."
+                  onChange={(e) => updateField("razorpayPlanIds", { ...plan.razorpayPlanIds, [cycle]: e.target.value })}
+                />
+              </div>
+            ))}
+            <p className="col-span-2 text-xs text-muted-foreground">
+              New prices apply to new purchases only; existing subscribers keep their current price. Changing the price of a
+              cycle with AutoPay requires a new Razorpay plan created at exactly the new price.
+            </p>
           </div>
           <div className="flex items-center gap-2">
             <Checkbox checked={plan.active} onCheckedChange={(v) => updateField("active", Boolean(v))} />

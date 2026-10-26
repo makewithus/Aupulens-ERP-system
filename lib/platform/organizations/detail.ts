@@ -11,6 +11,9 @@ import OrganizationEntitlement from "@/models/platform/OrganizationEntitlement";
 import Plan from "@/models/platform/Plan";
 import OrganizationType from "@/models/platform/OrganizationType";
 import StorageUsage from "@/models/platform/StorageUsage";
+import PlatformSubscription from "@/models/platform/PlatformSubscription";
+import PlatformInvoice from "@/models/platform/PlatformInvoice";
+import PlatformPayment from "@/models/platform/PlatformPayment";
 import { getAiPeriod } from "@/lib/ai/usage";
 import { isAiUsageRollupStale } from "@/lib/platform/ai/rollupFreshness";
 import AiUsageRecord from "@/models/platform/AiUsageRecord";
@@ -323,12 +326,66 @@ export async function getOrganizationAiUsage(actor: AdminActor, reason: string, 
     },
   });
 }
-export function getOrganizationBillingEmptyState() {
-  return {
-    available: false,
-    reason:
-      "Platform billing is not yet integrated — see docs/admin/OPEN_QUESTIONS.md #4.",
-  } as const;
+/** Billing tab: the tenant's platform SaaS subscription, paid-access window, invoices and payments. */
+export async function getOrganizationBilling(actor: AdminActor, reason: string, subdomain: string) {
+  return withCrossTenantRead({
+    actor,
+    capability: ADMIN_CAPABILITY.VIEW_ORGANIZATIONS,
+    reason,
+    eventType: PLATFORM_EVENT_TYPE.ORGANIZATION_VIEWED,
+    entityType: "Organization",
+    entityId: subdomain,
+    tenantId: subdomain,
+    run: async () => {
+      const [subscription, entitlement, invoices, payments] = await Promise.all([
+        PlatformSubscription.findOne({ tenantId: subdomain }).lean(),
+        OrganizationEntitlement.findOne({ tenantId: subdomain }).select("paidAccessEndsAt").lean(),
+        PlatformInvoice.find({ tenantId: subdomain }).sort({ createdAt: -1 }).limit(20).lean(),
+        PlatformPayment.find({ tenantId: subdomain }).sort({ createdAt: -1 }).limit(20).lean(),
+      ]);
+      return {
+        available: true as const,
+        subscription: subscription
+          ? {
+              planKey: subscription.planKey,
+              billingCycle: subscription.billingCycle,
+              status: subscription.status,
+              amount: subscription.amount,
+              currency: subscription.currency,
+              currentPeriodStart: subscription.currentPeriodStart,
+              currentPeriodEnd: subscription.currentPeriodEnd,
+              cancelAtPeriodEnd: subscription.cancelAtPeriodEnd,
+              gracePeriodEndsAt: subscription.gracePeriodEndsAt ?? null,
+              autoPay: Boolean(subscription.razorpaySubscriptionId),
+              razorpaySubscriptionId: subscription.razorpaySubscriptionId ?? null,
+            }
+          : null,
+        paidAccessEndsAt: entitlement?.paidAccessEndsAt ?? null,
+        invoices: invoices.map((i) => ({
+          id: String(i._id),
+          invoiceNumber: i.invoiceNumber,
+          amount: i.amount,
+          status: i.status,
+          paidAt: i.paidAt,
+          // Same rule as the PDF: without a verified supplier GSTIN it is not a tax invoice.
+          specimen:
+            (i.metadata as { sandbox?: boolean } | undefined)?.sandbox === true ||
+            !i.sellerDetails?.gstin ||
+            i.sellerDetails.gstin === "29AABCA1234F1Z5",
+        })),
+        payments: payments.map((p) => ({
+          id: String(p._id),
+          razorpayPaymentId: p.razorpayPaymentId,
+          razorpayOrderId: p.razorpayOrderId ?? null,
+          amount: p.amount,
+          status: p.status,
+          method: p.method,
+          capturedAt: p.capturedAt ?? null,
+          errorDescription: p.errorDescription ?? null,
+        })),
+      };
+    },
+  });
 }
 
 /**

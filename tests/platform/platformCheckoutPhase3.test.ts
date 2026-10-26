@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import crypto from "node:crypto";
 import { NextRequest } from "next/server";
 import {
@@ -47,6 +47,17 @@ const {
   mockInvalidateEntitlementsCache: vi.fn(),
 }));
 
+// Admin-managed Plan documents; tests set planStore.docs (default: none, i.e. catalogue prices).
+const planStore = vi.hoisted(() => ({ docs: [] as Array<Record<string, any>> }));
+vi.mock("@/models/platform/Plan", () => {
+  const chain = (v: unknown) => ({ select: () => ({ lean: async () => v }), lean: async () => v });
+  return {
+    default: {
+      findOne: (q: { key: string }) => chain(planStore.docs.find((d) => d.key === q.key) ?? null),
+      find: () => chain(planStore.docs),
+    },
+  };
+});
 vi.mock("@/lib/db", () => ({ default: vi.fn().mockResolvedValue(undefined) }));
 
 vi.mock("@/models/admin/Organization", () => ({
@@ -267,6 +278,57 @@ describe("Phase 3 — Checkout, Upgrades & Plan Changes", () => {
       expect(result.order.amount).toBe(result.pricing.amountPaise);
       expect(result.keyId).toBe("rzp_test_key_123");
       expect(result.pricing.catalogPrice).toBe(7999);
+    });
+
+    describe("admin-managed pricing", () => {
+      afterEach(() => {
+        planStore.docs = [];
+      });
+
+      it("charges the Global Admin–approved price, and the customer plan list shows exactly that price", async () => {
+        planStore.docs = [{ key: PLAN_KEY.PRO, priceMonthly: 8999, priceYearly: 89990, active: true }];
+        const { getApprovedPriceList } = await import("@/lib/platform/billing/planPricing");
+
+        const result = await createCheckoutOrder({ tenantId: "acme-corp", targetPlanKey: PLAN_KEY.PRO, billingCycle: BILLING_CYCLE.MONTHLY });
+        const displayed = (await getApprovedPriceList())[PLAN_KEY.PRO].priceMonthly;
+
+        expect(result.pricing.catalogPrice).toBe(8999);
+        expect(displayed).toBe(result.pricing.catalogPrice);
+        // The only difference between the displayed price and the charge is the explicit prorated credit.
+        expect(result.order.amount).toBe(Math.round((displayed - result.pricing.unusedCredit) * 100));
+      });
+
+      it("refuses checkout for a plan the admin has deactivated", async () => {
+        planStore.docs = [{ key: PLAN_KEY.PRO, priceMonthly: 7999, priceYearly: 79990, active: false }];
+        await expect(
+          createCheckoutOrder({ tenantId: "acme-corp", targetPlanKey: PLAN_KEY.PRO, billingCycle: BILLING_CYCLE.MONTHLY }),
+        ).rejects.toMatchObject({ statusCode: 409 });
+      });
+
+      it("falls back to the catalogue price when no Plan document exists", async () => {
+        const result = await createCheckoutOrder({ tenantId: "acme-corp", targetPlanKey: PLAN_KEY.PRO, billingCycle: BILLING_CYCLE.MONTHLY });
+        expect(result.pricing.catalogPrice).toBe(7999);
+      });
+
+      it("credits an existing subscriber for what they actually paid, not the new price", () => {
+        const now = new Date("2026-11-16T00:00:00Z"); // halfway through a 30-day period
+        const pricing = calculateUpgradeAmount(
+          {
+            status: "active",
+            billingCycle: "monthly",
+            amount: 999, // paid at the old Starter price
+            currentPeriodStart: new Date("2026-11-01T00:00:00Z"),
+            currentPeriodEnd: new Date("2026-12-01T00:00:00Z"),
+          } as any,
+          PLAN_KEY.PRO,
+          BILLING_CYCLE.MONTHLY,
+          now,
+          8999, // admin raised Pro
+        );
+        expect(pricing.catalogPrice).toBe(8999);
+        expect(pricing.unusedCredit).toBe(499); // floor(999 × 0.5)
+        expect(pricing.netAmount).toBe(8500);
+      });
     });
 
     it("rejects order creation if tenant does not exist", async () => {

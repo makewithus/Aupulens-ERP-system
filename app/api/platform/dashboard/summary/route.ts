@@ -40,7 +40,7 @@ export async function GET(request: Request) {
       adminUserCount,
       auditEventsToday,
       aiUsage: { available: true, ...aiUsage },
-      billing: { available: false, reason: "No payment gateway integration exists for platform access — nothing charges a tenant. MRR/ARR above are contracted plan prices, not collected revenue. See docs/admin/OPEN_QUESTIONS.md #4." },
+      billing: { available: true, reason: "Payments are collected through Razorpay (test mode until live payments are approved). Contracted MRR/ARR are assigned plan prices; recurring MRR/ARR count only active AutoPay subscriptions. Collected revenue and payment success rates are in the billing analytics API." },
       kpis,
       panels,
     },

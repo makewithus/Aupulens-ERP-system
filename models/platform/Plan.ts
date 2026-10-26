@@ -45,6 +45,8 @@ export interface IPlan extends Document {
   basedOnPlanKey?: PlanKeyType;
   features: IPlanFeatures;
   active: boolean;
+  /** Razorpay plan per billing cycle for AutoPay; each must be priced exactly at this plan's price. */
+  razorpayPlanIds?: { monthly?: string; yearly?: string };
   createdAt: Date;
   updatedAt: Date;
 }
@@ -80,6 +82,10 @@ const PlanSchema = new Schema<IPlan>(
     basedOnPlanKey: { type: String, enum: PLAN_KEY_VALUES },
     features: { type: PlanFeaturesSchema, required: true },
     active: { type: Boolean, default: true },
+    razorpayPlanIds: {
+      type: new Schema({ monthly: { type: String }, yearly: { type: String } }, { _id: false }),
+      default: undefined,
+    },
   },
   { timestamps: true },
 );

@@ -21,10 +21,11 @@ import {
   PLATFORM_EVENT_TYPE,
   PLATFORM_SEVERITY,
   SUBSCRIPTION_EVENT_TYPE,
-  SUBSCRIPTION_STATUS,
   type PlanKeyType,
 } from "@/lib/constants/statuses";
 import { AdminActor } from "@/lib/platform/auth/types";
+import PlatformSubscription, { PLATFORM_SUBSCRIPTION_STATUS } from "@/models/platform/PlatformSubscription";
+import { computeRecurringRevenue } from "@/lib/platform/billing/analyticsService";
 import { withCrossTenantRead } from "@/lib/platform/tenancy/crossTenant";
 
 /**
@@ -75,6 +76,7 @@ export async function getDashboardKpis(actor: AdminActor, reason: string) {
         allEntitlements,
         allPlans,
         storageAgg,
+        recurringSubscriptions,
       ] = await Promise.all([
         Organization.countDocuments({}),
         Organization.countDocuments(activeOrgFilter),
@@ -82,7 +84,8 @@ export async function getDashboardKpis(actor: AdminActor, reason: string) {
         Organization.countDocuments({ status: ORGANIZATION_STATUS.SUSPENDED }),
         User.countDocuments({}),
         User.countDocuments({ status: ENTITY_STATUS.ACTIVE }),
-        Organization.countDocuments({ subscriptionStatus: SUBSCRIPTION_STATUS.ACTIVE }),
+        // Platform SaaS subscriptions in good standing (one-time or AutoPay); past_due (in grace) is excluded.
+        PlatformSubscription.countDocuments({ status: PLATFORM_SUBSCRIPTION_STATUS.ACTIVE }),
         // Two independent real code paths write a plan/tier change today
         // (source doc §24's "silently excludes a real code path" trap this
         // is deliberately checking for): the legacy master-admin tenant
@@ -113,6 +116,10 @@ export async function getDashboardKpis(actor: AdminActor, reason: string) {
         OrganizationEntitlement.find({}).select("tenantId planKey").lean(),
         Plan.find({}).select("key priceMonthly").lean(),
         StorageUsage.aggregate([{ $group: { _id: null, totalBytes: { $sum: "$totalBytes" } } }]),
+        // Recurring (AutoPay) revenue: active Razorpay subscription contracts only.
+        PlatformSubscription.find({ status: PLATFORM_SUBSCRIPTION_STATUS.ACTIVE, razorpaySubscriptionId: { $ne: null } })
+          .select("amount billingCycle razorpaySubscriptionId")
+          .lean(),
       ]);
 
       let upgrades = 0;
@@ -170,6 +177,7 @@ export async function getDashboardKpis(actor: AdminActor, reason: string) {
         contractedMrr += planPriceByKey.get(planKey) ?? 0;
       }
       const contractedArr = contractedMrr * 12;
+      const recurring = computeRecurringRevenue(recurringSubscriptions);
       const storageUsedBytesTotal = storageAgg[0]?.totalBytes ?? 0;
 
       return {
@@ -195,7 +203,9 @@ export async function getDashboardKpis(actor: AdminActor, reason: string) {
         // case this project was asked to check for.
         contractedMrr,
         contractedArr,
-        mrrLabel: "Contracted MRR — the sum of assigned plan prices for active organisations. No payments are collected; this is not realised revenue.",
+        mrrLabel: "Contracted MRR — the sum of assigned plan prices for active organisations; not collected revenue. Recurring MRR counts only active AutoPay (Razorpay subscription) contracts; one-time and prorated charges are excluded.",
+        recurringMrr: recurring.mrr,
+        recurringArr: recurring.arr,
         storageUsedBytesTotal,
         unavailable: [
           { field: "API Usage", reason: "No tenant-facing route issues or checks an API key in this codebase — there is no request stream to count." },

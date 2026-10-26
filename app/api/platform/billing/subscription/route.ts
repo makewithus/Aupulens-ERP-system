@@ -9,6 +9,7 @@ import OrganizationEntitlement from "@/models/platform/OrganizationEntitlement";
 import { resolveEntitlements } from "@/lib/platform/entitlements/resolve";
 import { PLAN_DEFINITIONS } from "@/lib/platform/entitlements/planCatalog";
 import { PLAN_KEY_LABELS, type PlanKeyType } from "@/lib/constants/statuses";
+import { getApprovedPriceList } from "@/lib/platform/billing/planPricing";
 
 export async function GET(req: NextRequest) {
   try {
@@ -45,12 +46,13 @@ export async function GET(req: NextRequest) {
       status: { $in: [PLATFORM_SUBSCRIPTION_STATUS.ACTIVE, PLATFORM_SUBSCRIPTION_STATUS.PAST_DUE] },
     }).lean();
 
-    // 4. Formatted plan catalog for UI cards
+    // 4. Formatted plan catalog for UI cards, priced from the same source checkout charges
+    const approvedPrices = await getApprovedPriceList();
     const catalog = Object.entries(PLAN_DEFINITIONS).map(([key, def]) => ({
       key,
       name: PLAN_KEY_LABELS[key as PlanKeyType] || key,
-      priceMonthly: def.priceMonthly,
-      priceYearly: def.priceYearly,
+      priceMonthly: approvedPrices[key].priceMonthly,
+      priceYearly: approvedPrices[key].priceYearly,
       isCustom: def.isCustom ?? false,
       features: def.features,
     }));

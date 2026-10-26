@@ -8,7 +8,7 @@ import PlatformPayment, {
   PLATFORM_PAYMENT_STATUS,
 } from "@/models/platform/PlatformPayment";
 import OrganizationEntitlement from "@/models/platform/OrganizationEntitlement";
-import { appendSubscriptionEvent } from "@/lib/billing/appendSubscriptionEvent";
+import { recordBillingEvent } from "./billingEvents";
 import {
   PLAN_KEY,
   BILLING_CYCLE,
@@ -29,6 +29,7 @@ import {
 } from "./razorpayClient";
 import { createOrGetPlatformInvoice } from "./invoiceService";
 import { graceEndFor } from "./accessWindow";
+import { getApprovedPlanPrice, PlanPricingError } from "./planPricing";
 
 export class CheckoutError extends Error {
   constructor(
@@ -88,6 +89,8 @@ export function calculateUpgradeAmount(
   targetPlanKey: PlanKeyType,
   targetBillingCycle: BillingCycle = BILLING_CYCLE.MONTHLY,
   now: Date = new Date(),
+  /** Global Admin–approved price (getApprovedPlanPrice); defaults to the code catalogue. */
+  approvedPrice?: number,
 ): PricingCalculationResult {
   const planDef = PLAN_DEFINITIONS[targetPlanKey];
   if (!planDef) {
@@ -102,9 +105,8 @@ export function calculateUpgradeAmount(
   }
 
   const catalogPrice =
-    targetBillingCycle === BILLING_CYCLE.YEARLY
-      ? planDef.priceYearly
-      : planDef.priceMonthly;
+    approvedPrice ??
+    (targetBillingCycle === BILLING_CYCLE.YEARLY ? planDef.priceYearly : planDef.priceMonthly);
 
   if (targetPlanKey === PLAN_KEY.FREE || catalogPrice === 0) {
     return {
@@ -220,10 +222,15 @@ export async function createCheckoutOrder(params: {
     );
   }
 
+  const approved = await getApprovedPlanPrice(targetPlanKey, billingCycle).catch((e) => {
+    throw e instanceof PlanPricingError ? new CheckoutError(e.message, e.statusCode) : e;
+  });
   const pricing = calculateUpgradeAmount(
     currentSub as unknown as IPlatformSubscription,
     targetPlanKey,
     billingCycle,
+    new Date(),
+    approved.price,
   );
 
   if (pricing.amountPaise <= 0) {
@@ -428,7 +435,7 @@ export async function applyVerifiedOrderPayment(params: {
     invalidateEntitlementsCache(tenantId);
 
     const tier = bridgePlanKeyToTier(targetPlanKey);
-    await appendSubscriptionEvent({
+    await recordBillingEvent({
       tenantId,
       type: SUBSCRIPTION_EVENT_TYPE.UPGRADED,
       tier,
@@ -616,7 +623,7 @@ export async function applyVerifiedOrderPayment(params: {
 
   // 10. Append idempotent audit SubscriptionEvent
   const tier = bridgePlanKeyToTier(targetPlanKey);
-  await appendSubscriptionEvent({
+  await recordBillingEvent({
     tenantId,
     type: SUBSCRIPTION_EVENT_TYPE.UPGRADED,
     tier,
@@ -791,7 +798,7 @@ export async function schedulePlanDowngrade(params: {
 
   // Append audit event
   const tier = bridgePlanKeyToTier(targetPlanKey);
-  await appendSubscriptionEvent({
+  await recordBillingEvent({
     tenantId,
     type: SUBSCRIPTION_EVENT_TYPE.DOWNGRADED,
     tier,

@@ -2362,6 +2362,8 @@ export const PLATFORM_ALERT_TYPE = {
   // DECLARED_NOT_POSSIBLE to MISSING (Addendum C Part 0.2's audit found a
   // real export feature, lib/crm/exportEngine.ts, with no audit signal).
   MASS_DATA_EXPORT: "mass_data_export",
+  // Platform SaaS billing: a renewal charge failed and the subscription entered grace.
+  PAYMENT_FAILURE: "payment_failure",
 } as const;
 export const PLATFORM_ALERT_TYPE_VALUES = Object.values(PLATFORM_ALERT_TYPE);
 export type PlatformAlertType = (typeof PLATFORM_ALERT_TYPE)[keyof typeof PLATFORM_ALERT_TYPE];
@@ -2450,6 +2452,12 @@ export const PLATFORM_EVENT_TYPE = {
   PLAN_ASSIGNED: "plan_assigned",
   PLAN_CHANGED: "plan_changed",
   ENTITLEMENT_OVERRIDDEN: "entitlement_overridden",
+  // Platform SaaS billing (Razorpay): lifecycle changes recorded by the system or the tenant.
+  SUBSCRIPTION_ACTIVATED: "subscription_activated",
+  SUBSCRIPTION_RENEWED: "subscription_renewed",
+  PAYMENT_SUCCEEDED: "payment_succeeded",
+  PAYMENT_FAILED: "payment_failed",
+  PLAN_CANCELLED: "plan_cancelled",
   // AI
   AI_LIMIT_CHANGED: "ai_limit_changed",
   AI_COST_RATE_CHANGED: "ai_cost_rate_changed",

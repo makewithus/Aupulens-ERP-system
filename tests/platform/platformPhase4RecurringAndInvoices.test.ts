@@ -474,12 +474,21 @@ describe("Phase 4 — Recurring Billing, Invoices & Admin Operations", () => {
             planKey: "pro",
             billingCycle: "monthly",
             amount: 7999,
+            razorpaySubscriptionId: "sub_rzp_org1",
           },
           {
             tenantId: "org-2",
             planKey: "growth",
             billingCycle: "yearly",
             amount: 35990,
+            razorpaySubscriptionId: "sub_rzp_org2",
+          },
+          // One-time order period (prorated upgrade charge): active, but not recurring revenue.
+          {
+            tenantId: "org-3",
+            planKey: "pro",
+            billingCycle: "monthly",
+            amount: 4321,
           },
         ]),
       });
@@ -511,8 +520,8 @@ describe("Phase 4 — Recurring Billing, Invoices & Admin Operations", () => {
       expect(metrics.arr).toBe(Math.round(10998.17 * 12 * 100) / 100);
       expect(metrics.collectedRevenue).toBe(50000);
       expect(metrics.contractedAnnualValue).toBe(7999 * 12 + 35990);
-      expect(metrics.activeSubscriptionsCount).toBe(2);
-      expect(metrics.activeSubscriptionsByPlan.pro).toBe(1);
+      expect(metrics.activeSubscriptionsCount).toBe(3);
+      expect(metrics.activeSubscriptionsByPlan.pro).toBe(2);
       expect(metrics.activeSubscriptionsByPlan.growth).toBe(1);
       expect(metrics.collectionSuccessRate).toBe(90.91);
     });

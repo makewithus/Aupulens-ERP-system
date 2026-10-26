@@ -4,7 +4,7 @@ import PlatformSubscription, {
   PLATFORM_SUBSCRIPTION_STATUS,
 } from "@/models/platform/PlatformSubscription";
 import { invalidateEntitlementsCache } from "@/lib/platform/entitlements/resolve";
-import { appendSubscriptionEvent } from "@/lib/billing/appendSubscriptionEvent";
+import { recordBillingEvent } from "./billingEvents";
 import {
   PLAN_KEY,
   SUBSCRIPTION_EVENT_TYPE,
@@ -95,7 +95,7 @@ export async function runScheduledBillingOperations(
 
         const tier = bridgePlanKeyToTier(targetPlanKey);
 
-        await appendSubscriptionEvent({
+        await recordBillingEvent({
           tenantId,
           type: eventType,
           tier,
@@ -175,7 +175,7 @@ export async function runScheduledBillingOperations(
 
         invalidateEntitlementsCache(tenantId);
 
-        await appendSubscriptionEvent({
+        await recordBillingEvent({
           tenantId,
           type: SUBSCRIPTION_EVENT_TYPE.CANCELED,
           tier: ORGANIZATION_TIER.STARTER,

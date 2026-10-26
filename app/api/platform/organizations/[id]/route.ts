@@ -6,7 +6,7 @@ import {
   getOrganizationActivity,
   getOrganizationAiUsage,
   getOrganizationAuditLogs,
-  getOrganizationBillingEmptyState,
+  getOrganizationBilling,
   getOrganizationConfiguration,
   getOrganizationModules,
   getOrganizationOverview,
@@ -84,7 +84,7 @@ export async function GET(
         data = await getOrganizationAiUsage(actor, reason, subdomain);
         break;
       case "billing":
-        data = getOrganizationBillingEmptyState();
+        data = await getOrganizationBilling(actor, reason, subdomain);
         break;
       case "modules":
         data = await getOrganizationModules(actor, reason, subdomain);

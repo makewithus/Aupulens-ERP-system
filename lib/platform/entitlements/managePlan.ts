@@ -4,6 +4,7 @@ import OrganizationEntitlement from "@/models/platform/OrganizationEntitlement";
 import Organization from "@/models/admin/Organization";
 import {
   ADMIN_CAPABILITY,
+  BILLING_CYCLE,
   PLATFORM_EVENT_CATEGORY,
   PLATFORM_EVENT_TYPE,
   PLATFORM_SEVERITY,
@@ -12,6 +13,7 @@ import {
 import { AdminActor } from "@/lib/platform/auth/types";
 import { requireCapability } from "@/lib/platform/auth/adminRbac";
 import { emitPlatformAuditEvent } from "@/lib/platform/audit/emit";
+import { assertRazorpayPlanMatchesPrice } from "@/lib/platform/billing/planPricing";
 import { getLegacyTierForPlanKey, invalidateEntitlementsCache } from "./resolve";
 
 export class ManagePlanError extends Error {
@@ -66,6 +68,8 @@ export interface PlanEditInput {
   priceYearly?: number;
   features?: Partial<IPlanFeatures>;
   active?: boolean;
+  /** Razorpay plan per cycle for AutoPay; empty string clears it. */
+  razorpayPlanIds?: { monthly?: string; yearly?: string };
 }
 
 /**
@@ -95,10 +99,41 @@ export async function updatePlan(
 
   const before = plan.toObject();
 
+  // Pricing: a new price applies to new purchases only. Existing one-time periods keep their order
+  // amount and AutoPay contracts keep their Razorpay plan, so an AutoPay-enabled cycle cannot change
+  // price without a NEW Razorpay plan that charges exactly the new price.
+  const nextPlanIds = { ...(before.razorpayPlanIds ?? {}) };
+  for (const cycle of [BILLING_CYCLE.MONTHLY, BILLING_CYCLE.YEARLY] as const) {
+    const priceField = cycle === BILLING_CYCLE.MONTHLY ? "priceMonthly" : "priceYearly";
+    const newPrice = input[priceField] ?? before[priceField];
+    if (input[priceField] !== undefined && (!Number.isFinite(newPrice) || newPrice < 0)) {
+      throw new ManagePlanError(`${priceField} must be a non-negative amount.`, 400);
+    }
+    const oldId = before.razorpayPlanIds?.[cycle] || undefined;
+    const requestedId = input.razorpayPlanIds?.[cycle];
+    const newId = requestedId === undefined ? oldId : requestedId.trim() || undefined;
+
+    if (oldId && newPrice !== before[priceField] && newId === oldId) {
+      throw new ManagePlanError(
+        `The ${cycle} price has AutoPay (Razorpay plan ${oldId}). Changing it requires a new Razorpay plan created at ₹${newPrice}; existing subscribers stay on the current plan.`,
+        400,
+      );
+    }
+    if (newId && newId !== oldId) {
+      try {
+        await assertRazorpayPlanMatchesPrice(newId, newPrice, cycle);
+      } catch (err) {
+        throw new ManagePlanError(err instanceof Error ? err.message : String(err), 400);
+      }
+    }
+    nextPlanIds[cycle] = newId;
+  }
+
   if (input.name !== undefined) plan.name = input.name;
   if (input.description !== undefined) plan.description = input.description;
   if (input.priceMonthly !== undefined) plan.priceMonthly = input.priceMonthly;
   if (input.priceYearly !== undefined) plan.priceYearly = input.priceYearly;
+  plan.razorpayPlanIds = nextPlanIds;
   if (input.active !== undefined) plan.active = input.active;
   if (input.features) {
     for (const field of ["aiCreditsPerMonth", "aiCreditsPerSession", "aiCreditsPerWeek"] as const) {
@@ -127,6 +162,7 @@ export async function updatePlan(
       name: before.name,
       priceMonthly: before.priceMonthly,
       priceYearly: before.priceYearly,
+      razorpayPlanIds: before.razorpayPlanIds ?? null,
       active: before.active,
       features: before.features,
     },
@@ -134,11 +170,13 @@ export async function updatePlan(
       name: plan.name,
       priceMonthly: plan.priceMonthly,
       priceYearly: plan.priceYearly,
+      razorpayPlanIds: plan.razorpayPlanIds ?? null,
       active: plan.active,
       features: plan.features,
     },
     ipAddress: actor.ip,
     userAgent: actor.userAgent,
-    metadata: { reason },
+    // Price changes take effect for new purchases from this moment; existing subscribers are not repriced.
+    metadata: { reason, effectiveFrom: new Date().toISOString(), appliesTo: "new purchases" },
   });
 }

@@ -42,6 +42,30 @@ export interface PlatformFinancialMetrics {
  * Computes platform-wide financial metrics and returns filtered transaction records.
  * Derives numbers authoritatively from durable PlatformSubscription and PlatformPayment models.
  */
+/**
+ * Recurring revenue counts only AutoPay contracts (a Razorpay subscription will charge again).
+ * One-time order periods and prorated upgrade charges are collected revenue, not recurring.
+ */
+export function computeRecurringRevenue(
+  subscriptions: Array<{ amount?: number; billingCycle?: string; razorpaySubscriptionId?: string | null }>,
+): { mrr: number; arr: number; annualValue: number } {
+  let mrr = 0;
+  let annualValue = 0;
+  for (const sub of subscriptions) {
+    if (!sub.razorpaySubscriptionId) continue;
+    const amount = Number(sub.amount) || 0;
+    if (sub.billingCycle === BILLING_CYCLE.YEARLY) {
+      mrr += Math.round((amount / 12) * 100) / 100;
+      annualValue += amount;
+    } else {
+      mrr += amount;
+      annualValue += amount * 12;
+    }
+  }
+  mrr = Math.round(mrr * 100) / 100;
+  return { mrr, arr: Math.round(mrr * 12 * 100) / 100, annualValue };
+}
+
 export async function getPlatformFinancialMetrics(
   filters: AnalyticsFilters = {},
 ): Promise<PlatformFinancialMetrics> {
@@ -76,19 +100,12 @@ export async function getPlatformFinancialMetrics(
   for (const sub of activeSubscriptions) {
     const plan = sub.planKey || PLAN_KEY.FREE;
     activeSubscriptionsByPlan[plan] = (activeSubscriptionsByPlan[plan] || 0) + 1;
-
-    const amount = Number(sub.amount) || 0;
-    if (sub.billingCycle === BILLING_CYCLE.YEARLY) {
-      mrr += Math.round((amount / 12) * 100) / 100;
-      contractedAnnualValue += amount;
-    } else {
-      mrr += amount;
-      contractedAnnualValue += amount * 12;
-    }
   }
 
-  mrr = Math.round(mrr * 100) / 100;
-  const arr = Math.round(mrr * 12 * 100) / 100;
+  const recurring = computeRecurringRevenue(activeSubscriptions);
+  mrr = recurring.mrr;
+  contractedAnnualValue = recurring.annualValue;
+  const arr = recurring.arr;
 
   // 2. Calculate Churn: subscriptions canceled
   const churnQuery: Record<string, unknown> = {

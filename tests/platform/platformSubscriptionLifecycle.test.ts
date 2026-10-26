@@ -1,8 +1,9 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import crypto from "node:crypto";
 import { PLAN_KEY, BILLING_CYCLE } from "@/lib/constants/statuses";
 import {
   __setMockRazorpayData,
+  __setMockRazorpayPlans,
   type RazorpaySubscriptionRecord,
 } from "@/lib/platform/billing/razorpayClient";
 
@@ -23,6 +24,8 @@ const {
   mockInvalidate,
   mockResolve,
   mockCreateInvoice,
+  mockEmitAlert,
+  mockEmitAudit,
 } = vi.hoisted(() => ({
   mockSubFindOne: vi.fn(),
   mockSubFind: vi.fn(),
@@ -37,8 +40,21 @@ const {
   mockInvalidate: vi.fn(),
   mockResolve: vi.fn(),
   mockCreateInvoice: vi.fn(),
+  mockEmitAlert: vi.fn(),
+  mockEmitAudit: vi.fn(),
 }));
 
+// Admin-managed Plan documents; tests set planStore.docs (default: none, i.e. catalogue prices).
+const planStore = vi.hoisted(() => ({ docs: [] as Array<Record<string, any>> }));
+vi.mock("@/models/platform/Plan", () => {
+  const chain = (v: unknown) => ({ select: () => ({ lean: async () => v }), lean: async () => v });
+  return {
+    default: {
+      findOne: (q: { key: string }) => chain(planStore.docs.find((d) => d.key === q.key) ?? null),
+      find: () => chain(planStore.docs),
+    },
+  };
+});
 vi.mock("@/lib/db", () => ({ default: vi.fn().mockResolvedValue(undefined) }));
 vi.mock("@/models/platform/PlatformSubscription", () => ({
   PLATFORM_SUBSCRIPTION_STATUS: { ACTIVE: "active", PAST_DUE: "past_due", CANCELED: "canceled" },
@@ -63,6 +79,8 @@ vi.mock("@/lib/platform/entitlements/resolve", () => ({
   resolveEntitlements: mockResolve,
 }));
 vi.mock("@/lib/platform/billing/invoiceService", () => ({ createOrGetPlatformInvoice: mockCreateInvoice }));
+vi.mock("@/lib/platform/alerts/emit", () => ({ emitPlatformAlert: mockEmitAlert }));
+vi.mock("@/lib/platform/audit/emit", () => ({ emitPlatformAuditEvent: mockEmitAudit }));
 
 import {
   applyRazorpaySubscriptionState,
@@ -264,6 +282,25 @@ describe("Razorpay subscription lifecycle", () => {
       { $set: { status: "past_due", gracePeriodEndsAt: new Date(periodEnd.getTime() + GRACE) } },
     );
     expect(mockAppendEvent).toHaveBeenCalledTimes(1);
+    // Global Admin is alerted once per failed period, not once per retry.
+    expect(mockEmitAlert).toHaveBeenCalledTimes(1);
+    expect(mockEmitAlert).toHaveBeenCalledWith(
+      expect.objectContaining({ tenantId: "acme-corp", alertType: "payment_failure", severity: "warning" }),
+    );
+  });
+
+  it("billing lifecycle events are audited only when newly recorded (replays are not re-audited)", async () => {
+    subscriptionsAre({ _id: "sub_doc_1", tenantId: "acme-corp", planKey: PLAN_KEY.PRO, currentPeriodEnd: periodEnd });
+    mockAppendEvent.mockResolvedValueOnce(true);
+    await markRenewalFailed("sub_rzp_1");
+    expect(mockEmitAudit).toHaveBeenCalledWith(
+      expect.objectContaining({ tenantId: "acme-corp", eventCategory: "subscription", eventType: "payment_failed" }),
+    );
+
+    mockEmitAudit.mockClear();
+    mockAppendEvent.mockResolvedValueOnce(false); // idempotent duplicate
+    await markRenewalFailed("sub_rzp_1");
+    expect(mockEmitAudit).not.toHaveBeenCalled();
   });
 
   it("customer cancellation stops renewals at Razorpay and keeps access until the paid-through date", async () => {
@@ -287,6 +324,9 @@ describe("Razorpay subscription lifecycle", () => {
     expect(mockEntUpdateOne).toHaveBeenCalledWith(
       { tenantId: "acme-corp", planKey: PLAN_KEY.PRO },
       { $set: { paidAccessEndsAt: periodEnd } },
+    );
+    expect(mockEmitAudit).toHaveBeenCalledWith(
+      expect.objectContaining({ actorType: "tenant_user", eventType: "plan_cancelled", tenantId: "acme-corp" }),
     );
   });
 
@@ -314,6 +354,81 @@ describe("Razorpay subscription lifecycle", () => {
       }),
     ).rejects.toThrow(/different workspace/);
     expect(mockSubFindOneAndUpdate).not.toHaveBeenCalled();
+  });
+});
+
+describe("admin-managed pricing and AutoPay contracts", () => {
+  afterEach(() => {
+    planStore.docs = [];
+    __setMockRazorpayPlans(undefined);
+  });
+
+  it("an existing AutoPay subscriber renews on their own plan and amount after the admin changes the price", async () => {
+    planStore.docs = [{ key: PLAN_KEY.PRO, priceMonthly: 8999, priceYearly: 89990, active: true, razorpayPlanIds: { monthly: "plan_pro_new" } }];
+    subscriptionsAre({
+      _id: "sub_doc_1",
+      tenantId: "acme-corp",
+      planKey: PLAN_KEY.PRO,
+      billingCycle: BILLING_CYCLE.MONTHLY,
+      status: "active",
+      amount: 7999,
+      razorpaySubscriptionId: "sub_rzp_1",
+      razorpayPlanId: "plan_pro_monthly",
+      currentPeriodEnd: periodEnd,
+      updatedAt: new Date("2026-12-01"),
+    });
+
+    const result = await applyRazorpaySubscriptionState(
+      rzpSub({ plan_id: "plan_pro_monthly", current_start: sec(periodEnd), current_end: sec(nextEnd), notes: {} }),
+    );
+
+    expect(result).toMatchObject({ applied: true, extended: true });
+    expect(mockSubFindOneAndUpdate).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ $set: expect.objectContaining({ amount: 7999, razorpayPlanId: "plan_pro_monthly" }) }),
+      expect.anything(),
+    );
+  });
+
+  it("a new contract created before a price change activates on the plan it was created with", async () => {
+    planStore.docs = [{ key: PLAN_KEY.PRO, priceMonthly: 8999, priceYearly: 89990, active: true, razorpayPlanIds: { monthly: "plan_pro_new" } }];
+    subscriptionsAre(null, null);
+    const pinned = { tenantId: "acme-corp", planKey: PLAN_KEY.PRO, billingCycle: "monthly", razorpayPlanId: "plan_pro_monthly" };
+
+    const ok = await applyRazorpaySubscriptionState(
+      rzpSub({ plan_id: "plan_pro_monthly", notes: pinned, current_start: sec(periodStart), current_end: sec(periodEnd) }),
+      capturedPayment,
+    );
+    const tampered = await applyRazorpaySubscriptionState(
+      rzpSub({ id: "sub_rzp_2", plan_id: "plan_cheap", notes: pinned, current_start: sec(periodStart), current_end: sec(periodEnd) }),
+      capturedPayment,
+    );
+
+    expect(ok).toMatchObject({ applied: true });
+    expect(tampered).toMatchObject({ applied: false, reason: "unassociated subscription" });
+  });
+
+  it("AutoPay checkout uses the plan ID stored on the Plan record and pins it in the notes", async () => {
+    planStore.docs = [{ key: PLAN_KEY.PRO, priceMonthly: 8999, priceYearly: 89990, active: true, razorpayPlanIds: { monthly: "plan_pro_new" } }];
+    mockSubFindOne.mockReturnValue(lean(null));
+    __setMockRazorpayData([], [], []);
+
+    const result = await createRecurringCheckout({ tenantId: "acme-corp", planKey: PLAN_KEY.PRO, billingCycle: BILLING_CYCLE.MONTHLY });
+
+    const { fetchRazorpaySubscription } = await import("@/lib/platform/billing/razorpayClient");
+    const created = await fetchRazorpaySubscription(result.subscriptionId);
+    expect(created.plan_id).toBe("plan_pro_new");
+    expect(created.notes?.razorpayPlanId).toBe("plan_pro_new");
+  });
+
+  it("refuses AutoPay when the admin changed the price but no Razorpay plan exists at the new price", async () => {
+    // The env plan was created at the catalogue price (₹7,999); the admin price is now ₹8,999.
+    planStore.docs = [{ key: PLAN_KEY.PRO, priceMonthly: 8999, priceYearly: 89990, active: true }];
+    mockSubFindOne.mockReturnValue(lean(null));
+
+    await expect(
+      createRecurringCheckout({ tenantId: "acme-corp", planKey: PLAN_KEY.PRO, billingCycle: BILLING_CYCLE.MONTHLY }),
+    ).rejects.toMatchObject({ statusCode: 503 });
   });
 });
 

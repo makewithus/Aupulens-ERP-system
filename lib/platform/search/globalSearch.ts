@@ -7,6 +7,8 @@ import AiUsageRecord from "@/models/platform/AiUsageRecord";
 import ApiKey from "@/models/platform/ApiKey";
 import Invoice from "@/models/finance/Invoice";
 import { SalesInvoice } from "@/models/sales/SalesInvoice";
+import PlatformInvoice from "@/models/platform/PlatformInvoice";
+import PlatformPayment from "@/models/platform/PlatformPayment";
 import { ADMIN_CAPABILITY, PLATFORM_EVENT_TYPE } from "@/lib/constants/statuses";
 import { AdminActor } from "@/lib/platform/auth/types";
 import { withCrossTenantRead } from "@/lib/platform/tenancy/crossTenant";
@@ -20,7 +22,9 @@ export interface GlobalSearchResult {
     | "subscription_event"
     | "ai_usage_record"
     | "api_key"
-    | "invoice";
+    | "invoice"
+    | "platform_invoice"
+    | "transaction";
   id: string;
   label: string;
   detail: string;
@@ -58,7 +62,7 @@ export async function globalSearch(actor: AdminActor, reason: string, query: str
       if (!trimmed) return [];
       const re = new RegExp(trimmed.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
 
-      const [orgs, users, adminUsers, auditEvents, subscriptionEvents, aiUsageRecords, apiKeys, financeInvoices, salesInvoices] =
+      const [orgs, users, adminUsers, auditEvents, subscriptionEvents, aiUsageRecords, apiKeys, financeInvoices, salesInvoices, platformInvoices, platformPayments] =
         await Promise.all([
           Organization.find({ $or: [{ name: re }, { subdomain: re }] }).limit(RESULT_LIMIT_PER_TYPE).lean(),
           User.find({ email: re }).limit(RESULT_LIMIT_PER_TYPE).lean(),
@@ -69,6 +73,9 @@ export async function globalSearch(actor: AdminActor, reason: string, query: str
           ApiKey.find({ label: re }).limit(RESULT_LIMIT_PER_TYPE).lean(),
           Invoice.find({ name: re }).limit(RESULT_LIMIT_PER_TYPE).lean(),
           SalesInvoice.find({ number: re }).limit(RESULT_LIMIT_PER_TYPE).lean(),
+          // Platform SaaS billing: Aupulens invoice numbers, and Razorpay payment/order ids as transaction ids.
+          PlatformInvoice.find({ invoiceNumber: re }).limit(RESULT_LIMIT_PER_TYPE).lean(),
+          PlatformPayment.find({ $or: [{ razorpayPaymentId: trimmed }, { razorpayOrderId: trimmed }] }).limit(RESULT_LIMIT_PER_TYPE).lean(),
         ]);
 
       const results: GlobalSearchResult[] = [
@@ -134,6 +141,20 @@ export async function globalSearch(actor: AdminActor, reason: string, query: str
           label: i.number,
           detail: `sales invoice · tenant: ${i.tenantId} · ${i.totalAmount ?? 0}`,
           link: `/platform/organizations/${i.tenantId}`,
+        })),
+        ...platformInvoices.map((i) => ({
+          type: "platform_invoice" as const,
+          id: String(i._id),
+          label: i.invoiceNumber,
+          detail: `platform invoice · tenant: ${i.tenantId} · ${i.amount}`,
+          link: `/platform/organizations/${i.tenantId}?tab=billing`,
+        })),
+        ...platformPayments.map((p) => ({
+          type: "transaction" as const,
+          id: String(p._id),
+          label: p.razorpayPaymentId,
+          detail: `platform payment · ${p.status} · tenant: ${p.tenantId} · ${p.amount}`,
+          link: `/platform/organizations/${p.tenantId}?tab=billing`,
         })),
       ];
 
