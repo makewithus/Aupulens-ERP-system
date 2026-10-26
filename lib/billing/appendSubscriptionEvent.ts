@@ -23,16 +23,26 @@ export async function appendSubscriptionEvent(params: {
   tier: OrganizationTier;
   amount?: number;
   currency?: string;
+  externalEventId?: string;
   meta?: Record<string, unknown>;
 }): Promise<void> {
   await dbConnect();
-  await SubscriptionEvent.create({
-    tenantId: params.tenantId,
-    type: params.type,
-    tier: params.tier,
-    amount: params.amount ?? 0,
-    currency: params.currency ?? "USD",
-    occurredAt: new Date(),
-    meta: params.meta,
-  });
+  try {
+    await SubscriptionEvent.create({
+      tenantId: params.tenantId,
+      type: params.type,
+      tier: params.tier,
+      amount: params.amount ?? 0,
+      currency: params.currency ?? "USD",
+      occurredAt: new Date(),
+      externalEventId: params.externalEventId,
+      meta: params.meta,
+    });
+  } catch (err: any) {
+    if (params.externalEventId && (err?.code === 11000 || err?.message?.includes("E11000"))) {
+      // Idempotent duplicate: event with this externalEventId has already been recorded
+      return;
+    }
+    throw err;
+  }
 }

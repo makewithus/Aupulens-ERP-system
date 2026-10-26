@@ -1,0 +1,50 @@
+import { NextRequest, NextResponse } from "next/server";
+import { auth } from "@/auth";
+import { requireOrgAdmin } from "@/lib/org/rbac";
+import { getTenantInvoices } from "@/lib/platform/billing/invoiceService";
+
+export async function GET(req: NextRequest) {
+  try {
+    const session = await auth();
+    if (!session?.user) {
+      return NextResponse.json({ success: false, message: "Unauthorized" }, { status: 401 });
+    }
+
+    const tenantId = (session.user as any).tenantId as string | undefined;
+    if (!tenantId) {
+      return NextResponse.json({ success: false, message: "Unauthorized: Missing tenant ID" }, { status: 401 });
+    }
+
+    try {
+      requireOrgAdmin(session);
+    } catch {
+      return NextResponse.json(
+        { success: false, message: "Forbidden: Org admin role required" },
+        { status: 403 },
+      );
+    }
+
+    const { searchParams } = new URL(req.url);
+    const page = parseInt(searchParams.get("page") || "1", 10);
+    const limit = parseInt(searchParams.get("limit") || "10", 10);
+
+    const result = await getTenantInvoices(tenantId, { page, limit });
+
+    return NextResponse.json({
+      success: true,
+      data: result.invoices,
+      pagination: {
+        page,
+        limit,
+        total: result.total,
+        totalPages: Math.ceil(result.total / limit),
+      },
+    });
+  } catch (err: unknown) {
+    console.error("List platform invoices error:", err);
+    return NextResponse.json(
+      { success: false, message: (err as Error).message || "Internal server error" },
+      { status: 500 },
+    );
+  }
+}

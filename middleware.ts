@@ -344,9 +344,14 @@ export default auth(async (req) => {
       pathname.startsWith("/platform/login") || pathname.startsWith("/api/platform/auth");
     // The external cron trigger must be exempted from the browser session check
     // (it authenticates itself via a Bearer CRON_SECRET token checked in the route handler).
-    const isPlatformCronPath = pathname === "/api/platform/scheduler/run-due";
+    const isPlatformCronPath =
+      pathname === "/api/platform/scheduler/run-due" ||
+      pathname === "/api/platform/billing/cron/process-scheduled-changes";
+    // SaaS billing routes (webhooks with HMAC signatures, customer checkout/invoices, cron)
+    // self-enforce authentication and authorization inside their respective Node route handlers.
+    const isPlatformBillingPath = pathname.startsWith("/api/platform/billing");
 
-    if (isPlatformAuthPath || isPlatformCronPath) {
+    if (isPlatformAuthPath || isPlatformCronPath || isPlatformBillingPath) {
       return NextResponse.next({ request: { headers: requestHeaders } });
     }
 

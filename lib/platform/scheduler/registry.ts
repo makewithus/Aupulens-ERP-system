@@ -26,6 +26,7 @@ import { ADMIN_ACCESS_REQUEST_STATUS } from "@/lib/constants/statuses";
 import { checkAiCostSpike } from "@/lib/platform/alerts/conditions";
 import MigrationBatch from "@/models/admin/MigrationBatch";
 import { processMigrationWorker } from "@/lib/migration/worker";
+import { runScheduledBillingOperations } from "@/lib/platform/billing/scheduledWorker";
 
 export interface JobDefinition {
   jobId: string;
@@ -381,6 +382,19 @@ export const JOB_REGISTRY: JobDefinition[] = [
         await processMigrationWorker(b._id.toString(), 500);
       }
       return { resumed: stalledBatches.length };
+    },
+  },
+  {
+    jobId: "platform-billing-scheduled-changes",
+    description: "Apply matured SaaS plan downgrades and cancel past_due subscriptions whose grace period has expired.",
+    owner: "platform:billing",
+    scheduleLabel: "hourly",
+    intervalMinutes: 60,
+    handler: async () => {
+      const result = await runScheduledBillingOperations(new Date());
+      // Throw so the runner records an error run and raises the usual failure alert.
+      if (result.errors.length > 0) throw new Error(result.errors.join("; "));
+      return { ...result };
     },
   },
 ];

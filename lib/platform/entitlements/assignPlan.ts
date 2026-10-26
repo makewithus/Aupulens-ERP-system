@@ -15,7 +15,7 @@ import { AdminActor } from "@/lib/platform/auth/types";
 import { requireCapability } from "@/lib/platform/auth/adminRbac";
 import { emitPlatformAuditEvent } from "@/lib/platform/audit/emit";
 import { checkLargeDowngrade } from "@/lib/platform/alerts/conditions";
-import { invalidateEntitlementsCache } from "./resolve";
+import { invalidateEntitlementsCache, bridgeTierToPlanKey } from "./resolve";
 
 export class AssignPlanError extends Error {
   constructor(
@@ -68,18 +68,63 @@ export async function assignPlan(
       ? new Date()
       : new Date(new Date().getFullYear(), new Date().getMonth() + 1, 1);
 
-  await OrganizationEntitlement.findOneAndUpdate(
-    { tenantId },
-    {
-      $set: {
-        planKey: toPlanKey,
-        assignedAt: new Date(),
-        effectiveFrom,
+  if (effective === "immediately") {
+    await OrganizationEntitlement.findOneAndUpdate(
+      { tenantId },
+      {
+        $set: {
+          planKey: toPlanKey,
+          assignedAt: new Date(),
+          effectiveFrom,
+        },
+        $unset: {
+          pendingChange: "",
+          paidAccessEndsAt: "", // an admin assignment is not bound to a billing period
+          overrides: "", // a plan re-assignment clears prior overrides (Custom plans re-apply theirs explicitly)
+        },
       },
-      $unset: { overrides: "" }, // a plan re-assignment clears prior overrides (Custom plans re-apply theirs explicitly)
-    },
-    { upsert: true },
-  );
+      { upsert: true },
+    );
+  } else {
+    // effective === "next_billing_cycle"
+    // Handle deterministic repeated scheduling requests and conflicting pending changes
+    if (existing?.pendingChange) {
+      const existingPendingPlan = existing.pendingChange.planKey;
+      const existingEffectiveTime = new Date(existing.pendingChange.effectiveFrom).getTime();
+      const targetEffectiveTime = effectiveFrom.getTime();
+
+      if (existingPendingPlan === toPlanKey && existingEffectiveTime === targetEffectiveTime) {
+        // Deterministic repeat request: identical plan and effective date already pending
+        return;
+      }
+
+      // If already scheduled for a different plan or date, do not silently overwrite
+      throw new AssignPlanError(
+        `A plan change to "${existingPendingPlan}" is already scheduled for this organisation on ${new Date(existing.pendingChange.effectiveFrom).toISOString().slice(0, 10)}. Cancel or wait for it to take effect before scheduling another change.`,
+        409,
+      );
+    }
+
+    const currentActivePlan = existing?.planKey ?? bridgeTierToPlanKey(organization.tier);
+
+    await OrganizationEntitlement.findOneAndUpdate(
+      { tenantId },
+      {
+        $setOnInsert: {
+          planKey: currentActivePlan,
+          assignedAt: new Date(),
+          effectiveFrom: existing?.effectiveFrom ?? new Date(),
+        },
+        $set: {
+          pendingChange: {
+            planKey: toPlanKey,
+            effectiveFrom,
+          },
+        },
+      },
+      { upsert: true },
+    );
+  }
 
   invalidateEntitlementsCache(tenantId);
 

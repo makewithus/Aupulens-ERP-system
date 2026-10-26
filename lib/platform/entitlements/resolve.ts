@@ -2,7 +2,8 @@ import connectDB from "@/lib/db";
 import Organization from "@/models/admin/Organization";
 import Plan, { IPlanFeatures } from "@/models/platform/Plan";
 import OrganizationEntitlement from "@/models/platform/OrganizationEntitlement";
-import { ORGANIZATION_TIER, PLAN_KEY, PlanKeyType, PLATFORM_EVENT_CATEGORY, PLATFORM_EVENT_TYPE, PLATFORM_SEVERITY } from "@/lib/constants/statuses";
+import SubscriptionEvent from "@/models/admin/SubscriptionEvent";
+import { ORGANIZATION_TIER, PLAN_KEY, PLAN_KEY_VALUES, PlanKeyType, PLATFORM_EVENT_CATEGORY, PLATFORM_EVENT_TYPE, PLATFORM_SEVERITY } from "@/lib/constants/statuses";
 import { emitPlatformAuditEvent } from "@/lib/platform/audit/emit";
 import { PLAN_DEFINITIONS } from "./planCatalog";
 
@@ -115,6 +116,85 @@ function permissiveDefault(): ResolvedEntitlements {
   };
 }
 
+/**
+ * Resolves prior plan for legacy entitlement records created before pendingChange
+ * was introduced, where a future plan was written directly to root planKey with
+ * effectiveFrom in the future.
+ * Never guesses: checks SubscriptionEvent.meta.fromPlanKey first, then Organization.tier.
+ * Returns null if the previous plan cannot be reliably determined.
+ */
+async function resolveLegacyFuturePlan(
+  tenantId: string,
+  storedFuturePlan: PlanKeyType,
+  futureEffectiveFrom: Date,
+): Promise<PlanKeyType | null> {
+  const lastEvent = await SubscriptionEvent.findOne({
+    tenantId,
+    type: "plan_assigned",
+  })
+    .sort({ occurredAt: -1 })
+    .lean();
+
+  const fromPlanKey = lastEvent?.meta?.fromPlanKey as PlanKeyType | undefined;
+  if (fromPlanKey && (PLAN_KEY_VALUES as readonly string[]).includes(fromPlanKey)) {
+    // Opportunistically migrate legacy document to standard pendingChange representation
+    OrganizationEntitlement.updateOne(
+      {
+        tenantId,
+        planKey: storedFuturePlan,
+        effectiveFrom: futureEffectiveFrom,
+        pendingChange: { $exists: false },
+      },
+      {
+        $set: {
+          planKey: fromPlanKey,
+          pendingChange: {
+            planKey: storedFuturePlan,
+            effectiveFrom: futureEffectiveFrom,
+          },
+        },
+      },
+    ).exec().catch(() => {});
+
+    return fromPlanKey;
+  }
+
+  const org = await Organization.findOne({ subdomain: tenantId }, { tier: 1 }).lean();
+  if (org?.tier) {
+    const bridgedPlan = bridgeTierToPlanKey(org.tier);
+    OrganizationEntitlement.updateOne(
+      {
+        tenantId,
+        planKey: storedFuturePlan,
+        effectiveFrom: futureEffectiveFrom,
+        pendingChange: { $exists: false },
+      },
+      {
+        $set: {
+          planKey: bridgedPlan,
+          pendingChange: {
+            planKey: storedFuturePlan,
+            effectiveFrom: futureEffectiveFrom,
+          },
+        },
+      },
+    ).exec().catch(() => {});
+
+    return bridgedPlan;
+  }
+
+  return null;
+}
+
+// Billing-granted plans carry a paid-through date (plus grace); admin-assigned plans do not.
+function applyPaidAccessExpiry(
+  planKey: PlanKeyType,
+  entitlement: { paidAccessEndsAt?: Date | null } | null | undefined,
+): PlanKeyType {
+  const endsAt = entitlement?.paidAccessEndsAt;
+  return endsAt && Date.now() > new Date(endsAt).getTime() ? PLAN_KEY.FREE : planKey;
+}
+
 export async function resolveEntitlements(tenantId: string): Promise<ResolvedEntitlements> {
   const cached = cache.get(tenantId);
   if (cached && cached.expiresAt > Date.now()) return cached.value;
@@ -127,6 +207,58 @@ export async function resolveEntitlements(tenantId: string): Promise<ResolvedEnt
     let source: ResolvedEntitlements["source"] = "assigned";
     if (entitlement) {
       planKey = entitlement.planKey;
+      if (entitlement.pendingChange?.planKey && entitlement.pendingChange?.effectiveFrom) {
+        const effectiveTime = new Date(entitlement.pendingChange.effectiveFrom).getTime();
+        if (!isNaN(effectiveTime) && Date.now() >= effectiveTime) {
+          planKey = entitlement.pendingChange.planKey as PlanKeyType;
+          // Concurrency safety: match exact pending plan AND exact effectiveFrom to prevent
+          // a stale promotion from overwriting a newer schedule set by an admin.
+          OrganizationEntitlement.updateOne(
+            {
+              tenantId,
+              "pendingChange.planKey": entitlement.pendingChange.planKey,
+              "pendingChange.effectiveFrom": entitlement.pendingChange.effectiveFrom,
+            },
+            {
+              $set: {
+                planKey: entitlement.pendingChange.planKey,
+                effectiveFrom: entitlement.pendingChange.effectiveFrom,
+                assignedAt: entitlement.pendingChange.effectiveFrom,
+              },
+              $unset: { pendingChange: "" },
+            },
+          ).exec().catch(() => {});
+        }
+      } else if (
+        !entitlement.pendingChange &&
+        entitlement.effectiveFrom &&
+        new Date(entitlement.effectiveFrom).getTime() > Date.now()
+      ) {
+        // Legacy future-dated record: stored planKey is the scheduled future plan.
+        const resolvedLegacy = await resolveLegacyFuturePlan(
+          tenantId,
+          entitlement.planKey,
+          entitlement.effectiveFrom,
+        );
+        if (resolvedLegacy) {
+          planKey = resolvedLegacy;
+        } else {
+          // Never guess: audit at SECURITY and use permissive default
+          await emitPlatformAuditEvent({
+            actor: { id: "system", role: "system" },
+            tenantId,
+            eventCategory: PLATFORM_EVENT_CATEGORY.SUBSCRIPTION,
+            eventType: PLATFORM_EVENT_TYPE.ENTITLEMENT_OVERRIDDEN,
+            severity: PLATFORM_SEVERITY.SECURITY,
+            metadata: {
+              note: "Legacy future-dated entitlement found with unresolvable prior plan; falling back to permissive default",
+              storedFuturePlan: entitlement.planKey,
+              effectiveFrom: entitlement.effectiveFrom,
+            },
+          });
+          return permissiveDefault();
+        }
+      }
     } else {
       const org = await Organization.findOne({ subdomain: tenantId }, { tier: 1, subscriptionStatus: 1, status: 1 }).lean();
       if (org?.subscriptionStatus === "trial" || org?.status === "trial" || (!org?.subscriptionStatus && !org?.tier)) {
@@ -136,6 +268,8 @@ export async function resolveEntitlements(tenantId: string): Promise<ResolvedEnt
       }
       source = "tier_fallback";
     }
+
+    planKey = applyPaidAccessExpiry(planKey, entitlement);
 
     const plan = await Plan.findOne({ key: planKey }).lean();
     const planFeatures = plan?.features ?? PLAN_DEFINITIONS[planKey]?.features;
@@ -201,10 +335,33 @@ export async function resolveEntitlementsBatch(tenantIds: string[]): Promise<Map
     }
 
     const planKeysToFetch = new Set<PlanKeyType>();
+    const legacyPlanOverrides = new Map<string, PlanKeyType | null>();
+
     for (const tenantId of missing) {
       const ent = entitlementMap.get(tenantId);
       if (ent) {
-        planKeysToFetch.add(ent.planKey as PlanKeyType);
+        let activeKey = ent.planKey as PlanKeyType;
+        if (ent.pendingChange?.planKey && ent.pendingChange?.effectiveFrom) {
+          const effectiveTime = new Date(ent.pendingChange.effectiveFrom).getTime();
+          if (!isNaN(effectiveTime) && Date.now() >= effectiveTime) {
+            activeKey = ent.pendingChange.planKey as PlanKeyType;
+          }
+        } else if (
+          !ent.pendingChange &&
+          ent.effectiveFrom &&
+          new Date(ent.effectiveFrom).getTime() > Date.now()
+        ) {
+          const resolvedLegacy = await resolveLegacyFuturePlan(
+            tenantId,
+            ent.planKey,
+            ent.effectiveFrom,
+          );
+          legacyPlanOverrides.set(tenantId, resolvedLegacy);
+          if (resolvedLegacy) {
+            activeKey = resolvedLegacy;
+          }
+        }
+        planKeysToFetch.add(applyPaidAccessExpiry(activeKey, ent));
       } else {
         const org = orgMap.get(tenantId);
         if (org?.subscriptionStatus === "trial" || org?.status === "trial" || (!org?.subscriptionStatus && !org?.tier)) {
@@ -225,6 +382,54 @@ export async function resolveEntitlementsBatch(tenantIds: string[]): Promise<Map
       
       if (ent) {
         planKey = ent.planKey as PlanKeyType;
+        if (ent.pendingChange?.planKey && ent.pendingChange?.effectiveFrom) {
+          const effectiveTime = new Date(ent.pendingChange.effectiveFrom).getTime();
+          if (!isNaN(effectiveTime) && Date.now() >= effectiveTime) {
+            planKey = ent.pendingChange.planKey as PlanKeyType;
+            // Concurrency safety: match exact pending plan AND exact effectiveFrom
+            OrganizationEntitlement.updateOne(
+              {
+                tenantId,
+                "pendingChange.planKey": ent.pendingChange.planKey,
+                "pendingChange.effectiveFrom": ent.pendingChange.effectiveFrom,
+              },
+              {
+                $set: {
+                  planKey: ent.pendingChange.planKey,
+                  effectiveFrom: ent.pendingChange.effectiveFrom,
+                  assignedAt: ent.pendingChange.effectiveFrom,
+                },
+                $unset: { pendingChange: "" },
+              },
+            ).exec().catch(() => {});
+          }
+        } else if (
+          !ent.pendingChange &&
+          ent.effectiveFrom &&
+          new Date(ent.effectiveFrom).getTime() > Date.now()
+        ) {
+          const resolvedLegacy = legacyPlanOverrides.get(tenantId);
+          if (resolvedLegacy) {
+            planKey = resolvedLegacy;
+          } else {
+            await emitPlatformAuditEvent({
+              actor: { id: "system", role: "system" },
+              tenantId,
+              eventCategory: PLATFORM_EVENT_CATEGORY.SUBSCRIPTION,
+              eventType: PLATFORM_EVENT_TYPE.ENTITLEMENT_OVERRIDDEN,
+              severity: PLATFORM_SEVERITY.SECURITY,
+              metadata: {
+                note: "resolveEntitlementsBatch: legacy future-dated entitlement found with unresolvable prior plan; falling back to permissive default",
+                storedFuturePlan: ent.planKey,
+                effectiveFrom: ent.effectiveFrom,
+              },
+            });
+            const def = permissiveDefault();
+            result.set(tenantId, def);
+            cache.set(tenantId, { value: def, expiresAt: Date.now() + CACHE_TTL_MS });
+            continue;
+          }
+        }
       } else {
         const org = orgMap.get(tenantId);
         if (org?.subscriptionStatus === "trial" || org?.status === "trial" || (!org?.subscriptionStatus && !org?.tier)) {
@@ -235,6 +440,7 @@ export async function resolveEntitlementsBatch(tenantIds: string[]): Promise<Map
         source = "tier_fallback";
       }
 
+      planKey = applyPaidAccessExpiry(planKey, ent);
       const plan = planMap.get(planKey);
       const planFeatures = plan?.features ?? PLAN_DEFINITIONS[planKey]?.features;
       if (!planFeatures) {

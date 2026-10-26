@@ -1,4 +1,16 @@
 import mongoose from 'mongoose';
+import dns from 'dns';
+
+// Fix for Windows environments where Node c-ares defaults to 127.0.0.1 without a local DNS daemon,
+// which causes mongodb+srv:// SRV queries to fail with querySrv ECONNREFUSED.
+try {
+  const servers = dns.getServers();
+  if (servers.length === 1 && servers[0] === '127.0.0.1') {
+    dns.setServers(['8.8.8.8', '1.1.1.1']);
+  }
+} catch {
+  // Ignore in environments where setServers is restricted
+}
 
 const MONGODB_URI = process.env.MONGODB_URI!;
 
