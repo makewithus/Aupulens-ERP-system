@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import { requireOrgAdmin } from "@/lib/org/rbac";
 import { getTenantInvoices } from "@/lib/platform/billing/invoiceService";
+import { isSpecimenInvoice } from "@/lib/platform/billing/invoiceSpecimen";
 
 export async function GET(req: NextRequest) {
   try {
@@ -32,7 +33,7 @@ export async function GET(req: NextRequest) {
 
     return NextResponse.json({
       success: true,
-      data: result.invoices,
+      data: result.invoices.map((inv) => ({ ...inv.toObject(), specimen: isSpecimenInvoice(inv) })),
       pagination: {
         page,
         limit,

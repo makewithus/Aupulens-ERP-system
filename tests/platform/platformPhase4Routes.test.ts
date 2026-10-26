@@ -82,8 +82,12 @@ describe("Phase 4 — API Routes", () => {
       mockAuth.mockResolvedValueOnce({ user: { id: "u1", tenantId: "acme-corp" } });
       mockRequireOrgAdmin.mockReturnValueOnce(undefined);
       mockGetTenantInvoices.mockResolvedValueOnce({
-        invoices: [{ invoiceNumber: "AUP-INV-2026-00001", amount: 7999 }],
-        total: 1,
+        invoices: [
+          // Mongoose documents, as getTenantInvoices returns them.
+          { invoiceNumber: "AUP-INV-2026-00001", amount: 7999, sellerDetails: { gstin: "29AABCA1234F1Z5" } },
+          { invoiceNumber: "AUP-INV-2026-00002", amount: 7999, sellerDetails: { gstin: "CONFIGURED-GSTIN" } },
+        ].map((d) => ({ ...d, toObject: () => d })),
+        total: 2,
       });
 
       const req = new NextRequest("http://localhost:3000/api/platform/billing/invoices?page=1&limit=10");
@@ -91,7 +95,9 @@ describe("Phase 4 — API Routes", () => {
       expect(res.status).toBe(200);
       const json = await res.json();
       expect(json.success).toBe(true);
-      expect(json.data.length).toBe(1);
+      expect(json.data.length).toBe(2);
+      // The customer list flags specimens the same way the PDF does.
+      expect(json.data.map((i: { specimen: boolean }) => i.specimen)).toEqual([true, false]);
       expect(mockGetTenantInvoices).toHaveBeenCalledWith("acme-corp", { page: 1, limit: 10 });
     });
   });

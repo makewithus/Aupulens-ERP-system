@@ -26,6 +26,7 @@ import {
   createRazorpaySubscription,
   fetchRazorpayPayment,
   fetchRazorpayPlan,
+  RazorpayClientError,
   fetchRazorpaySubscription,
   verifyRazorpayCheckoutSignature,
   type RazorpayPaymentRecord,
@@ -109,6 +110,15 @@ export async function createRecurringCheckout(params: {
     startAt,
     // razorpayPlanId pins the contract to the plan (and price) approved at creation time.
     notes: { tenantId, planKey, billingCycle, razorpayPlanId: planId },
+  }).catch((err) => {
+    // Nothing was authorised or charged; surface a clear unavailable state instead of a raw provider error.
+    if (err instanceof RazorpayClientError) {
+      console.error("Razorpay subscription creation failed:", err.statusCode, err.message);
+      throw new CheckoutError("AutoPay is temporarily unavailable from the payment provider. No payment was taken.", 503, {
+        code: "AUTOPAY_UNAVAILABLE",
+      });
+    }
+    throw err;
   });
 
   return {
@@ -260,7 +270,7 @@ export async function applyRazorpaySubscriptionState(
       amount: payment ? payment.amount / 100 : 0,
       currency: "INR",
       externalEventId: `rzp_sub_period:${rzpSub.id}:${periodEnd.getTime()}`,
-      meta: { subscriptionId: rzpSub.id, periodStart, periodEnd },
+      meta: { subscriptionId: rzpSub.id, planKey, paymentId: payment?.id, periodStart, periodEnd },
     });
   }
 
@@ -325,7 +335,7 @@ export async function markRenewalFailed(razorpaySubscriptionId: string): Promise
       type: SUBSCRIPTION_EVENT_TYPE.PAYMENT_FAILED,
       tier: bridgePlanKeyToTier(sub.planKey),
       externalEventId: `renewal_failed:${razorpaySubscriptionId}:${new Date(sub.currentPeriodEnd).getTime()}`,
-      meta: { subscriptionId: razorpaySubscriptionId, gracePeriodEndsAt },
+      meta: { subscriptionId: razorpaySubscriptionId, planKey: sub.planKey, gracePeriodEndsAt },
     });
     // Once per failed period (the status transition above only succeeds once); never throws.
     await emitPlatformAlert({
@@ -364,7 +374,7 @@ export async function markRecurringCanceled(rzpSub: RazorpaySubscriptionRecord):
       type: SUBSCRIPTION_EVENT_TYPE.CANCELED,
       tier: bridgePlanKeyToTier(sub.planKey),
       externalEventId: `canceled:${rzpSub.id}`,
-      meta: { subscriptionId: rzpSub.id, endedAt, accessEnd },
+      meta: { subscriptionId: rzpSub.id, planKey: sub.planKey, endedAt, accessEnd },
     });
   }
   return { applied: true, tenantId: sub.tenantId, planKey: sub.planKey, extended: false };

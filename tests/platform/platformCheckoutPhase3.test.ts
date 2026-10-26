@@ -1072,6 +1072,39 @@ describe("Phase 3 — Checkout, Upgrades & Plan Changes", () => {
       expect(result.effectiveFrom.getDate()).toBe(1);
     });
 
+    it("records a scheduled downgrade as scheduled, never as a completed downgrade", async () => {
+      mockResolveEntitlements.mockResolvedValueOnce({ planKey: PLAN_KEY.PRO });
+      mockSubFindOne.mockReturnValueOnce({ lean: vi.fn().mockResolvedValue(null) });
+      mockEntitlementFindOneAndUpdate.mockResolvedValueOnce({ _id: "ent_ok" });
+
+      await schedulePlanDowngrade({ tenantId: "acme-corp", targetPlanKey: PLAN_KEY.STARTER });
+
+      expect(mockAppendSubscriptionEvent).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: "downgrade_scheduled",
+          meta: expect.objectContaining({ toPlanKey: PLAN_KEY.STARTER, scheduled: true }),
+        }),
+      );
+      expect(mockAppendSubscriptionEvent).not.toHaveBeenCalledWith(expect.objectContaining({ type: "downgraded" }));
+    });
+
+    it("records the cancellation of a scheduled change in billing history (only when one existed)", async () => {
+      const effectiveFrom = new Date("2026-12-01T00:00:00Z");
+      mockEntitlementFindOneAndUpdate.mockResolvedValueOnce({ pendingChange: { planKey: PLAN_KEY.STARTER, effectiveFrom } });
+      await cancelScheduledPlanChange("acme-corp");
+      expect(mockAppendSubscriptionEvent).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: "scheduled_change_canceled",
+          meta: { toPlanKey: PLAN_KEY.STARTER, effectiveFrom: effectiveFrom.toISOString() },
+        }),
+      );
+
+      mockAppendSubscriptionEvent.mockClear();
+      mockEntitlementFindOneAndUpdate.mockResolvedValueOnce({ pendingChange: undefined });
+      await cancelScheduledPlanChange("acme-corp");
+      expect(mockAppendSubscriptionEvent).not.toHaveBeenCalled();
+    });
+
     it("cancels scheduled downgrade and restores normal renewal", async () => {
       const result = await cancelScheduledPlanChange("acme-corp");
       expect(result.success).toBe(true);

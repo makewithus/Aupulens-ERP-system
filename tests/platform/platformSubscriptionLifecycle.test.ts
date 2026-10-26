@@ -432,6 +432,28 @@ describe("admin-managed pricing and AutoPay contracts", () => {
   });
 });
 
+describe("AutoPay unavailable at the payment provider", () => {
+  it("a Razorpay rejection (e.g. Subscriptions 401) becomes a clear 503 with no payment, not a raw provider error", async () => {
+    __setMockRazorpayData(undefined, undefined, undefined); // real client path
+    process.env.RAZORPAY_KEY_ID = "rzp_test_key";
+    mockSubFindOne.mockReturnValue(lean(null));
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ error: "Unauthorized" }), { status: 401, statusText: "Unauthorized" }));
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      await expect(
+        createRecurringCheckout({ tenantId: "acme-corp", planKey: PLAN_KEY.PRO, billingCycle: BILLING_CYCLE.MONTHLY }),
+      ).rejects.toMatchObject({
+        statusCode: 503,
+        message: expect.stringMatching(/temporarily unavailable.*No payment was taken/),
+        details: { code: "AUTOPAY_UNAVAILABLE" },
+      });
+      expect(fetchMock).toHaveBeenCalledWith("https://api.razorpay.com/v1/subscriptions", expect.anything());
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
 describe("recurring checkout creation", () => {
   it("refuses when no Razorpay plan is configured", async () => {
     delete process.env.RAZORPAY_PLAN_ID_PRO_MONTHLY;

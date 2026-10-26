@@ -14,6 +14,7 @@ import StorageUsage from "@/models/platform/StorageUsage";
 import PlatformSubscription from "@/models/platform/PlatformSubscription";
 import PlatformInvoice from "@/models/platform/PlatformInvoice";
 import PlatformPayment from "@/models/platform/PlatformPayment";
+import { isSpecimenInvoice } from "@/lib/platform/billing/invoiceSpecimen";
 import { getAiPeriod } from "@/lib/ai/usage";
 import { isAiUsageRollupStale } from "@/lib/platform/ai/rollupFreshness";
 import AiUsageRecord from "@/models/platform/AiUsageRecord";
@@ -367,11 +368,7 @@ export async function getOrganizationBilling(actor: AdminActor, reason: string, 
           amount: i.amount,
           status: i.status,
           paidAt: i.paidAt,
-          // Same rule as the PDF: without a verified supplier GSTIN it is not a tax invoice.
-          specimen:
-            (i.metadata as { sandbox?: boolean } | undefined)?.sandbox === true ||
-            !i.sellerDetails?.gstin ||
-            i.sellerDetails.gstin === "29AABCA1234F1Z5",
+          specimen: isSpecimenInvoice(i),
         })),
         payments: payments.map((p) => ({
           id: String(p._id),

@@ -1321,6 +1321,9 @@ export const SUBSCRIPTION_EVENT_TYPE = {
   PAYMENT_SUCCEEDED: "payment_succeeded",
   PAYMENT_FAILED: "payment_failed",
   CANCELED: "canceled",
+  // A downgrade scheduled for period end (not yet effective), and its cancellation before taking effect.
+  DOWNGRADE_SCHEDULED: "downgrade_scheduled",
+  SCHEDULED_CHANGE_CANCELED: "scheduled_change_canceled",
   // Global Admin control plane (docs/admin/BRIEF-GLOBAL-ADMIN.md Phase 2) —
   // an organisation-status transition (INVITED..ARCHIVED), distinct from a
   // tier/billing change. meta carries { fromStatus, toStatus, reason, actorId }.
@@ -2458,6 +2461,8 @@ export const PLATFORM_EVENT_TYPE = {
   PAYMENT_SUCCEEDED: "payment_succeeded",
   PAYMENT_FAILED: "payment_failed",
   PLAN_CANCELLED: "plan_cancelled",
+  PLAN_CHANGE_SCHEDULED: "plan_change_scheduled",
+  PLAN_CHANGE_SCHEDULE_CANCELLED: "plan_change_schedule_cancelled",
   // AI
   AI_LIMIT_CHANGED: "ai_limit_changed",
   AI_COST_RATE_CHANGED: "ai_cost_rate_changed",

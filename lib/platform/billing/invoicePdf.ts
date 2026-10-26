@@ -1,5 +1,6 @@
 import { PDFDocument, StandardFonts, rgb, PDFFont, PDFPage } from "pdf-lib";
 import { IPlatformInvoice } from "@/models/platform/PlatformInvoice";
+import { isSpecimenInvoice } from "./invoiceSpecimen";
 
 /**
  * Clean ASCII helper that gracefully transforms Unicode typographic symbols
@@ -98,12 +99,8 @@ export async function buildPlatformInvoicePdf(
   // LEFT COLUMN: Brand identity
   drawTextAt("AUPULENS ERP", M, headerTopY, 20, bold, cNavy);
   drawTextAt("Cloud Business Operating Platform", M, headerTopY - 15, 8.5, font, cMedium);
-  // No configured GSTIN means the supplier particulars are unverified: never present it as a tax invoice.
-  // 29AABCA1234F1Z5 is the fabricated GSTIN stored on invoices issued before supplier details were configurable.
-  const isSpecimen =
-    (invoice.metadata as { sandbox?: boolean } | undefined)?.sandbox === true ||
-    !invoice.sellerDetails?.gstin ||
-    invoice.sellerDetails.gstin === "29AABCA1234F1Z5";
+  // Unverified supplier particulars: never present it as a tax invoice.
+  const isSpecimen = isSpecimenInvoice(invoice);
   drawTextAt(isSpecimen ? "Sandbox specimen - not valid for tax purposes" : "Official SaaS Tax Invoice", M, headerTopY - 27, 8, font, cMuted);
 
   // RIGHT COLUMN: Cleanly decoupled vertical spacing (NO OVERLAP)

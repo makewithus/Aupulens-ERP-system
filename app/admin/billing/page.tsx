@@ -83,7 +83,31 @@ const TYPE_LABELS: Record<string, string> = {
   payment_succeeded: "Payment Succeeded",
   payment_failed: "Payment Failed",
   canceled: "Canceled",
+  downgrade_scheduled: "Downgrade Scheduled",
+  scheduled_change_canceled: "Scheduled Change Canceled",
 };
+
+// Older records stored a scheduled downgrade as "downgraded" with meta.scheduled.
+function eventLabel(e: SubscriptionEvent): string {
+  const scheduled = e.type === "downgrade_scheduled" || (e.type === "downgraded" && e.meta?.scheduled);
+  if (scheduled) {
+    const when = e.meta?.effectiveFrom ? ` (effective ${new Date(e.meta.effectiveFrom).toLocaleDateString()})` : "";
+    return `Downgrade Scheduled${when}`;
+  }
+  return TYPE_LABELS[e.type] || e.type;
+}
+
+/** Annual discount computed from the displayed (admin-approved) prices, never a hardcoded claim. */
+function annualSavingsLabel(catalog?: PlanCatalogItem[]): string {
+  const savings = (catalog ?? [])
+    .filter((p) => !p.isCustom && p.priceMonthly > 0 && p.priceYearly > 0)
+    .map((p) => Math.round((1 - p.priceYearly / (p.priceMonthly * 12)) * 100));
+  if (savings.length === 0) return "";
+  const min = Math.min(...savings);
+  const max = Math.max(...savings);
+  if (max <= 0) return "";
+  return min === max ? `Save ${max}%` : `Save up to ${max}%`;
+}
 
 const PLAN_RANKS: Record<string, number> = {
   free: 0,
@@ -202,7 +226,12 @@ export default function CustomerBillingPortal() {
   }, [activeTab, fetchHistory, fetchInvoices]);
 
   // Handle Checkout Upgrade
-  async function handleUpgrade(plan: PlanCatalogItem) {
+  // autoPayOnly: "Enable AutoPay" must never fall back to a one-time payment.
+  async function handleUpgrade(
+    plan: PlanCatalogItem,
+    mode: { autoPayOnly?: boolean; cycle?: "monthly" | "yearly" } = {},
+  ) {
+    const cycle = mode.cycle ?? billingCycle;
     try {
       setError("");
       setActionSuccess("");
@@ -218,7 +247,7 @@ export default function CustomerBillingPortal() {
       const subRes = await fetch("/api/platform/billing/checkout/create-subscription", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ planKey: plan.key, billingCycle }),
+        body: JSON.stringify({ planKey: plan.key, billingCycle: cycle }),
       });
       const subJson = await subRes.json();
       if (subJson.success) {
@@ -227,7 +256,7 @@ export default function CustomerBillingPortal() {
           key: keyId,
           subscription_id: subscriptionId,
           name: "Aupulens Cloud ERP",
-          description: `${plan.name} Plan (${billingCycle}) - AutoPay`,
+          description: `${plan.name} Plan (${cycle}) - AutoPay`,
           handler: async function (response: any) {
             try {
               setLoading(true);
@@ -263,6 +292,9 @@ export default function CustomerBillingPortal() {
         rzpSub.open();
         return;
       }
+      if (mode.autoPayOnly) {
+        throw new Error(`AutoPay was not enabled: ${subJson.message || "it could not be started."}`);
+      }
       const useOrderCheckout =
         subRes.status === 503 || (subRes.status === 409 && subJson.details?.code === "ORDER_CHECKOUT_REQUIRED");
       if (!useOrderCheckout) {
@@ -275,7 +307,7 @@ export default function CustomerBillingPortal() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           planKey: plan.key,
-          billingCycle,
+          billingCycle: cycle,
         }),
       });
 
@@ -292,7 +324,7 @@ export default function CustomerBillingPortal() {
         amount: amountPaise,
         currency,
         name: "Aupulens Cloud ERP",
-        description: `${plan.name} Plan (${billingCycle})`,
+        description: `${plan.name} Plan (${cycle})`,
         order_id: orderId,
         handler: async function (response: any) {
           try {
@@ -305,7 +337,7 @@ export default function CustomerBillingPortal() {
                 razorpayOrderId: response.razorpay_order_id,
                 razorpaySignature: response.razorpay_signature,
                 planKey: plan.key,
-                billingCycle,
+                billingCycle: cycle,
               }),
             });
 
@@ -314,7 +346,9 @@ export default function CustomerBillingPortal() {
               throw new Error(verifyJson.message || "Payment verification failed.");
             }
 
-            setActionSuccess(`Congratulations! Your workspace has been upgraded to ${plan.name}.`);
+            setActionSuccess(
+              `Your workspace has been upgraded to ${plan.name} for this billing period. This was a one-time payment; AutoPay is not enabled.`,
+            );
             await fetchSubscriptionData();
           } catch (verifyErr: any) {
             setError(verifyErr.message || "Payment verification failed.");
@@ -382,6 +416,9 @@ export default function CustomerBillingPortal() {
       await fetchSubscriptionData();
     } catch (err: any) {
       setError(err.message || "Downgrade scheduling failed.");
+      // The change may have been saved before a later step failed; always show the real state.
+      setDowngradingPlan(null);
+      await fetchSubscriptionData();
     } finally {
       setDowngradeSubmitting(false);
     }
@@ -555,7 +592,9 @@ export default function CustomerBillingPortal() {
                             size="sm"
                             className="mt-2 text-xs"
                             disabled={checkoutPlanKey !== null}
-                            onClick={() => handleUpgrade(currentPlanItem)}
+                            onClick={() =>
+                              handleUpgrade(currentPlanItem, { autoPayOnly: true, cycle: subData.subscription!.billingCycle })
+                            }
                           >
                             Enable AutoPay
                           </Button>
@@ -667,9 +706,11 @@ export default function CustomerBillingPortal() {
                   }`}
                 >
                   <span>Annual Billing</span>
-                  <span className="px-2 py-0.5 text-[10px] font-extrabold rounded-full bg-emerald-500/20 text-emerald-600 dark:text-emerald-400">
-                    Save ~17%
-                  </span>
+                  {annualSavingsLabel(subData?.catalog) && (
+                    <span className="px-2 py-0.5 text-[10px] font-extrabold rounded-full bg-emerald-500/20 text-emerald-600 dark:text-emerald-400">
+                      {annualSavingsLabel(subData?.catalog)}
+                    </span>
+                  )}
                 </button>
               </div>
             </div>
@@ -863,6 +904,11 @@ export default function CustomerBillingPortal() {
                             <Badge variant="outline" className="text-[10px] uppercase font-bold text-emerald-600 border-emerald-500/30 bg-emerald-500/10">
                               {inv.status}
                             </Badge>
+                            {inv.specimen && (
+                              <Badge variant="outline" className="ml-1 text-[10px] uppercase font-bold text-amber-600 border-amber-500/30 bg-amber-500/10">
+                                Specimen — not a tax invoice
+                              </Badge>
+                            )}
                           </TableCell>
                           <TableCell className="text-right">
                             <a
@@ -912,7 +958,7 @@ export default function CustomerBillingPortal() {
                   <TableHeader>
                     <TableRow className="bg-muted/30">
                       <TableHead>Event Type</TableHead>
-                      <TableHead>Tier</TableHead>
+                      <TableHead>Plan</TableHead>
                       <TableHead>Amount</TableHead>
                       <TableHead>Timestamp</TableHead>
                       <TableHead>Identifier</TableHead>
@@ -931,11 +977,11 @@ export default function CustomerBillingPortal() {
                       events.map((e) => (
                         <TableRow key={e._id}>
                           <TableCell className="font-semibold text-xs">
-                            {TYPE_LABELS[e.type] || e.type}
+                            {eventLabel(e)}
                           </TableCell>
                           <TableCell>
                             <Badge variant="outline" className="uppercase text-[10px] font-bold">
-                              {e.tier}
+                              {e.meta?.toPlanKey || e.meta?.planKey || e.tier}
                             </Badge>
                           </TableCell>
                           <TableCell className="text-xs font-medium">

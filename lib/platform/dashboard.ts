@@ -125,6 +125,8 @@ export async function getDashboardKpis(actor: AdminActor, reason: string) {
       let upgrades = 0;
       let downgrades = 0;
       for (const event of planChangeEvents) {
+        // Legacy records stored a merely scheduled downgrade as DOWNGRADED; it is not a completed change.
+        if ((event.meta as { scheduled?: boolean } | undefined)?.scheduled) continue;
         if (event.type === SUBSCRIPTION_EVENT_TYPE.UPGRADED) {
           upgrades += 1;
         } else if (event.type === SUBSCRIPTION_EVENT_TYPE.DOWNGRADED) {

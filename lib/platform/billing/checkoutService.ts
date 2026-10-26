@@ -796,11 +796,11 @@ export async function schedulePlanDowngrade(params: {
 
   invalidateEntitlementsCache(tenantId);
 
-  // Append audit event
+  // Recorded as scheduled, not as a completed downgrade; the worker records DOWNGRADED when it takes effect.
   const tier = bridgePlanKeyToTier(targetPlanKey);
   await recordBillingEvent({
     tenantId,
-    type: SUBSCRIPTION_EVENT_TYPE.DOWNGRADED,
+    type: SUBSCRIPTION_EVENT_TYPE.DOWNGRADE_SCHEDULED,
     tier,
     amount: 0,
     externalEventId: `scheduled_downgrade:${tenantId}:${targetPlanKey}:${effectiveFrom.getTime()}`,
@@ -827,8 +827,8 @@ export async function cancelScheduledPlanChange(tenantId: string): Promise<{
 }> {
   await connectDB();
 
-  // Atomically remove pendingChange from OrganizationEntitlement
-  await OrganizationEntitlement.findOneAndUpdate(
+  // Atomically remove pendingChange from OrganizationEntitlement (returns the pre-update document)
+  const previous = await OrganizationEntitlement.findOneAndUpdate(
     {
       tenantId,
     },
@@ -838,6 +838,7 @@ export async function cancelScheduledPlanChange(tenantId: string): Promise<{
       },
     },
   );
+  const canceledChange = previous?.pendingChange;
 
   // Restore cancelAtPeriodEnd only on non-AutoPay contracts. Downgrades cannot be scheduled while
   // AutoPay is active, so on an AutoPay contract the flag records a customer cancellation already
@@ -860,6 +861,18 @@ export async function cancelScheduledPlanChange(tenantId: string): Promise<{
   );
 
   invalidateEntitlementsCache(tenantId);
+
+  if (canceledChange?.planKey) {
+    const effectiveFrom = new Date(canceledChange.effectiveFrom);
+    await recordBillingEvent({
+      tenantId,
+      type: SUBSCRIPTION_EVENT_TYPE.SCHEDULED_CHANGE_CANCELED,
+      tier: bridgePlanKeyToTier(canceledChange.planKey),
+      amount: 0,
+      externalEventId: `scheduled_change_canceled:${tenantId}:${canceledChange.planKey}:${effectiveFrom.getTime()}`,
+      meta: { toPlanKey: canceledChange.planKey, effectiveFrom: effectiveFrom.toISOString() },
+    });
+  }
 
   return { success: true };
 }
