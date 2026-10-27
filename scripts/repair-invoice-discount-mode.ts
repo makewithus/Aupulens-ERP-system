@@ -32,6 +32,7 @@
  *   npx tsx scripts/repair-invoice-discount-mode.ts --apply     # repair
  */
 import "dotenv/config";
+import { assertScriptTarget } from "./safety";
 import connectDB from "../lib/db";
 import SalesQuotation from "../models/sales/SalesQuotation";
 import { SalesInvoice } from "../models/sales/SalesInvoice";
@@ -40,6 +41,7 @@ import { computeInvoiceTotals } from "../lib/sales/invoiceMath";
 
 async function main() {
   const apply = process.argv.includes("--apply");
+  assertScriptTarget({ devOnly: false });
   await connectDB();
 
   const quotes = await SalesQuotation.find({

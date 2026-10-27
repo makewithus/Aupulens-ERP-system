@@ -1,5 +1,6 @@
 import type { ErpQuery } from "./erpQuery";
 import { extractCustomerFields } from "./customerDraft";
+import { getUserRoleOption } from "@/lib/admin/roleModules";
 
 /** Only ordinary words are normalized; document identifiers retain their bytes. */
 export function normalizeErpText(text: string) {
@@ -41,13 +42,55 @@ export type ErpIntent =
   | "role_confirm"
   | "role_cancel"
   | "validate_values"
+  | "missing_context"
   | { type: "plan"; feature?: string }
   | { type: "organization_info" }
   | { type: "profit_loss"; period?: string; dateFrom?: string; dateTo?: string }
-  | { type: "role_change"; userName: string; role: string }
+  | { type: "role_change"; userName: string; role: string; fromRole?: string }
   | null;
 
-function extractRoleChange(q: string): { userName: string; role: string } | null {
+const FOLLOW_UP_WORDS = new Set("and so then now what about how many count number of total in overall all altogether do does we have has are is there the them those these ones that status overdue paid unpaid pending draft drafts issued".split(" "));
+/** True when every word is follow-up filler, i.e. the message names no subject of its own. */
+function isBareFollowUp(q: string) {
+  const words = q.toLowerCase().match(/[a-z']+/g) ?? [];
+  return words.length > 0 && words.every(w => FOLLOW_UP_WORDS.has(w));
+}
+
+const IST_OFFSET_MS = 330 * 60000;
+/** Reporting period named in a finance question, as instants bounding IST calendar days; none means "all posted entries
+ * to date". Indian FY runs April–March. shortcut: fixed IST like the rest of the AI layer; switch to Organization.timezone if non-Indian tenants appear. */
+export function parseReportPeriod(q: string, now: Date): { period?: string; dateFrom?: string; dateTo?: string } {
+  const local = new Date(now.getTime() + IST_OFFSET_MS);
+  const y = local.getUTCFullYear(), m = local.getUTCMonth();
+  const startOf = (year: number, month: number) => new Date(Date.UTC(year, month, 1) - IST_OFFSET_MS); // 00:00 IST on the 1st
+  const justBefore = (d: Date) => new Date(d.getTime() - 1);
+  const range = (period: string, from: Date, to: Date = now) => ({ period, dateFrom: from.toISOString(), dateTo: to.toISOString() });
+  const days = q.match(/\blast\s+(\d{1,4})\s+days?\b/i);
+  if (days) return range(`last ${days[1]} days`, new Date(now.getTime() - Number(days[1]) * 86400000));
+  if (/\bthis\s+month\b/i.test(q)) return range("this month", startOf(y, m));
+  if (/\blast\s+month\b/i.test(q)) return range("last month", startOf(y, m - 1), justBefore(startOf(y, m)));
+  const fyStart = m < 3 ? y - 1 : y;
+  if (/\blast\s+(?:financial|fiscal)\s+year\b|\blast\s+fy\b/i.test(q)) return range(`FY ${fyStart - 1}-${String(fyStart).slice(2)}`, startOf(fyStart - 1, 3), justBefore(startOf(fyStart, 3)));
+  if (/\b(?:this|current)\s+(?:financial|fiscal)\s+year\b|\b(?:this|current)\s+fy\b/i.test(q)) return range(`FY ${fyStart}-${String(fyStart + 1).slice(2)} to date`, startOf(fyStart, 3));
+  if (/\bthis\s+year\b/i.test(q)) return range(`${y} to date`, startOf(y, 0));
+  if (/\blast\s+year\b/i.test(q)) return range(`${y - 1}`, startOf(y - 1, 0), justBefore(startOf(y, 0)));
+  return {};
+}
+
+const isKnownRole = (s: string) => Boolean(getUserRoleOption(s.trim().toLowerCase().replace(/\s+/g, "-")));
+const ROLE_TAIL = String.raw`(?:from\s+(?:the\s+)?(.+?)(?:\s+role)?\s+)?to\s+(?:an?\s+|the\s+)?([a-z\s-]+?)(?:\s+role)?[.!?]?$`;
+
+function extractRoleChange(q: string): { userName: string; role: string; fromRole?: string } | null {
+  const result = (m: RegExpMatchArray) => ({ userName: m[1].trim(), role: m[3].trim(), ...(m[2] ? { fromRole: m[2].trim() } : {}) });
+  // "change the role of Kishore from Sales Manager to Admin", "change role for user Kishore to admin"
+  const r1 = q.match(new RegExp(String.raw`(?:change|update|set|switch)(?:\s+the)?\s+role\s+(?:of|for)\s+(?:user\s+)?(.+?)\s+` + ROLE_TAIL, "i"));
+  if (r1) return result(r1);
+  // "change Kishore's role from Sales Manager to Admin"
+  const r2 = q.match(new RegExp(String.raw`(?:change|update|set|switch)\s+(?:user\s+)?(.+?)(?:'s|’s)\s+role\s+` + ROLE_TAIL, "i"));
+  if (r2) return result(r2);
+  // No "role" word ("change Kishore from Sales Manager to Admin", "promote Kishore to admin"): only when the roles are real.
+  const r3 = q.match(new RegExp(String.raw`(?:change|update|switch|move|promote|demote)\s+(?:user\s+)?(.+?)\s+` + ROLE_TAIL, "i"));
+  if (r3 && !/\brole\b/i.test(r3[1]) && isKnownRole(r3[3]) && (!r3[2] || isKnownRole(r3[2]))) return result(r3);
   // Pattern 1: "in user kishore, change the sales manager role to admin"
   const m1 = q.match(/(?:in|for)\s+user\s+([^,]+?)[,\s]+change(?:\s+the)?(?:\s+[a-z\s-]+)?\s+role\s+to\s+([a-z\s-]+)[.!]?$/i);
   if (m1) {
@@ -65,7 +108,7 @@ function extractRoleChange(q: string): { userName: string; role: string } | null
   }
   // Pattern 4: "make [user] an [role]" or "make [user] [role]"
   const m4 = q.match(/make\s+(?:user\s+)?([^,]+?)\s+(?:an?\s+)?([a-z\s-]+)[.!]?$/i);
-  if (m4 && !/^(?:it|this|that|them)$/i.test(m4[1].trim())) {
+  if (m4 && !/^(?:it|this|that|them)$/i.test(m4[1].trim()) && isKnownRole(m4[2])) {
     return { userName: m4[1].trim(), role: m4[2].trim() };
   }
   // Pattern 5: "update user [user] role to [role]" or "update [user] role to [role]"
@@ -91,17 +134,16 @@ export function parseErpIntent(text: string, now = new Date(), context?: ErpInte
   if (/\bquote\b/i.test(q) && /\b(?:create|make|draft|prepare|for)\b/i.test(q)) return "quote_draft";
 
   // Customer workflow controls
-  if (/\b(?:cancel(?: the)? customer(?: draft)?|discard(?: the)? customer)\b/i.test(q)) return "customer_cancel";
-  if (/^(?:yes[, ]*)?(?:confirm|save)(?: the)? customer(?: draft)?[.!]?$/i.test(q)) return "customer_confirm";
-  if (/\bcustomer\b/i.test(q) && /\b(?:create|make|new|draft|prepare|add|register)\b/i.test(q)) return "customer_draft";
+  if (/\b(?:cancel(?: the)? (?:customer|client)(?: draft)?|discard(?: the)? (?:customer|client))\b/i.test(q)) return "customer_cancel";
+  if (/^(?:yes[, ]*)?(?:confirm|save)(?: the)? (?:customer|client)(?: draft)?[.!]?$/i.test(q)) return "customer_confirm";
+  // "create an invoice for customer Acme" is about the invoice, not a new customer.
+  if (/\b(?:customer|client)\b/i.test(q) && /\b(?:create|make|new|draft|prepare|add|register)\b/i.test(q) && !/\b(?:invoices?|quotes?|orders?|bills?|payments?|leads?|tasks?)\b/i.test(q)) return "customer_draft";
 
   // Role change controls
   if (/\b(?:cancel(?: the)? role(?: change)?|discard(?: the)? role)\b/i.test(q)) return "role_cancel";
   if (/^(?:yes[, ]*)?(?:confirm|save|approve|execute)(?: the)? role(?: change)?[.!]?$/i.test(q)) return "role_confirm";
   const roleChangeParsed = extractRoleChange(q);
-  if (roleChangeParsed) {
-    return { type: "role_change", userName: roleChangeParsed.userName, role: roleChangeParsed.role };
-  }
+  if (roleChangeParsed) return { type: "role_change", ...roleChangeParsed };
 
   // Bare confirmations/cancellations disambiguated by context
   if (/^(?:yes[, ]*)?(?:confirm|save)[.!]?$/i.test(q)) {
@@ -128,10 +170,6 @@ export function parseErpIntent(text: string, now = new Date(), context?: ErpInte
     ) {
       return "customer_update";
     }
-    // Also if the user gave a short phrase (like a name or contact) during a pending customer draft
-    if (/^[A-Za-z0-9\s.+@_-]{2,80}$/.test(q) && !/^(?:show|list|find|get|how many|count|status)$/i.test(q)) {
-      return "customer_update";
-    }
   }
 
   // Organization identity
@@ -155,12 +193,15 @@ export function parseErpIntent(text: string, now = new Date(), context?: ErpInte
   }
 
   // Profit / Loss / P&L (BUG-002)
+  // Company-level P&L only: a bare "loss" ("stock loss report", "exchange loss") is a different question.
   if (
-    /\b(?:profit|loss|p&l|profit\s+(?:and|&|\/)\s*loss|income\s+statement)\b/i.test(q) ||
-    /\b(?:in\s+profit\s+or\s+loss|making\s+(?:a\s+)?profit|profitable|loss\s+making)\b/i.test(q) ||
-    (/\b(?:analyse|analyze)\b/i.test(q) && /\b(?:profit|loss)\b/i.test(q))
+    !/\b(?:stock|inventory|items?|products?|batch(?:es)?|warehouses?|scrap|wastage|shrinkage|exchange|forex|fx|impairment)\b/i.test(q) && (
+      /p&l|\b(?:profit\s+(?:and|&|\/)\s*loss|income\s+statement|net\s+(?:profit|loss|income)|gross\s+profit|profitab(?:le|ility)|loss[\s-]making|making\s+(?:a\s+)?(?:profit|loss)|in\s+(?:a\s+)?profit\s+or\s+(?:a\s+)?loss)\b/i.test(q) ||
+      (/\b(?:profit|loss)\b/i.test(q) && /\b(?:company|business|we|our|us|overall|organi[sz]ation|firm)\b/i.test(q)) ||
+      /^(?:what(?:'s| is)\s+(?:the\s+|our\s+)?)?(?:profit|loss)[?.!]?$/i.test(q)
+    )
   ) {
-    return { type: "profit_loss" };
+    return { type: "profit_loss", ...parseReportPeriod(q, now) };
   }
 
   // Pure sum / total amount
@@ -191,22 +232,27 @@ export function parseErpIntent(text: string, now = new Date(), context?: ErpInte
   let entity: "quote" | "invoice" | "customer" | "sales_order" | "product" | null = explicitEntity;
   const hasPriorQuery = Boolean(context?.lastErpQuery?.entity);
 
+  // Only a bare follow-up ("total how many do we have?", "how many are paid?") inherits context;
+  // any other noun ("how many employees…") must not be answered as the previous record type.
+  if (!entity && isBareFollowUp(q) && /\b(?:how many|count|number of|what about)\b/i.test(q)) {
+    // Without context this must ask, not fall through to the generic LLM (which answered with inventory stats).
+    if (!hasPriorQuery) return "missing_context";
+    const prior = context!.lastErpQuery!;
+    // Keep the record type and customer/period scope; a status filter is what "total" removes.
+    const scope: Partial<ErpQuery> = {
+      entity: prior.entity, operation: "count",
+      ...(prior.customer ? { customer: prior.customer } : {}),
+      ...(prior.dateFrom ? { dateFrom: prior.dateFrom, dateTo: prior.dateTo } : {}),
+    };
+    if (/\boverdue\b/i.test(q)) return { ...scope, status: "overdue" };
+    if (/\b(?:unpaid|pending)\b/i.test(q)) return { ...scope, status: "unpaid" };
+    if (/\bpaid\b/i.test(q)) return { ...scope, status: "paid" };
+    if (/\bdrafts?\b/i.test(q)) return { ...scope, status: "draft" };
+    if (/\bissued\b/i.test(q)) return { ...scope, status: "issued" };
+    return scope;
+  }
+
   if (!entity && hasPriorQuery) {
-    const priorEntity = context!.lastErpQuery!.entity!;
-    // Follow-up: "total how many we have?", "how many in total?", "total how many do we have?", "total how many?"
-    if (/\b(?:total\s+how\s+many|how\s+many(?:\s+do\s+we\s+have)?\s+in\s+total|how\s+many\s+total|total\s+count)\b/i.test(q) || /^(?:total\s+how\s+many\s+we\s+have|total\s+how\s+many\s+do\s+we\s+have|total\s+how\s+many)[?.!]?$/i.test(q)) {
-      return { entity: priorEntity, operation: "count" };
-    }
-    // Follow-up status counts: "how many are paid?", "how many are overdue?", "what about paid ones?"
-    if (/\b(?:how many|count|number of)\b/i.test(q) || /\b(?:what about)\b/i.test(q)) {
-      if (/\boverdue\b/i.test(q)) return { entity: priorEntity, operation: "count", status: "overdue" };
-      if (/\bpaid\b/i.test(q)) return { entity: priorEntity, operation: "count", status: "paid" };
-      if (/\b(?:unpaid|pending)\b/i.test(q)) return { entity: priorEntity, operation: "count", status: "unpaid" };
-      if (/\b(?:draft|drafts)\b/i.test(q)) return { entity: priorEntity, operation: "count", status: "draft" };
-      if (/\b(?:issued)\b/i.test(q)) return { entity: priorEntity, operation: "count", status: "issued" };
-      // Generic "how many do we have?" -> total count
-      return { entity: priorEntity, operation: "count" };
-    }
     // Follow-up: "show those", "show me those", "show them", "list them", "show their details"
     if (/\b(?:show\s+(?:me\s+)?those|show\s+them|list\s+those|list\s+them|show\s+their\s+details)\b/i.test(q)) {
       return { ...context!.lastErpQuery, operation: "search", offset: 0, limit: 10 };

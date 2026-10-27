@@ -5,13 +5,14 @@
  * IGST, discounts, TDS/TCS, split payments, draft/paid/overdue, service vs
  * goods, multi-HSN, attachments).
  *
- * Usage: npx tsx scripts/seed-invoices.ts
+ * Usage: npx tsx scripts/seed-invoices.ts --confirm-db=<database name> (non-production databases only)
  * Requires MONGODB_URI in .env (same as the running app).
  *
  * See docs/INVOICE_SEED_README.md for what each invoice exercises and how to
  * verify it (and how to create one manually via the UI).
  */
 import "dotenv/config";
+import { assertScriptTarget } from "./safety";
 import mongoose from "mongoose";
 import connectDB from "../lib/db";
 import { SalesInvoice } from "../models/sales/SalesInvoice";
@@ -234,6 +235,7 @@ function pick<T>(arr: T[], name: string): T {
 }
 
 async function main() {
+  assertScriptTarget({ devOnly: true });
   await connectDB();
   console.log("Connected. Seeding invoices for tenant:", TENANT_ID);
 

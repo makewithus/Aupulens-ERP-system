@@ -12,6 +12,7 @@
  * Usage: npx tsx scripts/migrate-backfill-marked-fully-paid-payments.ts
  */
 import "dotenv/config";
+import { assertScriptTarget } from "./safety";
 import connectDB from "../lib/db";
 import { SalesInvoice } from "../models/sales/SalesInvoice";
 import User from "../models/auth/User";
@@ -19,6 +20,7 @@ import mongoose from "mongoose";
 import { settleInvoiceShortfallWithSystemPayment } from "../lib/sales/paymentAllocation";
 
 async function main() {
+  assertScriptTarget({ devOnly: false });
   await connectDB();
 
   const invoices = await (SalesInvoice as any).find({ markedFullyPaid: true });

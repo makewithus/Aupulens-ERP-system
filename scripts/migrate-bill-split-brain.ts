@@ -21,12 +21,14 @@
  * Usage: npx tsx scripts/migrate-bill-split-brain.ts
  */
 import "dotenv/config";
+import { assertScriptTarget } from "./safety";
 import mongoose from "mongoose";
 import connectDB from "../lib/db";
 import Invoice from "../models/finance/Invoice";
 import Customer from "../models/sales/Customer";
 
 async function main() {
+  assertScriptTarget({ devOnly: false });
   await connectDB();
   const db = mongoose.connection.db!;
   const orphaned = await db.collection("bills").find({}).toArray();

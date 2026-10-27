@@ -697,13 +697,23 @@ describe("migration worker E2E workflow", () => {
     const dryRun = await run(process.execPath, args, { env });
     expect(dryRun.stdout).toContain('"safelyReconciled":1');
     expect(await MigrationRecord.countDocuments({ batchId: batch._id, status: "failed" })).toBe(1);
-    // A value mismatch must block the entire repair.
+    // --apply without (or with a wrong) database confirmation is refused before connecting.
+    const targetDb = /^mongodb(?:\+srv)?:\/\/[^/]+\/([^?]*)/.exec(String(process.env.MONGODB_URI))?.[1] || "test";
+    const apply = [...args, "--apply", `--confirm-db=${targetDb}`];
+    for (const unconfirmed of [[...args, "--apply"], [...args, "--apply", "--confirm-db=production"]]) {
+      const refused: any = await run(process.execPath, unconfirmed, { env }).catch((e) => e);
+      expect(refused.stderr).toContain(`--confirm-db=${targetDb}`);
+    }
+    expect(await MigrationRecord.countDocuments({ batchId: batch._id, status: "failed" })).toBe(1);
+    // A value mismatch must block the entire repair (confirmed, so this is the real mismatch check).
     await Account.updateOne({ _id: account._id }, { $set: { accountName: "Different account" } });
-    await expect(run(process.execPath, [...args, "--apply"], { env })).rejects.toThrow();
+    const mismatch: any = await run(process.execPath, apply, { env }).catch((e) => e);
+    expect(mismatch).toBeInstanceOf(Error);
+    expect(mismatch.stderr).not.toContain("--confirm-db");
     expect(await MigrationRecord.countDocuments({ batchId: batch._id, status: "failed" })).toBe(1);
     await Account.updateOne({ _id: account._id }, { $set: { accountName: "Recovery Account" } });
     const before = await Account.findById(account._id).lean();
-    const applied = await run(process.execPath, [...args, "--apply"], { env });
+    const applied = await run(process.execPath, apply, { env });
     expect(applied.stdout).toContain('"recovered":1');
     expect(await Account.findById(account._id).lean()).toEqual(before);
     const record = await MigrationRecord.findOne({ jobId: job._id }).lean();

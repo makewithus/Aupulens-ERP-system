@@ -24,12 +24,14 @@
  *   npx tsx scripts/migrate-product-status-enum.ts --apply     # repair
  */
 import "dotenv/config";
+import { assertScriptTarget } from "./safety";
 import mongoose from "mongoose";
 import connectDB from "../lib/db";
 import { PRODUCT_STATUS } from "../lib/constants/statuses";
 
 async function main() {
   const apply = process.argv.includes("--apply");
+  assertScriptTarget({ devOnly: false });
   await connectDB();
   const db = mongoose.connection.db!;
   const products = db.collection("products");

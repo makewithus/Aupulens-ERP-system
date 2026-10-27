@@ -27,12 +27,14 @@
  * Usage: npx tsx scripts/migrate-grandfather-tenant-tiers.ts
  */
 import "dotenv/config";
+import { assertScriptTarget } from "./safety";
 import mongoose from "mongoose";
 import connectDB from "../lib/db";
 import Organization from "../models/admin/Organization";
 import { ORGANIZATION_TIER } from "../lib/constants/statuses";
 
 async function main() {
+  assertScriptTarget({ devOnly: false });
   await connectDB();
 
   const toGrandfather = await Organization.find({

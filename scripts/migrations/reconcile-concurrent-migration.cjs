@@ -12,7 +12,14 @@ const fs = require('node:fs');
 async function main() {
   loadEnvConfig(process.cwd());
   const batchId = process.argv.find(arg => /^[a-f0-9]{24}$/i.test(arg));
-  if (!batchId) throw new Error('Pass a batch ObjectId and optionally --apply');
+  if (!batchId) throw new Error('Pass a batch ObjectId and optionally --apply --confirm-db=<database>');
+  // --apply writes migration metadata: it must name the target database (same rule as scripts/safety.ts, which
+  // this CommonJS file cannot import). Checked before connecting; the dry run is unchanged.
+  if (process.argv.includes('--apply')) {
+    const target = decodeURIComponent(/^mongodb(?:\+srv)?:\/\/[^/]+\/([^?]*)/.exec(process.env.MONGODB_URI || '')?.[1] || 'test');
+    const confirmed = process.argv.find(arg => arg.startsWith('--confirm-db='))?.slice('--confirm-db='.length);
+    if (confirmed !== target) throw new Error(`Refusing --apply: re-run with --confirm-db=${target} to confirm the target database.`);
+  }
   const client = new MongoClient(process.env.MONGODB_URI, { serverSelectionTimeoutMS: 10000 });
   try {
     await client.connect();

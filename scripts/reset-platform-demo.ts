@@ -5,9 +5,10 @@
  * Testers must never have to invent data or manually clean up after
  * exploring the demo (source doc Part 5.4).
  *
- * Usage: npx tsx scripts/reset-platform-demo.ts
+ * Usage: npx tsx scripts/reset-platform-demo.ts --confirm-db=<database name> (non-production databases only)
  */
 import "dotenv/config";
+import { assertScriptTarget } from "./safety";
 import mongoose from "mongoose";
 import connectDB from "../lib/db";
 import Organization from "../models/admin/Organization";
@@ -25,6 +26,7 @@ const DEMO_SUBDOMAIN_PREFIX = "demo-";
 const DEMO_ADMIN_EMAIL = "demo-admin@aupulens.local";
 
 async function main() {
+  assertScriptTarget({ devOnly: true });
   await connectDB();
 
   const demoOrgs = await Organization.find({ subdomain: { $regex: `^${DEMO_SUBDOMAIN_PREFIX}` } }).lean();

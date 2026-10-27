@@ -7,14 +7,19 @@
 > called out under "How this was verified" for that feature area. See `docs/admin/verification/`
 > for the full technical evidence behind every claim here.
 >
-> **Setup before you start**: someone with server access needs to run, once:
-> `npx tsx scripts/seed-platform-roles.ts`, `npx tsx scripts/seed-platform-org-types.ts`,
-> `npx tsx scripts/seed-platform-plans.ts`, `npx tsx scripts/seed-platform-ai-cost-rates.ts`,
-> `npx tsx scripts/seed-platform-retention-policy.ts`, then
+> **Setup before you start**: someone with server access needs to run, once, against a **test/dev
+> database** (every command needs `--confirm-db=<database name>` matching `MONGODB_URI`; `<db>` below):
+> `npx tsx scripts/seed-platform-roles.ts --confirm-db=<db>`, `npx tsx scripts/seed-platform-org-types.ts --confirm-db=<db>`,
+> `npx tsx scripts/seed-platform-plans.ts --confirm-db=<db>`, `npx tsx scripts/seed-platform-ai-cost-rates.ts --confirm-db=<db>`,
+> `npx tsx scripts/seed-platform-retention-policy.ts --confirm-db=<db>`, then
 > `PLATFORM_BOOTSTRAP_ADMIN_EMAIL=you@company.com PLATFORM_BOOTSTRAP_ADMIN_PASSWORD=... npx tsx
-> scripts/seed-platform-admin.ts` to create your own login. For a fully-populated demo with sample
-> organisations, run `npx tsx scripts/seed-platform-demo.ts` instead (undo with
-> `npx tsx scripts/reset-platform-demo.ts`, which removes only the demo data it created).
+> scripts/seed-platform-admin.ts --confirm-db=<db>` to create your own login. For a fully-populated demo with sample
+> organisations, run `npx tsx scripts/seed-platform-demo.ts --confirm-db=<db>` instead (undo with
+> `npx tsx scripts/reset-platform-demo.ts --confirm-db=<db>`, which removes only the demo data it created).
+> The roles, org-types, plans, demo and reset scripts are development-only: they refuse databases whose
+> name does not contain test/dev/demo/qa/local/staging/sandbox. In **production**, seed plans with the
+> insert-only `scripts/seed-missing-platform-plans.ts --confirm-db=<db> --apply`; the roles, org-types
+> and plans seeders overwrite existing configuration and need the approval steps in their file headers.
 
 ---
 

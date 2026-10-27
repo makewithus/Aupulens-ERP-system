@@ -7,6 +7,7 @@
  * Apply:                          npx tsx scripts/seed-missing-platform-plans.ts --apply
  */
 import "dotenv/config";
+import { assertScriptTarget } from "./safety";
 import mongoose from "mongoose";
 import connectDB from "../lib/db";
 import Plan from "../models/platform/Plan";
@@ -15,6 +16,7 @@ import { PLAN_KEY_LABELS } from "../lib/constants/statuses";
 
 async function main() {
   const apply = process.argv.includes("--apply");
+  assertScriptTarget({ devOnly: false });
   await connectDB();
   console.log(`Database: ${mongoose.connection.name} (${apply ? "APPLY" : "dry run, no writes"})`);
 

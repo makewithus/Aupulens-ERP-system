@@ -17,6 +17,7 @@
  * Usage: npx tsx scripts/seed-platform-admin.ts
  */
 import "dotenv/config";
+import { assertScriptTarget } from "./safety";
 import mongoose from "mongoose";
 import bcrypt from "bcryptjs";
 import connectDB from "../lib/db";
@@ -38,6 +39,7 @@ async function main() {
     process.exit(1);
   }
 
+  assertScriptTarget({ devOnly: false });
   await connectDB();
 
   const existing = await AdminUser.findOne({ email });

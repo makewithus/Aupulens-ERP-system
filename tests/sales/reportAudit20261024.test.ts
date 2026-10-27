@@ -59,7 +59,11 @@ beforeAll(async () => {
   customer = await Customer.create({ tenantId, header: { name: "Himalaya Audit", displayName: "Himalaya Audit" }, createdBy: userId });
 });
 beforeEach(() => vi.mocked(auth).mockResolvedValue({ user: { id: String(userId), tenantId, role: "admin" } } as any));
-afterAll(async () => { await mongoose.connection.dropDatabase(); await mongoose.disconnect(); });
+afterAll(async () => {
+  // Drop only a connected, test-named database (afterAll also runs when setup failed).
+  if (mongoose.connection.readyState === 1 && /^aupulens_test_/.test(mongoose.connection.name)) await mongoose.connection.dropDatabase();
+  await mongoose.disconnect();
+});
 
 describe("Original 22 October Sales report — independent route and renderer audit", () => {
   it("SALES-BUG-001: dashboard uses invoice date, excludes draft/cancelled/future/other-tenant invoices", async () => {

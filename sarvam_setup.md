@@ -29,8 +29,9 @@ Restart the dev server (`npm run dev`). On Vercel add the same variables in Proj
 ## 4. Cost reporting (Global Admin AI dashboard)
 Rates are stored, never hardcoded. Seed them once with your dashboard's price (USD per 1,000 characters):
 ```
-SARVAM_COST_PER_1K_CHARS_USD=<price> npx tsx scripts/seed-platform-sarvam-cost-rates.ts
+SARVAM_COST_PER_1K_CHARS_USD=<price> npx tsx scripts/seed-platform-sarvam-cost-rates.ts --confirm-db=<database name>
 ```
+`--confirm-db` must match the database named in `MONGODB_URI`; the script refuses to run otherwise.
 Until seeded, Sarvam calls are still recorded (provider `sarvam`, characters, latency) with cost 0.
 
 ## 5. Verify

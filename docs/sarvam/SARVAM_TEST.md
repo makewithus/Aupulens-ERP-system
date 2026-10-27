@@ -13,7 +13,7 @@ behaviour. **F–G** are the admin screens and the failure case; **H** is the "a
 cd Aupulens-ERP-main
 # .env must already hold: SARVAM_API_KEY=<your key>  SARVAM_API_BASE_URL=https://api.sarvam.ai  SARVAM_ENABLED=true  (+ your Azure keys)
 export MONGODB_URI=mongodb://localhost:27017/aupulens_browser_qa     # a throw-away LOCAL database — the fixture refuses any other
-npx tsx scripts/seed-platform-demo.ts                                # demo organisations
+npx tsx scripts/seed-platform-demo.ts --confirm-db=aupulens_browser_qa   # demo organisations
 npx tsx scripts/qa-browser-seed.ts ./qa-out                          # users, customers, invoice history, Sarvam rows, empty tenant
 NEXT_PUBLIC_APP_ROOT_DOMAIN=localhost npm run dev                    # first page loads take 10–30 s in dev mode; that is normal
 ```
@@ -23,7 +23,7 @@ NEXT_PUBLIC_APP_ROOT_DOMAIN=localhost npm run dev                    # first pag
 * **Global Admin** (groups F): open `http://localhost:3000/platform`, then paste in the browser console once:
   `document.cookie="aupulens_admin_session=<contents of qa-out/admin_cookie.txt>; path=/"` and reload (valid 8 h; re-run the seed to refresh).
 * **Reset** anytime: `mongosh aupulens_browser_qa --eval 'db.dropDatabase()'` then re-run the two `npx tsx` lines.
-* The fixture's Sarvam **price is a placeholder ($0.002 per 1,000 characters)**. For your real price: `SARVAM_COST_PER_1K_CHARS_USD=<price> npx tsx scripts/seed-platform-sarvam-cost-rates.ts` (never leave it blank).
+* The fixture's Sarvam **price is a placeholder ($0.002 per 1,000 characters)**. For your real price: `SARVAM_COST_PER_1K_CHARS_USD=<price> npx tsx scripts/seed-platform-sarvam-cost-rates.ts --confirm-db=aupulens_browser_qa` (never leave it blank).
 
 ## 2. What has been built (half a page)
 1. **Multilingual understanding.** Whatever a user types — Hindi, Tamil and 9 other Indian languages, in native or Roman script, mixed with English, with typos or pasted

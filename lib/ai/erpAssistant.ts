@@ -10,8 +10,10 @@ import { parseErpIntent, normalizeErpText, type ErpIntentContext } from "./erpIn
 import { executeErpQuery, ErpToolError, currency, customerName, requireSalesAccess } from "./erpQuery";
 import { prepareQuoteDraft, confirmQuoteDraft, updateQuoteDraft } from "./quoteDraft";
 import { prepareCustomerDraft, updateCustomerDraft, confirmCustomerDraft, cancelCustomerDraft } from "./customerDraft";
-import { COMMAND_ACTIONS } from "./commandActions";
-import { buildPostedJournalReport } from "@/lib/accounting/reports";
+import { COMMAND_ACTIONS, CommandActionError } from "./commandActions";
+import { buildPostedJournalReport, toDateEndInTimeZone } from "@/lib/accounting/reports";
+import { dateInTimeZone } from "@/lib/accounting/reportDate";
+import { preferredAccountCodes } from "@/lib/accounting/inventory";
 import { issuedInvoiceFilter } from "@/lib/sales/invoiceEligibility";
 import { AI_ACTION_STATUS as A } from "@/lib/constants/statuses";
 import { getCompletedExchange, loadConversationContext, saveCompletedExchange } from "./conversationContext";
@@ -37,14 +39,21 @@ async function getCachedOrg(tenantId: string) {
   return org;
 }
 
+/** Query bounds are instants; label them by the IST calendar day, not the server's local zone or the UTC date. */
+const istDate = (iso: string) => formatSalesDate(dateInTimeZone(new Date(iso), "Asia/Kolkata"));
+
 export function formatErpResult(result: Awaited<ReturnType<typeof executeErpQuery>>) {
   const { query: q, rows, count, total } = result;
-  if (q.operation === "count") return `${count} ${q.status ? `${q.status} ` : ""}${q.entity.replaceAll("_", " ")} record${count === 1 ? "" : "s"}.`;
+  if (q.operation === "count") {
+    // State the scope so a total ("all statuses") is never confused with a filtered count.
+    const scope = `${q.customer ? ` for ${q.customer}` : ""}${q.dateFrom ? ` dated ${istDate(q.dateFrom)} to ${q.dateTo ? istDate(q.dateTo) : "now"}` : ""}${q.entity === "invoice" && !q.status ? " (all statuses)" : ""}`;
+    return `${count} ${q.status ? `${q.status} ` : ""}${q.entity.replaceAll("_", " ")} record${count === 1 ? "" : "s"}${scope}.`;
+  }
   if (total !== null) {
     const isIssued = q.entity === "invoice" && q.status === "issued";
     const prefix = isIssued ? "Issued invoice value (including tax; drafts and cancellations excluded)" : "Total";
-    const fromStr = q.dateFrom ? formatSalesDate(q.dateFrom) : undefined;
-    const toStr = q.dateTo ? (q.dateTo === "now" ? "now" : formatSalesDate(q.dateTo)) : "now";
+    const fromStr = q.dateFrom ? istDate(q.dateFrom) : undefined;
+    const toStr = q.dateTo ? (q.dateTo === "now" ? "now" : istDate(q.dateTo)) : "now";
     const lakhStr = (total / 100000).toFixed(1);
     const lakhNote = isIssued && total >= 100000 ? ` (about ₹${lakhStr} lakh by invoice date, drafts excluded — not ₹99 lakh)` : "";
     return `${prefix}: ${currency(total)} across ${count} records.${lakhNote}${fromStr ? ` Period: ${fromStr} to ${toStr}.` : ""}${q.operation === "group" ? "\n" + rows.map((r: any) => `${r._id}: ${currency(r.total)} (${r.count})`).join("\n") : ""}`;
@@ -64,7 +73,7 @@ export async function tryErpAssistant(input: { text: string; tenantId: string; u
   if (typeof input.text !== "string" || input.text.length > 8000 || (input.conversationId !== undefined && (typeof input.conversationId !== "string" || !/^[a-zA-Z0-9_-]{1,100}$/.test(input.conversationId))) || (input.chatId !== undefined && (typeof input.chatId !== "string" || !/^[a-f\d]{24}$/i.test(input.chatId)))) throw new ErpToolError("INVALID_INPUT", "The message or conversation identifier is invalid.");
 
   await connectDB();
-  const chatModule: AiModule = input.module === "admin" ? "admin" : "sales";
+  const chatModule: AiModule = input.module === "admin" || input.module === "finance" ? input.module : "sales";
   const conversationId = input.conversationId || randomUUID();
   const chatLookupFilter: Record<string, unknown> = {
     tenantId: input.tenantId,
@@ -86,7 +95,11 @@ export async function tryErpAssistant(input: { text: string; tenantId: string; u
   };
 
   const intent = input.toolQuery ? input.toolQuery : parseErpIntent(input.text, new Date(), erpContext);
-  if (!intent) return null;
+  if (!intent) {
+    // The conversation moved to a topic this engine doesn't answer; a later "how many in total?" must not reuse the old subject.
+    if (existingChat?.lastErpQuery) await ChatHistory.updateOne(chatLookupFilter, { $unset: { lastErpQuery: "" } });
+    return null;
+  }
 
   const isPlanQuery = intent === "plan" || (typeof intent === "object" && intent !== null && (intent as any).type === "plan");
   const isOrgQuery = intent === "organization_info" || (typeof intent === "object" && intent !== null && (intent as any).type === "organization_info");
@@ -95,8 +108,8 @@ export async function tryErpAssistant(input: { text: string; tenantId: string; u
 
   if (isPlanQuery) {
     if (!["admin", "master-admin"].includes(input.role)) throw new ErpToolError("PERMISSION_DENIED", "Billing plan details aren't accessible with your current permissions.", 403);
-  } else if (isOrgQuery) {
-    // Basic tenant identity context is accessible to all authenticated tenant users
+  } else if (isOrgQuery || intent === "missing_context") {
+    // Tenant identity is visible to all tenant users; a clarification reads no records.
   } else if (isProfitLossQuery) {
     if (!["admin", "master-admin", "finance"].includes(input.role)) {
       throw new ErpToolError("PERMISSION_DENIED", "Financial profit and loss analysis requires administrative or finance permissions.", 403);
@@ -263,12 +276,20 @@ export async function tryErpAssistant(input: { text: string; tenantId: string; u
         message = `Your organization name is **${org.name}** (Workspace: \`${org.subdomain}\`).`;
       }
     } else if (intent === "profit_loss" || (typeof intent === "object" && intent !== null && (intent as any).type === "profit_loss")) {
-      const pAndLReport = await buildPostedJournalReport({
-        tenantId: input.tenantId,
-      });
+      const pl = (typeof intent === "object" && intent !== null ? intent : {}) as { period?: string; dateFrom?: string; dateTo?: string };
+      const IST = "Asia/Kolkata";
+      const startDate = pl.dateFrom ? new Date(pl.dateFrom) : undefined;
+      // The report extends endDate to the end of that calendar day in IST, so pass the IST calendar date of the period end.
+      const endDay = pl.dateTo ? dateInTimeZone(new Date(pl.dateTo), IST) : undefined;
+      const endDate = endDay ? new Date(`${endDay}T00:00:00.000Z`) : undefined;
+      const fromLabel = startDate ? formatSalesDate(dateInTimeZone(startDate, IST)) : undefined;
+      const toLabel = endDay ? formatSalesDate(endDay) : undefined;
+      const periodLabel = pl.period ? `${pl.period} (${fromLabel} to ${toLabel})` : "all posted entries to date";
+      const period = startDate ? { from: fromLabel, to: toLabel } : undefined;
+      const pAndLReport = await buildPostedJournalReport({ tenantId: input.tenantId, startDate, endDate, endDateTimeZone: IST });
 
       const issuedInv = await SalesInvoice.aggregate([
-        { $match: { tenantId: input.tenantId, ...issuedInvoiceFilter() } },
+        { $match: { tenantId: input.tenantId, ...issuedInvoiceFilter(), ...(startDate ? { invoiceDate: { $gte: startDate, $lte: toDateEndInTimeZone(endDate!, IST) } } : {}) } },
         { $group: { _id: null, total: { $sum: "$totalAmount" }, count: { $sum: 1 } } },
       ]).exec();
       const issuedRevenue = issuedInv[0]?.total || 0;
@@ -277,17 +298,27 @@ export async function tryErpAssistant(input: { text: string; tenantId: string; u
       const postedIncome = pAndLReport.income.total;
       const postedExpenses = pAndLReport.expense.total;
       const postedEntries = pAndLReport.activity.postedEntryCount;
+      // Same COGS accounts stock postings use (lib/accounting/inventory.ts), minus its last-resort "any expense account" fallback.
+      const cogs = Object.values(pAndLReport.expense.accounts)
+        .filter(a => a.accountType === "expense_direct_cost" || preferredAccountCodes.cogs.includes(a.code))
+        .reduce((s, a) => s + a.amount, 0);
+      const { balanced, debit, credit } = pAndLReport.totals;
+      const balanceLine = balanced ? "Balanced (posted debits equal credits)" : `NOT balanced — debits ${currency(debit)} vs credits ${currency(credit)}; treat these figures as unreliable until the ledger is corrected`;
 
-      if (postedEntries > 0 && (postedIncome > 0 || postedExpenses > 0)) {
+      if (postedEntries > 0 && postedIncome > 0 && postedExpenses > 0) {
         const net = postedIncome - postedExpenses;
         const isProfit = net >= 0;
-        message = `Company financial analysis (authoritative posted journal entries):\n\n` +
+        message = `Company financial analysis — ${periodLabel} (basis: authoritative posted journal entries):\n\n` +
           `- Recognized revenue / income: ${currency(postedIncome)}\n` +
-          `- Operating & direct expenses: ${currency(postedExpenses)}\n` +
+          (cogs > 0
+            ? `- Cost of goods sold: ${currency(cogs)}\n- Gross profit: ${currency(postedIncome - cogs)}\n- Operating & other expenses: ${currency(postedExpenses - cogs)}\n`
+            : `- Cost of goods sold: none posted to direct-cost accounts, so gross margin cannot be separated\n`) +
+          `- Total expenses: ${currency(postedExpenses)}\n` +
           `- Net ${isProfit ? "profit" : "loss"}: ${currency(Math.abs(net))}\n` +
           `- Overall company status: **${isProfit ? "In Profit" : "In Loss"}**\n` +
           `- Posted journal entries analyzed: ${postedEntries}\n` +
-          `- Trial balance verification: ${pAndLReport.totals.balanced ? "Balanced" : "Discrepancy detected"}`;
+          `- Trial balance verification: ${balanceLine}\n\n` +
+          `Draft or unposted bills, invoices and journals are not included. Cost of goods sold is taken from posted direct-cost accounts only; stock is not revalued.`;
 
         structured = {
           type: "profit_loss",
@@ -299,11 +330,42 @@ export async function tryErpAssistant(input: { text: string; tenantId: string; u
           formattedNetProfit: currency(Math.abs(net)),
           isProfitable: isProfit,
           status: net > 0 ? "profitable" : net < 0 ? "loss" : "break_even",
+          period,
           postedEntryCount: postedEntries,
+          costOfGoodsSold: cogs,
+          trialBalanceBalanced: balanced,
           basis: "posted_journal_entries",
+          limitations: balanced ? undefined : "The posted ledger is not balanced; figures may be unreliable.",
+        };
+      } else if (postedEntries > 0 && (postedIncome > 0 || postedExpenses > 0)) {
+        // One side of the ledger is empty: income alone is not profit, and expenses alone may mean revenue isn't posted yet.
+        const missing = postedExpenses > 0 ? "No income has been posted" : "No expenses have been posted";
+        message = `A reliable net profit or loss figure cannot be confirmed for ${periodLabel}. ${missing} to the general ledger in this period.\n\n` +
+          `- Posted income: ${currency(postedIncome)}\n` +
+          `- Posted expenses: ${currency(postedExpenses)}\n` +
+          `- Posted journal entries analyzed: ${postedEntries}\n` +
+          `- Trial balance verification: ${balanceLine}\n\n` +
+          `Sales revenue cannot be substituted for profit. Post the missing ${postedExpenses > 0 ? "revenue" : "expense"} records (invoices, vendor bills, payroll or journals) to complete the calculation.`;
+
+        structured = {
+          type: "profit_loss",
+          revenue: postedIncome,
+          formattedRevenue: currency(postedIncome),
+          expenses: postedExpenses,
+          formattedExpenses: currency(postedExpenses),
+          netProfit: 0,
+          formattedNetProfit: currency(0),
+          isProfitable: false,
+          status: "incomplete_data",
+          period,
+          postedEntryCount: postedEntries,
+          costOfGoodsSold: cogs,
+          trialBalanceBalanced: balanced,
+          basis: "incomplete_data",
+          limitations: `${missing} to the general ledger in this period.`,
         };
       } else if (issuedRevenue > 0) {
-        message = `A reliable net profit or loss figure cannot yet be calculated because authoritative expense data is unavailable in your posted general ledger.\n\n` +
+        message = `A reliable net profit or loss figure cannot yet be calculated for ${periodLabel} because authoritative expense data is unavailable in your posted general ledger.\n\n` +
           `- Issued sales invoice revenue: ${currency(issuedRevenue)} across ${issuedInvoiceCount} records (drafts and cancellations excluded)\n` +
           `- Posted expense records: None found in the general ledger\n\n` +
           `Sales revenue cannot be substituted for profit. To calculate net profit or loss, recorded expenses (vendor bills, payroll, or expense journals) must be posted to the finance ledger.`;
@@ -319,12 +381,13 @@ export async function tryErpAssistant(input: { text: string; tenantId: string; u
           isProfitable: false,
           status: "incomplete_data",
           invoiceCount: issuedInvoiceCount,
+          period,
           postedEntryCount: 0,
           basis: "incomplete_data",
           limitations: "Operating expenses and posted expense journal entries are missing. Sales revenue cannot be substituted for profit.",
         };
       } else {
-        message = `Neither recognized revenue nor expense entries have been posted to the general ledger for this workspace. A reliable profit or loss figure cannot be calculated because financial records are empty.`;
+        message = `Neither recognized revenue nor expense entries have been posted to the general ledger for this workspace (${periodLabel}). A reliable profit or loss figure cannot be calculated because financial records are empty.`;
 
         structured = {
           type: "profit_loss",
@@ -420,11 +483,11 @@ export async function tryErpAssistant(input: { text: string; tenantId: string; u
       if (!["admin", "master-admin"].includes(input.role)) {
         throw new ErpToolError("PERMISSION_DENIED", "Changing user roles requires administrative permissions.", 403);
       }
-      const roleIntent = intent as { type: "role_change"; userName: string; role: string };
+      const roleIntent = intent as { type: "role_change"; userName: string; role: string; fromRole?: string };
       if (!roleIntent.userName || !roleIntent.role) {
         throw new ErpToolError("MISSING_FIELD", "Please specify the user name and the target role.");
       }
-      const preview = await COMMAND_ACTIONS.update_user_role.buildPreview({ userName: roleIntent.userName, role: roleIntent.role }, input.tenantId);
+      const preview = await COMMAND_ACTIONS.update_user_role.buildPreview({ userName: roleIntent.userName, role: roleIntent.role, fromRole: roleIntent.fromRole }, input.tenantId);
       const expiresAt = new Date(Date.now() + 24 * 3600 * 1000);
       const proposal = await AiCommandProposal.create({
         tenantId: input.tenantId,
@@ -466,6 +529,12 @@ export async function tryErpAssistant(input: { text: string; tenantId: string; u
         userId: input.userId,
       });
       if (!proposal) throw new ErpToolError("NOT_FOUND", "Role change proposal not found.");
+      // Same rule as the Command Center confirm route: an expired permission change is never executed.
+      if (proposal.status === A.PROPOSED && (proposal.params as any)?.executing !== true && proposal.expiresAt && proposal.expiresAt.getTime() < Date.now()) {
+        await AiCommandProposal.updateOne({ _id: proposal._id, status: A.PROPOSED, "params.executing": { $ne: true } }, { $set: { status: A.EXPIRED } });
+        await ChatHistory.updateOne(filter, { $unset: { pendingRoleProposalId: "" } });
+        throw new ErpToolError("BUSINESS_RULE", "This role change proposal has expired and was not executed. Please request the change again.");
+      }
       if (proposal.status === A.EXECUTED && proposal.resultRef) {
         const user = await User.findById(proposal.resultRef).lean();
         const prev = (proposal.preview || {}) as any;
@@ -488,7 +557,20 @@ export async function tryErpAssistant(input: { text: string; tenantId: string; u
           { new: true }
         );
         if (!locked) throw new ErpToolError("BUSINESS_RULE", "This role change is already being processed.");
-        const outcome = await COMMAND_ACTIONS.update_user_role.execute(proposal.params, input.tenantId, input.userId);
+        let outcome: Awaited<ReturnType<typeof COMMAND_ACTIONS.update_user_role.execute>>;
+        try {
+          outcome = await COMMAND_ACTIONS.update_user_role.execute(proposal.params, input.tenantId, input.userId);
+        } catch (error) {
+          const reason = error instanceof CommandActionError ? ` ${error.message}` : "";
+          // Only a role we can read back unchanged is "not applied"; then the lock is released so it can be retried or cancelled.
+          const current: any = await User.findOne({ _id: (proposal.params as any)?.userId, tenantId: input.tenantId }).select("userRole").lean().catch(() => null);
+          if (current && current.userRole !== (proposal.preview as any)?.proposedRole) {
+            await AiCommandProposal.updateOne({ _id: proposal._id }, { $unset: { "params.executing": "" } });
+            throw new ErpToolError("ACTION_FAILED", `The role change was NOT applied.${reason || " The database write could not be completed."} You can retry with "confirm role change" or cancel it.`, 409);
+          }
+          // Applied or unknown: keep the lock so it is never re-run, and claim neither success nor failure.
+          throw new ErpToolError("ACTION_UNCERTAIN", `The role change may have been applied, but it could not be fully confirmed.${reason} It will not be re-run automatically; please check the user's role on the Users page.`, 409);
+        }
         locked.status = A.EXECUTED;
         locked.resultRef = outcome.resultRef;
         locked.executedAt = new Date();
@@ -517,6 +599,8 @@ export async function tryErpAssistant(input: { text: string; tenantId: string; u
         await ChatHistory.updateOne(filter, { $unset: { pendingRoleProposalId: "" } });
       }
       message = "Role change request cancelled. No user permissions were modified.";
+    } else if (intent === "missing_context") {
+      message = "Which records should I count — invoices, quotes, customers, sales orders or products? For example: \"How many invoices are overdue?\" I'll keep that subject for your follow-up questions.";
     } else {
       query = intent;
       if (intent === "total") {
@@ -545,8 +629,8 @@ export async function tryErpAssistant(input: { text: string; tenantId: string; u
       } else if (result.total !== null) {
         const isIssuedRevenue = result.query.entity === "invoice" && result.query.status === "issued";
         const lakhStr = (result.total / 100000).toFixed(1);
-        const fromDateStr = result.query.dateFrom ? formatSalesDate(result.query.dateFrom) : undefined;
-        const toDateStr = result.query.dateTo ? (result.query.dateTo === "now" ? "now" : formatSalesDate(result.query.dateTo)) : "now";
+        const fromDateStr = result.query.dateFrom ? istDate(result.query.dateFrom) : undefined;
+        const toDateStr = result.query.dateTo ? (result.query.dateTo === "now" ? "now" : istDate(result.query.dateTo)) : "now";
         structured = {
           type: "financial_total",
           label: isIssuedRevenue ? "Issued invoice value" : "Total",
@@ -636,6 +720,7 @@ export async function tryErpAssistant(input: { text: string; tenantId: string; u
     if (pendingCustomerProposalId) await ChatHistory.updateOne(filter, { $set: { pendingCustomerProposalId } });
     if (pendingRoleProposalId) await ChatHistory.updateOne(filter, { $set: { pendingRoleProposalId } });
     if (query) await ChatHistory.updateOne(filter, { $set: { lastErpQuery: query } });
+    else if (existingChat?.lastErpQuery) await ChatHistory.updateOne(filter, { $unset: { lastErpQuery: "" } }); // non-query turn: the subject changed
   }
   const chat = await ChatHistory.findOne(filter).select("_id").lean();
   return {
@@ -649,6 +734,10 @@ export async function tryErpAssistant(input: { text: string; tenantId: string; u
     structured,
   };
 }
+/** A turn answered outside this engine (e.g. one with attachments) changes the subject; drop the remembered record query. */
+export async function clearErpSubject(chat: { tenantId: string; userId: string; module: AiModule; conversationId: string }) {
+  await ChatHistory.updateOne(chat, { $unset: { lastErpQuery: "" } });
+}
 export function providerFailure(error: unknown) {
   const status = (error as { status?: number })?.status;
   const name = error instanceof Error ? error.name : "";
@@ -659,6 +748,8 @@ export function providerFailure(error: unknown) {
 export function safeErpError(error: unknown, requestId: string) {
   if (error instanceof ErpToolError && error.status >= 500) console.error("[erp-assistant] service failed", { requestId, category: error.code });
   if (error instanceof ErpToolError) return { status: error.status, body: { success: false, handled: true, error: error.message, message: error.message, code: error.code, requestId } };
+  // Action rejections ("Multiple users match…", "not a recognized role") are written for the user; show them instead of a generic failure.
+  if (error instanceof CommandActionError) return { status: 400, body: { success: false, handled: true, error: error.message, message: error.message, code: "ACTION_REJECTED", requestId } };
   const database = error instanceof mongoose.Error || /Mongo|database|buffering/i.test(error instanceof Error ? error.name + error.message : "");
   // Deliberately omit raw exception messages: drivers/providers may embed URIs or protected records.
   console.error("[erp-assistant] request failed", { requestId, category: database ? "DATABASE_UNAVAILABLE" : "INTERNAL_ERROR", errorType: error instanceof Error ? error.name : "unknown" });

@@ -113,6 +113,8 @@ export type ErpStructuredResponse =
       limitations?: string;
       invoiceCount?: number;
       postedEntryCount?: number;
+      costOfGoodsSold?: number;
+      trialBalanceBalanced?: boolean;
     }
   | {
       type: "customer_proposal";

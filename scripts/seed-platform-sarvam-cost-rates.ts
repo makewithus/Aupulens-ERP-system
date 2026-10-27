@@ -7,6 +7,7 @@
  * Optional per-type overrides: SARVAM_COST_PER_1K_CHARS_USD_TRANSLATE / _TRANSLITERATE / _DETECT
  */
 import "dotenv/config";
+import { assertScriptTarget } from "./safety";
 import mongoose from "mongoose";
 import connectDB from "../lib/db";
 import AiCostRate from "../models/platform/AiCostRate";
@@ -43,6 +44,8 @@ export async function seedSarvamCostRates(env: NodeJS.ProcessEnv = process.env):
 }
 
 if (require.main === module) {
+  // Guard the CLI entry only: tests import seedSarvamCostRates() directly against their own database.
+  assertScriptTarget({ devOnly: false });
   seedSarvamCostRates()
     .then(() => mongoose.connection.close())
     .catch((err) => { console.error(err); process.exit(1); });

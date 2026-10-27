@@ -15,10 +15,12 @@
  * Usage: npx tsx scripts/migrate-backfill-bankreconciliation-tenantid.ts
  */
 import "dotenv/config";
+import { assertScriptTarget } from "./safety";
 import mongoose from "mongoose";
 import connectDB from "../lib/db";
 
 async function main() {
+  assertScriptTarget({ devOnly: false });
   await connectDB();
   const db = mongoose.connection.db!;
   const reconciliations = db.collection("bankreconciliations");

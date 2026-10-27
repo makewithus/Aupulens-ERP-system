@@ -5,11 +5,13 @@
  * Usage: npx tsx scripts/seed-platform-alert-config.ts
  */
 import "dotenv/config";
+import { assertScriptTarget } from "./safety";
 import mongoose from "mongoose";
 import connectDB from "../lib/db";
 import PlatformAlertConfig from "../models/platform/PlatformAlertConfig";
 
 async function main() {
+  assertScriptTarget({ devOnly: false });
   await connectDB();
   await PlatformAlertConfig.findOneAndUpdate(
     { singleton: true },

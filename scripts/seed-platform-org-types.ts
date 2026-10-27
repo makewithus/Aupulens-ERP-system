@@ -3,9 +3,16 @@
  * default configuration. Safe to re-run — each type's defaultConfig is
  * fully replaced, not merged.
  *
- * Usage: npx tsx scripts/seed-platform-org-types.ts
+ * REPLACES every organisation type's defaultConfig, so it is development-only by default.
+ *
+ * Usage (non-production): npx tsx scripts/seed-platform-org-types.ts --confirm-db=<database>
+ * Production bootstrap or an approved defaults change only, with ALL of:
+ *   1. written approval from the platform owner;
+ *   2. a fresh backup/export of the organisation-type collection taken just before the run;
+ *   3. npx tsx scripts/seed-platform-org-types.ts --confirm-db=<production database> --approved-production-org-types-overwrite
  */
 import "dotenv/config";
+import { assertScriptTarget } from "./safety";
 import mongoose from "mongoose";
 import connectDB from "../lib/db";
 import OrganizationType from "../models/platform/OrganizationType";
@@ -100,6 +107,7 @@ const DEFAULTS: Record<
 };
 
 async function main() {
+  assertScriptTarget({ devOnly: true, productionOverrideFlag: "--approved-production-org-types-overwrite" });
   await connectDB();
   for (const [type, defaults] of Object.entries(DEFAULTS)) {
     await OrganizationType.findOneAndUpdate(

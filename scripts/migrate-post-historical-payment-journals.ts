@@ -30,6 +30,7 @@
  *   npx tsx scripts/migrate-post-historical-payment-journals.ts --apply     # backfill
  */
 import "dotenv/config";
+import { assertScriptTarget } from "./safety";
 import connectDB from "../lib/db";
 import Payment from "../models/sales/Payment";
 import { SalesInvoice } from "../models/sales/SalesInvoice";
@@ -38,6 +39,7 @@ import { PAYMENT_STATUS } from "../lib/constants/statuses";
 
 async function main() {
   const apply = process.argv.includes("--apply");
+  assertScriptTarget({ devOnly: false });
   await connectDB();
 
   const unposted = await (Payment as any).find({

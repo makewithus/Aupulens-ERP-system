@@ -41,6 +41,8 @@ import {
 
 // Message shape lives in the shared store so the thread survives navigation.
 type Message = AiChatMessage;
+// Roles whose module has its own role-gated assistant route (app/api/<role>/ai-assistant).
+const MODULE_AI_ROLES = ["sales", "finance", "hr", "inventory", "manufacturing", "crm"];
 
 export function AiSidebar({ onClose }: { onClose: () => void }) {
   const router = useRouter();
@@ -279,7 +281,10 @@ export function AiSidebar({ onClose }: { onClose: () => void }) {
       // Stream the answer token-by-token (ChatGPT-style). On a gate/error the
       // server replies with JSON instead — detected via content-type.
       setAttachments([]); // consumed
-      const response = await fetch("/api/admin/ai-assistant", {
+      // The admin route is admin-only; other roles use their own module's authorized assistant.
+      const role = session?.user?.role || "";
+      const endpoint = MODULE_AI_ROLES.includes(role) ? `/api/${role}/ai-assistant` : "/api/admin/ai-assistant";
+      const response = await fetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ message: queryText, stream: true, attachments: sendAttachments, history: buildHistory(baseHistory), conversationId: activeConversationId, requestId }),
@@ -290,6 +295,17 @@ export function AiSidebar({ onClose }: { onClose: () => void }) {
       const contentType = response.headers.get("content-type") || "";
       if (!response.ok || contentType.includes("application/json")) {
         const data = await response.json().catch(() => ({}));
+        // Module routes reply with JSON rather than a stream.
+        if (response.ok && typeof data.response === "string") {
+          if (data.conversationId) setConversationId(data.conversationId);
+          updatePendingAssistant({ text: data.response });
+          return;
+        }
+        // A handled ERP failure (permission, disabled module, failed write) carries a user-safe reason; show it, not a generic error.
+        if (data.handled && typeof data.message === "string") {
+          updatePendingAssistant({ text: data.message });
+          return;
+        }
         const errMessage = data.error || "Failed to get response";
         const isCreditError = data.code === "AI_CREDITS_EXHAUSTED" || data.code === "AI_LIMIT_REACHED" || /credit|usage limit|exhausted/i.test(errMessage);
         if (isCreditError) {

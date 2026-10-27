@@ -1,4 +1,5 @@
 import "dotenv/config";
+import { assertScriptTarget } from "./safety";
 import dns from "dns";
 import mongoose from "mongoose";
 import connectDB from "../lib/db";
@@ -14,6 +15,7 @@ try {
 } catch {}
 
 async function run() {
+  assertScriptTarget({ devOnly: true });
   await connectDB();
   console.log("Connected to MongoDB:", mongoose.connection.name);
 

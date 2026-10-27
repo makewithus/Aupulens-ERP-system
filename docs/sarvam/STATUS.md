@@ -78,7 +78,7 @@ message** (not a 400). Nothing invalid is stored. **Unreachable from the assista
   in one line if CI on a quieter machine behaves differently. Evidence and the 30/15-vs-45/20 decision: `BASELINE.md`.
 * **Before it works (env):** `SARVAM_API_KEY` (from the Sarvam dashboard), `SARVAM_API_BASE_URL=https://api.sarvam.ai`, `SARVAM_ENABLED=true`, `SARVAM_TIMEOUT_MS=2000`;
   **`SARVAM_COST_PER_1K_CHARS_USD` set to the real price — NOT blank** (a blank used to seed a ₹0 rate; the script now refuses). No key ⇒ the product runs English-only, no errors.
-* **Run once:** `SARVAM_COST_PER_1K_CHARS_USD=<price> npx tsx scripts/seed-platform-sarvam-cost-rates.ts`.
+* **Run once:** `SARVAM_COST_PER_1K_CHARS_USD=<price> npx tsx scripts/seed-platform-sarvam-cost-rates.ts --confirm-db=<database name>` (must match the database in `MONGODB_URI`).
 * **Additive schema:** `AiUsageRecord.provider/callType/characters`, `AiCostRate.provider/costPerThousandCharacters`, `Organization.settings.ai.multilingualDisabled/autoCreateEnabled`, new `AiLanguageInteraction` (90-day TTL). No migration needed; historical rows default to Azure.
 * **Order vs other branches (`git merge-tree` dry-runs, nothing merged; re-run 2026-09-20 after all Phase-4 changes — unchanged):**
   * `sarvam` + `global/admin` → **merges cleanly** (they overlap on the platform dashboard, org detail page and `lib/platform/organizations/detail.ts`, but git resolves it).

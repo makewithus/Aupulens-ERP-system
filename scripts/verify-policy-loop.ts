@@ -17,6 +17,7 @@
  * Requires: the dev server running (npm run dev), reachable at baseUrl (default localhost:3000).
  */
 import { chromium } from "playwright";
+import { assertScriptTarget } from "./safety";
 import mongoose from "mongoose";
 import fs from "node:fs";
 import path from "node:path";
@@ -115,6 +116,7 @@ async function main() {
   const cookies = await loginAndGetCookies();
   console.log("Login OK.");
 
+  assertScriptTarget({ devOnly: true });
   await mongoose.connect(process.env.MONGODB_URI!);
   const AiWorkflowPolicy = (await import("../models/ai/AiWorkflowPolicy")).default;
   const AiWorkflowRun = (await import("../models/ai/AiWorkflowRun")).default;

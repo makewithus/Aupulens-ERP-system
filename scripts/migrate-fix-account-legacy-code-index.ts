@@ -22,10 +22,12 @@
  * Usage: npx tsx scripts/migrate-fix-account-legacy-code-index.ts
  */
 import "dotenv/config";
+import { assertScriptTarget } from "./safety";
 import mongoose from "mongoose";
 import connectDB from "../lib/db";
 
 async function main() {
+  assertScriptTarget({ devOnly: false });
   await connectDB();
   const db = mongoose.connection.db!;
   const collection = db.collection("accounts");

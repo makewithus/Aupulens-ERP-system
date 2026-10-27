@@ -24,7 +24,9 @@ const {
   mockCallClaudeForTenant,
   mockChatHistoryFindOne,
   mockChatHistoryFindOneAndUpdate,
+  mockTryErpAssistant,
 } = vi.hoisted(() => ({
+  mockTryErpAssistant: vi.fn(),
   mockAuth: vi.fn(),
   mockConnectDB: vi.fn(),
   mockJeFind: vi.fn(),
@@ -40,6 +42,10 @@ const {
 // ─── Module mocks ─────────────────────────────────────────────────────────────
 
 vi.mock("@/auth", () => ({ auth: mockAuth }));
+vi.mock("@/lib/ai/erpAssistant", () => ({
+  tryErpAssistant: mockTryErpAssistant,
+  safeErpError: (e: any) => ({ status: e.status ?? 500, body: { success: false, handled: true, message: e.message, error: e.message, code: e.code } }),
+}));
 vi.mock("@/lib/db", () => ({ default: mockConnectDB }));
 
 vi.mock("@/models/finance/JournalEntry", () => ({
@@ -239,7 +245,8 @@ describe("finance/ai-assistant — ChatHistory wiring", () => {
   });
 
   it("upsert filter always includes tenantId (not just conversationId)", async () => {
-    await POST(makeRequest({ message: "what is profit?" }));
+    // A non-P&L question: profit/loss now answers from the posted ledger via tryErpAssistant.
+    await POST(makeRequest({ message: "what is our cash position?" }));
     const upsertFilter = mockChatHistoryFindOneAndUpdate.mock.calls[0][0];
     expect(upsertFilter).toHaveProperty("tenantId", TENANT_A);
     expect(upsertFilter).toHaveProperty("conversationId");
@@ -309,5 +316,30 @@ describe("finance/ai-assistant — tenant AI gating (kill-switch / monthly cap)"
   it("resolves tenant AI settings using the authenticated tenant, not a hardcoded one", async () => {
     await POST(makeRequest({ message: "revenue?" }));
     expect(mockResolveTenantAiSettings).toHaveBeenCalledWith(TENANT_A);
+  });
+});
+
+describe("finance/ai-assistant — profit/loss answered from the posted ledger", () => {
+  it("routes a P&L question to the deterministic engine with the session tenant and finance module", async () => {
+    mockTryErpAssistant.mockResolvedValue({ handled: true, response: "ledger answer", message: "ledger answer", conversationId: "c1" });
+    const res = await POST(makeRequest({ message: "are we in profit or loss this financial year?" }));
+    const body = await res.json();
+    expect(body.response).toBe("ledger answer");
+    expect(mockTryErpAssistant).toHaveBeenCalledWith(expect.objectContaining({ tenantId: TENANT_A, role: "finance", module: "finance", toolQuery: expect.objectContaining({ type: "profit_loss", period: expect.stringContaining("FY") }) }));
+    expect(mockCallClaudeForTenant).not.toHaveBeenCalled();
+  });
+
+  it.each(["show monthly revenue", "stock loss report", "what is our cash position?"])("does not route %s to the P&L engine", async (message) => {
+    await POST(makeRequest({ message }));
+    expect(mockTryErpAssistant).not.toHaveBeenCalled();
+  });
+
+  it("reports the engine's real failure (e.g. finance module disabled) instead of a generic error", async () => {
+    mockTryErpAssistant.mockRejectedValue(Object.assign(new Error("This module is not enabled for your workspace."), { status: 403, code: "PERMISSION_DENIED" }));
+    const res = await POST(makeRequest({ message: "what is our net profit?" }));
+    expect(res.status).toBe(403);
+    const body = await res.json();
+    expect(body).toMatchObject({ handled: true, code: "PERMISSION_DENIED", response: "This module is not enabled for your workspace." });
+    expect(mockCallClaudeForTenant).not.toHaveBeenCalled();
   });
 });

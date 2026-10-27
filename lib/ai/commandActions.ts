@@ -503,12 +503,21 @@ export const COMMAND_ACTIONS: Record<string, CommandActionDef> = {
             throw new CommandActionError(`The ${roleOption.label} role is not available on this organization's current plan/modules.`);
           }
         }
-      } catch {
-        // Entitlements check falls through if resolveEntitlements is unavailable
+      } catch (error) {
+        // Entitlements check falls through if resolveEntitlements is unavailable — but never swallows its own rejection.
+        if (error instanceof CommandActionError) throw error;
       }
 
       const currentRoleKey = user.userRole || user.role || "user";
       const currentLabel = getUserRoleLabel(currentRoleKey);
+      // "from Sales Manager to Admin": if the stated current role is wrong, ask rather than overwrite a role the requester didn't expect.
+      const fromRaw = String(params?.fromRole || "").trim();
+      if (fromRaw) {
+        const fromOption = getUserRoleOption(fromRaw.toLowerCase().replace(/\s+/g, "-")) || getUserRoleOption(fromRaw.toLowerCase());
+        if (!fromOption || (fromOption.value !== currentRoleKey && !(user.role === fromOption.module && !user.userRole))) {
+          throw new CommandActionError(`User "${user.name}" currently has the role ${currentLabel}, not ${fromRaw}. Please check the request; no change was proposed.`);
+        }
+      }
       if (currentRoleKey === roleOption.value || (user.role === roleOption.module && !user.userRole)) {
         throw new CommandActionError(`User "${user.name}" already has the role ${roleOption.label}.`);
       }
@@ -550,20 +559,26 @@ export const COMMAND_ACTIONS: Record<string, CommandActionDef> = {
       user.userRole = roleOption.value;
       await user.save();
 
-      await CrmAuditLog.create({
-        tenantId,
-        user_id: userId,
-        action: "updated",
-        record_type: "User",
-        record_id: user._id,
-        field_name: "userRole",
-        old_value: oldRole,
-        new_value: roleOption.value,
-      });
-
+      // Verify before auditing so the audit trail never records a change that did not persist.
       const verified = await User.findOne({ _id: user._id, tenantId }).lean();
       if (!verified || verified.userRole !== roleOption.value) {
-        throw new CommandActionError("Verification failed: role update was not persisted in database.");
+        // The save returned but the read-back disagrees (e.g. a concurrent edit): neither success nor failure is certain.
+        throw new CommandActionError(`The role change could not be verified after saving (the user's role now reads as ${getUserRoleLabel(verified?.userRole || verified?.role || "unknown")}), so its outcome is uncertain. Check the user's role on the Users page before trying again.`);
+      }
+
+      try {
+        await CrmAuditLog.create({
+          tenantId,
+          user_id: userId,
+          action: "updated",
+          record_type: "User",
+          record_id: user._id,
+          field_name: "userRole",
+          old_value: oldRole,
+          new_value: roleOption.value,
+        });
+      } catch {
+        throw new CommandActionError(`The role was changed to ${roleOption.label} and verified, but the audit record could not be written. Please ask an administrator to record this change.`);
       }
 
       return {

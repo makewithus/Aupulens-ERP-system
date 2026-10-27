@@ -20,7 +20,8 @@ import Organization from "@/models/admin/Organization";
 import { seedPlans } from "@/lib/platform/entitlements/planCatalog";
 import { invalidateEntitlementsCache } from "@/lib/platform/entitlements/resolve";
 import ChatHistory from "@/models/ai/ChatHistory";
-import { tryErpAssistant } from "@/lib/ai/erpAssistant";
+import { tryErpAssistant, safeErpError } from "@/lib/ai/erpAssistant";
+import { CommandActionError } from "@/lib/ai/commandActions";
 import { buildPostedJournalReport } from "@/lib/accounting/reports";
 import { DOCUMENT_STATUS } from "@/lib/constants/statuses";
 
@@ -194,12 +195,13 @@ describe("Aupulens ERP AI Assistant — Full-System Acceptance Test Suite", () =
       // MUST NOT switch to inventory (11 items). Must return authoritative 341 total invoices!
       const res2 = await askAdmin("total how many we have?");
       expect(res2?.handled).toBe(true);
-      expect(res2?.message).toBe("341 invoice records.");
+      expect(res2?.message).toBe("341 invoice records (all statuses).");
       expect(res2?.structured).toMatchObject({
         type: "count",
         entity: "invoice",
         count: 341,
       });
+      expect(await SalesInvoice.countDocuments({ tenantId })).toBe(341);
       expect(res2?.message).not.toContain("item");
       expect(res2?.message).not.toContain("11");
 
@@ -237,8 +239,52 @@ describe("Aupulens ERP AI Assistant — Full-System Acceptance Test Suite", () =
       // 6. Starting a fresh conversation does NOT inherit prior invoice context
       const freshConvId = randomUUID();
       const res6 = await askAdmin("total how many we have?", freshConvId);
-      // Without prior context, generic "total how many we have?" cannot resolve an entity
-      expect(res6).toBeNull();
+      // Without prior context it must ask, not return null (null fell through to the generic LLM, which answered with inventory stats).
+      expect(res6?.handled).toBe(true);
+      expect(res6?.message).toContain("Which records should I count");
+      expect(res6?.message).not.toMatch(/\d/);
+      const freshChat: any = await ChatHistory.findOne({ tenantId, conversationId: freshConvId }).lean();
+      expect(freshChat?.lastErpQuery).toBeUndefined();
+    });
+
+    it("answers the client's exact follow-up phrasing from the database, in the same scope", async () => {
+      const conv = randomUUID();
+      const overdue = await askAdmin("How many invoices are overdue?", conv);
+      expect(overdue?.structured).toMatchObject({ type: "count", entity: "invoice", status: "overdue" });
+      const total = await askAdmin("Total how many do we have?", conv);
+      const expected = await SalesInvoice.countDocuments({ tenantId });
+      expect(total?.structured).toMatchObject({ type: "count", entity: "invoice", count: expected });
+      expect((total?.structured as any)?.status).toBeUndefined();
+      expect(total?.message).toBe(`${expected} invoice records (all statuses).`);
+      // Context survives further turns: the stored subject is still invoices.
+      const chat: any = await ChatHistory.findOne({ tenantId, conversationId: conv }).lean();
+      expect(chat.lastErpQuery).toMatchObject({ entity: "invoice", operation: "count" });
+      expect(chat.lastErpQuery.status).toBeUndefined();
+      const paid = await askAdmin("how many are paid?", conv);
+      expect(paid?.structured).toMatchObject({ entity: "invoice", status: "paid", count: await SalesInvoice.countDocuments({ tenantId, status: "paid" }) });
+    });
+
+    it("does not answer a different subject with the previous record type", async () => {
+      const conv = randomUUID();
+      await askAdmin("how many invoices are overdue?", conv);
+      const res = await askAdmin("how many employees do we have?", conv);
+      expect(res).toBeNull(); // Not an invoice count; left to the non-sales handlers.
+    });
+
+    it("keeps sales-role context when the sidebar saved the conversation first", async () => {
+      const { POST } = await import("@/app/api/admin/chat-history/route");
+      commandAuth.mockResolvedValue({ user: { id: salesUserId, tenantId, role: "sales" } });
+      const conv = randomUUID();
+      const save = await POST(new Request("http://test/api/admin/chat-history", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ conversationId: conv, title: "hi", messages: [{ role: "user", content: "hi" }, { role: "assistant", content: "Hello" }] }),
+      }) as any);
+      expect(save.status).toBe(200);
+      const first = await askSales("how many invoices are overdue?", conv);
+      expect(first?.structured).toMatchObject({ entity: "invoice", status: "overdue" });
+      const total = await askSales("total how many do we have?", conv);
+      expect(total?.structured).toMatchObject({ entity: "invoice", count: await SalesInvoice.countDocuments({ tenantId }) });
+      expect(await ChatHistory.countDocuments({ tenantId, conversationId: conv })).toBe(1);
     });
 
     it("enforces tenant boundary on contextual count queries", async () => {
@@ -307,7 +353,7 @@ describe("Aupulens ERP AI Assistant — Full-System Acceptance Test Suite", () =
       expect(mainRes1?.message).toBe("39 overdue invoice records.");
 
       const mainRes2 = await askAdmin("total how many we have?", mainConv);
-      expect(mainRes2?.message).toBe("341 invoice records.");
+      expect(mainRes2?.message).toBe("341 invoice records (all statuses).");
     });
   });
 
@@ -661,5 +707,251 @@ describe("Aupulens ERP AI Assistant — Full-System Acceptance Test Suite", () =
         askAdmin("in user Kishore Kumar, change role to Chief Wizard Officer")
       ).rejects.toThrow(/is not a recognized role/);
     });
+  });
+
+  // =========================================================================
+  // Client phrasings and failure paths (Scenarios B–E)
+  // =========================================================================
+  describe("Client phrasings, failure handling and finance access", () => {
+    it("C: keeps a customer draft across the client's separate messages and saves only on confirm", async () => {
+      const conv = randomUUID();
+      const t1 = await askAdmin("I want to create a customer", conv);
+      expect(t1?.message).toContain("Customer draft — not saved");
+      expect(t1?.message).toContain("Missing details");
+      await askAdmin("Kishore Kannan", conv);
+      await askAdmin("customer type is individual", conv);
+      const t4 = await askAdmin("phone number is 9876543210", conv);
+      expect(t4?.message).toContain("Name: Kishore Kannan");
+      expect(t4?.message).toContain("Type: Individual");
+      expect(t4?.message).toContain("Phone: 9876543210");
+      expect(t4?.message).toContain("Customer draft — not saved");
+      expect(await Customer.findOne({ tenantId, "header.name": "Kishore Kannan" })).toBeNull();
+      const saved = await askAdmin("confirm", conv);
+      expect(saved?.structured?.type).toBe("customer_saved");
+      const persisted: any = await Customer.findOne({ tenantId, "header.name": "Kishore Kannan" }).lean();
+      expect(persisted?.contact_details?.phone).toBe("9876543210");
+      expect(persisted?.header?.is_company).toBe(false);
+    });
+
+    it("D: proposes the client's natural role-change phrasing, confirms, verifies and audits", async () => {
+      const meera = await User.create({ tenantId, name: "Meera Nair", email: "meera@aupulens.test", phone: "9876500001", role: "sales", userRole: "sales-manager", password: "hashed_dummy_password" });
+      const conv = randomUUID();
+      // A wrong "from" role is reported instead of proposing an overwrite.
+      await expect(askAdmin("change Meera Nair from HR Manager to Admin", conv)).rejects.toThrow(/currently has the role Sales Manager, not HR Manager/);
+      const proposal = await askAdmin("change Meera Nair's role from Sales Manager to Admin", conv);
+      expect(proposal?.structured).toMatchObject({ type: "role_change_proposal", userName: "Meera Nair", currentRoleLabel: "Sales Manager", proposedRoleLabel: "Admin" });
+      expect((await User.findById(meera._id).lean())?.userRole).toBe("sales-manager");
+      const done = await askAdmin("confirm role change", conv);
+      expect(done?.message).toContain('Successfully updated role for user "Meera Nair" to Admin');
+      expect((await User.findById(meera._id).lean())?.userRole).toBe("admin");
+      expect(await CrmAuditLog.countDocuments({ tenantId, record_type: "User", record_id: meera._id, new_value: "admin" })).toBe(1);
+    });
+
+    it("E: a failed role write is reported as not applied, leaves no audit, and can be retried once", async () => {
+      const ravi = await User.create({ tenantId, name: "Ravi Iyer", email: "ravi@aupulens.test", phone: "9876500002", role: "sales", userRole: "sales-executive", password: "hashed_dummy_password" });
+      const conv = randomUUID();
+      await askAdmin("promote Ravi Iyer to sales manager", conv);
+      const save = vi.spyOn(User.prototype, "save").mockRejectedValueOnce(new Error("write failed"));
+      await expect(askAdmin("confirm role change", conv)).rejects.toMatchObject({ code: "ACTION_FAILED", message: expect.stringContaining("NOT applied") });
+      save.mockRestore();
+      expect((await User.findById(ravi._id).lean())?.userRole).toBe("sales-executive");
+      expect(await CrmAuditLog.countDocuments({ tenantId, record_type: "User", record_id: ravi._id })).toBe(0);
+      const retry = await askAdmin("confirm role change", conv);
+      expect(retry?.structured?.type).toBe("role_changed");
+      expect((await User.findById(ravi._id).lean())?.userRole).toBe("sales-manager");
+      expect(await CrmAuditLog.countDocuments({ tenantId, record_type: "User", record_id: ravi._id })).toBe(1);
+      // Retry after success does not execute twice.
+      await expect(askAdmin("confirm role change", conv)).rejects.toMatchObject({ code: "MISSING_FIELD" });
+      expect(await CrmAuditLog.countDocuments({ tenantId, record_type: "User", record_id: ravi._id })).toBe(1);
+    });
+
+    it("E: action rejections reach the user with their real reason, not a generic error", () => {
+      const failure = safeErpError(new CommandActionError('Multiple users match "kishore": …'), "req-1");
+      expect(failure.status).toBe(400);
+      expect(failure.body.message).toContain("Multiple users match");
+    });
+
+    it("B: reports period, COGS, and trial balance from the posted ledger", async () => {
+      const cogsAcc = await Account.create({ tenantId, code: "5101", name: "Cost of Goods Sold", account_type: "expense_direct_cost", internal_group: "expense", normal_balance: "debit" });
+      const bank: any = await Account.findOne({ tenantId, code: "1001" }).lean();
+      await JournalEntry.create({
+        tenantId, header: { name: "JV-COGS-001", date: new Date(), ref: "COGS", journalType: "purchase" },
+        lineIds: [{ accountId: cogsAcc._id, debit: 30000, credit: 0 }, { accountId: bank._id, debit: 0, credit: 30000 }],
+        totals: { currencyId: "INR", amountUntaxed: 30000, amountTax: 0, amountTotal: 30000 }, status: DOCUMENT_STATUS.POSTED, createdBy: adminUserId,
+      });
+      const report = await buildPostedJournalReport({ tenantId });
+      const res = await askAdmin("are we in profit or loss?");
+      expect(res?.message).toContain("all posted entries to date");
+      expect(res?.message).toContain("Cost of goods sold: ₹30,000");
+      expect(res?.message).toContain(`Gross profit: ₹${(report.income.total - 30000).toLocaleString("en-IN")}`);
+      expect(res?.message).toContain("Trial balance verification: Balanced");
+      expect(res?.structured).toMatchObject({ type: "profit_loss", costOfGoodsSold: 30000, trialBalanceBalanced: true, netProfit: report.income.total - report.expense.total });
+      const year = await askAdmin("profit and loss this year");
+      expect(year?.message).toContain(`${new Date().getUTCFullYear()} to date`);
+      expect((year?.structured as any)?.period?.from).toBeDefined();
+    });
+
+    it("B: income without posted expenses is never reported as profit", async () => {
+      const t = `pl-${randomUUID()}`;
+      await Organization.create({ name: "Income Only", subdomain: t, ownerUserId: adminUserId, tier: "enterprise", subscriptionStatus: "active" });
+      invalidateEntitlementsCache(t);
+      const inc = await Account.create({ tenantId: t, code: "4001", name: "Sales", account_type: "income", internal_group: "income", normal_balance: "credit" });
+      const bank = await Account.create({ tenantId: t, code: "1001", name: "Bank", account_type: "asset_cash", internal_group: "asset", normal_balance: "debit" });
+      await JournalEntry.create({
+        tenantId: t, header: { name: "JV-1", date: new Date(), ref: "Sale", journalType: "sale" },
+        lineIds: [{ accountId: bank._id, debit: 50000, credit: 0 }, { accountId: inc._id, debit: 0, credit: 50000 }],
+        totals: { currencyId: "INR", amountUntaxed: 50000, amountTax: 0, amountTotal: 50000 }, status: DOCUMENT_STATUS.POSTED, createdBy: adminUserId,
+      });
+      const res = await tryErpAssistant({ tenantId: t, userId: adminUserId, role: "admin", module: "admin", conversationId: randomUUID(), text: "is the company in profit or loss?", requestId: randomUUID() });
+      expect(res?.message).toContain("cannot be confirmed");
+      expect(res?.message).toContain("No expenses have been posted");
+      expect(res?.message).not.toMatch(/Net profit/);
+      expect(res?.structured).toMatchObject({ type: "profit_loss", status: "incomplete_data", netProfit: 0, isProfitable: false });
+    });
+
+    it("B/E: finance role gets the ledger answer; a disabled finance module is denied", async () => {
+      const financeUserId = new mongoose.Types.ObjectId().toString();
+      const fin = await tryErpAssistant({ tenantId, userId: financeUserId, role: "finance", module: "finance", conversationId: randomUUID(), text: "are we profitable?", requestId: randomUUID() });
+      expect(fin?.structured?.type).toBe("profit_loss");
+      const t = `nofin-${randomUUID()}`;
+      await Organization.create({ name: "No Finance", subdomain: t, ownerUserId: adminUserId, tier: "enterprise", subscriptionStatus: "active", settings: { enabledModules: ["sales"] } });
+      invalidateEntitlementsCache(t);
+      await expect(tryErpAssistant({ tenantId: t, userId: adminUserId, role: "admin", module: "admin", conversationId: randomUUID(), text: "are we in profit or loss?", requestId: randomUUID() }))
+        .rejects.toMatchObject({ code: "PERMISSION_DENIED", message: expect.stringContaining("not enabled") });
+    });
+  });
+});
+
+describe("Remaining fixes: topic changes, uncertain outcomes, module gates, IST periods", () => {
+  it("A: an old subject is not reused after the conversation moves to another topic", async () => {
+    const conv = randomUUID();
+    await askAdmin("how many invoices are overdue?", conv);
+    expect(await askAdmin("how many employees do we have?", conv)).toBeNull(); // handled elsewhere
+    const res = await askAdmin("total how many do we have?", conv);
+    expect(res?.message).toContain("Which records should I count");
+    const conv2 = randomUUID();
+    await askAdmin("how many invoices are overdue?", conv2);
+    await askAdmin("what is my organization name?", conv2); // a non-query ERP answer also changes the subject
+    expect((await askAdmin("how many are paid?", conv2))?.message).toContain("Which records should I count");
+    expect(((await ChatHistory.findOne({ tenantId, conversationId: conv2 }).lean()) as any)?.lastErpQuery).toBeUndefined();
+  });
+
+  it("E: when the outcome is uncertain the assistant claims neither success nor failure and never re-runs it", async () => {
+    const anu = await User.create({ tenantId, name: "Anu Menon", email: "anu@aupulens.test", phone: "9876500003", role: "sales", userRole: "sales-executive", password: "hashed_dummy_password" });
+    const conv = randomUUID();
+    await askAdmin("promote Anu Menon to sales manager", conv);
+    const audit = vi.spyOn(CrmAuditLog, "create").mockRejectedValueOnce(new Error("audit store down"));
+    const err: any = await askAdmin("confirm role change", conv).catch(e => e);
+    audit.mockRestore();
+    expect(err.code).toBe("ACTION_UNCERTAIN");
+    expect(err.message).toContain("could not be fully confirmed");
+    expect(err.message).toContain("audit record could not be written");
+    expect(err.message).not.toMatch(/Successfully|NOT applied/);
+    expect((await User.findById(anu._id).lean())?.userRole).toBe("sales-manager"); // it did persist
+    await expect(askAdmin("confirm role change", conv)).rejects.toMatchObject({ code: "BUSINESS_RULE" }); // locked: no re-run
+    expect(await CrmAuditLog.countDocuments({ tenantId, record_type: "User", record_id: anu._id })).toBe(0);
+  });
+
+  it("E: a disabled Sales module blocks record queries and customer drafts", async () => {
+    const t = `nosales-${randomUUID()}`;
+    await Organization.create({ name: "No Sales", subdomain: t, ownerUserId: adminUserId, tier: "enterprise", subscriptionStatus: "active", settings: { enabledModules: ["finance"] } });
+    invalidateEntitlementsCache(t);
+    const ask = (text: string) => tryErpAssistant({ tenantId: t, userId: adminUserId, role: "admin", module: "admin", conversationId: randomUUID(), text, requestId: randomUUID() });
+    await expect(ask("how many invoices are overdue?")).rejects.toMatchObject({ code: "PERMISSION_DENIED", message: expect.stringContaining("not enabled") });
+    await expect(ask("create a customer named Test Co")).rejects.toMatchObject({ code: "PERMISSION_DENIED" });
+  });
+
+  it("B: 'last month' uses IST day boundaries for ledger entries and the invoice fallback", async () => {
+    const now = new Date();
+    const ist = new Date(now.getTime() + 330 * 60000);
+    const thisMonthStart = new Date(Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), 1) - 330 * 60000); // 00:00 IST on the 1st
+    const lastDay2330 = new Date(thisMonthStart.getTime() - 30 * 60000); // 23:30 IST, last day of last month
+    const firstDay0030 = new Date(thisMonthStart.getTime() + 30 * 60000); // 00:30 IST, this month
+    const t = `ist-${randomUUID()}`;
+    await Organization.create({ name: "IST Org", subdomain: t, ownerUserId: adminUserId, tier: "enterprise", subscriptionStatus: "active" });
+    invalidateEntitlementsCache(t);
+    const [inc, exp, bank] = await Account.create([
+      { tenantId: t, code: "4001", name: "Sales", account_type: "income", internal_group: "income", normal_balance: "credit" },
+      { tenantId: t, code: "5001", name: "Rent", account_type: "expense", internal_group: "expense", normal_balance: "debit" },
+      { tenantId: t, code: "1001", name: "Bank", account_type: "asset_cash", internal_group: "asset", normal_balance: "debit" },
+    ]);
+    const je = (name: string, date: Date, debit: any, credit: any, amount: number) => ({
+      tenantId: t, header: { name, date, ref: name, journalType: "general" }, status: DOCUMENT_STATUS.POSTED, createdBy: adminUserId,
+      lineIds: [{ accountId: debit._id, debit: amount, credit: 0 }, { accountId: credit._id, debit: 0, credit: amount }],
+      totals: { currencyId: "INR", amountUntaxed: amount, amountTax: 0, amountTotal: amount },
+    });
+    await JournalEntry.create([je("IN-LAST", lastDay2330, bank, inc, 1000), je("EX-LAST", lastDay2330, exp, bank, 100), je("IN-THIS", firstDay0030, bank, inc, 5000)]);
+    const ask = (tenant: string, text: string) => tryErpAssistant({ tenantId: tenant, userId: adminUserId, role: "admin", module: "admin", conversationId: randomUUID(), text, requestId: randomUUID() });
+    const res = await ask(t, "P&L last month");
+    expect(res?.structured).toMatchObject({ type: "profit_loss", revenue: 1000, expenses: 100, netProfit: 900 });
+
+    // Invoice fallback (no posted ledger): an invoice late on the period's last IST day is included.
+    const t2 = `ist-inv-${randomUUID()}`;
+    await Organization.create({ name: "IST Inv", subdomain: t2, ownerUserId: adminUserId, tier: "enterprise", subscriptionStatus: "active" });
+    invalidateEntitlementsCache(t2);
+    const cust = await Customer.create({ tenantId: t2, createdBy: adminUserId, header: { name: "C", displayName: "C" } });
+    const issued: any = await SalesInvoice.findOne({ tenantId, status: { $nin: ["draft", "cancelled"] } }).lean();
+    const { _id, number, ...rest } = issued;
+    await SalesInvoice.create([
+      { ...rest, tenantId: t2, customerId: cust._id, number: "INV-IST-1", invoiceDate: lastDay2330, totalAmount: 700 },
+      { ...rest, tenantId: t2, customerId: cust._id, number: "INV-IST-2", invoiceDate: firstDay0030, totalAmount: 9000 },
+    ]);
+    const inv = await ask(t2, "P&L last month");
+    expect(inv?.structured).toMatchObject({ status: "incomplete_data", revenue: 700, invoiceCount: 1 });
+  });
+});
+
+describe("Customer save failures keep the draft recoverable without duplicates", () => {
+  it("a failed write is reported as NOT saved, unlocks the draft, and a retry saves exactly once", async () => {
+    const conv = randomUUID();
+    await askAdmin("create a customer named Retry Traders, company", conv);
+    const create = vi.spyOn(Customer, "create").mockRejectedValueOnce(new Error("write failed"));
+    await expect(askAdmin("confirm customer", conv)).rejects.toMatchObject({ code: "ACTION_FAILED", message: expect.stringContaining("NOT saved") });
+    create.mockRestore();
+    expect(await Customer.countDocuments({ tenantId, "header.name": "Retry Traders" })).toBe(0);
+    const saved = await askAdmin("confirm customer", conv);
+    expect(saved?.structured?.type).toBe("customer_saved");
+    const [count, audits] = await Promise.all([
+      Customer.countDocuments({ tenantId, "header.name": "Retry Traders" }),
+      CrmAuditLog.countDocuments({ tenantId, record_type: "Customer", new_value: "Retry Traders (Company)" }),
+    ]);
+    expect([count, audits]).toEqual([1, 1]);
+    await expect(askAdmin("confirm customer", conv)).rejects.toMatchObject({ code: "MISSING_FIELD" }); // no second save
+    expect(await Customer.countDocuments({ tenantId, "header.name": "Retry Traders" })).toBe(1);
+  });
+
+  it("an unknown outcome keeps the lock so a retry can never create a second record", async () => {
+    const conv = randomUUID();
+    await askAdmin("create a customer named Unknown Outcome Ltd, company", conv);
+    const create = vi.spyOn(Customer, "create").mockRejectedValueOnce(new Error("timeout"));
+    const exists = vi.spyOn(Customer, "exists").mockRejectedValueOnce(new Error("db unreachable") as any);
+    await expect(askAdmin("confirm customer", conv)).rejects.toMatchObject({ code: "ACTION_UNCERTAIN" });
+    create.mockRestore(); exists.mockRestore();
+    await expect(askAdmin("confirm customer", conv)).rejects.toMatchObject({ code: "BUSINESS_RULE" });
+    expect(await Customer.countDocuments({ tenantId, "header.name": "Unknown Outcome Ltd" })).toBe(0);
+  });
+});
+
+describe("Truthful outcomes and stale sensitive actions", () => {
+  it("a customer saved before its audit write failed is reported as saved, and a retry creates nothing", async () => {
+    const conv = randomUUID();
+    await askAdmin("create a customer named Partial Save Co, company", conv);
+    const audit = vi.spyOn(CrmAuditLog, "create").mockRejectedValueOnce(new Error("audit store down"));
+    await expect(askAdmin("confirm customer", conv)).rejects.toMatchObject({ code: "ACTION_PARTIAL", message: expect.stringContaining("WAS saved") });
+    audit.mockRestore();
+    await expect(askAdmin("confirm customer", conv)).rejects.toMatchObject({ code: "BUSINESS_RULE" });
+    expect(await Customer.countDocuments({ tenantId, "header.name": "Partial Save Co" })).toBe(1);
+  });
+
+  it("an expired role-change proposal is never executed from chat", async () => {
+    const leo = await User.create({ tenantId, name: "Leo Paul", email: "leo@aupulens.test", phone: "9876500004", role: "sales", userRole: "sales-executive", password: "hashed_dummy_password" });
+    const conv = randomUUID();
+    const proposal = await askAdmin("promote Leo Paul to sales manager", conv);
+    const proposalId = (proposal?.structured as any).proposalId;
+    await AiCommandProposal.updateOne({ _id: proposalId }, { $set: { expiresAt: new Date(Date.now() - 1000) } });
+    await expect(askAdmin("confirm role change", conv)).rejects.toMatchObject({ code: "BUSINESS_RULE", message: expect.stringContaining("expired") });
+    expect((await User.findById(leo._id).lean())?.userRole).toBe("sales-executive");
+    expect(((await AiCommandProposal.findById(proposalId).lean()) as any)?.status).toBe("expired");
+    expect(await CrmAuditLog.countDocuments({ tenantId, record_type: "User", record_id: leo._id })).toBe(0);
   });
 });

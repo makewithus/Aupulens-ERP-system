@@ -5,12 +5,14 @@
  * AI call (invalid Azure deployment name). Unset it so they fall back to the
  * real Azure chat deployment. Idempotent — safe to re-run.
  *
- * Run: npx tsx scripts/migrate-clear-stale-ai-model.ts
+ * Run: npx tsx scripts/migrate-clear-stale-ai-model.ts --confirm-db=<database name>
  */
 import "dotenv/config";
+import { assertScriptTarget } from "./safety";
 import mongoose from "mongoose";
 
 async function main() {
+  assertScriptTarget({ devOnly: false });
   await mongoose.connect(process.env.MONGODB_URI as string);
   const Organization = (await import("../models/admin/Organization")).default;
 

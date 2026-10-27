@@ -11,6 +11,7 @@
  * Requires MONGODB_URI in .env (same as the running app).
  */
 import "dotenv/config";
+import { assertScriptTarget } from "./safety";
 import mongoose from "mongoose";
 import connectDB from "../lib/db";
 
@@ -702,6 +703,7 @@ async function ensurePaymentCustomField() {
 }
 
 async function main() {
+  assertScriptTarget({ devOnly: true });
   await connectDB();
   console.log("Connected. Seeding demo data for tenant:", TENANT_ID, "\n");
 

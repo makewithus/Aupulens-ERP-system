@@ -1,6 +1,6 @@
 import { SalesInvoice } from "@/models/sales/SalesInvoice";
 import { issuedInvoiceFilter } from "@/lib/sales/invoiceEligibility";
-import { tryErpAssistant, safeErpError, providerFailure } from "@/lib/ai/erpAssistant";
+import { tryErpAssistant, safeErpError, providerFailure, clearErpSubject } from "@/lib/ai/erpAssistant";
 import { getCompletedExchange, loadConversationContext, saveCompletedExchange } from "@/lib/ai/conversationContext";
 import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/auth';
@@ -73,6 +73,8 @@ export async function POST(request: NextRequest) {
         if (body.stream) return new Response(erp.message, { headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", "x-conversation-id": erp.conversationId } });
         return NextResponse.json(erp);
       }
+    } else {
+      await clearErpSubject({ tenantId, userId, module: "sales", conversationId });
     }
 
     const data = await fetchSalesData(tenantId);

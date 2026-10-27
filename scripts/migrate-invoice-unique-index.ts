@@ -18,12 +18,14 @@
  * Usage: npx tsx scripts/migrate-invoice-unique-index.ts
  */
 import "dotenv/config";
+import { assertScriptTarget } from "./safety";
 import mongoose from "mongoose";
 import connectDB from "../lib/db";
 
 const INDEX_NAME = "tenantId_1_name_1";
 
 async function main() {
+  assertScriptTarget({ devOnly: false });
   await connectDB();
   const db = mongoose.connection.db!;
   const invoices = db.collection("invoices");

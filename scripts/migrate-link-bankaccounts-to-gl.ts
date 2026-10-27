@@ -23,12 +23,14 @@
  * Usage: npx tsx scripts/migrate-fix-account-legacy-code-index.ts && npx tsx scripts/migrate-link-bankaccounts-to-gl.ts
  */
 import "dotenv/config";
+import { assertScriptTarget } from "./safety";
 import connectDB from "../lib/db";
 import BankAccount from "../models/finance/BankAccount";
 import Account from "../models/finance/Account";
 import AccountType from "../models/finance/AccountType";
 
 async function main() {
+  assertScriptTarget({ devOnly: false });
   await connectDB();
 
   const orphaned = await BankAccount.find({ glAccountId: { $exists: false } });

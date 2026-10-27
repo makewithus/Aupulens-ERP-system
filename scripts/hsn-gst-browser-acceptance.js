@@ -18,7 +18,8 @@ function assert(condition, message) {
 }
 
 async function seed() {
-  assert(/browser_qa/.test(MONGODB_URI), `Refusing to seed non-QA database: ${MONGODB_URI}`);
+  // This drops the database, so it must be a LOCAL browser-QA database (never echo the URI: it may hold credentials).
+  assert(/^mongodb:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?\/[A-Za-z0-9_-]*browser_qa[A-Za-z0-9_-]*(?:\?[^@]*)?$/.test(MONGODB_URI), "Refusing to seed: MONGODB_URI must be a local *browser_qa* database.");
   const client = new MongoClient(MONGODB_URI);
   await client.connect();
   const db = client.db();

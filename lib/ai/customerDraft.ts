@@ -1,3 +1,4 @@
+import mongoose from "mongoose";
 import Customer from "@/models/sales/Customer";
 import AiCommandProposal from "@/models/ai/AiCommandProposal";
 import CrmAuditLog from "@/models/crm/CrmAuditLog";
@@ -55,7 +56,8 @@ export function extractCustomerFields(text: string): Partial<CustomerDraftParams
   }
 
   // Check phone / mobile
-  const explicitPhone = q.match(/\b(?:phone|mobile|tel|contact(?:\s+number)?)\s*(?:is|:|=)?\s*([+0-9\s-]{1,25})/i);
+  // "phone number is 98…" / "mobile no. 98…": the capture must start at the number, not at a space.
+  const explicitPhone = q.match(/\b(?:phone|mobile|tel|contact)(?:\s+(?:number|no\.?))?\s*(?:is|:|=)?\s*([+0-9][+0-9\s-]{0,24})/i);
   if (explicitPhone) {
     const raw = explicitPhone[1].trim();
     if (validateCustomerPhone(raw)) {
@@ -98,17 +100,20 @@ export function extractCustomerFields(text: string): Partial<CustomerDraftParams
   const nameExplicit = q.match(/\b(?:names?|named|customer\s+names?|customer\s+named)\b\s*(?:is|:|=)?\s*([^,.\n]+?)(?=\s*(?:,|\band\b|\bwith\b|\bphone\b|\bemail\b|\btype\b|$))/i);
   if (nameExplicit) {
     fields.name = nameExplicit[1].trim().replace(/^['"]|['"]$/g, "");
-  } else if (/\bcustomer\b/i.test(q)) {
-    const afterCustomer = q.match(/\b(?:create|make|add|new|draft|prepare|register)\s+(?:an?\s+)?customer\s+(?:(?:named|names|name|called|for)\s+)?([^,.\n]+?)(?=\s*(?:,|\band\b|\bwith\b|\bphone\b|\bemail\b|\btype\b|$))/i);
+  } else if (/\b(?:customer|client)\b/i.test(q)) {
+    const afterCustomer = q.match(/\b(?:create|make|add|new|draft|prepare|register)\s+(?:an?\s+)?(?:new\s+)?(?:customer|client)\s+(?:(?:named|names|name|called|for)\s+)?([^,.\n]+?)(?=\s*(?:,|\band\b|\bwith\b|\bphone\b|\bemail\b|\btype\b|$))/i);
     if (afterCustomer) {
       fields.name = afterCustomer[1].trim().replace(/^['"]|['"]$/g, "");
     }
-  } else if (!fields.email && !fields.phone && fields.is_company === undefined && !q.includes("confirm") && !q.includes("cancel")) {
-    // A standalone name string like "kishore k" or "Kishore Kumar"
-    const cleaned = q.replace(/^name\s+(?:is\s+)?/i, "").trim().replace(/[.!]$/, "");
-    if (/^[A-Za-z0-9\s.&'-]{2,80}$/.test(cleaned) && !/^(?:yes|no|confirm|save|cancel|show|list)$/i.test(cleaned)) {
-      fields.name = cleaned;
-    }
+  } else if (!q.includes("confirm") && !q.includes("cancel")) {
+    // A bare name, alone ("Kishore K") or beside other details ("Kishore K, individual, 98…"): the one segment
+    // that is not a type, contact detail, or a question/command.
+    const name = q.split(/,|;|\n/).map(s => s.trim().replace(/^name\s+(?:is\s+)?/i, "").replace(/[.!]$/, "")).find(s =>
+      /^[A-Za-z0-9\s.&'-]{2,80}$/.test(s) && /[A-Za-z]/.test(s) && !/^\+?[0-9\s-]+$/.test(s) &&
+      !/^(?:an?\s+)?(?:individual|person|company|business|firm|enterprise|corporate|sole\s+proprietor(?:ship)?)$/i.test(s) &&
+      !/\b(?:phone|mobile|tel|contact|email|gstin|pan|type)\b/i.test(s) &&
+      !/^(?:yes|no|ok|okay|confirm|save|cancel|how|what|which|who|when|where|why|show|list|find|get|is|are|do|does|can|please|create|make|add)\b/i.test(s));
+    if (name) fields.name = name;
   }
 
   return fields;
@@ -288,8 +293,54 @@ export async function confirmCustomerDraft(scope: Scope, proposalId: string) {
   const isCompany = params.is_company ?? false;
   const name = params.name.trim();
 
-  // Create real customer
-  const doc = await Customer.create({
+  // Create real customer. The id is fixed up front so a failed create can be checked: absent → safe to retry.
+  const customerId = new mongoose.Types.ObjectId();
+  let doc: any;
+  try {
+    doc = await createDraftCustomer(customerId, scope, params, name, isCompany);
+  } catch {
+    const exists = await Customer.exists({ _id: customerId, tenantId: scope.tenantId }).catch(() => undefined);
+    if (exists === null) {
+      await AiCommandProposal.updateOne({ _id: proposalId }, { $unset: { "params.executing": "" } });
+      throw new ErpToolError("ACTION_FAILED", `Customer "${name}" was NOT saved because the database write failed. Your draft is kept — reply "confirm customer" to retry or "cancel customer".`, 409);
+    }
+    if (!exists) {
+      // Unknown outcome: keep the lock so a retry can never create a second record.
+      throw new ErpToolError("ACTION_UNCERTAIN", `Saving customer "${name}" could not be confirmed. It will not be retried automatically; please check the Customers page.`, 409);
+    }
+    doc = await Customer.findOne({ _id: customerId, tenantId: scope.tenantId });
+  }
+
+  try {
+    await CrmAuditLog.create({
+      tenantId: scope.tenantId,
+      user_id: scope.userId,
+      action: "created",
+      record_type: "Customer",
+      record_id: doc._id,
+      new_value: `${name} (${isCompany ? "Company" : "Individual"})`,
+    });
+
+    locked.status = A.EXECUTED;
+    locked.resultRef = String(doc._id);
+    locked.executedAt = new Date();
+    await locked.save();
+  } catch {
+    // The customer exists; say so. The draft stays locked, so a retry cannot create a second record.
+    throw new ErpToolError("ACTION_PARTIAL", `Customer "${name}" WAS saved, but its audit record or draft status could not be recorded. Do not create it again; please ask an administrator to review the audit log.`, 409);
+  }
+
+  return {
+    customerId: String(doc._id),
+    name: doc.header.name,
+    isCompany: doc.header.is_company,
+    route: "/sales/customers",
+  };
+}
+
+function createDraftCustomer(_id: mongoose.Types.ObjectId, scope: Scope, params: CustomerDraftParams, name: string, isCompany: boolean) {
+  return Customer.create({
+    _id,
     tenantId: scope.tenantId,
     createdBy: scope.userId,
     header: {
@@ -309,27 +360,6 @@ export async function confirmCustomerDraft(scope: Scope, proposalId: string) {
     pan: params.pan || undefined,
     currency: params.currency || "INR",
   });
-
-  await CrmAuditLog.create({
-    tenantId: scope.tenantId,
-    user_id: scope.userId,
-    action: "created",
-    record_type: "Customer",
-    record_id: doc._id,
-    new_value: `${name} (${isCompany ? "Company" : "Individual"})`,
-  });
-
-  locked.status = A.EXECUTED;
-  locked.resultRef = String(doc._id);
-  locked.executedAt = new Date();
-  await locked.save();
-
-  return {
-    customerId: String(doc._id),
-    name: doc.header.name,
-    isCompany: doc.header.is_company,
-    route: "/sales/customers",
-  };
 }
 
 export async function cancelCustomerDraft(scope: Scope, proposalId: string) {

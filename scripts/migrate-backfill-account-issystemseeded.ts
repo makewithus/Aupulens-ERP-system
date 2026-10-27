@@ -16,6 +16,7 @@
  * Usage: npx tsx scripts/migrate-backfill-account-issystemseeded.ts
  */
 import "dotenv/config";
+import { assertScriptTarget } from "./safety";
 import connectDB from "../lib/db";
 import Account from "../models/finance/Account";
 
@@ -28,6 +29,7 @@ const SEEDED_CODES = [
 ];
 
 async function main() {
+  assertScriptTarget({ devOnly: false });
   await connectDB();
 
   const result = await Account.updateMany(

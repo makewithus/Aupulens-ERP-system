@@ -1,4 +1,5 @@
 import fs from "fs";
+import { assertScriptTarget } from "./safety";
 import connectDB from "@/lib/db";
 import HsnSacReference from "@/models/tax/HsnSacReference";
 
@@ -44,6 +45,7 @@ async function main() {
     if (!(field in index)) throw new Error(`Missing required CSV column: ${field}`);
   }
 
+  assertScriptTarget({ devOnly: false });
   await connectDB();
   let count = 0;
   for (const line of lines) {

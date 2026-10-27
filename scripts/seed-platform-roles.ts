@@ -12,15 +12,23 @@
  * docs/admin/OPEN_QUESTIONS.md #6. Correcting it is a one-file change in
  * that shared module, never a code change, per Hard Rule 6.
  *
- * Usage: npx tsx scripts/seed-platform-roles.ts
+ * REPLACES each admin role's capabilities (removing any edited in the database), so it is development-only by default.
+ *
+ * Usage (non-production): npx tsx scripts/seed-platform-roles.ts --confirm-db=<database>
+ * Production bootstrap or an approved permission-matrix change only, with ALL of:
+ *   1. written approval from the platform/security owner for the capability changes;
+ *   2. a fresh backup/export of the admin-role collection taken just before the run;
+ *   3. npx tsx scripts/seed-platform-roles.ts --confirm-db=<production database> --approved-production-roles-overwrite
  */
 import "dotenv/config";
+import { assertScriptTarget } from "./safety";
 import mongoose from "mongoose";
 import connectDB from "../lib/db";
 import AdminRole from "../models/platform/AdminRole";
 import { ROLE_MATRIX } from "../lib/platform/auth/roleMatrix";
 
 async function main() {
+  assertScriptTarget({ devOnly: true, productionOverrideFlag: "--approved-production-roles-overwrite" });
   await connectDB();
   for (const [role, { capabilities, description }] of Object.entries(ROLE_MATRIX)) {
     await AdminRole.findOneAndUpdate(

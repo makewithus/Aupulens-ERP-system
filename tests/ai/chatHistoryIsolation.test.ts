@@ -82,7 +82,8 @@ describe("finance/ai-assistant — cross-tenant AI memory isolation", () => {
     mockAuth.mockResolvedValue({ user: { id: "u", role: "finance", tenantId: "tenant-A" } });
     mockChatHistoryFindOne.mockReturnValue({ lean: () => Promise.resolve(null) });
 
-    await POST(req({ message: "what is profit?" }));
+    // Non-P&L question: profit/loss now answers from the posted ledger via tryErpAssistant.
+    await POST(req({ message: "what is our cash position?" }));
 
     const upsertFilter = mockChatHistoryUpsert.mock.calls[0][0];
     expect(upsertFilter.tenantId).toBe("tenant-A");

@@ -17,6 +17,7 @@
  * Reset: npx tsx scripts/reset-platform-demo.ts
  */
 import "dotenv/config";
+import { assertScriptTarget } from "./safety";
 import mongoose from "mongoose";
 import bcrypt from "bcryptjs";
 import connectDB from "../lib/db";
@@ -93,6 +94,7 @@ async function ensureBootstrapSeeds() {
 }
 
 async function main() {
+  assertScriptTarget({ devOnly: true });
   await connectDB();
   await ensureBootstrapSeeds();
 

@@ -26,6 +26,7 @@
  * Usage: npx tsx scripts/migrate-backfill-invoice-gl-postings.ts
  */
 import "dotenv/config";
+import { assertScriptTarget } from "./safety";
 import { SALES_INVOICE_STATUS } from "../lib/constants/statuses";
 import connectDB from "../lib/db";
 import { SalesInvoice } from "../models/sales/SalesInvoice";
@@ -57,6 +58,7 @@ function deriveSnapshot(invoice: any) {
 }
 
 async function main() {
+  assertScriptTarget({ devOnly: false });
   await connectDB();
 
   const invoices = await (SalesInvoice as any).find({

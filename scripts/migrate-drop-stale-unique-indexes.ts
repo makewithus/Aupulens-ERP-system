@@ -19,6 +19,7 @@
  * Usage: npx tsx scripts/migrate-drop-stale-unique-indexes.ts
  */
 import "dotenv/config";
+import { assertScriptTarget } from "./safety";
 import mongoose from "mongoose";
 import connectDB from "../lib/db";
 
@@ -40,6 +41,7 @@ const TARGETS: { collection: string; staleIndexName: string }[] = [
 ];
 
 async function main() {
+  assertScriptTarget({ devOnly: false });
   await connectDB();
   const db = mongoose.connection.db!;
 

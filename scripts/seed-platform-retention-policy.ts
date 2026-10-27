@@ -10,11 +10,13 @@
  * Usage: npx tsx scripts/seed-platform-retention-policy.ts
  */
 import "dotenv/config";
+import { assertScriptTarget } from "./safety";
 import mongoose from "mongoose";
 import connectDB from "../lib/db";
 import RetentionPolicy from "../models/platform/RetentionPolicy";
 
 async function main() {
+  assertScriptTarget({ devOnly: false });
   await connectDB();
   await RetentionPolicy.findOneAndUpdate(
     { isDefault: true },

@@ -8,12 +8,14 @@
  * Run: npx tsx scripts/migrate-seed-orgunits.ts <tenantId>
  */
 import "dotenv/config";
+import { assertScriptTarget } from "./safety";
 import mongoose from "mongoose";
 
 async function main() {
   const tenantId = process.argv[2];
   if (!tenantId) { console.error("Usage: npx tsx scripts/migrate-seed-orgunits.ts <tenantId>"); process.exit(1); }
 
+  assertScriptTarget({ devOnly: false });
   await mongoose.connect(process.env.MONGODB_URI as string);
   const OrgUnit = (await import("../models/admin/OrgUnit")).default;
   const Department = (await import("../models/hr/Department")).default;

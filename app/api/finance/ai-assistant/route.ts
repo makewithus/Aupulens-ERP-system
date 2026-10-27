@@ -1,4 +1,6 @@
 import { getCompletedExchange, loadConversationContext, saveCompletedExchange } from "@/lib/ai/conversationContext";
+import { tryErpAssistant, safeErpError } from "@/lib/ai/erpAssistant";
+import { parseErpIntent } from "@/lib/ai/erpIntent";
 import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/auth';
 import connectDB from '@/lib/db';
@@ -56,6 +58,18 @@ export async function POST(request: NextRequest) {
     conversationId = conversationContext.conversationId;
     const completedRetry = await getCompletedExchange({ tenantId, userId, module: "finance", conversationId, requestId });
     if (completedRetry) return NextResponse.json({ response: completedRetry, conversationId });
+
+    // Profit/loss questions are answered from the posted ledger, not LLM prose.
+    const plIntent = message ? parseErpIntent(message) : null;
+    if (plIntent && typeof plIntent === "object" && "type" in plIntent && plIntent.type === "profit_loss") {
+      try {
+        const erp = await tryErpAssistant({ text: message, tenantId, userId, role: session.user.role, module: "finance", conversationId, requestId, toolQuery: plIntent });
+        if (erp) return NextResponse.json(erp);
+      } catch (error) {
+        const failure = safeErpError(error, requestId);
+        return NextResponse.json({ ...failure.body, response: failure.body.message, conversationId }, { status: failure.status });
+      }
+    }
 
     // AI never auto-commits financial actions: if the message matches a known
     // destructive/financial intent, propose it and require explicit user

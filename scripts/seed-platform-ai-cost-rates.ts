@@ -9,12 +9,14 @@
  * Usage: npx tsx scripts/seed-platform-ai-cost-rates.ts
  */
 import "dotenv/config";
+import { assertScriptTarget } from "./safety";
 import mongoose from "mongoose";
 import connectDB from "../lib/db";
 import AiCostRate from "../models/platform/AiCostRate";
 
 async function main() {
   const model = process.env.AZURE_OPENAI_CHAT_DEPLOYMENT || "gpt-4o";
+  assertScriptTarget({ devOnly: false });
   await connectDB();
   await AiCostRate.findOneAndUpdate(
     { modelName: model },

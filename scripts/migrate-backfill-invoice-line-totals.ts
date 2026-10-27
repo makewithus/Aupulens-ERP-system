@@ -26,6 +26,7 @@
  * Usage: npx tsx scripts/migrate-backfill-invoice-line-totals.ts
  */
 import "dotenv/config";
+import { assertScriptTarget } from "./safety";
 import connectDB from "../lib/db";
 import { SalesInvoice } from "../models/sales/SalesInvoice";
 
@@ -44,6 +45,7 @@ function computeLineTotal(li: any, itemLevelDiscountPercent = 0): number {
 }
 
 async function main() {
+  assertScriptTarget({ devOnly: false });
   await connectDB();
 
   const invoices = await (SalesInvoice as any).find({
