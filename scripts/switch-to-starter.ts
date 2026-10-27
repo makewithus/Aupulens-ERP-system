@@ -2,11 +2,9 @@ import "dotenv/config";
 import dns from "dns";
 import mongoose from "mongoose";
 import connectDB from "../lib/db";
-import Organization from "../models/admin/Organization";
-import OrganizationEntitlement from "../models/platform/OrganizationEntitlement";
-import PlatformSubscription from "../models/platform/PlatformSubscription";
 import { invalidateEntitlementsCache } from "../lib/platform/entitlements/resolve";
 import { ORGANIZATION_TIER, PLAN_KEY } from "../lib/constants/statuses";
+import { PLAN_DEFINITIONS } from "../lib/platform/entitlements/planCatalog";
 
 try {
   const servers = dns.getServers();
@@ -19,34 +17,49 @@ async function run() {
   await connectDB();
   console.log("Connected to MongoDB:", mongoose.connection.name);
 
-  // 1. Reset entitlement to starter and clear pending changes
-  const entRes = await OrganizationEntitlement.updateOne(
+  const starterDef = PLAN_DEFINITIONS[PLAN_KEY.STARTER];
+  const starterModules = starterDef?.features?.modules ?? ["admin", "hr", "inventory"];
+
+  // 1. Raw update on organizationentitlements to bypass Mongoose strict schema stripping
+  const rawEnt = mongoose.connection.collection("organizationentitlements");
+  const entRes = await rawEnt.updateOne(
     { tenantId: "default-tenant" },
     {
       $set: {
         planKey: PLAN_KEY.STARTER,
         effectiveFrom: new Date(),
+        assignedAt: new Date(),
         updatedAt: new Date(),
       },
-      $unset: { pendingChange: "" },
+      $unset: {
+        pendingChange: "",
+        overrides: "",
+        modules: "",
+        paidAccessEndsAt: "",
+      },
     }
   );
-  console.log("Entitlement updated to Starter:", entRes.modifiedCount);
+  console.log("Raw entitlement updated to Starter:", entRes.modifiedCount);
 
-  // 2. Reset organization tier
-  const orgRes = await Organization.updateOne(
+  // 2. Reset organization tier, enabledModules, maxUsers, and aiCallsPerMonth to Starter limits
+  const rawOrg = mongoose.connection.collection("organizations");
+  const orgRes = await rawOrg.updateOne(
     { subdomain: "default-tenant" },
     {
       $set: {
         tier: ORGANIZATION_TIER.STARTER,
+        "settings.enabledModules": starterModules,
+        maxUsers: starterDef.features.maxUsers,
+        aiCallsPerMonth: starterDef.features.aiRequestsPerMonth,
         updatedAt: new Date(),
       },
     }
   );
-  console.log("Organization tier reset to starter:", orgRes.modifiedCount);
+  console.log("Raw organization tier and enabledModules reset to starter:", orgRes.modifiedCount);
 
   // 3. Clear active platform subscription contract
-  const subRes = await PlatformSubscription.deleteMany({
+  const rawSub = mongoose.connection.collection("platformsubscriptions");
+  const subRes = await rawSub.deleteMany({
     tenantId: "default-tenant",
   });
   console.log("PlatformSubscriptions cleared:", subRes.deletedCount);
@@ -54,7 +67,17 @@ async function run() {
   // 4. Invalidate memory cache
   invalidateEntitlementsCache("default-tenant");
 
-  console.log("SUCCESS: Workspace 'default-tenant' is now reset to Starter plan!");
+  // Check resolved state
+  const checkEnt = await rawEnt.findOne({ tenantId: "default-tenant" });
+  console.log("Verified entitlement fields in DB:");
+  console.log("  planKey:", checkEnt?.planKey);
+  console.log("  overrides:", checkEnt?.overrides);
+  console.log("  modules:", checkEnt?.modules);
+
+  const checkOrg = await rawOrg.findOne({ subdomain: "default-tenant" });
+  console.log("Verified org enabledModules:", checkOrg?.settings?.enabledModules);
+
+  console.log("SUCCESS: Workspace 'default-tenant' is now reset to Starter with exactly 3 modules:", starterModules);
   await mongoose.connection.close();
   process.exit(0);
 }
