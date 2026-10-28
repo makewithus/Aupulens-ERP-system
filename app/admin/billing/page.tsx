@@ -716,7 +716,7 @@ export default function CustomerBillingPortal() {
             </div>
 
             {/* Plan Catalog Comparison Grid */}
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-6 pt-2">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4 xl:gap-5 pt-2">
               {subData?.catalog
                 ?.filter((p) => !p.isCustom && p.key !== "free")
                 .map((plan) => {
@@ -745,10 +745,12 @@ export default function CustomerBillingPortal() {
                       )}
 
                       <CardHeader className="pb-4">
-                        <div className="flex items-center justify-between">
-                          <CardTitle className="text-xl font-bold">{plan.name}</CardTitle>
+                        <div className="flex flex-wrap items-center justify-between gap-1.5 min-h-[28px]">
+                          <CardTitle className="text-lg xl:text-xl font-bold mb-0 leading-tight">
+                            {plan.name}
+                          </CardTitle>
                           {isCurrent && (
-                            <Badge variant="secondary" className="text-[10px] uppercase font-bold">
+                            <Badge variant="secondary" className="text-[10px] uppercase font-bold shrink-0">
                               Current
                             </Badge>
                           )}
