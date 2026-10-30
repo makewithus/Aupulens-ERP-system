@@ -1,9 +1,11 @@
 import { NextResponse } from "next/server";
 import { requireTenantId } from "@/lib/auth/requireTenantId";
 import { auth } from "@/auth";
+import mongoose from "mongoose";
 import connectDB from "@/lib/db";
 import Stock from "@/models/inventory/Stock";
 import Product from "@/models/inventory/Product"; // Ensure Product model is registered
+import Warehouse from "@/models/inventory/Warehouse";
 import { checkNegativeStockGuard } from "@/lib/inventory/stockGuard";
 
 export async function GET(req: Request) {
@@ -54,7 +56,7 @@ export async function POST(req: Request) {
     }
 
     const body = await req.json();
-    const { productId, quantity, reference, notes, type } = body;
+    const { productId, quantity, reference, notes, type, warehouse } = body;
 
     if (!productId || quantity === undefined) {
       return NextResponse.json(
@@ -68,6 +70,34 @@ export async function POST(req: Request) {
     if (tenantIdGuard) return tenantIdGuard;
     const tenantId = session.user.tenantId;
 
+    if (!mongoose.isValidObjectId(productId)) {
+      return NextResponse.json({ error: "Invalid product ID format" }, { status: 400 });
+    }
+
+    const productExists = await Product.exists({ _id: productId, tenantId });
+    if (!productExists) {
+      return NextResponse.json({ error: "Product was not found in your workspace" }, { status: 400 });
+    }
+
+    let warehouseName = warehouse;
+    if (warehouse) {
+      const wh = await Warehouse.findOne({
+        tenantId,
+        $or: [
+          { name: warehouse },
+          { warehouseCode: warehouse },
+          ...(mongoose.isValidObjectId(warehouse) ? [{ _id: warehouse }] : []),
+        ],
+      }).select("name").lean<{ name?: string }>();
+      if (!wh) {
+        return NextResponse.json(
+          { error: `Warehouse "${warehouse}" was not found in your workspace` },
+          { status: 400 },
+        );
+      }
+      warehouseName = wh.name;
+    }
+
     const guard = await checkNegativeStockGuard(tenantId, productId, Number(quantity));
     if (guard.ok === false) {
       return NextResponse.json({ error: guard.message }, { status: 400 });
@@ -79,6 +109,7 @@ export async function POST(req: Request) {
       type: type || "adjustment",
       reference: reference || "Manual Adjustment",
       notes,
+      warehouse: warehouseName,
       tenantId,
       createdBy: session.user.id,
     });

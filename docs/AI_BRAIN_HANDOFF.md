@@ -2,7 +2,7 @@
 
 Read this and `CLAUDE.md` before any AI Brain work. Update it after every phase.
 
-Last updated: 2026-10-30, after Phase 4 batch 3 (purchase-order creation). Branch `akshit-dev`. Latest commit `45270959` (Phase 3b completion + Phase 4 reads); purchase orders are **uncommitted** (user commits).
+Last updated: 2026-10-30, after Phase 5 Finance (account lookup, journal lookup, financial summary & create_journal_entry). Branch `akshit-dev`. Latest commit `ff1d6c89` (Phase 4 batch 4); Phase 4 batch 5 and Phase 5 are **uncommitted** (user commits). Next: Phase 6 — HR, Projects, Manufacturing, Admin.
 
 ## Objective
 ONE central Brain for the whole Aupulens ERP (Sales, CRM, Finance, Inventory, Purchasing, Manufacturing, HR, Projects, Admin, future modules). Users read, combine, create and update data across modules in natural language, including multi-step requests. The Brain acts as the logged-in user: tenant isolation, role/module permissions, existing business logic, validation, confirmation, run-once, verification and audit always apply. No raw DB access. Nothing is enabled by default: every capability is individually reviewed and registered. DELETE stays disabled unless approved per tenant; money, deletes, role and settings changes always need explicit confirmation.
@@ -52,18 +52,21 @@ ONE central Brain for the whole Aupulens ERP (Sales, CRM, Finance, Inventory, Pu
 | 3b-4 CRM contacts + draft sales orders | **Done, committed `45270959`.** Phase 3b complete |
 | 4 batches 1-2: Inventory + Purchasing reads; Inventory/Finance chats reach the Brain | **Done, committed `45270959`.** |
 | 4 batch 3: draft purchase orders (`create_purchase_order`) | **Done, committed `57959e2b`.** `brain.test.ts` 82/82; real-model pilot passed |
-| 4 batch 4: goods receipts against POs (`create_goods_receipt`) | **Done, uncommitted.** `brain.test.ts` 90/90; stock strictly untouched before human QC/posting |
-| 4 batch 5: stock adjustments | **Next** (see "Next step") |
-| 5 Wave 3: Finance (ledger-balance checks, always confirmed) | Pending |
-| 6 Wave 4: HR, Projects, Manufacturing, Admin | Pending |
+| 4 batch 4: goods receipts against POs (`create_goods_receipt`) | **Done, committed `ff1d6c89`.** `brain.test.ts` 90/90; stock strictly untouched before human QC/posting |
+| 4 batch 5: stock adjustments (`create_stock_adjustment`) | **Done, uncommitted.** `brain.test.ts` 105/105; stock adjustments verified; Phase 4 complete |
+| 4 Inventory & Purchasing (Phase 4 overall) | **Done.** Reads, draft POs, draft goods receipts, stock adjustments complete (internal transfers/scrap remain future scope) |
+| 5 Wave 3: Finance (ledger reads, balance checks, draft journal entries) | **Done, uncommitted.** `brain.test.ts` 116/116 (+11); 4-file suite 154/154 passed |
+| 6 Wave 4: HR, Projects, Manufacturing, Admin | **Next** (see "Next step") |
 | 7 Polish: conversation memory, plan card UI, autonomy settings, real-model pilot | Pending (pilot recommended now: Sales + CRM is usable) |
 
 ## What the Brain can do today
 - **Reads:**
   - Sales: `erp_query` (invoices, quotes, sales orders, customers, products), `sales_lookup` (payments, subscriptions, delivery challans; payments and subscriptions link to `customerId`), `get_customer`.
   - CRM: `crm_lookup` (leads, opportunities, accounts, cases, campaigns, contracts, tasks; with account, lead, opportunity, campaign and case links).
+  - Inventory: `inventory_lookup` (warehouses, products, transfers, receipts, deliveries), `stock_level`.
+  - Finance: `purchase_lookup` (purchase orders, lines, receipt status), `supplier_lookup` (suppliers, order counts, open orders), `account_lookup` (Chart of Accounts, posted debit, credit, net balance), `journal_lookup` (journal entries, lines, status, totals, partner links), `financial_summary` (trial balance health, debit/credit totals, balance status, group totals).
   - Shared: keyword `search`.
-- **Writes (confirmed plans):** create customer, update customer, draft invoice, draft quote (sales); create account (needs `account.create` or `account.write`), create opportunity (needs `opportunity.create` for non-admins, as the CRM routes; can use an account created earlier in the same plan), create lead and update lead status (need `lead.create`/`lead.write` and `lead.edit`/`lead.write` for non-admins, as the CRM screens), create task (crm).
+- **Writes (confirmed plans):** create customer, update customer, draft invoice, draft quote, draft sales order (sales); create account, create contact, create opportunity, create lead, update lead status, create task (crm); record goods receipt against PO, stock adjustment (inventory); draft purchase order, draft journal entry (finance). Every write requires explicit confirmation; sensitive operations never auto-commit.
 - **Who can reach it:** Sales and Admin chats (deterministic engine first); CRM, Inventory and Finance chats (Brain only; Finance after its own P&L and accounting-action paths). Tools are filtered by role. **Not the Finance chat:** `app/api/finance/ai-assistant` calls `tryErpAssistant` only for profit-and-loss intents (verified in the quote pilot). HR and Inventory chats don't call it at all.
 - **Cross-module:** within Sales (customer → invoices/payments/subscriptions) and within CRM (account → deals/cases/contracts/tasks). A Sales customer and a CRM account are different records with no stored link; the model can only match them by name through `search`.
 
@@ -568,24 +571,94 @@ Finance user, Finance chat (`/api/finance/ai-assistant`), local pilot DB on **po
   - Concurrency limitation documented: open receipts checked at planning and re-checked before execution; simultaneous millisecond confirmations without Mongo transactions noted honestly.
   - Feature switches confirmed OFF by default: both `process.env.AI_BRAIN_ENABLED === "true"` and tenant `featureFlags.ai_brain` must be true; fails closed.
 
-## Phase 3b plan (in progress)
-Inspected for planning only:
-- `lib/sales/createQuote.ts` exports `createSalesQuote(tenantId, userId, body)`, an existing service.
-- `POST /api/crm/{opportunities,accounts,contacts,quotes}` spread the request body into the new record. Accounts and contacts write no audit.
-- Sales orders have several create routes (`/api/sales/{orders,sale-orders,sales-orders}`); the canonical one must be identified first.
+## Phase 4 batch 5: stock adjustments (2026-10-30)
+- **Reused:** the existing `POST /api/inventory/stock` route and authoritative stock ledger `Stock` (`models/inventory/Stock.ts`).
+  - Route accepts `{ productId, quantity, type, reference, notes, warehouse }`.
+  - Audited and secured `POST /api/inventory/stock`: validates `productId` exists in the authenticated `tenantId`, and if `warehouse` is provided, validates that `warehouse` matches a warehouse in `tenantId`. If `warehouse` is omitted (as in `app/inventory/stock/page.tsx`), the route remains 100% backward-compatible.
+  - Reuses `checkNegativeStockGuard` (`lib/inventory/stockGuard.ts`), strictly enforcing non-negative balances unless `product.allowNegativeStock === true`.
+  - Persists `Stock` ledger entry with `type: "adjustment"`, caller `tenantId`, and `warehouse`.
+- **Negative-Stock Protection & Architecture Reality**:
+  - `checkNegativeStockGuard()` aggregates over `{ tenantId, product }` across the entire tenant workspace via `getOnHandQuantity` (`lib/inventory/stockGuard.ts:8-10`).
+  - The ERP model currently tracks on-hand stock **tenant-wide**, not per-warehouse. Therefore, an adjustment in Warehouse A draws from tenant-wide availability.
+  - The guard is evaluated at planning time, re-checked at execution time in `execute()`, and re-checked inside `POST /api/inventory/stock` immediately prior to `Stock.create()`.
+  - Without MongoDB transactions, two simultaneous requests in the same millisecond window could race; serial over-deductions are guarded.
+- **Audit Resilience**:
+  - `execute` wraps `CrmAuditLog.create` in a try/catch. A transient failure writing the audit log is logged to stderr but does not throw, ensuring a successful stock ledger write is not falsely reported as failed.
+- **`COMMAND_ACTIONS.create_stock_adjustment`** (`brainOnly`, module `inventory`, non-destructive reviewed write):
+  - `stockAdjustmentPlan()` resolves product (by ID, code, or name) and warehouse (by ID, code, or name) strictly scoped to the authenticated tenant workspace.
+  - Requires a non-zero numerical quantity (positive to add stock, negative to deduct).
+  - Requires a meaningful audit reason (`length >= 3`).
+  - Generates preview with unambiguous labels: "Current tenant-wide stock", "Projected tenant-wide stock", and explicitly notes that the selected warehouse is recorded as the adjustment's tracking location, not independently stock-validated.
+  - Re-validates stock availability, warehouse and product resolution, and business rules at execution time before calling the route.
+  - Model cannot supply tenant IDs, ledger types, or arbitrary fields.
+- **Route adapter `createStockAdjustmentViaRoute`** (`lib/ai/brain/routeAdapter.ts`):
+  - Calls existing `POST /api/inventory/stock` in-process.
+  - Maps 403 status to `PERMISSION_DENIED` and route errors to `BUSINESS_RULE`.
+  - Validates tenant isolation on the saved record.
+- **Brain tool `create_stock_adjustment`** (`modules/inventory.ts`):
+  - Gated to module `inventory` (roles: `inventory`, `admin`, `master-admin`).
+  - `precheck`: prompts for missing product, missing warehouse, zero/invalid quantity, or missing/too short reason.
+  - `verify`: confirms `Stock` record exists in tenant workspace with `_id`, `type === "adjustment"`, and numerical quantity.
+  - Always requires explicit user confirmation before posting; never executes automatically.
+- **Tests** (`brain.test.ts`, 15 targeted scenarios):
+  1. Valid positive adjustment: preview shows all 6 fields, ledger created with `type: "adjustment"`, on-hand stock increases.
+  2. Valid negative adjustment: on-hand stock decreases.
+  3. Negative-stock rejection: blocks negative movement when stock is insufficient and `allowNegativeStock: false`.
+  4. Invalid product, warehouse, or non-finite/zero quantity: rejected with clarifying prompt.
+  5. Cross-tenant product or warehouse: strictly rejected; no ledger entries created.
+  6. Missing or meaningless reason: rejected at precheck.
+  7. Insufficient permissions: non-inventory roles (e.g. `sales`) rejected with `PERMISSION_DENIED`.
+  8. User cancellation: cancels cleanly without ledger alterations.
+  9. Repeated confirmation: proposal idempotency lock blocks double execution.
+  10. Audit record creation: `CrmAuditLog` created with `StockAdjustment`, user ID, and adjustment details.
+  11. Execution-time revalidation: intervening stock reduction halts execution with negative stock guard error.
+  12. Saved adjustment and resulting stock verification: `verify` passes for tenant adjustment, fails for foreign/wrong type; tool remains Brain-only (excluded from Command Center).
+  13. Existing stock route backward compatibility: `POST /api/inventory/stock` without warehouse works unchanged; rejects foreign product or warehouse.
+  14. Multi-warehouse stock model reality: documents that guard calculates tenant-wide stock across warehouses.
+  15. Audit log failure resilience: ledger write succeeds and verifies even if audit log fails.
+- **Results:**
+  - Type check: 0 errors (`npx tsc --noEmit`).
+  - Tests: `tests/ai/brain.test.ts` 105/105 passed; targeted suite (4 files: `brain.test.ts`, `inventoryAiRouteGating.test.ts`, `commandActions.test.ts`, `actionManifest.test.ts`) 143/143 passed (105 + 5 + 30 + 3 = 143).
+  - Feature switches confirmed OFF by default: `AI_BRAIN_ENABLED` and `AI_BRAIN_TRACE` remain disabled by default.
 
-Order:
-1. ~~`create_quote`~~ Done (see Phase 3b-1).
-2. ~~`create_opportunity`~~ Done (see Phase 3b-2).
-3. ~~`create_account`~~, ~~`create_contact`~~ (crm): Done (see Phase 3b-3, 3b-4).
-4. ~~`create_sales_order`~~: Done (see Phase 3b-4).
+## Phase 5: Finance (2026-10-30)
+- **Financial Reads**:
+  - `account_lookup` (`modules/finance.ts`): queries Chart of Accounts (`Account.ts`) by name, code or category (asset, liability, equity, income, expense, cash, bank). Computes real-time posted debit, credit and net balance via aggregation over posted `JournalEntry` movements (`getSignedAmount`: `debit - credit` for asset/expense; `credit - debit` for liability/equity/income). Enforces strict tenant isolation.
+  - `journal_lookup` (`modules/finance.ts`): generic `lookupTool` on `JournalEntry` supporting list, count and sum with filtering by status, date range, journal type, and partner (`Customer`).
+  - `financial_summary` (`modules/finance.ts`): reports posted general ledger health, debit/credit totals, balanced check (`|debit - credit| <= 0.01`), posted entry count, and group totals (asset, liability, equity, income, expense) reusing authoritative `buildPostedJournalReport` (`lib/accounting/reports.ts`).
+- **Journal-Entry Creation (`create_journal_entry`)**:
+  - Reuses existing accounting posting service `createJournalEntry` (`lib/accounting/posting.ts`) and route adapter `createJournalEntryViaRoute` (`POST /api/finance/journal-entries`).
+  - Strict double-entry balance enforcement: `Math.abs(totalDebit - totalCredit) <= 0.001`; rejects unbalanced entries at precheck and execution time with explicit difference explanation.
+  - Never writes directly to the database or modifies posted entries; journal entries are strictly created as **DRAFT** (`status: "draft"`, `voucherStatus: "draft"`). Posting remains strictly human-controlled in the Finance UI.
+  - Precheck validates >= 2 lines, non-negative amounts, and debit XOR credit on every line. Resolves accounts by name, code, or ObjectId strictly within the caller workspace.
+  - Preview explicitly renders each account line (Dr / Cr), total Dr, total Cr, balanced status, and notice that nothing is posted until reviewed by human in Finance.
+  - Inactive account protection: `resolveAccount` (`lib/ai/commandActions.ts`) strictly rejects accounts when `isActive === false` or `status === "inactive"` (supporting both legacy and modern COA schemas), preventing inactive accounts from being resolved by name, code or ObjectId.
+  - Audit resilience: writes `CrmAuditLog` inside try/catch so transient audit DB write errors do not falsely report failure when journal creation succeeded.
+  - Idempotency & role gating: only `finance`, `admin`, `master-admin` roles can execute; other roles refused with `PERMISSION_DENIED`.
+- **Tests** (`brain.test.ts`, 12 targeted scenarios for Phase 5):
+  1. `account_lookup`: looks up accounts by name, code or category with real-time posted debit, credit, and net balance.
+  2. `account_lookup` tenant isolation: foreign workspace accounts/balances never returned.
+  3. `journal_lookup`: queries journal entries with filtering by status and reference.
+  4. `financial_summary`: computes overall posted ledger totals and health.
+  5. `create_journal_entry` valid draft: plans balanced entry, displays Dr/Cr preview, creates draft on confirmation, audits to `CrmAuditLog`.
+  6. `create_journal_entry` unbalance rejection: rejects unbalanced entry at precheck with explicit difference amount.
+  7. `create_journal_entry` invalid lines: rejects single-line requests or negative amounts.
+  8. `create_journal_entry` isolation: rejects foreign tenant accounts and non-existent accounts.
+  9. `create_journal_entry` role gating: non-finance roles (`sales`, `inventory`) denied access.
+  10. `create_journal_entry` cancellation: cancels cleanly without creating records.
+  11. `create_journal_entry` idempotency: blocks duplicate creation on repeated confirmation.
+  12. `create_journal_entry` inactive account rejection: rejects accounts when `isActive: false` or `status: "inactive"` by ObjectId or name/code, confirms active accounts work normally, and verifies no journal entry is created.
+- **Results:**
+  - Type check: 0 errors (`npx tsc --noEmit`).
+  - Tests: `tests/ai/brain.test.ts` 117/117 passed (+12 Phase 5 tests); targeted suite (4 files: `brain.test.ts`, `commandActions.test.ts`, `actionManifest.test.ts`, `inventoryAiRouteGating.test.ts`) 155/155 passed (117 + 30 + 3 + 5 = 155).
+  - Feature switches confirmed OFF by default: `AI_BRAIN_ENABLED` and `AI_BRAIN_TRACE` remain disabled by default.
 
 ## Next step
-1. User: commit Phase 4 batch 4 (goods receipts against purchase orders).
-2. Phase 4 batch 5: stock adjustments (after reviewing the existing adjustment routes/services, always confirmed, existing negative-stock guard).
+1. User: commit Phase 4 batch 5 (stock adjustments) and Phase 5 (Finance).
+2. Phase 6 — Wave 4: HR, Projects, Manufacturing, Admin.
 
 ## Counts
-503 API routes, 364 with write methods, 83 with DELETE; 13 `COMMAND_ACTIONS` (11 Command Center + `create_quote`, `create_goods_receipt` brainOnly; Brain uses 8; `delete_lead`, `delete_ledger`, `update_user_role`, `create_journal_entry`, `create_employee`, `create_ledger` not exposed).
+503 API routes, 364 with write methods, 83 with DELETE; 14 `COMMAND_ACTIONS` (11 Command Center + `create_quote`, `create_goods_receipt`, `create_stock_adjustment` brainOnly; Brain uses 10; `delete_lead`, `delete_ledger`, `update_user_role`, `create_employee`, `create_ledger` not exposed).
 
 ## Testing notes
 DB tests need a disposable local MongoDB on port 27183 (`QA_DISPOSABLE_MONGO_PORT`), allowed by `tests/setup/mongoSafety.ts`. Portable mongod 7.0.14 goes in the session scratchpad and is deleted afterwards. Run `tests/ai/brain.test.ts` plus tests for files you touched. Assistant/route regression set: the 14 `tests/ai/*` files that import `erpAssistant` (`grep -rlE "erpAssistant" tests`).

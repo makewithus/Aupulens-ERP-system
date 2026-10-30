@@ -30,15 +30,18 @@ import { resolveEntitlements } from "@/lib/platform/entitlements/resolve";
 import { SalesInvoice } from "@/models/sales/SalesInvoice";
 import { computeInvoiceTotals } from "@/lib/sales/invoiceMath";
 import { generateInvoiceNumber } from "@/lib/sales/invoiceNumbering";
-import { SALES_INVOICE_STATUS, DOCUMENT_STATUS, QUOTE_STATUS, SALES_ORDER_STATUS } from "@/lib/constants/statuses";
+import { SALES_INVOICE_STATUS, DOCUMENT_STATUS, QUOTE_STATUS, SALES_ORDER_STATUS, VOUCHER_STATUS, VOUCHER_TYPE } from "@/lib/constants/statuses";
 import { createSalesQuote } from "@/lib/sales/createQuote";
+import { createJournalEntry } from "@/lib/accounting/posting";
 import CrmAccount from "@/models/crm/Account";
 import CrmOpportunity from "@/models/crm/Opportunity";
-import { createOpportunityViaRoute, createAccountViaRoute, createContactViaRoute, createSalesOrderViaRoute, createPurchaseOrderViaRoute, createGoodsReceiptViaRoute } from "@/lib/ai/brain/routeAdapter";
+import { createOpportunityViaRoute, createAccountViaRoute, createContactViaRoute, createSalesOrderViaRoute, createPurchaseOrderViaRoute, createGoodsReceiptViaRoute, createStockAdjustmentViaRoute, createJournalEntryViaRoute } from "@/lib/ai/brain/routeAdapter";
 import CrmContact from "@/models/crm/Contact";
 import Product from "@/models/inventory/Product";
 import PurchaseOrder from "@/models/finance/PurchaseOrder";
 import StockTransfer from "@/models/inventory/StockTransfer";
+import Warehouse from "@/models/inventory/Warehouse";
+import { getOnHandQuantity, checkNegativeStockGuard } from "@/lib/inventory/stockGuard";
 
 /** No discounts, charges or round-off: the same totals inputs for a quote's preview and for createSalesQuote. */
 const QUOTE_TOTALS_OPTIONS = { itemLevelDiscountPercent: 0, additionalCharges: [], extraDiscount: 0, extraDiscountMode: "amount" as const, roundOff: false };
@@ -631,6 +634,44 @@ export const COMMAND_ACTIONS: Record<string, CommandActionDef> = {
     },
   },
 
+  // ── Inventory: stock adjustment (Brain-only, reviewed write) ────────────────
+  // Adjusts on-hand stock (positive or negative) for a product in a warehouse.
+  // Re-validates stock availability and guards against negative balances.
+  create_stock_adjustment: {
+    module: "inventory",
+    destructive: false,
+    brainOnly: true,
+    async buildPreview(params, tenantId) {
+      await connectDB();
+      const plan = await stockAdjustmentPlan(params, tenantId);
+      return {
+        summary: plan.summary,
+        preview: plan.preview,
+      };
+    },
+    async execute(params, tenantId, userId) {
+      await connectDB();
+      const plan = await stockAdjustmentPlan(params, tenantId); // Revalidate stock availability and business rules at execution time!
+      const stockEntry = await createStockAdjustmentViaRoute(plan.body, { tenantId, userId });
+      try {
+        await CrmAuditLog.create({
+          tenantId,
+          user_id: userId,
+          action: "created",
+          record_type: "StockAdjustment",
+          record_id: stockEntry._id,
+          new_value: `${plan.prodName} (${plan.sign} in ${plan.whName}) — ${plan.reason}`,
+        });
+      } catch (auditErr) {
+        console.error("[ai-brain] Stock adjustment created but audit log write failed", {
+          stockId: stockEntry._id,
+          error: auditErr,
+        });
+      }
+      return { resultRef: String(stockEntry._id), result: stockEntry };
+    },
+  },
+
   // ── Finance: draft a balanced journal entry / financial record ──────────────
   // The AI proposes a balanced set of debit/credit lines against REAL ledgers;
   // the entry is created as a DRAFT for the user to review and post from the
@@ -640,32 +681,46 @@ export const COMMAND_ACTIONS: Record<string, CommandActionDef> = {
     destructive: false,
     async buildPreview(params, tenantId) {
       await connectDB();
-      const { lines, totalDebit } = await resolveJournalLines(params, tenantId);
+      const plan = await journalEntryPlan(params, tenantId);
       return {
-        summary: `Create a DRAFT journal entry "${journalNarration(params)}" with ${lines.length} lines (₹${totalDebit.toLocaleString("en-IN")} balanced). Review and post it from Finance.`,
-        preview: {
-          narration: journalNarration(params),
-          journalType: journalTypeFrom(params),
-          lines: lines.map((l) => ({ account: l.__accountName, debit: l.debit, credit: l.credit, label: l.label })),
-          totalDebit,
-          status: "draft",
-        },
+        summary: plan.summary,
+        preview: plan.preview,
       };
     },
     async execute(params, tenantId, userId) {
       await connectDB();
-      const { lines, totalDebit } = await resolveJournalLines(params, tenantId);
-      // header.name is unique per tenant — build a collision-safe AI name.
+      const plan = await journalEntryPlan(params, tenantId);
       const name = `AI-JV-${Date.now()}`;
-      const doc = await JournalEntry.create({
+      const doc = await createJournalEntry({
         tenantId,
-        header: { name, date: params?.date ? new Date(params.date) : new Date(), ref: journalNarration(params), journalType: journalTypeFrom(params) },
-        lineIds: lines.map((l) => ({ accountId: l.accountId, debit: l.debit, credit: l.credit, label: l.label })),
-        totals: { currencyId: "INR", amountUntaxed: totalDebit, amountTax: 0, amountTotal: totalDebit },
+        header: {
+          name,
+          date: plan.body.header.date,
+          ref: plan.body.header.ref,
+          journalType: plan.body.header.journalType as any,
+        },
+        lineIds: plan.body.lineIds,
+        totals: plan.body.totals,
         status: DOCUMENT_STATUS.DRAFT,
+        voucherStatus: VOUCHER_STATUS.DRAFT,
+        voucherType: VOUCHER_TYPE.JOURNAL,
         createdBy: userId,
       });
-      await CrmAuditLog.create({ tenantId, user_id: userId, action: "created", record_type: "JournalEntry", record_id: doc._id, new_value: journalNarration(params) });
+      try {
+        await CrmAuditLog.create({
+          tenantId,
+          user_id: userId,
+          action: "created",
+          record_type: "JournalEntry",
+          record_id: doc._id,
+          new_value: journalNarration(params),
+        });
+      } catch (auditErr) {
+        console.error("[ai-brain] Journal entry created but audit log write failed", {
+          journalId: doc._id,
+          error: auditErr,
+        });
+      }
       return { resultRef: String(doc._id), result: doc };
     },
   },
@@ -1117,6 +1172,131 @@ async function goodsReceiptPlan(params: any, tenantId: string) {
   };
 }
 
+/**
+ * A stock adjustment for a product in a warehouse in THIS workspace.
+ * Resolves product (by ID, code, or name) and warehouse (by ID, code, or name).
+ * Validates non-zero delta, meaningful reason, and checks negative-stock guard.
+ */
+async function stockAdjustmentPlan(params: any, tenantId: string) {
+  // 1. Resolve Product
+  let product: any;
+  if (params?.productId) {
+    const id = String(params.productId).trim();
+    if (mongoose.isValidObjectId(id)) {
+      product = await Product.findOne({ _id: id, tenantId }).select("header.name tab_general_information.default_code allowNegativeStock").lean();
+    }
+    if (!product) throw new CommandActionError(`No product with ID "${id}" was found in your workspace.`);
+  } else if (params?.product) {
+    const q = String(params.product).trim();
+    if (mongoose.isValidObjectId(q)) {
+      product = await Product.findOne({ _id: q, tenantId }).select("header.name tab_general_information.default_code allowNegativeStock").lean();
+    }
+    if (!product) {
+      const rx = new RegExp(`^${escapeRegex(q)}$`, "i");
+      product = await Product.findOne({ tenantId, $or: [{ "header.name": rx }, { "tab_general_information.default_code": rx }] }).select("header.name tab_general_information.default_code allowNegativeStock").lean();
+    }
+    if (!product) {
+      const words = q.toLowerCase().split(/\s+/).filter(Boolean).map((w) => (w.length > 3 ? w.replace(/s$/, "") : w));
+      const list: any[] = await Product.find({ tenantId }).select("header.name tab_general_information.default_code allowNegativeStock").limit(20).lean();
+      const exact = list.filter((p) => p.header?.name?.toLowerCase() === q.toLowerCase() || p.tab_general_information?.default_code?.toLowerCase() === q.toLowerCase());
+      const loose = exact.length ? exact : list.filter((p) => words.length > 0 && words.every((w) => p.header?.name?.toLowerCase().includes(w) || p.tab_general_information?.default_code?.toLowerCase().includes(w)));
+      if (loose.length > 1) throw new CommandActionError(`More than one product matches "${q}": ${loose.map((p) => p.header?.name).join(", ")}. Which one?`);
+      if (loose.length === 1) product = loose[0];
+    }
+    if (!product) throw new CommandActionError(`No product "${q}" was found in your workspace.`);
+  } else {
+    throw new CommandActionError("Which product's stock are you adjusting?");
+  }
+
+  // 2. Resolve Warehouse
+  let warehouse: any;
+  if (params?.warehouseId) {
+    const id = String(params.warehouseId).trim();
+    if (mongoose.isValidObjectId(id)) {
+      warehouse = await Warehouse.findOne({ _id: id, tenantId }).select("name warehouseCode").lean();
+    }
+    if (!warehouse) throw new CommandActionError(`No warehouse with ID "${id}" was found in your workspace.`);
+  } else if (params?.warehouse) {
+    const q = String(params.warehouse).trim();
+    if (mongoose.isValidObjectId(q)) {
+      warehouse = await Warehouse.findOne({ _id: q, tenantId }).select("name warehouseCode").lean();
+    }
+    if (!warehouse) {
+      const rx = new RegExp(`^${escapeRegex(q)}$`, "i");
+      warehouse = await Warehouse.findOne({ tenantId, $or: [{ name: rx }, { warehouseCode: rx }] }).select("name warehouseCode").lean();
+    }
+    if (!warehouse) {
+      const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+      const list: any[] = await Warehouse.find({ tenantId }).select("name warehouseCode").limit(20).lean();
+      const exact = list.filter((w) => w.name?.toLowerCase() === q.toLowerCase() || w.warehouseCode?.toLowerCase() === q.toLowerCase());
+      const loose = exact.length ? exact : list.filter((w) => words.length > 0 && words.every((word) => w.name?.toLowerCase().includes(word) || w.warehouseCode?.toLowerCase().includes(word)));
+      if (loose.length > 1) throw new CommandActionError(`More than one warehouse matches "${q}": ${loose.map((w) => w.name).join(", ")}. Which one?`);
+      if (loose.length === 1) warehouse = loose[0];
+    }
+    if (!warehouse) throw new CommandActionError(`No warehouse "${q}" was found in your workspace.`);
+  } else {
+    throw new CommandActionError("Which warehouse is this stock adjustment for?");
+  }
+
+  // 3. Validate Quantity
+  const delta = Number(params?.quantity);
+  if (!Number.isFinite(delta) || delta === 0) {
+    throw new CommandActionError("Adjustment quantity must be a non-zero number (positive to add stock, negative to reduce).");
+  }
+
+  // 4. Validate Reason
+  const reason = String(params?.reason ?? "").trim();
+  if (!reason || reason.length < 3) {
+    throw new CommandActionError("A reason is required for stock adjustments (e.g. 'Physical inventory count discrepancy' or 'Damaged stock write-off').");
+  }
+
+  // 5. Check Negative Stock
+  const currentStock = await getOnHandQuantity(tenantId, String(product._id));
+  const resultingStock = currentStock + delta;
+  const guard = await checkNegativeStockGuard(tenantId, String(product._id), delta);
+  if (guard.ok === false) {
+    throw new CommandActionError(guard.message);
+  }
+
+  const prodName = product.header?.name || "Product";
+  const whName = warehouse.name || warehouse.warehouseCode || "Warehouse";
+  const sign = delta > 0 ? `+${delta}` : `${delta}`;
+
+  return {
+    prodName,
+    whName,
+    sign,
+    reason,
+    delta,
+    currentStock,
+    resultingStock,
+    summary: `Adjust stock for "${prodName}" in warehouse "${whName}": Current tenant-wide stock ${currentStock}, adjustment ${sign}, Projected tenant-wide stock ${resultingStock}. Warehouse "${whName}" is recorded as the adjustment's tracking location, not independently stock-validated (inventory availability is managed tenant-wide). Reason: "${reason}".`,
+    preview: {
+      product: prodName,
+      productId: String(product._id),
+      warehouse: whName,
+      warehouseId: String(warehouse._id),
+      warehouseTrackingLocationNote: `Warehouse "${whName}" is recorded as the adjustment's tracking location, not independently stock-validated (inventory availability is managed tenant-wide).`,
+      "Current tenant-wide stock": currentStock,
+      currentTenantWideStock: currentStock,
+      currentStock,
+      adjustmentQuantity: delta,
+      "Projected tenant-wide stock": resultingStock,
+      projectedTenantWideStock: resultingStock,
+      resultingStock,
+      reason,
+    },
+    body: {
+      productId: String(product._id),
+      quantity: delta,
+      type: "adjustment",
+      reference: `ADJ-${(product.tab_general_information?.default_code || prodName).replace(/[^a-zA-Z0-9]/g, "").slice(0, 10).toUpperCase() || "STOCK"}-${Date.now().toString().slice(-6)}`,
+      notes: reason,
+      warehouse: whName,
+    },
+  };
+}
+
 /** Same totals inputs POST /api/sales/sales-orders uses (no extra discount, no TDS/TCS), so the plan shows what is saved. */
 const salesOrderTotals = (lineItems: ReturnType<typeof normalizeInvoiceLines>) =>
   computeInvoiceTotals({ lineItems, extraDiscount: 0, extraDiscountMode: "amount", tdsRate: 0, tcsRate: 0 } as any);
@@ -1240,28 +1420,90 @@ function journalNarration(params: any): string {
   return n || "Journal entry";
 }
 
+export async function journalEntryPlan(params: any, tenantId: string) {
+  const { lines, totalDebit, totalCredit } = await resolveJournalLines(params, tenantId);
+  if (Math.abs(totalDebit - totalCredit) > 0.001) {
+    throw new CommandActionError(`The entry is not balanced: debits ₹${totalDebit} ≠ credits ₹${totalCredit}.`);
+  }
+  const narration = journalNarration(params);
+  const journalType = journalTypeFrom(params);
+  const date = params?.date ? new Date(params.date) : new Date();
+  if (Number.isNaN(date.getTime())) {
+    throw new CommandActionError("Invalid date provided for journal entry.");
+  }
+
+  const lineDetails = lines
+    .map((l) => `${l.__accountName}: ${l.debit > 0 ? `Dr ₹${l.debit.toLocaleString("en-IN")}` : `Cr ₹${l.credit.toLocaleString("en-IN")}`}${l.label ? ` (${l.label})` : ""}`)
+    .join("; ");
+
+  const body = {
+    header: {
+      name: `AI-JV-${Date.now()}`,
+      ref: narration,
+      journalType,
+      date,
+    },
+    lineIds: lines.map((l) => ({
+      accountId: l.accountId,
+      debit: l.debit,
+      credit: l.credit,
+      label: l.label,
+    })),
+    totals: {
+      currencyId: "INR",
+      amountUntaxed: totalDebit,
+      amountTax: 0,
+      amountTotal: totalDebit,
+    },
+    status: DOCUMENT_STATUS.DRAFT,
+    voucherStatus: VOUCHER_STATUS.DRAFT,
+    voucherType: VOUCHER_TYPE.JOURNAL,
+  };
+
+  return {
+    lines,
+    totalDebit,
+    totalCredit,
+    narration,
+    journalType,
+    body,
+    summary: `Create a DRAFT journal entry "${narration}": ${lineDetails}. Balanced (Total Dr ₹${totalDebit.toLocaleString("en-IN")} = Total Cr ₹${totalCredit.toLocaleString("en-IN")}). Saved as a draft for human review; nothing is posted to the ledger until posted in Finance.`,
+    preview: {
+      narration,
+      journalType,
+      date: date.toISOString().slice(0, 10),
+      lines: lines.map((l) => ({ account: l.__accountName, debit: l.debit, credit: l.credit, label: l.label })),
+      totalDebit,
+      totalCredit,
+      balanced: true,
+      status: "draft",
+    },
+  };
+}
+
 async function resolveJournalLines(params: any, tenantId: string) {
   const raw = Array.isArray(params?.lines) ? params.lines : [];
   if (raw.length < 2) throw new CommandActionError("A journal entry needs at least two lines (a debit and a credit).");
 
   const lines: { accountId: any; debit: number; credit: number; label?: string; __accountName: string }[] = [];
   for (const l of raw) {
+    const accId = l?.accountId ? String(l.accountId).trim() : (mongoose.Types.ObjectId.isValid(String(l?.account || "")) && String(l?.account).length === 24 ? String(l.account).trim() : undefined);
     const accName = String(l?.account || l?.accountName || l?.ledger || "").trim();
-    if (!accName) throw new CommandActionError("Every journal line needs a ledger/account name.");
-    const acc = await resolveAccount({ name: accName }, tenantId);
+    if (!accId && !accName) throw new CommandActionError("Every journal line needs a ledger/account name.");
+    const acc = await resolveAccount(accId ? { accountId: accId } : { name: accName }, tenantId);
     const debit = Math.round((Number(l?.debit ?? 0) || 0) * 100) / 100;
     const credit = Math.round((Number(l?.credit ?? 0) || 0) * 100) / 100;
     if (debit < 0 || credit < 0) throw new CommandActionError("Debit and credit amounts cannot be negative.");
-    if (debit === 0 && credit === 0) throw new CommandActionError(`Line for "${accName}" has neither a debit nor a credit amount.`);
-    if (debit > 0 && credit > 0) throw new CommandActionError(`Line for "${accName}" cannot be both a debit and a credit.`);
-    lines.push({ accountId: (acc as any)._id, debit, credit, label: l?.label || undefined, __accountName: (acc as any).name || (acc as any).accountName || accName });
+    if (debit === 0 && credit === 0) throw new CommandActionError(`Line for "${accName || accId}" has neither a debit nor a credit amount.`);
+    if (debit > 0 && credit > 0) throw new CommandActionError(`Line for "${accName || accId}" cannot be both a debit and a credit.`);
+    lines.push({ accountId: (acc as any)._id, debit, credit, label: l?.label || undefined, __accountName: (acc as any).name || (acc as any).accountName || (acc as any).code || accName });
   }
 
   const totalDebit = Math.round(lines.reduce((s, l) => s + l.debit, 0) * 100) / 100;
   const totalCredit = Math.round(lines.reduce((s, l) => s + l.credit, 0) * 100) / 100;
   if (totalDebit <= 0) throw new CommandActionError("The journal entry total must be greater than zero.");
   if (totalDebit !== totalCredit) throw new CommandActionError(`The entry is not balanced: debits ₹${totalDebit} ≠ credits ₹${totalCredit}.`);
-  return { lines, totalDebit };
+  return { lines, totalDebit, totalCredit };
 }
 
 /** Resolve a ledger/account by id or (fuzzy, unique) name for finance actions. */
@@ -1269,17 +1511,27 @@ async function resolveAccount(params: any, tenantId: string): Promise<Record<str
   if (params?.accountId) {
     const byId = await Account.findOne({ _id: params.accountId, tenantId }).lean();
     if (!byId) throw new CommandActionError("Ledger not found.");
+    if ((byId as any).isActive === false || (byId as any).status === "inactive") {
+      const name = (byId as any).name || (byId as any).accountName || (byId as any).code || params.accountId;
+      throw new CommandActionError(`Ledger "${name}" is inactive.`);
+    }
     return byId as any;
   }
   const nameQ = String(params?.name || params?.ledgerName || params?.accountName || "").trim();
   if (!nameQ) throw new CommandActionError("A ledger name is required.");
+  const rx = new RegExp(`^${escapeRegex(nameQ)}$`, "i");
   const matches = await Account.find({
     tenantId,
-    $or: [{ name: new RegExp(`^${escapeRegex(nameQ)}$`, "i") }, { accountName: new RegExp(`^${escapeRegex(nameQ)}$`, "i") }],
+    $or: [{ name: rx }, { accountName: rx }, { code: rx }, { accountCode: rx }],
   }).limit(2).lean();
   if (matches.length === 0) throw new CommandActionError(`No ledger named "${nameQ}" found.`);
   if (matches.length > 1) throw new CommandActionError(`Multiple ledgers match "${nameQ}". Please be more specific.`);
-  return matches[0] as any;
+  const acc = matches[0] as any;
+  if (acc.isActive === false || acc.status === "inactive") {
+    const name = acc.name || acc.accountName || acc.code || nameQ;
+    throw new CommandActionError(`Ledger "${name}" is inactive.`);
+  }
+  return acc;
 }
 
 function escapeRegex(s: string): string {

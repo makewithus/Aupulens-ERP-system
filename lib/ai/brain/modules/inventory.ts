@@ -4,6 +4,7 @@ import Warehouse from "@/models/inventory/Warehouse";
 import InventoryItem from "@/models/inventory/InventoryItem";
 import StockTransfer from "@/models/inventory/StockTransfer";
 import StockMove from "@/models/inventory/StockMove";
+import Stock from "@/models/inventory/Stock";
 import { getOnHandQuantity } from "@/lib/inventory/stockGuard";
 import { escapeRegex } from "@/lib/ai/erpQuery";
 import { DOCUMENT_STATUS } from "@/lib/constants/statuses";
@@ -64,6 +65,47 @@ export const inventory: BrainModule = {
               },
             },
           },
+          additionalProperties: false,
+        },
+      },
+    },
+    create_stock_adjustment: {
+      action: "create_stock_adjustment",
+      async precheck(args) {
+        if (!args.product && !args.productId) {
+          return { ask: "Which product would you like to adjust stock for?" };
+        }
+        if (!args.warehouse && !args.warehouseId) {
+          return { ask: "Which warehouse should the stock adjustment be applied to?" };
+        }
+        const qty = Number(args.quantity);
+        if (typeof args.quantity === "undefined" || isNaN(qty) || qty === 0) {
+          return { ask: "What quantity would you like to adjust? (Positive to increase stock, negative to decrease stock, non-zero)." };
+        }
+        if (!args.reason || typeof args.reason !== "string" || args.reason.trim().length < 3) {
+          return { ask: "Please provide a reason for the stock adjustment (e.g. 'Manual inventory count', 'Damaged goods', 'Physical audit reconciliation')." };
+        }
+        return undefined;
+      },
+      verify: async (id, _args, tenantId) => {
+        if (!id || !mongoose.isValidObjectId(id)) return false;
+        const s = await Stock.findOne({ _id: id, tenantId }).select("type quantity").lean<{ type?: string; quantity?: number }>();
+        return Boolean(s && s.type === "adjustment" && typeof s.quantity === "number");
+      },
+      spec: {
+        name: "create_stock_adjustment",
+        description: "Adjust stock quantity for a product in a warehouse (positive to increase, negative to decrease). Checks negative-stock guards and records a stock ledger adjustment entry with a required audit reason. Always requires user confirmation before posting.",
+        parameters: {
+          type: "object",
+          properties: {
+            product: text("Product name or code"),
+            productId: text(`Product id, if known. ${REF_NOTE}`),
+            warehouse: text("Warehouse name or code"),
+            warehouseId: text(`Warehouse id, if known. ${REF_NOTE}`),
+            quantity: { type: "number", description: "Adjustment quantity (positive to add stock, negative to deduct stock, cannot be 0)" },
+            reason: text("Meaningful reason or note for this stock adjustment (minimum 3 characters, e.g. 'Physical inventory count discrepancy')"),
+          },
+          required: ["quantity", "reason"],
           additionalProperties: false,
         },
       },

@@ -1,13 +1,15 @@
 import mongoose from "mongoose";
 import PurchaseOrder from "@/models/finance/PurchaseOrder";
 import Customer from "@/models/sales/Customer";
+import Account from "@/models/finance/Account";
+import JournalEntry from "@/models/finance/JournalEntry";
+import { buildPostedJournalReport } from "@/lib/accounting/reports";
 import { customerName, escapeRegex } from "@/lib/ai/erpQuery";
 import { lookupTool } from "../lookup";
 import { text, readResult, REF_NOTE, type BrainModule } from "../tools";
 
 /**
- * Purchasing reads, gated like /api/finance/purchase-orders (finance, admin). Suppliers are Customer records that
- * purchase orders point at (PurchaseOrder.partnerId → Customer), not the separate admin Vendor register.
+ * Finance & Purchasing reads and writes, gated like /api/finance/* (finance, admin).
  */
 export const finance: BrainModule = {
   module: "finance",
@@ -40,6 +42,65 @@ export const finance: BrainModule = {
         },
       },
     },
+    create_journal_entry: {
+      action: "create_journal_entry",
+      async precheck(args) {
+        const lines = Array.isArray(args.lines) ? args.lines : [];
+        if (lines.length < 2) return { ask: "A journal entry requires at least two lines (at least one debit and one credit). Which accounts and amounts should be included?" };
+        let totalDebit = 0;
+        let totalCredit = 0;
+        for (const l of lines) {
+          if (!l.account && !l.accountId) return { ask: "Which ledger account is this line for?" };
+          const d = Number(l.debit) || 0;
+          const c = Number(l.credit) || 0;
+          if (d < 0 || c < 0) return { ask: "Debit and credit amounts cannot be negative. Please provide positive amounts." };
+          if (d === 0 && c === 0) return { ask: `How much should be debited or credited for account "${l.account || l.accountId}"?` };
+          if (d > 0 && c > 0) return { ask: `Account "${l.account || l.accountId}" cannot have both a debit and a credit on the same line.` };
+          totalDebit += d;
+          totalCredit += c;
+        }
+        totalDebit = Math.round(totalDebit * 100) / 100;
+        totalCredit = Math.round(totalCredit * 100) / 100;
+        if (Math.abs(totalDebit - totalCredit) > 0.001) {
+          return { ask: `The journal entry is unbalanced: total debits (₹${totalDebit.toFixed(2)}) must equal total credits (₹${totalCredit.toFixed(2)}). Difference is ₹${Math.abs(totalDebit - totalCredit).toFixed(2)}. How would you like to balance this entry?` };
+        }
+        return undefined;
+      },
+      verify: async (id, _args, tenantId) => {
+        const je = await JournalEntry.findOne({ _id: id, tenantId }).select("status lineIds").lean<{ status?: string; lineIds?: any[] }>();
+        return !!je && je.status === "draft" && Array.isArray(je.lineIds) && je.lineIds.length >= 2;
+      },
+      spec: {
+        name: "create_journal_entry",
+        description: "Draft a balanced double-entry journal entry with at least two lines. Every line specifies an account (by name, code or id) and either a debit or credit amount. Total debits must equal total credits. The entry is created as a DRAFT for human review; nothing is posted to the ledger until posted in Finance.",
+        parameters: {
+          type: "object",
+          properties: {
+            narration: text("Narration, memo or description for the journal entry"),
+            journalType: { type: "string", enum: ["general", "cash", "bank", "sale", "purchase"], description: "Journal category, default general" },
+            date: text("Entry date (YYYY-MM-DD), default today"),
+            lines: {
+              type: "array",
+              description: "Journal lines (minimum 2). Debits must equal credits across all lines.",
+              items: {
+                type: "object",
+                properties: {
+                  account: text("Ledger account name or code"),
+                  accountId: text(`Account id, if known. ${REF_NOTE}`),
+                  debit: { type: "number", description: "Debit amount in INR (>= 0)" },
+                  credit: { type: "number", description: "Credit amount in INR (>= 0)" },
+                  label: text("Line-specific description or reference"),
+                },
+                required: [],
+                additionalProperties: false,
+              },
+            },
+          },
+          required: ["lines"],
+          additionalProperties: false,
+        },
+      },
+    },
   },
   read: {
     purchase_lookup: lookupTool("purchase_lookup", "List, count or total purchase orders. Each order's lines show ordered (productQty) and received (receivedQty) quantities, so pending receipts are lines where received < ordered.", {
@@ -53,8 +114,6 @@ export const finance: BrainModule = {
         parameters: { type: "object", properties: { name: text("Supplier name, optional") }, additionalProperties: false },
       },
       async run(args, scope) {
-        // Any customer record can be a supplier (a new one has no purchase orders yet), so a name search covers all of
-        // them; without a name, list the parties purchase orders were actually placed with.
         const filter: Record<string, unknown> = { tenantId: scope.tenantId };
         if (args.name) {
           const rx = { $regex: escapeRegex(String(args.name).slice(0, 100)), $options: "i" };
@@ -72,6 +131,144 @@ export const finance: BrainModule = {
           return { id: String(s._id), name: customerName(s), email: s.contact_details?.email, phone: s.contact_details?.phone, gstin: s.gstin, purchaseOrders: orders, openPurchaseOrders: open };
         }));
         return readResult("supplier", rows);
+      },
+    },
+    account_lookup: {
+      spec: {
+        name: "account_lookup",
+        description: "Find accounts in the Chart of Accounts by name, code or category (e.g. cash, bank, expense, revenue, asset, liability). Returns account code, name, category, and real-time posted debit, credit, and net balance.",
+        parameters: {
+          type: "object",
+          properties: {
+            name: text("Account name or code to search for"),
+            category: text("Account group or type: asset, liability, equity, income, expense, cash, bank"),
+          },
+          additionalProperties: false,
+        },
+      },
+      async run(args, scope) {
+        const filter: Record<string, unknown> = { tenantId: scope.tenantId };
+        if (args.name) {
+          const rx = { $regex: escapeRegex(String(args.name).slice(0, 100)), $options: "i" };
+          filter.$or = [{ name: rx }, { accountName: rx }, { code: rx }, { accountCode: rx }];
+        }
+        if (args.category) {
+          const cat = String(args.category).toLowerCase().trim();
+          if (["asset", "liability", "equity", "income", "expense", "off_balance"].includes(cat)) {
+            filter.internal_group = cat;
+          } else {
+            const rx = { $regex: escapeRegex(cat), $options: "i" };
+            filter.$or = [...((filter.$or as any[]) || []), { account_type: rx }];
+          }
+        }
+        const accounts = await Account.find(filter)
+          .select("name code accountName accountCode account_type internal_group isActive status")
+          .limit(10)
+          .maxTimeMS(5000)
+          .lean<any[]>();
+
+        if (!accounts.length) return readResult("account", []);
+
+        // Compute balances from posted journal entries
+        const accIds = accounts.map((a) => a._id);
+        const balances = await JournalEntry.aggregate([
+          { $match: { tenantId: scope.tenantId, status: "posted" } },
+          { $unwind: "$lineIds" },
+          { $match: { "lineIds.accountId": { $in: accIds } } },
+          {
+            $group: {
+              _id: "$lineIds.accountId",
+              totalDebit: { $sum: "$lineIds.debit" },
+              totalCredit: { $sum: "$lineIds.credit" },
+            },
+          },
+        ]);
+        const balMap = new Map<string, { debit: number; credit: number }>();
+        for (const b of balances) {
+          balMap.set(String(b._id), { debit: Math.round(b.totalDebit * 100) / 100, credit: Math.round(b.totalCredit * 100) / 100 });
+        }
+
+        const rows = accounts.map((a) => {
+          const id = String(a._id);
+          const b = balMap.get(id) || { debit: 0, credit: 0 };
+          const group = a.internal_group || "off_balance";
+          // Net balance formula matching lib/accounting/reports.ts
+          const net = (group === "asset" || group === "expense") ? b.debit - b.credit : b.credit - b.debit;
+          return {
+            id,
+            code: a.code || a.accountCode || null,
+            name: a.name || a.accountName || "Unnamed Account",
+            category: a.internal_group || a.account_type || "general",
+            debit: b.debit,
+            credit: b.credit,
+            balance: Math.round(net * 100) / 100,
+            status: a.status || (a.isActive ? "active" : "inactive"),
+          };
+        });
+        return readResult("account", rows);
+      },
+    },
+    journal_lookup: lookupTool(
+      "journal_lookup",
+      "List, count or total journal entries. Each entry shows its number, date, journal category, reference, and draft/posted status.",
+      {
+        journal_entry: {
+          model: JournalEntry,
+          search: ["header.name", "header.ref", "header.journalType"],
+          statusField: "status",
+          dateField: "header.date",
+          amountField: "totals.amountTotal",
+          sort: { "header.date": -1, createdAt: -1 },
+          fields: {
+            number: "header.name",
+            date: "header.date",
+            journalType: "header.journalType",
+            ref: "header.ref",
+            status: "status",
+            voucherType: "voucherType",
+            voucherStatus: "voucherStatus",
+            total: "totals.amountTotal",
+          },
+          links: { partnerId: "lineIds.partnerId" },
+        },
+      },
+      { partnerId: { model: Customer, search: ["header.name", "header.displayName", "header.companyName"] } }
+    ),
+    financial_summary: {
+      spec: {
+        name: "financial_summary",
+        description: "Get posted general ledger health and totals: total debits, total credits, whether the ledger is in balance, number of posted entries, and category totals (assets, liabilities, equity, income, expense).",
+        parameters: {
+          type: "object",
+          properties: {
+            dateFrom: text("Start date YYYY-MM-DD, optional"),
+            dateTo: text("End date YYYY-MM-DD, optional"),
+          },
+          additionalProperties: false,
+        },
+      },
+      async run(args, scope) {
+        const startDate = args.dateFrom ? new Date(String(args.dateFrom)) : undefined;
+        const endDate = args.dateTo ? new Date(String(args.dateTo)) : undefined;
+        const report = await buildPostedJournalReport({
+          tenantId: scope.tenantId,
+          startDate: startDate && !Number.isNaN(startDate.getTime()) ? startDate : undefined,
+          endDate: endDate && !Number.isNaN(endDate.getTime()) ? endDate : undefined,
+        });
+        const row = {
+          id: "financial_summary",
+          debitTotal: report.totals.debit,
+          creditTotal: report.totals.credit,
+          balanced: report.totals.balanced,
+          postedEntries: report.activity.postedEntryCount,
+          latestPostedDate: report.activity.latestPostedDate ? report.activity.latestPostedDate.toISOString().slice(0, 10) : null,
+          assetTotal: Math.round(report.asset.total * 100) / 100,
+          liabilityTotal: Math.round(report.liability.total * 100) / 100,
+          equityTotal: Math.round(report.equity.total * 100) / 100,
+          incomeTotal: Math.round(report.income.total * 100) / 100,
+          expenseTotal: Math.round(report.expense.total * 100) / 100,
+        };
+        return readResult("financial_summary", [row]);
       },
     },
   },

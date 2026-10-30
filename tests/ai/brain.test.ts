@@ -39,6 +39,9 @@ import Product from "@/models/inventory/Product";
 import StockTransfer from "@/models/inventory/StockTransfer";
 import Stock from "@/models/inventory/Stock";
 import PurchaseOrder from "@/models/finance/PurchaseOrder";
+import Account from "@/models/finance/Account";
+import JournalEntry from "@/models/finance/JournalEntry";
+import { getOnHandQuantity } from "@/lib/inventory/stockGuard";
 
 const mongoPort = process.env.QA_DISPOSABLE_MONGO_PORT || "27183";
 const mongoUri = `mongodb://127.0.0.1:${mongoPort}/aupulens_test_brain_${randomUUID().replaceAll("-", "")}`;
@@ -54,7 +57,7 @@ const modelText = (text: string) => ({ gated: false, text });
 
 beforeAll(async () => {
   await mongoose.connect(mongoUri, { serverSelectionTimeoutMS: 5000 });
-  await Promise.all([Customer.init(), SalesInvoice.init(), CrmTask.init(), CrmLead.init(), CrmAuditLog.init(), AiCommandProposal.init(), ChatHistory.init(), Organization.init(), User.init()]);
+  await Promise.all([Customer.init(), SalesInvoice.init(), CrmTask.init(), CrmLead.init(), CrmAuditLog.init(), AiCommandProposal.init(), ChatHistory.init(), Organization.init(), User.init(), Account.init(), JournalEntry.init()]);
   for (const t of [tenantId, noFlagTenant, otherTenant]) await Organization.create({ name: `Org ${t}`, subdomain: t, ownerUserId: salesUserId, tier: "enterprise", subscriptionStatus: "active" });
   await User.create({ _id: salesUserId, tenantId, name: "Brain Sales", email: "sales@brain.test", phone: "9876500001", role: "sales", userRole: "sales-executive", password: "hashed_dummy_password" });
 });
@@ -237,12 +240,13 @@ describe("AI brain module permissions", () => {
   it("offers each role only the tools of modules it may use", async () => {
     const { toolSpecsFor } = await import("@/lib/ai/brain/catalogue");
     const all = ["create_account", "create_contact", "create_customer", "create_invoice", "create_lead", "create_opportunity", "create_quote", "create_sales_order", "create_task", "crm_lookup", "erp_query", "get_customer", "sales_lookup", "search", "update_customer", "update_lead_status"];
+    const financeTools = ["account_lookup", "create_journal_entry", "create_purchase_order", "financial_summary", "journal_lookup", "purchase_lookup", "supplier_lookup"];
     for (const [role, expected] of [
-      ["admin", [...all, "inventory_lookup", "stock_level", "purchase_lookup", "supplier_lookup", "create_purchase_order", "create_goods_receipt"]],
+      ["admin", [...all, "inventory_lookup", "stock_level", ...financeTools, "create_goods_receipt", "create_stock_adjustment"]],
       ["sales", all],
       ["crm", ["create_account", "create_contact", "create_lead", "create_opportunity", "create_task", "crm_lookup", "search", "update_lead_status"]],
-      ["finance", ["create_purchase_order", "purchase_lookup", "search", "supplier_lookup"]],
-      ["inventory", ["create_goods_receipt", "inventory_lookup", "search", "stock_level"]],
+      ["finance", [...financeTools, "search"]],
+      ["inventory", ["create_goods_receipt", "create_stock_adjustment", "inventory_lookup", "search", "stock_level"]],
       ["hr", ["search"]],
       ["unknown-role", ["search"]],
     ] as const) {
@@ -252,7 +256,7 @@ describe("AI brain module permissions", () => {
     // End to end: the model itself is only handed the permitted tools.
     h.callModel.mockResolvedValueOnce(modelText("ok"));
     await ask("xyzzy brain tool listing", randomUUID(), { role: "finance", module: "finance" });
-    expect((h.callModel.mock.calls[0][4].tools as { name: string }[]).map((t) => t.name).sort()).toEqual(["create_purchase_order", "purchase_lookup", "search", "supplier_lookup"]);
+    expect((h.callModel.mock.calls[0][4].tools as { name: string }[]).map((t) => t.name).sort()).toEqual([...financeTools, "search"].sort());
   });
 
   it("refuses a read from a module the role may not use, even if the model calls it anyway", async () => {
@@ -271,7 +275,8 @@ describe("AI brain module permissions", () => {
     const { COMMAND_ACTIONS } = await import("@/lib/ai/commandActions");
     for (const name of Object.keys(WRITE_TOOLS)) expect(toolModule(name)).toBe(COMMAND_ACTIONS[WRITE_TOOLS[name].action].module);
     for (const name of Object.keys(READ_TOOLS)) expect(toolModule(name)).toBeTruthy();
-    for (const banned of ["delete_lead", "delete_ledger", "update_user_role", "create_journal_entry"]) expect(WRITE_TOOLS[banned]).toBeUndefined();
+    for (const banned of ["delete_lead", "delete_ledger", "update_user_role"]) expect(WRITE_TOOLS[banned]).toBeUndefined();
+    expect(WRITE_TOOLS.create_journal_entry).toBeDefined();
   });
 });
 
@@ -1114,7 +1119,7 @@ describe("AI brain Phase 4 batch 1-2: inventory and purchasing reads", () => {
     process.env.AI_BRAIN_ENABLED = "true";
     h.callModel.mockResolvedValueOnce(modelText("You have 35 units."));
     expect((await invChat())?.message).toBe("You have 35 units.");
-    expect((h.callModel.mock.calls[0][4].tools as { name: string }[]).map((t) => t.name).sort()).toEqual(["create_goods_receipt", "inventory_lookup", "search", "stock_level"]);
+    expect((h.callModel.mock.calls[0][4].tools as { name: string }[]).map((t) => t.name).sort()).toEqual(["create_goods_receipt", "create_stock_adjustment", "inventory_lookup", "search", "stock_level"]);
   });
 });
 
@@ -1455,5 +1460,646 @@ describe("AI brain Phase 4 batch 4: receiving goods against purchase orders", ()
       code: "BUSINESS_RULE",
       message: expect.stringMatching(/was created as a draft but could not be marked as goods received \(QC Pending\); please review receipt .* on the Receipts screen/),
     });
+  });
+});
+
+describe("AI brain Phase 4 batch 5: stock adjustments", () => {
+  const invUserId = new mongoose.Types.ObjectId().toString();
+  const asInventory = { role: "inventory", module: "inventory" as const, userId: invUserId };
+  const product = (name: string, extra: Record<string, unknown> = {}, tenant = tenantId) =>
+    Product.create({ createdBy: invUserId, tenantId: tenant, header: { name, ...(extra.header as object) }, tab_general_information: { type: "consu", ...(extra.tab as object) }, ...(extra.allowNegativeStock !== undefined ? { allowNegativeStock: extra.allowNegativeStock } : {}) });
+  const warehouse = (name: string, code: string, tenant = tenantId) =>
+    Warehouse.create({ createdBy: invUserId, tenantId: tenant, name, warehouseCode: code, location: "Main Site" });
+  const propose = async (args: Record<string, unknown>, conv = randomUUID(), opts: Parameters<typeof ask>[2] = asInventory) => {
+    h.callModel.mockResolvedValueOnce(modelCalls({ name: "create_stock_adjustment", args }));
+    return { conv, reply: (await ask("xyzzy adjust stock request", conv, opts))?.message ?? "" };
+  };
+  beforeEach(() => { h.auth.mockResolvedValue({ user: { tenantId, id: invUserId, role: "inventory" } }); });
+
+  it("plans a valid positive adjustment, shows all 6 preview fields, creates stock ledger entry on confirmation, and increases on-hand quantity", async () => {
+    const p = await product("P5 Positive Widget");
+    const wh = await warehouse("P5 Main Hub", "WH-P5-MAIN");
+    await Stock.create({ tenantId, product: p._id, quantity: 10, type: "in", reference: "INIT", warehouse: wh.name });
+    expect(await getOnHandQuantity(tenantId, String(p._id))).toBe(10);
+
+    const { conv, reply } = await propose({
+      product: "P5 Positive Widget",
+      warehouse: "P5 Main Hub",
+      quantity: 15,
+      reason: "Physical count found 15 extra units in shelf B",
+    });
+
+    expect(reply).toContain("P5 Positive Widget");
+    expect(reply).toContain("P5 Main Hub");
+    expect(reply).toContain("Current tenant-wide stock 10");
+    expect(reply).toContain("+15");
+    expect(reply).toContain("Projected tenant-wide stock 25");
+    expect(reply).toContain('Warehouse "P5 Main Hub" is recorded as the adjustment\'s tracking location, not independently stock-validated');
+    expect(reply).toContain("Physical count found 15 extra units in shelf B");
+
+    // Verify preview dictionary labels and warehouse note directly
+    const { COMMAND_ACTIONS: actions } = await import("@/lib/ai/commandActions");
+    const previewResult = await actions.create_stock_adjustment.buildPreview({
+      product: "P5 Positive Widget",
+      warehouse: "P5 Main Hub",
+      quantity: 15,
+      reason: "Physical count found 15 extra units in shelf B",
+    }, tenantId);
+    expect(previewResult.preview["Current tenant-wide stock"]).toBe(10);
+    expect(previewResult.preview["Projected tenant-wide stock"]).toBe(25);
+    expect(previewResult.preview.warehouseTrackingLocationNote).toMatch(/tracking location, not independently stock-validated/);
+
+    expect(await getOnHandQuantity(tenantId, String(p._id))).toBe(10);
+
+    const res = await ask("confirm plan", conv, asInventory);
+    expect(res?.message).toContain("done and verified");
+
+    expect(await getOnHandQuantity(tenantId, String(p._id))).toBe(25);
+    const stockEntries = await Stock.find({ tenantId, product: p._id, type: "adjustment" }).lean();
+    expect(stockEntries).toHaveLength(1);
+    expect(stockEntries[0].quantity).toBe(15);
+    expect(stockEntries[0].warehouse).toBe("P5 Main Hub");
+    expect(stockEntries[0].notes).toBe("Physical count found 15 extra units in shelf B");
+  });
+
+  it("plans and executes a valid negative adjustment, decreasing on-hand quantity", async () => {
+    const p = await product("P5 Negative Bolt");
+    const wh = await warehouse("P5 West Yard", "WH-P5-WEST");
+    await Stock.create({ tenantId, product: p._id, quantity: 20, type: "in", reference: "INIT", warehouse: wh.name });
+    expect(await getOnHandQuantity(tenantId, String(p._id))).toBe(20);
+
+    const { conv, reply } = await propose({
+      productId: String(p._id),
+      warehouseId: String(wh._id),
+      quantity: -6,
+      reason: "Damaged bolts written off after inspection",
+    });
+
+    expect(reply).toContain("20");
+    expect(reply).toContain("-6");
+    expect(reply).toContain("14");
+
+    const res = await ask("confirm plan", conv, asInventory);
+    expect(res?.message).toContain("done and verified");
+    expect(await getOnHandQuantity(tenantId, String(p._id))).toBe(14);
+  });
+
+  it("rejects negative-stock adjustments when stock is insufficient and allowNegativeStock is false", async () => {
+    const p = await product("P5 Guarded Item", { allowNegativeStock: false });
+    const wh = await warehouse("P5 Secure Depot", "WH-P5-SEC");
+    await Stock.create({ tenantId, product: p._id, quantity: 5, type: "in", reference: "INIT", warehouse: wh.name });
+
+    const { reply } = await propose({
+      product: "P5 Guarded Item",
+      warehouse: "P5 Secure Depot",
+      quantity: -10,
+      reason: "Shrinkage write-off",
+    });
+
+    expect(reply).toContain('Insufficient stock for "P5 Guarded Item": on hand 5, this movement would result in -5.');
+    expect(await getOnHandQuantity(tenantId, String(p._id))).toBe(5);
+    expect(await Stock.countDocuments({ tenantId, product: p._id, type: "adjustment" })).toBe(0);
+  });
+
+  it("rejects missing or invalid product, warehouse, or non-finite/zero quantity", async () => {
+    const wh = await warehouse("P5 Check WH", "WH-P5-CHK");
+    const p = await product("P5 Check Item");
+
+    expect((await propose({ warehouse: "P5 Check WH", quantity: 5, reason: "Audit" })).reply).toMatch(/Which product would you like to adjust stock for\?/);
+    expect((await propose({ product: "Ghost Product", warehouse: "P5 Check WH", quantity: 5, reason: "Audit" })).reply).toMatch(/No product "Ghost Product" was found in your workspace/);
+    expect((await propose({ product: "P5 Check Item", quantity: 5, reason: "Audit" })).reply).toMatch(/Which warehouse should the stock adjustment be applied to\?/);
+    expect((await propose({ product: "P5 Check Item", warehouse: "Ghost WH", quantity: 5, reason: "Audit" })).reply).toMatch(/No warehouse "Ghost WH" was found in your workspace/);
+    expect((await propose({ product: "P5 Check Item", warehouse: "P5 Check WH", quantity: 0, reason: "Audit" })).reply).toMatch(/What quantity would you like to adjust\?/);
+  });
+
+  it("rejects cross-tenant product or warehouse", async () => {
+    const foreignProd = await product("P5 Foreign Prod", {}, otherTenant);
+    const foreignWh = await warehouse("P5 Foreign WH", "WH-FOR", otherTenant);
+    const localWh = await warehouse("P5 Local WH", "WH-LOC");
+    const localProd = await product("P5 Local Prod");
+
+    expect((await propose({ product: "P5 Foreign Prod", warehouse: "P5 Local WH", quantity: 5, reason: "Cross-tenant attempt" })).reply).toMatch(/No product "P5 Foreign Prod" was found in your workspace/);
+    expect((await propose({ product: "P5 Local Prod", warehouse: "P5 Foreign WH", quantity: 5, reason: "Cross-tenant attempt" })).reply).toMatch(/No warehouse "P5 Foreign WH" was found in your workspace/);
+    expect(await Stock.countDocuments({ tenantId: otherTenant, type: "adjustment" })).toBe(0);
+    expect(await Stock.countDocuments({ tenantId, product: localProd._id, type: "adjustment" })).toBe(0);
+  });
+
+  it("rejects missing or meaningless reason", async () => {
+    await product("P5 Reason Item");
+    await warehouse("P5 Reason WH", "WH-RSN");
+
+    expect((await propose({ product: "P5 Reason Item", warehouse: "P5 Reason WH", quantity: 5 })).reply).toMatch(/Please provide a reason for the stock adjustment/);
+    expect((await propose({ product: "P5 Reason Item", warehouse: "P5 Reason WH", quantity: 5, reason: "no" })).reply).toMatch(/Please provide a reason for the stock adjustment/);
+  });
+
+  it("rejects users with insufficient permissions (e.g. sales role)", async () => {
+    const permProd = await product("P5 Perm Item");
+    await warehouse("P5 Perm WH", "WH-PRM");
+
+    const args = { product: "P5 Perm Item", warehouse: "P5 Perm WH", quantity: 5, reason: "Physical audit" };
+    h.callModel.mockResolvedValueOnce(modelCalls({ name: "create_stock_adjustment", args }));
+    await expect(ask("xyzzy stock adjustment request", randomUUID(), { role: "sales", module: "sales" })).rejects.toMatchObject({ code: "PERMISSION_DENIED" });
+    expect(await Stock.countDocuments({ tenantId, product: permProd._id, type: "adjustment" })).toBe(0);
+  });
+
+  it("supports user cancellation without changing stock ledger", async () => {
+    const p = await product("P5 Cancel Item");
+    const wh = await warehouse("P5 Cancel WH", "WH-CNC");
+    await Stock.create({ tenantId, product: p._id, quantity: 12, type: "in", reference: "INIT", warehouse: wh.name });
+
+    const { conv } = await propose({ product: "P5 Cancel Item", warehouse: "P5 Cancel WH", quantity: 4, reason: "Cancelled cycle count" });
+    const cancelRes = await ask("cancel plan", conv, asInventory);
+    expect(cancelRes?.message).toBe("Plan cancelled. Nothing was changed.");
+
+    expect(await getOnHandQuantity(tenantId, String(p._id))).toBe(12);
+    expect(await Stock.countDocuments({ tenantId, product: p._id, type: "adjustment" })).toBe(0);
+  });
+
+  it("prevents repeated confirmation using proposal idempotency locks", async () => {
+    const p = await product("P5 Idemp Item");
+    const wh = await warehouse("P5 Idemp WH", "WH-IDM");
+    await Stock.create({ tenantId, product: p._id, quantity: 10, type: "in", reference: "INIT", warehouse: wh.name });
+
+    const { conv } = await propose({ product: "P5 Idemp Item", warehouse: "P5 Idemp WH", quantity: 3, reason: "Single application test" });
+
+    const firstRes = await ask("confirm plan", conv, asInventory);
+    expect(firstRes?.message).toContain("done and verified");
+    expect(await getOnHandQuantity(tenantId, String(p._id))).toBe(13);
+
+    const secondRes = await ask("confirm plan", conv, asInventory);
+    expect(secondRes?.message).toMatch(/There's no plan waiting for confirmation|already been executed/);
+    expect(await getOnHandQuantity(tenantId, String(p._id))).toBe(13);
+    expect(await Stock.countDocuments({ tenantId, product: p._id, type: "adjustment" })).toBe(1);
+  });
+
+  it("creates an audit log entry upon execution", async () => {
+    const p = await product("P5 Audit Item");
+    const wh = await warehouse("P5 Audit WH", "WH-ADT");
+    await Stock.create({ tenantId, product: p._id, quantity: 8, type: "in", reference: "INIT", warehouse: wh.name });
+
+    const { conv } = await propose({ product: "P5 Audit Item", warehouse: "P5 Audit WH", quantity: -2, reason: "Annual audit write-off" });
+    await ask("confirm plan", conv, asInventory);
+
+    const log = await CrmAuditLog.findOne({ tenantId, record_type: "StockAdjustment", new_value: { $regex: "Annual audit write-off" } }).lean();
+    expect(log).not.toBeNull();
+    expect(log?.action).toBe("created");
+    expect(String(log?.user_id)).toBe(invUserId);
+    expect(log?.new_value).toContain("P5 Audit Item");
+    expect(log?.new_value).toContain("-2");
+    expect(log?.new_value).toContain("P5 Audit WH");
+    expect(log?.new_value).toContain("Annual audit write-off");
+  });
+
+  it("re-evaluates stock guards at execution time so an intervening stock deduction prevents execution", async () => {
+    const p = await product("P5 Reval Item", { allowNegativeStock: false });
+    const wh = await warehouse("P5 Reval WH", "WH-RVL");
+    await Stock.create({ tenantId, product: p._id, quantity: 10, type: "in", reference: "INIT", warehouse: wh.name });
+
+    const { conv } = await propose({ product: "P5 Reval Item", warehouse: "P5 Reval WH", quantity: -7, reason: "Intervening test" });
+
+    await Stock.create({ tenantId, product: p._id, quantity: -5, type: "out", reference: "DELIVERY", warehouse: wh.name });
+    expect(await getOnHandQuantity(tenantId, String(p._id))).toBe(5);
+
+    const res = await ask("confirm plan", conv, asInventory);
+    expect(res?.message).toContain('Insufficient stock for "P5 Reval Item": on hand 5, this movement would result in -2.');
+
+    expect(await getOnHandQuantity(tenantId, String(p._id))).toBe(5);
+    expect(await Stock.countDocuments({ tenantId, product: p._id, type: "adjustment" })).toBe(0);
+  });
+
+  it("verifies saved adjustment and resulting stock using authoritative ERP data and stays out of Command Center", async () => {
+    const { WRITE_TOOLS } = await import("@/lib/ai/brain/catalogue");
+    const { COMMAND_ACTION_TYPES, isCommandAction } = await import("@/lib/ai/commandActions");
+
+    const p = await product("P5 Verify Item");
+    const wh = await warehouse("P5 Verify WH", "WH-VRF");
+    const adj = await Stock.create({ tenantId, product: p._id, quantity: 5, type: "adjustment", reference: "ADJ-TEST", notes: "Audit verify", warehouse: wh.name });
+
+    const verify = WRITE_TOOLS.create_stock_adjustment.verify;
+    expect(await verify(String(adj._id), {}, tenantId)).toBe(true);
+    expect(await verify(String(adj._id), {}, otherTenant)).toBe(false);
+
+    await Stock.updateOne({ _id: adj._id }, { $set: { type: "in" } });
+    expect(await verify(String(adj._id), {}, tenantId)).toBe(false);
+
+    expect(COMMAND_ACTION_TYPES).not.toContain("create_stock_adjustment");
+    expect(isCommandAction("create_stock_adjustment")).toBe(false);
+  });
+
+  it("ensures existing stock route without warehouse remains fully intact and rejects foreign product or warehouse", async () => {
+    const { POST } = await import("@/app/api/inventory/stock/route");
+    const p = await product("P5 Direct Product");
+    await warehouse("P5 Direct Local WH", "WH-P5-DL");
+    await warehouse("P5 Direct Foreign WH", "WH-P5-DF", otherTenant);
+    const foreignProd = await product("P5 Direct Foreign Product", {}, otherTenant);
+
+    // 1. Existing caller behavior (no warehouse in body, like app/inventory/stock/page.tsx)
+    const req1 = new Request("http://internal/api/inventory/stock", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ productId: String(p._id), quantity: 10, type: "adjustment", reference: "Manual Count" }),
+    });
+    const res1 = await POST(req1);
+    expect(res1.status).toBe(201);
+    const data1: any = await res1.json();
+    expect(data1.quantity).toBe(10);
+    expect(data1.warehouse).toBeUndefined();
+
+    // 2. Reject foreign warehouse
+    const req2 = new Request("http://internal/api/inventory/stock", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ productId: String(p._id), quantity: 5, warehouse: "WH-P5-DF" }),
+    });
+    const res2 = await POST(req2);
+    expect(res2.status).toBe(400);
+    expect((await res2.json()).error).toMatch(/Warehouse "WH-P5-DF" was not found in your workspace/);
+
+    // 3. Reject foreign product
+    const req3 = new Request("http://internal/api/inventory/stock", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ productId: String(foreignProd._id), quantity: 5 }),
+    });
+    const res3 = await POST(req3);
+    expect(res3.status).toBe(400);
+    expect((await res3.json()).error).toMatch(/Product was not found in your workspace/);
+  });
+
+  it("documents that negative-stock guard calculates tenant-wide stock across warehouses", async () => {
+    const p = await product("P5 Multi-WH Product", { allowNegativeStock: false });
+    const whA = await warehouse("P5 WH Alpha", "WH-A");
+    const whB = await warehouse("P5 WH Beta", "WH-B");
+
+    // Stock of 10 exists in Warehouse B; Warehouse A has 0
+    await Stock.create({ tenantId, product: p._id, quantity: 10, type: "in", reference: "INIT", warehouse: whB.name });
+    expect(await getOnHandQuantity(tenantId, String(p._id))).toBe(10);
+
+    // A negative adjustment of -4 for Warehouse A passes because tenant-wide stock is 10
+    const { conv, reply } = await propose({
+      product: "P5 Multi-WH Product",
+      warehouse: "P5 WH Alpha",
+      quantity: -4,
+      reason: "Cycle count in WH Alpha",
+    });
+    expect(reply).toContain("Current tenant-wide stock 10"); // Current tenant stock
+    expect(reply).toContain("-4"); // Adjustment
+    expect(reply).toContain("Projected tenant-wide stock 6");  // Resulting tenant stock
+    expect(reply).toContain('Warehouse "P5 WH Alpha" is recorded as the adjustment\'s tracking location, not independently stock-validated');
+
+    const res = await ask("confirm plan", conv, asInventory);
+    expect(res?.message).toContain("done and verified");
+    expect(await getOnHandQuantity(tenantId, String(p._id))).toBe(6);
+  });
+
+  it("handles audit log failures gracefully without falsely reporting adjustment failure", async () => {
+    const p = await product("P5 Audit Failure Item");
+    const wh = await warehouse("P5 Audit Failure WH", "WH-AF");
+    await Stock.create({ tenantId, product: p._id, quantity: 10, type: "in", reference: "INIT", warehouse: wh.name });
+
+    const auditSpy = vi.spyOn(CrmAuditLog, "create").mockRejectedValueOnce(new Error("Audit DB transient network disconnect"));
+
+    const { conv } = await propose({ product: "P5 Audit Failure Item", warehouse: "P5 Audit Failure WH", quantity: 5, reason: "Audit resilience test" });
+    const res = await ask("confirm plan", conv, asInventory);
+
+    // The adjustment succeeds and is verified in the stock ledger despite audit log write error
+    expect(res?.message).toContain("done and verified");
+    expect(await getOnHandQuantity(tenantId, String(p._id))).toBe(15);
+    const stock = await Stock.findOne({ tenantId, product: p._id, type: "adjustment", notes: "Audit resilience test" });
+    expect(stock).not.toBeNull();
+
+    auditSpy.mockRestore();
+  });
+});
+
+describe("AI brain Phase 5: Finance (account lookup, journal lookup, financial summary & draft journal entries)", () => {
+  const financeUserId = new mongoose.Types.ObjectId().toString();
+  const asFinance = { role: "finance", module: "finance", userId: financeUserId } as const;
+
+  const account = (name: string, code: string, group: string, extra: Record<string, unknown> = {}, tenant = tenantId) => {
+    const account_type = group === "asset" ? "asset_current" : group === "liability" ? "liability_current" : group === "income" ? "income" : group === "expense" ? "expense" : group;
+    return Account.create({
+      tenantId: tenant,
+      name,
+      accountName: name,
+      code,
+      accountCode: code,
+      internal_group: group,
+      account_type,
+      isActive: true,
+      status: "active",
+      createdBy: financeUserId,
+      ...extra,
+    });
+  };
+
+  const propose = async (args: Record<string, unknown>, conv = randomUUID(), opts: Parameters<typeof ask>[2] = asFinance) => {
+    h.callModel.mockResolvedValueOnce(modelCalls({ name: "create_journal_entry", args }));
+    return { conv, reply: (await ask("xyzzy create journal", conv, opts))?.message ?? "" };
+  };
+
+  beforeEach(() => {
+    h.auth.mockResolvedValue({ user: { tenantId, id: financeUserId, role: "finance" } });
+  });
+
+  it("looks up accounts by name, code or category with real-time posted debit, credit, and net balance", async () => {
+    const bank = await account("HDFC Bank Account", "1010", "asset");
+    const revenue = await account("Consulting Revenue", "4010", "income");
+
+    // Post a balanced journal entry directly to simulate prior accounting transactions
+    await JournalEntry.create({
+      tenantId,
+      header: { name: "JV/P5/001", date: new Date(), ref: "Consulting fees received", journalType: "general" },
+      lineIds: [
+        { accountId: bank._id, debit: 15000, credit: 0, label: "Received into HDFC" },
+        { accountId: revenue._id, debit: 0, credit: 15000, label: "Consulting income" },
+      ],
+      totals: { amountUntaxed: 15000, amountTax: 0, amountTotal: 15000 },
+      status: "posted",
+      voucherStatus: "posted",
+      createdBy: financeUserId,
+    });
+
+    const scope = { tenantId, userId: financeUserId, role: "finance" };
+
+    // Lookup bank by name
+    const res1: any = await runReadTool("account_lookup", { name: "HDFC" }, scope);
+    expect(res1.rows).toHaveLength(1);
+    expect(res1.rows[0]).toMatchObject({
+      code: "1010",
+      name: "HDFC Bank Account",
+      category: "asset",
+      debit: 15000,
+      credit: 0,
+      balance: 15000, // Asset normal balance: Debit - Credit
+    });
+
+    // Lookup revenue by code
+    const res2: any = await runReadTool("account_lookup", { name: "4010" }, scope);
+    expect(res2.rows).toHaveLength(1);
+    expect(res2.rows[0]).toMatchObject({
+      code: "4010",
+      name: "Consulting Revenue",
+      category: "income",
+      debit: 0,
+      credit: 15000,
+      balance: 15000, // Income normal balance: Credit - Debit
+    });
+
+    // Filter by category
+    const res3: any = await runReadTool("account_lookup", { category: "asset" }, scope);
+    expect(res3.rows.some((r: any) => r.code === "1010")).toBe(true);
+    expect(res3.rows.every((r: any) => r.category === "asset")).toBe(true);
+  });
+
+  it("enforces tenant isolation on account_lookup (never returns another workspace's accounts or balances)", async () => {
+    await account("Secret Foreign Account", "9999", "asset", {}, otherTenant);
+    const scope = { tenantId, userId: financeUserId, role: "finance" };
+
+    const res: any = await runReadTool("account_lookup", { name: "Secret Foreign" }, scope);
+    expect(res.rows).toHaveLength(0);
+  });
+
+  it("queries journal entries via journal_lookup with filtering by status and reference", async () => {
+    const cash = await account("Petty Cash", "1020", "asset");
+    const exp = await account("Office Stationery", "5010", "expense");
+
+    const je = await JournalEntry.create({
+      tenantId,
+      header: { name: "JV/P5/002", date: new Date(), ref: "Purchased paper and pens", journalType: "general" },
+      lineIds: [
+        { accountId: exp._id, debit: 1200, credit: 0, label: "Paper" },
+        { accountId: cash._id, debit: 0, credit: 1200, label: "Paid cash" },
+      ],
+      totals: { amountUntaxed: 1200, amountTax: 0, amountTotal: 1200 },
+      status: "draft",
+      voucherStatus: "draft",
+      createdBy: financeUserId,
+    });
+
+    const scope = { tenantId, userId: financeUserId, role: "finance" };
+    const res: any = await runReadTool("journal_lookup", { entity: "journal_entry", name: "paper" }, scope);
+    expect(res.rows).toEqual([expect.objectContaining({
+      id: String(je._id),
+      number: "JV/P5/002",
+      status: "draft",
+      total: 1200,
+    })]);
+  });
+
+  it("computes overall posted ledger totals and health via financial_summary", async () => {
+    const scope = { tenantId, userId: financeUserId, role: "finance" };
+    const res: any = await runReadTool("financial_summary", {}, scope);
+    expect(res.rows).toHaveLength(1);
+    const summary = res.rows[0];
+    expect(summary.balanced).toBe(true);
+    expect(typeof summary.debitTotal).toBe("number");
+    expect(typeof summary.creditTotal).toBe("number");
+    expect(summary.debitTotal).toBe(summary.creditTotal);
+  });
+
+  it("plans a balanced draft journal entry, displays preview, and creates draft on confirmation with audit log", async () => {
+    const bank = await account("ICICI Operating Account", "1030", "asset");
+    const rent = await account("Office Rent Expense", "5020", "expense");
+
+    const { conv, reply } = await propose({
+      narration: "Office rent for November",
+      journalType: "general",
+      lines: [
+        { account: "Office Rent Expense", debit: 25000, credit: 0, label: "Nov Rent" },
+        { account: "ICICI Operating Account", debit: 0, credit: 25000, label: "NEFT Payment" },
+      ],
+    });
+
+    expect(reply).toContain("Office rent for November");
+    expect(reply).toContain("Dr ₹25,000");
+    expect(reply).toContain("Cr ₹25,000");
+    expect(reply).toContain("Balanced (Total Dr ₹25,000 = Total Cr ₹25,000)");
+    expect(reply).toContain("nothing is posted to the ledger until posted in Finance");
+
+    // Nothing created prior to explicit user confirmation
+    expect(await JournalEntry.countDocuments({ tenantId, "header.ref": "Office rent for November" })).toBe(0);
+
+    // Confirm plan
+    const done = await ask("confirm plan", conv, asFinance);
+    expect(done?.message).toMatch(/^Done[\s\S]*done and verified/);
+
+    // Verify persisted journal entry
+    const je: any = await JournalEntry.findOne({ tenantId, "header.ref": "Office rent for November" }).lean();
+    expect(je).not.toBeNull();
+    expect(je.status).toBe("draft");
+    expect(je.voucherStatus).toBe("draft");
+    expect(je.totals.amountTotal).toBe(25000);
+    expect(je.lineIds).toHaveLength(2);
+    expect(String(je.lineIds[0].accountId)).toBe(String(rent._id));
+    expect(String(je.lineIds[1].accountId)).toBe(String(bank._id));
+
+    // Verify audit log
+    const audit = await CrmAuditLog.findOne({ tenantId, record_type: "JournalEntry", record_id: je._id });
+    expect(audit).not.toBeNull();
+    expect(audit?.action).toBe("created");
+  });
+
+  it("rejects an unbalanced journal entry at precheck with explicit difference", async () => {
+    await account("Rent Account", "5090", "expense");
+    await account("Cash Account", "1090", "asset");
+
+    const { reply } = await propose({
+      narration: "Unbalanced rent",
+      lines: [
+        { account: "Rent Account", debit: 5000, credit: 0 },
+        { account: "Cash Account", debit: 0, credit: 4000 },
+      ],
+    });
+
+    expect(reply).toContain("The journal entry is unbalanced: total debits (₹5000.00) must equal total credits (₹4000.00). Difference is ₹1000.00");
+    expect(await JournalEntry.countDocuments({ tenantId, "header.ref": "Unbalanced rent" })).toBe(0);
+  });
+
+  it("rejects single line or negative amounts at precheck", async () => {
+    await account("Any Account", "1999", "asset");
+
+    const { reply: r1 } = await propose({
+      narration: "Single line",
+      lines: [{ account: "Any Account", debit: 100 }],
+    });
+    expect(r1).toContain("A journal entry requires at least two lines");
+
+    const { reply: r2 } = await propose({
+      narration: "Negative amount",
+      lines: [
+        { account: "Any Account", debit: -500, credit: 0 },
+        { account: "Any Account", debit: 0, credit: -500 },
+      ],
+    });
+    expect(r2).toContain("Debit and credit amounts cannot be negative");
+  });
+
+  it("rejects unknown accounts or foreign tenant accounts", async () => {
+    await account("Foreign Account", "8888", "asset", {}, otherTenant);
+    const local = await account("Local Account", "1111", "asset");
+
+    const { reply } = await propose({
+      narration: "Foreign account test",
+      lines: [
+        { account: "Local Account", debit: 1000, credit: 0 },
+        { account: "Foreign Account", debit: 0, credit: 1000 },
+      ],
+    });
+
+    // Foreign account is not found in tenant workspace
+    expect(reply).toMatch(/No ledger named "Foreign Account" found/i);
+    expect(await JournalEntry.countDocuments({ tenantId, "header.ref": "Foreign account test" })).toBe(0);
+  });
+
+  it("enforces role gating (sales or inventory roles cannot use financial tools)", async () => {
+    const scopeSales = { tenantId, userId: salesUserId, role: "sales" };
+    await expect(runReadTool("account_lookup", { name: "Any" }, scopeSales)).rejects.toMatchObject({ code: "PERMISSION_DENIED" });
+    await expect(runReadTool("financial_summary", {}, scopeSales)).rejects.toMatchObject({ code: "PERMISSION_DENIED" });
+
+    h.callModel.mockResolvedValueOnce(modelCalls({
+      name: "create_journal_entry",
+      args: {
+        narration: "Unauthorized write attempt",
+        lines: [
+          { account: "A", debit: 100, credit: 0 },
+          { account: "B", debit: 0, credit: 100 },
+        ],
+      },
+    }));
+    await expect(ask("xyzzy journal request", randomUUID(), { role: "sales", module: "sales" })).rejects.toMatchObject({ code: "PERMISSION_DENIED" });
+  });
+
+  it("cancels cleanly on user cancellation without modifying journal ledger", async () => {
+    await account("Cancel Dr", "1071", "asset");
+    await account("Cancel Cr", "1072", "liability");
+
+    const { conv } = await propose({
+      narration: "Will be cancelled",
+      lines: [
+        { account: "Cancel Dr", debit: 3000, credit: 0 },
+        { account: "Cancel Cr", debit: 0, credit: 3000 },
+      ],
+    });
+
+    const res = await ask("cancel plan", conv, asFinance);
+    expect(res?.message).toContain("Plan cancelled");
+    expect(await JournalEntry.countDocuments({ tenantId, "header.ref": "Will be cancelled" })).toBe(0);
+  });
+
+  it("blocks repeated confirmation with idempotency lock", async () => {
+    await account("Double Dr", "1081", "asset");
+    await account("Double Cr", "1082", "liability");
+
+    const { conv } = await propose({
+      narration: "Idempotency test entry",
+      lines: [
+        { account: "Double Dr", debit: 4500, credit: 0 },
+        { account: "Double Cr", debit: 0, credit: 4500 },
+      ],
+    });
+
+    const res1 = await ask("confirm plan", conv, asFinance);
+    expect(res1?.message).toMatch(/done and verified/);
+
+    const res2 = await ask("confirm plan", conv, asFinance);
+    expect(res2?.message).toMatch(/no plan waiting|expired/i);
+    expect(await JournalEntry.countDocuments({ tenantId, "header.ref": "Idempotency test entry" })).toBe(1);
+  });
+
+  it("rejects inactive accounts resolved by ObjectId or name/code and creates no journal entry", async () => {
+    const activeBank = await account("Active Bank Ledger", "1041", "asset");
+    const inactiveRentByName = await account("Old Discontinued Rent", "5041", "expense", { isActive: false });
+    const inactiveByStatus = await account("Retired Equipment Account", "1042", "asset", { status: "inactive" });
+    const activeCash = await account("Active Petty Cash", "1043", "asset");
+
+    // 1. Inactive account resolved by name
+    const { reply: r1 } = await propose({
+      narration: "Attempt with inactive name",
+      lines: [
+        { account: "Old Discontinued Rent", debit: 5000, credit: 0 },
+        { account: "Active Bank Ledger", debit: 0, credit: 5000 },
+      ],
+    });
+    expect(r1).toMatch(/Ledger "Old Discontinued Rent" is inactive/i);
+    expect(await JournalEntry.countDocuments({ tenantId, "header.ref": "Attempt with inactive name" })).toBe(0);
+
+    // 2. Inactive account resolved by code
+    const { reply: r2 } = await propose({
+      narration: "Attempt with inactive code",
+      lines: [
+        { account: "5041", debit: 5000, credit: 0 },
+        { account: "1041", debit: 0, credit: 5000 },
+      ],
+    });
+    expect(r2).toMatch(/Ledger "Old Discontinued Rent" is inactive/i);
+    expect(await JournalEntry.countDocuments({ tenantId, "header.ref": "Attempt with inactive code" })).toBe(0);
+
+    // 3. Inactive account resolved by ObjectId
+    const { reply: r3 } = await propose({
+      narration: "Attempt with inactive ObjectId",
+      lines: [
+        { accountId: String(inactiveByStatus._id), debit: 12000, credit: 0 },
+        { accountId: String(activeBank._id), debit: 0, credit: 12000 },
+      ],
+    });
+    expect(r3).toMatch(/Ledger "Retired Equipment Account" is inactive/i);
+    expect(await JournalEntry.countDocuments({ tenantId, "header.ref": "Attempt with inactive ObjectId" })).toBe(0);
+
+    // 4. Active accounts continue working normally and create draft journal entry
+    const { conv, reply: r4 } = await propose({
+      narration: "Valid entry with active accounts",
+      lines: [
+        { account: "Active Bank Ledger", debit: 2000, credit: 0 },
+        { account: "Active Petty Cash", debit: 0, credit: 2000 },
+      ],
+    });
+    expect(r4).toContain("Valid entry with active accounts");
+    expect(r4).toContain("Dr ₹2,000");
+    expect(r4).toContain("Cr ₹2,000");
+
+    const confirmed = await ask("confirm plan", conv, asFinance);
+    expect(confirmed?.message).toMatch(/done and verified/);
+    expect(await JournalEntry.countDocuments({ tenantId, "header.ref": "Valid entry with active accounts" })).toBe(1);
   });
 });

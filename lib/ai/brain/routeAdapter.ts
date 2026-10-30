@@ -132,6 +132,53 @@ export async function createGoodsReceiptViaRoute(body: Record<string, unknown>, 
   return json.transfer as { _id: string; header: { name: string } };
 }
 
+/**
+ * Review status of POST /api/inventory/stock: session + requireTenantId; runs checkNegativeStockGuard;
+ * creates a Stock ledger entry ({ product, quantity, type, reference, notes, warehouse, tenantId, createdBy }).
+ * Approved ONLY with a body whose product, warehouse and quantity are vetted in this workspace
+ * (COMMAND_ACTIONS.create_stock_adjustment, which also audits).
+ */
+export async function createStockAdjustmentViaRoute(body: Record<string, unknown>, scope: { tenantId: string; userId: string }) {
+  const { POST } = await import("@/app/api/inventory/stock/route");
+  const res = await POST(new Request("http://internal/api/inventory/stock", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  }));
+  const json: any = await res.json().catch(() => ({}));
+  if (res.status === 403) throw new ErpToolError("PERMISSION_DENIED", "Your permissions don't allow adjusting stock.", 403);
+  if (!res.ok || !json?._id) {
+    throw new ErpToolError("BUSINESS_RULE", json?.error || "The stock adjustment could not be created.", 400);
+  }
+  if (String(json.tenantId) !== scope.tenantId) {
+    throw new ErpToolError("BUSINESS_RULE", "The stock adjustment was saved under a different workspace; please check it.", 409);
+  }
+  return json as { _id: string; product: string; quantity: number; warehouse?: string; reference: string };
+}
+
+/**
+ * Review status of POST /api/finance/journal-entries: session required, tenantId enforcement,
+ * transaction lock check, smart accounting rules check, double-entry balance check (Math.abs(debit - credit) <= 0.001),
+ * canonical voucher naming and DRAFT voucher assignment via createJournalEntry service. Approved.
+ */
+export async function createJournalEntryViaRoute(body: Record<string, unknown>, scope: { tenantId: string; userId?: string }) {
+  const { POST } = await import("@/app/api/finance/journal-entries/route");
+  const res = await POST(new Request("http://internal/api/finance/journal-entries", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  }) as any);
+  const json: any = await res.json().catch(() => ({}));
+  if (res.status === 403) throw new ErpToolError("PERMISSION_DENIED", json?.error || "Your permissions don't allow creating journal entries.", 403);
+  if (!res.ok || !json?._id) {
+    throw new ErpToolError("BUSINESS_RULE", json?.error || "The journal entry could not be created. Nothing was saved.", 400);
+  }
+  if (String(json.tenantId) !== scope.tenantId || (scope.userId && json.createdBy && String(json.createdBy) !== scope.userId)) {
+    throw new ErpToolError("BUSINESS_RULE", "The journal entry was saved under a different session; please check it.", 409);
+  }
+  return json as { _id: string; header: { name: string; journalType: string }; status: string; voucherStatus: string; totals?: any; lineIds?: any[] };
+}
+
 export async function getCustomerViaRoute(customerId: unknown, scope: BrainScope) {
   const id = String(customerId ?? "");
   if (!mongoose.isValidObjectId(id)) return { error: "A valid customer id is required (look the customer up first)." };
