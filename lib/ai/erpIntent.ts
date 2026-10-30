@@ -159,6 +159,22 @@ export function extractCustomerFieldUpdate(q: string): { customer: string | null
   return null;
 }
 
+/**
+ * Quote creation, not merely the word "quote": a creation verb right before it ("make a quote", "create a new quote"),
+ * "… and a quote for …", or a message starting "quote for". Names ("Foreign Quote Co") and "quote number" don't match.
+ */
+const QUOTE_CREATE = /\b(?:create|make|draft|prepare|generate|raise|need|want|like)\s+(?:(?:a|an|the|new|draft|sales|fresh|me)\s+){0,3}quote\b|\b(?:and|then|also|plus)\s+(?:(?:a|an|the|new|draft)\s+)?quote\s+for\b|^(?:(?:a|new)\s+)?quote\s+for\b/i;
+
+/** Operations a single-operation draft flow could swallow: creating a customer, a quote, an invoice, a task. */
+const CREATE_PARTY = /\b(?:create|add|register|set\s+up|onboard)\s+(?:(?:a|an|the|new)\s+){0,2}(?:customer|client|company)\b/i;
+const OTHER_OPERATIONS = [/\b(?:quotes?|quotations?|estimates?)\b/i, /\binvoices?\b/i, /\b(?:tasks?|reminders?|remind|follow[- ]?ups?)\b/i];
+
+/** True when a request asks for two or more of those operations ("create a customer and prepare a quotation"). */
+export function isMultiOperation(text: string): boolean {
+  const q = normalizeErpText(text);
+  return (CREATE_PARTY.test(q) ? 1 : 0) + OTHER_OPERATIONS.filter((rx) => rx.test(q)).length >= 2;
+}
+
 export function parseErpIntent(text: string, now = new Date(), context?: ErpIntentContext): ErpIntent {
   const q = normalizeErpText(text).trim();
 
@@ -171,7 +187,7 @@ export function parseErpIntent(text: string, now = new Date(), context?: ErpInte
   // Quote workflow controls
   if (/^cancel(?: the)? quote[.!]?$/i.test(q)) return "quote_cancel";
   if (/^(?:yes[, ]*)?(?:confirm|save)(?: the)? quote[.!]?$/i.test(q)) return "quote_confirm";
-  if (/\bquote\b/i.test(q) && /\b(?:create|make|draft|prepare|for)\b/i.test(q)) return "quote_draft";
+  if (QUOTE_CREATE.test(q)) return "quote_draft";
 
   // AI brain plan controls
   if (/^(?:yes[, ]*)?(?:confirm|run|execute|approve)(?: the)? plan[.!]?$/i.test(q)) return "plan_confirm";
@@ -184,7 +200,7 @@ export function parseErpIntent(text: string, now = new Date(), context?: ErpInte
   if (/\b(?:cancel(?: the)? (?:customer|client)(?: draft)?|discard(?: the)? (?:customer|client))\b/i.test(q)) return "customer_cancel";
   if (/^(?:yes[, ]*)?(?:confirm|save)(?: the)? (?:customer|client)(?: draft)?[.!]?$/i.test(q)) return "customer_confirm";
   // "create an invoice for customer Acme" is about the invoice, not a new customer.
-  if (/\b(?:customer|client)\b/i.test(q) && /\b(?:create|make|new|draft|prepare|add|register)\b/i.test(q) && !/\b(?:invoices?|quotes?|orders?|bills?|payments?|leads?|tasks?)\b/i.test(q)) return "customer_draft";
+  if (/\b(?:customer|client)\b/i.test(q) && /\b(?:create|make|new|draft|prepare|add|register)\b/i.test(q) && !/\b(?:invoices?|quotes?|quotations?|estimates?|orders?|bills?|payments?|leads?|tasks?)\b/i.test(q)) return "customer_draft";
 
   // Role change controls
   if (/\b(?:cancel(?: the)? role(?: change)?|discard(?: the)? role)\b/i.test(q)) return "role_cancel";

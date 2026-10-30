@@ -93,7 +93,7 @@ export async function confirmPlan(scope: BrainScope, conversationId: string): Pr
 
   const lines = steps.map((s, i) => ({ ...s, summary: s.summary.replace(/\.$/, "") })).map((s, i) =>
     s.status === "done" ? `✓ ${i + 1}. ${s.summary} — done and verified.`
-      : s.status === "failed" ? `✗ ${i + 1}. ${s.summary} — NOT done: ${s.error}.`
+      : s.status === "failed" ? `✗ ${i + 1}. ${s.summary} — NOT done: ${String(s.error).replace(/\.+$/, "")}.`
       : `– ${i + 1}. ${s.summary} — not run.`);
   const head = outcome === "completed" ? `Done. All ${steps.length} step${steps.length === 1 ? "" : "s"} completed and verified:`
     : outcome === "partial" ? `Partly done: ${done} of ${steps.length} steps completed. Step ${failedAt + 1} failed, so the remaining steps were not run. Completed steps were kept:`

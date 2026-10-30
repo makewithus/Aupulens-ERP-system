@@ -1,5 +1,6 @@
 import mongoose from "mongoose";
 import { requireCommandAccess } from "@/lib/ai/commandAccess";
+import { ErpToolError } from "@/lib/ai/erpQuery";
 
 /**
  * Reviewed ERP route tools for the AI brain. A route is called in-process, so its own auth(), tenant check and
@@ -21,6 +22,23 @@ const CUSTOMER_OUTPUT = (c: any) => ({
   gstin: c.gstin,
   pan: c.pan,
 });
+
+/**
+ * Review status of POST /api/crm/opportunities: session + requireRole('opportunity.create'); sets tenantId,
+ * createdBy and owner from the session; writes CrmAuditLog and the activity log. But it copies the whole request
+ * body and doesn't check that account_id is in the user's workspace. Approved ONLY with a body the caller builds from
+ * an allowlist, with the account already checked in this workspace (COMMAND_ACTIONS.create_opportunity).
+ */
+export async function createOpportunityViaRoute(body: Record<string, unknown>, scope: { tenantId: string; userId: string }) {
+  const { POST } = await import("@/app/api/crm/opportunities/route");
+  const res = await POST(new Request("http://internal/api/crm/opportunities", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }) as any);
+  const json = await res.json().catch(() => ({}));
+  if (res.status === 403) throw new ErpToolError("PERMISSION_DENIED", "Your CRM permissions don't allow creating opportunities.", 403);
+  if (!res.ok || !json?.data?._id) throw new ErpToolError("BUSINESS_RULE", "The opportunity could not be created. Nothing was saved.", 400);
+  // The route acts on the request's own session; it must be the same user and workspace the plan was confirmed for.
+  if (String(json.data.tenantId) !== scope.tenantId || String(json.data.createdBy) !== scope.userId) throw new ErpToolError("BUSINESS_RULE", "The opportunity was saved under a different session; please check it.", 409);
+  return json.data as { _id: string; deal_name: string };
+}
 
 export async function getCustomerViaRoute(customerId: unknown, scope: BrainScope) {
   const id = String(customerId ?? "");

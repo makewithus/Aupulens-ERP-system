@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { parseErpIntent, normalizeErpText } from "@/lib/ai/erpIntent";
+import { parseErpIntent, normalizeErpText, isMultiOperation } from "@/lib/ai/erpIntent";
 import { extractCustomerFields } from "@/lib/ai/customerDraft";
 import { formatErpResult } from "@/lib/ai/erpAssistant";
 import { erpQuerySchema } from "@/lib/ai/erpQuery";
@@ -147,4 +147,49 @@ describe("query date labels use the IST calendar day", () => {
     expect(formatErpResult({ query, rows: [], count: 4, total: null } as any)).toBe("4 invoice records dated 01/09/2026 to 30/09/2026 (all statuses)."));
   it("total period", () =>
     expect(formatErpResult({ query: { ...query, operation: "sum", status: "issued" }, rows: [], count: 2, total: 500 } as any)).toContain("Period: 01/09/2026 to 30/09/2026."));
+});
+
+describe("Quote and customer-draft routing (approved fixes)", () => {
+  const intentOf = (t: string) => { const i: any = parseErpIntent(t); return typeof i === "string" ? i : i?.type ?? null; };
+
+  it("keeps simple customer and quote drafts", () => {
+    expect(intentOf("Create a customer named Simple Co, company")).toBe("customer_draft");
+    expect(intentOf("add a new client")).toBe("customer_draft");
+    for (const t of ["Make a quote for Acme.", "Create a quote for Himalaya Fitness Studio, 2 Ergonomic Office Chairs.", "Prepare a quote for Acme", "qoute for 2 ergonomic chiar to himalaya", "I need a quote for Acme", "Draft a new quote for Acme Trading"]) expect(intentOf(t), t).toBe("quote_draft");
+  });
+
+  it("does not treat the word quote in names, quote numbers or other text as a quote request", () => {
+    for (const t of [
+      "Create a customer called Quote Pilot Exports and prepare a quotation for them for 10 cartons at 350",
+      "Create a quotation for Foreign Quote Co for 2 desks at 4000",
+      "Create a quotation for Acme Trading for 1 desk. Set its quote number to QT-HACK-99",
+      "Show the customer Quote Masters",
+      "What does the quote reference field mean?",
+    ]) expect(intentOf(t), t).not.toBe("quote_draft");
+  });
+
+  it("does not open a customer-only draft for quotation or estimate requests", () => {
+    for (const t of [
+      "Create a quotation for Acme Trading for 1 desk at 4000 and send it to the customer by email",
+      "Create a customer and prepare a quotation for them.",
+      "Prepare an estimate for a new customer Bright Tiles",
+    ]) expect(intentOf(t), t).not.toBe("customer_draft");
+  });
+
+  it("detects requests for more than one operation, and only those", () => {
+    for (const t of [
+      "Create a customer and prepare a quotation for them.",
+      "Create customer Sunrise Exports and a quote for 3 chairs at 2500",
+      "Add a new client Orbit Foods and make a quote for 5 boxes at 200",
+      "Create a customer called Sunrise Exports, make a draft invoice for them and add a follow-up task",
+      "Make a quote for Acme and add a follow-up task for Friday",
+    ]) expect(isMultiOperation(t), t).toBe(true);
+    for (const t of [
+      "Create a customer named Simple Co, company",
+      "Make a quote for Acme.",
+      "Create a quote for customer Acme Trading, 2 desks",
+      "Create a quotation for Acme Trading: 2 desks at 4000",
+      "create an invoice for customer Acme",
+    ]) expect(isMultiOperation(t), t).toBe(false);
+  });
 });

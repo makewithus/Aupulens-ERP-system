@@ -32,6 +32,9 @@ import { computeInvoiceTotals } from "@/lib/sales/invoiceMath";
 import { generateInvoiceNumber } from "@/lib/sales/invoiceNumbering";
 import { SALES_INVOICE_STATUS, DOCUMENT_STATUS, QUOTE_STATUS } from "@/lib/constants/statuses";
 import { createSalesQuote } from "@/lib/sales/createQuote";
+import CrmAccount from "@/models/crm/Account";
+import CrmOpportunity from "@/models/crm/Opportunity";
+import { createOpportunityViaRoute } from "@/lib/ai/brain/routeAdapter";
 
 /** No discounts, charges or round-off: the same totals inputs for a quote's preview and for createSalesQuote. */
 const QUOTE_TOTALS_OPTIONS = { itemLevelDiscountPercent: 0, additionalCharges: [], extraDiscount: 0, extraDiscountMode: "amount" as const, roundOff: false };
@@ -468,6 +471,32 @@ export const COMMAND_ACTIONS: Record<string, CommandActionDef> = {
     },
   },
 
+  // ── CRM: create an opportunity (AI Brain only) ───────────────────────────────
+  // Runs the existing POST /api/crm/opportunities in-process as the user (its requireRole, defaults, audit and
+  // activity log), with a body built here from an allowlist and an account checked in this workspace.
+  create_opportunity: {
+    module: "crm",
+    destructive: false,
+    brainOnly: true,
+    async buildPreview(params, tenantId) {
+      await connectDB();
+      const { account, body } = await opportunityBody(params, tenantId);
+      const parts = [
+        body.amount !== undefined ? `₹${Number(body.amount).toLocaleString("en-IN")}` : "amount not given (₹0)",
+        `stage ${body.stage ?? "Prospecting (default)"}`,
+        body.expected_close_date ? `expected close ${body.expected_close_date}` : undefined,
+        body.probability !== undefined ? `${body.probability}% probability` : undefined,
+      ].filter(Boolean);
+      return { summary: `Create a CRM opportunity "${body.deal_name}" for account "${account}": ${parts.join(", ")}. Owner: you.`, preview: { account, ...body, account_id: undefined } };
+    },
+    async execute(params, tenantId, userId) {
+      await connectDB();
+      const { body } = await opportunityBody(params, tenantId);
+      const opp = await createOpportunityViaRoute(body, { tenantId, userId });
+      return { resultRef: String(opp._id), result: opp };
+    },
+  },
+
   // ── Finance: draft a balanced journal entry / financial record ──────────────
   // The AI proposes a balanced set of debit/credit lines against REAL ledgers;
   // the entry is created as a DRAFT for the user to review and post from the
@@ -754,6 +783,57 @@ function customerDiffs(customer: any, changes: Partial<Record<CustomerUpdateFiel
 }
 
 // ── Invoice helpers ──────────────────────────────────────────────────────────
+/**
+ * The ONLY body sent to POST /api/crm/opportunities from the Brain: allowlisted fields, validated against the schema,
+ * with the account resolved inside this workspace. tenantId, createdBy and owner are set by the route from the session.
+ */
+async function opportunityBody(params: any, tenantId: string): Promise<{ account: string; body: Record<string, unknown> }> {
+  const dealName = String(params?.deal_name ?? params?.name ?? "").trim().slice(0, 200);
+  if (!dealName) throw new CommandActionError("What should the opportunity be called?");
+  let account: any;
+  if (params?.accountId) {
+    if (!mongoose.isValidObjectId(params.accountId)) throw new CommandActionError("Account not found in your workspace.");
+    account = await CrmAccount.findOne({ _id: params.accountId, tenantId }).select("company_name").lean();
+    if (!account) throw new CommandActionError("Account not found in your workspace.");
+  } else {
+    const nameQ = String(params?.accountName ?? "").trim();
+    if (!nameQ) throw new CommandActionError("Which CRM account is this opportunity for?");
+    const matches = await CrmAccount.find({ tenantId, company_name: new RegExp(`^${escapeRegex(nameQ)}$`, "i") }).select("company_name").limit(2).lean();
+    if (matches.length === 0) throw new CommandActionError(`No CRM account named "${nameQ}" was found in your workspace.`);
+    if (matches.length > 1) throw new CommandActionError(`More than one account is named "${nameQ}". Please be more specific.`);
+    account = matches[0];
+  }
+  const body: Record<string, unknown> = { deal_name: dealName, account_id: String(account._id) };
+  if (params?.amount !== undefined) {
+    const amount = Number(params.amount);
+    if (!Number.isFinite(amount) || amount < 0) throw new CommandActionError("The amount must be a positive number.");
+    body.amount = amount;
+  }
+  if (params?.stage) {
+    const stages: string[] = (CrmOpportunity.schema.path("stage") as any).enumValues;
+    const stage = stages.find((s) => s.toLowerCase() === String(params.stage).toLowerCase());
+    if (!stage) throw new CommandActionError(`Stage must be one of: ${stages.join(", ")}.`);
+    body.stage = stage;
+  }
+  if (params?.probability !== undefined) {
+    const p = Number(params.probability);
+    if (!Number.isFinite(p) || p < 0 || p > 100) throw new CommandActionError("Probability must be between 0 and 100.");
+    body.probability = p;
+  }
+  if (params?.priority) {
+    const priority = ["Low", "Medium", "High"].find((x) => x.toLowerCase() === String(params.priority).toLowerCase());
+    if (!priority) throw new CommandActionError("Priority must be Low, Medium or High.");
+    body.priority = priority;
+  }
+  if (params?.expected_close_date) {
+    const d = String(params.expected_close_date);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || Number.isNaN(new Date(d).getTime())) throw new CommandActionError("The expected close date must be a date (YYYY-MM-DD).");
+    body.expected_close_date = d;
+  }
+  for (const k of ["next_action", "notes", "source"]) if (params?.[k]) body[k] = String(params[k]).slice(0, 500);
+  return { account: account.company_name, body };
+}
+
 async function resolveCustomer(params: any, tenantId: string): Promise<Record<string, unknown>> {
   if (params?.customerId) {
     const byId = await Customer.findOne({ _id: params.customerId, tenantId }).lean();

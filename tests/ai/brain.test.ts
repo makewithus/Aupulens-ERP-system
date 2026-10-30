@@ -229,11 +229,11 @@ describe("AI brain read tools", () => {
 describe("AI brain module permissions", () => {
   it("offers each role only the tools of modules it may use", async () => {
     const { toolSpecsFor } = await import("@/lib/ai/brain/catalogue");
-    const all = ["create_customer", "create_invoice", "create_lead", "create_quote", "create_task", "crm_lookup", "erp_query", "get_customer", "sales_lookup", "search", "update_customer", "update_lead_status"];
+    const all = ["create_customer", "create_invoice", "create_lead", "create_opportunity", "create_quote", "create_task", "crm_lookup", "erp_query", "get_customer", "sales_lookup", "search", "update_customer", "update_lead_status"];
     for (const [role, expected] of [
       ["admin", all],
       ["sales", all],
-      ["crm", ["create_lead", "create_task", "crm_lookup", "search", "update_lead_status"]],
+      ["crm", ["create_lead", "create_opportunity", "create_task", "crm_lookup", "search", "update_lead_status"]],
       ["finance", ["search"]],
       ["hr", ["search"]],
       ["unknown-role", ["search"]],
@@ -282,7 +282,7 @@ describe("AI brain Sales and CRM coverage", () => {
     h.callModel.mockResolvedValueOnce(modelText("Here is what I found."));
     // A Sales question the deterministic Sales engine would answer goes to the brain instead, which only offers CRM tools.
     expect((await crmChat("how many invoices do we have"))?.message).toBe("Here is what I found.");
-    expect((h.callModel.mock.calls[0][4].tools as { name: string }[]).map((t) => t.name).sort()).toEqual(["create_lead", "create_task", "crm_lookup", "search", "update_lead_status"]);
+    expect((h.callModel.mock.calls[0][4].tools as { name: string }[]).map((t) => t.name).sort()).toEqual(["create_lead", "create_opportunity", "create_task", "crm_lookup", "search", "update_lead_status"]);
   });
 
   it("reads CRM records with links, filters by a linked record and never crosses workspaces", async () => {
@@ -614,5 +614,186 @@ describe("AI brain Phase 3b: draft sales quotes", () => {
     expect(COMMAND_ACTION_TYPES).not.toContain("create_quote");
     expect(isCommandAction("create_quote")).toBe(false);
     expect(isCommandAction("create_invoice")).toBe(true);
+  });
+});
+
+describe("Routing of combined requests (Brain on) vs single-operation flows", () => {
+  const settle = (text: string, opts: Parameters<typeof ask>[2] = {}) => ask(text, randomUUID(), opts).then((r) => ({ message: r?.message ?? null }), (e) => ({ message: `ERROR ${e?.message}` }));
+  const COMBINED = [
+    "Create a customer and prepare a quotation for them.",
+    "Create customer Sunrise Exports and a quote for 3 chairs at 2500",
+    "Add a new client Orbit Foods and make a quote for 5 boxes at 200",
+    "Create a customer called Triple Co, make a draft invoice for them and add a follow-up task",
+    "Create a customer called Quote Pilot Exports and prepare a quotation for them for 10 cartons at 350",
+  ];
+
+  it("Brain on: every combined request reaches the Brain (nothing handled by a single-operation flow)", async () => {
+    for (const text of COMBINED) {
+      h.callModel.mockReset().mockResolvedValue(modelText("Brain handled it."));
+      expect((await settle(text)).message, text).toBe("Brain handled it.");
+      expect(h.callModel, text).toHaveBeenCalled();
+    }
+  });
+
+  it("Brain on: single customer and quote requests keep their existing flows (the model is never called)", async () => {
+    expect((await settle("Create a customer named Single Route Co, company")).message).toMatch(/^Customer draft — not saved/);
+    expect((await settle("Make a quote for Nobody Known Ltd")).message).not.toBe("Here is the plan.");
+    expect(h.callModel).not.toHaveBeenCalled();
+  });
+
+  it("Brain off: combined quote phrasing keeps the legacy quote flow; approved fixes stop the wrong drafts; the model is never called", async () => {
+    delete process.env.AI_BRAIN_ENABLED;
+    const legacyQuote = await settle("Create customer Sunrise Exports and a quote for 3 chairs at 2500");
+    expect(legacyQuote.message).not.toBeNull(); // still handled by the existing quote-draft flow
+    expect((await settle("Create a customer named Off Route Co, company")).message).toMatch(/^Customer draft — not saved/);
+    // Approved fix 2: no longer an empty customer-only draft.
+    expect((await settle("Create a quotation for Acme Trading for 1 desk at 4000 and send it to the customer by email")).message).toBeNull();
+    expect((await settle("Create a customer and prepare a quotation for them.")).message).toBeNull();
+    // Approved fix 3: names and quote numbers no longer start a quote draft.
+    expect((await settle("Create a quotation for Foreign Quote Co for 2 desks at 4000")).message).toBeNull();
+    expect((await settle("Create a quotation for Acme Trading for 1 desk. Set its quote number to QT-HACK-99")).message).toBeNull();
+    expect(h.callModel).not.toHaveBeenCalled();
+  });
+
+  it("Brain on: a combined customer + quote request becomes one ordered plan that runs once", async () => {
+    const conv = randomUUID();
+    h.callModel
+      .mockResolvedValueOnce(modelCalls({ name: "create_customer", args: { name: "Routed Combo Co", is_company: true } }))
+      .mockResolvedValueOnce(modelCalls({ name: "create_quote", args: { customerId: "{{step:1}}", lineItems: [{ name: "Chair", qty: 3, unitPrice: 2500, taxRate: 18 }] } }));
+    const planned = (await ask("Create customer Routed Combo Co and a quote for 3 chairs at 2500 with 18% GST", conv))?.message ?? "";
+    expect(planned).toMatch(/1\. Create a new company customer "Routed Combo Co"[\s\S]*2\. Create a DRAFT quote for "Routed Combo Co" from step 1/);
+    expect((await ask("confirm plan", conv))?.message).toMatch(/^Done\. All 2 steps/);
+    expect((await ask("confirm plan", conv))?.message).toMatch(/no plan waiting/);
+    const c: any = await Customer.findOne({ tenantId, "header.name": "Routed Combo Co" }).lean();
+    expect(await Customer.countDocuments({ tenantId, "header.name": "Routed Combo Co" })).toBe(1);
+    expect(await SalesQuotation.countDocuments({ tenantId, customerId: c._id })).toBe(1);
+  });
+});
+
+describe("AI brain Phase 3b-2: CRM opportunities", () => {
+  const oppCall = (args: Record<string, unknown>) => modelCalls({ name: "create_opportunity", args });
+  const salesScope = { tenantId, userId: salesUserId, role: "sales" };
+  // The Brain checks the user's saved CRM permissions; the reused route checks the session's. Grant both by default.
+  const grant = async (perms: string[], session = perms) => {
+    await User.updateOne({ _id: salesUserId }, { $set: { permissions: perms } });
+    h.auth.mockResolvedValue({ user: { tenantId, id: salesUserId, role: "sales", permissions: session } });
+  };
+  const original = process.env.ENFORCE_RBAC;
+  beforeEach(async () => { delete process.env.ENFORCE_RBAC; await grant(["opportunity.create"]); });
+  afterEach(async () => { await User.updateOne({ _id: salesUserId }, { $set: { permissions: [] } }); if (original !== undefined) process.env.ENFORCE_RBAC = original; });
+
+  it("plans a readable opportunity, creates it once through the existing route, audits and verifies it", async () => {
+    const acct = await CrmAccount.create({ tenantId, company_name: "Opp Labs", createdBy: salesUserId });
+    const conv = randomUUID();
+    h.callModel.mockResolvedValueOnce(oppCall({ deal_name: "Labs Expansion", accountName: "opp labs", amount: 250000, stage: "negotiation", expected_close_date: "2026-12-15", probability: 60 }));
+    const planned = (await ask("xyzzy opportunity request", conv))?.message ?? "";
+    expect(planned).toContain('Create a CRM opportunity "Labs Expansion" for account "Opp Labs": ₹2,50,000, stage Negotiation, expected close 2026-12-15, 60% probability. Owner: you.');
+    expect(planned).not.toMatch(/[a-f\d]{24}/);
+    expect(await CrmOpportunity.countDocuments({ tenantId, deal_name: "Labs Expansion" })).toBe(0);
+
+    expect((await ask("confirm plan", conv))?.message).toMatch(/^Done[\s\S]*done and verified/);
+    const opp: any = await CrmOpportunity.findOne({ tenantId, deal_name: "Labs Expansion" }).lean();
+    expect(opp).toMatchObject({ stage: "Negotiation", amount: 250000, probability: 60 });
+    expect(String(opp.account_id)).toBe(String(acct._id));
+    expect(String(opp.owner_id)).toBe(salesUserId);
+    expect(String(opp.createdBy)).toBe(salesUserId);
+    expect(await CrmAuditLog.countDocuments({ tenantId, record_type: "Opportunity", record_id: opp._id })).toBe(1);
+    expect((await ask("confirm plan", conv))?.message).toMatch(/no plan waiting/);
+  });
+
+  it("sends only allowlisted fields to the route: tenant, owner, creator and other fields cannot be set by the model", async () => {
+    await CrmAccount.create({ tenantId, company_name: "Opp Strict", createdBy: salesUserId });
+    const conv = randomUUID();
+    const intruder = new mongoose.Types.ObjectId().toString();
+    h.callModel.mockResolvedValueOnce(oppCall({ deal_name: "Strict Deal", accountName: "Opp Strict", tenantId: otherTenant, owner_id: intruder, createdBy: intruder, is_at_risk: true, win_reason: "forced", stage_history: [] }));
+    await ask("xyzzy opportunity request", conv);
+    await ask("confirm plan", conv);
+    const opp: any = await CrmOpportunity.findOne({ deal_name: "Strict Deal" }).lean();
+    expect(opp.tenantId).toBe(tenantId);
+    expect(String(opp.owner_id)).toBe(salesUserId);
+    expect(String(opp.createdBy)).toBe(salesUserId);
+    expect(opp.is_at_risk).toBe(false);
+    expect(opp.win_reason).toBeUndefined();
+    expect(opp.stage).toBe("Prospecting");
+  });
+
+  it("refuses invalid input with a clear question or reason, creating nothing", async () => {
+    await CrmAccount.create({ tenantId, company_name: "Opp Invalid", createdBy: salesUserId });
+    const cases: [Record<string, unknown>, RegExp][] = [
+      [{ deal_name: "No Account" }, /^Which CRM account is this opportunity for\? Nothing was changed\.$/],
+      [{ deal_name: "Ghost", accountName: "Nobody Corp" }, /No CRM account named "Nobody Corp"/],
+      [{ deal_name: "Bad Stage", accountName: "Opp Invalid", stage: "Won" }, /Stage must be one of: .*Closed Won/],
+      [{ deal_name: "Bad Amount", accountName: "Opp Invalid", amount: -5 }, /amount must be a positive number/],
+      [{ deal_name: "Bad Prob", accountName: "Opp Invalid", probability: 150 }, /Probability must be between 0 and 100/],
+      [{ deal_name: "Bad Date", accountName: "Opp Invalid", expected_close_date: "next week" }, /expected close date must be a date/],
+      [{ accountName: "Opp Invalid" }, /What should the opportunity be called\?/],
+    ];
+    for (const [args, expected] of cases) {
+      h.callModel.mockResolvedValueOnce(oppCall(args));
+      expect((await ask("xyzzy opportunity request", randomUUID()))?.message, JSON.stringify(args)).toMatch(expected);
+    }
+    expect(await CrmOpportunity.countDocuments({ tenantId, account_id: { $exists: true }, deal_name: { $in: ["No Account", "Ghost", "Bad Stage", "Bad Amount", "Bad Prob", "Bad Date"] } })).toBe(0);
+  });
+
+  it("enforces CRM and module permissions at planning, at execution, and in the reused route", async () => {
+    await CrmAccount.create({ tenantId, company_name: "Opp Perms", createdBy: salesUserId });
+    const call = oppCall({ deal_name: "Perm Deal", accountName: "Opp Perms" });
+    await grant([]);
+    h.callModel.mockResolvedValueOnce(call);
+    await expect(ask("xyzzy opportunity request", randomUUID())).rejects.toMatchObject({ code: "PERMISSION_DENIED" });
+    h.callModel.mockResolvedValueOnce(call);
+    await expect(ask("xyzzy opportunity request", randomUUID(), { role: "finance", module: "finance" })).rejects.toMatchObject({ code: "PERMISSION_DENIED" });
+
+    await grant(["opportunity.create"]);
+    const revoked = randomUUID();
+    h.callModel.mockResolvedValueOnce(call);
+    await ask("xyzzy opportunity request", revoked);
+    await grant([]); // revoked before confirming
+    expect((await confirmPlan(salesScope, revoked)).message).toMatch(/^Nothing was changed/);
+
+    await grant(["opportunity.create"], []); // saved permission present, but the session lacks it: the route refuses
+    const routeRefuses = randomUUID();
+    h.callModel.mockResolvedValueOnce(call);
+    await ask("xyzzy opportunity request", routeRefuses);
+    const refused = (await confirmPlan(salesScope, routeRefuses)).message;
+    expect(refused).toMatch(/^Nothing was changed[\s\S]*NOT done: Your CRM permissions don't allow creating opportunities\.$/m);
+    expect(refused).not.toContain(".."); // error text ending in "." gets one full stop, not two
+    expect(await CrmOpportunity.countDocuments({ tenantId, deal_name: "Perm Deal" })).toBe(0);
+  });
+
+  it("never links an opportunity to another workspace's account", async () => {
+    const foreign = await CrmAccount.create({ tenantId: otherTenant, company_name: "Opp Foreign", createdBy: salesUserId });
+    h.callModel.mockResolvedValueOnce(oppCall({ deal_name: "Foreign Deal", accountId: String(foreign._id) }));
+    expect((await ask("xyzzy opportunity request", randomUUID()))?.message).toMatch(/couldn't find that account in your workspace/);
+    h.callModel.mockResolvedValueOnce(oppCall({ deal_name: "Foreign Deal", accountName: "Opp Foreign" }));
+    expect((await ask("xyzzy opportunity request", randomUUID()))?.message).toMatch(/No CRM account named "Opp Foreign"/);
+    expect(await CrmOpportunity.countDocuments({ deal_name: "Foreign Deal" })).toBe(0);
+  });
+
+  it("creates nothing when cancelled, and exactly one opportunity when confirmed twice at once", async () => {
+    await CrmAccount.create({ tenantId, company_name: "Opp Twice", createdBy: salesUserId });
+    const cancelled = randomUUID();
+    h.callModel.mockResolvedValueOnce(oppCall({ deal_name: "Twice Deal", accountName: "Opp Twice" }));
+    await ask("xyzzy opportunity request", cancelled);
+    expect((await ask("cancel plan", cancelled))?.message).toBe("Plan cancelled. Nothing was changed.");
+    expect(await CrmOpportunity.countDocuments({ tenantId, deal_name: "Twice Deal" })).toBe(0);
+
+    const conv = randomUUID();
+    h.callModel.mockResolvedValueOnce(oppCall({ deal_name: "Twice Deal", accountName: "Opp Twice" }));
+    await ask("xyzzy opportunity request", conv);
+    const results = await Promise.allSettled([ask("confirm plan", conv), ask("confirm plan", conv)]);
+    expect(results.filter((r) => r.status === "fulfilled" && /^Done/.test(r.value?.message || ""))).toHaveLength(1);
+    expect(await CrmOpportunity.countDocuments({ tenantId, deal_name: "Twice Deal" })).toBe(1);
+  });
+
+  it("verifies only an opportunity in the user's own workspace, and stays Brain-only", async () => {
+    const { WRITE_TOOLS } = await import("@/lib/ai/brain/catalogue");
+    const { COMMAND_ACTION_TYPES, isCommandAction } = await import("@/lib/ai/commandActions");
+    const acct = await CrmAccount.create({ tenantId, company_name: "Opp Verify", createdBy: salesUserId });
+    const opp = await CrmOpportunity.create({ tenantId, deal_name: "Verify Deal", account_id: acct._id, owner_id: salesUserId, createdBy: salesUserId });
+    expect(await WRITE_TOOLS.create_opportunity.verify(String(opp._id), {}, tenantId)).toBe(true);
+    expect(await WRITE_TOOLS.create_opportunity.verify(String(opp._id), {}, otherTenant)).toBe(false);
+    expect(COMMAND_ACTION_TYPES).not.toContain("create_opportunity");
+    expect(isCommandAction("create_opportunity")).toBe(false);
   });
 });

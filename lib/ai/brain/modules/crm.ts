@@ -40,6 +40,30 @@ export const crm: BrainModule = {
     }),
   },
   write: {
+    create_opportunity: {
+      action: "create_opportunity",
+      crmPermissions: ["opportunity.create"], // as POST /api/crm/opportunities
+      verify: async (id, _args, tenantId) => Boolean(await CrmOpportunity.exists({ _id: id, tenantId })),
+      spec: {
+        name: "create_opportunity",
+        description: "Create a CRM opportunity (deal) for an existing CRM account, owned by the current user. Look the account up first if unsure of its exact name.",
+        parameters: {
+          type: "object",
+          properties: {
+            deal_name: text("Opportunity / deal name"),
+            accountName: text("Existing CRM account's exact name"),
+            accountId: text("CRM account id, if known"),
+            amount: { type: "number", description: "Deal value in rupees" },
+            stage: { type: "string", enum: (CrmOpportunity.schema.path("stage") as any).enumValues },
+            probability: { type: "number", description: "0-100" },
+            priority: { type: "string", enum: ["Low", "Medium", "High"] },
+            expected_close_date: text("YYYY-MM-DD"),
+            next_action: text("Next step"), notes: text("Notes"), source: text("Source, e.g. Referral"),
+          },
+          required: ["deal_name"], additionalProperties: false,
+        },
+      },
+    },
     create_lead: {
       action: "create_lead",
       crmPermissions: ["lead.create", "lead.write"], // as POST /api/crm/leads

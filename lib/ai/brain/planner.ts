@@ -2,6 +2,7 @@ import mongoose from "mongoose";
 import AiCommandProposal from "@/models/ai/AiCommandProposal";
 import Customer from "@/models/sales/Customer";
 import CrmLead from "@/models/crm/Lead";
+import CrmAccount from "@/models/crm/Account";
 import { AI_ACTION_STATUS as A } from "@/lib/constants/statuses";
 import { COMMAND_ACTIONS, CommandActionError, resolveActionParams, bindProposalParams } from "@/lib/ai/commandActions";
 import { ErpToolError } from "@/lib/ai/erpQuery";
@@ -14,7 +15,7 @@ export const MAX_PLAN_STEPS = 6;
 const MAX_ROUNDS = 6;
 export const PLAN_TTL_MS = 30 * 60 * 1000;
 export const STEP_REF = /^\{\{step:(\d+)\}\}$/;
-const ID_FIELDS: Record<string, any> = { customerId: Customer, leadId: CrmLead };
+const ID_FIELDS: Record<string, any> = { customerId: Customer, leadId: CrmLead, accountId: CrmAccount };
 
 const SYSTEM_PROMPT = `You are the action planner for Aupulens ERP. Use ONLY the provided tools.
 READING
@@ -121,7 +122,7 @@ async function buildPlan(writes: { name: string; args: Record<string, unknown> }
         if (Number(ref[1]) < 1 || Number(ref[1]) > i) return { kind: "reply", message: "I couldn't build a valid plan (a step referred to a later or missing step). Please rephrase the request." };
         usesEarlierStep = true;
       } else if (!mongoose.isValidObjectId(v) || !(await model.exists({ _id: v, tenantId: scope.tenantId }))) {
-        return { kind: "reply", message: `I couldn't find that ${field === "customerId" ? "customer" : "lead"} in your workspace. Which one did you mean?` };
+        return { kind: "reply", message: `I couldn't find that ${field.replace(/Id$/, "")} in your workspace. Which one did you mean?` };
       }
     }
     const check = await tool.precheck?.(args, scope);
