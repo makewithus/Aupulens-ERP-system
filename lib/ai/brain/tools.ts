@@ -19,6 +19,8 @@ export interface ReadTool { spec: AiToolSpec; run: (args: Record<string, any>, s
 export interface WriteTool {
   spec: AiToolSpec;
   action: keyof typeof COMMAND_ACTIONS;
+  /** CRM tools only: the same OR-list of permissions the CRM route passes to requireRole (lib/crm/rbac). */
+  crmPermissions?: string[];
   /** Confirms the persisted outcome before a step is reported as done. */
   verify: (resultRef: string, args: Record<string, any>, tenantId: string) => Promise<boolean>;
 }

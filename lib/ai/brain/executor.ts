@@ -1,9 +1,8 @@
 import AiCommandProposal from "@/models/ai/AiCommandProposal";
 import { AI_ACTION_STATUS as A } from "@/lib/constants/statuses";
 import { COMMAND_ACTIONS, CommandActionError } from "@/lib/ai/commandActions";
-import { requireCommandAccess } from "@/lib/ai/commandAccess";
 import { ErpToolError } from "@/lib/ai/erpQuery";
-import { WRITE_TOOLS, type BrainScope } from "./catalogue";
+import { WRITE_TOOLS, requireToolAccess, type BrainScope } from "./catalogue";
 import { STEP_REF } from "./planner";
 
 type Step = { tool: string; args: Record<string, unknown>; summary: string; status: "pending" | "done" | "failed" | "skipped"; resultRef?: string; error?: string };
@@ -63,7 +62,7 @@ export async function confirmPlan(scope: BrainScope, conversationId: string): Pr
     try {
       if (!tool) throw new CommandActionError("this action is no longer available to the assistant");
       const def = COMMAND_ACTIONS[tool.action];
-      await requireCommandAccess(def.module, scope.role, scope.tenantId); // re-checked at execution time
+      await requireToolAccess(step.tool, scope); // re-checked at execution time
       const args = resolveRefs(step.args, results);
       const outcome = await def.execute(args, scope.tenantId, scope.userId);
       if (!(await tool.verify(outcome.resultRef, args, scope.tenantId))) throw new CommandActionError("it ran, but the result could not be verified in the database — please check it before retrying");

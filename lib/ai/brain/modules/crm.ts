@@ -1,13 +1,42 @@
 import { LEAD_STATUSES } from "@/lib/ai/commandActions";
 import CrmLead from "@/models/crm/Lead";
 import CrmTask from "@/models/crm/Task";
+import CrmOpportunity from "@/models/crm/Opportunity";
+import CrmAccount from "@/models/crm/Account";
+import CrmCase from "@/models/crm/Case";
+import CrmCampaign from "@/models/crm/Campaign";
+import CrmContract from "@/models/crm/Contract";
+import { lookupTool } from "../lookup";
 import { text, REF_NOTE, exists, type BrainModule } from "../tools";
 
 export const crm: BrainModule = {
   module: "crm",
+  read: {
+    crm_lookup: lookupTool("crm_lookup", "List, count or total CRM leads, opportunities (deals), accounts, cases, campaigns, contracts and tasks.", {
+      lead: { model: CrmLead, search: ["lead_name", "company_name", "email", "phone"], statusField: "status", dateField: "createdAt",
+        fields: { name: "lead_name", company: "company_name", email: "email", phone: "phone", status: "status", score: "lead_score", source: "source", nextFollowUp: "next_followup_date" },
+        links: { campaignId: "campaign_id", accountId: "converted_account_id", opportunityId: "converted_opportunity_id" } },
+      opportunity: { model: CrmOpportunity, search: ["deal_name"], statusField: "stage", dateField: "expected_close_date", amountField: "amount", sort: { expected_close_date: -1 },
+        fields: { name: "deal_name", stage: "stage", amount: "amount", probability: "probability", expectedClose: "expected_close_date", priority: "priority", nextAction: "next_action" },
+        links: { accountId: "account_id", leadId: "lead_id", campaignId: "campaign_id" } },
+      account: { model: CrmAccount, search: ["company_name", "industry"], statusField: "status", dateField: "createdAt",
+        fields: { name: "company_name", type: "type", industry: "industry", status: "status", segment: "segment", health: "account_health_score" } },
+      case: { model: CrmCase, search: ["case_number", "title"], statusField: "status", dateField: "createdAt",
+        fields: { number: "case_number", title: "title", severity: "severity", status: "status", slaBreached: "sla_breached" }, links: { accountId: "account_id" } },
+      campaign: { model: CrmCampaign, search: ["campaign_name", "campaign_code"], statusField: "status", dateField: "start_date", amountField: "budget",
+        fields: { name: "campaign_name", code: "campaign_code", status: "status", budget: "budget", startDate: "start_date", endDate: "end_date", expectedRevenue: "expected_revenue", actualRevenue: "actual_revenue" } },
+      contract: { model: CrmContract, search: ["contract_number"], statusField: "status", dateField: "end_date", amountField: "contract_value", sort: { end_date: 1 },
+        fields: { number: "contract_number", status: "status", value: "contract_value", startDate: "start_date", endDate: "end_date", autoRenew: "auto_renew" },
+        links: { accountId: "account_id", opportunityId: "opportunity_id" } },
+      task: { model: CrmTask, search: ["title"], statusField: "status", dateField: "due_date", sort: { due_date: 1 },
+        fields: { title: "title", category: "category", priority: "priority", status: "status", dueDate: "due_date" },
+        links: { leadId: "linked_lead_id", accountId: "linked_account_id", opportunityId: "linked_opportunity_id", caseId: "linked_case_id" } },
+    }),
+  },
   write: {
     create_lead: {
       action: "create_lead",
+      crmPermissions: ["lead.create", "lead.write"], // as POST /api/crm/leads
       verify: exists(CrmLead),
       spec: {
         name: "create_lead",
@@ -21,6 +50,7 @@ export const crm: BrainModule = {
     },
     update_lead_status: {
       action: "update_lead_status",
+      crmPermissions: ["lead.edit", "lead.write"], // as PATCH /api/crm/leads/[id]
       verify: async (id, args, tenantId) => (await CrmLead.findOne({ _id: id, tenantId }).select("status").lean<{ status?: string }>())?.status === args.status,
       spec: {
         name: "update_lead_status",

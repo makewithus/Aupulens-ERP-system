@@ -1,4 +1,5 @@
 import { getCompletedExchange, loadConversationContext, saveCompletedExchange } from "@/lib/ai/conversationContext";
+import { tryErpAssistant, safeErpError } from "@/lib/ai/erpAssistant";
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import connectDB from "@/lib/db";
@@ -52,6 +53,18 @@ export async function POST(request: NextRequest) {
     conversationId = conversationContext.conversationId;
     const completedRetry = await getCompletedExchange({ tenantId, userId, module: "crm", conversationId, requestId });
     if (completedRetry) return NextResponse.json({ response: completedRetry, conversationId });
+
+    // AI brain (feature-flagged): returns null at once while the brain is off, so this route behaves exactly as before.
+    if (!imageDataUrls.length && !docTexts.length) {
+      let erp: Awaited<ReturnType<typeof tryErpAssistant>>;
+      try {
+        erp = await tryErpAssistant({ text: message, tenantId, userId, role: session.user.role, module: "crm", conversationId, requestId, brainOnly: true });
+      } catch (error) {
+        const failure = safeErpError(error, requestId);
+        return NextResponse.json(failure.body, { status: failure.status });
+      }
+      if (erp) return NextResponse.json({ response: erp.message, conversationId: erp.conversationId, actions: erp.actions });
+    }
 
     const data = await fetchCRMData(tenantId);
     const { tier, aiSettings } = await resolveTenantAiSettings(tenantId);

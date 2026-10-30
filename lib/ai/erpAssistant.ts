@@ -73,11 +73,14 @@ export function formatErpResult(result: Awaited<ReturnType<typeof executeErpQuer
   });
   return lines.join("\n") + (count > rows.length ? `\nShowing ${q.offset + 1}–${q.offset + rows.length} of ${count}.` : "");
 }
-export async function tryErpAssistant(input: { text: string; tenantId: string; userId: string; role: string; module?: AiModule; conversationId?: string; chatId?: string; requestId?: string; toolQuery?: unknown }) {
+export async function tryErpAssistant(input: { text: string; tenantId: string; userId: string; role: string; module?: AiModule; conversationId?: string; chatId?: string; requestId?: string; toolQuery?: unknown; brainOnly?: boolean }) {
   if (typeof input.text !== "string" || input.text.length > 8000 || (input.conversationId !== undefined && (typeof input.conversationId !== "string" || !/^[a-zA-Z0-9_-]{1,100}$/.test(input.conversationId))) || (input.chatId !== undefined && (typeof input.chatId !== "string" || !/^[a-f\d]{24}$/i.test(input.chatId)))) throw new ErpToolError("INVALID_INPUT", "The message or conversation identifier is invalid.");
 
+  // brainOnly: callers without a deterministic engine of their own (the CRM chat) reach only the AI brain and its plan
+  // controls. With the brain switch off they get null immediately, so their existing behaviour is untouched.
+  if (input.brainOnly && process.env.AI_BRAIN_ENABLED !== "true") return null;
   await connectDB();
-  const chatModule: AiModule = input.module === "admin" || input.module === "finance" ? input.module : "sales";
+  const chatModule: AiModule = input.module === "admin" || input.module === "finance" || (input.brainOnly && input.module === "crm") ? input.module : "sales";
   const conversationId = input.conversationId || randomUUID();
   // Threads are keyed by { tenantId, conversationId } (unique index), never by module: a thread resumed from another
   // module's screen must still see its own pending proposals.
@@ -112,6 +115,7 @@ export async function tryErpAssistant(input: { text: string; tenantId: string; u
   let intent: any = input.toolQuery ? input.toolQuery : parseErpIntent(input.text, new Date(), erpContext);
   // Plan controls only exist while the brain is on; otherwise "confirm plan" keeps today's behaviour.
   if (!brainSwitch && (intent === "plan_confirm" || intent === "plan_cancel")) intent = null;
+  if (input.brainOnly && intent !== "plan_confirm" && intent !== "plan_cancel") intent = null;
   if (!intent && brainSwitch && (await isBrainEnabled(input.tenantId))) intent = "brain";
   if (!intent) {
     // The conversation moved to a topic this engine doesn't answer; a later "how many in total?" must not reuse the old subject.

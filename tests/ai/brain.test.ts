@@ -26,6 +26,10 @@ import Organization from "@/models/admin/Organization";
 import User from "@/models/auth/User";
 import { tryErpAssistant } from "@/lib/ai/erpAssistant";
 import { confirmPlan } from "@/lib/ai/brain/executor";
+import { runReadTool } from "@/lib/ai/brain/catalogue";
+import CrmAccount from "@/models/crm/Account";
+import CrmOpportunity from "@/models/crm/Opportunity";
+import Payment from "@/models/sales/Payment";
 
 const mongoPort = process.env.QA_DISPOSABLE_MONGO_PORT || "27183";
 const mongoUri = `mongodb://127.0.0.1:${mongoPort}/aupulens_test_brain_${randomUUID().replaceAll("-", "")}`;
@@ -221,11 +225,11 @@ describe("AI brain read tools", () => {
 describe("AI brain module permissions", () => {
   it("offers each role only the tools of modules it may use", async () => {
     const { toolSpecsFor } = await import("@/lib/ai/brain/catalogue");
-    const all = ["create_customer", "create_invoice", "create_lead", "create_task", "erp_query", "get_customer", "search", "update_customer", "update_lead_status"];
+    const all = ["create_customer", "create_invoice", "create_lead", "create_task", "crm_lookup", "erp_query", "get_customer", "sales_lookup", "search", "update_customer", "update_lead_status"];
     for (const [role, expected] of [
       ["admin", all],
       ["sales", all],
-      ["crm", ["create_lead", "create_task", "search", "update_lead_status"]],
+      ["crm", ["create_lead", "create_task", "crm_lookup", "search", "update_lead_status"]],
       ["finance", ["search"]],
       ["hr", ["search"]],
       ["unknown-role", ["search"]],
@@ -256,5 +260,73 @@ describe("AI brain module permissions", () => {
     for (const name of Object.keys(WRITE_TOOLS)) expect(toolModule(name)).toBe(COMMAND_ACTIONS[WRITE_TOOLS[name].action].module);
     for (const name of Object.keys(READ_TOOLS)) expect(toolModule(name)).toBeTruthy();
     for (const banned of ["delete_lead", "delete_ledger", "update_user_role", "create_journal_entry"]) expect(WRITE_TOOLS[banned]).toBeUndefined();
+  });
+});
+
+describe("AI brain Sales and CRM coverage", () => {
+  const crmUserId = new mongoose.Types.ObjectId().toString();
+  const salesScope = { tenantId, userId: salesUserId, role: "sales" };
+  const crmChat = (text: string) => tryErpAssistant({ tenantId, userId: crmUserId, role: "crm", module: "crm", conversationId: randomUUID(), text, requestId: randomUUID(), brainOnly: true });
+
+  it("leaves the CRM chat untouched while the brain is off", async () => {
+    delete process.env.AI_BRAIN_ENABLED;
+    expect(await crmChat("how many invoices do we have")).toBeNull();
+    expect(h.callModel).not.toHaveBeenCalled();
+  });
+
+  it("lets a CRM user reach the brain from the CRM chat, with CRM tools only and no Sales answers", async () => {
+    h.callModel.mockResolvedValueOnce(modelText("Here is what I found."));
+    // A Sales question the deterministic Sales engine would answer goes to the brain instead, which only offers CRM tools.
+    expect((await crmChat("how many invoices do we have"))?.message).toBe("Here is what I found.");
+    expect((h.callModel.mock.calls[0][4].tools as { name: string }[]).map((t) => t.name).sort()).toEqual(["create_lead", "create_task", "crm_lookup", "search", "update_lead_status"]);
+  });
+
+  it("reads CRM records with links, filters by a linked record and never crosses workspaces", async () => {
+    const acct = await CrmAccount.create({ tenantId, company_name: "Linked Labs", createdBy: salesUserId });
+    const foreign = await CrmAccount.create({ tenantId: otherTenant, company_name: "Linked Labs", createdBy: salesUserId });
+    await CrmOpportunity.create({ tenantId, deal_name: "Labs Deal", account_id: acct._id, owner_id: salesUserId, createdBy: salesUserId, amount: 50000, stage: "Negotiation" });
+    await CrmOpportunity.create({ tenantId: otherTenant, deal_name: "Labs Deal", account_id: foreign._id, owner_id: salesUserId, createdBy: salesUserId, amount: 99999 });
+
+    const deals: any = await runReadTool("crm_lookup", { entity: "opportunity", linkedTo: { field: "accountId", id: String(acct._id) } }, salesScope);
+    expect(deals.total).toBe(1);
+    expect(deals.rows[0]).toMatchObject({ name: "Labs Deal", stage: "Negotiation", amount: 50000, accountId: String(acct._id) });
+    expect(((await runReadTool("crm_lookup", { entity: "opportunity", operation: "sum", name: "Labs Deal" }, salesScope)) as any).sum).toBe(50000);
+    expect(((await runReadTool("crm_lookup", { entity: "account", name: "Linked Labs" }, salesScope)) as any).rows.map((r: any) => r.id)).toEqual([String(acct._id)]);
+    expect(((await runReadTool("crm_lookup", { entity: "opportunity", status: "Won" }, salesScope)) as any).error).toContain("Closed Won");
+  });
+
+  it("reads a customer's payments through the customer link; CRM-only roles can't read Sales records", async () => {
+    const cust = await Customer.create({ tenantId, createdBy: salesUserId, header: { name: "Paying Pooja" } });
+    await Payment.create({ tenantId, customerId: cust._id, paymentNumber: "PAY-BRAIN-1", amountReceived: 1200 });
+    const paid: any = await runReadTool("sales_lookup", { entity: "payment", linkedTo: { field: "customerId", id: String(cust._id) } }, salesScope);
+    expect(paid.rows).toEqual([expect.objectContaining({ number: "PAY-BRAIN-1", amount: 1200, customerId: String(cust._id) })]);
+    await expect(runReadTool("sales_lookup", { entity: "payment" }, { ...salesScope, role: "crm" })).rejects.toMatchObject({ code: "PERMISSION_DENIED" });
+  });
+
+  it("applies the CRM screens' write permissions to CRM writes, at planning and again at execution", async () => {
+    const original = process.env.ENFORCE_RBAC;
+    delete process.env.ENFORCE_RBAC;
+    try {
+      h.callModel.mockResolvedValueOnce(modelCalls({ name: "create_lead", args: { lead_name: "Perm Priya" } }));
+      await expect(ask("xyzzy lead request one", randomUUID())).rejects.toMatchObject({ code: "PERMISSION_DENIED" });
+
+      await User.updateOne({ _id: salesUserId }, { $set: { permissions: ["lead.create"] } });
+      const conv = randomUUID();
+      h.callModel.mockResolvedValueOnce(modelCalls({ name: "create_lead", args: { lead_name: "Perm Priya" } }));
+      await ask("xyzzy lead request two", conv);
+      await User.updateOne({ _id: salesUserId }, { $set: { permissions: [] } }); // revoked before confirming
+      expect((await confirmPlan(salesScope, conv)).message).toMatch(/^Nothing was changed/);
+      expect(await CrmLead.countDocuments({ tenantId, lead_name: "Perm Priya" })).toBe(0);
+
+      await User.updateOne({ _id: salesUserId }, { $set: { permissions: ["lead.create"] } });
+      const conv2 = randomUUID();
+      h.callModel.mockResolvedValueOnce(modelCalls({ name: "create_lead", args: { lead_name: "Perm Priya" } }));
+      await ask("xyzzy lead request three", conv2);
+      await confirmPlan(salesScope, conv2);
+      expect(await CrmLead.countDocuments({ tenantId, lead_name: "Perm Priya" })).toBe(1);
+    } finally {
+      await User.updateOne({ _id: salesUserId }, { $set: { permissions: [] } });
+      if (original === undefined) delete process.env.ENFORCE_RBAC; else process.env.ENFORCE_RBAC = original;
+    }
   });
 });

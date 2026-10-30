@@ -4,11 +4,10 @@ import Customer from "@/models/sales/Customer";
 import CrmLead from "@/models/crm/Lead";
 import { AI_ACTION_STATUS as A } from "@/lib/constants/statuses";
 import { COMMAND_ACTIONS, CommandActionError, resolveActionParams, bindProposalParams } from "@/lib/ai/commandActions";
-import { requireCommandAccess } from "@/lib/ai/commandAccess";
 import { ErpToolError } from "@/lib/ai/erpQuery";
 import { resolveTenantAiSettings, callClaudeForTenant } from "@/lib/ai/tenantAi";
 import type { ChatTurn } from "@/lib/ai/claude";
-import { READ_TOOLS, WRITE_TOOLS, toolSpecsFor, runReadTool, allowlistArgs, type BrainScope } from "./catalogue";
+import { READ_TOOLS, WRITE_TOOLS, toolSpecsFor, runReadTool, requireToolAccess, allowlistArgs, type BrainScope } from "./catalogue";
 
 export const MAX_PLAN_STEPS = 6;
 const MAX_LOOKUP_ROUNDS = 3;
@@ -71,7 +70,7 @@ async function buildPlan(writes: { name: string; args: Record<string, unknown> }
     const tool = WRITE_TOOLS[call.name];
     const def = COMMAND_ACTIONS[tool.action];
     // Authorization is decided by the server from the session role, never by the model.
-    await requireCommandAccess(def.module, scope.role, scope.tenantId);
+    await requireToolAccess(call.name, scope);
     let args = allowlistArgs(call.args, tool.spec.parameters) as Record<string, unknown>;
     let usesEarlierStep = false;
     for (const [field, model] of Object.entries(ID_FIELDS)) {

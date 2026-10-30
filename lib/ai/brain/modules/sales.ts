@@ -1,6 +1,10 @@
 import { executeErpQuery, customerName } from "@/lib/ai/erpQuery";
 import Customer from "@/models/sales/Customer";
 import { SalesInvoice } from "@/models/sales/SalesInvoice";
+import Payment from "@/models/sales/Payment";
+import Subscription from "@/models/sales/Subscription";
+import DeliveryChallan from "@/models/sales/DeliveryChallan";
+import { lookupTool } from "../lookup";
 import { getCustomerViaRoute } from "../routeAdapter";
 import { text, REF_NOTE, exists, idOf, readResult, type BrainModule } from "../tools";
 
@@ -17,6 +21,14 @@ const summariseRow = (r: any) => ({
 export const sales: BrainModule = {
   module: "sales",
   read: {
+    sales_lookup: lookupTool("sales_lookup", "List, count or total customer payments, subscriptions and delivery challans.", {
+      payment: { model: Payment, search: ["paymentNumber", "reference"], statusField: "status", dateField: "paymentDate", amountField: "amountReceived", sort: { paymentDate: -1 },
+        fields: { number: "paymentNumber", date: "paymentDate", amount: "amountReceived", mode: "mode", status: "status", reference: "reference" }, links: { customerId: "customerId" } },
+      subscription: { model: Subscription, search: ["number", "profileName", "referenceNumber"], statusField: "status", dateField: "startDate", amountField: "totalAmount", sort: { startDate: -1 },
+        fields: { number: "number", name: "profileName", amount: "totalAmount", status: "status", startDate: "startDate", nextBillingOn: "nextBillingOn" }, links: { customerId: "customerId" } },
+      delivery_challan: { model: DeliveryChallan, search: ["dcNumber", "customer"], statusField: "status", dateField: "createdAt",
+        fields: { number: "dcNumber", customer: "customer", status: "status", deliveryDate: "deliveryDate" } },
+    }),
     erp_query: {
       spec: {
         name: "erp_query",

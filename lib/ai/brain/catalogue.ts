@@ -3,6 +3,8 @@ import type { AiToolSpec } from "@/lib/ai/claude";
 import { moduleRoles, requireCommandAccess, requireWorkspaceModuleAccess } from "@/lib/ai/commandAccess";
 import { ErpToolError } from "@/lib/ai/erpQuery";
 import { resolveEntitlements } from "@/lib/platform/entitlements/resolve";
+import { requireRole } from "@/lib/crm/rbac";
+import User from "@/models/auth/User";
 import type { BrainModule, BrainScope, ReadTool, WriteTool } from "./tools";
 import { shared } from "./modules/shared";
 import { sales } from "./modules/sales";
@@ -51,9 +53,23 @@ export async function toolSpecsFor(scope: BrainScope): Promise<AiToolSpec[]> {
   return [...Object.values(READ_TOOLS), ...Object.values(WRITE_TOOLS)].filter((t) => allowed.has(TOOL_MODULE[t.spec.name])).map((t) => t.spec);
 }
 
-/** Runs a read tool after its module gate; the model may name a tool it wasn't offered, so the check is here too. */
+/**
+ * Server-side gate for one tool call: the module gate, plus for CRM writes the same permission check the CRM screen
+ * applies. Used for reads, at plan time and again at execution, because the model may name a tool it wasn't offered.
+ */
+export async function requireToolAccess(name: string, scope: BrainScope) {
+  const module = TOOL_MODULE[name];
+  if (!module) throw new ErpToolError("PERMISSION_DENIED", "This action isn't available to the assistant.", 403);
+  if (module !== "shared") await requireCommandAccess(module, scope.role, scope.tenantId);
+  const perms = WRITE_TOOLS[name]?.crmPermissions;
+  if (perms) {
+    const user = await User.findOne({ _id: scope.userId, tenantId: scope.tenantId }).select("permissions").lean<{ permissions?: string[] }>();
+    if (requireRole({ user: { role: scope.role, permissions: user?.permissions ?? [] } }, perms)) throw new ErpToolError("PERMISSION_DENIED", "Your CRM permissions don't allow this action.", 403);
+  }
+}
+
 export async function runReadTool(name: string, args: Record<string, unknown>, scope: BrainScope) {
-  if (TOOL_MODULE[name] !== "shared") await requireCommandAccess(TOOL_MODULE[name], scope.role, scope.tenantId);
+  await requireToolAccess(name, scope);
   return READ_TOOLS[name].run(args, scope);
 }
 
