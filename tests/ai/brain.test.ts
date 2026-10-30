@@ -202,6 +202,59 @@ describe("AI brain read tools", () => {
       .mockResolvedValueOnce(modelCalls({ name: "erp_query", args: { entity: "customer", operation: "count" } }))
       .mockResolvedValueOnce(modelText("You have some customers."));
     await ask("give me an overview of my customer base", randomUUID());
-    expect(h.callModel.mock.calls[1][3]).toMatch(/"tool":"erp_query".*"count":\d+/);
+    expect(h.callModel.mock.calls[1][3]).toMatch(/"tool":"erp_query".*"entity":"customer","total":\d+/);
+  });
+
+  it("returns structured rows with ids, scoped to the user's own workspace", async () => {
+    const own = await Customer.create({ tenantId, createdBy: salesUserId, header: { name: "Scoped Sunil" } });
+    const foreign = await Customer.create({ tenantId: otherTenant, createdBy: salesUserId, header: { name: "Scoped Sunil" } });
+    h.callModel
+      .mockResolvedValueOnce(modelCalls({ name: "erp_query", args: { entity: "customer", operation: "search", name: "Scoped Sunil" } }))
+      .mockResolvedValueOnce(modelText("Found one."));
+    await ask("find Scoped Sunil", randomUUID());
+    const fed = h.callModel.mock.calls[1][3] as string;
+    expect(fed).toContain(`"id":"${own._id}"`);
+    expect(fed).not.toContain(String(foreign._id));
+  });
+});
+
+describe("AI brain module permissions", () => {
+  it("offers each role only the tools of modules it may use", async () => {
+    const { toolSpecsFor } = await import("@/lib/ai/brain/catalogue");
+    const all = ["create_customer", "create_invoice", "create_lead", "create_task", "erp_query", "get_customer", "search", "update_customer", "update_lead_status"];
+    for (const [role, expected] of [
+      ["admin", all],
+      ["sales", all],
+      ["crm", ["create_lead", "create_task", "search", "update_lead_status"]],
+      ["finance", ["search"]],
+      ["hr", ["search"]],
+      ["unknown-role", ["search"]],
+    ] as const) {
+      const names = (await toolSpecsFor({ tenantId, userId: salesUserId, role })).map((t) => t.name).sort();
+      expect(names, role).toEqual([...expected].sort());
+    }
+    // End to end: the model itself is only handed the permitted tools.
+    h.callModel.mockResolvedValueOnce(modelText("ok"));
+    await ask("xyzzy brain tool listing", randomUUID(), { role: "finance", module: "finance" });
+    expect((h.callModel.mock.calls[0][4].tools as { name: string }[]).map((t) => t.name)).toEqual(["search"]);
+  });
+
+  it("refuses a read from a module the role may not use, even if the model calls it anyway", async () => {
+    const hidden = await Customer.create({ tenantId, createdBy: salesUserId, header: { name: "Hidden Harish" } });
+    h.callModel
+      .mockResolvedValueOnce(modelCalls({ name: "erp_query", args: { entity: "customer", operation: "search", name: "Hidden Harish" } }))
+      .mockResolvedValueOnce(modelText("I can't see that."));
+    await ask("find Hidden Harish", randomUUID(), { role: "finance", module: "finance" });
+    const fed = h.callModel.mock.calls[1][3] as string;
+    expect(fed).toContain("does not permit");
+    expect(fed).not.toContain(String(hidden._id));
+  });
+
+  it("registers only reviewed tools, each in its action's module, with no destructive actions", async () => {
+    const { READ_TOOLS, WRITE_TOOLS, toolModule } = await import("@/lib/ai/brain/catalogue");
+    const { COMMAND_ACTIONS } = await import("@/lib/ai/commandActions");
+    for (const name of Object.keys(WRITE_TOOLS)) expect(toolModule(name)).toBe(COMMAND_ACTIONS[WRITE_TOOLS[name].action].module);
+    for (const name of Object.keys(READ_TOOLS)) expect(toolModule(name)).toBeTruthy();
+    for (const banned of ["delete_lead", "delete_ledger", "update_user_role", "create_journal_entry"]) expect(WRITE_TOOLS[banned]).toBeUndefined();
   });
 });

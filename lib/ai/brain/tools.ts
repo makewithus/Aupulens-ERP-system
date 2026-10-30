@@ -1,0 +1,41 @@
+import type { AiToolSpec } from "@/lib/ai/claude";
+import type { COMMAND_ACTIONS } from "@/lib/ai/commandActions";
+import type { BrainScope } from "./routeAdapter";
+
+/**
+ * Building blocks for brain module files (lib/ai/brain/modules/*). A module file declares only reviewed tools:
+ * reads delegate to existing query/search code or reviewed routes, writes to existing COMMAND_ACTIONS.
+ */
+export type { BrainScope };
+
+/** "shared" = no module gate because the underlying code already scopes by role (e.g. universal search). */
+export interface BrainModule {
+  module: string;
+  read?: Record<string, ReadTool>;
+  write?: Record<string, WriteTool>;
+}
+
+export interface ReadTool { spec: AiToolSpec; run: (args: Record<string, any>, scope: BrainScope) => Promise<ReadResult | { error: string }> }
+export interface WriteTool {
+  spec: AiToolSpec;
+  action: keyof typeof COMMAND_ACTIONS;
+  /** Confirms the persisted outcome before a step is reported as done. */
+  verify: (resultRef: string, args: Record<string, any>, tenantId: string) => Promise<boolean>;
+}
+
+/**
+ * Every read tool returns this shape so the planner can combine modules: each row has the record `id`, only
+ * approved fields, and any field ending in `Id` (customerId, productId…) links to a record in another tool.
+ */
+export type ReadRow = { id: string } & Record<string, unknown>;
+export interface ReadResult { entity: string; total: number; rows: ReadRow[]; truncated: boolean; sum?: number }
+
+export const MAX_READ_ROWS = 10;
+export const readResult = (entity: string, rows: ReadRow[], total = rows.length, extra: { sum?: number } = {}): ReadResult => ({
+  entity, total, rows: rows.slice(0, MAX_READ_ROWS), truncated: total > Math.min(rows.length, MAX_READ_ROWS), ...extra,
+});
+
+export const text = (description: string) => ({ type: "string", description });
+export const REF_NOTE = 'To use a record created by an earlier step of this plan, pass "{{step:N}}" (N = that step number).';
+export const exists = (model: any) => async (id: string, _args: unknown, tenantId: string) => Boolean(await model.exists({ _id: id, tenantId }));
+export const idOf = (v: unknown) => (v ? String(v) : undefined);

@@ -1,21 +1,61 @@
-import { COMMAND_ACTIONS, LEAD_STATUSES } from "@/lib/ai/commandActions";
+import { COMMAND_ACTIONS } from "@/lib/ai/commandActions";
 import type { AiToolSpec } from "@/lib/ai/claude";
-import { executeErpQuery, customerName } from "@/lib/ai/erpQuery";
-import { runCombinedSearch } from "@/lib/search/universalSearch";
+import { moduleRoles, requireCommandAccess, requireWorkspaceModuleAccess } from "@/lib/ai/commandAccess";
+import { ErpToolError } from "@/lib/ai/erpQuery";
 import { resolveEntitlements } from "@/lib/platform/entitlements/resolve";
-import Customer from "@/models/sales/Customer";
-import CrmLead from "@/models/crm/Lead";
-import CrmTask from "@/models/crm/Task";
-import { SalesInvoice } from "@/models/sales/SalesInvoice";
-import { getCustomerViaRoute, type BrainScope } from "./routeAdapter";
+import type { BrainModule, BrainScope, ReadTool, WriteTool } from "./tools";
+import { shared } from "./modules/shared";
+import { sales } from "./modules/sales";
+import { crm } from "./modules/crm";
 
 /**
- * The AI brain's capability catalogue: the ONLY tools the model is offered. Writes delegate to the existing
- * COMMAND_ACTIONS (their validation, tenant scoping and audit logging); reads delegate to existing query/search
- * code or a reviewed route. Anything not listed here (deletes, role changes, journals, payments, inventory, HR…)
- * does not exist as far as the model is concerned. Add a capability by adding one entry after review.
+ * The AI brain's capability catalogue: the ONLY tools the model is offered. Each ERP module registers its reviewed
+ * read and write tools in its own file under ./modules and is listed here; nothing else is reachable. Deletes, role
+ * changes, journals, payments… are absent until a module file adds them after review.
  */
-export type { BrainScope };
+export type { BrainScope, WriteTool };
+
+const BRAIN_MODULES: BrainModule[] = [shared, sales, crm];
+
+export const READ_TOOLS: Record<string, ReadTool> = {};
+export const WRITE_TOOLS: Record<string, WriteTool> = {};
+const TOOL_MODULE: Record<string, string> = {};
+
+for (const m of BRAIN_MODULES) {
+  for (const [kind, tools] of [["read", m.read], ["write", m.write]] as const) {
+    for (const [name, tool] of Object.entries(tools ?? {})) {
+      if (TOOL_MODULE[name] || tool.spec.name !== name) throw new Error(`[ai-brain] duplicate or misnamed tool: ${name}`);
+      // A write runs an existing action, so it must sit in that action's own module (same permission gate).
+      if (kind === "write" && COMMAND_ACTIONS[(tool as WriteTool).action]?.module !== m.module) throw new Error(`[ai-brain] ${name} is registered outside its action's module`);
+      TOOL_MODULE[name] = m.module;
+      if (kind === "read") READ_TOOLS[name] = tool as ReadTool;
+      else WRITE_TOOLS[name] = tool as WriteTool;
+    }
+  }
+}
+
+export const toolModule = (name: string): string | undefined => TOOL_MODULE[name];
+
+/** Tools this user may use: modules their role can enter and their workspace has enabled. Others are never offered. */
+export async function toolSpecsFor(scope: BrainScope): Promise<AiToolSpec[]> {
+  const allowed = new Set(["shared"]);
+  const candidates = [...new Set(BRAIN_MODULES.map((m) => m.module))].filter((m) => m !== "shared" && moduleRoles(m).includes(scope.role));
+  await Promise.all(candidates.map(async (m) => {
+    try {
+      await requireWorkspaceModuleAccess(m, scope.tenantId);
+      allowed.add(m);
+    } catch (error) {
+      if (!(error instanceof ErpToolError)) throw error;
+    }
+  }));
+  return [...Object.values(READ_TOOLS), ...Object.values(WRITE_TOOLS)].filter((t) => allowed.has(TOOL_MODULE[t.spec.name])).map((t) => t.spec);
+}
+
+/** Runs a read tool after its module gate; the model may name a tool it wasn't offered, so the check is here too. */
+export async function runReadTool(name: string, args: Record<string, unknown>, scope: BrainScope) {
+  if (TOOL_MODULE[name] !== "shared") await requireCommandAccess(TOOL_MODULE[name], scope.role, scope.tenantId);
+  return READ_TOOLS[name].run(args, scope);
+}
 
 /** Both switches must be on: the environment kill switch and the tenant's existing plan feature flag. */
 export async function isBrainEnabled(tenantId: string): Promise<boolean> {
@@ -26,168 +66,6 @@ export async function isBrainEnabled(tenantId: string): Promise<boolean> {
     return false; // fail closed
   }
 }
-
-const text = (description: string) => ({ type: "string", description });
-const REF_NOTE = 'To use a record created by an earlier step of this plan, pass "{{step:N}}" (N = that step number).';
-
-interface ReadTool { spec: AiToolSpec; run: (args: Record<string, unknown>, scope: BrainScope) => Promise<unknown> }
-export interface WriteTool {
-  spec: AiToolSpec;
-  action: keyof typeof COMMAND_ACTIONS;
-  /** Confirms the persisted outcome before a step is reported as done. */
-  verify: (resultRef: string, args: Record<string, any>, tenantId: string) => Promise<boolean>;
-}
-
-const summariseRow = (r: any) => ({
-  id: String(r._id),
-  number: r.number || r.quoteNumber || r.header?.name,
-  customer: r.customerName,
-  name: r.header ? customerName(r) : undefined,
-  amount: r.totalAmount ?? r.totals?.amountTotal ?? r.tab_general_information?.list_price,
-  status: r.status || r.salesOrderStatus,
-});
-
-export const READ_TOOLS: Record<string, ReadTool> = {
-  erp_query: {
-    spec: {
-      name: "erp_query",
-      description: "Look up, count or total sales records in this workspace: invoices, quotes, sales orders, customers or products. Use it to find records (and their ids) before changing them.",
-      parameters: {
-        type: "object",
-        properties: {
-          entity: { type: "string", enum: ["invoice", "customer", "quote", "sales_order", "product"] },
-          operation: { type: "string", enum: ["search", "count", "sum", "lookup"] },
-          status: { type: "string", enum: ["issued", "unpaid", "overdue", "paid", "draft", "cancelled"] },
-          customer: text("Filter invoices/quotes/orders by customer name"),
-          name: text("Name to search for (customers/products)"),
-          identifier: text("Document number, e.g. INV-0001"),
-        },
-        required: ["entity", "operation"],
-        additionalProperties: false,
-      },
-    },
-    async run(args, scope) {
-      const r = await executeErpQuery(scope, args); // its zod schema rejects anything unexpected
-      return { count: r.count, total: r.total, rows: r.rows.slice(0, 10).map(summariseRow) };
-    },
-  },
-  search: {
-    spec: {
-      name: "search",
-      description: "Keyword search across the records this user can see (customers, leads, invoices, and more).",
-      parameters: { type: "object", properties: { term: text("What to search for") }, required: ["term"], additionalProperties: false },
-    },
-    async run(args, scope) {
-      const { results } = await runCombinedSearch(scope.tenantId, scope.role, String(args.term ?? "").slice(0, 200));
-      return results.slice(0, 10);
-    },
-  },
-  get_customer: {
-    spec: {
-      name: "get_customer",
-      description: "Get one customer's contact and tax details by id (find the id with erp_query or search first).",
-      parameters: { type: "object", properties: { customerId: text("Customer id") }, required: ["customerId"], additionalProperties: false },
-    },
-    run: (args, scope) => getCustomerViaRoute(args.customerId, scope),
-  },
-};
-
-const exists = (model: any) => async (id: string, _args: unknown, tenantId: string) => Boolean(await model.exists({ _id: id, tenantId }));
-
-export const WRITE_TOOLS: Record<string, WriteTool> = {
-  create_customer: {
-    action: "create_customer",
-    verify: exists(Customer),
-    spec: {
-      name: "create_customer",
-      description: "Create a new customer.",
-      parameters: {
-        type: "object",
-        properties: { name: text("Customer name"), is_company: { type: "boolean", description: "true for a business, false for an individual" }, email: text("Email"), phone: text("Phone"), gstin: text("GSTIN"), pan: text("PAN") },
-        required: ["name"], additionalProperties: false,
-      },
-    },
-  },
-  update_customer: {
-    action: "update_customer",
-    verify: exists(Customer), // update_customer itself compare-and-sets and reads back the changed fields
-    spec: {
-      name: "update_customer",
-      description: "Change an existing customer's email, phone, mobile, GSTIN or PAN.",
-      parameters: {
-        type: "object",
-        properties: {
-          customerName: text("Existing customer's name"),
-          customerId: text(`Customer id, if known. ${REF_NOTE}`),
-          changes: { type: "object", properties: { email: text("New email"), phone: text("New phone"), mobile: text("New mobile"), gstin: text("New GSTIN"), pan: text("New PAN") }, additionalProperties: false },
-        },
-        required: ["changes"], additionalProperties: false,
-      },
-    },
-  },
-  create_lead: {
-    action: "create_lead",
-    verify: exists(CrmLead),
-    spec: {
-      name: "create_lead",
-      description: "Create a new CRM lead.",
-      parameters: {
-        type: "object",
-        properties: { lead_name: text("Person or company name"), company_name: text("Company"), email: text("Email"), phone: text("Phone"), source: text("Lead source, e.g. Referral"), notes: text("Notes") },
-        required: ["lead_name"], additionalProperties: false,
-      },
-    },
-  },
-  update_lead_status: {
-    action: "update_lead_status",
-    verify: async (id, args, tenantId) => (await CrmLead.findOne({ _id: id, tenantId }).select("status").lean<{ status?: string }>())?.status === args.status,
-    spec: {
-      name: "update_lead_status",
-      description: "Change a CRM lead's status.",
-      parameters: {
-        type: "object",
-        properties: { leadName: text("Lead name"), leadId: text(`Lead id, if known. ${REF_NOTE}`), status: { type: "string", enum: LEAD_STATUSES } },
-        required: ["status"], additionalProperties: false,
-      },
-    },
-  },
-  create_task: {
-    action: "create_task",
-    verify: exists(CrmTask),
-    spec: {
-      name: "create_task",
-      description: "Create a follow-up task assigned to the current user.",
-      parameters: {
-        type: "object",
-        properties: { title: text("What to do"), dueInDays: { type: "number", description: "Days from today until due" }, priority: { type: "string", enum: ["Low", "Medium", "High"] }, leadId: text(`Related lead id, optional. ${REF_NOTE}`) },
-        required: ["title"], additionalProperties: false,
-      },
-    },
-  },
-  create_invoice: {
-    action: "create_invoice",
-    verify: async (id, _args, tenantId) => (await SalesInvoice.findOne({ _id: id, tenantId }).select("status").lean<{ status?: string }>())?.status === "draft",
-    spec: {
-      name: "create_invoice",
-      description: "Create a DRAFT sales invoice (nothing is posted to the ledger; the user reviews and issues it).",
-      parameters: {
-        type: "object",
-        properties: {
-          customerName: text("Existing customer's exact name"),
-          customerId: text(`Customer id, if known. ${REF_NOTE}`),
-          lineItems: {
-            type: "array",
-            items: { type: "object", properties: { name: text("Item"), qty: { type: "number" }, unitPrice: { type: "number" }, taxRate: { type: "number", description: "GST %" } }, required: ["name", "qty", "unitPrice"], additionalProperties: false },
-          },
-          reference: text("Reference"), notes: text("Notes"),
-        },
-        required: ["lineItems"], additionalProperties: false,
-      },
-    },
-  },
-};
-
-export const BRAIN_TOOL_SPECS: AiToolSpec[] = [...Object.values(READ_TOOLS), ...Object.values(WRITE_TOOLS)].map((t) => t.spec);
 
 /**
  * Keep only the arguments a tool's schema declares (recursing into objects and arrays of objects). Protected
@@ -207,4 +85,3 @@ export function allowlistArgs(value: unknown, schema: any): any {
   if (schema?.type === "boolean") return value === true || value === "true";
   return undefined;
 }
-

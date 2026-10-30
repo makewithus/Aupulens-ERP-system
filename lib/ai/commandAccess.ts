@@ -19,9 +19,12 @@ export async function requireWorkspaceModuleAccess(moduleName: string, tenantId:
   if (!isModuleAccessible(moduleName, org.tier, org.settings?.enabledModules || [], org.subscriptionStatus, modules)) throw new ErpToolError("PERMISSION_DENIED", "This module is not enabled for your workspace.", 403);
 }
 
+/** Roles allowed into a module; mirrors the existing module route role gates. */
+export const moduleRoles = (moduleName: string) =>
+  moduleName === "crm" ? ["sales", "crm", "admin", "master-admin"] : [moduleName, "admin", "master-admin"];
+
 /** Mirrors the existing module route role gates for confirmed native actions. */
 export async function requireCommandAccess(moduleName: string, role: string, tenantId: string) {
-  const roles = moduleName === "crm" ? ["sales", "crm", "admin", "master-admin"] : [moduleName, "admin", "master-admin"];
-  if (!roles.includes(role)) throw new ErpToolError("PERMISSION_DENIED", "Your current role does not permit this action.", 403);
+  if (!moduleRoles(moduleName).includes(role)) throw new ErpToolError("PERMISSION_DENIED", "Your current role does not permit this action.", 403);
   await requireWorkspaceModuleAccess(moduleName, tenantId);
 }
