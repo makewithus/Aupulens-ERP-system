@@ -30,6 +30,7 @@ export interface IChatHistory extends Document {
   pendingQuoteProposalId?: mongoose.Types.ObjectId;
   pendingCustomerProposalId?: mongoose.Types.ObjectId;
   pendingRoleProposalId?: mongoose.Types.ObjectId;
+  pendingCustomerUpdateProposalId?: mongoose.Types.ObjectId;
   summary?: string;
   summaryVersion?: number;
   summarySourceCount?: number;
@@ -65,6 +66,7 @@ const ChatHistorySchema: Schema<IChatHistory> = new Schema(
     pendingQuoteProposalId: { type: Schema.Types.ObjectId },
     pendingCustomerProposalId: { type: Schema.Types.ObjectId },
     pendingRoleProposalId: { type: Schema.Types.ObjectId },
+    pendingCustomerUpdateProposalId: { type: Schema.Types.ObjectId },
     summary: { type: String, maxlength: 12000 },
     summaryVersion: { type: Number, default: 0 },
     summarySourceCount: { type: Number, default: 0 },

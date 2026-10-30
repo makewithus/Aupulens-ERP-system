@@ -38,14 +38,25 @@ export function validateCustomerPan(pan: string): boolean {
   return /^[A-Z]{5}[0-9]{4}[A-Z]{1}$/.test(pan.toUpperCase());
 }
 
+const COMPANY_WORD = String.raw`(?:company|business|firm|enterprise|corporate)`;
+const COMPANY_SEGMENT = new RegExp(String.raw`^(?:(?:customer\s+)?type\s*(?:is|:|=)?\s*)?(?:an?\s+)?${COMPANY_WORD}(?:\s+(?:customer|client|type))?$`, "i");
+const COMPANY_PHRASE = new RegExp(String.raw`\b(?:is|as|it'?s|make\s+it|type\s*(?:is|:|=)?)\s+(?:an?\s+)?${COMPANY_WORD}\b`, "i");
+// Report/record vocabulary: a sentence about these is an ERP question, not a customer's name.
+const ERP_RECORD_WORDS = /\b(?:invoices?|quotes?|quotations?|orders?|payments?|bills?|reports?|statistics|stats|summary|count|revenue|profit|ledgers?|receivables?)\b/i;
+
 export function extractCustomerFields(text: string): Partial<CustomerDraftParams> {
   const q = normalizeErpText(text).trim();
   const fields: Partial<CustomerDraftParams> = {};
+  // "Change Arun's email to …" edits another record; nothing here belongs to the draft.
+  if (/\b(?:change|update|set|edit|modify)\b.*\b\w+(?:'s|’s)\s/i.test(q)) return fields;
+  // Questions ("what's the company name?", "how is our business doing?") never supply a name or a type.
+  const isQuestion = /\?\s*$/.test(q) || /^(?:how|what|what's|which|who|when|where|why|is|are|do|does|can|could|show|list|tell|give)\b/i.test(q);
+  const segments = q.split(/[,;\n]/).map(s => s.trim().replace(/[.!]$/, ""));
 
-  // Check customer type
-  if (/\b(?:individual|person|sole\s+proprietor(?:ship)?)\b/i.test(q)) {
+  // Check customer type: only an explicit statement, never a passing mention of "company" or "business".
+  if (!isQuestion && /\b(?:individual|person|sole\s+proprietor(?:ship)?)\b/i.test(q)) {
     fields.is_company = false;
-  } else if (/\b(?:company|business|firm|enterprise|corporate|corp|pvt\s+ltd|ltd)\b/i.test(q)) {
+  } else if (!isQuestion && (segments.some(s => COMPANY_SEGMENT.test(s)) || COMPANY_PHRASE.test(q) || /\b(?:pvt\.?\s+ltd|ltd|llp|corp)\b/i.test(q))) {
     fields.is_company = true;
   }
 
@@ -98,7 +109,9 @@ export function extractCustomerFields(text: string): Partial<CustomerDraftParams
 
   // Check name
   const nameExplicit = q.match(/\b(?:names?|named|customer\s+names?|customer\s+named)\b\s*(?:is|:|=)?\s*([^,.\n]+?)(?=\s*(?:,|\band\b|\bwith\b|\bphone\b|\bemail\b|\btype\b|$))/i);
-  if (nameExplicit) {
+  if (isQuestion) {
+    // no name from a question
+  } else if (nameExplicit) {
     fields.name = nameExplicit[1].trim().replace(/^['"]|['"]$/g, "");
   } else if (/\b(?:customer|client)\b/i.test(q)) {
     const afterCustomer = q.match(/\b(?:create|make|add|new|draft|prepare|register)\s+(?:an?\s+)?(?:new\s+)?(?:customer|client)\s+(?:(?:named|names|name|called|for)\s+)?([^,.\n]+?)(?=\s*(?:,|\band\b|\bwith\b|\bphone\b|\bemail\b|\btype\b|$))/i);
@@ -109,7 +122,7 @@ export function extractCustomerFields(text: string): Partial<CustomerDraftParams
     // A bare name, alone ("Kishore K") or beside other details ("Kishore K, individual, 98…"): the one segment
     // that is not a type, contact detail, or a question/command.
     const name = q.split(/,|;|\n/).map(s => s.trim().replace(/^name\s+(?:is\s+)?/i, "").replace(/[.!]$/, "")).find(s =>
-      /^[A-Za-z0-9\s.&'-]{2,80}$/.test(s) && /[A-Za-z]/.test(s) && !/^\+?[0-9\s-]+$/.test(s) &&
+      /^[A-Za-z0-9\s.&'-]{2,80}$/.test(s) && /[A-Za-z]/.test(s) && !/^\+?[0-9\s-]+$/.test(s) && !ERP_RECORD_WORDS.test(s) &&
       !/^(?:an?\s+)?(?:individual|person|company|business|firm|enterprise|corporate|sole\s+proprietor(?:ship)?)$/i.test(s) &&
       !/\b(?:phone|mobile|tel|contact|email|gstin|pan|type)\b/i.test(s) &&
       !/^(?:yes|no|ok|okay|confirm|save|cancel|how|what|which|who|when|where|why|show|list|find|get|is|are|do|does|can|please|create|make|add)\b/i.test(s));
@@ -240,9 +253,16 @@ export async function confirmCustomerDraft(scope: Scope, proposalId: string) {
     _id: proposalId,
     tenantId: scope.tenantId,
     userId: scope.userId,
+    actionType: "create_customer_draft",
+    "params.conversationId": scope.conversationId,
   });
 
-  if (!proposal) throw new ErpToolError("NOT_FOUND", "Customer draft not found.");
+  if (!proposal) throw new ErpToolError("NOT_FOUND", "This customer draft is no longer available (it may have expired). No customer was created; please start a new draft.");
+
+  if (proposal.status === A.PROPOSED && (proposal.params as any)?.executing !== true && proposal.expiresAt.getTime() <= Date.now()) {
+    await AiCommandProposal.updateOne({ _id: proposal._id, status: A.PROPOSED, "params.executing": { $ne: true } }, { $set: { status: A.EXPIRED } });
+    throw new ErpToolError("CONFIRMATION_EXPIRED", "This customer draft has expired and was not saved. Please start a new draft.", 409);
+  }
 
   // Idempotency check: if already executed, return existing persisted customer
   if (proposal.status === A.EXECUTED && proposal.resultRef) {
@@ -263,7 +283,7 @@ export async function confirmCustomerDraft(scope: Scope, proposalId: string) {
 
   // Atomic execution lock
   const locked = await AiCommandProposal.findOneAndUpdate(
-    { _id: proposalId, status: A.PROPOSED, "params.executing": { $ne: true } },
+    { _id: proposalId, status: A.PROPOSED, expiresAt: { $gt: new Date() }, "params.executing": { $ne: true } },
     { $set: { "params.executing": true } },
     { new: true }
   );

@@ -16,6 +16,7 @@ import { type ChatTurn } from "@/lib/ai/claude";
 import { resolveTenantAiSettings, callClaudeForTenant, callClaudeForTenantStream } from "@/lib/ai/tenantAi";
 import { safeContextJson } from "@/lib/ai/sanitizeContext";
 import { AI_ASSISTANT_GUIDANCE } from '@/lib/ai/assistantGuidance';
+import { AI_ACTION_GUIDANCE } from '@/lib/ai/actionGuidance';
 import { extractAttachment } from "@/lib/ai/extractFile";
 import { extractContent, validateDocument } from "@/lib/docIntel/textExtract";
 import { extractDocument } from "@/lib/docIntel/extractor";
@@ -458,7 +459,7 @@ Rules for EVERY answer:
   return {
     prompt,
     systemPrompt:
-      "You are Aupulens' precise ERP assistant. Answer like a helpful product expert: organised, concise, and accurate. For data questions use only the figures given (never invent numbers); for how-to questions give clear app navigation steps. NEVER print internal database IDs or raw JSON in your reply." + AI_ASSISTANT_GUIDANCE,
+      "You are Aupulens' precise ERP assistant. Answer like a helpful product expert: organised, concise, and accurate. For data questions use only the figures given (never invent numbers); for how-to questions give clear app navigation steps. NEVER print internal database IDs or raw JSON in your reply." + AI_ASSISTANT_GUIDANCE + AI_ACTION_GUIDANCE,
     maxTokens: 700,
   };
 }

@@ -84,12 +84,15 @@ export async function loadConversationContext(input: ConversationContextInput): 
   if (!modules.includes(input.module)) throw new Error("Chat memory is not accessible for this module.");
   await connectDB();
   const identity = { tenantId: input.tenantId, userId: input.userId };
-  const currentFilter: Record<string, unknown> = { ...identity, module: input.module, conversationId: input.conversationId };
+  // conversationId is unique per tenant regardless of module (index { tenantId, conversationId }), so a thread
+  // resumed from another module's screen is the same document; its own module must still be one this role may read.
+  const currentFilter: Record<string, unknown> = { ...identity, conversationId: input.conversationId };
   if (typeof input.chatId === "string" && /^[a-f\d]{24}$/i.test(input.chatId)) {
     delete currentFilter.conversationId;
     currentFilter._id = input.chatId;
   }
-  const saved = await ChatHistory.findOne(currentFilter, { messages: 1, conversationId: 1, summary: 1 }).lean();
+  const saved = await ChatHistory.findOne(currentFilter, { messages: 1, conversationId: 1, summary: 1, module: 1 }).lean();
+  if (saved?.module && !modules.includes(saved.module)) throw new Error("Chat memory is not accessible for this module.");
   let memoryEnabled = true;
   try {
     const preference = await AiMemoryPreference.findOne(identity).select("enabled").lean();
@@ -204,10 +207,12 @@ export async function saveCompletedExchange(input: { tenantId: string; userId: s
     await connectDB();
     const now = new Date();
     const requestId = input.requestId || randomUUID();
+    // Not matched on module: the unique index is { tenantId, conversationId }, so a module-scoped upsert on a thread
+    // saved under another module inserted a duplicate and failed with E11000. The module is set only on insert.
+    const thread = { tenantId: input.tenantId, userId: input.userId, conversationId: input.conversationId };
     const result = await ChatHistory.findOneAndUpdate(
-      { tenantId: input.tenantId, userId: input.userId, module: input.module, conversationId: input.conversationId,
-        messages: { $not: { $elemMatch: { requestId } } } },
-      { $setOnInsert: { title: input.message.slice(0, 120) || "New Chat", isArchived: false },
+      { ...thread, messages: { $not: { $elemMatch: { requestId } } } },
+      { $setOnInsert: { module: input.module, title: input.message.slice(0, 120) || "New Chat", isArchived: false },
         $push: { messages: { $each: [
           { role: "user", content: input.message, timestamp: now, requestId, status: "completed" },
           { role: "assistant", content: input.response, ...(input.erpCreditsUsed === 0 ? { erpCreditsUsed: 0 } : {}), timestamp: new Date(now.getTime() + 1), requestId, status: "completed" },
@@ -217,7 +222,7 @@ export async function saveCompletedExchange(input: { tenantId: string; userId: s
     );
     if (!result) return true; // Same request ID already completed; no duplicate transcript write.
     const snapshot = await ChatHistory.findOne(
-      { tenantId: input.tenantId, userId: input.userId, module: input.module, conversationId: input.conversationId },
+      thread,
       { summary: 1, summarySourceCount: 1, messageCount: 1, messages: { $slice: -32 } },
     ).lean();
     const count = snapshot?.messageCount || snapshot?.messages?.length || 0;
@@ -237,7 +242,7 @@ export async function getCompletedExchange(input: { tenantId: string; userId: st
   if (!input.requestId) return null;
   await connectDB();
   const chat = await ChatHistory.findOne(
-    { tenantId: input.tenantId, userId: input.userId, module: input.module, conversationId: input.conversationId,
+    { tenantId: input.tenantId, userId: input.userId, conversationId: input.conversationId,
       messages: { $elemMatch: { requestId: input.requestId, role: "assistant", status: "completed" } } },
     { messages: { $slice: -40 } },
   ).lean();
@@ -265,7 +270,7 @@ async function refreshConversationSummary(
     // Compare-and-set on the message count prevents a slow summary run from
     // replacing a newer summary after another turn arrives.
     await ChatHistory.updateOne(
-      { tenantId: input.tenantId, userId: input.userId, module: input.module, conversationId: input.conversationId, messageCount: sourceCount },
+      { tenantId: input.tenantId, userId: input.userId, conversationId: input.conversationId, messageCount: sourceCount },
       { $set: { summary: result.text.slice(0, 12000), summarySourceCount: sourceCount, summaryUpdatedAt: new Date() }, $inc: { summaryVersion: 1 } },
     );
   } catch (error) {

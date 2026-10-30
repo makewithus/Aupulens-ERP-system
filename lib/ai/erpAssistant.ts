@@ -10,7 +10,11 @@ import { parseErpIntent, normalizeErpText, type ErpIntentContext } from "./erpIn
 import { executeErpQuery, ErpToolError, currency, customerName, requireSalesAccess } from "./erpQuery";
 import { prepareQuoteDraft, confirmQuoteDraft, updateQuoteDraft } from "./quoteDraft";
 import { prepareCustomerDraft, updateCustomerDraft, confirmCustomerDraft, cancelCustomerDraft } from "./customerDraft";
-import { COMMAND_ACTIONS, CommandActionError } from "./commandActions";
+import { COMMAND_ACTIONS, CommandActionError, CUSTOMER_UPDATE_FIELDS, readPath, bindProposalParams } from "./commandActions";
+import Customer from "@/models/sales/Customer";
+import { isBrainEnabled } from "./brain/catalogue";
+import { planRequest } from "./brain/planner";
+import { confirmPlan, cancelPlan, findPendingPlan } from "./brain/executor";
 import { buildPostedJournalReport, toDateEndInTimeZone } from "@/lib/accounting/reports";
 import { dateInTimeZone } from "@/lib/accounting/reportDate";
 import { preferredAccountCodes } from "@/lib/accounting/inventory";
@@ -75,26 +79,40 @@ export async function tryErpAssistant(input: { text: string; tenantId: string; u
   await connectDB();
   const chatModule: AiModule = input.module === "admin" || input.module === "finance" ? input.module : "sales";
   const conversationId = input.conversationId || randomUUID();
+  // Threads are keyed by { tenantId, conversationId } (unique index), never by module: a thread resumed from another
+  // module's screen must still see its own pending proposals.
   const chatLookupFilter: Record<string, unknown> = {
     tenantId: input.tenantId,
     userId: input.userId,
-    module: chatModule,
     conversationId,
   };
   if (typeof input.chatId === "string" && /^[a-f\d]{24}$/i.test(input.chatId)) {
     delete chatLookupFilter.conversationId;
     chatLookupFilter._id = input.chatId;
   }
-  const existingChat: any = await ChatHistory.findOne(chatLookupFilter).select("lastErpQuery pendingQuoteProposalId pendingCustomerProposalId pendingRoleProposalId").lean();
+  const chatLookupQuery: any = ChatHistory.findOne(chatLookupFilter);
+  const existingChat: any = await (typeof chatLookupQuery?.select === "function"
+    ? chatLookupQuery.select("lastErpQuery pendingQuoteProposalId pendingCustomerProposalId pendingRoleProposalId pendingCustomerUpdateProposalId conversationId").lean()
+    : chatLookupQuery?.lean ? chatLookupQuery.lean() : chatLookupQuery);
+
+  // AI brain (feature-flagged). With the environment switch off nothing below changes: no extra query, no new path.
+  const brainSwitch = process.env.AI_BRAIN_ENABLED === "true";
+  const brainScope = { tenantId: input.tenantId, userId: input.userId, role: input.role };
+  const pendingPlan = brainSwitch ? await findPendingPlan(brainScope, existingChat?.conversationId || conversationId) : null;
 
   const erpContext: ErpIntentContext = {
     lastErpQuery: existingChat?.lastErpQuery,
     pendingQuoteProposalId: existingChat?.pendingQuoteProposalId ? String(existingChat.pendingQuoteProposalId) : undefined,
     pendingCustomerProposalId: existingChat?.pendingCustomerProposalId ? String(existingChat.pendingCustomerProposalId) : undefined,
     pendingRoleProposalId: existingChat?.pendingRoleProposalId ? String(existingChat.pendingRoleProposalId) : undefined,
+    pendingCustomerUpdateProposalId: existingChat?.pendingCustomerUpdateProposalId ? String(existingChat.pendingCustomerUpdateProposalId) : undefined,
+    pendingPlanProposalId: pendingPlan ? String(pendingPlan._id) : undefined,
   };
 
-  const intent = input.toolQuery ? input.toolQuery : parseErpIntent(input.text, new Date(), erpContext);
+  let intent: any = input.toolQuery ? input.toolQuery : parseErpIntent(input.text, new Date(), erpContext);
+  // Plan controls only exist while the brain is on; otherwise "confirm plan" keeps today's behaviour.
+  if (!brainSwitch && (intent === "plan_confirm" || intent === "plan_cancel")) intent = null;
+  if (!intent && brainSwitch && (await isBrainEnabled(input.tenantId))) intent = "brain";
   if (!intent) {
     // The conversation moved to a topic this engine doesn't answer; a later "how many in total?" must not reuse the old subject.
     if (existingChat?.lastErpQuery) await ChatHistory.updateOne(chatLookupFilter, { $unset: { lastErpQuery: "" } });
@@ -108,8 +126,10 @@ export async function tryErpAssistant(input: { text: string; tenantId: string; u
 
   if (isPlanQuery) {
     if (!["admin", "master-admin"].includes(input.role)) throw new ErpToolError("PERMISSION_DENIED", "Billing plan details aren't accessible with your current permissions.", 403);
-  } else if (isOrgQuery || intent === "missing_context") {
+  } else if (isOrgQuery || intent === "missing_context" || intent === "confirm_ambiguous" || intent === "cancel_ambiguous") {
     // Tenant identity is visible to all tenant users; a clarification reads no records.
+  } else if (intent === "brain" || intent === "plan_confirm" || intent === "plan_cancel") {
+    // The brain authorizes every tool call itself (server-side, from the session role), at planning and at execution.
   } else if (isProfitLossQuery) {
     if (!["admin", "master-admin", "finance"].includes(input.role)) {
       throw new ErpToolError("PERMISSION_DENIED", "Financial profit and loss analysis requires administrative or finance permissions.", 403);
@@ -127,14 +147,17 @@ export async function tryErpAssistant(input: { text: string; tenantId: string; u
   const context = await loadConversationContext({ ...input, module: chatModule, conversationId, message: input.text });
   const scope = { tenantId: input.tenantId, userId: input.userId, role: input.role, conversationId: context.conversationId };
   const requestId = input.requestId || randomUUID();
-  const filter = { tenantId: input.tenantId, userId: input.userId, module: chatModule, conversationId: context.conversationId };
-  const cached = await getCompletedExchange({ ...filter, requestId });
+  const filter = { tenantId: input.tenantId, userId: input.userId, conversationId: context.conversationId };
+  const cached = await getCompletedExchange({ ...filter, module: chatModule, requestId });
+  // Set once a confirmed mutation has run: later bookkeeping failures must not turn a real success into an error.
+  let executed = false;
   let message = cached;
   let actions: { label: string; value: string }[] | undefined;
   let query: unknown;
   let pendingQuoteProposalId: string | undefined;
   let pendingCustomerProposalId: string | undefined;
   let pendingRoleProposalId: string | undefined;
+  let pendingCustomerUpdateProposalId: string | undefined;
   let structured: ErpStructuredResponse | undefined;
   if (!cached) {
     if (intent === "refuse") {
@@ -228,6 +251,7 @@ export async function tryErpAssistant(input: { text: string; tenantId: string; u
       const chat: any = await ChatHistory.findOne(filter).select("pendingQuoteProposalId").lean();
       if (!chat?.pendingQuoteProposalId) throw new ErpToolError("MISSING_FIELD", "Please prepare a quote draft in this conversation first.");
       const quote = await confirmQuoteDraft(scope, String(chat.pendingQuoteProposalId));
+      executed = true;
       message = `Saved quote ${quote.quoteNumber} — ${quote.status} — ${currency(quote.totalAmount)}.`;
       structured = {
         type: "quote_saved",
@@ -462,7 +486,15 @@ export async function tryErpAssistant(input: { text: string; tenantId: string; u
     } else if (intent === "customer_confirm") {
       const chat: any = await ChatHistory.findOne(filter).select("pendingCustomerProposalId").lean();
       if (!chat?.pendingCustomerProposalId) throw new ErpToolError("MISSING_FIELD", "Please prepare a customer draft in this conversation first.");
-      const cust = await confirmCustomerDraft(scope, String(chat.pendingCustomerProposalId));
+      let cust: Awaited<ReturnType<typeof confirmCustomerDraft>>;
+      try {
+        cust = await confirmCustomerDraft(scope, String(chat.pendingCustomerProposalId));
+      } catch (error) {
+        // A draft that can never be saved (expired, missing, already cancelled) must not keep capturing "confirm".
+        if (error instanceof ErpToolError && ["NOT_FOUND", "CONFIRMATION_EXPIRED"].includes(error.code)) await ChatHistory.updateOne(filter, { $unset: { pendingCustomerProposalId: "" } });
+        throw error;
+      }
+      executed = true;
       message = `Saved customer "${cust.name}" (${cust.isCompany ? "Company" : "Individual"}).`;
       structured = {
         type: "customer_saved",
@@ -471,7 +503,7 @@ export async function tryErpAssistant(input: { text: string; tenantId: string; u
         isCompany: cust.isCompany,
         route: cust.route,
       };
-      await ChatHistory.updateOne(filter, { $unset: { pendingCustomerProposalId: "" } });
+      await afterExecution("customer pointer clear", () => ChatHistory.updateOne(filter, { $unset: { pendingCustomerProposalId: "" } }), requestId);
     } else if (intent === "customer_cancel") {
       const chat: any = await ChatHistory.findOne(filter).select("pendingCustomerProposalId").lean();
       if (chat?.pendingCustomerProposalId) {
@@ -495,7 +527,7 @@ export async function tryErpAssistant(input: { text: string; tenantId: string; u
         module: "admin",
         actionType: "update_user_role",
         destructive: true,
-        params: { userName: roleIntent.userName, role: roleIntent.role, proposedRole: (preview.preview as any)?.proposedRole, userId: preview.preview?.userId },
+        params: { userName: roleIntent.userName, role: roleIntent.role, proposedRole: (preview.preview as any)?.proposedRole, userId: preview.preview?.userId, conversationId: context.conversationId },
         preview: preview.preview,
         summary: preview.summary,
         status: A.PROPOSED,
@@ -527,8 +559,15 @@ export async function tryErpAssistant(input: { text: string; tenantId: string; u
         _id: chat.pendingRoleProposalId,
         tenantId: input.tenantId,
         userId: input.userId,
+        actionType: "update_user_role",
       });
-      if (!proposal) throw new ErpToolError("NOT_FOUND", "Role change proposal not found.");
+      // Proposals made before conversation binding carry no conversationId; any that do must belong to this thread.
+      const boundConversation = (proposal?.params as any)?.conversationId;
+      if (!proposal || (boundConversation && boundConversation !== context.conversationId)) {
+        // Expired proposals are removed by the TTL index, so "missing" usually means expired. Clear the stale pointer.
+        await ChatHistory.updateOne(filter, { $unset: { pendingRoleProposalId: "" } });
+        throw new ErpToolError("NOT_FOUND", "This role change proposal is no longer available (it may have expired). No permissions were changed; please request the change again.");
+      }
       // Same rule as the Command Center confirm route: an expired permission change is never executed.
       if (proposal.status === A.PROPOSED && (proposal.params as any)?.executing !== true && proposal.expiresAt && proposal.expiresAt.getTime() < Date.now()) {
         await AiCommandProposal.updateOne({ _id: proposal._id, status: A.PROPOSED, "params.executing": { $ne: true } }, { $set: { status: A.EXPIRED } });
@@ -571,11 +610,10 @@ export async function tryErpAssistant(input: { text: string; tenantId: string; u
           // Applied or unknown: keep the lock so it is never re-run, and claim neither success nor failure.
           throw new ErpToolError("ACTION_UNCERTAIN", `The role change may have been applied, but it could not be fully confirmed.${reason} It will not be re-run automatically; please check the user's role on the Users page.`, 409);
         }
-        locked.status = A.EXECUTED;
-        locked.resultRef = outcome.resultRef;
-        locked.executedAt = new Date();
-        await locked.save();
-        await ChatHistory.updateOne(filter, { $unset: { pendingRoleProposalId: "" } });
+        executed = true;
+        // The role is changed and verified. The lock stays set, so a failed status write can never allow a re-run.
+        await afterExecution("role proposal status", () => AiCommandProposal.updateOne({ _id: locked._id }, { $set: { status: A.EXECUTED, resultRef: outcome.resultRef, executedAt: new Date() } }), requestId);
+        await afterExecution("role pointer clear", () => ChatHistory.updateOne(filter, { $unset: { pendingRoleProposalId: "" } }), requestId);
         const prev = (proposal.preview || {}) as any;
         const resUser = outcome.result as any;
         const newRole = String(prev?.proposedRole || prev?.newRole || "");
@@ -599,6 +637,114 @@ export async function tryErpAssistant(input: { text: string; tenantId: string; u
         await ChatHistory.updateOne(filter, { $unset: { pendingRoleProposalId: "" } });
       }
       message = "Role change request cancelled. No user permissions were modified.";
+    } else if (typeof intent === "object" && intent !== null && (intent as any).type === "customer_field_update") {
+      const upd = intent as { customer: string | null; field: keyof typeof CUSTOMER_UPDATE_FIELDS; value: string };
+      const label = CUSTOMER_UPDATE_FIELDS[upd.field].label;
+      // "him"/"this customer" refers to the customer the conversation was just about, if there is exactly one subject.
+      const customerRef = upd.customer ?? existingChat?.lastErpQuery?.name ?? existingChat?.lastErpQuery?.customer;
+      if (!customerRef) {
+        message = `Which customer's ${label} should I change? For example: "Change Arun's ${label} to ${upd.value}". Nothing has been changed.`;
+      } else {
+        const changes = { [upd.field]: upd.value };
+        const preview = await COMMAND_ACTIONS.update_customer.buildPreview({ customerName: customerRef, changes }, input.tenantId);
+        const p = preview.preview;
+        if (existingChat?.pendingCustomerUpdateProposalId) {
+          await AiCommandProposal.updateOne({ _id: existingChat.pendingCustomerUpdateProposalId, tenantId: input.tenantId, userId: input.userId, status: A.PROPOSED, "params.executing": { $ne: true } }, { $set: { status: A.REJECTED } });
+        }
+        const proposal = await AiCommandProposal.create({
+          tenantId: input.tenantId,
+          userId: input.userId,
+          module: "sales",
+          actionType: "update_customer",
+          destructive: false,
+          // Bound to the resolved record and the values shown, so execution can't hit another customer or overwrite a newer edit.
+          params: { ...bindProposalParams("update_customer", { changes }, p), conversationId: context.conversationId },
+          preview: p,
+          summary: preview.summary,
+          status: A.PROPOSED,
+          expiresAt: new Date(Date.now() + 30 * 60 * 1000),
+        });
+        message = `${preview.summary}\n\nConfirm to apply this change, or cancel to discard it.`;
+        actions = [{ label: "Confirm update", value: "confirm customer update" }, { label: "Cancel", value: "cancel customer update" }];
+        pendingCustomerUpdateProposalId = String(proposal._id);
+      }
+    } else if (intent === "customer_field_update_confirm") {
+      const chat: any = await ChatHistory.findOne(filter).select("pendingCustomerUpdateProposalId").lean();
+      if (!chat?.pendingCustomerUpdateProposalId) throw new ErpToolError("MISSING_FIELD", "There is no pending customer update in this conversation.");
+      const proposal = await AiCommandProposal.findOne({ _id: chat.pendingCustomerUpdateProposalId, tenantId: input.tenantId, userId: input.userId, actionType: "update_customer", "params.conversationId": context.conversationId });
+      const clearPointer = () => ChatHistory.updateOne(filter, { $unset: { pendingCustomerUpdateProposalId: "" } });
+      if (!proposal) {
+        await clearPointer();
+        throw new ErpToolError("NOT_FOUND", "This customer update is no longer available (it may have expired). Nothing was changed; please ask again.");
+      }
+      const params = proposal.params as any;
+      const planned = ((proposal.preview as any)?.changes || []) as { path: string; label: string; from?: string; to: string }[];
+      const customerLabel = String((proposal.preview as any)?.customerName || "the customer");
+      if (proposal.status === A.EXECUTED) {
+        await clearPointer();
+        message = `This update to customer "${customerLabel}" was already applied; it was not run again.`;
+      } else if (proposal.status === A.PROPOSED && params?.executing !== true && proposal.expiresAt.getTime() <= Date.now()) {
+        await AiCommandProposal.updateOne({ _id: proposal._id, status: A.PROPOSED, "params.executing": { $ne: true } }, { $set: { status: A.EXPIRED } });
+        await clearPointer();
+        throw new ErpToolError("BUSINESS_RULE", "This customer update has expired and was not applied. Please ask again.");
+      } else if (proposal.status !== A.PROPOSED) {
+        throw new ErpToolError("BUSINESS_RULE", `This customer update is ${proposal.status} and cannot be applied.`);
+      } else {
+        const locked = await AiCommandProposal.findOneAndUpdate(
+          { _id: proposal._id, status: A.PROPOSED, expiresAt: { $gt: new Date() }, "params.executing": { $ne: true } },
+          { $set: { "params.executing": true } },
+          { new: true },
+        );
+        if (!locked) throw new ErpToolError("BUSINESS_RULE", "This customer update is already being processed.");
+        let outcome: Awaited<ReturnType<typeof COMMAND_ACTIONS.update_customer.execute>>;
+        try {
+          outcome = await COMMAND_ACTIONS.update_customer.execute(params, input.tenantId, input.userId);
+        } catch (error) {
+          const reason = error instanceof CommandActionError ? ` ${error.message}` : "";
+          // "Not applied" only when none of the new values is present; then release the lock so it can be retried or cancelled.
+          const current: any = await Customer.findOne({ _id: params.customerId, tenantId: input.tenantId }).lean().catch(() => null);
+          if (current && planned.every(d => readPath(current, d.path) !== d.to)) {
+            await AiCommandProposal.updateOne({ _id: proposal._id }, { $unset: { "params.executing": "" } });
+            throw new ErpToolError("ACTION_FAILED", `The customer update was NOT applied.${reason || " The database write could not be completed."}`, 409);
+          }
+          // Applied or unknown: keep the lock so it is never re-run, and claim neither success nor failure.
+          throw new ErpToolError("ACTION_UNCERTAIN", `The customer update may have been applied, but it could not be fully confirmed.${reason} It will not be re-run automatically; please check the customer record.`, 409);
+        }
+        executed = true;
+        await afterExecution("customer update status", () => AiCommandProposal.updateOne({ _id: locked._id }, { $set: { status: A.EXECUTED, resultRef: outcome.resultRef, executedAt: new Date() } }), requestId);
+        await afterExecution("customer update pointer clear", clearPointer, requestId);
+        const result = outcome.result as { customerName: string; changes: { label: string; from?: string; to: string }[] };
+        message = `Updated customer "${result.customerName}": ${result.changes.map(d => `${d.label} is now ${d.to}${d.from ? ` (was ${d.from})` : ""}`).join("; ")}. Verified in the database.`;
+      }
+    } else if (intent === "customer_field_update_cancel") {
+      const chat: any = await ChatHistory.findOne(filter).select("pendingCustomerUpdateProposalId").lean();
+      if (chat?.pendingCustomerUpdateProposalId) {
+        await AiCommandProposal.updateOne({ _id: chat.pendingCustomerUpdateProposalId, tenantId: input.tenantId, userId: input.userId, status: A.PROPOSED, "params.executing": { $ne: true } }, { $set: { status: A.REJECTED } });
+        await ChatHistory.updateOne(filter, { $unset: { pendingCustomerUpdateProposalId: "" } });
+      }
+      message = "Customer update cancelled. No customer details were changed.";
+    } else if (intent === "confirm_ambiguous" || intent === "cancel_ambiguous") {
+      // Never guess which pending proposal a bare "confirm"/"cancel" means; nothing is executed or discarded here.
+      const verb = intent === "confirm_ambiguous" ? "confirm" : "cancel";
+      const options = [
+        erpContext.pendingCustomerProposalId && { label: "the customer draft", value: `${verb} customer` },
+        erpContext.pendingRoleProposalId && { label: "the role change", value: verb === "confirm" ? "confirm role change" : "cancel role" },
+        erpContext.pendingCustomerUpdateProposalId && { label: "the customer update", value: `${verb} customer update` },
+        erpContext.pendingPlanProposalId && { label: "the plan", value: `${verb} plan` },
+        erpContext.pendingQuoteProposalId && { label: "the quote draft", value: `${verb} quote` },
+      ].filter(Boolean) as { label: string; value: string }[];
+      message = `You have more than one pending request in this conversation. Which one should I ${verb}: ${options.map(o => o.label).join(" or ")}? Nothing has been changed yet.`;
+      actions = options.map(o => ({ label: `${verb === "confirm" ? "Confirm" : "Cancel"} ${o.label.replace(/^the /, "")}`, value: o.value }));
+    } else if (intent === "brain") {
+      const outcome = await planRequest({ text: input.text, history: context.history, scope: brainScope, conversationId: context.conversationId });
+      message = outcome.message;
+      if (outcome.kind === "plan") actions = outcome.actions;
+    } else if (intent === "plan_confirm") {
+      const outcome = await confirmPlan(brainScope, context.conversationId);
+      executed = outcome.ranAny;
+      message = outcome.message;
+    } else if (intent === "plan_cancel") {
+      message = await cancelPlan(brainScope, context.conversationId);
     } else if (intent === "missing_context") {
       message = "Which records should I count — invoices, quotes, customers, sales orders or products? For example: \"How many invoices are overdue?\" I'll keep that subject for your follow-up questions.";
     } else {
@@ -715,14 +861,26 @@ export async function tryErpAssistant(input: { text: string; tenantId: string; u
         };
       }
     }
-    await saveCompletedExchange({ ...filter, message: input.text, response: message!, requestId, skipSummary: true, erpCreditsUsed: 0 });
-    if (pendingQuoteProposalId) await ChatHistory.updateOne(filter, { $set: { pendingQuoteProposalId } });
-    if (pendingCustomerProposalId) await ChatHistory.updateOne(filter, { $set: { pendingCustomerProposalId } });
-    if (pendingRoleProposalId) await ChatHistory.updateOne(filter, { $set: { pendingRoleProposalId } });
-    if (query) await ChatHistory.updateOne(filter, { $set: { lastErpQuery: query } });
-    else if (existingChat?.lastErpQuery) await ChatHistory.updateOne(filter, { $unset: { lastErpQuery: "" } }); // non-query turn: the subject changed
+    const pending = { ...(pendingQuoteProposalId ? { pendingQuoteProposalId } : {}), ...(pendingCustomerProposalId ? { pendingCustomerProposalId } : {}), ...(pendingRoleProposalId ? { pendingRoleProposalId } : {}), ...(pendingCustomerUpdateProposalId ? { pendingCustomerUpdateProposalId } : {}) };
+    const persist = async () => {
+      const saved = await saveCompletedExchange({ ...filter, module: chatModule, message: input.text, response: message!, requestId, skipSummary: true, erpCreditsUsed: 0 });
+      if (Object.keys(pending).length) {
+        // A proposal the thread cannot point at could never be confirmed: retire it and say so instead of showing it.
+        const linked = saved === false ? null : await ChatHistory.updateOne(filter, { $set: pending });
+        if (!linked?.matchedCount) {
+          await AiCommandProposal.updateMany({ _id: { $in: Object.values(pending) }, tenantId: input.tenantId, userId: input.userId, status: A.PROPOSED, "params.executing": { $ne: true } }, { $set: { status: A.REJECTED } });
+          console.error("[erp-assistant] proposal could not be linked to its conversation", { requestId, storageFull: saved === false });
+          throw new ErpToolError("PERSISTENCE_FAILED", "I couldn't save this proposal to the conversation, so it was discarded and nothing was changed. Please try again shortly.", 503);
+        }
+      }
+      if (query) await ChatHistory.updateOne(filter, { $set: { lastErpQuery: query } });
+      else if (existingChat?.lastErpQuery) await ChatHistory.updateOne(filter, { $unset: { lastErpQuery: "" } }); // non-query turn: the subject changed
+    };
+    if (executed) await afterExecution("transcript save", persist, requestId);
+    else await persist();
   }
-  const chat = await ChatHistory.findOne(filter).select("_id").lean();
+  const chatFind: any = ChatHistory.findOne(filter);
+  const chat = await (typeof chatFind?.select === "function" ? chatFind.select("_id").lean() : chatFind?.lean ? chatFind.lean() : chatFind);
   return {
     handled: true,
     message,
@@ -736,7 +894,20 @@ export async function tryErpAssistant(input: { text: string; tenantId: string; u
 }
 /** A turn answered outside this engine (e.g. one with attachments) changes the subject; drop the remembered record query. */
 export async function clearErpSubject(chat: { tenantId: string; userId: string; module: AiModule; conversationId: string }) {
-  await ChatHistory.updateOne(chat, { $unset: { lastErpQuery: "" } });
+  await ChatHistory.updateOne({ tenantId: chat.tenantId, userId: chat.userId, conversationId: chat.conversationId }, { $unset: { lastErpQuery: "" } });
+}
+/** Bookkeeping after a confirmed mutation already ran: a failure here is logged, never reported as a failed action. */
+async function afterExecution(step: string, write: () => Promise<unknown>, requestId: string) {
+  try {
+    await write();
+  } catch (error) {
+    console.error("[erp-assistant] post-execution write failed; the action itself completed", { requestId, step, ...mongoDiagnostics(error) });
+  }
+}
+/** Safe-to-log fields only: never the message, which can embed URIs or document values. */
+function mongoDiagnostics(error: unknown) {
+  const e = error as { name?: string; code?: unknown; codeName?: unknown };
+  return { errorType: e?.name || "unknown", ...(typeof e?.code === "number" ? { mongoCode: e.code } : {}), ...(typeof e?.codeName === "string" ? { mongoCodeName: e.codeName } : {}) };
 }
 export function providerFailure(error: unknown) {
   const status = (error as { status?: number })?.status;
@@ -752,7 +923,7 @@ export function safeErpError(error: unknown, requestId: string) {
   if (error instanceof CommandActionError) return { status: 400, body: { success: false, handled: true, error: error.message, message: error.message, code: "ACTION_REJECTED", requestId } };
   const database = error instanceof mongoose.Error || /Mongo|database|buffering/i.test(error instanceof Error ? error.name + error.message : "");
   // Deliberately omit raw exception messages: drivers/providers may embed URIs or protected records.
-  console.error("[erp-assistant] request failed", { requestId, category: database ? "DATABASE_UNAVAILABLE" : "INTERNAL_ERROR", errorType: error instanceof Error ? error.name : "unknown" });
+  console.error("[erp-assistant] request failed", { requestId, category: database ? "DATABASE_UNAVAILABLE" : "INTERNAL_ERROR", ...mongoDiagnostics(error) });
   const message = database ? "I couldn't retrieve the records right now. Please try again shortly." : "I couldn't complete this request. Please try again shortly.";
   return { status: database ? 503 : 500, body: { success: false, handled: true, error: message, message, code: database ? "DATABASE_UNAVAILABLE" : "INTERNAL_ERROR", requestId } };
 }

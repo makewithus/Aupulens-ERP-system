@@ -247,6 +247,54 @@ export async function callClaudeWithHistoryAndUsage(
   return { text, usage: toClaudeUsage(response.usage) };
 }
 
+/** A function tool offered to the model (OpenAI tool-calling format). */
+export interface AiToolSpec {
+  name: string;
+  description: string;
+  parameters: Record<string, unknown>;
+}
+export interface AiToolCallRequest {
+  name: string;
+  /** Parsed JSON arguments; {} when the model sent invalid JSON (the caller validates anyway). */
+  args: Record<string, unknown>;
+}
+
+/**
+ * Native tool-calling (AI ERP brain). Additive: a NEW function, so callClaude* behaviour is unchanged.
+ * Returns the model's text (may be empty) and the tool calls it requested; it never executes anything.
+ */
+export async function callClaudeWithToolsAndUsage(
+  history: ChatTurn[],
+  newUserMessage: string,
+  tools: AiToolSpec[],
+  opts: ClaudeCallOptions = {}
+): Promise<{ text: string; usage: ClaudeUsage; toolCalls: AiToolCallRequest[] }> {
+  const client = getClient();
+  const response = await client.chat.completions.create({
+    model: opts.model ?? CLAUDE_DEFAULT_MODEL,
+    max_completion_tokens: opts.maxTokens ?? CLAUDE_DEFAULT_MAX_TOKENS,
+    messages: [
+      ...(opts.systemPrompt ? [{ role: "system" as const, content: opts.systemPrompt }] : []),
+      ...history.map((t) => ({ role: t.role, content: t.content })),
+      { role: "user" as const, content: newUserMessage },
+    ],
+    tools: tools.map((t) => ({ type: "function" as const, function: { name: t.name, description: t.description, parameters: t.parameters } })),
+    tool_choice: "auto",
+  });
+  const message = response.choices[0]?.message;
+  const toolCalls = (message?.tool_calls ?? []).flatMap((call: any) => {
+    if (call?.type !== "function" || !call.function?.name) return [];
+    let args: Record<string, unknown> = {};
+    try {
+      const parsed = JSON.parse(call.function.arguments || "{}");
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) args = parsed;
+    } catch { /* invalid JSON → empty args; validation rejects it */ }
+    return [{ name: String(call.function.name), args }];
+  });
+  if (!message?.content && toolCalls.length === 0) throw new Error("Azure OpenAI returned neither text nor tool calls");
+  return { text: message?.content ?? "", usage: toClaudeUsage(response.usage), toolCalls };
+}
+
 /**
  * Streaming variant — yields text deltas as the model generates them, so the UI
  * can render token-by-token (the ChatGPT-style experience). The endpoint is slow

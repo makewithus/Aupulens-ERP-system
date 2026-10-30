@@ -83,6 +83,41 @@ describe("ERP intent and financial validation", () => {
       expect(parseErpIntent("Kishore K", new Date(), pending)).toBe("customer_update");
       expect(parseErpIntent("how many invoices are overdue", new Date(), pending)).toMatchObject({ entity: "invoice", status: "overdue" });
     });
+    describe("unrelated messages during a pending draft are never draft input", () => {
+      const pending = { pendingCustomerProposalId: "p1" };
+      it.each([
+        ["How many invoices are there in total?", { entity: "invoice", operation: "count" }],
+        ["Number of invoices", { entity: "invoice", operation: "count" }],
+        ["Total invoices", { entity: "invoice" }],
+        ["What is the company name?", { type: "organization_info" }],
+      ])("%s keeps its own intent", (text, expected) => expect(parseErpIntent(text, new Date(), pending)).toMatchObject(expected));
+      it.each(["Invoice statistics", "How is our business doing?", "Change Arun's email to arun@gmail.com", "Tell me invoice count", "Give me the invoice summary"])(
+        "%s is not a customer_update", text => expect(parseErpIntent(text, new Date(), pending)).not.toBe("customer_update"));
+      it.each(["Invoice statistics", "Number of invoices", "Total invoices", "What is the company name?", "How is our business doing?", "Change Arun's email to arun@gmail.com"])(
+        "%s yields no draft fields", text => expect(extractCustomerFields(text)).toEqual({}));
+      it.each([
+        ["Kishore K", "customer_update"],
+        ["individual", "customer_update"],
+        ["it's a company", "customer_update"],
+        ["email is kishore@example.com", "customer_update"],
+        ["phone number is 9876543210", "customer_update"],
+      ])("%s still updates the draft", (text, expected) => expect(parseErpIntent(text, new Date(), pending)).toBe(expected));
+      it.each([
+        ["Acme Traders Pvt Ltd", true], ["company", true], ["customer type is business", true], ["it is a firm", true],
+        ["Sharma Business Solutions", undefined], ["Total Solutions", undefined],
+      ])("type of %s is %s", (text, isCompany) => expect(extractCustomerFields(text).is_company).toBe(isCompany));
+    });
+    describe("bare confirmations with several pending requests ask which one", () => {
+      const both = { pendingCustomerProposalId: "c1", pendingRoleProposalId: "r1" };
+      it.each(["confirm", "yes confirm", "save"])("%s", text => expect(parseErpIntent(text, new Date(), both)).toBe("confirm_ambiguous"));
+      it.each(["cancel", "no, cancel"])("%s", text => expect(parseErpIntent(text, new Date(), both)).toBe("cancel_ambiguous"));
+      it("an explicit choice is still honoured", () => {
+        expect(parseErpIntent("confirm role change", new Date(), both)).toBe("role_confirm");
+        expect(parseErpIntent("confirm customer", new Date(), both)).toBe("customer_confirm");
+      });
+      it("a single pending request keeps the bare confirm", () =>
+        expect(parseErpIntent("confirm", new Date(), { pendingRoleProposalId: "r1" })).toBe("role_confirm"));
+    });
   });
   it.each(["phone number is 9876543210", "mobile no. 9876543210", "phone: +91 98765 43210"])("extracts the phone from %s", text =>
     expect(extractCustomerFields(text).phone).toMatch(/9876543210|98765 43210/));

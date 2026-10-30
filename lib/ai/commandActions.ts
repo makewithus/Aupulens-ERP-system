@@ -15,6 +15,7 @@ import { validateQuoteInput } from "@/lib/sales/quoteValidation";
  * ever calls buildPreview (so a proposal is inert), and the mutation happens
  * exclusively inside the separate confirm route after an explicit human click.
  */
+import mongoose from "mongoose";
 import connectDB from "@/lib/db";
 import CrmLead from "@/models/crm/Lead";
 import CrmTask from "@/models/crm/Task";
@@ -30,10 +31,24 @@ import { SalesInvoice } from "@/models/sales/SalesInvoice";
 import { computeInvoiceTotals } from "@/lib/sales/invoiceMath";
 import { generateInvoiceNumber } from "@/lib/sales/invoiceNumbering";
 import { SALES_INVOICE_STATUS, DOCUMENT_STATUS } from "@/lib/constants/statuses";
+import { isValidEmail, isValidPhone } from "@/lib/sales/customerValidation";
+import { validateCustomerGstin, validateCustomerPan } from "@/lib/ai/customerDraft";
+import { resolveCustomer as resolveCustomerByName, customerName as displayCustomerName, ErpToolError } from "@/lib/ai/erpQuery";
+import { safeEmitEvent } from "@/lib/aiRuntime/runtime/safeEmit";
 
 export class CommandActionError extends Error {}
 
-const LEAD_STATUSES = ["New", "Attempting Contact", "Connected", "Qualified", "Nurture", "Disqualified", "Converted"];
+/** The only customer fields an AI action may change, mapped to their stored paths. Anything else is rejected. */
+export const CUSTOMER_UPDATE_FIELDS = {
+  email: { path: "contact_details.email", label: "email" },
+  phone: { path: "contact_details.phone", label: "phone" },
+  mobile: { path: "contact_details.mobile", label: "mobile" },
+  gstin: { path: "gstin", label: "GSTIN" },
+  pan: { path: "pan", label: "PAN" },
+} as const;
+type CustomerUpdateField = keyof typeof CUSTOMER_UPDATE_FIELDS;
+
+export const LEAD_STATUSES = ["New", "Attempting Contact", "Connected", "Qualified", "Nurture", "Disqualified", "Converted"];
 const LEAD_SOURCES = ["Organic Search", "Paid Ads", "Referral", "Event", "Social Media", "Direct Website", "Outbound Calling", "Partner Channel", "Repeat Customer", "Website Form", "WhatsApp", "Email Import", "CSV Import", "Chatbot", "Manual Entry", "Other"];
 // Chart-of-accounts categories the AI may create, mapped to the model's
 // account_type + internal_group so a created ledger is immediately usable.
@@ -76,6 +91,8 @@ export interface CommandActionDef {
   destructive: boolean;
   buildPreview: (params: any, tenantId: string) => Promise<{ summary: string; preview: Record<string, unknown> }>;
   execute: (params: any, tenantId: string, userId: string) => Promise<{ resultRef: string; result: unknown }>;
+  /** Set only when the main chat can carry this action end to end (propose → confirm → execute), with a request it understands. */
+  chat?: { does: string; example: string };
 }
 
 export const COMMAND_ACTIONS: Record<string, CommandActionDef> = {
@@ -199,6 +216,7 @@ export const COMMAND_ACTIONS: Record<string, CommandActionDef> = {
   create_customer: {
     module: "sales",
     destructive: false,
+    chat: { does: "create a new customer (asks for anything missing, then saves after the user confirms)", example: "Create a customer named Acme Traders, company, email accounts@acme.in" },
     async buildPreview(params) {
       const name = String(params?.name || params?.customerName || params?.companyName || "").trim();
       if (!name) throw new CommandActionError("A customer name is required.");
@@ -451,10 +469,63 @@ export const COMMAND_ACTIONS: Record<string, CommandActionDef> = {
     },
   },
 
+  // ── Sales: update allowlisted contact/tax fields on an existing customer ────
+  // Never goes through the customer PATCH route (it $sets the raw body). Writes only CUSTOMER_UPDATE_FIELDS,
+  // compare-and-set against the previewed values, then reads back before auditing.
+  update_customer: {
+    module: "sales",
+    destructive: false,
+    chat: { does: "change an existing customer's email, phone, mobile, GSTIN or PAN (after the user confirms)", example: "Change Arun's email to arun@gmail.com" },
+    async buildPreview(params, tenantId) {
+      await connectDB();
+      const changes = normalizeCustomerChanges(params?.changes);
+      const customer = await resolveCustomerTarget(params, tenantId);
+      const diffs = customerDiffs(customer, changes);
+      if (!diffs.length) throw new CommandActionError(`Customer "${displayCustomerName(customer)}" already has ${Object.keys(changes).map(f => CUSTOMER_UPDATE_FIELDS[f as CustomerUpdateField].label).join(" and ")} set to that value. Nothing to change.`);
+      return {
+        summary: `Update customer "${displayCustomerName(customer)}": ${diffs.map(d => `${d.label} from ${d.from ?? "(empty)"} to ${d.to}`).join("; ")}.`,
+        preview: { customerId: String(customer._id), customerName: displayCustomerName(customer), changes: diffs },
+      };
+    },
+    async execute(params, tenantId, userId) {
+      await connectDB();
+      // Re-check authorization at execution time, from the database rather than the proposal.
+      const caller = await User.findOne({ _id: userId, tenantId }).select("role").lean();
+      if (!caller || !["sales", "admin", "master-admin"].includes((caller as any).role)) throw new CommandActionError("Unauthorized: your role cannot update customers.");
+      const changes = normalizeCustomerChanges(params?.changes);
+      const customer = await resolveCustomerTarget(params, tenantId);
+      const diffs = customerDiffs(customer, changes);
+      if (!diffs.length) throw new CommandActionError("The customer already has these values; nothing was changed.");
+      const expected = params?.expected && typeof params.expected === "object" ? params.expected : undefined;
+      // Compare-and-set: if anyone edited these fields since the preview, write nothing.
+      const guard: Record<string, unknown> = { _id: customer._id, tenantId };
+      for (const d of diffs) {
+        const before = expected && d.field in expected ? expected[d.field] : d.from;
+        guard[d.path] = before == null || before === "" ? { $in: [null, ""] } : before;
+      }
+      const $set = Object.fromEntries(diffs.map(d => [d.path, d.to]));
+      const updated = await Customer.findOneAndUpdate(guard, { $set }, { new: true, runValidators: true }).lean();
+      if (!updated) throw new CommandActionError(`Customer "${displayCustomerName(customer)}" was changed by someone else since this update was proposed, so nothing was updated. Please review and ask again.`);
+
+      const verified: any = await Customer.findOne({ _id: customer._id, tenantId }).lean();
+      const mismatch = diffs.find(d => readPath(verified, d.path) !== d.to);
+      if (mismatch) throw new CommandActionError(`The update to customer "${displayCustomerName(customer)}" could not be verified after saving (its ${mismatch.label} reads ${readPath(verified, mismatch.path) ?? "(empty)"}), so its outcome is uncertain. Please check the customer record before trying again.`);
+
+      try {
+        await CrmAuditLog.insertMany(diffs.map(d => ({ tenantId, user_id: userId, action: "updated", record_type: "Customer", record_id: customer._id, field_name: d.path, old_value: d.from ?? "", new_value: d.to })));
+      } catch {
+        throw new CommandActionError(`Customer "${displayCustomerName(customer)}" was updated and verified, but the audit record could not be written. Please ask an administrator to record this change.`);
+      }
+      await safeEmitEvent(tenantId, "master_data.changed", { model: "Customer", id: String(customer._id), tenantId });
+      return { resultRef: String(customer._id), result: { customerId: String(customer._id), customerName: displayCustomerName(verified), changes: diffs } };
+    },
+  },
+
   // ── Admin: change a user's role (mutation, requires admin confirmation) ─────
   update_user_role: {
     module: "admin",
     destructive: true,
+    chat: { does: "change a user's role (administrators only, after explicit confirmation)", example: "Change Kishore's role to Sales Manager" },
     async buildPreview(params, tenantId) {
       await connectDB();
       const userName = String(params?.userName || params?.name || params?.user || "").trim();
@@ -596,6 +667,54 @@ export const COMMAND_ACTIONS: Record<string, CommandActionDef> = {
   },
 };
 
+// ── Customer-update helpers ──────────────────────────────────────────────────
+/** Allowlist + validate requested changes with the same rules the customer model and draft flow use. */
+export function normalizeCustomerChanges(raw: unknown): Partial<Record<CustomerUpdateField, string>> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new CommandActionError("Tell me which customer detail to change (email, phone, mobile, GSTIN or PAN) and the new value.");
+  const out: Partial<Record<CustomerUpdateField, string>> = {};
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (!Object.prototype.hasOwnProperty.call(CUSTOMER_UPDATE_FIELDS, key)) throw new CommandActionError(`"${key}" can't be changed by the assistant. I can update a customer's email, phone, mobile, GSTIN or PAN.`);
+    const v = typeof value === "string" ? value.trim() : "";
+    if (!v) throw new CommandActionError(`Please give the new ${CUSTOMER_UPDATE_FIELDS[key as CustomerUpdateField].label}.`);
+    if (key === "email" && !isValidEmail(v)) throw new CommandActionError(`"${v}" is not a valid email address.`);
+    if ((key === "phone" || key === "mobile") && !isValidPhone(v)) throw new CommandActionError(`"${v}" is not a valid phone number (it must contain 7–15 digits).`);
+    if (key === "gstin" && !validateCustomerGstin(v)) throw new CommandActionError(`"${v}" is not a valid GSTIN.`);
+    if (key === "pan" && !validateCustomerPan(v)) throw new CommandActionError(`"${v}" is not a valid PAN.`);
+    out[key as CustomerUpdateField] = key === "email" ? v.toLowerCase() : key === "gstin" || key === "pan" ? v.toUpperCase() : v;
+  }
+  if (!Object.keys(out).length) throw new CommandActionError("Tell me which customer detail to change and the new value.");
+  return out;
+}
+
+/** By id (tenant-scoped) or by name through the shared resolver, which refuses to guess between several matches. */
+async function resolveCustomerTarget(params: any, tenantId: string): Promise<any> {
+  if (params?.customerId) {
+    if (!mongoose.isValidObjectId(params.customerId)) throw new CommandActionError("Customer not found.");
+    const byId = await Customer.findOne({ _id: params.customerId, tenantId }).lean();
+    if (!byId) throw new CommandActionError("Customer not found.");
+    return byId;
+  }
+  const name = String(params?.customerName || params?.customer || params?.name || "").trim();
+  if (!name) throw new CommandActionError("Which customer should I update?");
+  try {
+    return await Customer.findOne({ _id: (await resolveCustomerByName(tenantId, name))._id, tenantId }).lean();
+  } catch (error) {
+    if (error instanceof ErpToolError) throw new CommandActionError(error.message);
+    throw error;
+  }
+}
+
+export function readPath(doc: any, path: string): string | undefined {
+  const v = path.split(".").reduce((o, k) => (o == null ? undefined : o[k]), doc);
+  return v == null || v === "" ? undefined : String(v);
+}
+
+function customerDiffs(customer: any, changes: Partial<Record<CustomerUpdateField, string>>) {
+  return (Object.entries(changes) as [CustomerUpdateField, string][])
+    .map(([field, to]) => ({ field, path: CUSTOMER_UPDATE_FIELDS[field].path, label: CUSTOMER_UPDATE_FIELDS[field].label, from: readPath(customer, CUSTOMER_UPDATE_FIELDS[field].path), to }))
+    .filter(d => d.from !== d.to);
+}
+
 // ── Invoice helpers ──────────────────────────────────────────────────────────
 async function resolveCustomer(params: any, tenantId: string): Promise<Record<string, unknown>> {
   if (params?.customerId) {
@@ -694,6 +813,36 @@ function escapeRegex(s: string): string {
 }
 
 export const COMMAND_ACTION_TYPES = Object.keys(COMMAND_ACTIONS);
+
+/** Generated from the registry, so the assistant is only ever told about actions the chat can really perform. */
+export function chatActionManifest(): string {
+  return Object.values(COMMAND_ACTIONS).filter((a) => a.chat).map((a) => `- ${a.chat!.does}. Request: "${a.chat!.example}"`).join("\n");
+}
+
+/**
+ * Resolve name-based references to ids for actions that target an existing record (e.g. a lead by name).
+ * Throws CommandActionError on missing/ambiguous so callers report it the same way. Create-type actions
+ * resolve their own targets inside buildPreview/execute, so this is a no-op for them.
+ * (Moved from app/api/ai/command/route.ts; the name is now regex-escaped so it matches literally.)
+ */
+export async function resolveActionParams(actionType: string, actionParams: any, tenantId: string) {
+  const params = { ...actionParams };
+  if ((actionType === "update_lead_status" || actionType === "delete_lead") && !params.leadId && params.leadName) {
+    const matches = await CrmLead.find({ tenantId, lead_name: new RegExp(escapeRegex(String(params.leadName)), "i") }).select("lead_name").limit(2).lean();
+    if (matches.length === 0) throw new CommandActionError(`No lead named "${params.leadName}" found.`);
+    if (matches.length > 1) throw new CommandActionError(`Multiple leads match "${params.leadName}". Please be more specific.`);
+    params.leadId = String((matches[0] as any)._id);
+  }
+  return params;
+}
+
+/** Params to store on a proposal: for record updates, pin the previewed target and its shown values so execution
+ * can never hit a different record (e.g. a later same-name match) or overwrite an edit made after the preview. */
+export function bindProposalParams(actionType: string, params: Record<string, unknown>, preview: Record<string, unknown>) {
+  if (actionType !== "update_customer") return params;
+  const p = preview as { customerId: string; changes: { field: string; from?: string }[] };
+  return { ...params, customerId: p.customerId, expected: Object.fromEntries(p.changes.map((d) => [d.field, d.from ?? null])) };
+}
 
 export function isCommandAction(actionType: string): boolean {
   return Object.prototype.hasOwnProperty.call(COMMAND_ACTIONS, actionType);

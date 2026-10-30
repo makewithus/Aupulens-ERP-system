@@ -4,7 +4,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import connectDB from "@/lib/db";
 import AiCommandProposal from "@/models/ai/AiCommandProposal";
-import { COMMAND_ACTIONS, COMMAND_ACTION_TYPES, CommandActionError, isCommandAction } from "@/lib/ai/commandActions";
+import { COMMAND_ACTIONS, COMMAND_ACTION_TYPES, CommandActionError, isCommandAction, bindProposalParams } from "@/lib/ai/commandActions";
 
 /**
  * Step 1 of the generalized Command Center confirm gate: propose an action.
@@ -32,7 +32,7 @@ export async function POST(req: NextRequest) {
       module: def.module,
       actionType,
       destructive: def.destructive,
-      params: params || {},
+      params: bindProposalParams(actionType, params || {}, preview),
       preview,
       summary,
       expiresAt: new Date(Date.now() + 30 * 60 * 1000),

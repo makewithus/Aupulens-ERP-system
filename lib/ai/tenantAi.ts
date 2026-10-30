@@ -29,7 +29,10 @@ import { getTierLimits } from "@/lib/constants/tiers";
 import {
   callClaudeWithUsage,
   callClaudeWithHistoryAndUsage,
+  callClaudeWithToolsAndUsage,
   callClaudeStreamWithUsage,
+  type AiToolSpec,
+  type AiToolCallRequest,
   CLAUDE_DEFAULT_MODEL,
   CLAUDE_DEFAULT_MAX_TOKENS,
   type ClaudeCallOptions,
@@ -83,7 +86,7 @@ export interface TenantAiSettings {
  *   const responseText = result.text;
  */
 export type TenantAiResult =
-  | { gated: false; text: string; language?: LanguageTrace }
+  | { gated: false; text: string; language?: LanguageTrace; toolCalls?: AiToolCallRequest[] }
   | {
       gated: true;
       code: "AI_DISABLED" | "AI_LIMIT_REACHED" | "AI_GLOBAL_LIMIT_REACHED" | "AI_CREDITS_EXHAUSTED";
@@ -178,6 +181,8 @@ export async function callClaudeForTenant(
     subscriptionBlocked?: boolean;
     estimatedToolCalls?: number;
     toolCalls?: number;
+    /** AI brain only: offer these tools; the result then carries the requested tool calls. Omitted → unchanged behaviour. */
+    tools?: AiToolSpec[];
   } = {}
 ): Promise<TenantAiResult> {
   // (a0) Subscription status gating
@@ -266,6 +271,7 @@ export async function callClaudeForTenant(
     subscriptionBlocked,
     estimatedToolCalls,
     toolCalls = 0,
+    tools,
     ...restOpts
   } = opts;
   const shouldBill = countUsage !== false && chargeCredits !== false;
@@ -337,8 +343,11 @@ export async function callClaudeForTenant(
   const startedAt = Date.now();
   let text: string;
   let usage: { promptTokens: number; completionTokens: number; totalTokens: number };
+  let requestedTools: AiToolCallRequest[] | undefined;
   try {
-    if (history && history.length > 0) {
+    if (tools?.length) {
+      ({ text, usage, toolCalls: requestedTools } = await callClaudeWithToolsAndUsage(history ?? [], effectiveMessage, tools, resolvedOpts));
+    } else if (history && history.length > 0) {
       ({ text, usage } = await callClaudeWithHistoryAndUsage(history, effectiveMessage, resolvedOpts));
     } else {
       ({ text, usage } = await callClaudeWithUsage(effectiveMessage, resolvedOpts));
@@ -393,7 +402,7 @@ export async function callClaudeForTenant(
     return { gated: false, text, language: langTrace };
   }
 
-  return { gated: false, text };
+  return requestedTools ? { gated: false, text, toolCalls: requestedTools } : { gated: false, text };
 }
 
 /**

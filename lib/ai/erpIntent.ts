@@ -24,6 +24,8 @@ export interface ErpIntentContext {
   pendingQuoteProposalId?: string;
   pendingCustomerProposalId?: string;
   pendingRoleProposalId?: string;
+  pendingCustomerUpdateProposalId?: string;
+  pendingPlanProposalId?: string;
 }
 
 export type ErpIntent =
@@ -43,6 +45,13 @@ export type ErpIntent =
   | "role_cancel"
   | "validate_values"
   | "missing_context"
+  | "confirm_ambiguous"
+  | "cancel_ambiguous"
+  | "customer_field_update_confirm"
+  | "customer_field_update_cancel"
+  | "plan_confirm"
+  | "plan_cancel"
+  | { type: "customer_field_update"; customer: string | null; field: "email" | "phone" | "mobile" | "gstin" | "pan"; value: string }
   | { type: "plan"; feature?: string }
   | { type: "organization_info" }
   | { type: "profit_loss"; period?: string; dateFrom?: string; dateTo?: string }
@@ -119,6 +128,37 @@ function extractRoleChange(q: string): { userName: string; role: string; fromRol
   return null;
 }
 
+const FIELD_WORDS: [RegExp, "email" | "phone" | "mobile" | "gstin" | "pan"][] = [
+  [/^(?:e-?mail(?:\s+(?:id|address))?|mail(?:\s+id)?)$/i, "email"],
+  [/^(?:phone|phone\s+(?:number|no\.?)|contact(?:\s+(?:number|no\.?))?|tel(?:ephone)?)$/i, "phone"],
+  [/^(?:mobile|mobile\s+(?:number|no\.?)|cell(?:\s+number)?)$/i, "mobile"],
+  [/^(?:gstin|gst(?:\s+(?:number|no\.?))?)$/i, "gstin"],
+  [/^(?:pan(?:\s+(?:number|no\.?))?)$/i, "pan"],
+];
+const FIELD = String.raw`(e-?mail(?:\s+(?:id|address))?|mail(?:\s+id)?|phone(?:\s+(?:number|no\.?))?|contact(?:\s+(?:number|no\.?))?|tel(?:ephone)?|mobile(?:\s+(?:number|no\.?))?|cell(?:\s+number)?|gstin|gst(?:\s+(?:number|no\.?))?|pan(?:\s+(?:number|no\.?))?)`;
+const PRONOUN = /^(?:him|her|them|this customer|that customer|the customer|this client|that client|it)$/i;
+
+/** "Change Arun's email to a@b.com", "update the phone of Arun to 98…", "mail for him is a@b.com".
+ * customer is null when the user referred to the customer by pronoun. */
+export function extractCustomerFieldUpdate(q: string): { customer: string | null; field: "email" | "phone" | "mobile" | "gstin" | "pan"; value: string } | null {
+  const build = (who: string, fieldWord: string, value: string) => {
+    const field = FIELD_WORDS.find(([rx]) => rx.test(fieldWord.trim()))?.[1];
+    const name = who.trim().replace(/^(?:customer|client)\s+/i, "");
+    const v = value.trim().replace(/[.!]$/, "");
+    if (!field || !v || !name) return null;
+    return { customer: PRONOUN.test(name) ? null : name, field, value: v };
+  };
+  const verb = String.raw`(?:change|update|set|edit|modify|correct)`;
+  const tail = String.raw`\s+(?:to|as|=)\s+(\S+)[.!]?$`;
+  let m = q.match(new RegExp(String.raw`^(?:please\s+)?${verb}\s+(?:the\s+)?(?:customer\s+|client\s+)?(.+?)(?:'s|’s)\s+${FIELD}${tail}`, "i"));
+  if (m) return build(m[1], m[2], m[3]);
+  m = q.match(new RegExp(String.raw`^(?:please\s+)?${verb}\s+(?:the\s+)?${FIELD}\s+(?:of|for)\s+(.+?)${tail}`, "i"));
+  if (m) return build(m[2], m[1], m[3]);
+  m = q.match(new RegExp(String.raw`^(?:the\s+)?(?:new\s+)?${FIELD}\s+(?:of|for)\s+(.+?)\s+(?:is|should be|=)\s+(\S+)[.!]?$`, "i"));
+  if (m) return build(m[2], m[1], m[3]);
+  return null;
+}
+
 export function parseErpIntent(text: string, now = new Date(), context?: ErpIntentContext): ErpIntent {
   const q = normalizeErpText(text).trim();
 
@@ -133,6 +173,13 @@ export function parseErpIntent(text: string, now = new Date(), context?: ErpInte
   if (/^(?:yes[, ]*)?(?:confirm|save)(?: the)? quote[.!]?$/i.test(q)) return "quote_confirm";
   if (/\bquote\b/i.test(q) && /\b(?:create|make|draft|prepare|for)\b/i.test(q)) return "quote_draft";
 
+  // AI brain plan controls
+  if (/^(?:yes[, ]*)?(?:confirm|run|execute|approve)(?: the)? plan[.!]?$/i.test(q)) return "plan_confirm";
+  if (/^(?:no[, ]*)?(?:cancel|discard)(?: the)? plan[.!]?$/i.test(q)) return "plan_cancel";
+
+  // Existing-customer update controls: before the draft controls, whose unanchored "cancel customer" would swallow them.
+  if (/^(?:yes[, ]*)?(?:confirm|save|apply)(?: the)?(?: customer)? update[.!]?$/i.test(q)) return "customer_field_update_confirm";
+  if (/^(?:no[, ]*)?(?:cancel|discard)(?: the)?(?: customer)? update[.!]?$/i.test(q)) return "customer_field_update_cancel";
   // Customer workflow controls
   if (/\b(?:cancel(?: the)? (?:customer|client)(?: draft)?|discard(?: the)? (?:customer|client))\b/i.test(q)) return "customer_cancel";
   if (/^(?:yes[, ]*)?(?:confirm|save)(?: the)? (?:customer|client)(?: draft)?[.!]?$/i.test(q)) return "customer_confirm";
@@ -145,20 +192,37 @@ export function parseErpIntent(text: string, now = new Date(), context?: ErpInte
   const roleChangeParsed = extractRoleChange(q);
   if (roleChangeParsed) return { type: "role_change", ...roleChangeParsed };
 
-  // Bare confirmations/cancellations disambiguated by context
+  // Existing-customer field updates
+  const fieldUpdate = extractCustomerFieldUpdate(q);
+  // "mail for him is …" while a customer draft is open is about the draft, which the draft branch below handles.
+  if (fieldUpdate && !(fieldUpdate.customer === null && context?.pendingCustomerProposalId)) return { type: "customer_field_update", ...fieldUpdate };
+
+  // Bare confirmations/cancellations disambiguated by context; with more than one pending proposal, ask which.
+  const pendingCount = [context?.pendingCustomerProposalId, context?.pendingRoleProposalId, context?.pendingQuoteProposalId, context?.pendingCustomerUpdateProposalId, context?.pendingPlanProposalId].filter(Boolean).length;
+  if (pendingCount > 1 && /^(?:yes[, ]*)?(?:confirm|save)[.!]?$/i.test(q)) return "confirm_ambiguous";
+  if (pendingCount > 1 && /^(?:no[, ]*)?(?:cancel|discard)[.!]?$/i.test(q)) return "cancel_ambiguous";
   if (/^(?:yes[, ]*)?(?:confirm|save)[.!]?$/i.test(q)) {
     if (context?.pendingCustomerProposalId) return "customer_confirm";
+    if (context?.pendingCustomerUpdateProposalId) return "customer_field_update_confirm";
+    if (context?.pendingPlanProposalId) return "plan_confirm";
     if (context?.pendingRoleProposalId) return "role_confirm";
     if (context?.pendingQuoteProposalId) return "quote_confirm";
   }
   if (/^(?:no[, ]*)?(?:cancel|discard)[.!]?$/i.test(q)) {
     if (context?.pendingCustomerProposalId) return "customer_cancel";
+    if (context?.pendingCustomerUpdateProposalId) return "customer_field_update_cancel";
+    if (context?.pendingPlanProposalId) return "plan_cancel";
     if (context?.pendingRoleProposalId) return "role_cancel";
     if (context?.pendingQuoteProposalId) return "quote_cancel";
   }
 
-  // Customer draft ongoing multi-turn inputs
+  // Customer draft ongoing multi-turn inputs. The message's own intent wins: an ERP question asked mid-draft is
+  // answered, and the draft is left untouched for when the user returns to it.
   if (context?.pendingCustomerProposalId) {
+    const own = parseErpIntent(text, now, { ...context, pendingCustomerProposalId: undefined });
+    // A pronoun field update ("mail for him is …") with a draft open is about the draft, handled just below.
+    const pronounUpdate = typeof own === "object" && own !== null && (own as any).type === "customer_field_update" && (own as any).customer === null;
+    if (own !== null && !pronounUpdate) return own;
     const extractedFields = extractCustomerFields(q);
     if (
       extractedFields.name ||

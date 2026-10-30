@@ -238,9 +238,10 @@ describe("finance/ai-assistant — ChatHistory wiring", () => {
   it("looks up prior history by tenantId + conversationId", async () => {
     const cid = "existing-conv";
     await POST(makeRequest({ message: "hello", conversationId: cid }));
+    // Not matched on module: conversationId is unique per tenant, so a thread resumed from another module is the same chat.
     expect(mockChatHistoryFindOne).toHaveBeenCalledWith(
-      { tenantId: TENANT_A, userId: "user-1", module: "finance", conversationId: cid },
-      { messages: 1, conversationId: 1, summary: 1 }
+      { tenantId: TENANT_A, userId: "user-1", conversationId: cid },
+      { messages: 1, conversationId: 1, summary: 1, module: 1 }
     );
   });
 
@@ -254,8 +255,9 @@ describe("finance/ai-assistant — ChatHistory wiring", () => {
 
   it("upsert filter scopes the new chat to finance and the authenticated tenant", async () => {
     await POST(makeRequest({ message: "revenue?" }));
-    const filter = mockChatHistoryFindOneAndUpdate.mock.calls[0][0];
-    expect(filter).toMatchObject({ module: "finance", tenantId: TENANT_A, userId: "user-1" });
+    const [filter, update] = mockChatHistoryFindOneAndUpdate.mock.calls[0];
+    expect(filter).toMatchObject({ tenantId: TENANT_A, userId: "user-1" });
+    expect(update.$setOnInsert).toMatchObject({ module: "finance" });
   });
 
   it("passes prior turns through to callClaudeForTenant's history option", async () => {

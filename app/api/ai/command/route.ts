@@ -6,7 +6,7 @@ import connectDB from "@/lib/db";
 import { resolveTenantAiSettings, callClaudeForTenant } from "@/lib/ai/tenantAi";
 import { AI_MAX_TOKENS } from "@/lib/ai/featureLimits";
 import { runCombinedSearch } from "@/lib/search/universalSearch";
-import { COMMAND_ACTIONS, COMMAND_ACTION_TYPES, CommandActionError, isCommandAction } from "@/lib/ai/commandActions";
+import { COMMAND_ACTIONS, COMMAND_ACTION_TYPES, CommandActionError, isCommandAction, bindProposalParams, resolveActionParams } from "@/lib/ai/commandActions";
 import { resolveNavDestination, topNavSuggestions } from "@/lib/ai/navRoutes";
 import AiCommandProposal from "@/models/ai/AiCommandProposal";
 import CrmLead from "@/models/crm/Lead";
@@ -89,6 +89,7 @@ Intents:
     • delete_lead → {"leadName":"..."}
     • create_lead → {"lead_name":"...","company_name":"...","email":"...","phone":"...","source":"Referral"}
     • create_customer → {"name":"...","is_company":true,"email":"...","phone":"...","gstin":"...","currency":"INR"}
+    • update_customer → {"customerName":"...","changes":{"email":"..."}}  (changes may only contain email, phone, mobile, gstin, pan)
     • create_employee → {"firstName":"...","lastName":"...","email":"...","phone":"...","designation":"...","employmentType":"full-time"}
     • create_ledger → {"name":"...","type":"expense|income|asset|liability|equity|bank|cash|receivable|payable"}
     • delete_ledger → {"name":"..."}
@@ -245,22 +246,7 @@ Report snapshot (JSON): ${JSON.stringify(snapshot)}`;
  * GATE. Never mutates. For destructive actions we refuse to guess when the
  * name is ambiguous.
  */
-/**
- * Resolve name-based references to ids for actions that target an existing
- * record (e.g. a lead by name). Throws CommandActionError on missing/ambiguous
- * so both single and batch proposals report it the same way. Create-type actions
- * resolve their own targets inside buildPreview/execute, so this is a no-op for them.
- */
-async function resolveActionParams(actionType: string, actionParams: any, tenantId: string) {
-  const params = { ...actionParams };
-  if ((actionType === "update_lead_status" || actionType === "delete_lead") && !params.leadId && params.leadName) {
-    const matches = await CrmLead.find({ tenantId, lead_name: new RegExp(params.leadName, "i") }).select("lead_name").limit(2).lean();
-    if (matches.length === 0) throw new CommandActionError(`No lead named "${params.leadName}" found.`);
-    if (matches.length > 1) throw new CommandActionError(`Multiple leads match "${params.leadName}". Please be more specific.`);
-    params.leadId = String((matches[0] as any)._id);
-  }
-  return params;
-}
+// resolveActionParams moved to lib/ai/commandActions.ts so the AI brain shares it (route files may only export handlers).
 
 async function proposeAction(tenantId: string, userId: string, role: string, actionType: string, actionParams: any) {
   if (!actionType || !isCommandAction(actionType)) {
@@ -275,7 +261,7 @@ async function proposeAction(tenantId: string, userId: string, role: string, act
     const { summary, preview } = await def.buildPreview(params, tenantId);
     const proposal = await AiCommandProposal.create({
       tenantId, userId, module: def.module, actionType, destructive: def.destructive,
-      params, preview, summary, expiresAt: new Date(Date.now() + 30 * 60 * 1000),
+      params: bindProposalParams(actionType, params, preview), preview, summary, expiresAt: new Date(Date.now() + 30 * 60 * 1000),
     });
     return NextResponse.json({
       action: "confirm",
