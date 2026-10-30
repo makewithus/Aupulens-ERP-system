@@ -32,6 +32,13 @@ import CrmOpportunity from "@/models/crm/Opportunity";
 import CrmCase from "@/models/crm/Case";
 import Payment from "@/models/sales/Payment";
 import SalesQuotation from "@/models/sales/SalesQuotation";
+import SaleOrder from "@/models/sales/SaleOrder";
+import CrmContact from "@/models/crm/Contact";
+import Warehouse from "@/models/inventory/Warehouse";
+import Product from "@/models/inventory/Product";
+import StockTransfer from "@/models/inventory/StockTransfer";
+import Stock from "@/models/inventory/Stock";
+import PurchaseOrder from "@/models/finance/PurchaseOrder";
 
 const mongoPort = process.env.QA_DISPOSABLE_MONGO_PORT || "27183";
 const mongoUri = `mongodb://127.0.0.1:${mongoPort}/aupulens_test_brain_${randomUUID().replaceAll("-", "")}`;
@@ -229,12 +236,13 @@ describe("AI brain read tools", () => {
 describe("AI brain module permissions", () => {
   it("offers each role only the tools of modules it may use", async () => {
     const { toolSpecsFor } = await import("@/lib/ai/brain/catalogue");
-    const all = ["create_account", "create_customer", "create_invoice", "create_lead", "create_opportunity", "create_quote", "create_task", "crm_lookup", "erp_query", "get_customer", "sales_lookup", "search", "update_customer", "update_lead_status"];
+    const all = ["create_account", "create_contact", "create_customer", "create_invoice", "create_lead", "create_opportunity", "create_quote", "create_sales_order", "create_task", "crm_lookup", "erp_query", "get_customer", "sales_lookup", "search", "update_customer", "update_lead_status"];
     for (const [role, expected] of [
-      ["admin", all],
+      ["admin", [...all, "inventory_lookup", "stock_level", "purchase_lookup", "supplier_lookup"]],
       ["sales", all],
-      ["crm", ["create_account", "create_lead", "create_opportunity", "create_task", "crm_lookup", "search", "update_lead_status"]],
-      ["finance", ["search"]],
+      ["crm", ["create_account", "create_contact", "create_lead", "create_opportunity", "create_task", "crm_lookup", "search", "update_lead_status"]],
+      ["finance", ["purchase_lookup", "search", "supplier_lookup"]],
+      ["inventory", ["inventory_lookup", "search", "stock_level"]],
       ["hr", ["search"]],
       ["unknown-role", ["search"]],
     ] as const) {
@@ -244,7 +252,7 @@ describe("AI brain module permissions", () => {
     // End to end: the model itself is only handed the permitted tools.
     h.callModel.mockResolvedValueOnce(modelText("ok"));
     await ask("xyzzy brain tool listing", randomUUID(), { role: "finance", module: "finance" });
-    expect((h.callModel.mock.calls[0][4].tools as { name: string }[]).map((t) => t.name)).toEqual(["search"]);
+    expect((h.callModel.mock.calls[0][4].tools as { name: string }[]).map((t) => t.name).sort()).toEqual(["purchase_lookup", "search", "supplier_lookup"]);
   });
 
   it("refuses a read from a module the role may not use, even if the model calls it anyway", async () => {
@@ -282,7 +290,7 @@ describe("AI brain Sales and CRM coverage", () => {
     h.callModel.mockResolvedValueOnce(modelText("Here is what I found."));
     // A Sales question the deterministic Sales engine would answer goes to the brain instead, which only offers CRM tools.
     expect((await crmChat("how many invoices do we have"))?.message).toBe("Here is what I found.");
-    expect((h.callModel.mock.calls[0][4].tools as { name: string }[]).map((t) => t.name).sort()).toEqual(["create_account", "create_lead", "create_opportunity", "create_task", "crm_lookup", "search", "update_lead_status"]);
+    expect((h.callModel.mock.calls[0][4].tools as { name: string }[]).map((t) => t.name).sort()).toEqual(["create_account", "create_contact", "create_lead", "create_opportunity", "create_task", "crm_lookup", "search", "update_lead_status"]);
   });
 
   it("reads CRM records with links, filters by a linked record and never crosses workspaces", async () => {
@@ -943,5 +951,169 @@ describe("AI brain Phase 3b-3: CRM accounts", () => {
     expect(await WRITE_TOOLS.create_account.verify(String(acct._id), {}, otherTenant)).toBe(false);
     expect(COMMAND_ACTION_TYPES).not.toContain("create_account");
     expect(isCommandAction("create_account")).toBe(false);
+  });
+});
+
+describe("AI brain Phase 3b-4: CRM contacts and draft sales orders", () => {
+  const salesScope = { tenantId, userId: salesUserId, role: "sales" };
+  const grant = async (perms: string[], session = perms) => {
+    await User.updateOne({ _id: salesUserId }, { $set: { permissions: perms } });
+    h.auth.mockResolvedValue({ user: { tenantId, id: salesUserId, role: "sales", permissions: session } });
+  };
+  const plans = (conv: string) => AiCommandProposal.countDocuments({ tenantId, actionType: "ai_plan", "params.conversationId": conv });
+  const propose = async (name: string, args: Record<string, unknown>, opts: Parameters<typeof ask>[2] = {}) => {
+    const conv = randomUUID();
+    h.callModel.mockResolvedValueOnce(modelCalls({ name, args }));
+    return { conv, reply: (await ask("xyzzy brain request", conv, opts))?.message ?? "" };
+  };
+  const original = process.env.ENFORCE_RBAC;
+  beforeEach(async () => { delete process.env.ENFORCE_RBAC; await grant(["contact.create"]); });
+  afterEach(async () => { await User.updateOne({ _id: salesUserId }, { $set: { permissions: [] } }); if (original !== undefined) process.env.ENFORCE_RBAC = original; });
+
+  it("contact: plans, creates once through the existing route with only allowlisted fields, audits and verifies", async () => {
+    const acct = await CrmAccount.create({ tenantId, company_name: "Contact Co", createdBy: salesUserId });
+    const intruder = new mongoose.Types.ObjectId().toString();
+    const { conv, reply } = await propose("create_contact", { first_name: "Asha", last_name: "Rao", accountName: "contact co", email: "Asha@ContactCo.in", mobile: "+91 98450 11122", designation: "CFO", role_in_buying: "finance contact", tenantId: otherTenant, createdBy: intruder, opt_in_status: false });
+    expect(reply).toContain('Create a CRM contact "Asha Rao" at "Contact Co" (CFO, asha@contactco.in, +91 98450 11122, Finance Contact).');
+    expect(reply).not.toMatch(/[a-f\d]{24}/);
+    expect((await ask("confirm plan", conv))?.message).toMatch(/^Done[\s\S]*done and verified/);
+    expect((await ask("confirm plan", conv))?.message).toMatch(/no plan waiting/);
+    const c: any = await CrmContact.findOne({ tenantId, first_name: "Asha", last_name: "Rao" }).lean();
+    expect(c).toMatchObject({ email: "asha@contactco.in", designation: "CFO", role_in_buying: "Finance Contact", opt_in_status: true });
+    expect(String(c.account_id)).toBe(String(acct._id));
+    expect(String(c.createdBy)).toBe(salesUserId);
+    expect(await CrmAuditLog.countDocuments({ tenantId, record_type: "Contact", record_id: c._id })).toBe(1);
+  });
+
+  it("contact: refuses invalid input, other workspaces' accounts and missing permissions; detects duplicates", async () => {
+    await CrmAccount.create({ tenantId, company_name: "Contact Dup Co", createdBy: salesUserId });
+    const foreign = await CrmAccount.create({ tenantId: otherTenant, company_name: "Contact Foreign Co", createdBy: salesUserId });
+    expect((await propose("create_contact", { first_name: "Solo", accountName: "Contact Dup Co" })).reply).toMatch(/first and last name\? Nothing was changed\./);
+    expect((await propose("create_contact", { first_name: "No", last_name: "Account" })).reply).toMatch(/Which CRM account is this contact for\?/);
+    expect((await propose("create_contact", { first_name: "Bad", last_name: "Mail", accountName: "Contact Dup Co", email: "not-an-email" })).reply).toMatch(/email address doesn't look valid/);
+    expect((await propose("create_contact", { first_name: "X", last_name: "Y", accountId: String(foreign._id) })).reply).toMatch(/couldn't find that account in your workspace/);
+
+    const first = await propose("create_contact", { first_name: "Ravi", last_name: "Dup", accountName: "Contact Dup Co", email: "ravi@dup.in" });
+    await ask("confirm plan", first.conv);
+    const byEmail = await propose("create_contact", { first_name: "Other", last_name: "Person", accountName: "Contact Dup Co", email: "RAVI@dup.in" });
+    expect(byEmail.reply).toMatch(/already exists[\s\S]*Ravi Dup \(Contact Dup Co\)[\s\S]*same email/);
+    expect(await plans(byEmail.conv)).toBe(0);
+    expect((await propose("create_contact", { first_name: "ravi", last_name: "dup", accountName: "Contact Dup Co" })).reply).toMatch(/same name, same account/);
+
+    await grant([]);
+    h.callModel.mockResolvedValueOnce(modelCalls({ name: "create_contact", args: { first_name: "No", last_name: "Perm", accountName: "Contact Dup Co" } }));
+    await expect(ask("xyzzy brain request", randomUUID())).rejects.toMatchObject({ code: "PERMISSION_DENIED" });
+    expect(await CrmContact.countDocuments({ tenantId, last_name: { $in: ["Mail", "Account", "Y", "Person", "Perm"] } })).toBe(0);
+  });
+
+  it("sales order: plans a readable draft, creates exactly one through the existing route even if confirmed twice, audits and verifies", async () => {
+    const customer = await Customer.create({ tenantId, createdBy: salesUserId, header: { name: "SO Shah" } });
+    const { conv, reply } = await propose("create_sales_order", { customerName: "SO Shah", lineItems: [{ name: "Desk", qty: 2, unitPrice: 4000, taxRate: 18 }], referenceNumber: "PO-77", status: "confirmed", number: "SO-HACK", salespersonId: new mongoose.Types.ObjectId().toString() });
+    expect(reply).toContain('Create a DRAFT sales order for "SO Shah": 2 × Desk at ₹4,000 + 18% GST. Total ₹9,440. Saved as a draft; nothing is confirmed or shipped.');
+    expect(reply).not.toMatch(/[a-f\d]{24}/);
+    const results = await Promise.allSettled([ask("confirm plan", conv), ask("confirm plan", conv)]);
+    expect(results.filter((r) => r.status === "fulfilled" && /^Done/.test(r.value?.message || ""))).toHaveLength(1);
+    const orders: any[] = await SaleOrder.find({ tenantId, "header.partnerId": customer._id }).lean();
+    expect(orders).toHaveLength(1);
+    expect(orders[0]).toMatchObject({ salesOrderStatus: "draft", totals: expect.objectContaining({ amountTotal: 9440 }), otherInfo: expect.objectContaining({ clientOrderRef: "PO-77" }) });
+    expect(orders[0].header.name).not.toBe("SO-HACK");
+    expect(orders[0].otherInfo.salespersonId).toBeUndefined();
+    expect(await CrmAuditLog.countDocuments({ tenantId, record_type: "SaleOrder", record_id: orders[0]._id })).toBe(1);
+    const { WRITE_TOOLS } = await import("@/lib/ai/brain/catalogue");
+    expect(await WRITE_TOOLS.create_sales_order.verify(String(orders[0]._id), {}, otherTenant)).toBe(false);
+  });
+
+  it("sales order: refuses missing prices, other workspaces' customers and roles without Sales; cancel creates nothing; dependent totals match", async () => {
+    const foreign = await Customer.create({ tenantId: otherTenant, createdBy: salesUserId, header: { name: "SO Foreign" } });
+    expect((await propose("create_sales_order", { customerName: "SO Shah", lineItems: [{ name: "Desk", qty: 2 }] })).reply).toBe("What is the unit price for Desk? Nothing was changed.");
+    expect((await propose("create_sales_order", { customerId: String(foreign._id), lineItems: [{ name: "Desk", qty: 1, unitPrice: 10 }] })).reply).toMatch(/couldn't find that customer in your workspace/);
+    h.callModel.mockResolvedValueOnce(modelCalls({ name: "create_sales_order", args: { customerName: "SO Shah", lineItems: [{ name: "Desk", qty: 1, unitPrice: 10 }] } }));
+    await expect(ask("xyzzy brain request", randomUUID(), { role: "finance", module: "finance" })).rejects.toMatchObject({ code: "PERMISSION_DENIED" });
+
+    await Customer.create({ tenantId, createdBy: salesUserId, header: { name: "SO Cancel" } });
+    const cancelled = await propose("create_sales_order", { customerName: "SO Cancel", lineItems: [{ name: "Lamp", qty: 1, unitPrice: 500 }] });
+    expect((await ask("cancel plan", cancelled.conv))?.message).toBe("Plan cancelled. Nothing was changed.");
+
+    const conv = randomUUID();
+    h.callModel
+      .mockResolvedValueOnce(modelCalls({ name: "create_customer", args: { name: "SO Newco", is_company: true } }))
+      .mockResolvedValueOnce(modelCalls({ name: "create_sales_order", args: { customerId: "{{step:1}}", lineItems: [{ name: "Chair", qty: 3, unitPrice: 2500, taxRate: 18 }] } }));
+    expect((await ask("xyzzy customer then order", conv))?.message).toContain('Create a DRAFT sales order for "SO Newco" from step 1: 3 × Chair at ₹2,500 + 18% GST. Total ₹8,850.');
+    await ask("confirm plan", conv);
+    const c: any = await Customer.findOne({ tenantId, "header.name": "SO Newco" }).lean();
+    expect(((await SaleOrder.findOne({ tenantId, "header.partnerId": c._id }).lean()) as any).totals.amountTotal).toBe(8850);
+    expect(await SaleOrder.countDocuments({ "header.partnerId": foreign._id })).toBe(0);
+  });
+
+  it("contacts and sales orders stay out of the Command Center", async () => {
+    const { COMMAND_ACTION_TYPES, isCommandAction } = await import("@/lib/ai/commandActions");
+    for (const a of ["create_contact", "create_sales_order"]) {
+      expect(COMMAND_ACTION_TYPES).not.toContain(a);
+      expect(isCommandAction(a)).toBe(false);
+    }
+  });
+});
+
+describe("AI brain Phase 4 batch 1-2: inventory and purchasing reads", () => {
+  const scope = (role: string) => ({ tenantId, userId: salesUserId, role });
+
+  it("looks up warehouses and products, and separates receipts from deliveries, within the workspace", async () => {
+    await Warehouse.create({ createdBy: salesUserId, tenantId, warehouseCode: "WH-P4", name: "P4 Central", capacity: 1000, location: "Pune" });
+    await Warehouse.create({ createdBy: salesUserId, tenantId: otherTenant, warehouseCode: "WH-P4", name: "P4 Central", capacity: 5, location: "Elsewhere" });
+    const desk = await Product.create({ createdBy: salesUserId, tenantId, header: { name: "P4 Steel Desk" }, tab_general_information: { type: "consu", default_code: "P4-DESK", list_price: 9000, standard_price: 6000 } });
+    for (const [tenant, op, name] of [[tenantId, "incoming", "WH/IN/P4-1"], [tenantId, "outgoing", "WH/OUT/P4-1"], [otherTenant, "incoming", "WH/IN/P4-X"]] as const) {
+      await StockTransfer.create({ tenantId: tenant, header: { name, operationType: op }, operations_tab: [{ productId: desk._id, demand: 1 }] });
+    }
+    const wh: any = await runReadTool("inventory_lookup", { entity: "warehouse", name: "P4 Central" }, scope("inventory"));
+    expect(wh.rows).toEqual([expect.objectContaining({ name: "P4 Central", code: "WH-P4", location: "Pune" })]);
+    const prod: any = await runReadTool("inventory_lookup", { entity: "product", name: "P4-DESK" }, scope("inventory"));
+    expect(prod.rows).toEqual([expect.objectContaining({ name: "P4 Steel Desk", salePrice: 9000, cost: 6000 })]);
+    const receipts: any = await runReadTool("inventory_lookup", { entity: "receipt", name: "P4" }, scope("inventory"));
+    expect(receipts.rows.map((r: any) => r.number)).toEqual(["WH/IN/P4-1"]);
+    const deliveries: any = await runReadTool("inventory_lookup", { entity: "delivery", name: "P4" }, scope("inventory"));
+    expect(deliveries.rows.map((r: any) => r.number)).toEqual(["WH/OUT/P4-1"]);
+  });
+
+  it("reports on-hand stock from the same ledger total as the stock screen, per workspace; non-inventory roles are refused", async () => {
+    const lamp = await Product.create({ createdBy: salesUserId, tenantId, header: { name: "P4 Lamp" }, tab_general_information: { type: "consu", default_code: "P4-LAMP" } });
+    for (const [tenant, quantity, type] of [[tenantId, 50, "in"], [tenantId, -12, "out"], [tenantId, -3, "adjustment"], [otherTenant, 999, "in"]] as const) {
+      await Stock.create({ tenantId: tenant, product: lamp._id, quantity, type, reference: "P4-TEST" });
+    }
+    const level: any = await runReadTool("stock_level", { product: "P4 Lamp" }, scope("inventory"));
+    expect(level.rows).toEqual([expect.objectContaining({ name: "P4 Lamp", code: "P4-LAMP", onHand: 35 })]);
+    expect(((await runReadTool("stock_level", {}, scope("inventory"))) as any).error).toMatch(/Which product/);
+    await expect(runReadTool("stock_level", { product: "P4 Lamp" }, scope("sales"))).rejects.toMatchObject({ code: "PERMISSION_DENIED" });
+  });
+
+  it("looks up purchase orders by supplier name with receipt progress, and suppliers with order counts, finance-gated", async () => {
+    const supplier = await Customer.create({ tenantId, createdBy: salesUserId, header: { name: "P4 Steel Supplies" } });
+    const item = await Product.create({ createdBy: salesUserId, tenantId, header: { name: "P4 Sheet" }, tab_general_information: { type: "consu" } });
+    await PurchaseOrder.create({ tenantId, name: "PO/P4/1", partnerId: supplier._id, createdBy: salesUserId, status: "approved", totals: { amountTotal: 50000 },
+      orderLines: [{ productId: item._id, name: "P4 Sheet", productQty: 10, receivedQty: 4, priceUnit: 5000, priceSubtotal: 50000 }] });
+    await PurchaseOrder.create({ tenantId, name: "PO/P4/2", partnerId: supplier._id, createdBy: salesUserId, status: "closed", totals: { amountTotal: 1000 },
+      orderLines: [{ productId: item._id, name: "P4 Sheet", productQty: 1, receivedQty: 1, priceUnit: 1000, priceSubtotal: 1000 }] });
+    const foreignSupplier = await Customer.create({ tenantId: otherTenant, createdBy: salesUserId, header: { name: "P4 Steel Supplies" } });
+    await PurchaseOrder.create({ tenantId: otherTenant, name: "PO/P4/X", partnerId: foreignSupplier._id, createdBy: salesUserId, orderLines: [{ productId: item._id, name: "x", priceUnit: 1, priceSubtotal: 1 }] });
+
+    const pos: any = await runReadTool("purchase_lookup", { entity: "purchase_order", linkedTo: { field: "supplierId", name: "P4 Steel Supplies" } }, scope("finance"));
+    expect(pos.rows.map((r: any) => r.number).sort()).toEqual(["PO/P4/1", "PO/P4/2"]);
+    const open = pos.rows.find((r: any) => r.number === "PO/P4/1");
+    expect(open).toMatchObject({ status: "approved", total: 50000, supplierId: String(supplier._id) });
+    expect(open.lines[0]).toMatchObject({ productQty: 10, receivedQty: 4 });
+    const suppliers: any = await runReadTool("supplier_lookup", { name: "P4 Steel" }, scope("finance"));
+    expect(suppliers.rows).toEqual([expect.objectContaining({ id: String(supplier._id), purchaseOrders: 2, openPurchaseOrders: 1 })]);
+    await expect(runReadTool("purchase_lookup", { entity: "purchase_order" }, scope("inventory"))).rejects.toMatchObject({ code: "PERMISSION_DENIED" });
+  });
+
+  it("lets Inventory users reach the Brain from the Inventory chat only while it is on, with inventory tools", async () => {
+    const invUser = new mongoose.Types.ObjectId().toString();
+    const invChat = () => tryErpAssistant({ tenantId, userId: invUser, role: "inventory", module: "inventory", conversationId: randomUUID(), text: "how many units of P4 Lamp do we have?", requestId: randomUUID(), brainOnly: true });
+    delete process.env.AI_BRAIN_ENABLED;
+    expect(await invChat()).toBeNull();
+    expect(h.callModel).not.toHaveBeenCalled();
+    process.env.AI_BRAIN_ENABLED = "true";
+    h.callModel.mockResolvedValueOnce(modelText("You have 35 units."));
+    expect((await invChat())?.message).toBe("You have 35 units.");
+    expect((h.callModel.mock.calls[0][4].tools as { name: string }[]).map((t) => t.name).sort()).toEqual(["inventory_lookup", "search", "stock_level"]);
   });
 });

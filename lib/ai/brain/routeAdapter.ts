@@ -58,6 +58,40 @@ export async function createAccountViaRoute(body: Record<string, unknown>, scope
   return json.data as { _id: string; company_name: string };
 }
 
+/** Calls a reviewed create route in-process as the current session and checks the result belongs to this plan's scope. */
+async function createViaRoute(handler: (req: any) => Promise<Response>, path: string, body: Record<string, unknown>, scope: { tenantId: string; userId?: string }, what: string, duplicateMessage: string) {
+  const res = await handler(new Request(`http://internal${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }));
+  const json: any = await res.json().catch(() => ({}));
+  if (res.status === 403) throw new ErpToolError("PERMISSION_DENIED", `Your permissions don't allow creating ${what}.`, 403);
+  if (res.status === 409) throw new ErpToolError("BUSINESS_RULE", duplicateMessage, 409);
+  if (!res.ok || !json?.data?._id) throw new ErpToolError("BUSINESS_RULE", `The ${what.replace(/s$/, "")} could not be created. Nothing was saved.`, 400);
+  if (String(json.data.tenantId) !== scope.tenantId || (scope.userId && json.data.createdBy && String(json.data.createdBy) !== scope.userId)) {
+    throw new ErpToolError("BUSINESS_RULE", `The ${what.replace(/s$/, "")} was saved under a different session; please check it.`, 409);
+  }
+  return json.data as { _id: string };
+}
+
+/**
+ * Review status of POST /api/crm/contacts: session + requireRole('contact.create' | 'contact.write'); refuses an
+ * exact email duplicate (409); sets tenantId/createdBy from the session; no audit; copies the whole body and doesn't
+ * check account_id's workspace. Approved ONLY with an allowlisted body and an account checked in this workspace.
+ */
+export async function createContactViaRoute(body: Record<string, unknown>, scope: { tenantId: string; userId: string }) {
+  const { POST } = await import("@/app/api/crm/contacts/route");
+  return createViaRoute(POST, "/api/crm/contacts", body, scope, "contacts", "A contact with this email or phone already exists in your workspace.");
+}
+
+/**
+ * Review status of POST /api/sales/sales-orders: session (middleware Sales gate); builds the order from named fields
+ * with computeInvoiceTotals and generateSaleOrderNumber; no audit; doesn't check customerId's workspace; takes
+ * status/number/salesperson from input. Approved ONLY with a body that has a customer checked in this workspace,
+ * normalised lines, status "draft" and no number or salesperson.
+ */
+export async function createSalesOrderViaRoute(body: Record<string, unknown>, scope: { tenantId: string }) {
+  const { POST } = await import("@/app/api/sales/sales-orders/route");
+  return createViaRoute(POST, "/api/sales/sales-orders", body, scope, "sales orders", "That sales order number is already in use.");
+}
+
 export async function getCustomerViaRoute(customerId: unknown, scope: BrainScope) {
   const id = String(customerId ?? "");
   if (!mongoose.isValidObjectId(id)) return { error: "A valid customer id is required (look the customer up first)." };

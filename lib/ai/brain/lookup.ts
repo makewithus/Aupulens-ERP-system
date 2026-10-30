@@ -19,6 +19,8 @@ export interface EntitySpec {
   /** Links to records in other tools: output key (ending in "Id") → ObjectId path. Also usable as filters. */
   links?: Record<string, string>;
   sort?: Record<string, 1 | -1>;
+  /** Fixed conditions for this record type, e.g. receipts = transfers whose operationType is "incoming". */
+  filter?: Record<string, unknown>;
 }
 
 /** Records a link key points at, so `linkedTo {field, name}` can be resolved by name. Same module as the tool. */
@@ -56,7 +58,7 @@ export function lookupTool(name: string, description: string, entities: Record<s
     async run(args, scope) {
       const spec = entities[args.entity];
       if (!spec) return { error: `Unknown record type. Use one of: ${Object.keys(entities).join(", ")}.` };
-      const query: Record<string, unknown> = { tenantId: scope.tenantId }; // always scoped to the user's own workspace
+      const query: Record<string, unknown> = { ...spec.filter, tenantId: scope.tenantId }; // always scoped to the user's own workspace
       const rxOf = (s: unknown) => ({ $regex: escapeRegex(String(s).slice(0, 100)), $options: "i" });
       if (args.name) query.$or = spec.search.map((f) => ({ [f]: rxOf(args.name) }));
       if (args.status) {

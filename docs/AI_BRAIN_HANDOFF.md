@@ -2,7 +2,7 @@
 
 Read this and `CLAUDE.md` before any AI Brain work. Update it after every phase.
 
-Last updated: 2026-10-30, after the real-model account pilot. Branch `akshit-dev`. Phase 1 = `431f6234`, Phase 2 = `a5ceb6ee`, Phase 3 = `bd52fdd2`, Phase 3b-1 = `c731b36c`, Phase 3b-2 + routing fixes = `5f61b78e`; accounts and this doc update are **uncommitted** (user commits).
+Last updated: 2026-10-30, after Phase 3b completion and Phase 4 batches 1-2 (inventory + purchasing reads). Branch `akshit-dev`. Latest commit `f12d9488` (accounts); contacts, sales orders and the Phase 4 reads are **uncommitted** (user commits).
 
 ## Objective
 ONE central Brain for the whole Aupulens ERP (Sales, CRM, Finance, Inventory, Purchasing, Manufacturing, HR, Projects, Admin, future modules). Users read, combine, create and update data across modules in natural language, including multi-step requests. The Brain acts as the logged-in user: tenant isolation, role/module permissions, existing business logic, validation, confirmation, run-once, verification and audit always apply. No raw DB access. Nothing is enabled by default: every capability is individually reviewed and registered. DELETE stays disabled unless approved per tenant; money, deletes, role and settings changes always need explicit confirmation.
@@ -48,9 +48,10 @@ ONE central Brain for the whole Aupulens ERP (Sales, CRM, Finance, Inventory, Pu
 | 3b-1 Draft quotes (`create_quote`) | **Done, committed `c731b36c`; real-model pilot passed.** Type check 0 errors; `brain.test.ts` 43/43 (+8); 14 related existing files 326/326 (see "Phase 3b-1") |
 | Routing fixes (multi-operation → Brain; quote/customer intent fixes) | **Done, committed `5f61b78e`.** Parser + brain 155/155; 19 assistant/Command Center files 246/246 (one timing test passed on re-run) |
 | 3b-2 CRM opportunities (`create_opportunity`) | **Done, committed `5f61b78e`.** `brain.test.ts` 54/54 (+7); 23 assistant/Command Center/opportunity files 495/495; real-model pilot passed |
-| 3b-3 CRM accounts (`create_account`) | **Done, uncommitted.** `brain.test.ts` 65/65 (+11); 22 assistant/Command Center/CRM route files 531/531 (see "Phase 3b-3"); real-model pilot passed |
-| 3b-4… Contact, sales order | **Next**, one at a time (see "Phase 3b plan") |
-| 4 Wave 2: Inventory + Purchasing | Pending |
+| 3b-3 CRM accounts (`create_account`) | **Done, committed `f12d9488`.** `brain.test.ts` 65/65 (+11); 22 assistant/Command Center/CRM route files 531/531 (see "Phase 3b-3"); real-model pilot passed |
+| 3b-4 CRM contacts + draft sales orders | **Done, uncommitted.** Phase 3b complete |
+| 4 batches 1-2: Inventory + Purchasing reads; Inventory/Finance chats reach the Brain | **Done, uncommitted.** `brain.test.ts` 74/74 |
+| 4 batches 3-5: inventory writes, purchase-order creation, goods receipts | **Next**, one at a time (see "Next step") |
 | 5 Wave 3: Finance (ledger-balance checks, always confirmed) | Pending |
 | 6 Wave 4: HR, Projects, Manufacturing, Admin | Pending |
 | 7 Polish: conversation memory, plan card UI, autonomy settings, real-model pilot | Pending (pilot recommended now: Sales + CRM is usable) |
@@ -61,7 +62,7 @@ ONE central Brain for the whole Aupulens ERP (Sales, CRM, Finance, Inventory, Pu
   - CRM: `crm_lookup` (leads, opportunities, accounts, cases, campaigns, contracts, tasks; with account, lead, opportunity, campaign and case links).
   - Shared: keyword `search`.
 - **Writes (confirmed plans):** create customer, update customer, draft invoice, draft quote (sales); create account (needs `account.create` or `account.write`), create opportunity (needs `opportunity.create` for non-admins, as the CRM routes; can use an account created earlier in the same plan), create lead and update lead status (need `lead.create`/`lead.write` and `lead.edit`/`lead.write` for non-admins, as the CRM screens), create task (crm).
-- **Who can reach it:** Sales and Admin chats (deterministic engine first) and the CRM chat (Brain only). Tools are filtered by role. **Not the Finance chat:** `app/api/finance/ai-assistant` calls `tryErpAssistant` only for profit-and-loss intents (verified in the quote pilot). HR and Inventory chats don't call it at all.
+- **Who can reach it:** Sales and Admin chats (deterministic engine first); CRM, Inventory and Finance chats (Brain only; Finance after its own P&L and accounting-action paths). Tools are filtered by role. **Not the Finance chat:** `app/api/finance/ai-assistant` calls `tryErpAssistant` only for profit-and-loss intents (verified in the quote pilot). HR and Inventory chats don't call it at all.
 - **Cross-module:** within Sales (customer → invoices/payments/subscriptions) and within CRM (account → deals/cases/contracts/tasks). A Sales customer and a CRM account are different records with no stored link; the model can only match them by name through `search`.
 
 ## Known gaps (verified in code)
@@ -445,6 +446,47 @@ Database checks: pre-existing accounts (GST Holdings Ltd, Nimbus Retail, Foreign
 
 Note: A13's first confirm got **HTTP 429 "Too many requests"**. That is the app's existing per-user rate limit, hit because the pilot sent ~25 requests within a minute. Nothing was created; after a 70 s pause the same scenario passed. Not a Brain issue, but a user firing many chat messages quickly would see it.
 
+## Phase 3b-4: contacts and draft sales orders (2026-10-30)
+- **`create_contact`** (crm, `contact.create` | `contact.write`):
+  - Calls the existing `POST /api/crm/contacts` in-process (`createContactViaRoute`). The route refuses an exact email duplicate (409), sets tenant and creator, and writes no audit, so the action does.
+  - Body from `contactBody()`: first and last name (both required, since the schema requires both, though the route only checks first), account resolved in this workspace (`resolveCrmAccount`, now shared with opportunities), email (validated, lowercased), mobile (10–15 digits), `role_in_buying`/`preferred_communication` (schema enums), designation, department, is_primary, is_decision_maker.
+  - Precheck `contactDuplicateCheck`: same email or mobile → ask; same full name at the same account → ask; at another account → note; `confirmNew` → note. The contact model has `mobile` only, so the route's phone check never matches.
+- **`create_sales_order`** (sales):
+  - Calls the canonical `POST /api/sales/sales-orders` (the one the UI uses; `/orders` and `/sale-orders` are not used) via `createSalesOrderViaRoute`.
+  - The route builds named fields, numbers the order and computes totals; it doesn't check the customer's workspace, takes status/number/salesperson from input, and writes no audit.
+  - So the action resolves the customer in this workspace (`resolveCustomer`), sends normalised lines, **status "draft"**, no number or salesperson, and writes the `CrmAuditLog` "SaleOrder" entry.
+  - The preview uses the route's own totals inputs; the tool shares `draftDocument()` (asks for missing prices, gives a dependent-step summary).
+- Shared: `createViaRoute()` in `routeAdapter.ts` (403/409 mapping and scope check) for contacts and sales orders.
+- Tests (5):
+  - contact create with stripping, audit, verify and run once;
+  - contact invalid input, other workspace's account, duplicates (email, name+account), permission;
+  - sales order draft, with a double confirm creating one order, injected status/number/salesperson stripped, audit, and verify workspace-scoped;
+  - sales order missing price, other workspace's customer, finance role, cancel, and a dependent total equal to the saved total;
+  - Command Center exclusion.
+- Regression: commandActions, actionManifest, reportAudit20261024 65/65.
+
+## Phase 4 batches 1-2: inventory and purchasing reads (2026-10-30)
+- **`modules/inventory.ts`** (module `inventory`: inventory, admin, master-admin):
+  - `inventory_lookup` (generic `lookupTool`) over products (name, code, sale price, cost, purchasable, status), warehouses, inventory items (quantity, reorder level, warehouse), receipts / deliveries / internal transfers (`StockTransfer` with `header.operationType` incoming/outgoing/internal, lines, `partnerId` link) and stock moves (type, status, lines).
+  - `stock_level`: on-hand per product via the existing `getOnHandQuantity` (`lib/inventory/stockGuard.ts`), i.e. the signed `Stock` ledger total that `GET /api/inventory/stock` uses. The system has no per-warehouse on-hand.
+- **`modules/finance.ts`** (module `finance`, like `/api/finance/purchase-orders`):
+  - `purchase_lookup` over purchase orders (number, date, total, status, lines with `productQty`/`receivedQty` for pending receipts, `supplierId` link, filterable by supplier name).
+  - `supplier_lookup`: suppliers = Customer records that purchase orders point at (`PurchaseOrder.partnerId → Customer`; the admin `Vendor` register is a separate entity and not used), with purchase-order and open-order counts.
+- `lookup.ts`: `EntitySpec.filter`, fixed conditions per record type (the workspace filter is always applied on top).
+- **Entry points:**
+  - `app/api/inventory/ai-assistant` and `app/api/finance/ai-assistant` call `tryErpAssistant({ brainOnly: true })` **only when `AI_BRAIN_ENABLED === "true"`** (with the flag off they never call it, which keeps `financeAiRoute.test` intact).
+  - In Finance, it comes after the existing P&L and accounting-action paths.
+  - `erpAssistant.ts` keeps the `inventory` chat module for Brain-only requests (like CRM).
+  - Plan buttons are not rendered on those pages yet (users can type "confirm plan").
+- Tests (4):
+  - warehouses/products/receipts vs deliveries, workspace-scoped;
+  - stock level = ledger sum (50 − 12 − 3 = 35), other workspace excluded, sales role refused;
+  - purchase orders by supplier name with receipt progress, supplier counts, inventory role refused;
+  - Inventory chat: off → untouched, on → inventory tools.
+  - Role test updated: admin +4 tools, finance = purchasing reads + search, inventory = inventory reads + search.
+- Regression: assistantMemoryTransparency, chatHistoryIsolation, financeAiRoute, inventoryAiRouteGating, erpProposalLifecycle, erpAcceptanceSequence 80/80. Type check 0 errors; brain 74/74.
+- Not yet run against the real model.
+
 ## Phase 3b plan (in progress)
 Inspected for planning only:
 - `lib/sales/createQuote.ts` exports `createSalesQuote(tenantId, userId, body)`, an existing service.
@@ -460,8 +502,8 @@ Order:
 Each step: review checklist (section 5 of the original plan), `crmPermissions` mirrored from the route's `requireRole` for POST, tests per "How to add a module", one real-model pilot run at the end.
 
 ## Next step
-1. User: commit accounts.
-2. Phase 3b item 3b: `create_contact`.
+1. User: commit Phase 3b completion + Phase 4 reads.
+2. Phase 4 batch 3-5, each after reviewing its existing route: purchase-order creation (`POST /api/finance/purchase-orders`), goods receipt against a PO, stock adjustment (always confirmed, with the existing negative-stock guard).
 
 ## Counts
 503 API routes, 364 with write methods, 83 with DELETE; 12 `COMMAND_ACTIONS` (11 Command Center + `create_quote` brainOnly; Brain uses 7; `delete_lead`, `delete_ledger`, `update_user_role`, `create_journal_entry`, `create_employee`, `create_ledger` not exposed).

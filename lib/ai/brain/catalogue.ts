@@ -9,6 +9,8 @@ import type { BrainModule, BrainScope, ReadTool, WriteTool } from "./tools";
 import { shared } from "./modules/shared";
 import { sales } from "./modules/sales";
 import { crm } from "./modules/crm";
+import { inventory } from "./modules/inventory";
+import { finance } from "./modules/finance";
 
 /**
  * The AI brain's capability catalogue: the ONLY tools the model is offered. Each ERP module registers its reviewed
@@ -17,7 +19,7 @@ import { crm } from "./modules/crm";
  */
 export type { BrainScope, WriteTool };
 
-const BRAIN_MODULES: BrainModule[] = [shared, sales, crm];
+const BRAIN_MODULES: BrainModule[] = [shared, sales, crm, inventory, finance];
 
 export const READ_TOOLS: Record<string, ReadTool> = {};
 export const WRITE_TOOLS: Record<string, WriteTool> = {};

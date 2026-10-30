@@ -6,9 +6,11 @@ import CrmAccount from "@/models/crm/Account";
 import CrmCase from "@/models/crm/Case";
 import CrmCampaign from "@/models/crm/Campaign";
 import CrmContract from "@/models/crm/Contract";
+import CrmContact from "@/models/crm/Contact";
 import { lookupTool } from "../lookup";
 import { text, REF_NOTE, exists, type BrainModule } from "../tools";
 import { findAccountDuplicates } from "@/lib/ai/customerDuplicates";
+import { escapeRegex } from "@/lib/ai/erpQuery";
 
 export const crm: BrainModule = {
   module: "crm",
@@ -41,6 +43,29 @@ export const crm: BrainModule = {
     }),
   },
   write: {
+    create_contact: {
+      action: "create_contact",
+      crmPermissions: ["contact.create", "contact.write"], // as POST /api/crm/contacts
+      precheck: (args, scope) => contactDuplicateCheck(args, scope.tenantId),
+      verify: async (id, _args, tenantId) => Boolean(await CrmContact.exists({ _id: id, tenantId })),
+      spec: {
+        name: "create_contact",
+        description: "Create a CRM contact (a person) at an existing CRM account. If a matching contact already exists you will be told; then ask the user.",
+        parameters: {
+          type: "object",
+          properties: {
+            first_name: text("First name"), last_name: text("Last name"),
+            accountName: text("Existing CRM account's exact name"), accountId: text(`CRM account id, if known. ${REF_NOTE}`),
+            email: text("Email"), mobile: text("Mobile number"), designation: text("Job title"), department: text("Department"),
+            role_in_buying: { type: "string", enum: (CrmContact.schema.path("role_in_buying") as any).enumValues },
+            preferred_communication: { type: "string", enum: (CrmContact.schema.path("preferred_communication") as any).enumValues },
+            is_primary: { type: "boolean" }, is_decision_maker: { type: "boolean" },
+            confirmNew: { type: "boolean", description: "Set true ONLY if the user, after being told about a matching contact, explicitly said this is a different person." },
+          },
+          required: ["first_name", "last_name"], additionalProperties: false,
+        },
+      },
+    },
     create_account: {
       action: "create_account",
       crmPermissions: ["account.create", "account.write"], // as POST /api/crm/accounts
@@ -146,4 +171,30 @@ async function accountDuplicateCheck(args: Record<string, any>, tenantId: string
   if (args.confirmNew === true) return { note: `(You confirmed this is a separate account from:\n${shown})` };
   if (matches.every((m) => m.differs)) return { note: `(A similarly named account exists with a different tax id or website, so this creates a separate account:\n${shown})` };
   return { ask: `An account that looks the same already exists in your workspace:\n${shown}\nDo you mean this existing account, or should I create a separate new one?` };
+}
+
+/**
+ * Likely existing contacts in THIS workspace (read-only; never merged or changed). Same email or mobile → ask (the
+ * route itself refuses an exact email duplicate); same full name at the same account → ask; at another account → note.
+ */
+async function contactDuplicateCheck(args: Record<string, any>, tenantId: string): Promise<{ ask?: string; note?: string } | undefined> {
+  const email = String(args.email ?? "").trim().toLowerCase();
+  const mobile = String(args.mobile ?? "").replace(/\D/g, "").slice(-10);
+  const first = String(args.first_name ?? "").trim(), last = String(args.last_name ?? "").trim();
+  const or: Record<string, unknown>[] = [];
+  if (email) or.push({ email: { $regex: `^${escapeRegex(email)}$`, $options: "i" } });
+  if (mobile.length === 10) or.push({ mobile: { $regex: `${mobile.split("").join("\D*")}$` } });
+  if (first && last) or.push({ first_name: { $regex: `^${escapeRegex(first)}$`, $options: "i" }, last_name: { $regex: `^${escapeRegex(last)}$`, $options: "i" } });
+  if (!or.length) return undefined;
+  const rows = await CrmContact.find({ tenantId, $or: or }).populate("account_id", "company_name").select("first_name last_name email mobile account_id").limit(20).maxTimeMS(5000).lean<any[]>();
+  if (!rows.length) return undefined;
+  const sameAccount = (c: any) => (args.accountName && String(c.account_id?.company_name ?? "").toLowerCase() === String(args.accountName).trim().toLowerCase()) || (args.accountId && String(c.account_id?._id) === String(args.accountId));
+  const matches = rows.map((c) => {
+    const reason = email && String(c.email ?? "").toLowerCase() === email ? "same email" : mobile.length === 10 && String(c.mobile ?? "").replace(/\D/g, "").slice(-10) === mobile ? "same mobile" : sameAccount(c) ? "same name, same account" : "same name";
+    return { reason, line: `- ${c.first_name} ${c.last_name}${c.account_id?.company_name ? ` (${c.account_id.company_name})` : ""}${c.email ? `, ${c.email}` : ""}${c.mobile ? `, ${c.mobile}` : ""} (${reason})` };
+  });
+  const shown = matches.slice(0, 3).map((m) => m.line).join("\n");
+  if (args.confirmNew === true) return { note: `(You confirmed this is a different person from:\n${shown})` };
+  if (matches.every((m) => m.reason === "same name")) return { note: `(A contact with the same name exists at another account:\n${shown})` };
+  return { ask: `A contact that looks the same already exists in your workspace:\n${shown}\nDo you mean this existing contact, or should I create a separate new one?` };
 }

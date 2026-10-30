@@ -80,7 +80,7 @@ export async function tryErpAssistant(input: { text: string; tenantId: string; u
   // controls. With the brain switch off they get null immediately, so their existing behaviour is untouched.
   if (input.brainOnly && process.env.AI_BRAIN_ENABLED !== "true") return null;
   await connectDB();
-  const chatModule: AiModule = input.module === "admin" || input.module === "finance" || (input.brainOnly && input.module === "crm") ? input.module : "sales";
+  const chatModule: AiModule = input.module === "admin" || input.module === "finance" || (input.brainOnly && (input.module === "crm" || input.module === "inventory")) ? input.module : "sales";
   const conversationId = input.conversationId || randomUUID();
   // Threads are keyed by { tenantId, conversationId } (unique index), never by module: a thread resumed from another
   // module's screen must still see its own pending proposals.

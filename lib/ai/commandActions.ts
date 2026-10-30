@@ -30,11 +30,12 @@ import { resolveEntitlements } from "@/lib/platform/entitlements/resolve";
 import { SalesInvoice } from "@/models/sales/SalesInvoice";
 import { computeInvoiceTotals } from "@/lib/sales/invoiceMath";
 import { generateInvoiceNumber } from "@/lib/sales/invoiceNumbering";
-import { SALES_INVOICE_STATUS, DOCUMENT_STATUS, QUOTE_STATUS } from "@/lib/constants/statuses";
+import { SALES_INVOICE_STATUS, DOCUMENT_STATUS, QUOTE_STATUS, SALES_ORDER_STATUS } from "@/lib/constants/statuses";
 import { createSalesQuote } from "@/lib/sales/createQuote";
 import CrmAccount from "@/models/crm/Account";
 import CrmOpportunity from "@/models/crm/Opportunity";
-import { createOpportunityViaRoute, createAccountViaRoute } from "@/lib/ai/brain/routeAdapter";
+import { createOpportunityViaRoute, createAccountViaRoute, createContactViaRoute, createSalesOrderViaRoute } from "@/lib/ai/brain/routeAdapter";
+import CrmContact from "@/models/crm/Contact";
 
 /** No discounts, charges or round-off: the same totals inputs for a quote's preview and for createSalesQuote. */
 const QUOTE_TOTALS_OPTIONS = { itemLevelDiscountPercent: 0, additionalCharges: [], extraDiscount: 0, extraDiscountMode: "amount" as const, roundOff: false };
@@ -518,6 +519,64 @@ export const COMMAND_ACTIONS: Record<string, CommandActionDef> = {
     },
   },
 
+  // ── CRM: create a contact (AI Brain only) ────────────────────────────────────
+  // Runs the existing POST /api/crm/contacts in-process as the user; the route writes no audit, so this action does.
+  create_contact: {
+    module: "crm",
+    destructive: false,
+    brainOnly: true,
+    async buildPreview(params, tenantId) {
+      await connectDB();
+      const { account, body } = await contactBody(params, tenantId);
+      const details = [body.designation, body.email, body.mobile, body.role_in_buying].filter(Boolean).join(", ");
+      return { summary: `Create a CRM contact "${body.first_name} ${body.last_name}" at "${account}"${details ? ` (${details})` : ""}.`, preview: { account, ...body, account_id: undefined } };
+    },
+    async execute(params, tenantId, userId) {
+      await connectDB();
+      const { body } = await contactBody(params, tenantId);
+      const contact = await createContactViaRoute(body, { tenantId, userId });
+      await CrmAuditLog.create({ tenantId, user_id: userId, action: "created", record_type: "Contact", record_id: contact._id, new_value: `${body.first_name} ${body.last_name}` });
+      return { resultRef: String(contact._id), result: contact };
+    },
+  },
+
+  // ── Sales: create a DRAFT sales order (AI Brain only) ────────────────────────
+  // Runs the existing POST /api/sales/sales-orders in-process (its numbering and totals) with status fixed to draft,
+  // a customer checked in this workspace and normalised lines. The route writes no audit, so this action does.
+  create_sales_order: {
+    module: "sales",
+    destructive: false,
+    brainOnly: true,
+    async buildPreview(params, tenantId) {
+      await connectDB();
+      const customer: any = await resolveCustomer(params, tenantId);
+      const lineItems = normalizeInvoiceLines(params);
+      if (lineItems.length === 0) throw new CommandActionError("At least one line item is required (e.g. an item name, quantity and price).");
+      const totals = salesOrderTotals(lineItems);
+      return {
+        summary: `Create a DRAFT sales order for "${customer.__name}": ${lineItems.map((l) => `${l.qty} × ${l.name} at ₹${l.unitPrice.toLocaleString("en-IN")}${l.taxRate ? ` + ${l.taxRate}% GST` : ""}`).join("; ")}. Total ₹${totals.totalAmount.toLocaleString("en-IN")}. Saved as a draft; nothing is confirmed or shipped.`,
+        preview: { customer: customer.__name, lineItems: lineItems.map((l) => ({ name: l.name, qty: l.qty, unitPrice: l.unitPrice, taxRate: l.taxRate })), totalAmount: totals.totalAmount, status: "draft" },
+      };
+    },
+    async execute(params, tenantId, userId) {
+      await connectDB();
+      const customer: any = await resolveCustomer(params, tenantId);
+      const lineItems = normalizeInvoiceLines(params);
+      if (lineItems.length === 0) throw new CommandActionError("At least one line item is required.");
+      const body: Record<string, unknown> = { customerId: String(customer._id), lineItems, status: SALES_ORDER_STATUS.DRAFT };
+      if (params?.referenceNumber) body.referenceNumber = String(params.referenceNumber).slice(0, 100);
+      if (params?.customerNotes) body.customerNotes = String(params.customerNotes).slice(0, 1000);
+      if (params?.expectedShipmentDate) {
+        const d = String(params.expectedShipmentDate);
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || Number.isNaN(new Date(d).getTime())) throw new CommandActionError("The expected shipment date must be a date (YYYY-MM-DD).");
+        body.expectedShipmentDate = d;
+      }
+      const order: any = await createSalesOrderViaRoute(body, { tenantId });
+      await CrmAuditLog.create({ tenantId, user_id: userId, action: "created", record_type: "SaleOrder", record_id: order._id, new_value: `${order.header?.name ?? ""} (${customer.__name})` });
+      return { resultRef: String(order._id), result: order };
+    },
+  },
+
   // ── Finance: draft a balanced journal entry / financial record ──────────────
   // The AI proposes a balanced set of debit/credit lines against REAL ledgers;
   // the entry is created as a DRAFT for the user to review and post from the
@@ -804,6 +863,58 @@ function customerDiffs(customer: any, changes: Partial<Record<CustomerUpdateFiel
 }
 
 // ── Invoice helpers ──────────────────────────────────────────────────────────
+/** A CRM account in THIS workspace, by id or exact (unique) name. */
+async function resolveCrmAccount(params: any, tenantId: string, what: string): Promise<{ _id: unknown; company_name: string }> {
+  if (params?.accountId) {
+    if (!mongoose.isValidObjectId(params.accountId)) throw new CommandActionError("Account not found in your workspace.");
+    const byId: any = await CrmAccount.findOne({ _id: params.accountId, tenantId }).select("company_name").lean();
+    if (!byId) throw new CommandActionError("Account not found in your workspace.");
+    return byId;
+  }
+  const nameQ = String(params?.accountName ?? "").trim();
+  if (!nameQ) throw new CommandActionError(`Which CRM account is this ${what} for?`);
+  const matches: any[] = await CrmAccount.find({ tenantId, company_name: new RegExp(`^${escapeRegex(nameQ)}$`, "i") }).select("company_name").limit(2).lean();
+  if (matches.length === 0) throw new CommandActionError(`No CRM account named "${nameQ}" was found in your workspace.`);
+  if (matches.length > 1) throw new CommandActionError(`More than one account is named "${nameQ}". Please be more specific.`);
+  return matches[0];
+}
+
+/**
+ * The ONLY body sent to POST /api/crm/contacts from the Brain: allowlisted fields, enums checked against the schema,
+ * the account resolved in this workspace. tenantId and createdBy are set by the route from the session.
+ */
+async function contactBody(params: any, tenantId: string): Promise<{ account: string; body: Record<string, unknown> }> {
+  const first = String(params?.first_name ?? "").trim().slice(0, 100);
+  const last = String(params?.last_name ?? "").trim().slice(0, 100);
+  if (!first || !last) throw new CommandActionError("What is the contact's first and last name?");
+  const account = await resolveCrmAccount(params, tenantId, "contact");
+  const body: Record<string, unknown> = { first_name: first, last_name: last, account_id: String(account._id) };
+  if (params?.email) {
+    const email = String(params.email).trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new CommandActionError("The email address doesn't look valid.");
+    body.email = email;
+  }
+  if (params?.mobile) {
+    const digits = String(params.mobile).replace(/\D/g, "");
+    if (digits.length < 10 || digits.length > 15) throw new CommandActionError("The mobile number should have 10–15 digits.");
+    body.mobile = String(params.mobile).trim().slice(0, 20);
+  }
+  for (const field of ["role_in_buying", "preferred_communication"]) {
+    if (!params?.[field]) continue;
+    const allowed: string[] = (CrmContact.schema.path(field) as any).enumValues;
+    const value = allowed.find((v) => v.toLowerCase() === String(params[field]).toLowerCase());
+    if (!value) throw new CommandActionError(`The contact's ${field.replace(/_/g, " ")} must be one of: ${allowed.join(", ")}.`);
+    body[field] = value;
+  }
+  for (const k of ["designation", "department"]) if (params?.[k]) body[k] = String(params[k]).trim().slice(0, 100);
+  for (const k of ["is_primary", "is_decision_maker"]) if (params?.[k] !== undefined) body[k] = params[k] === true;
+  return { account: account.company_name, body };
+}
+
+/** Same totals inputs POST /api/sales/sales-orders uses (no extra discount, no TDS/TCS), so the plan shows what is saved. */
+const salesOrderTotals = (lineItems: ReturnType<typeof normalizeInvoiceLines>) =>
+  computeInvoiceTotals({ lineItems, extraDiscount: 0, extraDiscountMode: "amount", tdsRate: 0, tcsRate: 0 } as any);
+
 /**
  * The ONLY body sent to POST /api/crm/opportunities from the Brain: allowlisted fields, validated against the schema,
  * with the account resolved inside this workspace. tenantId, createdBy and owner are set by the route from the session.
@@ -811,19 +922,7 @@ function customerDiffs(customer: any, changes: Partial<Record<CustomerUpdateFiel
 async function opportunityBody(params: any, tenantId: string): Promise<{ account: string; body: Record<string, unknown> }> {
   const dealName = String(params?.deal_name ?? params?.name ?? "").trim().slice(0, 200);
   if (!dealName) throw new CommandActionError("What should the opportunity be called?");
-  let account: any;
-  if (params?.accountId) {
-    if (!mongoose.isValidObjectId(params.accountId)) throw new CommandActionError("Account not found in your workspace.");
-    account = await CrmAccount.findOne({ _id: params.accountId, tenantId }).select("company_name").lean();
-    if (!account) throw new CommandActionError("Account not found in your workspace.");
-  } else {
-    const nameQ = String(params?.accountName ?? "").trim();
-    if (!nameQ) throw new CommandActionError("Which CRM account is this opportunity for?");
-    const matches = await CrmAccount.find({ tenantId, company_name: new RegExp(`^${escapeRegex(nameQ)}$`, "i") }).select("company_name").limit(2).lean();
-    if (matches.length === 0) throw new CommandActionError(`No CRM account named "${nameQ}" was found in your workspace.`);
-    if (matches.length > 1) throw new CommandActionError(`More than one account is named "${nameQ}". Please be more specific.`);
-    account = matches[0];
-  }
+  const account = await resolveCrmAccount(params, tenantId, "opportunity");
   const body: Record<string, unknown> = { deal_name: dealName, account_id: String(account._id) };
   if (params?.amount !== undefined) {
     const amount = Number(params.amount);

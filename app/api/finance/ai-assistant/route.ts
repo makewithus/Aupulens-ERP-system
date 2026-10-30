@@ -99,6 +99,18 @@ export async function POST(request: NextRequest) {
       }
     }
 
+    // AI brain (feature-flagged): not called at all while the brain is off, so this route behaves exactly as before.
+    if (process.env.AI_BRAIN_ENABLED === "true" && !imageDataUrls.length && !docTexts.length) {
+      let erp: Awaited<ReturnType<typeof tryErpAssistant>>;
+      try {
+        erp = await tryErpAssistant({ text: message, tenantId, userId, role: session.user.role, module: "finance", conversationId, requestId, brainOnly: true });
+      } catch (error) {
+        const failure = safeErpError(error, requestId);
+        return NextResponse.json({ ...failure.body, response: failure.body.message, conversationId }, { status: failure.status });
+      }
+      if (erp) return NextResponse.json({ response: erp.message, conversationId: erp.conversationId, actions: erp.actions });
+    }
+
     // Fetch finance-specific data
     const data = await fetchFinanceData(tenantId);
     const { tier, aiSettings } = await resolveTenantAiSettings(tenantId);

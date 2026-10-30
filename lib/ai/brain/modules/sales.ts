@@ -5,6 +5,7 @@ import { computeInvoiceTotals } from "@/lib/sales/invoiceMath";
 import Customer from "@/models/sales/Customer";
 import { SalesInvoice } from "@/models/sales/SalesInvoice";
 import SalesQuotation from "@/models/sales/SalesQuotation";
+import SaleOrder from "@/models/sales/SaleOrder";
 import Payment from "@/models/sales/Payment";
 import Subscription from "@/models/sales/Subscription";
 import DeliveryChallan from "@/models/sales/DeliveryChallan";
@@ -162,6 +163,23 @@ export const sales: BrainModule = {
         parameters: {
           type: "object",
           properties: { customerName: text("Existing customer's exact name"), customerId: text(`Customer id, if known. ${REF_NOTE}`), lineItems: LINE_ITEMS, reference: text("Reference"), notes: text("Notes") },
+          required: ["lineItems"], additionalProperties: false,
+        },
+      },
+    },
+    create_sales_order: {
+      action: "create_sales_order",
+      ...draftDocument("sales order", "nothing is confirmed or shipped"),
+      verify: async (id, _args, tenantId) => (await SaleOrder.findOne({ _id: id, tenantId }).select("salesOrderStatus").lean<{ salesOrderStatus?: string }>())?.salesOrderStatus === "draft",
+      spec: {
+        name: "create_sales_order",
+        description: "Create a DRAFT sales order for a customer. It is saved as a draft for the user to review; nothing is confirmed or shipped.",
+        parameters: {
+          type: "object",
+          properties: {
+            customerName: text("Existing customer's exact name"), customerId: text(`Customer id, if known. ${REF_NOTE}`), lineItems: LINE_ITEMS,
+            referenceNumber: text("Customer's order reference"), expectedShipmentDate: text("YYYY-MM-DD"), customerNotes: text("Notes for the customer"),
+          },
           required: ["lineItems"], additionalProperties: false,
         },
       },
