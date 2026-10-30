@@ -31,6 +31,12 @@ export const crm: BrainModule = {
       task: { model: CrmTask, search: ["title"], statusField: "status", dateField: "due_date", sort: { due_date: 1 },
         fields: { title: "title", category: "category", priority: "priority", status: "status", dueDate: "due_date" },
         links: { leadId: "linked_lead_id", accountId: "linked_account_id", opportunityId: "linked_opportunity_id", caseId: "linked_case_id" } },
+    }, {
+      accountId: { model: CrmAccount, search: ["company_name"] },
+      leadId: { model: CrmLead, search: ["lead_name", "company_name"] },
+      opportunityId: { model: CrmOpportunity, search: ["deal_name"] },
+      campaignId: { model: CrmCampaign, search: ["campaign_name", "campaign_code"] },
+      caseId: { model: CrmCase, search: ["case_number", "title"] },
     }),
   },
   write: {
@@ -67,7 +73,7 @@ export const crm: BrainModule = {
       verify: exists(CrmTask),
       spec: {
         name: "create_task",
-        description: "Create a follow-up task assigned to the current user.",
+        description: "Create a follow-up task or reminder assigned to the current user. Only a title is required: put who or what it is about in the title. Link a lead only if one is already known; if none is found, still create the task without it. Never ask the user to create a lead or account first.",
         parameters: {
           type: "object",
           properties: { title: text("What to do"), dueInDays: { type: "number", description: "Days from today until due" }, priority: { type: "string", enum: ["Low", "Medium", "High"] }, leadId: text(`Related lead id, optional. ${REF_NOTE}`) },

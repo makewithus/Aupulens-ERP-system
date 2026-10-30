@@ -21,6 +21,9 @@ export interface EntitySpec {
   sort?: Record<string, 1 | -1>;
 }
 
+/** Records a link key points at, so `linkedTo {field, name}` can be resolved by name. Same module as the tool. */
+export type LinkTargets = Record<string, { model: mongoose.Model<any>; search: string[] }>;
+
 const get = (doc: any, path: string) => path.split(".").reduce((v, k) => v?.[k], doc);
 const plain = (v: unknown) => (v instanceof Date ? v.toISOString().slice(0, 10) : v instanceof mongoose.Types.ObjectId ? String(v) : v);
 const day = (s: unknown, endOfDay = false) => {
@@ -29,7 +32,7 @@ const day = (s: unknown, endOfDay = false) => {
   return Number.isNaN(d.getTime()) ? undefined : d;
 };
 
-export function lookupTool(name: string, description: string, entities: Record<string, EntitySpec>): ReadTool {
+export function lookupTool(name: string, description: string, entities: Record<string, EntitySpec>, targets: LinkTargets = {}): ReadTool {
   const linkKeys = [...new Set(Object.values(entities).flatMap((e) => Object.keys(e.links ?? {})))];
   return {
     spec: {
@@ -44,7 +47,7 @@ export function lookupTool(name: string, description: string, entities: Record<s
           status: text("Status or stage, exactly as the ERP names it"),
           dateFrom: text("YYYY-MM-DD"),
           dateTo: text("YYYY-MM-DD"),
-          ...(linkKeys.length ? { linkedTo: { type: "object", properties: { field: { type: "string", enum: linkKeys }, id: text("Linked record id") }, additionalProperties: false } } : {}),
+          ...(linkKeys.length ? { linkedTo: { type: "object", description: "Records linked to another record: give its id, or its name to look it up", properties: { field: { type: "string", enum: linkKeys }, id: text("Linked record id"), name: text("Linked record name, if the id is unknown") }, additionalProperties: false } } : {}),
         },
         required: ["entity"],
         additionalProperties: false,
@@ -54,10 +57,8 @@ export function lookupTool(name: string, description: string, entities: Record<s
       const spec = entities[args.entity];
       if (!spec) return { error: `Unknown record type. Use one of: ${Object.keys(entities).join(", ")}.` };
       const query: Record<string, unknown> = { tenantId: scope.tenantId }; // always scoped to the user's own workspace
-      if (args.name) {
-        const rx = { $regex: escapeRegex(String(args.name).slice(0, 100)), $options: "i" };
-        query.$or = spec.search.map((f) => ({ [f]: rx }));
-      }
+      const rxOf = (s: unknown) => ({ $regex: escapeRegex(String(s).slice(0, 100)), $options: "i" });
+      if (args.name) query.$or = spec.search.map((f) => ({ [f]: rxOf(args.name) }));
       if (args.status) {
         const allowed: string[] = spec.statusField ? ((spec.model.schema.path(spec.statusField) as any)?.enumValues ?? []) : [];
         const match = allowed.find((s) => s.toLowerCase() === String(args.status).toLowerCase());
@@ -74,8 +75,17 @@ export function lookupTool(name: string, description: string, entities: Record<s
       if (args.linkedTo?.field) {
         const path = spec.links?.[args.linkedTo.field];
         if (!path) return { error: `${args.entity} records can't be filtered by ${args.linkedTo.field}.` };
-        if (!mongoose.isValidObjectId(args.linkedTo.id)) return { error: "linkedTo.id must be a record id from an earlier lookup." };
-        query[path] = new mongoose.Types.ObjectId(String(args.linkedTo.id));
+        if (args.linkedTo.id) {
+          if (!mongoose.isValidObjectId(args.linkedTo.id)) return { error: "linkedTo.id must be a record id from an earlier lookup." };
+          query[path] = new mongoose.Types.ObjectId(String(args.linkedTo.id));
+        } else {
+          const target = targets[args.linkedTo.field];
+          if (!target || !args.linkedTo.name) return { error: `Give linkedTo.id (from an earlier lookup)${target ? " or linkedTo.name" : ""}.` };
+          // Resolved inside the user's own workspace only.
+          const ids = await target.model.find({ tenantId: scope.tenantId, $or: target.search.map((f) => ({ [f]: rxOf(args.linkedTo.name) })) }).select("_id").limit(25).maxTimeMS(5000).lean();
+          if (!ids.length) return { error: `No ${args.linkedTo.field.replace(/Id$/, "")} matching "${String(args.linkedTo.name).slice(0, 100)}" was found.` };
+          query[path] = { $in: ids.map((d: any) => d._id) };
+        }
       }
 
       if (args.operation === "sum") {
@@ -95,7 +105,9 @@ export function lookupTool(name: string, description: string, entities: Record<s
         }
         return row;
       });
-      return readResult(args.entity, rows, total);
+      const result = readResult(args.entity, rows, total);
+      if (!total && args.name && spec.links) result.note = `No ${args.entity} matched "${String(args.name).slice(0, 100)}" in its own fields (${spec.search.join(", ")}). To filter by a related record's name, use linkedTo {field, name}.`;
+      return result;
     },
   };
 }

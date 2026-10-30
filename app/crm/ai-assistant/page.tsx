@@ -243,7 +243,8 @@ export default function CRMAIAssistantPage() {
             .concat({
               id: (Date.now() + 1).toString(),
               role: "assistant",
-              content: `Error: ${data?.error || "Server error"}`,
+              // Assistant refusals (e.g. a missing CRM permission) are written for the user: show them as replies, as the Sales page does.
+              content: data?.handled && data?.message ? data.message : `Error: ${data?.error || "Server error"}`,
               timestamp: new Date(),
             }),
         );

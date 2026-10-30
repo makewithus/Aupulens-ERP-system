@@ -21,6 +21,13 @@ export interface WriteTool {
   action: keyof typeof COMMAND_ACTIONS;
   /** CRM tools only: the same OR-list of permissions the CRM route passes to requireRole (lib/crm/rbac). */
   crmPermissions?: string[];
+  /**
+   * Extra checks run at planning AND again just before execution (earlier-step refs resolved by then). `ask` stops:
+   * at planning the user gets the question, at execution the step fails. `note` is added to the plan summary.
+   */
+  precheck?: (args: Record<string, any>, scope: BrainScope) => Promise<{ ask?: string; note?: string } | undefined>;
+  /** Plan summary for a step that uses a record created by an earlier step (its normal preview can't run yet). */
+  describeDependent?: (args: Record<string, any>, refLabel: (value: unknown) => string | undefined) => string;
   /** Confirms the persisted outcome before a step is reported as done. */
   verify: (resultRef: string, args: Record<string, any>, tenantId: string) => Promise<boolean>;
 }
@@ -30,7 +37,7 @@ export interface WriteTool {
  * approved fields, and any field ending in `Id` (customerId, productId…) links to a record in another tool.
  */
 export type ReadRow = { id: string } & Record<string, unknown>;
-export interface ReadResult { entity: string; total: number; rows: ReadRow[]; truncated: boolean; sum?: number }
+export interface ReadResult { entity: string; total: number; rows: ReadRow[]; truncated: boolean; sum?: number; note?: string }
 
 export const MAX_READ_ROWS = 10;
 export const readResult = (entity: string, rows: ReadRow[], total = rows.length, extra: { sum?: number } = {}): ReadResult => ({

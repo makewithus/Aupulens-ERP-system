@@ -13,7 +13,10 @@ export const shared: BrainModule = {
       },
       async run(args, scope) {
         const { results } = await runCombinedSearch(scope.tenantId, scope.role, String(args.term ?? "").slice(0, 200));
-        return readResult("search", results.map((r) => ({ id: r.id, type: r.type, title: r.title, subtitle: r.subtitle })));
+        const found = readResult("search", results.map((r) => ({ id: r.id, type: r.type, title: r.title, subtitle: r.subtitle })));
+        // Universal search covers different record types per role (e.g. no leads for the crm role), so empty is not "doesn't exist".
+        if (!results.length) found.note = "Keyword search doesn't cover every record type for every role. Before saying a record doesn't exist, check the module lookups (erp_query, sales_lookup, crm_lookup).";
+        return found;
       },
     },
   },

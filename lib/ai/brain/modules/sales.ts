@@ -1,12 +1,16 @@
 import { executeErpQuery, customerName } from "@/lib/ai/erpQuery";
+import { findCustomerDuplicates } from "@/lib/ai/customerDuplicates";
+import { normalizeInvoiceLines } from "@/lib/ai/commandActions";
+import { computeInvoiceTotals } from "@/lib/sales/invoiceMath";
 import Customer from "@/models/sales/Customer";
 import { SalesInvoice } from "@/models/sales/SalesInvoice";
+import SalesQuotation from "@/models/sales/SalesQuotation";
 import Payment from "@/models/sales/Payment";
 import Subscription from "@/models/sales/Subscription";
 import DeliveryChallan from "@/models/sales/DeliveryChallan";
 import { lookupTool } from "../lookup";
 import { getCustomerViaRoute } from "../routeAdapter";
-import { text, REF_NOTE, exists, idOf, readResult, type BrainModule } from "../tools";
+import { text, REF_NOTE, exists, idOf, readResult, type BrainModule, type WriteTool } from "../tools";
 
 const summariseRow = (r: any) => ({
   id: String(r._id),
@@ -18,6 +22,55 @@ const summariseRow = (r: any) => ({
   status: r.status || r.salesOrderStatus,
 });
 
+/** Brain decision on likely existing customers (shared rule: lib/ai/customerDuplicates.ts). Never merges or changes them. */
+async function customerDuplicateCheck(args: Record<string, any>, tenantId: string): Promise<{ ask?: string; note?: string } | undefined> {
+  const matches = await findCustomerDuplicates(args, tenantId);
+  if (!matches.length) return undefined;
+  const shown = matches.slice(0, 3).map((m) => m.line).join("\n");
+  if (args.confirmNew === true) return { note: `(You confirmed this is a separate customer from:\n${shown})` };
+  if (matches.every((m) => m.differs)) return { note: `(Another customer with this name exists with different contact details, so this creates a separate customer:\n${shown})` };
+  return { ask: `A customer that looks the same already exists in your workspace:\n${shown}\nDo you mean this existing customer, or should I create a separate new customer?` };
+}
+
+const rupees = (n: number) => `₹${n.toLocaleString("en-IN")}`;
+
+const LINE_ITEMS = {
+  type: "array",
+  items: { type: "object", properties: { name: text("Item"), qty: { type: "number" }, unitPrice: { type: "number" }, taxRate: { type: "number", description: "GST %" } }, required: ["name", "qty", "unitPrice"], additionalProperties: false },
+};
+
+/**
+ * Shared by draft invoices and quotes, whose actions both use normalizeInvoiceLines + computeInvoiceTotals. Those
+ * default a missing price to ₹0, quantity to 1 and GST to 0%, so: ask for the customer and prices, say what was
+ * defaulted, and summarise a dependent step with the same totals the action will save.
+ */
+function draftDocument(kind: string, tail: string): Pick<WriteTool, "precheck" | "describeDependent"> {
+  return {
+    async precheck(args) {
+      if (!args.customerId && !args.customerName) return { ask: `Which customer is this ${kind} for?` };
+      const lines: any[] = Array.isArray(args.lineItems) ? args.lineItems : [];
+      if (!lines.length) return { ask: `Which items should the ${kind} include (name, quantity and price)?` };
+      const unpriced = lines.filter((l) => !(Number(l?.unitPrice) > 0)).map((l) => l?.name || "an item");
+      if (unpriced.length) return { ask: `What is the unit price for ${unpriced.join(", ")}?` };
+      const noTax = lines.filter((l) => l?.taxRate === undefined).map((l) => l.name);
+      const noQty = lines.filter((l) => l?.qty === undefined).map((l) => l.name);
+      const notes = [noTax.length && `GST not given for ${noTax.join(", ")}: saved as 0%.`, noQty.length && `Quantity not given for ${noQty.join(", ")}: 1 will be used.`].filter(Boolean);
+      return notes.length ? { note: `(${notes.join(" ")})` } : undefined;
+    },
+    describeDependent(args, refLabel) {
+      const customer = refLabel(args.customerId) ?? (args.customerName ? `"${args.customerName}"` : "a customer (not given)");
+      try {
+        const lines = normalizeInvoiceLines(args);
+        const totals = computeInvoiceTotals({ lineItems: lines, itemLevelDiscountPercent: 0, additionalCharges: [], extraDiscount: 0, extraDiscountMode: "amount", roundOff: false, tdsRate: 0, tcsRate: 0 });
+        const items = lines.map((l) => `${l.qty} × ${l.name} at ${rupees(l.unitPrice)}${l.taxRate ? ` + ${l.taxRate}% GST` : ""}`).join("; ");
+        return `Create a DRAFT ${kind} for ${customer}: ${items}. Total ${rupees(totals.totalAmount)}. Saved as a draft; ${tail}.`;
+      } catch {
+        return `Create a DRAFT ${kind} for ${customer}; its items will be checked when it runs.`;
+      }
+    },
+  };
+}
+
 export const sales: BrainModule = {
   module: "sales",
   read: {
@@ -28,7 +81,7 @@ export const sales: BrainModule = {
         fields: { number: "number", name: "profileName", amount: "totalAmount", status: "status", startDate: "startDate", nextBillingOn: "nextBillingOn" }, links: { customerId: "customerId" } },
       delivery_challan: { model: DeliveryChallan, search: ["dcNumber", "customer"], statusField: "status", dateField: "createdAt",
         fields: { number: "dcNumber", customer: "customer", status: "status", deliveryDate: "deliveryDate" } },
-    }),
+    }, { customerId: { model: Customer, search: ["header.name", "header.displayName", "header.companyName"] } }),
     erp_query: {
       spec: {
         name: "erp_query",
@@ -68,12 +121,16 @@ export const sales: BrainModule = {
     create_customer: {
       action: "create_customer",
       verify: exists(Customer),
+      precheck: (args, scope) => customerDuplicateCheck(args, scope.tenantId),
       spec: {
         name: "create_customer",
-        description: "Create a new customer.",
+        description: "Create a new customer. If a matching customer already exists you will be told; then ask the user whether they mean the existing customer or a new one.",
         parameters: {
           type: "object",
-          properties: { name: text("Customer name"), is_company: { type: "boolean", description: "true for a business, false for an individual" }, email: text("Email"), phone: text("Phone"), gstin: text("GSTIN"), pan: text("PAN") },
+          properties: {
+            name: text("Customer name"), is_company: { type: "boolean", description: "true for a business, false for an individual" }, email: text("Email"), phone: text("Phone"), gstin: text("GSTIN"), pan: text("PAN"),
+            confirmNew: { type: "boolean", description: "Set true ONLY if the user, after being told about a matching existing customer, explicitly said this is a different, new customer." },
+          },
           required: ["name"], additionalProperties: false,
         },
       },
@@ -97,21 +154,29 @@ export const sales: BrainModule = {
     },
     create_invoice: {
       action: "create_invoice",
+      ...draftDocument("sales invoice", "nothing is posted to the ledger"),
       verify: async (id, _args, tenantId) => (await SalesInvoice.findOne({ _id: id, tenantId }).select("status").lean<{ status?: string }>())?.status === "draft",
       spec: {
         name: "create_invoice",
         description: "Create a DRAFT sales invoice (nothing is posted to the ledger; the user reviews and issues it).",
         parameters: {
           type: "object",
-          properties: {
-            customerName: text("Existing customer's exact name"),
-            customerId: text(`Customer id, if known. ${REF_NOTE}`),
-            lineItems: {
-              type: "array",
-              items: { type: "object", properties: { name: text("Item"), qty: { type: "number" }, unitPrice: { type: "number" }, taxRate: { type: "number", description: "GST %" } }, required: ["name", "qty", "unitPrice"], additionalProperties: false },
-            },
-            reference: text("Reference"), notes: text("Notes"),
-          },
+          properties: { customerName: text("Existing customer's exact name"), customerId: text(`Customer id, if known. ${REF_NOTE}`), lineItems: LINE_ITEMS, reference: text("Reference"), notes: text("Notes") },
+          required: ["lineItems"], additionalProperties: false,
+        },
+      },
+    },
+    create_quote: {
+      action: "create_quote",
+      ...draftDocument("quote", "nothing is sent to the customer"),
+      // Verified as this workspace's draft quote for the customer the step resolved.
+      verify: async (id, _args, tenantId) => (await SalesQuotation.findOne({ _id: id, tenantId }).select("status").lean<{ status?: string }>())?.status === "draft",
+      spec: {
+        name: "create_quote",
+        description: "Create a DRAFT sales quote (quotation / estimate) for a customer. It is saved as a draft for the user to review; nothing is sent to the customer.",
+        parameters: {
+          type: "object",
+          properties: { customerName: text("Existing customer's exact name"), customerId: text(`Customer id, if known. ${REF_NOTE}`), lineItems: LINE_ITEMS, reference: text("Reference"), subject: text("Subject") },
           required: ["lineItems"], additionalProperties: false,
         },
       },

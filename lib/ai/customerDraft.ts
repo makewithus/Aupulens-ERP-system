@@ -4,6 +4,7 @@ import AiCommandProposal from "@/models/ai/AiCommandProposal";
 import CrmAuditLog from "@/models/crm/CrmAuditLog";
 import { ErpToolError, escapeRegex, requireSalesAccess } from "./erpQuery";
 import { normalizeErpText } from "./erpIntent";
+import { findCustomerDuplicates } from "./customerDuplicates";
 import { AI_ACTION_STATUS as A } from "@/lib/constants/statuses";
 
 type Scope = { tenantId: string; userId: string; role: string; conversationId: string };
@@ -153,6 +154,17 @@ export function customerDraftSummary(params: CustomerDraftParams): string {
   return msg;
 }
 
+/**
+ * A complete draft that looks like an existing customer in this workspace lists the match, so "confirm customer" is an
+ * explicit choice to create a separate one. Read-only; drafts without a likely match are unchanged.
+ */
+async function withDuplicateWarning(summary: string, params: CustomerDraftParams, tenantId: string) {
+  if (!params.name || params.is_company === undefined) return summary;
+  const matches = (await findCustomerDuplicates(params, tenantId)).filter((m) => !m.differs);
+  if (!matches.length) return summary;
+  return `${summary}\n\nPossible existing customer in your workspace:\n${matches.slice(0, 3).map((m) => m.line).join("\n")}\nIf you mean this existing customer, cancel customer. Confirm customer only to create a separate new one.`;
+}
+
 export async function prepareCustomerDraft(scope: Scope, text: string, requestId: string) {
   requireSalesAccess(scope.role);
   const extracted = extractCustomerFields(text);
@@ -170,7 +182,7 @@ export async function prepareCustomerDraft(scope: Scope, text: string, requestId
     conversationId: scope.conversationId,
   };
 
-  const summary = customerDraftSummary(params);
+  const summary = await withDuplicateWarning(customerDraftSummary(params), params, scope.tenantId);
   const expiresAt = new Date(Date.now() + 24 * 3600 * 1000);
 
   const proposal = await AiCommandProposal.create({
@@ -226,7 +238,7 @@ export async function updateCustomerDraft(scope: Scope, proposalId: string, text
     ...(extracted.pan ? { pan: extracted.pan } : {}),
   };
 
-  const summary = customerDraftSummary(updatedParams);
+  const summary = await withDuplicateWarning(customerDraftSummary(updatedParams), updatedParams, scope.tenantId);
   proposal.params = updatedParams as unknown as Record<string, unknown>;
   proposal.preview = { ...updatedParams } as unknown as Record<string, unknown>;
   proposal.summary = summary;

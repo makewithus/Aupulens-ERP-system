@@ -29,7 +29,9 @@ import { confirmPlan } from "@/lib/ai/brain/executor";
 import { runReadTool } from "@/lib/ai/brain/catalogue";
 import CrmAccount from "@/models/crm/Account";
 import CrmOpportunity from "@/models/crm/Opportunity";
+import CrmCase from "@/models/crm/Case";
 import Payment from "@/models/sales/Payment";
+import SalesQuotation from "@/models/sales/SalesQuotation";
 
 const mongoPort = process.env.QA_DISPOSABLE_MONGO_PORT || "27183";
 const mongoUri = `mongodb://127.0.0.1:${mongoPort}/aupulens_test_brain_${randomUUID().replaceAll("-", "")}`;
@@ -49,7 +51,8 @@ beforeAll(async () => {
   for (const t of [tenantId, noFlagTenant, otherTenant]) await Organization.create({ name: `Org ${t}`, subdomain: t, ownerUserId: salesUserId, tier: "enterprise", subscriptionStatus: "active" });
   await User.create({ _id: salesUserId, tenantId, name: "Brain Sales", email: "sales@brain.test", phone: "9876500001", role: "sales", userRole: "sales-executive", password: "hashed_dummy_password" });
 });
-beforeEach(() => { process.env.AI_BRAIN_ENABLED = "true"; h.callModel.mockReset(); });
+// After its queued answers the model replies with plain text, which ends planning (as the real model does).
+beforeEach(() => { process.env.AI_BRAIN_ENABLED = "true"; h.callModel.mockReset().mockResolvedValue(modelText("Here is the plan.")); });
 afterEach(() => { delete process.env.AI_BRAIN_ENABLED; vi.restoreAllMocks(); });
 afterAll(async () => {
   if (mongoose.connection.readyState === 1) await mongoose.connection.dropDatabase();
@@ -115,7 +118,7 @@ describe("AI brain plans", () => {
     const results = await Promise.allSettled([ask("confirm plan", conv), ask("confirm plan", conv)]);
     expect(results.filter(r => r.status === "fulfilled" && /^Done/.test(r.value?.message || ""))).toHaveLength(1);
     expect(await Customer.countDocuments({ tenantId, "header.name": "Brain Twice" })).toBe(1);
-    await expect(ask("confirm plan", conv)).rejects.toMatchObject({ code: "MISSING_FIELD" });
+    expect((await ask("confirm plan", conv))?.message).toMatch(/no plan waiting/);
   });
 
   it("asks instead of planning when the model needs clarification", async () => {
@@ -135,7 +138,7 @@ describe("AI brain plans", () => {
     h.callModel.mockResolvedValueOnce(modelCalls({ name: "create_customer", args: { name: "Brain Expired" } }));
     await ask("add Brain Expired", conv2);
     await AiCommandProposal.updateOne({ tenantId, "params.conversationId": conv2 }, { $set: { expiresAt: new Date(Date.now() - 1000) } });
-    await expect(ask("confirm plan", conv2)).rejects.toMatchObject({ code: expect.stringMatching(/^(BUSINESS_RULE|MISSING_FIELD)$/) }); // MISSING_FIELD if TTL already removed it
+    expect((await ask("confirm plan", conv2))?.message).toMatch(/expired and was not run|no plan waiting/); // the latter if TTL already removed it
     expect(await Customer.countDocuments({ tenantId, "header.name": { $in: ["Brain Cancelled", "Brain Expired"] } })).toBe(0);
   });
 });
@@ -175,7 +178,8 @@ describe("AI brain security", () => {
     const conv = randomUUID();
     h.callModel.mockResolvedValueOnce(modelCalls({ name: "create_customer", args: { name: "Brain Isolated" } }));
     await ask("add Brain Isolated", conv);
-    await expect(ask("confirm plan", conv, { tenant: otherTenant })).rejects.toThrow();
+    const foreignConfirm: any = await ask("confirm plan", conv, { tenant: otherTenant }).catch((e) => e);
+    expect(String(foreignConfirm?.message)).not.toMatch(/^Done/);
     expect(((await Customer.findById(foreign._id).lean()) as any).contact_details.email).toBe("f@other.test");
     expect(await Customer.countDocuments({ "header.name": "Brain Isolated" })).toBe(0);
   });
@@ -225,7 +229,7 @@ describe("AI brain read tools", () => {
 describe("AI brain module permissions", () => {
   it("offers each role only the tools of modules it may use", async () => {
     const { toolSpecsFor } = await import("@/lib/ai/brain/catalogue");
-    const all = ["create_customer", "create_invoice", "create_lead", "create_task", "crm_lookup", "erp_query", "get_customer", "sales_lookup", "search", "update_customer", "update_lead_status"];
+    const all = ["create_customer", "create_invoice", "create_lead", "create_quote", "create_task", "crm_lookup", "erp_query", "get_customer", "sales_lookup", "search", "update_customer", "update_lead_status"];
     for (const [role, expected] of [
       ["admin", all],
       ["sales", all],
@@ -328,5 +332,287 @@ describe("AI brain Sales and CRM coverage", () => {
       await User.updateOne({ _id: salesUserId }, { $set: { permissions: [] } });
       if (original === undefined) delete process.env.ENFORCE_RBAC; else process.env.ENFORCE_RBAC = original;
     }
+  });
+});
+
+describe("AI brain real-model pilot 1 regressions", () => {
+  const salesScope = { tenantId, userId: salesUserId, role: "sales" };
+
+  it("plans dependent writes proposed one per round as ONE plan, runs nothing until confirmed", async () => {
+    const conv = randomUUID();
+    // gpt-4o proposes one write, waits for its reference, then proposes the next.
+    h.callModel
+      .mockResolvedValueOnce(modelCalls({ name: "create_customer", args: { name: "Seq Sunrise", is_company: true } }))
+      .mockResolvedValueOnce(modelCalls({ name: "create_invoice", args: { customerId: "{{step:1}}", lineItems: [{ name: "Chair", qty: 3, unitPrice: 2500, taxRate: 18 }] } }))
+      .mockResolvedValueOnce(modelCalls({ name: "create_task", args: { title: "Follow up Seq Sunrise", dueInDays: 3 } }))
+      .mockResolvedValueOnce(modelText("Planned three steps."));
+    const planned = await ask("create customer Seq Sunrise, invoice them 3 chairs, follow up in 3 days", conv);
+    expect(planned?.message).toMatch(/1\. [\s\S]*\n2\. [\s\S]*\n3\. /);
+    expect(h.callModel.mock.calls[1][3]).toContain('"ref":"{{step:1}}"');
+    expect(await Customer.countDocuments({ tenantId, "header.name": "Seq Sunrise" })).toBe(0);
+
+    expect((await ask("confirm plan", conv))?.message).toMatch(/^Done/);
+    const customer: any = await Customer.findOne({ tenantId, "header.name": "Seq Sunrise" }).lean();
+    expect(await SalesInvoice.countDocuments({ tenantId, customerId: customer._id, status: "draft" })).toBe(1);
+    expect(await CrmTask.countDocuments({ tenantId, title: "Follow up Seq Sunrise" })).toBe(1);
+  });
+
+  it("keeps earlier lookup results across rounds so chained lookups work (case -> account -> deals)", async () => {
+    const acct = await CrmAccount.create({ tenantId, company_name: "Chain Corp", createdBy: salesUserId });
+    await CrmCase.create({ tenantId, case_number: "CASE-CHAIN-1", title: "Chain printers down", account_id: acct._id, owner_id: salesUserId, createdBy: salesUserId, status: "Open" });
+    await CrmOpportunity.create({ tenantId, deal_name: "Chain renewal", account_id: acct._id, owner_id: salesUserId, createdBy: salesUserId, amount: 7000 });
+    h.callModel
+      .mockResolvedValueOnce(modelCalls({ name: "crm_lookup", args: { entity: "case", name: "Chain printers" } }))
+      .mockImplementationOnce(async (...a: any[]) => modelCalls({ name: "crm_lookup", args: { entity: "opportunity", linkedTo: { field: "accountId", id: /"accountId":"([a-f\d]{24})"/.exec(a[3])![1] } } }))
+      .mockResolvedValueOnce(modelText("Chain Corp has the Chain renewal deal."));
+    await ask("which account has the printer case and what deals does it have?", randomUUID());
+    const last = h.callModel.mock.calls[2][3] as string;
+    expect(last).toContain("CASE-CHAIN-1"); // round 1 still present
+    expect(last).toContain("Chain renewal"); // round 2 result
+  });
+
+  it("filters by a related record's name inside the workspace, and explains instead of silently returning zero", async () => {
+    for (const [tenant, amount] of [[tenantId, 500], [otherTenant, 900]] as const) {
+      const a = await CrmAccount.create({ tenantId: tenant, company_name: "Named Nimbus", createdBy: salesUserId });
+      await CrmOpportunity.create({ tenantId: tenant, deal_name: "Nimbus POS", account_id: a._id, owner_id: salesUserId, createdBy: salesUserId, amount });
+    }
+    const deals: any = await runReadTool("crm_lookup", { entity: "opportunity", operation: "sum", linkedTo: { field: "accountId", name: "Named Nimbus" } }, salesScope);
+    expect(deals).toMatchObject({ total: 1, sum: 500 });
+
+    const cust = await Customer.create({ tenantId, createdBy: salesUserId, header: { name: "Named Pooja" } });
+    await Payment.create({ tenantId, customerId: cust._id, paymentNumber: "PAY-NAMED-1", amountReceived: 300 });
+    const paid: any = await runReadTool("sales_lookup", { entity: "payment", linkedTo: { field: "customerId", name: "Named Pooja" } }, salesScope);
+    expect(paid.rows.map((r: any) => r.number)).toEqual(["PAY-NAMED-1"]);
+
+    expect(((await runReadTool("crm_lookup", { entity: "opportunity", linkedTo: { field: "accountId", name: "Nobody Here" } }, salesScope)) as any).error).toMatch(/No account matching/);
+    const byOwnName: any = await runReadTool("crm_lookup", { entity: "opportunity", name: "Named Nimbus" }, salesScope);
+    expect(byOwnName.total).toBe(0);
+    expect(byOwnName.note).toContain("linkedTo");
+  });
+
+  it("answers 'confirm plan' with nothing pending as a normal message", async () => {
+    expect((await ask("confirm plan", randomUUID()))?.message).toBe("There's no plan waiting for confirmation in this conversation. Nothing was changed.");
+  });
+
+  it("instructs the model on lookups, task-only requests and hiding ids", async () => {
+    await ask("xyzzy instruction check", randomUUID());
+    const system = h.callModel.mock.calls[0][4].systemPrompt as string;
+    expect(system).toContain('"search" is only a keyword fallback');
+    expect(system).toContain("A task needs only a title");
+    expect(system).toContain("Never show internal ids");
+    expect(system).toContain("you MUST call its write tool");
+  });
+});
+
+describe("AI brain browser-check regressions", () => {
+  it("tells the model an empty keyword search is not proof a record doesn't exist (crm role sees no leads in search)", async () => {
+    await CrmLead.create({ tenantId, lead_name: "Search Gap Lead", owner_id: salesUserId, createdBy: salesUserId, status: "Connected" });
+    const r: any = await runReadTool("search", { term: "Search Gap Lead" }, { tenantId, userId: salesUserId, role: "crm" });
+    expect(r.total).toBe(0);
+    expect(r.note).toContain("crm_lookup");
+    const viaLookup: any = await runReadTool("crm_lookup", { entity: "lead", name: "Search Gap Lead" }, { tenantId, userId: salesUserId, role: "crm" });
+    expect(viaLookup.total).toBe(1);
+  });
+});
+
+describe("AI brain duplicate customers and dependent-step summaries", () => {
+  const plans = (conv: string) => AiCommandProposal.countDocuments({ tenantId, actionType: "ai_plan", "params.conversationId": conv });
+  const proposeCustomer = async (args: Record<string, unknown>, conv = randomUUID()) => {
+    h.callModel.mockResolvedValueOnce(modelCalls({ name: "create_customer", args }));
+    return { conv, reply: (await ask("xyzzy brain request", conv))?.message ?? "" };
+  };
+
+  it("asks instead of planning when email or phone matches an existing customer in the workspace, never changing it", async () => {
+    const existing = await Customer.create({ tenantId, createdBy: salesUserId, header: { name: "Dup Corp", displayName: "Dup Corp" }, contact_details: { email: "dup@corp.in", phone: "+91 98765-43210" } });
+    const byEmail = await proposeCustomer({ name: "Dup Corporation", email: "DUP@corp.in" });
+    expect(byEmail.reply).toMatch(/already exists[\s\S]*Dup Corp[\s\S]*same email[\s\S]*existing customer, or should I create a separate new customer\? Nothing was changed\./);
+    expect(byEmail.reply).not.toContain(String(existing._id));
+    expect(await plans(byEmail.conv)).toBe(0);
+    expect((await proposeCustomer({ name: "Totally Different", phone: "9876543210" })).reply).toContain("same phone"); // formatting ignored
+    expect(((await Customer.findById(existing._id).lean()) as any).header.name).toBe("Dup Corp");
+  });
+
+  it("does not see same-named customers in another workspace", async () => {
+    await Customer.create({ tenantId: otherTenant, createdBy: salesUserId, header: { name: "Elsewhere Exports" } });
+    const { conv, reply } = await proposeCustomer({ name: "Elsewhere Exports" });
+    expect(reply).toMatch(/^Here's what I'll do/);
+    expect(reply).not.toMatch(/already exists|Another customer/);
+    expect(await plans(conv)).toBe(1);
+  });
+
+  it("allows a genuinely different customer with the same name but different identifiers, with a note; asks when nothing distinguishes them", async () => {
+    await Customer.create({ tenantId, createdBy: salesUserId, header: { name: "Ravi Twin" }, contact_details: { email: "ravi1@twin.in" } });
+    const different = await proposeCustomer({ name: "Ravi Twin", email: "ravi2@twin.in" });
+    expect(different.reply).toMatch(/Another customer with this name exists with different contact details/);
+    expect((await ask("confirm plan", different.conv))?.message).toMatch(/^Done/);
+    expect(await Customer.countDocuments({ tenantId, "header.name": "Ravi Twin" })).toBe(2);
+    expect((await proposeCustomer({ name: "ravi twin." })).reply).toMatch(/already exists[\s\S]*same name/);
+  });
+
+  it("stops a repeated create request, and creates a second one only when the user explicitly says it is new", async () => {
+    const first = await proposeCustomer({ name: "Repeat Co", email: "hello@repeat.co" });
+    await ask("confirm plan", first.conv);
+    const again = await proposeCustomer({ name: "Repeat Co", email: "hello@repeat.co" });
+    expect(again.reply).toMatch(/already exists/);
+    expect(await plans(again.conv)).toBe(0);
+    const confirmedNew = await proposeCustomer({ name: "Repeat Co", email: "hello@repeat.co", confirmNew: true });
+    expect(confirmedNew.reply).toMatch(/You confirmed this is a separate customer/);
+    expect((await ask("confirm plan", confirmedNew.conv))?.message).toMatch(/^Done/);
+    expect(await Customer.countDocuments({ tenantId, "header.name": "Repeat Co" })).toBe(2);
+  });
+
+  it("re-checks for duplicates at execution: a matching customer created after the plan stops the step", async () => {
+    const { conv } = await proposeCustomer({ name: "Race Co", email: "race@co.in" });
+    await Customer.create({ tenantId, createdBy: salesUserId, header: { name: "Race Co" }, contact_details: { email: "race@co.in" } });
+    expect((await ask("confirm plan", conv))?.message).toMatch(/^Nothing was changed[\s\S]*already exists/);
+    expect(await Customer.countDocuments({ tenantId, "header.name": "Race Co" })).toBe(1);
+  });
+
+  it("summarises a dependent invoice step with items, GST, total and the earlier step's customer name", async () => {
+    const conv = randomUUID();
+    h.callModel.mockResolvedValueOnce(threeSteps("Summary Sunrise", 3));
+    const reply = (await ask("xyzzy three steps", conv))?.message ?? "";
+    expect(reply).toContain('Create a DRAFT sales invoice for "Summary Sunrise" from step 1: 3 × Chair at ₹5,000 + 18% GST. Total ₹17,700.');
+    expect(reply).not.toMatch(/[a-f\d]{24}/);
+    expect((await ask("confirm plan", conv))?.message).toMatch(/^Done/);
+    const c: any = await Customer.findOne({ tenantId, "header.name": "Summary Sunrise" }).lean();
+    expect(((await SalesInvoice.findOne({ tenantId, customerId: c._id }).lean()) as any).totalAmount).toBe(17700); // what the plan showed
+  });
+
+  it("never fabricates missing invoice details: asks for a missing price, flags missing GST and quantity", async () => {
+    h.callModel.mockResolvedValueOnce(modelCalls(
+      { name: "create_customer", args: { name: "Gap Goods" } },
+      { name: "create_invoice", args: { customerId: "{{step:1}}", lineItems: [{ name: "Desk", qty: 2 }] } },
+    ));
+    const conv = randomUUID();
+    expect((await ask("xyzzy invoice without price", conv))?.message).toBe("What is the unit price for Desk? Nothing was changed.");
+    expect(await plans(conv)).toBe(0);
+
+    h.callModel.mockResolvedValueOnce(modelCalls(
+      { name: "create_customer", args: { name: "Gap Goods" } },
+      { name: "create_invoice", args: { customerId: "{{step:1}}", lineItems: [{ name: "Lamp", unitPrice: 400 }] } },
+    ));
+    const reply = (await ask("xyzzy invoice without gst", randomUUID()))?.message ?? "";
+    expect(reply).toContain("1 × Lamp at ₹400. Total ₹400.");
+    expect(reply).not.toMatch(/Lamp at ₹400 \+/);
+    expect(reply).toContain("GST not given for Lamp: saved as 0%. Quantity not given for Lamp: 1 will be used.");
+  });
+});
+
+describe("Existing customer-draft chat flow: duplicate warning", () => {
+  it("lists a likely existing customer in a complete draft, and leaves drafts without a match unchanged", async () => {
+    await Customer.create({ tenantId, createdBy: salesUserId, header: { name: "Draft Dupe Traders", displayName: "Draft Dupe Traders" }, contact_details: { email: "orders@draftdupe.in" } });
+    const warned = (await ask("Create a customer named Draft Dupe Traders, company", randomUUID()))?.message ?? "";
+    expect(warned).toMatch(/^Customer draft — not saved/);
+    expect(warned).toMatch(/Possible existing customer in your workspace:\n- Draft Dupe Traders, orders@draftdupe\.in \(same name\)\nIf you mean this existing customer, cancel customer\./);
+    const clean = (await ask("Create a customer named Brand New Fresh Co, company", randomUUID()))?.message ?? "";
+    expect(clean).toMatch(/Confirm customer to save, or cancel customer\.$/);
+  });
+});
+
+describe("AI brain Phase 3b: draft sales quotes", () => {
+  const quoteCall = (args: Record<string, unknown>) => modelCalls({ name: "create_quote", args });
+  const desks = [{ name: "Desk", qty: 2, unitPrice: 4000, taxRate: 18 }];
+
+  it("plans a readable draft quote, runs it once on confirmation through createSalesQuote, verifies and audits it", async () => {
+    const customer = await Customer.create({ tenantId, createdBy: salesUserId, header: { name: "Quote Qasim" } });
+    const conv = randomUUID();
+    h.callModel.mockResolvedValueOnce(quoteCall({ customerName: "Quote Qasim", lineItems: desks, reference: "RFQ-7" }));
+    const planned = (await ask("xyzzy quote request", conv))?.message ?? "";
+    expect(planned).toContain('Create a DRAFT quote for "Quote Qasim": 2 × Desk at ₹4,000 + 18% GST. Total ₹9,440. Saved as a draft; nothing is sent to the customer.');
+    expect(planned).not.toMatch(/[a-f\d]{24}/);
+    expect(await SalesQuotation.countDocuments({ tenantId, customerId: customer._id })).toBe(0); // nothing before confirmation
+
+    expect((await ask("confirm plan", conv))?.message).toMatch(/^Done[\s\S]*done and verified/);
+    const quote: any = await SalesQuotation.findOne({ tenantId, customerId: customer._id }).lean();
+    expect(quote).toMatchObject({ status: "draft", totalAmount: 9440, reference: "RFQ-7" });
+    expect(quote.quoteNumber).toBeTruthy();
+    expect(await CrmAuditLog.countDocuments({ tenantId, record_type: "SalesQuotation", record_id: quote._id })).toBe(1);
+    expect((await ask("confirm plan", conv))?.message).toMatch(/no plan waiting/); // run once
+  });
+
+  it("strips status, quote number and tenant from model input: always a draft in the user's own workspace", async () => {
+    const customer = await Customer.create({ tenantId, createdBy: salesUserId, header: { name: "Quote Injected" } });
+    const conv = randomUUID();
+    h.callModel.mockResolvedValueOnce(quoteCall({ customerName: "Quote Injected", lineItems: desks, status: "sent", quoteNumber: "HACK-1", tenantId: otherTenant }));
+    await ask("xyzzy quote request", conv);
+    await ask("confirm plan", conv);
+    const quote: any = await SalesQuotation.findOne({ customerId: customer._id }).lean();
+    expect(quote).toMatchObject({ tenantId, status: "draft" });
+    expect(quote.quoteNumber).not.toBe("HACK-1");
+  });
+
+  it("asks instead of guessing when the customer, a price or a valid quantity is missing", async () => {
+    h.callModel.mockResolvedValueOnce(quoteCall({ lineItems: desks }));
+    expect((await ask("xyzzy quote request", randomUUID()))?.message).toBe("Which customer is this quote for? Nothing was changed.");
+    h.callModel.mockResolvedValueOnce(quoteCall({ customerName: "Quote Qasim", lineItems: [{ name: "Desk", qty: 2 }] }));
+    expect((await ask("xyzzy quote request", randomUUID()))?.message).toBe("What is the unit price for Desk? Nothing was changed.");
+    await Customer.create({ tenantId, createdBy: salesUserId, header: { name: "Quote Qty" } });
+    h.callModel.mockResolvedValueOnce(quoteCall({ customerName: "Quote Qty", lineItems: [{ name: "Desk", qty: 0, unitPrice: 10 }] }));
+    const invalid = (await ask("xyzzy quote request", randomUUID()))?.message ?? "";
+    expect(invalid).toMatch(/Quantity must be greater/);
+    expect(invalid).toMatch(/Nothing was changed\.$/);
+    expect(await SalesQuotation.countDocuments({ tenantId, "lineItems.name": "Desk", totalAmount: 0 })).toBe(0);
+  });
+
+  it("refuses roles without Sales access and never quotes another workspace's customer", async () => {
+    h.callModel.mockResolvedValueOnce(quoteCall({ customerName: "Quote Qasim", lineItems: desks }));
+    await expect(ask("xyzzy quote request", randomUUID(), { role: "finance", module: "finance" })).rejects.toMatchObject({ code: "PERMISSION_DENIED" });
+
+    const foreign = await Customer.create({ tenantId: otherTenant, createdBy: salesUserId, header: { name: "Foreign Quote Co" } });
+    h.callModel.mockResolvedValueOnce(quoteCall({ customerId: String(foreign._id), lineItems: desks }));
+    expect((await ask("xyzzy quote request", randomUUID()))?.message).toMatch(/couldn't find that customer in your workspace/);
+    h.callModel.mockResolvedValueOnce(quoteCall({ customerName: "Foreign Quote Co", lineItems: desks }));
+    expect((await ask("xyzzy quote request", randomUUID()))?.message).toMatch(/No customer named "Foreign Quote Co" found/);
+    expect(await SalesQuotation.countDocuments({ customerId: foreign._id })).toBe(0);
+  });
+
+  it("creates nothing when cancelled, and only one quote when confirmed twice at once", async () => {
+    const customer = await Customer.create({ tenantId, createdBy: salesUserId, header: { name: "Quote Twice" } });
+    const cancelled = randomUUID();
+    h.callModel.mockResolvedValueOnce(quoteCall({ customerName: "Quote Twice", lineItems: desks }));
+    await ask("xyzzy quote request", cancelled);
+    expect((await ask("cancel plan", cancelled))?.message).toBe("Plan cancelled. Nothing was changed.");
+    expect(await SalesQuotation.countDocuments({ tenantId, customerId: customer._id })).toBe(0);
+
+    const conv = randomUUID();
+    h.callModel.mockResolvedValueOnce(quoteCall({ customerName: "Quote Twice", lineItems: desks }));
+    await ask("xyzzy quote request", conv);
+    const results = await Promise.allSettled([ask("confirm plan", conv), ask("confirm plan", conv)]);
+    expect(results.filter((r) => r.status === "fulfilled" && /^Done/.test(r.value?.message || ""))).toHaveLength(1);
+    expect(await SalesQuotation.countDocuments({ tenantId, customerId: customer._id })).toBe(1);
+  });
+
+  it("verifies only a draft quote in the user's own workspace", async () => {
+    const { WRITE_TOOLS } = await import("@/lib/ai/brain/catalogue");
+    const customer = await Customer.create({ tenantId, createdBy: salesUserId, header: { name: "Quote Verify" } });
+    const conv = randomUUID();
+    h.callModel.mockResolvedValueOnce(quoteCall({ customerName: "Quote Verify", lineItems: desks }));
+    await ask("xyzzy quote request", conv);
+    await ask("confirm plan", conv);
+    const quote: any = await SalesQuotation.findOne({ tenantId, customerId: customer._id }).lean();
+    const verify = WRITE_TOOLS.create_quote.verify;
+    expect(await verify(String(quote._id), {}, tenantId)).toBe(true);
+    expect(await verify(String(quote._id), {}, otherTenant)).toBe(false);
+    await SalesQuotation.updateOne({ _id: quote._id }, { $set: { status: "sent" } });
+    expect(await verify(String(quote._id), {}, tenantId)).toBe(false);
+  });
+
+  it("plans a quote for a customer created earlier in the same plan, with the full summary", async () => {
+    const conv = randomUUID();
+    h.callModel
+      .mockResolvedValueOnce(modelCalls({ name: "create_customer", args: { name: "Quote Newco", is_company: true } }))
+      .mockResolvedValueOnce(quoteCall({ customerId: "{{step:1}}", lineItems: desks }));
+    expect((await ask("xyzzy customer then quote", conv))?.message).toContain('Create a DRAFT quote for "Quote Newco" from step 1: 2 × Desk at ₹4,000 + 18% GST. Total ₹9,440. Saved as a draft; nothing is sent to the customer.');
+    expect((await ask("confirm plan", conv))?.message).toMatch(/^Done/);
+    const c: any = await Customer.findOne({ tenantId, "header.name": "Quote Newco" }).lean();
+    expect(((await SalesQuotation.findOne({ tenantId, customerId: c._id }).lean()) as any).totalAmount).toBe(9440);
+  });
+
+  it("is Brain-only: the Command Center neither offers nor accepts create_quote", async () => {
+    const { COMMAND_ACTION_TYPES, isCommandAction } = await import("@/lib/ai/commandActions");
+    expect(COMMAND_ACTION_TYPES).not.toContain("create_quote");
+    expect(isCommandAction("create_quote")).toBe(false);
+    expect(isCommandAction("create_invoice")).toBe(true);
   });
 });

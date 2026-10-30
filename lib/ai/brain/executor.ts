@@ -41,10 +41,11 @@ function resolveRefs(args: Record<string, unknown>, results: string[]) {
  */
 export async function confirmPlan(scope: BrainScope, conversationId: string): Promise<{ message: string; ranAny: boolean }> {
   const pending: any = await AiCommandProposal.findOne(openPlanFilter(scope, conversationId)).sort({ createdAt: -1 }).lean();
-  if (!pending) throw new ErpToolError("MISSING_FIELD", "There's no plan waiting for confirmation in this conversation.");
+  // Normal replies, not errors: the chat shows them as ordinary messages.
+  if (!pending) return { message: "There's no plan waiting for confirmation in this conversation. Nothing was changed.", ranAny: false };
   if (pending.params?.executing !== true && new Date(pending.expiresAt).getTime() <= Date.now()) {
     await AiCommandProposal.updateOne({ _id: pending._id, status: A.PROPOSED, "params.executing": { $ne: true } }, { $set: { status: A.EXPIRED } });
-    throw new ErpToolError("BUSINESS_RULE", "This plan has expired and was not run. Please ask again.");
+    return { message: "This plan has expired and was not run. Please ask again.", ranAny: false };
   }
   const locked: any = await AiCommandProposal.findOneAndUpdate(
     { _id: pending._id, status: A.PROPOSED, expiresAt: { $gt: new Date() }, "params.executing": { $ne: true } },
@@ -64,6 +65,9 @@ export async function confirmPlan(scope: BrainScope, conversationId: string): Pr
       const def = COMMAND_ACTIONS[tool.action];
       await requireToolAccess(step.tool, scope); // re-checked at execution time
       const args = resolveRefs(step.args, results);
+      // Re-checked now: e.g. a matching customer may have been created since the plan was shown.
+      const check = await tool.precheck?.(args, scope);
+      if (check?.ask) throw new CommandActionError(check.ask);
       const outcome = await def.execute(args, scope.tenantId, scope.userId);
       if (!(await tool.verify(outcome.resultRef, args, scope.tenantId))) throw new CommandActionError("it ran, but the result could not be verified in the database — please check it before retrying");
       step.status = "done";
