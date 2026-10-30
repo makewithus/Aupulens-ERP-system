@@ -51,8 +51,9 @@ ONE central Brain for the whole Aupulens ERP (Sales, CRM, Finance, Inventory, Pu
 | 3b-3 CRM accounts (`create_account`) | **Done, committed `f12d9488`.** `brain.test.ts` 65/65 (+11); 22 assistant/Command Center/CRM route files 531/531 (see "Phase 3b-3"); real-model pilot passed |
 | 3b-4 CRM contacts + draft sales orders | **Done, committed `45270959`.** Phase 3b complete |
 | 4 batches 1-2: Inventory + Purchasing reads; Inventory/Finance chats reach the Brain | **Done, committed `45270959`.** |
-| 4 batch 3: draft purchase orders (`create_purchase_order`) | **Done, uncommitted.** `brain.test.ts` 82/82; real-model pilot passed |
-| 4 batches 4-5: goods receipts against POs, stock adjustments | **Next**, one at a time (see "Next step") |
+| 4 batch 3: draft purchase orders (`create_purchase_order`) | **Done, committed `57959e2b`.** `brain.test.ts` 82/82; real-model pilot passed |
+| 4 batch 4: goods receipts against POs (`create_goods_receipt`) | **Done, uncommitted.** `brain.test.ts` 90/90; stock strictly untouched before human QC/posting |
+| 4 batch 5: stock adjustments | **Next** (see "Next step") |
 | 5 Wave 3: Finance (ledger-balance checks, always confirmed) | Pending |
 | 6 Wave 4: HR, Projects, Manufacturing, Admin | Pending |
 | 7 Polish: conversation memory, plan card UI, autonomy settings, real-model pilot | Pending (pilot recommended now: Sales + CRM is usable) |
@@ -527,6 +528,46 @@ Finance user, Finance chat (`/api/finance/ai-assistant`), local pilot DB on **po
 - The Finance page doesn't render the plan buttons yet; users type "confirm plan".
 - The route's count-based numbering can collide under concurrent creates (existing behaviour; a collision is reported as "could not be created").
 
+## Phase 4 batch 4: receiving goods against purchase orders (2026-10-30)
+- **Reused:** the existing `/api/inventory/operations/transfers` incoming workflow.
+  - POST creates a draft transfer (`operationType: "incoming"`), numbered `WH/IN/NNNNN`.
+  - PATCH with `{ status: "pending_approval" }` moves it to **"Goods received — QC pending"** (`qcStatus: "pending"`).
+  - Human inspection, QC pass, GRN approval and posting (`approved → posted`) remain strictly human actions on the Receipts screen.
+  - Stock ledger entries (`Stock.insertMany`) and PO received quantity syncing (`matchStockTransferToPO`) happen ONLY when a human posts the GRN. The Brain never touches them.
+- **Two-step safety:** `createGoodsReceiptViaRoute` calls POST, then PATCH. If PATCH fails (network error, bad status transition, or validation), an `ErpToolError` is thrown reporting the exact draft transfer created and that it is sitting in draft on the Receipts screen. Success is never reported unless verified in `pending_approval`.
+- **`COMMAND_ACTIONS.create_goods_receipt`** (`brainOnly`, module `inventory`):
+  - `goodsReceiptPlan()` resolves the PO in the caller's workspace (by PO number, or by supplier name if unique open PO).
+  - Only approved or posted POs can receive goods.
+  - Remaining receivable quantity calculated per product line: `remaining = ordered − received (posted receipts) − awaiting QC (open receipts in draft, pending_approval, approved)`.
+  - Over-receipts and items not on the PO are strictly blocked.
+  - `receiveAll: true` receives all remaining pending quantities across all lines.
+  - Writes `CrmAuditLog` record type `GoodsReceipt` with `(QC pending)`.
+- **Concurrency limitation:** `openReceipts` are checked at planning and re-checked right before route execution. However, because MongoDB transactions are not used by the underlying transfer route, two plans confirming in the exact same millisecond window could race. Serial over-receipts are guarded.
+- **Brain tool `create_goods_receipt`** (`modules/inventory.ts`):
+  - Gated to module `inventory` (roles: `inventory`, `admin`, `master-admin`).
+  - `precheck`: prompts for missing PO/supplier or missing quantities.
+  - `verify`: confirms `StockTransfer` exists in tenant workspace with `status === "pending_approval"` and `qcStatus === "pending"`.
+- **Tests** (`brain.test.ts`, 8):
+  - partial receipt creation, verifying QC pending status, no stock increase, no PO receivedQty update, and audit log;
+  - `receiveAll: true` across multiple lines;
+  - accounts for open receipts in QC flow and blocks over-receipts;
+  - refuses unapproved POs, unknown POs, and unknown products;
+  - re-checks remaining quantities at execution time so an intervening receipt halts confirmation;
+  - cross-workspace isolation (other workspace's PO rejected);
+  - inventory/admin role gating (sales role refused);
+  - verify requires QC pending, Command Center exclusion, and safe handling of failed second step.
+- **Results:**
+  - Type check: 0 errors (`npx tsc --noEmit`).
+  - Unit & regression test suite: `tests/ai/brain.test.ts` 90/90 passed; targeted suite (4 files) 128/128 passed.
+  - Final targeted checks (all 5 verified):
+    1. Creating a receipt leaves stock ledger quantities unchanged (`Stock.find` returns 0 moves).
+    2. PO `receivedQty` remains unchanged while receipt is QC Pending (`receivedQty === 0`).
+    3. Receipt is saved with `status: "pending_approval"` and `qcStatus: "pending"`.
+    4. Stock ledger writes (`Stock.insertMany`) and PO sync (`matchStockTransferToPO`) strictly occur only when a human posts the GRN (`approved → posted`). The Brain touches neither.
+    5. Second-step PATCH failure cleanly reports an error identifying the created draft receipt by number and does not report success.
+  - Concurrency limitation documented: open receipts checked at planning and re-checked before execution; simultaneous millisecond confirmations without Mongo transactions noted honestly.
+  - Feature switches confirmed OFF by default: both `process.env.AI_BRAIN_ENABLED === "true"` and tenant `featureFlags.ai_brain` must be true; fails closed.
+
 ## Phase 3b plan (in progress)
 Inspected for planning only:
 - `lib/sales/createQuote.ts` exports `createSalesQuote(tenantId, userId, body)`, an existing service.
@@ -536,17 +577,15 @@ Inspected for planning only:
 Order:
 1. ~~`create_quote`~~ Done (see Phase 3b-1).
 2. ~~`create_opportunity`~~ Done (see Phase 3b-2).
-3. `create_account`, `create_contact` (crm): same, with Brain-side `CrmAuditLog`, since the routes write none, and a `precheck` duplicate warning reusing the customer pattern.
-4. Sales order: only after choosing the canonical route.
-
-Each step: review checklist (section 5 of the original plan), `crmPermissions` mirrored from the route's `requireRole` for POST, tests per "How to add a module", one real-model pilot run at the end.
+3. ~~`create_account`~~, ~~`create_contact`~~ (crm): Done (see Phase 3b-3, 3b-4).
+4. ~~`create_sales_order`~~: Done (see Phase 3b-4).
 
 ## Next step
-1. User: commit purchase-order creation.
-2. Phase 4 batch 4: goods receipt against a purchase order (after reviewing the existing receipt route/service), then batch 5: stock adjustments (always confirmed, existing negative-stock guard).
+1. User: commit Phase 4 batch 4 (goods receipts against purchase orders).
+2. Phase 4 batch 5: stock adjustments (after reviewing the existing adjustment routes/services, always confirmed, existing negative-stock guard).
 
 ## Counts
-503 API routes, 364 with write methods, 83 with DELETE; 12 `COMMAND_ACTIONS` (11 Command Center + `create_quote` brainOnly; Brain uses 7; `delete_lead`, `delete_ledger`, `update_user_role`, `create_journal_entry`, `create_employee`, `create_ledger` not exposed).
+503 API routes, 364 with write methods, 83 with DELETE; 13 `COMMAND_ACTIONS` (11 Command Center + `create_quote`, `create_goods_receipt` brainOnly; Brain uses 8; `delete_lead`, `delete_ledger`, `update_user_role`, `create_journal_entry`, `create_employee`, `create_ledger` not exposed).
 
 ## Testing notes
 DB tests need a disposable local MongoDB on port 27183 (`QA_DISPOSABLE_MONGO_PORT`), allowed by `tests/setup/mongoSafety.ts`. Portable mongod 7.0.14 goes in the session scratchpad and is deleted afterwards. Run `tests/ai/brain.test.ts` plus tests for files you touched. Assistant/route regression set: the 14 `tests/ai/*` files that import `erpAssistant` (`grep -rlE "erpAssistant" tests`).

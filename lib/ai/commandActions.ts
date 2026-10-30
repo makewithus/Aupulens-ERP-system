@@ -34,9 +34,11 @@ import { SALES_INVOICE_STATUS, DOCUMENT_STATUS, QUOTE_STATUS, SALES_ORDER_STATUS
 import { createSalesQuote } from "@/lib/sales/createQuote";
 import CrmAccount from "@/models/crm/Account";
 import CrmOpportunity from "@/models/crm/Opportunity";
-import { createOpportunityViaRoute, createAccountViaRoute, createContactViaRoute, createSalesOrderViaRoute, createPurchaseOrderViaRoute } from "@/lib/ai/brain/routeAdapter";
+import { createOpportunityViaRoute, createAccountViaRoute, createContactViaRoute, createSalesOrderViaRoute, createPurchaseOrderViaRoute, createGoodsReceiptViaRoute } from "@/lib/ai/brain/routeAdapter";
 import CrmContact from "@/models/crm/Contact";
 import Product from "@/models/inventory/Product";
+import PurchaseOrder from "@/models/finance/PurchaseOrder";
+import StockTransfer from "@/models/inventory/StockTransfer";
 
 /** No discounts, charges or round-off: the same totals inputs for a quote's preview and for createSalesQuote. */
 const QUOTE_TOTALS_OPTIONS = { itemLevelDiscountPercent: 0, additionalCharges: [], extraDiscount: 0, extraDiscountMode: "amount" as const, roundOff: false };
@@ -604,6 +606,31 @@ export const COMMAND_ACTIONS: Record<string, CommandActionDef> = {
     },
   },
 
+  // ── Inventory: record goods received against a PO (AI Brain only) ────────────
+  // Creates the incoming receipt and marks it "Goods received — QC pending" through the existing transfer routes, then
+  // stops. QC, GRN approval and posting (stock + PO receivedQty) are done by a person on the Receipts screen.
+  create_goods_receipt: {
+    module: "inventory",
+    destructive: false,
+    brainOnly: true,
+    async buildPreview(params, tenantId) {
+      await connectDB();
+      const r = await goodsReceiptPlan(params, tenantId);
+      const items = r.items.map((i) => `${i.qty} × ${i.name} (ordered ${i.ordered}, received ${i.received}${i.awaiting ? `, awaiting QC ${i.awaiting}` : ""}; ${i.leftAfter} still to come after this)`).join("; ");
+      return {
+        summary: `Record goods received against purchase order ${r.po} from "${r.supplier}": ${items}. It is saved as "Goods received — QC pending". Stock and the PO's received quantities change only after a person passes QC, approves the GRN and posts it on the Receipts screen.`,
+        preview: { purchaseOrder: r.po, supplier: r.supplier, items: r.items.map(({ productId: _p, ...i }) => i) },
+      };
+    },
+    async execute(params, tenantId, userId) {
+      await connectDB();
+      const r = await goodsReceiptPlan(params, tenantId); // re-checked now: another receipt may have been recorded since the plan
+      const receipt = await createGoodsReceiptViaRoute(r.body, { tenantId });
+      await CrmAuditLog.create({ tenantId, user_id: userId, action: "created", record_type: "GoodsReceipt", record_id: receipt._id, new_value: `${receipt.header?.name ?? ""} for ${r.po} (QC pending)` });
+      return { resultRef: String(receipt._id), result: receipt };
+    },
+  },
+
   // ── Finance: draft a balanced journal entry / financial record ──────────────
   // The AI proposes a balanced set of debit/credit lines against REAL ledgers;
   // the entry is created as a DRAFT for the user to review and post from the
@@ -1004,6 +1031,89 @@ async function purchaseOrderBody(params: any, tenantId: string) {
     lines,
     totals: { untaxed, tax, total: round2(untaxed + tax) },
     body: { partnerId: String(supplier._id), orderLines: lines.map((l) => ({ productId: l.productId, name: l.name, productQty: l.qty, priceUnit: l.price })) },
+  };
+}
+
+/** Receipts still in the human QC/approval flow: their quantities are already claimed against the PO. */
+const OPEN_RECEIPT_STATUSES = [DOCUMENT_STATUS.DRAFT, DOCUMENT_STATUS.PENDING_APPROVAL, DOCUMENT_STATUS.APPROVED];
+const RECEIVABLE_PO_STATUSES = [DOCUMENT_STATUS.APPROVED, DOCUMENT_STATUS.POSTED];
+
+/**
+ * A goods receipt against a purchase order in THIS workspace. Per product: remaining = ordered − received (posted
+ * receipts) − awaiting QC (open receipts for this PO). Products not on the PO and over-receipts are refused; the body
+ * is built from the PO itself (supplier, PO number, PO products), never from model input.
+ */
+async function goodsReceiptPlan(params: any, tenantId: string) {
+  let po: any;
+  if (params?.purchaseOrder) {
+    const q = String(params.purchaseOrder).trim();
+    po = await PurchaseOrder.findOne({ tenantId, name: new RegExp(`^${escapeRegex(q)}$`, "i") }).lean();
+    if (!po) throw new CommandActionError(`No purchase order "${q}" was found in your workspace.`);
+  } else if (params?.supplierName) {
+    const nameQ = String(params.supplierName).trim();
+    const rx = new RegExp(`^${escapeRegex(nameQ)}$`, "i");
+    const suppliers = await Customer.find({ tenantId, $or: [{ "header.name": rx }, { "header.displayName": rx }, { "header.companyName": rx }] }).select("_id").limit(5).lean();
+    const open: any[] = suppliers.length ? await PurchaseOrder.find({ tenantId, partnerId: { $in: suppliers.map((s) => s._id) }, status: { $in: RECEIVABLE_PO_STATUSES } }).lean() : [];
+    if (!open.length) throw new CommandActionError(`No approved purchase order from "${nameQ}" was found in your workspace.`);
+    if (open.length > 1) throw new CommandActionError(`"${nameQ}" has more than one approved purchase order (${open.map((p) => p.name).join(", ")}). Which one are the goods for?`);
+    po = open[0];
+  } else {
+    throw new CommandActionError("Which purchase order are the goods for?");
+  }
+  if (!RECEIVABLE_PO_STATUSES.includes(po.status)) throw new CommandActionError(`Purchase order ${po.name} is ${String(po.status).replace(/_/g, " ")}; goods can only be received against an approved purchase order.`);
+  const supplier: any = await Customer.findOne({ _id: po.partnerId, tenantId }).select("header").lean();
+
+  const openReceipts: any[] = await StockTransfer.find({ tenantId, "header.operationType": "incoming", "header.sourceDocument": po.name, status: { $in: OPEN_RECEIPT_STATUSES } }).select("operations_tab").lean();
+  const awaiting = new Map<string, number>();
+  for (const r of openReceipts) for (const op of r.operations_tab ?? []) awaiting.set(String(op.productId), (awaiting.get(String(op.productId)) ?? 0) + (Number(op.done) || Number(op.demand) || 0));
+  const products = new Map<string, { productId: string; name: string; ordered: number; received: number; awaiting: number; remaining: number }>();
+  for (const l of po.orderLines ?? []) {
+    const id = String(l.productId);
+    const p = products.get(id) ?? { productId: id, name: l.name, ordered: 0, received: 0, awaiting: awaiting.get(id) ?? 0, remaining: 0 };
+    p.ordered += Number(l.productQty) || 0;
+    p.received += Number(l.receivedQty) || 0;
+    products.set(id, p);
+  }
+  for (const p of products.values()) p.remaining = Math.max(0, p.ordered - p.received - p.awaiting);
+  const progress = (p: { ordered: number; received: number; awaiting: number }) => `ordered ${p.ordered}, received ${p.received}${p.awaiting ? `, awaiting QC ${p.awaiting}` : ""}`;
+
+  const want = new Map<string, number>();
+  if (params?.receiveAll === true) {
+    for (const p of products.values()) if (p.remaining > 0) want.set(p.productId, p.remaining);
+    if (!want.size) throw new CommandActionError(`Nothing is left to receive on ${po.name} (${[...products.values()].map((p) => `${p.name}: ${progress(p)}`).join("; ")}).`);
+  } else {
+    const raw: any[] = Array.isArray(params?.lines) ? params.lines.slice(0, 50) : [];
+    if (!raw.length) throw new CommandActionError(`Which items and quantities were received against ${po.name}? (Or say to receive everything still pending.)`);
+    for (const l of raw) {
+      let p = l?.productId ? products.get(String(l.productId)) : undefined;
+      if (!p) {
+        const q = String(l?.product ?? "").trim().toLowerCase();
+        const list = [...products.values()];
+        const words = q.split(/\s+/).filter(Boolean).map((w) => (w.length > 3 ? w.replace(/s$/, "") : w));
+        const exact = list.filter((x) => x.name.toLowerCase() === q);
+        const loose = exact.length ? exact : list.filter((x) => words.length > 0 && words.every((w) => x.name.toLowerCase().includes(w)));
+        if (loose.length > 1) throw new CommandActionError(`More than one item on ${po.name} matches "${l?.product}": ${loose.map((x) => x.name).join(", ")}. Which one?`);
+        p = loose[0];
+      }
+      if (!p) throw new CommandActionError(`"${l?.product ?? "That item"}" is not on purchase order ${po.name}.`);
+      const qty = Number(l?.qty);
+      if (!Number.isFinite(qty) || qty <= 0) throw new CommandActionError(`How many of ${p.name} were received?`);
+      want.set(p.productId, (want.get(p.productId) ?? 0) + qty);
+    }
+  }
+  const items = [...want].map(([productId, qty]) => {
+    const p = products.get(productId)!;
+    if (qty > p.remaining) throw new CommandActionError(`Only ${p.remaining} of ${p.name} can still be received on ${po.name} (${progress(p)}). Over-receipts are not allowed.`);
+    return { ...p, qty, leftAfter: p.remaining - qty };
+  });
+  return {
+    po: po.name as string,
+    supplier: supplier ? displayCustomerName(supplier) : "the supplier",
+    items,
+    body: {
+      header: { operationType: "incoming", partnerId: String(po.partnerId), sourceDocument: po.name, scheduledDate: new Date().toISOString() },
+      operations_tab: items.map((i) => ({ productId: i.productId, demand: i.qty, done: i.qty })),
+    },
   };
 }
 

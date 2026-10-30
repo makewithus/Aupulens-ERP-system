@@ -12,7 +12,7 @@ vi.mock("@/lib/ai/tenantAi", () => ({
 }));
 vi.mock("@/lib/platform/entitlements/resolve", async (orig) => ({
   ...(await orig<any>()),
-  resolveEntitlements: async (tenantId: string) => ({ source: "plan", planKey: "enterprise", modules: ["sales", "crm", "finance", "admin"], limits: {}, featureFlags: { ai_brain: !tenantId.startsWith("noflag") } }),
+  resolveEntitlements: async (tenantId: string) => ({ source: "plan", planKey: "enterprise", modules: ["sales", "crm", "finance", "admin", "inventory"], limits: {}, featureFlags: { ai_brain: !tenantId.startsWith("noflag") } }),
 }));
 
 import Customer from "@/models/sales/Customer";
@@ -47,8 +47,8 @@ const noFlagTenant = `noflag-${randomUUID()}`;
 const otherTenant = `brain-other-${randomUUID()}`;
 const salesUserId = new mongoose.Types.ObjectId().toString();
 
-const ask = (text: string, conversationId: string, opts: { role?: string; tenant?: string; userId?: string; module?: "sales" | "finance" | "admin" } = {}) =>
-  tryErpAssistant({ tenantId: opts.tenant ?? tenantId, userId: opts.userId ?? salesUserId, role: opts.role ?? "sales", module: opts.module ?? "sales", conversationId, text, requestId: randomUUID() });
+const ask = (text: string, conversationId: string, opts: { role?: string; tenant?: string; userId?: string; module?: "sales" | "finance" | "admin" | "inventory" | "crm"; brainOnly?: boolean } = {}) =>
+  tryErpAssistant({ tenantId: opts.tenant ?? tenantId, userId: opts.userId ?? salesUserId, role: opts.role ?? "sales", module: opts.module ?? "sales", conversationId, text, requestId: randomUUID(), brainOnly: opts.brainOnly ?? (opts.module === "crm" || opts.module === "inventory") });
 const modelCalls = (...calls: { name: string; args: Record<string, unknown> }[]) => ({ gated: false, text: "", toolCalls: calls });
 const modelText = (text: string) => ({ gated: false, text });
 
@@ -238,11 +238,11 @@ describe("AI brain module permissions", () => {
     const { toolSpecsFor } = await import("@/lib/ai/brain/catalogue");
     const all = ["create_account", "create_contact", "create_customer", "create_invoice", "create_lead", "create_opportunity", "create_quote", "create_sales_order", "create_task", "crm_lookup", "erp_query", "get_customer", "sales_lookup", "search", "update_customer", "update_lead_status"];
     for (const [role, expected] of [
-      ["admin", [...all, "inventory_lookup", "stock_level", "purchase_lookup", "supplier_lookup", "create_purchase_order"]],
+      ["admin", [...all, "inventory_lookup", "stock_level", "purchase_lookup", "supplier_lookup", "create_purchase_order", "create_goods_receipt"]],
       ["sales", all],
       ["crm", ["create_account", "create_contact", "create_lead", "create_opportunity", "create_task", "crm_lookup", "search", "update_lead_status"]],
       ["finance", ["create_purchase_order", "purchase_lookup", "search", "supplier_lookup"]],
-      ["inventory", ["inventory_lookup", "search", "stock_level"]],
+      ["inventory", ["create_goods_receipt", "inventory_lookup", "search", "stock_level"]],
       ["hr", ["search"]],
       ["unknown-role", ["search"]],
     ] as const) {
@@ -1114,7 +1114,7 @@ describe("AI brain Phase 4 batch 1-2: inventory and purchasing reads", () => {
     process.env.AI_BRAIN_ENABLED = "true";
     h.callModel.mockResolvedValueOnce(modelText("You have 35 units."));
     expect((await invChat())?.message).toBe("You have 35 units.");
-    expect((h.callModel.mock.calls[0][4].tools as { name: string }[]).map((t) => t.name).sort()).toEqual(["inventory_lookup", "search", "stock_level"]);
+    expect((h.callModel.mock.calls[0][4].tools as { name: string }[]).map((t) => t.name).sort()).toEqual(["create_goods_receipt", "inventory_lookup", "search", "stock_level"]);
   });
 });
 
@@ -1243,5 +1243,217 @@ describe("AI brain Phase 4 batch 3: pilot regressions", () => {
     expect((await ask("xyzzy purchase request", randomUUID(), asFinance))?.message).toContain("50 × Wording Hex Bolt M8 at ₹12.5 (product cost price) = ₹625");
     h.callModel.mockResolvedValueOnce(modelCalls({ name: "create_purchase_order", args: { supplierName: "Wording Supplier", lines: [{ product: "wording washers", qty: 5 }] } }));
     expect((await ask("xyzzy purchase request", randomUUID(), asFinance))?.message).toMatch(/More than one product matches "wording washers": .*Wording Washer (Small|Large).*Which one\?/);
+  });
+});
+
+describe("AI brain Phase 4 batch 4: receiving goods against purchase orders", () => {
+  const invUserId = new mongoose.Types.ObjectId().toString();
+  const asInventory = { role: "inventory", module: "inventory" as const, userId: invUserId };
+  const product = (name: string, extra: Record<string, unknown> = {}, tenant = tenantId) =>
+    Product.create({ createdBy: invUserId, tenantId: tenant, header: { name, ...(extra.header as object) }, tab_general_information: { type: "consu", ...(extra.tab as object) } });
+  const propose = async (args: Record<string, unknown>, conv = randomUUID(), opts: Parameters<typeof ask>[2] = asInventory) => {
+    h.callModel.mockResolvedValueOnce(modelCalls({ name: "create_goods_receipt", args }));
+    return { conv, reply: (await ask("xyzzy goods receipt request", conv, opts))?.message ?? "" };
+  };
+  beforeEach(async () => {
+    h.auth.mockResolvedValue({ user: { tenantId, id: invUserId, role: "inventory" } });
+  });
+
+  it("plans a partial receipt, creates it once as QC pending through existing route, verifies and audits; stock and PO receivedQty unchanged", async () => {
+    const supplier = await Customer.create({ tenantId, createdBy: invUserId, header: { name: "GR Supplier" } });
+    const p1 = await product("GR Steel Bar", { tab: { standard_price: 500 } });
+    const po = await PurchaseOrder.create({
+      tenantId, name: "PO/2026/0010", partnerId: supplier._id, createdBy: invUserId, status: "approved",
+      orderLines: [{ productId: p1._id, name: "GR Steel Bar", productQty: 10, priceUnit: 500, priceSubtotal: 5000, receivedQty: 0 }],
+      totals: { amountUntaxed: 5000, amountTax: 900, amountTotal: 5900 },
+    });
+
+    const { conv, reply } = await propose({ purchaseOrder: "PO/2026/0010", lines: [{ product: "GR Steel Bar", qty: 4 }] });
+    expect(reply).toContain('Record goods received against purchase order PO/2026/0010 from "GR Supplier": 4 × GR Steel Bar (ordered 10, received 0; 6 still to come after this). It is saved as "Goods received — QC pending". Stock and the PO\'s received quantities change only after a person passes QC, approves the GRN and posts it on the Receipts screen.');
+    expect(await StockTransfer.countDocuments({ tenantId, "header.sourceDocument": po.name })).toBe(0);
+
+    expect((await ask("confirm plan", conv, asInventory))?.message).toMatch(/^Done[\s\S]*done and verified/);
+    expect((await ask("confirm plan", conv, asInventory))?.message).toMatch(/no plan waiting/);
+
+    const transfer: any = await StockTransfer.findOne({ tenantId, "header.sourceDocument": po.name }).lean();
+    expect(transfer).toMatchObject({
+      status: "pending_approval",
+      qcStatus: "pending",
+      header: expect.objectContaining({ operationType: "incoming", sourceDocument: "PO/2026/0010" }),
+    });
+    expect(transfer.grnNumber).toBeFalsy();
+    expect(transfer.operations_tab[0]).toMatchObject({ productId: p1._id, demand: 4, done: 4 });
+
+    // CRITICAL: Stock ledger must NOT have any entries yet
+    const stockEntries = await Stock.find({ tenantId, reference: transfer.header.name }).lean();
+    expect(stockEntries).toHaveLength(0);
+
+    // CRITICAL: PurchaseOrder receivedQty must NOT update yet (happens on post)
+    const poAfter: any = await PurchaseOrder.findById(po._id).lean();
+    expect(poAfter.orderLines[0].receivedQty).toBe(0);
+
+    // Audit log written
+    expect(await CrmAuditLog.countDocuments({ tenantId, record_type: "GoodsReceipt", record_id: transfer._id })).toBe(1);
+  });
+
+  it("supports receiveAll to receive all remaining pending items across lines", async () => {
+    const supplier = await Customer.create({ tenantId, createdBy: invUserId, header: { name: "GR Supplier All" } });
+    const p1 = await product("GR All Item 1");
+    const p2 = await product("GR All Item 2");
+    const po = await PurchaseOrder.create({
+      tenantId, name: "PO/2026/0011", partnerId: supplier._id, createdBy: invUserId, status: "approved",
+      orderLines: [
+        { productId: p1._id, name: "GR All Item 1", productQty: 5, priceUnit: 100, priceSubtotal: 500, receivedQty: 2 },
+        { productId: p2._id, name: "GR All Item 2", productQty: 8, priceUnit: 200, priceSubtotal: 1600, receivedQty: 0 },
+      ],
+      totals: { amountUntaxed: 2100, amountTax: 378, amountTotal: 2478 },
+    });
+
+    const { conv, reply } = await propose({ purchaseOrder: "PO/2026/0011", receiveAll: true });
+    expect(reply).toContain("3 × GR All Item 1 (ordered 5, received 2; 0 still to come after this)");
+    expect(reply).toContain("8 × GR All Item 2 (ordered 8, received 0; 0 still to come after this)");
+
+    await ask("confirm plan", conv, asInventory);
+    const transfer: any = await StockTransfer.findOne({ tenantId, "header.sourceDocument": po.name }).lean();
+    expect(transfer.operations_tab).toHaveLength(2);
+    expect(transfer.operations_tab.find((op: any) => String(op.productId) === String(p1._id))?.demand).toBe(3);
+    expect(transfer.operations_tab.find((op: any) => String(op.productId) === String(p2._id))?.demand).toBe(8);
+  });
+
+  it("accounts for existing open receipts in QC flow and blocks over-receipts", async () => {
+    const supplier = await Customer.create({ tenantId, createdBy: invUserId, header: { name: "GR Supplier Over" } });
+    const p = await product("GR Limited Item");
+    const po = await PurchaseOrder.create({
+      tenantId, name: "PO/2026/0012", partnerId: supplier._id, createdBy: invUserId, status: "approved",
+      orderLines: [{ productId: p._id, name: "GR Limited Item", productQty: 10, priceUnit: 100, priceSubtotal: 1000, receivedQty: 2 }],
+      totals: { amountUntaxed: 1000, amountTax: 180, amountTotal: 1180 },
+    });
+    // Create an existing open transfer awaiting QC (3 units)
+    await StockTransfer.create({
+      tenantId, status: "pending_approval", qcStatus: "pending",
+      header: { name: "WH/IN/99001", operationType: "incoming", sourceDocument: "PO/2026/0012", partnerId: supplier._id },
+      operations_tab: [{ productId: p._id, demand: 3, done: 3 }],
+    });
+
+    // 10 ordered - 2 received - 3 awaiting QC = 5 remaining; 6 must fail
+    const over = await propose({ purchaseOrder: "PO/2026/0012", lines: [{ product: "GR Limited Item", qty: 6 }] });
+    expect(over.reply).toContain("Only 5 of GR Limited Item can still be received on PO/2026/0012 (ordered 10, received 2, awaiting QC 3). Over-receipts are not allowed.");
+
+    // 5 must succeed
+    const valid = await propose({ purchaseOrder: "PO/2026/0012", lines: [{ product: "GR Limited Item", qty: 5 }] });
+    expect(valid.reply).toContain("5 × GR Limited Item (ordered 10, received 2, awaiting QC 3; 0 still to come after this)");
+  });
+
+  it("refuses unapproved POs, unknown POs, and unknown products", async () => {
+    const supplier = await Customer.create({ tenantId, createdBy: invUserId, header: { name: "GR Supplier Reject" } });
+    const p = await product("GR Reject Item");
+    await PurchaseOrder.create({
+      tenantId, name: "PO/2026/DRAFT", partnerId: supplier._id, createdBy: invUserId, status: "draft",
+      orderLines: [{ productId: p._id, name: "GR Reject Item", productQty: 5, priceUnit: 10, priceSubtotal: 50, receivedQty: 0 }],
+      totals: { amountUntaxed: 50, amountTax: 9, amountTotal: 59 },
+    });
+    await PurchaseOrder.create({
+      tenantId, name: "PO/2026/APP", partnerId: supplier._id, createdBy: invUserId, status: "approved",
+      orderLines: [{ productId: p._id, name: "GR Reject Item", productQty: 5, priceUnit: 10, priceSubtotal: 50, receivedQty: 0 }],
+      totals: { amountUntaxed: 50, amountTax: 9, amountTotal: 59 },
+    });
+
+    expect((await propose({ purchaseOrder: "PO/2026/DRAFT", lines: [{ product: "GR Reject Item", qty: 1 }] })).reply).toMatch(/goods can only be received against an approved purchase order/);
+    expect((await propose({ purchaseOrder: "PO/NONEXISTENT", lines: [{ product: "GR Reject Item", qty: 1 }] })).reply).toMatch(/No purchase order "PO\/NONEXISTENT" was found in your workspace/);
+    expect((await propose({ lines: [{ product: "GR Reject Item", qty: 1 }] })).reply).toMatch(/Which purchase order.*are the goods being received against\?/);
+    expect((await propose({ purchaseOrder: "PO/2026/APP", lines: [{ product: "Nonexistent Item", qty: 1 }] })).reply).toContain('"Nonexistent Item" is not on purchase order PO/2026/APP.');
+    expect((await propose({ purchaseOrder: "PO/2026/APP", lines: [{ product: "GR Reject Item", qty: 0 }] })).reply).toContain("How many of GR Reject Item were received?");
+  });
+
+  it("re-checks remaining quantities at execution time so an intervening receipt halts confirmation", async () => {
+    const supplier = await Customer.create({ tenantId, createdBy: invUserId, header: { name: "GR Race Supplier" } });
+    const p = await product("GR Race Item");
+    await PurchaseOrder.create({
+      tenantId, name: "PO/2026/RACE", partnerId: supplier._id, createdBy: invUserId, status: "approved",
+      orderLines: [{ productId: p._id, name: "GR Race Item", productQty: 5, priceUnit: 100, priceSubtotal: 500, receivedQty: 0 }],
+      totals: { amountUntaxed: 500, amountTax: 90, amountTotal: 590 },
+    });
+
+    const { conv } = await propose({ purchaseOrder: "PO/2026/RACE", lines: [{ product: "GR Race Item", qty: 5 }] });
+
+    await StockTransfer.create({
+      tenantId, status: "pending_approval", qcStatus: "pending",
+      header: { name: "WH/IN/RACE1", operationType: "incoming", sourceDocument: "PO/2026/RACE", partnerId: supplier._id },
+      operations_tab: [{ productId: p._id, demand: 5, done: 5 }],
+    });
+
+    const res = await ask("confirm plan", conv, asInventory);
+    expect(res?.message).toMatch(/Only 0 of GR Race Item can still be received on PO\/2026\/RACE/);
+    expect(await StockTransfer.countDocuments({ tenantId, "header.sourceDocument": "PO/2026/RACE" })).toBe(1);
+  });
+
+  it("never receives goods against another workspace's purchase order", async () => {
+    const foreignSupplier = await Customer.create({ tenantId: otherTenant, createdBy: invUserId, header: { name: "Foreign Supplier" } });
+    const p = await product("GR Foreign Item", {}, otherTenant);
+    await PurchaseOrder.create({
+      tenantId: otherTenant, name: "PO/OTHER/0001", partnerId: foreignSupplier._id, createdBy: invUserId, status: "approved",
+      orderLines: [{ productId: p._id, name: "GR Foreign Item", productQty: 10, priceUnit: 10, priceSubtotal: 100, receivedQty: 0 }],
+      totals: { amountUntaxed: 100, amountTax: 18, amountTotal: 118 },
+    });
+
+    expect((await propose({ purchaseOrder: "PO/OTHER/0001", lines: [{ product: "GR Foreign Item", qty: 2 }] })).reply).toMatch(/No purchase order "PO\/OTHER\/0001" was found in your workspace/);
+    expect(await StockTransfer.countDocuments({ "header.sourceDocument": "PO/OTHER/0001" })).toBe(0);
+  });
+
+  it("is inventory/admin role gated; sales role is refused", async () => {
+    const supplier = await Customer.create({ tenantId, createdBy: invUserId, header: { name: "GR Role Supplier" } });
+    const p = await product("GR Role Item");
+    await PurchaseOrder.create({
+      tenantId, name: "PO/2026/ROLE", partnerId: supplier._id, createdBy: invUserId, status: "approved",
+      orderLines: [{ productId: p._id, name: "GR Role Item", productQty: 5, priceUnit: 10, priceSubtotal: 50, receivedQty: 0 }],
+      totals: { amountUntaxed: 50, amountTax: 9, amountTotal: 59 },
+    });
+
+    const args = { purchaseOrder: "PO/2026/ROLE", lines: [{ product: "GR Role Item", qty: 2 }] };
+    h.callModel.mockResolvedValueOnce(modelCalls({ name: "create_goods_receipt", args }));
+    // Sales role cannot plan inventory writes
+    await expect(ask("xyzzy goods receipt request", randomUUID(), { role: "sales", module: "sales" })).rejects.toMatchObject({ code: "PERMISSION_DENIED" });
+
+    // Cancel plan
+    const { conv } = await propose(args);
+    expect((await ask("cancel plan", conv, asInventory))?.message).toBe("Plan cancelled. Nothing was changed.");
+    expect(await StockTransfer.countDocuments({ tenantId, "header.sourceDocument": "PO/2026/ROLE" })).toBe(0);
+  });
+
+  it("verifies only a QC-pending receipt in the workspace, and handles failed second operation safely", async () => {
+    const { WRITE_TOOLS } = await import("@/lib/ai/brain/catalogue");
+    const { COMMAND_ACTION_TYPES, isCommandAction } = await import("@/lib/ai/commandActions");
+    const { createGoodsReceiptViaRoute } = await import("@/lib/ai/brain/routeAdapter");
+
+    const supplier = await Customer.create({ tenantId, createdBy: invUserId, header: { name: "GR Verify Supplier" } });
+    const p = await product("GR Verify Item");
+    const receipt = await StockTransfer.create({
+      tenantId, status: "pending_approval", qcStatus: "pending",
+      header: { name: "WH/IN/99002", operationType: "incoming", sourceDocument: "PO/2026/VERIFY", partnerId: supplier._id },
+      operations_tab: [{ productId: p._id, demand: 1, done: 1 }],
+    });
+
+    const verify = WRITE_TOOLS.create_goods_receipt.verify;
+    expect(await verify(String(receipt._id), {}, tenantId)).toBe(true);
+    expect(await verify(String(receipt._id), {}, otherTenant)).toBe(false);
+
+    // If status is still draft or already approved, verify must fail
+    await StockTransfer.updateOne({ _id: receipt._id }, { $set: { status: "draft" } });
+    expect(await verify(String(receipt._id), {}, tenantId)).toBe(false);
+
+    // Stays out of Command Center
+    expect(COMMAND_ACTION_TYPES).not.toContain("create_goods_receipt");
+    expect(isCommandAction("create_goods_receipt")).toBe(false);
+
+    // Safe handling when PATCH (second step) fails:
+    const badBody = {
+      header: { operationType: "incoming", partnerId: String(supplier._id), sourceDocument: "PO/2026/VERIFY", scheduledDate: new Date().toISOString() },
+      operations_tab: [{ productId: p._id, demand: 1, done: 1 }],
+      status: "posted",
+    };
+    await expect(createGoodsReceiptViaRoute(badBody, { tenantId })).rejects.toMatchObject({
+      code: "BUSINESS_RULE",
+      message: expect.stringMatching(/was created as a draft but could not be marked as goods received \(QC Pending\); please review receipt .* on the Receipts screen/),
+    });
   });
 });

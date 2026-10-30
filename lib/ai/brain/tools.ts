@@ -45,6 +45,7 @@ export const readResult = (entity: string, rows: ReadRow[], total = rows.length,
 });
 
 export const text = (description: string) => ({ type: "string", description });
+export const boolean = (description: string) => ({ type: "boolean", description });
 export const REF_NOTE = 'To use a record created by an earlier step of this plan, pass "{{step:N}}" (N = that step number).';
 export const exists = (model: any) => async (id: string, _args: unknown, tenantId: string) => Boolean(await model.exists({ _id: id, tenantId }));
 export const idOf = (v: unknown) => (v ? String(v) : undefined);

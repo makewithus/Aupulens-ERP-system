@@ -104,6 +104,34 @@ export async function createPurchaseOrderViaRoute(body: Record<string, unknown>,
   return createViaRoute(POST, "/api/finance/purchase-orders", body, scope, "purchase orders", "That purchase order number is already in use.", "order") as Promise<{ _id: string; name?: string }>;
 }
 
+/**
+ * Review status of the incoming-receipt workflow (/api/inventory/operations/transfers): POST creates a draft transfer
+ * (copies the whole body, numbers it WH/IN/NNNNN, no role check beyond session + workspace); PATCH status
+ * "pending_approval" records "Goods received — Quality Check initiated" (qcStatus pending). QC, GRN approval and posting
+ * (which writes the Stock ledger and updates the PO's receivedQty via matchStockTransferToPO) stay with a person.
+ * Approved ONLY with a body built from a purchase order resolved in this workspace (COMMAND_ACTIONS.create_goods_receipt);
+ * the Brain never sends qcStatus, approval or posting.
+ */
+export async function createGoodsReceiptViaRoute(body: Record<string, unknown>, scope: { tenantId: string }) {
+  const { POST } = await import("@/app/api/inventory/operations/transfers/route");
+  const created: any = await createViaRoute(POST, "/api/inventory/operations/transfers", body, scope, "goods receipts", "That receipt number is already in use.", "transfer");
+  const { PATCH } = await import("@/app/api/inventory/operations/transfers/[id]/route");
+  const id = String(created._id);
+  const receiptLabel = created.header?.name || id;
+  let res: Response;
+  let json: any = {};
+  try {
+    res = await PATCH(new Request(`http://internal/api/inventory/operations/transfers/${id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ status: "pending_approval" }) }) as any, { params: Promise.resolve({ id }) });
+    json = await res.json().catch(() => ({}));
+  } catch (err: any) {
+    throw new ErpToolError("BUSINESS_RULE", `Receipt ${receiptLabel} was created as a draft but could not be marked as goods received (QC Pending); please review receipt ${receiptLabel} on the Receipts screen.`, 400);
+  }
+  if (!res.ok || json?.transfer?.status !== "pending_approval" || String(json.transfer?.tenantId) !== scope.tenantId) {
+    throw new ErpToolError("BUSINESS_RULE", `Receipt ${receiptLabel} was created as a draft but could not be marked as goods received (QC Pending); please review receipt ${receiptLabel} on the Receipts screen.`, 400);
+  }
+  return json.transfer as { _id: string; header: { name: string } };
+}
+
 export async function getCustomerViaRoute(customerId: unknown, scope: BrainScope) {
   const id = String(customerId ?? "");
   if (!mongoose.isValidObjectId(id)) return { error: "A valid customer id is required (look the customer up first)." };

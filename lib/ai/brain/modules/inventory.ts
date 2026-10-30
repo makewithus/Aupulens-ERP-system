@@ -6,8 +6,9 @@ import StockTransfer from "@/models/inventory/StockTransfer";
 import StockMove from "@/models/inventory/StockMove";
 import { getOnHandQuantity } from "@/lib/inventory/stockGuard";
 import { escapeRegex } from "@/lib/ai/erpQuery";
+import { DOCUMENT_STATUS } from "@/lib/constants/statuses";
 import { lookupTool, type EntitySpec } from "../lookup";
-import { text, readResult, type BrainModule } from "../tools";
+import { text, boolean, readResult, REF_NOTE, type BrainModule } from "../tools";
 
 const transfer = (operationType: string): EntitySpec => ({
   model: StockTransfer, filter: { "header.operationType": operationType }, search: ["header.name", "header.sourceDocument"], statusField: "status", dateField: "header.scheduledDate",
@@ -15,9 +16,59 @@ const transfer = (operationType: string): EntitySpec => ({
   links: { partnerId: "header.partnerId" },
 });
 
-/** Inventory reads. Writes (adjustments, receipts) come in later, separately reviewed batches. */
+/** Inventory reads and writes. Gated like /api/inventory (inventory, admin, master-admin). */
 export const inventory: BrainModule = {
   module: "inventory",
+  write: {
+    create_goods_receipt: {
+      action: "create_goods_receipt",
+      async precheck(args) {
+        if (!args.purchaseOrder && !args.supplierName) {
+          return { ask: "Which purchase order (or supplier) are the goods being received against?" };
+        }
+        if (!args.receiveAll && (!Array.isArray(args.lines) || !args.lines.length)) {
+          return { ask: "Which items and quantities were received? (Or say to receive everything still pending.)" };
+        }
+        const lines: any[] = Array.isArray(args.lines) ? args.lines : [];
+        const noQty = lines.filter((l) => !(Number(l?.qty) > 0)).map((l) => l?.product || "a product");
+        if (noQty.length && !args.receiveAll) {
+          return { ask: `How many of ${noQty.join(", ")} were received?` };
+        }
+        return undefined;
+      },
+      verify: async (id, _args, tenantId) => {
+        const r = await StockTransfer.findOne({ _id: id, tenantId }).select("status qcStatus").lean<{ status?: string; qcStatus?: string }>();
+        return r?.status === DOCUMENT_STATUS.PENDING_APPROVAL && r?.qcStatus === "pending";
+      },
+      spec: {
+        name: "create_goods_receipt",
+        description: "Record goods received against an approved purchase order. Saved in 'Goods received — QC pending' state for human inspection on the Receipts screen. Stock levels and PO received quantities DO NOT change until a person passes QC and posts the GRN. Never approves QC or posts GRN. Set receiveAll to true to receive all remaining pending items, or specify lines with product and qty.",
+        parameters: {
+          type: "object",
+          properties: {
+            purchaseOrder: text("Purchase order number, e.g. PO/2026/0001"),
+            supplierName: text("Supplier name, if purchase order number is unknown"),
+            receiveAll: boolean("True to receive all remaining ordered items on the purchase order"),
+            lines: {
+              type: "array",
+              description: "Items received, if not receiving all remaining items",
+              items: {
+                type: "object",
+                properties: {
+                  product: text("Product name or code"),
+                  productId: text(`Product id, if known. ${REF_NOTE}`),
+                  qty: { type: "number", description: "Quantity received (must be positive and not exceed remaining ordered quantity)" },
+                },
+                required: ["qty"],
+                additionalProperties: false,
+              },
+            },
+          },
+          additionalProperties: false,
+        },
+      },
+    },
+  },
   read: {
     inventory_lookup: lookupTool("inventory_lookup", "List or count products, warehouses, inventory items (with reorder levels), goods receipts, deliveries, internal transfers and stock moves.", {
       product: { model: Product, search: ["header.name", "tab_general_information.default_code"], statusField: "status", dateField: "createdAt",
