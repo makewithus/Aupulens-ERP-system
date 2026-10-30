@@ -229,11 +229,11 @@ describe("AI brain read tools", () => {
 describe("AI brain module permissions", () => {
   it("offers each role only the tools of modules it may use", async () => {
     const { toolSpecsFor } = await import("@/lib/ai/brain/catalogue");
-    const all = ["create_customer", "create_invoice", "create_lead", "create_opportunity", "create_quote", "create_task", "crm_lookup", "erp_query", "get_customer", "sales_lookup", "search", "update_customer", "update_lead_status"];
+    const all = ["create_account", "create_customer", "create_invoice", "create_lead", "create_opportunity", "create_quote", "create_task", "crm_lookup", "erp_query", "get_customer", "sales_lookup", "search", "update_customer", "update_lead_status"];
     for (const [role, expected] of [
       ["admin", all],
       ["sales", all],
-      ["crm", ["create_lead", "create_opportunity", "create_task", "crm_lookup", "search", "update_lead_status"]],
+      ["crm", ["create_account", "create_lead", "create_opportunity", "create_task", "crm_lookup", "search", "update_lead_status"]],
       ["finance", ["search"]],
       ["hr", ["search"]],
       ["unknown-role", ["search"]],
@@ -282,7 +282,7 @@ describe("AI brain Sales and CRM coverage", () => {
     h.callModel.mockResolvedValueOnce(modelText("Here is what I found."));
     // A Sales question the deterministic Sales engine would answer goes to the brain instead, which only offers CRM tools.
     expect((await crmChat("how many invoices do we have"))?.message).toBe("Here is what I found.");
-    expect((h.callModel.mock.calls[0][4].tools as { name: string }[]).map((t) => t.name).sort()).toEqual(["create_lead", "create_opportunity", "create_task", "crm_lookup", "search", "update_lead_status"]);
+    expect((h.callModel.mock.calls[0][4].tools as { name: string }[]).map((t) => t.name).sort()).toEqual(["create_account", "create_lead", "create_opportunity", "create_task", "crm_lookup", "search", "update_lead_status"]);
   });
 
   it("reads CRM records with links, filters by a linked record and never crosses workspaces", async () => {
@@ -795,5 +795,153 @@ describe("AI brain Phase 3b-2: CRM opportunities", () => {
     expect(await WRITE_TOOLS.create_opportunity.verify(String(opp._id), {}, otherTenant)).toBe(false);
     expect(COMMAND_ACTION_TYPES).not.toContain("create_opportunity");
     expect(isCommandAction("create_opportunity")).toBe(false);
+  });
+});
+
+describe("AI brain Phase 3b-3: CRM accounts", () => {
+  const acctCall = (args: Record<string, unknown>) => modelCalls({ name: "create_account", args });
+  const salesScope = { tenantId, userId: salesUserId, role: "sales" };
+  const grant = async (perms: string[], session = perms) => {
+    await User.updateOne({ _id: salesUserId }, { $set: { permissions: perms } });
+    h.auth.mockResolvedValue({ user: { tenantId, id: salesUserId, role: "sales", permissions: session } });
+  };
+  const plans = (conv: string) => AiCommandProposal.countDocuments({ tenantId, actionType: "ai_plan", "params.conversationId": conv });
+  const propose = async (args: Record<string, unknown>, conv = randomUUID()) => {
+    h.callModel.mockResolvedValueOnce(acctCall(args));
+    return { conv, reply: (await ask("xyzzy account request", conv))?.message ?? "" };
+  };
+  const original = process.env.ENFORCE_RBAC;
+  beforeEach(async () => { delete process.env.ENFORCE_RBAC; await grant(["account.create", "opportunity.create"]); });
+  afterEach(async () => { await User.updateOne({ _id: salesUserId }, { $set: { permissions: [] } }); if (original !== undefined) process.env.ENFORCE_RBAC = original; });
+
+  it("plans a readable account, creates it once through the existing route, writes the audit entry and verifies it", async () => {
+    const { conv, reply } = await propose({ company_name: "Acct Alpha Industries", type: "customer", industry: "Manufacturing", size: "51-200", segment: "strategic", website: "https://www.alpha-ind.in", tax_id: "27aapfu0939f1zv" });
+    expect(reply).toContain('Create a CRM account "Acct Alpha Industries" (Customer, Manufacturing, 51-200 employees, Strategic, tax id 27AAPFU0939F1ZV, https://www.alpha-ind.in). Owner: you.');
+    expect(reply).not.toMatch(/[a-f\d]{24}/);
+    expect(await CrmAccount.countDocuments({ tenantId, company_name: "Acct Alpha Industries" })).toBe(0);
+
+    expect((await ask("confirm plan", conv))?.message).toMatch(/^Done[\s\S]*done and verified/);
+    const acct: any = await CrmAccount.findOne({ tenantId, company_name: "Acct Alpha Industries" }).lean();
+    expect(acct).toMatchObject({ type: "Customer", industry: "Manufacturing", size: "51-200", segment: "Strategic", tax_id: "27AAPFU0939F1ZV" });
+    expect(String(acct.owner_id)).toBe(salesUserId);
+    expect(String(acct.createdBy)).toBe(salesUserId);
+    expect(await CrmAuditLog.countDocuments({ tenantId, record_type: "Account", record_id: acct._id, action: "created" })).toBe(1);
+    expect((await ask("confirm plan", conv))?.message).toMatch(/no plan waiting/);
+  });
+
+  it("sends only allowlisted fields: workspace, owner, creator, scores, values, tags and status can't be set", async () => {
+    const intruder = new mongoose.Types.ObjectId().toString();
+    const { conv } = await propose({ company_name: "Acct Strict Ltd", tenantId: otherTenant, owner_id: intruder, createdBy: intruder, account_health_score: 99, lifetime_value: 1000000, tags: ["vip"], status: "Churned" });
+    await ask("confirm plan", conv);
+    const acct: any = await CrmAccount.findOne({ company_name: "Acct Strict Ltd" }).lean();
+    expect(acct).toMatchObject({ tenantId, status: "Active", account_health_score: 0, lifetime_value: 0 });
+    expect(acct.tags ?? []).toEqual([]);
+    expect(String(acct.owner_id)).toBe(salesUserId);
+    expect(String(acct.createdBy)).toBe(salesUserId);
+  });
+
+  it("refuses missing or invalid fields with a clear reason, creating nothing", async () => {
+    const cases: [Record<string, unknown>, RegExp][] = [
+      [{ industry: "Retail" }, /^What is the account's company name\? Nothing was changed\.$/],
+      [{ company_name: "Acct Bad Type", type: "Friend" }, /type must be one of: Prospect, Customer/],
+      [{ company_name: "Acct Bad Size", size: "huge" }, /size must be one of/],
+      [{ company_name: "Acct Bad Site", website: "not a site" }, /doesn't look like a web address/],
+      [{ company_name: "Acct Bad Tax", tax_id: "12" }, /tax id \(GSTIN\) should be/],
+    ];
+    for (const [args, expected] of cases) expect((await propose(args)).reply, JSON.stringify(args)).toMatch(expected);
+    expect(await CrmAccount.countDocuments({ tenantId, company_name: /^Acct Bad/ })).toBe(0);
+  });
+
+  it("detects likely duplicates in the workspace by tax id, website and name, never changing the existing account", async () => {
+    const existing = await CrmAccount.create({ tenantId, company_name: "Dup Account Co", tax_id: "29ABCDE1234F1Z5", website: "dupacc.in", createdBy: salesUserId });
+    const byTax = await propose({ company_name: "Totally Other Name", tax_id: "29abcde1234f1z5" });
+    expect(byTax.reply).toMatch(/already exists[\s\S]*Dup Account Co[\s\S]*same tax id[\s\S]*existing account, or should I create a separate new one\? Nothing was changed\./);
+    expect(await plans(byTax.conv)).toBe(0);
+    expect((await propose({ company_name: "Another Name", website: "https://www.dupacc.in/about" })).reply).toContain("same website");
+    expect((await propose({ company_name: "dup account co" })).reply).toMatch(/exact name already exists[\s\S]*doesn't allow two accounts with the same name/);
+    expect((await propose({ company_name: "dup account co", confirmNew: true })).reply).toMatch(/exact name already exists/); // can't be overridden
+    expect((await propose({ company_name: "Dup Account Co Pvt. Ltd." })).reply).toMatch(/already exists[\s\S]*similar name/);
+    expect(await CrmAccount.countDocuments({ _id: existing._id, company_name: "Dup Account Co", tax_id: "29ABCDE1234F1Z5" })).toBe(1);
+  });
+
+  it("allows a legitimate similarly named account with a different tax id, or when the user confirms it is new", async () => {
+    await CrmAccount.create({ tenantId, company_name: "Twin Traders", tax_id: "27TWINA1111A1Z1", createdBy: salesUserId });
+    const different = await propose({ company_name: "Twin Traders Pvt Ltd", tax_id: "27TWINB2222B2Z2" });
+    expect(different.reply).toMatch(/similarly named account exists with a different tax id or website/);
+    expect((await ask("confirm plan", different.conv))?.message).toMatch(/^Done/);
+    const confirmed = await propose({ company_name: "Twin Traders LLP", confirmNew: true });
+    expect(confirmed.reply).toMatch(/You confirmed this is a separate account/);
+    expect((await ask("confirm plan", confirmed.conv))?.message).toMatch(/^Done/);
+    expect(await CrmAccount.countDocuments({ tenantId, company_name: /^Twin Traders/ })).toBe(3);
+  });
+
+  it("is isolated per workspace: another workspace's same-named account is neither seen nor changed", async () => {
+    const foreign = await CrmAccount.create({ tenantId: otherTenant, company_name: "Elsewhere Accounts Ltd", tax_id: "07ELSEW1234E1Z9", createdBy: salesUserId });
+    const { conv, reply } = await propose({ company_name: "Elsewhere Accounts Ltd", tax_id: "07ELSEW1234E1Z9" });
+    expect(reply).toMatch(/^Here's what I'll do/);
+    expect(reply).not.toMatch(/already exists|similar/);
+    expect((await ask("confirm plan", conv))?.message).toMatch(/^Done/);
+    expect(await CrmAccount.countDocuments({ tenantId, company_name: "Elsewhere Accounts Ltd" })).toBe(1);
+    expect(((await CrmAccount.findById(foreign._id).lean()) as any).tenantId).toBe(otherTenant);
+  });
+
+  it("re-checks for duplicates at execution: an account created after the plan stops the step", async () => {
+    const { conv } = await propose({ company_name: "Race Account Ltd" });
+    await CrmAccount.create({ tenantId, company_name: "Race Account Ltd", createdBy: salesUserId });
+    expect((await ask("confirm plan", conv))?.message).toMatch(/^Nothing was changed[\s\S]*exact name already exists/);
+    expect(await CrmAccount.countDocuments({ tenantId, company_name: "Race Account Ltd" })).toBe(1);
+  });
+
+  it("enforces CRM and module permissions at planning, at execution, and in the reused route", async () => {
+    const args = { company_name: "Acct Perms Ltd" };
+    await grant([]);
+    h.callModel.mockResolvedValueOnce(acctCall(args));
+    await expect(ask("xyzzy account request", randomUUID())).rejects.toMatchObject({ code: "PERMISSION_DENIED" });
+    h.callModel.mockResolvedValueOnce(acctCall(args));
+    await expect(ask("xyzzy account request", randomUUID(), { role: "finance", module: "finance" })).rejects.toMatchObject({ code: "PERMISSION_DENIED" });
+
+    await grant(["account.write"]); // the route's OR-list: account.create OR account.write
+    const revoked = (await propose(args)).conv;
+    await grant([]);
+    expect((await confirmPlan(salesScope, revoked)).message).toMatch(/^Nothing was changed/);
+
+    await grant(["account.create"], []); // saved permission present, session lacks it: the route refuses
+    const routeRefuses = (await propose(args)).conv;
+    const refused = (await confirmPlan(salesScope, routeRefuses)).message;
+    expect(refused).toMatch(/NOT done: Your CRM permissions don't allow creating accounts\.$/m);
+    expect(await CrmAccount.countDocuments({ tenantId, company_name: "Acct Perms Ltd" })).toBe(0);
+  });
+
+  it("creates nothing when cancelled, and exactly one account when confirmed twice at once", async () => {
+    const cancelled = (await propose({ company_name: "Acct Twice Ltd" })).conv;
+    expect((await ask("cancel plan", cancelled))?.message).toBe("Plan cancelled. Nothing was changed.");
+    expect(await CrmAccount.countDocuments({ tenantId, company_name: "Acct Twice Ltd" })).toBe(0);
+    const conv = (await propose({ company_name: "Acct Twice Ltd" })).conv;
+    const results = await Promise.allSettled([ask("confirm plan", conv), ask("confirm plan", conv)]);
+    expect(results.filter((r) => r.status === "fulfilled" && /^Done/.test(r.value?.message || ""))).toHaveLength(1);
+    expect(await CrmAccount.countDocuments({ tenantId, company_name: "Acct Twice Ltd" })).toBe(1);
+    expect(await CrmAuditLog.countDocuments({ tenantId, record_type: "Account", new_value: "Acct Twice Ltd" })).toBe(1);
+  });
+
+  it("plans a new account and an opportunity for it as one ordered plan", async () => {
+    const conv = randomUUID();
+    h.callModel
+      .mockResolvedValueOnce(acctCall({ company_name: "Fresh Account Ltd", type: "Prospect" }))
+      .mockResolvedValueOnce(modelCalls({ name: "create_opportunity", args: { deal_name: "Fresh Deal", accountId: "{{step:1}}", amount: 50000 } }));
+    const reply = (await ask("xyzzy account and deal", conv))?.message ?? "";
+    expect(reply).toContain('2. Create a CRM opportunity "Fresh Deal" for account "Fresh Account Ltd" from step 1: ₹50,000. Owner: you.');
+    expect((await ask("confirm plan", conv))?.message).toMatch(/^Done\. All 2 steps/);
+    const acct: any = await CrmAccount.findOne({ tenantId, company_name: "Fresh Account Ltd" }).lean();
+    expect(await CrmOpportunity.countDocuments({ tenantId, deal_name: "Fresh Deal", account_id: acct._id })).toBe(1);
+  });
+
+  it("verifies only an account in the user's own workspace, and stays out of the Command Center", async () => {
+    const { WRITE_TOOLS } = await import("@/lib/ai/brain/catalogue");
+    const { COMMAND_ACTION_TYPES, isCommandAction } = await import("@/lib/ai/commandActions");
+    const acct = await CrmAccount.create({ tenantId, company_name: "Acct Verify Ltd", createdBy: salesUserId });
+    expect(await WRITE_TOOLS.create_account.verify(String(acct._id), {}, tenantId)).toBe(true);
+    expect(await WRITE_TOOLS.create_account.verify(String(acct._id), {}, otherTenant)).toBe(false);
+    expect(COMMAND_ACTION_TYPES).not.toContain("create_account");
+    expect(isCommandAction("create_account")).toBe(false);
   });
 });

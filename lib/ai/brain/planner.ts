@@ -134,7 +134,7 @@ async function buildPlan(writes: { name: string; args: Record<string, unknown> }
         const m = String(v ?? "").match(STEP_REF);
         if (!m) return undefined;
         const a = steps[Number(m[1]) - 1]?.args ?? {};
-        const name = a.name ?? a.lead_name ?? a.title;
+        const name = a.name ?? a.company_name ?? a.lead_name ?? a.deal_name ?? a.title;
         return `${name ? `"${name}"` : "the record"} from step ${m[1]}`;
       };
       summary = tool.describeDependent?.(args, refLabel)

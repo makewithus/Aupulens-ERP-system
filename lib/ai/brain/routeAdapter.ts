@@ -40,6 +40,24 @@ export async function createOpportunityViaRoute(body: Record<string, unknown>, s
   return json.data as { _id: string; deal_name: string };
 }
 
+/**
+ * Review status of POST /api/crm/accounts: session + requireRole('account.create' | 'account.write'); refuses an
+ * exact same-name account in the workspace (409); sets tenantId, createdBy and owner from the session. It writes no
+ * audit and copies the whole body. Approved ONLY with a body the caller builds from an allowlist
+ * (COMMAND_ACTIONS.create_account, which also writes the audit entry).
+ */
+export async function createAccountViaRoute(body: Record<string, unknown>, scope: { tenantId: string; userId: string }) {
+  const { POST } = await import("@/app/api/crm/accounts/route");
+  const res = await POST(new Request("http://internal/api/crm/accounts", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }) as any);
+  const json = await res.json().catch(() => ({}));
+  if (res.status === 403) throw new ErpToolError("PERMISSION_DENIED", "Your CRM permissions don't allow creating accounts.", 403);
+  if (res.status === 409) throw new ErpToolError("BUSINESS_RULE", `An account named "${String(body.company_name)}" already exists in your workspace.`, 409);
+  if (!res.ok || !json?.data?._id) throw new ErpToolError("BUSINESS_RULE", "The account could not be created. Nothing was saved.", 400);
+  // The route acts on the request's own session; it must be the same user and workspace the plan was confirmed for.
+  if (String(json.data.tenantId) !== scope.tenantId || String(json.data.createdBy) !== scope.userId) throw new ErpToolError("BUSINESS_RULE", "The account was saved under a different session; please check it.", 409);
+  return json.data as { _id: string; company_name: string };
+}
+
 export async function getCustomerViaRoute(customerId: unknown, scope: BrainScope) {
   const id = String(customerId ?? "");
   if (!mongoose.isValidObjectId(id)) return { error: "A valid customer id is required (look the customer up first)." };

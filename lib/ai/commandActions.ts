@@ -34,7 +34,7 @@ import { SALES_INVOICE_STATUS, DOCUMENT_STATUS, QUOTE_STATUS } from "@/lib/const
 import { createSalesQuote } from "@/lib/sales/createQuote";
 import CrmAccount from "@/models/crm/Account";
 import CrmOpportunity from "@/models/crm/Opportunity";
-import { createOpportunityViaRoute } from "@/lib/ai/brain/routeAdapter";
+import { createOpportunityViaRoute, createAccountViaRoute } from "@/lib/ai/brain/routeAdapter";
 
 /** No discounts, charges or round-off: the same totals inputs for a quote's preview and for createSalesQuote. */
 const QUOTE_TOTALS_OPTIONS = { itemLevelDiscountPercent: 0, additionalCharges: [], extraDiscount: 0, extraDiscountMode: "amount" as const, roundOff: false };
@@ -497,6 +497,27 @@ export const COMMAND_ACTIONS: Record<string, CommandActionDef> = {
     },
   },
 
+  // ── CRM: create an account (AI Brain only) ───────────────────────────────────
+  // Runs the existing POST /api/crm/accounts in-process as the user (its requireRole, same-name check, defaults),
+  // with a body built here from an allowlist. The route writes no audit, so this action does.
+  create_account: {
+    module: "crm",
+    destructive: false,
+    brainOnly: true,
+    async buildPreview(params) {
+      const body = accountBody(params);
+      const details = [body.type, body.industry, body.size && `${body.size} employees`, body.segment, body.tax_id && `tax id ${body.tax_id}`, body.website].filter(Boolean).join(", ");
+      return { summary: `Create a CRM account "${body.company_name}"${details ? ` (${details})` : ""}. Owner: you.`, preview: body };
+    },
+    async execute(params, tenantId, userId) {
+      await connectDB();
+      const body = accountBody(params);
+      const account = await createAccountViaRoute(body, { tenantId, userId });
+      await CrmAuditLog.create({ tenantId, user_id: userId, action: "created", record_type: "Account", record_id: account._id, new_value: body.company_name });
+      return { resultRef: String(account._id), result: account };
+    },
+  },
+
   // ── Finance: draft a balanced journal entry / financial record ──────────────
   // The AI proposes a balanced set of debit/credit lines against REAL ledgers;
   // the entry is created as a DRAFT for the user to review and post from the
@@ -832,6 +853,36 @@ async function opportunityBody(params: any, tenantId: string): Promise<{ account
   }
   for (const k of ["next_action", "notes", "source"]) if (params?.[k]) body[k] = String(params[k]).slice(0, 500);
   return { account: account.company_name, body };
+}
+
+/**
+ * The ONLY body sent to POST /api/crm/accounts from the Brain: allowlisted fields, enums checked against the schema.
+ * tenantId, createdBy and owner are set by the route from the session; scores, values and tags are never set here.
+ */
+function accountBody(params: any): Record<string, unknown> {
+  const companyName = String(params?.company_name ?? params?.name ?? "").trim().slice(0, 200);
+  if (!companyName) throw new CommandActionError("What is the account's company name?");
+  const body: Record<string, unknown> = { company_name: companyName };
+  for (const field of ["type", "size", "segment"]) {
+    if (!params?.[field]) continue;
+    const allowed: string[] = (CrmAccount.schema.path(field) as any).enumValues;
+    const value = allowed.find((v) => v.toLowerCase() === String(params[field]).toLowerCase());
+    if (!value) throw new CommandActionError(`The account ${field} must be one of: ${allowed.join(", ")}.`);
+    body[field] = value;
+  }
+  if (params?.website) {
+    const website = String(params.website).trim();
+    if (/\s/.test(website) || !/\.[a-z]{2,}/i.test(website)) throw new CommandActionError("The website doesn't look like a web address.");
+    body.website = website.slice(0, 200);
+  }
+  if (params?.tax_id) {
+    const taxId = String(params.tax_id).trim().toUpperCase();
+    if (!/^[A-Z0-9]{5,20}$/.test(taxId)) throw new CommandActionError("The tax id (GSTIN) should be 5–20 letters and digits.");
+    body.tax_id = taxId;
+  }
+  for (const k of ["industry", "source"]) if (params?.[k]) body[k] = String(params[k]).trim().slice(0, 100);
+  for (const k of ["billing_address", "shipping_address"]) if (params?.[k]) body[k] = String(params[k]).trim().slice(0, 500);
+  return body;
 }
 
 async function resolveCustomer(params: any, tenantId: string): Promise<Record<string, unknown>> {

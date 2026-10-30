@@ -8,6 +8,7 @@ import CrmCampaign from "@/models/crm/Campaign";
 import CrmContract from "@/models/crm/Contract";
 import { lookupTool } from "../lookup";
 import { text, REF_NOTE, exists, type BrainModule } from "../tools";
+import { findAccountDuplicates } from "@/lib/ai/customerDuplicates";
 
 export const crm: BrainModule = {
   module: "crm",
@@ -40,9 +41,34 @@ export const crm: BrainModule = {
     }),
   },
   write: {
+    create_account: {
+      action: "create_account",
+      crmPermissions: ["account.create", "account.write"], // as POST /api/crm/accounts
+      precheck: (args, scope) => accountDuplicateCheck(args, scope.tenantId),
+      verify: async (id, _args, tenantId) => Boolean(await CrmAccount.exists({ _id: id, tenantId })),
+      spec: {
+        name: "create_account",
+        description: "Create a CRM account (a company you sell to or work with), owned by the current user. If a matching account already exists you will be told; then ask the user whether they mean the existing account.",
+        parameters: {
+          type: "object",
+          properties: {
+            company_name: text("Company name"),
+            type: { type: "string", enum: (CrmAccount.schema.path("type") as any).enumValues },
+            industry: text("Industry"),
+            size: { type: "string", enum: (CrmAccount.schema.path("size") as any).enumValues, description: "Employees" },
+            segment: { type: "string", enum: (CrmAccount.schema.path("segment") as any).enumValues },
+            website: text("Website"), tax_id: text("GSTIN or other tax id"),
+            billing_address: text("Billing address"), shipping_address: text("Shipping address"), source: text("Source, e.g. Referral"),
+            confirmNew: { type: "boolean", description: "Set true ONLY if the user, after being told about a similar existing account, explicitly said this is a different, new account." },
+          },
+          required: ["company_name"], additionalProperties: false,
+        },
+      },
+    },
     create_opportunity: {
       action: "create_opportunity",
       crmPermissions: ["opportunity.create"], // as POST /api/crm/opportunities
+      describeDependent: (args, refLabel) => `Create a CRM opportunity "${args.deal_name}" for account ${refLabel(args.accountId) ?? "(not given)"}${args.amount !== undefined ? `: ₹${Number(args.amount).toLocaleString("en-IN")}` : ": amount not given (₹0)"}${args.stage ? `, stage ${args.stage}` : ""}. Owner: you.`,
       verify: async (id, _args, tenantId) => Boolean(await CrmOpportunity.exists({ _id: id, tenantId })),
       spec: {
         name: "create_opportunity",
@@ -52,7 +78,7 @@ export const crm: BrainModule = {
           properties: {
             deal_name: text("Opportunity / deal name"),
             accountName: text("Existing CRM account's exact name"),
-            accountId: text("CRM account id, if known"),
+            accountId: text(`CRM account id, if known. ${REF_NOTE}`),
             amount: { type: "number", description: "Deal value in rupees" },
             stage: { type: "string", enum: (CrmOpportunity.schema.path("stage") as any).enumValues },
             probability: { type: "number", description: "0-100" },
@@ -107,3 +133,17 @@ export const crm: BrainModule = {
     },
   },
 };
+
+/**
+ * Brain decision on likely existing accounts (shared rule: lib/ai/customerDuplicates.ts). Never merges or changes them.
+ * An exact same-name account can't be created at all: POST /api/crm/accounts refuses it.
+ */
+async function accountDuplicateCheck(args: Record<string, any>, tenantId: string): Promise<{ ask?: string; note?: string } | undefined> {
+  const matches = await findAccountDuplicates(args, tenantId);
+  if (!matches.length) return undefined;
+  const shown = matches.slice(0, 3).map((m) => m.line).join("\n");
+  if (matches.some((m) => m.exactName)) return { ask: `An account with this exact name already exists in your workspace:\n${shown}\nThe CRM doesn't allow two accounts with the same name. Do you mean the existing account, or should the new one have a distinguishing name?` };
+  if (args.confirmNew === true) return { note: `(You confirmed this is a separate account from:\n${shown})` };
+  if (matches.every((m) => m.differs)) return { note: `(A similarly named account exists with a different tax id or website, so this creates a separate account:\n${shown})` };
+  return { ask: `An account that looks the same already exists in your workspace:\n${shown}\nDo you mean this existing account, or should I create a separate new one?` };
+}

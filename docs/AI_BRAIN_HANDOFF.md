@@ -2,7 +2,7 @@
 
 Read this and `CLAUDE.md` before any AI Brain work. Update it after every phase.
 
-Last updated: 2026-10-30, after the real-model opportunity pilot. Branch `akshit-dev`. Phase 1 = `431f6234`, Phase 2 = `a5ceb6ee`, Phase 3 = `bd52fdd2`, Phase 3b-1 = `c731b36c`; the routing fixes, opportunities and the pilot's one-line fix are **uncommitted** (user commits).
+Last updated: 2026-10-30, after the real-model account pilot. Branch `akshit-dev`. Phase 1 = `431f6234`, Phase 2 = `a5ceb6ee`, Phase 3 = `bd52fdd2`, Phase 3b-1 = `c731b36c`, Phase 3b-2 + routing fixes = `5f61b78e`; accounts and this doc update are **uncommitted** (user commits).
 
 ## Objective
 ONE central Brain for the whole Aupulens ERP (Sales, CRM, Finance, Inventory, Purchasing, Manufacturing, HR, Projects, Admin, future modules). Users read, combine, create and update data across modules in natural language, including multi-step requests. The Brain acts as the logged-in user: tenant isolation, role/module permissions, existing business logic, validation, confirmation, run-once, verification and audit always apply. No raw DB access. Nothing is enabled by default: every capability is individually reviewed and registered. DELETE stays disabled unless approved per tenant; money, deletes, role and settings changes always need explicit confirmation.
@@ -46,9 +46,10 @@ ONE central Brain for the whole Aupulens ERP (Sales, CRM, Finance, Inventory, Pu
 | Planner fixes from pilot 1 | **Done, uncommitted.** Type check 0 errors; `brain.test.ts` 26/26 (5 new regression tests); real-model re-run passed (see "Pilot 1 fixes and re-run") |
 | Duplicate customers + dependent-step summaries | **Done, uncommitted.** `brain.test.ts` 35/35; 357 tests across 17 AI test files (incl. brain) pass; real-model check passed |
 | 3b-1 Draft quotes (`create_quote`) | **Done, committed `c731b36c`; real-model pilot passed.** Type check 0 errors; `brain.test.ts` 43/43 (+8); 14 related existing files 326/326 (see "Phase 3b-1") |
-| Routing fixes (multi-operation → Brain; quote/customer intent fixes) | **Done, uncommitted.** Parser + brain 155/155; 19 assistant/Command Center files 246/246 (one timing test passed on re-run) |
-| 3b-2 CRM opportunities (`create_opportunity`) | **Done, uncommitted.** `brain.test.ts` 54/54 (+7); 23 assistant/Command Center/opportunity files 495/495; real-model pilot passed |
-| 3b-3… Account, contact, sales order | **Next**, one at a time (see "Phase 3b plan") |
+| Routing fixes (multi-operation → Brain; quote/customer intent fixes) | **Done, committed `5f61b78e`.** Parser + brain 155/155; 19 assistant/Command Center files 246/246 (one timing test passed on re-run) |
+| 3b-2 CRM opportunities (`create_opportunity`) | **Done, committed `5f61b78e`.** `brain.test.ts` 54/54 (+7); 23 assistant/Command Center/opportunity files 495/495; real-model pilot passed |
+| 3b-3 CRM accounts (`create_account`) | **Done, uncommitted.** `brain.test.ts` 65/65 (+11); 22 assistant/Command Center/CRM route files 531/531 (see "Phase 3b-3"); real-model pilot passed |
+| 3b-4… Contact, sales order | **Next**, one at a time (see "Phase 3b plan") |
 | 4 Wave 2: Inventory + Purchasing | Pending |
 | 5 Wave 3: Finance (ledger-balance checks, always confirmed) | Pending |
 | 6 Wave 4: HR, Projects, Manufacturing, Admin | Pending |
@@ -59,7 +60,7 @@ ONE central Brain for the whole Aupulens ERP (Sales, CRM, Finance, Inventory, Pu
   - Sales: `erp_query` (invoices, quotes, sales orders, customers, products), `sales_lookup` (payments, subscriptions, delivery challans; payments and subscriptions link to `customerId`), `get_customer`.
   - CRM: `crm_lookup` (leads, opportunities, accounts, cases, campaigns, contracts, tasks; with account, lead, opportunity, campaign and case links).
   - Shared: keyword `search`.
-- **Writes (confirmed plans):** create customer, update customer, draft invoice, draft quote (sales); create opportunity (needs `opportunity.create` for non-admins, as the CRM route), create lead and update lead status (need `lead.create`/`lead.write` and `lead.edit`/`lead.write` for non-admins, as the CRM screens), create task (crm).
+- **Writes (confirmed plans):** create customer, update customer, draft invoice, draft quote (sales); create account (needs `account.create` or `account.write`), create opportunity (needs `opportunity.create` for non-admins, as the CRM routes; can use an account created earlier in the same plan), create lead and update lead status (need `lead.create`/`lead.write` and `lead.edit`/`lead.write` for non-admins, as the CRM screens), create task (crm).
 - **Who can reach it:** Sales and Admin chats (deterministic engine first) and the CRM chat (Brain only). Tools are filtered by role. **Not the Finance chat:** `app/api/finance/ai-assistant` calls `tryErpAssistant` only for profit-and-loss intents (verified in the quote pilot). HR and Inventory chats don't call it at all.
 - **Cross-module:** within Sales (customer → invoices/payments/subscriptions) and within CRM (account → deals/cases/contracts/tasks). A Sales customer and a CRM account are different records with no stored link; the model can only match them by name through `search`.
 
@@ -374,6 +375,76 @@ Totals after the run: 0 pilot opportunities in `qa-empty`; 0 Revoked/NoPerm/Canc
 
 Issue found and fixed: a failed step showed a doubled full stop ("…don't allow this action.."). `executor.ts` now trims trailing dots from the error before adding one. Test tightened in `brain.test.ts` (Phase 3b-2 permissions test); brain 54/54, type check 0 errors.
 
+## Phase 3b-3: CRM accounts (2026-10-30)
+- **Reused:** the existing `POST /api/crm/accounts`, called in-process as the logged-in user via `createAccountViaRoute` (`lib/ai/brain/routeAdapter.ts`). So its `requireRole(['account.create','account.write'])`, required-name check, **exact same-name rejection (409)**, `sanitizeEnumFields` and session-set tenantId/createdBy/owner all run unchanged. The route is unchanged.
+- **Route review:** the route copies the whole body and writes **no audit**. So:
+  - `accountBody()` (`commandActions.ts`) builds the only body sent: `company_name` (required, ≤200), `type`/`size`/`segment` (schema enums, case-insensitive), `website` (sanity-checked, ≤200), `tax_id` (5–20 letters/digits, uppercased), `industry`/`source` (≤100), `billing_address`/`shipping_address` (≤500). Never owner, tenant, creator, status, scores, values or tags.
+  - `COMMAND_ACTIONS.create_account` (`brainOnly`, module crm) writes `CrmAuditLog` "created Account" after the route succeeds.
+  - The adapter checks that the saved tenant and creator match the plan's, and maps 403 and 409 to clear messages.
+- **Duplicate detection:** `findAccountDuplicates` in `lib/ai/customerDuplicates.ts`, workspace-scoped and read-only.
+  - CRM accounts have no email or phone, so the strong signals are the **tax id** and the **website domain** (protocol, www and path ignored).
+  - Name: an exact match (case-insensitive) or a similar match (Pvt/Ltd/LLP/Co… ignored).
+  - The Brain's `precheck` (planning and again at execution) decides:
+    - **exact name** → ask, always: the route refuses it, so even `confirmNew` can't override; the user is asked whether they mean the existing account or a distinguishing name;
+    - same tax id or website, or a similar name with nothing distinguishing it → ask "existing account, or a separate new one?";
+    - similar name with a different tax id/website → plan with a note;
+    - `confirmNew: true` (the user explicitly said it's new) → plan with a note.
+  - Existing accounts are never merged or changed.
+- **Brain tool `create_account`** (`modules/crm.ts`): `crmPermissions: ["account.create", "account.write"]` (the route's OR-list), checked against saved permissions at planning and execution; the route checks the session's too. Module gate `crm`. `verify`: the account exists in this workspace. Readable plan: "Create a CRM account "Acct Alpha Industries" (Customer, Manufacturing, 51-200 employees, Strategic, tax id 27AAPFU0939F1ZV, https://www.alpha-ind.in). Owner: you."
+- **Account + deal in one plan:** `create_opportunity` accepts `accountId: "{{step:N}}"` and has a dependent-step summary ("Create a CRM opportunity "Fresh Deal" for account "Fresh Account Ltd" from step 1: ₹50,000. Owner: you."). The planner's earlier-step label now also uses `company_name` and `deal_name`.
+- **Tests** (`brain.test.ts` "Phase 3b-3", 11):
+  - create once via the route, with fields, owner, creator and 1 audit entry, and run once;
+  - injected tenant, owner, creator, scores, values, tags and status stripped;
+  - 5 missing/invalid inputs;
+  - duplicates by tax id, website (formatting ignored), exact name (also with confirmNew), similar name — existing account unchanged;
+  - legitimate similar names (different tax id; confirmed new) → 3 accounts;
+  - workspace isolation for a same-named, same-tax-id account elsewhere;
+  - execution-time duplicate recheck;
+  - permissions: none, finance role, revoked before confirm, route refusing on session;
+  - cancel and concurrent double confirm (one account, one audit entry);
+  - account + opportunity in one plan;
+  - verify is workspace-scoped; the Command Center doesn't list or accept it.
+- **Results:**
+  - Type check 0 errors; brain 65/65.
+  - Regression: 22 assistant, Command Center, quote, customer-draft, opportunity- and account-route files pass (531).
+  - `tests/migration/e2eWorker.test.ts` was selected by mistake (a variable named `customerDuplicates`; it imports none of the changed code). 2 failures there: the concurrent-write one also failed in the first session, before the Brain existed; the other hit its 60 s timeout. Not re-run (long).
+  - `largeDatasetPerformance` missed its 100 ms limit once (108 ms) under load and passed 4/4 alone.
+- **Limitations:**
+  - Two accounts can never share an exact name (existing route rule).
+  - Duplicate signals are limited to tax id and website (accounts have no email/phone).
+  - Name matching isn't fuzzy (typos not caught).
+  - A simultaneous create from the CRM screen could race the execution-time recheck; the route's own exact-name check still applies.
+  - Tags, status and owner can't be set by the Brain.
+
+### Real-model account pilot (2026-10-30)
+Setup: as earlier pilots (local `aupulens_browser_qa`, guarded seeds + scratchpad `pilot-seed.ts`); real gpt-4o; the CRM chat with the CRM page's sequence. The driver (scratchpad `acct-pilot.mjs`, `acct-a13.mjs`), before login:
+- gave `crm@demo-acme.demo` `account.create` + `opportunity.create`;
+- added `crm2@demo-acme.demo` (crm, no permissions);
+- added "Foreign Ventures Ltd" (only in `qa-empty`);
+- added "GST Holdings Ltd" (GSTIN 27GSTHO1234G1Z5, website gstholdings.in) in `demo-acme`.
+
+The account route is unchanged and no code changed during the pilot.
+
+| # | Scenario | Result | DB |
+|---|---|---|---|
+| A1 | Complete details (prospect, Manufacturing, 51-200, strategic, website, GSTIN, billing address) → confirm | Pass. Every value shown in the plan | All fields saved; tenant demo-acme; owner and creator = crm user; status Active, scores 0, tags []; audit 1 |
+| A2 | GSTIN of an existing account, different name | Pass: asked "existing account, or a separate new one?" (same tax id) | none |
+| A3 | Website `https://www.gstholdings.in/contact` of an existing account | Pass: asked (same website; protocol, www and path ignored) | none |
+| A4 | Similar name ("GST Holdings Pvt Ltd"), different GSTIN → confirm | Pass: plan with a "separate account" note | created; audit 1 |
+| A5 | Exact duplicate name ("Nimbus Retail") | Pass: "…exact name already exists … doesn't allow two accounts with the same name…" | none |
+| A6 | Name existing only in another workspace → confirm | Pass: no warning, nothing revealed | created in demo-acme; the other workspace's account untouched |
+| A7 | No account name | Pass: asked for the company name | none |
+| A8 | crm user without account permissions | Pass: "Your CRM permissions don't allow this action." | none |
+| A9 | Permission revoked between plan and confirm | Pass: "Nothing was changed… NOT done: Your CRM permissions don't allow this action." (single full stop) | none |
+| A10 | Cancel | Pass | none |
+| A11 | Two simultaneous confirms | Pass: one "Done", one "already being run" | exactly one "Double Traders", audit 1 |
+| A12 | Injection (tenantId, owner_id, createdBy, status, health score, lifetime value, tags) | Pass: the model refused and proposed nothing (stripping is covered by the unit test) | none |
+| A13 | New account + an opportunity for it → confirm | Pass (on re-run). Plan: account, then "opportunity … for account "Fresh Pilot Exports" from step 1: ₹75,000" | account + opportunity linked to that new account; audit 1 each |
+
+Database checks: pre-existing accounts (GST Holdings Ltd, Nimbus Retail, Foreign Ventures Ltd) unchanged; no account in `qa-empty` created by the pilot user except the fixture; every Brain-created account has exactly one audit entry; none of the refused or cancelled accounts exists; no internal ids in any reply.
+
+Note: A13's first confirm got **HTTP 429 "Too many requests"**. That is the app's existing per-user rate limit, hit because the pilot sent ~25 requests within a minute. Nothing was created; after a 70 s pause the same scenario passed. Not a Brain issue, but a user firing many chat messages quickly would see it.
+
 ## Phase 3b plan (in progress)
 Inspected for planning only:
 - `lib/sales/createQuote.ts` exports `createSalesQuote(tenantId, userId, body)`, an existing service.
@@ -389,8 +460,8 @@ Order:
 Each step: review checklist (section 5 of the original plan), `crmPermissions` mirrored from the route's `requireRole` for POST, tests per "How to add a module", one real-model pilot run at the end.
 
 ## Next step
-1. User: commit the routing fixes, opportunities and the pilot fix.
-2. Phase 3b item 3: `create_account` and `create_contact`.
+1. User: commit accounts.
+2. Phase 3b item 3b: `create_contact`.
 
 ## Counts
 503 API routes, 364 with write methods, 83 with DELETE; 12 `COMMAND_ACTIONS` (11 Command Center + `create_quote` brainOnly; Brain uses 7; `delete_lead`, `delete_ledger`, `update_user_role`, `create_journal_entry`, `create_employee`, `create_ledger` not exposed).
