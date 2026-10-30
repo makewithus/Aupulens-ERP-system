@@ -34,8 +34,9 @@ import { SALES_INVOICE_STATUS, DOCUMENT_STATUS, QUOTE_STATUS, SALES_ORDER_STATUS
 import { createSalesQuote } from "@/lib/sales/createQuote";
 import CrmAccount from "@/models/crm/Account";
 import CrmOpportunity from "@/models/crm/Opportunity";
-import { createOpportunityViaRoute, createAccountViaRoute, createContactViaRoute, createSalesOrderViaRoute } from "@/lib/ai/brain/routeAdapter";
+import { createOpportunityViaRoute, createAccountViaRoute, createContactViaRoute, createSalesOrderViaRoute, createPurchaseOrderViaRoute } from "@/lib/ai/brain/routeAdapter";
 import CrmContact from "@/models/crm/Contact";
+import Product from "@/models/inventory/Product";
 
 /** No discounts, charges or round-off: the same totals inputs for a quote's preview and for createSalesQuote. */
 const QUOTE_TOTALS_OPTIONS = { itemLevelDiscountPercent: 0, additionalCharges: [], extraDiscount: 0, extraDiscountMode: "amount" as const, roundOff: false };
@@ -577,6 +578,32 @@ export const COMMAND_ACTIONS: Record<string, CommandActionDef> = {
     },
   },
 
+  // ── Purchasing: create a DRAFT purchase order (AI Brain only) ───────────────
+  // Runs the existing POST /api/finance/purchase-orders in-process (its numbering and totals) with a body built here.
+  // The route writes no audit, so this action does.
+  create_purchase_order: {
+    module: "finance",
+    destructive: false,
+    brainOnly: true,
+    async buildPreview(params, tenantId) {
+      await connectDB();
+      const po = await purchaseOrderBody(params, tenantId);
+      const rs = (n: number) => `₹${n.toLocaleString("en-IN")}`;
+      const items = po.lines.map((l) => `${l.qty} × ${l.name} at ${rs(l.price)}${l.fromCost ? " (product cost price)" : ""} = ${rs(l.subtotal)}`).join("; ");
+      return {
+        summary: `Create a DRAFT purchase order with supplier "${po.supplier}": ${items}. Subtotal ${rs(po.totals.untaxed)}, tax 18% ${rs(po.totals.tax)}, total ${rs(po.totals.total)} (the purchase-order module applies a flat 18% tax). Saved as a draft; nothing is sent to the supplier or received.`,
+        preview: { supplier: po.supplier, lines: po.lines.map(({ productId: _p, ...l }) => l), totals: po.totals },
+      };
+    },
+    async execute(params, tenantId, userId) {
+      await connectDB();
+      const po = await purchaseOrderBody(params, tenantId);
+      const order = await createPurchaseOrderViaRoute(po.body, { tenantId, userId });
+      await CrmAuditLog.create({ tenantId, user_id: userId, action: "created", record_type: "PurchaseOrder", record_id: order._id, new_value: `${order.name ?? ""} (${po.supplier})` });
+      return { resultRef: String(order._id), result: order };
+    },
+  },
+
   // ── Finance: draft a balanced journal entry / financial record ──────────────
   // The AI proposes a balanced set of debit/credit lines against REAL ledgers;
   // the entry is created as a DRAFT for the user to review and post from the
@@ -909,6 +936,75 @@ async function contactBody(params: any, tenantId: string): Promise<{ account: st
   for (const k of ["designation", "department"]) if (params?.[k]) body[k] = String(params[k]).trim().slice(0, 100);
   for (const k of ["is_primary", "is_decision_maker"]) if (params?.[k] !== undefined) body[k] = params[k] === true;
   return { account: account.company_name, body };
+}
+
+/** POST /api/finance/purchase-orders' own arithmetic: line = round2(qty × price); tax = flat 18% of the subtotal. */
+const round2 = (n: number) => Number(n.toFixed(2));
+export const PURCHASE_ORDER_TAX_RATE = 0.18;
+
+/**
+ * The ONLY body sent to POST /api/finance/purchase-orders from the Brain: a supplier and products resolved in THIS
+ * workspace, positive quantities and prices. Never name/number, status, received/billed quantities, links or chatter.
+ */
+async function purchaseOrderBody(params: any, tenantId: string) {
+  let supplier: any;
+  if (params?.supplierId) {
+    if (!mongoose.isValidObjectId(params.supplierId)) throw new CommandActionError("Supplier not found in your workspace.");
+    supplier = await Customer.findOne({ _id: params.supplierId, tenantId }).select("header").lean();
+    if (!supplier) throw new CommandActionError("Supplier not found in your workspace.");
+  } else {
+    const nameQ = String(params?.supplierName ?? "").trim();
+    if (!nameQ) throw new CommandActionError("Which supplier is this purchase order for?");
+    const rx = new RegExp(`^${escapeRegex(nameQ)}$`, "i");
+    const matches = await Customer.find({ tenantId, $or: [{ "header.name": rx }, { "header.displayName": rx }, { "header.companyName": rx }] }).select("header").limit(2).lean();
+    if (matches.length === 0) throw new CommandActionError(`No supplier named "${nameQ}" was found in your workspace.`);
+    if (matches.length > 1) throw new CommandActionError(`More than one supplier is named "${nameQ}". Please be more specific.`);
+    supplier = matches[0];
+  }
+  const raw: any[] = Array.isArray(params?.lines) ? params.lines.slice(0, 50) : [];
+  if (!raw.length) throw new CommandActionError("Which products should the purchase order include (product, quantity and price)?");
+  const lines = [];
+  for (const l of raw) {
+    let product: any;
+    if (l?.productId) {
+      if (!mongoose.isValidObjectId(l.productId)) throw new CommandActionError("A product was not found in your workspace.");
+      product = await Product.findOne({ _id: l.productId, tenantId }).select("header tab_general_information.standard_price tab_general_information.default_code").lean();
+    } else {
+      const q = String(l?.product ?? "").trim();
+      if (!q) throw new CommandActionError("Each line needs a product.");
+      const rx = new RegExp(`^${escapeRegex(q)}$`, "i");
+      const fields = "header tab_general_information.standard_price tab_general_information.default_code";
+      let found: any[] = await Product.find({ tenantId, $or: [{ "header.name": rx }, { "tab_general_information.default_code": rx }] }).select(fields).limit(2).lean();
+      if (!found.length) {
+        // Everyday wording ("hex bolts M8" for "Hex Bolt M8"): every word, a plural "s" ignored, must be in the name.
+        // Accepted only when exactly one product matches; the plan shows its real name before anything is created.
+        const words = q.toLowerCase().split(/\s+/).filter(Boolean).map((w) => (w.length > 3 ? w.replace(/s$/, "") : w));
+        found = await Product.find({ tenantId, $and: words.map((w) => ({ "header.name": { $regex: escapeRegex(w), $options: "i" } })) }).select(fields).limit(3).lean();
+        if (found.length > 1) throw new CommandActionError(`More than one product matches "${q}": ${found.map((p) => p.header?.name).join(", ")}. Which one?`);
+      }
+      if (found.length > 1) throw new CommandActionError(`More than one product matches "${q}". Please be more specific.`);
+      product = found[0];
+      if (!product) throw new CommandActionError(`No product named "${q}" was found in your workspace.`);
+    }
+    if (!product) throw new CommandActionError("A product was not found in your workspace.");
+    if (product.header?.purchase_ok === false) throw new CommandActionError(`"${product.header?.name}" is not marked as purchasable.`);
+    const qty = Number(l?.qty);
+    if (!Number.isFinite(qty) || qty <= 0) throw new CommandActionError(`The quantity for "${product.header?.name}" must be more than 0.`);
+    const given = Number(l?.unitPrice);
+    const cost = Number(product.tab_general_information?.standard_price) || 0;
+    const fromCost = !(given > 0) && cost > 0;
+    const price = given > 0 ? given : cost;
+    if (!(price > 0)) throw new CommandActionError(`What is the unit price for "${product.header?.name}"?`);
+    lines.push({ productId: String(product._id), name: String(product.header?.name), qty, price, fromCost, subtotal: round2(qty * price) });
+  }
+  const untaxed = round2(lines.reduce((s, l) => s + l.subtotal, 0));
+  const tax = round2(untaxed * PURCHASE_ORDER_TAX_RATE);
+  return {
+    supplier: displayCustomerName(supplier),
+    lines,
+    totals: { untaxed, tax, total: round2(untaxed + tax) },
+    body: { partnerId: String(supplier._id), orderLines: lines.map((l) => ({ productId: l.productId, name: l.name, productQty: l.qty, priceUnit: l.price })) },
+  };
 }
 
 /** Same totals inputs POST /api/sales/sales-orders uses (no extra discount, no TDS/TCS), so the plan shows what is saved. */

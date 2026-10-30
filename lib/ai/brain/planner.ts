@@ -15,7 +15,7 @@ export const MAX_PLAN_STEPS = 6;
 const MAX_ROUNDS = 6;
 export const PLAN_TTL_MS = 30 * 60 * 1000;
 export const STEP_REF = /^\{\{step:(\d+)\}\}$/;
-const ID_FIELDS: Record<string, any> = { customerId: Customer, leadId: CrmLead, accountId: CrmAccount };
+const ID_FIELDS: Record<string, any> = { customerId: Customer, leadId: CrmLead, accountId: CrmAccount, supplierId: Customer };
 
 const SYSTEM_PROMPT = `You are the action planner for Aupulens ERP. Use ONLY the provided tools.
 READING

@@ -238,10 +238,10 @@ describe("AI brain module permissions", () => {
     const { toolSpecsFor } = await import("@/lib/ai/brain/catalogue");
     const all = ["create_account", "create_contact", "create_customer", "create_invoice", "create_lead", "create_opportunity", "create_quote", "create_sales_order", "create_task", "crm_lookup", "erp_query", "get_customer", "sales_lookup", "search", "update_customer", "update_lead_status"];
     for (const [role, expected] of [
-      ["admin", [...all, "inventory_lookup", "stock_level", "purchase_lookup", "supplier_lookup"]],
+      ["admin", [...all, "inventory_lookup", "stock_level", "purchase_lookup", "supplier_lookup", "create_purchase_order"]],
       ["sales", all],
       ["crm", ["create_account", "create_contact", "create_lead", "create_opportunity", "create_task", "crm_lookup", "search", "update_lead_status"]],
-      ["finance", ["purchase_lookup", "search", "supplier_lookup"]],
+      ["finance", ["create_purchase_order", "purchase_lookup", "search", "supplier_lookup"]],
       ["inventory", ["inventory_lookup", "search", "stock_level"]],
       ["hr", ["search"]],
       ["unknown-role", ["search"]],
@@ -252,7 +252,7 @@ describe("AI brain module permissions", () => {
     // End to end: the model itself is only handed the permitted tools.
     h.callModel.mockResolvedValueOnce(modelText("ok"));
     await ask("xyzzy brain tool listing", randomUUID(), { role: "finance", module: "finance" });
-    expect((h.callModel.mock.calls[0][4].tools as { name: string }[]).map((t) => t.name).sort()).toEqual(["purchase_lookup", "search", "supplier_lookup"]);
+    expect((h.callModel.mock.calls[0][4].tools as { name: string }[]).map((t) => t.name).sort()).toEqual(["create_purchase_order", "purchase_lookup", "search", "supplier_lookup"]);
   });
 
   it("refuses a read from a module the role may not use, even if the model calls it anyway", async () => {
@@ -1115,5 +1115,133 @@ describe("AI brain Phase 4 batch 1-2: inventory and purchasing reads", () => {
     h.callModel.mockResolvedValueOnce(modelText("You have 35 units."));
     expect((await invChat())?.message).toBe("You have 35 units.");
     expect((h.callModel.mock.calls[0][4].tools as { name: string }[]).map((t) => t.name).sort()).toEqual(["inventory_lookup", "search", "stock_level"]);
+  });
+});
+
+describe("AI brain Phase 4 batch 3: draft purchase orders", () => {
+  const financeScope = { tenantId, userId: salesUserId, role: "finance" };
+  const asFinance = { role: "finance", module: "finance" } as const;
+  const product = (name: string, extra: Record<string, unknown> = {}, tenant = tenantId) =>
+    Product.create({ createdBy: salesUserId, tenantId: tenant, header: { name, ...(extra.header as object) }, tab_general_information: { type: "consu", ...(extra.tab as object) } });
+  const propose = async (args: Record<string, unknown>, conv = randomUUID(), opts: Parameters<typeof ask>[2] = asFinance) => {
+    h.callModel.mockResolvedValueOnce(modelCalls({ name: "create_purchase_order", args }));
+    return { conv, reply: (await ask("xyzzy purchase request", conv, opts))?.message ?? "" };
+  };
+  beforeEach(() => { h.auth.mockResolvedValue({ user: { tenantId, id: salesUserId, role: "finance" } }); });
+
+  it("plans a readable draft PO with the route's own totals, creates it once through the existing route, audits and verifies it", async () => {
+    const supplier = await Customer.create({ tenantId, createdBy: salesUserId, header: { name: "PO Steel Co" } });
+    const sheet = await product("PO Sheet", { tab: { standard_price: 4000 } });
+    const bolt = await product("PO Bolt", { tab: { default_code: "PO-BOLT", standard_price: 12.5 } });
+    const { conv, reply } = await propose({ supplierName: "po steel co", lines: [{ product: "po sheet", qty: 10, unitPrice: 5000 }, { product: "PO-BOLT", qty: 100 }] });
+    expect(reply).toContain('Create a DRAFT purchase order with supplier "PO Steel Co": 10 × PO Sheet at ₹5,000 = ₹50,000; 100 × PO Bolt at ₹12.5 (product cost price) = ₹1,250. Subtotal ₹51,250, tax 18% ₹9,225, total ₹60,475');
+    expect(reply).not.toMatch(/[a-f\d]{24}/);
+    expect(await PurchaseOrder.countDocuments({ tenantId, partnerId: supplier._id })).toBe(0);
+
+    expect((await ask("confirm plan", conv, asFinance))?.message).toMatch(/^Done[\s\S]*done and verified/);
+    expect((await ask("confirm plan", conv, asFinance))?.message).toMatch(/no plan waiting/);
+    const po: any = await PurchaseOrder.findOne({ tenantId, partnerId: supplier._id }).lean();
+    expect(po).toMatchObject({ status: "draft", totals: { amountUntaxed: 51250, amountTax: 9225, amountTotal: 60475 } });
+    expect(po.name).toMatch(/^PO\/\d{4}\/\d{4}$/);
+    expect(String(po.createdBy)).toBe(salesUserId);
+    expect(po.orderLines.map((l: any) => [String(l.productId), l.productQty, l.priceUnit, l.receivedQty])).toEqual([[String(sheet._id), 10, 5000, 0], [String(bolt._id), 100, 12.5, 0]]);
+    expect(await CrmAuditLog.countDocuments({ tenantId, record_type: "PurchaseOrder", record_id: po._id })).toBe(1);
+  });
+
+  it("never lets the model set protected fields: status, number, workspace, received quantities", async () => {
+    const supplier = await Customer.create({ tenantId, createdBy: salesUserId, header: { name: "PO Strict Co" } });
+    await product("PO Strict Item", { tab: { standard_price: 100 } });
+    const { conv } = await propose({ supplierName: "PO Strict Co", status: "approved", name: "PO-HACK", tenantId: otherTenant, invoiceIds: [], lines: [{ product: "PO Strict Item", qty: 2, receivedQty: 2, billedQty: 2 }] });
+    await ask("confirm plan", conv, asFinance);
+    const po: any = await PurchaseOrder.findOne({ partnerId: supplier._id }).lean();
+    expect(po).toMatchObject({ tenantId, status: "draft" });
+    expect(po.name).not.toBe("PO-HACK");
+    expect(po.orderLines[0]).toMatchObject({ receivedQty: 0, billedQty: 0 });
+  });
+
+  it("asks or refuses on missing and invalid input, creating nothing", async () => {
+    await Customer.create({ tenantId, createdBy: salesUserId, header: { name: "PO Input Co" } });
+    await product("PO Priceless");
+    await product("PO Not For Sale", { header: { purchase_ok: false }, tab: { standard_price: 10 } });
+    const cases: [Record<string, unknown>, RegExp][] = [
+      [{ lines: [{ product: "PO Priceless", qty: 1, unitPrice: 5 }] }, /^Which supplier is this purchase order for\? Nothing was changed\.$/],
+      [{ supplierName: "PO Input Co", lines: [] }, /Which products should the purchase order include/],
+      [{ supplierName: "PO Input Co", lines: [{ product: "PO Priceless", qty: 0, unitPrice: 5 }] }, /How many of PO Priceless should be ordered\?/],
+      [{ supplierName: "PO Input Co", lines: [{ product: "PO Nothing Like This", qty: 1, unitPrice: 5 }] }, /No product named "PO Nothing Like This"/],
+      [{ supplierName: "PO Input Co", lines: [{ product: "PO Priceless", qty: 1 }] }, /What is the unit price for "PO Priceless"\?/],
+      [{ supplierName: "PO Input Co", lines: [{ product: "PO Not For Sale", qty: 1 }] }, /not marked as purchasable/],
+      [{ supplierName: "PO Nobody Co", lines: [{ product: "PO Priceless", qty: 1, unitPrice: 5 }] }, /No supplier named "PO Nobody Co"/],
+    ];
+    for (const [args, expected] of cases) expect((await propose(args)).reply, JSON.stringify(args)).toMatch(expected);
+    expect(await PurchaseOrder.countDocuments({ tenantId, "orderLines.name": { $in: ["PO Priceless", "PO Not For Sale"] } })).toBe(0);
+  });
+
+  it("never uses another workspace's supplier or product", async () => {
+    const foreignSupplier = await Customer.create({ tenantId: otherTenant, createdBy: salesUserId, header: { name: "PO Foreign Supplier" } });
+    await product("PO Foreign Only Item", { tab: { standard_price: 50 } }, otherTenant);
+    await Customer.create({ tenantId, createdBy: salesUserId, header: { name: "PO Home Supplier" } });
+    expect((await propose({ supplierId: String(foreignSupplier._id), lines: [{ product: "x", qty: 1, unitPrice: 1 }] })).reply).toMatch(/couldn't find that supplier in your workspace/);
+    expect((await propose({ supplierName: "PO Foreign Supplier", lines: [{ product: "x", qty: 1, unitPrice: 1 }] })).reply).toMatch(/No supplier named "PO Foreign Supplier"/);
+    expect((await propose({ supplierName: "PO Home Supplier", lines: [{ product: "PO Foreign Only Item", qty: 1 }] })).reply).toMatch(/No product named "PO Foreign Only Item"/);
+    expect(await PurchaseOrder.countDocuments({ partnerId: foreignSupplier._id })).toBe(0);
+  });
+
+  it("is Finance-gated at planning and at execution; cancel creates nothing; a double confirm creates one", async () => {
+    const supplier = await Customer.create({ tenantId, createdBy: salesUserId, header: { name: "PO Gate Co" } });
+    await product("PO Gate Item", { tab: { standard_price: 300 } });
+    const args = { supplierName: "PO Gate Co", lines: [{ product: "PO Gate Item", qty: 3 }] };
+    h.callModel.mockResolvedValueOnce(modelCalls({ name: "create_purchase_order", args }));
+    await expect(ask("xyzzy purchase request", randomUUID())).rejects.toMatchObject({ code: "PERMISSION_DENIED" }); // sales role
+
+    const revoked = (await propose(args)).conv;
+    expect((await confirmPlan({ ...financeScope, role: "sales" }, revoked)).message).toMatch(/^Nothing was changed/);
+
+    const cancelled = (await propose(args)).conv;
+    expect((await ask("cancel plan", cancelled, asFinance))?.message).toBe("Plan cancelled. Nothing was changed.");
+    expect(await PurchaseOrder.countDocuments({ tenantId, partnerId: supplier._id })).toBe(0);
+
+    const conv = (await propose(args)).conv;
+    const results = await Promise.allSettled([ask("confirm plan", conv, asFinance), ask("confirm plan", conv, asFinance)]);
+    expect(results.filter((r) => r.status === "fulfilled" && /^Done/.test(r.value?.message || ""))).toHaveLength(1);
+    expect(await PurchaseOrder.countDocuments({ tenantId, partnerId: supplier._id })).toBe(1);
+    expect(await CrmAuditLog.countDocuments({ tenantId, record_type: "PurchaseOrder", new_value: /PO Gate Co/ })).toBe(1);
+  });
+
+  it("verifies only a draft PO in the user's own workspace, and stays out of the Command Center", async () => {
+    const { WRITE_TOOLS } = await import("@/lib/ai/brain/catalogue");
+    const { COMMAND_ACTION_TYPES, isCommandAction } = await import("@/lib/ai/commandActions");
+    const supplier = await Customer.create({ tenantId, createdBy: salesUserId, header: { name: "PO Verify Co" } });
+    const item = await product("PO Verify Item");
+    const po = await PurchaseOrder.create({ tenantId, name: `PO/VERIFY/${randomUUID().slice(0, 6)}`, partnerId: supplier._id, createdBy: salesUserId, orderLines: [{ productId: item._id, name: "PO Verify Item", priceUnit: 1, priceSubtotal: 1 }] });
+    const verify = WRITE_TOOLS.create_purchase_order.verify;
+    expect(await verify(String(po._id), {}, tenantId)).toBe(true);
+    expect(await verify(String(po._id), {}, otherTenant)).toBe(false);
+    await PurchaseOrder.updateOne({ _id: po._id }, { $set: { status: "approved" } });
+    expect(await verify(String(po._id), {}, tenantId)).toBe(false);
+    expect(COMMAND_ACTION_TYPES).not.toContain("create_purchase_order");
+    expect(isCommandAction("create_purchase_order")).toBe(false);
+  });
+});
+
+describe("AI brain Phase 4 batch 3: pilot regressions", () => {
+  const asFinance = { role: "finance", module: "finance" } as const;
+  const product = (name: string, cost: number) => Product.create({ createdBy: salesUserId, tenantId, header: { name }, tab_general_information: { type: "consu", standard_price: cost } });
+  beforeEach(() => { h.auth.mockResolvedValue({ user: { tenantId, id: salesUserId, role: "finance" } }); });
+
+  it("finds a supplier by name even before any purchase order exists with them", async () => {
+    await Customer.create({ tenantId, createdBy: salesUserId, header: { name: "Brand New Supplier Pvt" } });
+    const r: any = await runReadTool("supplier_lookup", { name: "Brand New Supplier" }, { tenantId, userId: salesUserId, role: "finance" });
+    expect(r.rows).toEqual([expect.objectContaining({ name: "Brand New Supplier Pvt", purchaseOrders: 0, openPurchaseOrders: 0 })]);
+  });
+
+  it("resolves everyday product wording to exactly one product, and asks when it matches several", async () => {
+    await Customer.create({ tenantId, createdBy: salesUserId, header: { name: "Wording Supplier" } });
+    await product("Wording Hex Bolt M8", 12.5);
+    await product("Wording Washer Small", 1);
+    await product("Wording Washer Large", 2);
+    h.callModel.mockResolvedValueOnce(modelCalls({ name: "create_purchase_order", args: { supplierName: "Wording Supplier", lines: [{ product: "wording hex bolts m8", qty: 50 }] } }));
+    expect((await ask("xyzzy purchase request", randomUUID(), asFinance))?.message).toContain("50 × Wording Hex Bolt M8 at ₹12.5 (product cost price) = ₹625");
+    h.callModel.mockResolvedValueOnce(modelCalls({ name: "create_purchase_order", args: { supplierName: "Wording Supplier", lines: [{ product: "wording washers", qty: 5 }] } }));
+    expect((await ask("xyzzy purchase request", randomUUID(), asFinance))?.message).toMatch(/More than one product matches "wording washers": .*Wording Washer (Small|Large).*Which one\?/);
   });
 });

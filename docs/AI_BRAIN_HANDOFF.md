@@ -2,7 +2,7 @@
 
 Read this and `CLAUDE.md` before any AI Brain work. Update it after every phase.
 
-Last updated: 2026-10-30, after Phase 3b completion and Phase 4 batches 1-2 (inventory + purchasing reads). Branch `akshit-dev`. Latest commit `f12d9488` (accounts); contacts, sales orders and the Phase 4 reads are **uncommitted** (user commits).
+Last updated: 2026-10-30, after Phase 4 batch 3 (purchase-order creation). Branch `akshit-dev`. Latest commit `45270959` (Phase 3b completion + Phase 4 reads); purchase orders are **uncommitted** (user commits).
 
 ## Objective
 ONE central Brain for the whole Aupulens ERP (Sales, CRM, Finance, Inventory, Purchasing, Manufacturing, HR, Projects, Admin, future modules). Users read, combine, create and update data across modules in natural language, including multi-step requests. The Brain acts as the logged-in user: tenant isolation, role/module permissions, existing business logic, validation, confirmation, run-once, verification and audit always apply. No raw DB access. Nothing is enabled by default: every capability is individually reviewed and registered. DELETE stays disabled unless approved per tenant; money, deletes, role and settings changes always need explicit confirmation.
@@ -49,9 +49,10 @@ ONE central Brain for the whole Aupulens ERP (Sales, CRM, Finance, Inventory, Pu
 | Routing fixes (multi-operation → Brain; quote/customer intent fixes) | **Done, committed `5f61b78e`.** Parser + brain 155/155; 19 assistant/Command Center files 246/246 (one timing test passed on re-run) |
 | 3b-2 CRM opportunities (`create_opportunity`) | **Done, committed `5f61b78e`.** `brain.test.ts` 54/54 (+7); 23 assistant/Command Center/opportunity files 495/495; real-model pilot passed |
 | 3b-3 CRM accounts (`create_account`) | **Done, committed `f12d9488`.** `brain.test.ts` 65/65 (+11); 22 assistant/Command Center/CRM route files 531/531 (see "Phase 3b-3"); real-model pilot passed |
-| 3b-4 CRM contacts + draft sales orders | **Done, uncommitted.** Phase 3b complete |
-| 4 batches 1-2: Inventory + Purchasing reads; Inventory/Finance chats reach the Brain | **Done, uncommitted.** `brain.test.ts` 74/74 |
-| 4 batches 3-5: inventory writes, purchase-order creation, goods receipts | **Next**, one at a time (see "Next step") |
+| 3b-4 CRM contacts + draft sales orders | **Done, committed `45270959`.** Phase 3b complete |
+| 4 batches 1-2: Inventory + Purchasing reads; Inventory/Finance chats reach the Brain | **Done, committed `45270959`.** |
+| 4 batch 3: draft purchase orders (`create_purchase_order`) | **Done, uncommitted.** `brain.test.ts` 82/82; real-model pilot passed |
+| 4 batches 4-5: goods receipts against POs, stock adjustments | **Next**, one at a time (see "Next step") |
 | 5 Wave 3: Finance (ledger-balance checks, always confirmed) | Pending |
 | 6 Wave 4: HR, Projects, Manufacturing, Admin | Pending |
 | 7 Polish: conversation memory, plan card UI, autonomy settings, real-model pilot | Pending (pilot recommended now: Sales + CRM is usable) |
@@ -487,6 +488,45 @@ Note: A13's first confirm got **HTTP 429 "Too many requests"**. That is the app'
 - Regression: assistantMemoryTransparency, chatHistoryIsolation, financeAiRoute, inventoryAiRouteGating, erpProposalLifecycle, erpAcceptanceSequence 80/80. Type check 0 errors; brain 74/74.
 - Not yet run against the real model.
 
+## Phase 4 batch 3: draft purchase orders (2026-10-30)
+- **Reused:** the existing `POST /api/finance/purchase-orders`, called in-process as the user via `createPurchaseOrderViaRoute` (the shared `createViaRoute` now takes a result key; this route returns `{ order }`). The route is unchanged: session + `requireTenantId` behind the middleware Finance gate, PO number generation (`PO/YEAR/NNNN`), line subtotal = qty × price, a **flat 18% tax on the subtotal**, tenantId/createdBy from the session.
+- **Route review:** it copies the whole body (status, received/billed quantities, invoice/stock links, chatter), doesn't check that the supplier (`partnerId → Customer`) or products belong to the caller's workspace, and writes no audit.
+- **`COMMAND_ACTIONS.create_purchase_order`** (`brainOnly`, module finance):
+  - `purchaseOrderBody()` builds the only body sent: `partnerId` and `orderLines [{ productId, name, productQty, priceUnit }]`. Never the number, status, received or billed quantities, links or chatter.
+  - Supplier: any Customer record in this workspace, by id or exact name (unique).
+  - Products, in this workspace: by id, exact name or code, or, failing that, a name containing every word of the request (plural "s" ignored) **only when exactly one product matches**; several matches → it asks which one. Not purchasable → refused.
+  - Quantity must be > 0. Unit price: given, else the product's cost price (labelled "(product cost price)" in the plan), else it asks.
+  - The preview reproduces the route's arithmetic (round2 per line, 18% tax, total), so the plan shows the saved totals.
+  - Writes `CrmAuditLog` "created PurchaseOrder".
+- **Brain tool `create_purchase_order`** (`modules/finance.ts`): module gate `finance` (finance, admin, master-admin), checked at planning and execution. `precheck` asks for a missing supplier, lines or quantity. `verify`: a `draft` PO in this workspace. The planner checks `supplierId` in the workspace (and allows `{{step:N}}`). The description tells the model to pass supplier and product names as given; Finance users have no product lookup tool.
+- **`supplier_lookup` fix (from the pilot):** a name search now covers all customer records, since a new supplier has no POs yet; without a name it still lists PO parties.
+- **Tests** (`brain.test.ts`, 8):
+  - create once through the route (totals 51,250 / 9,225 / 60,475; cost-price default; number format; lines; receivedQty 0; creator; audit 1);
+  - protected fields stripped (status, name, tenantId, receivedQty, billedQty, invoiceIds);
+  - 7 invalid inputs (no supplier, no lines, qty 0, unknown product, no price and no cost, not purchasable, unknown supplier);
+  - other workspace's supplier (by id and name) and product;
+  - sales role refused at planning; role changed before confirm refused; cancel; concurrent double confirm creates one;
+  - verify (workspace, draft); Command Center exclusion;
+  - pilot regressions: new supplier found; plural wording resolves to exactly one product, and asks when several match.
+- **Results:** type check 0 errors; brain 82/82; commandActions, actionManifest, financeAiRoute 59/59 (no existing PO route tests besides migration ones, which were not run).
+
+### Real-model purchase-order pilot (2026-10-30)
+Finance user, Finance chat (`/api/finance/ai-assistant`), local pilot DB on **port 3150**: port 3100 was taken by an unrelated `node server.js` started outside this session, which was left untouched. Fixtures: supplier "Pilot Steel Supplies" with no POs; products "Steel Sheet 2mm" (SS-2MM, cost 4,000) and "Hex Bolt M8" (cost 12.5). Script: scratchpad `po-pilot.mjs`.
+- **First run** found 2 issues: (1) `supplier_lookup` only searched existing PO parties, so a new supplier was "not found" and the model asked to create it; (2) natural wording "hex bolts M8" failed exact product matching. Both were fixed (above).
+- **After the fixes:**
+  - P1, full PO → confirm: PO/2026/0001 draft, 52,200 + 9,396 = 61,596, audit 1.
+  - P2, "Raise a PO … for 5 sheets of SS-2MM" → cost price 4,000, PO/2026/0002, 23,600.
+  - P3, no supplier → asked "Who is the supplier…".
+  - P4b, "order 50 hex bolts M8 … usual cost price" → Hex Bolt M8 @ 12.5, PO/2026/0003, 737.5.
+  - P4, cancel → nothing.
+  - All drafts; no ids in replies; DB totals equal the plans.
+
+**Limitations:**
+- Tax is the route's flat 18% (per-product GST isn't supported by the existing PO route, so the tool accepts no tax rate).
+- No order date, notes or expected receipt date (the PO schema has no notes field).
+- The Finance page doesn't render the plan buttons yet; users type "confirm plan".
+- The route's count-based numbering can collide under concurrent creates (existing behaviour; a collision is reported as "could not be created").
+
 ## Phase 3b plan (in progress)
 Inspected for planning only:
 - `lib/sales/createQuote.ts` exports `createSalesQuote(tenantId, userId, body)`, an existing service.
@@ -502,8 +542,8 @@ Order:
 Each step: review checklist (section 5 of the original plan), `crmPermissions` mirrored from the route's `requireRole` for POST, tests per "How to add a module", one real-model pilot run at the end.
 
 ## Next step
-1. User: commit Phase 3b completion + Phase 4 reads.
-2. Phase 4 batch 3-5, each after reviewing its existing route: purchase-order creation (`POST /api/finance/purchase-orders`), goods receipt against a PO, stock adjustment (always confirmed, with the existing negative-stock guard).
+1. User: commit purchase-order creation.
+2. Phase 4 batch 4: goods receipt against a purchase order (after reviewing the existing receipt route/service), then batch 5: stock adjustments (always confirmed, existing negative-stock guard).
 
 ## Counts
 503 API routes, 364 with write methods, 83 with DELETE; 12 `COMMAND_ACTIONS` (11 Command Center + `create_quote` brainOnly; Brain uses 7; `delete_lead`, `delete_ledger`, `update_user_role`, `create_journal_entry`, `create_employee`, `create_ledger` not exposed).

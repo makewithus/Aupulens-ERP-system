@@ -59,16 +59,17 @@ export async function createAccountViaRoute(body: Record<string, unknown>, scope
 }
 
 /** Calls a reviewed create route in-process as the current session and checks the result belongs to this plan's scope. */
-async function createViaRoute(handler: (req: any) => Promise<Response>, path: string, body: Record<string, unknown>, scope: { tenantId: string; userId?: string }, what: string, duplicateMessage: string) {
+async function createViaRoute(handler: (req: any) => Promise<Response>, path: string, body: Record<string, unknown>, scope: { tenantId: string; userId?: string }, what: string, duplicateMessage: string, resultKey = "data") {
   const res = await handler(new Request(`http://internal${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }));
   const json: any = await res.json().catch(() => ({}));
   if (res.status === 403) throw new ErpToolError("PERMISSION_DENIED", `Your permissions don't allow creating ${what}.`, 403);
   if (res.status === 409) throw new ErpToolError("BUSINESS_RULE", duplicateMessage, 409);
-  if (!res.ok || !json?.data?._id) throw new ErpToolError("BUSINESS_RULE", `The ${what.replace(/s$/, "")} could not be created. Nothing was saved.`, 400);
-  if (String(json.data.tenantId) !== scope.tenantId || (scope.userId && json.data.createdBy && String(json.data.createdBy) !== scope.userId)) {
+  const data = json?.[resultKey];
+  if (!res.ok || !data?._id) throw new ErpToolError("BUSINESS_RULE", `The ${what.replace(/s$/, "")} could not be created. Nothing was saved.`, 400);
+  if (String(data.tenantId) !== scope.tenantId || (scope.userId && data.createdBy && String(data.createdBy) !== scope.userId)) {
     throw new ErpToolError("BUSINESS_RULE", `The ${what.replace(/s$/, "")} was saved under a different session; please check it.`, 409);
   }
-  return json.data as { _id: string };
+  return data as { _id: string };
 }
 
 /**
@@ -90,6 +91,17 @@ export async function createContactViaRoute(body: Record<string, unknown>, scope
 export async function createSalesOrderViaRoute(body: Record<string, unknown>, scope: { tenantId: string }) {
   const { POST } = await import("@/app/api/sales/sales-orders/route");
   return createViaRoute(POST, "/api/sales/sales-orders", body, scope, "sales orders", "That sales order number is already in use.");
+}
+
+/**
+ * Review status of POST /api/finance/purchase-orders: session + requireTenantId (middleware Finance gate); generates
+ * the PO number; line subtotal = qty × price and a flat 18% tax on the subtotal; sets tenantId/createdBy. It copies the
+ * whole body, doesn't check partnerId/productId workspaces, writes no audit and returns { order }. Approved ONLY with
+ * a body of supplier + lines resolved in this workspace (COMMAND_ACTIONS.create_purchase_order, which also audits).
+ */
+export async function createPurchaseOrderViaRoute(body: Record<string, unknown>, scope: { tenantId: string; userId: string }) {
+  const { POST } = await import("@/app/api/finance/purchase-orders/route");
+  return createViaRoute(POST, "/api/finance/purchase-orders", body, scope, "purchase orders", "That purchase order number is already in use.", "order") as Promise<{ _id: string; name?: string }>;
 }
 
 export async function getCustomerViaRoute(customerId: unknown, scope: BrainScope) {
