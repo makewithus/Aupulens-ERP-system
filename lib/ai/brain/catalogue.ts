@@ -66,9 +66,9 @@ export async function toolSpecsFor(scope: BrainScope): Promise<AiToolSpec[]> {
  * applies. Used for reads, at plan time and again at execution, because the model may name a tool it wasn't offered.
  */
 export async function requireToolAccess(name: string, scope: BrainScope) {
-  const module = TOOL_MODULE[name];
-  if (!module) throw new ErpToolError("PERMISSION_DENIED", "This action isn't available to the assistant.", 403);
-  if (module !== "shared") await requireCommandAccess(module, scope.role, scope.tenantId);
+  const toolMod = TOOL_MODULE[name];
+  if (!toolMod) throw new ErpToolError("PERMISSION_DENIED", "This action isn't available to the assistant.", 403);
+  if (toolMod !== "shared") await requireCommandAccess(toolMod, scope.role, scope.tenantId);
   const perms = WRITE_TOOLS[name]?.crmPermissions;
   if (perms) {
     const user = await User.findOne({ _id: scope.userId, tenantId: scope.tenantId }).select("permissions").lean<{ permissions?: string[] }>();
