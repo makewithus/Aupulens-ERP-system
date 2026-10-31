@@ -303,7 +303,8 @@ export default function FinanceAIAssistantPage() {
       if (!response.ok) {
         const errMsg = data?.error || data?.message || 'Server error';
         setMessages(prev => prev.filter(msg => !msg.isLoading).concat({
-          id: (Date.now() + 1).toString(), role: 'assistant', content: `Error: ${errMsg}`, timestamp: new Date(),
+          // Assistant refusals (permissions, plan checks) are written for the user: show them as replies.
+          id: (Date.now() + 1).toString(), role: 'assistant', content: data?.handled && data?.message ? data.message : `Error: ${errMsg}`, timestamp: new Date(),
         }));
         toast.error(String(errMsg));
         return;
@@ -315,6 +316,7 @@ export default function FinanceAIAssistantPage() {
         content: data.response || 'I apologize, but I encountered an error processing your request.',
         timestamp: new Date(),
         proposal: data.proposal ? { ...data.proposal, status: 'pending' } : undefined,
+        quickReplies: data.actions?.map((a: { label: string; value: string }) => ({ label: a.label, value: a.value, kind: "action" as const })),
       };
 
       setMessages(prev => prev.filter(msg => !msg.isLoading).concat(assistantMessage));

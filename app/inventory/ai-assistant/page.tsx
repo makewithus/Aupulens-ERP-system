@@ -399,8 +399,10 @@ export default function InventoryAIAssistant() {
       const assistantMessage: Message = {
         id: (Date.now() + 1).toString(),
         role: 'assistant',
-        content: data.response || 'I apologize, but I encountered an error processing your request.',
-        timestamp: new Date()
+        // A handled refusal (permissions, plan checks) carries a user-safe message.
+        content: data.response || (data?.handled && data?.message) || 'I apologize, but I encountered an error processing your request.',
+        timestamp: new Date(),
+        quickReplies: data.actions?.map((a: { label: string; value: string }) => ({ label: a.label, value: a.value, kind: "action" as const })),
       };
 
       setMessages(prev => prev.filter(msg => !msg.isLoading).concat(assistantMessage));

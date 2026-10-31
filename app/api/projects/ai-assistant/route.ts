@@ -1,3 +1,4 @@
+import { randomUUID } from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import { requireTenantId } from "@/lib/auth/requireTenantId";
@@ -13,12 +14,16 @@ export async function POST(req: NextRequest) {
     if (tenantGuard) return tenantGuard;
     const tenantId = (session.user as any).tenantId;
 
+    // A handled reply (shown as an assistant message by the sidebar), not a crash, when the Brain is off.
+    const unavailable = { error: "AI Assistant is currently disabled.", handled: true, message: "The AI assistant isn't enabled for Projects in this workspace yet." };
     if (process.env.AI_BRAIN_ENABLED !== "true") {
-      return NextResponse.json({ error: "AI Assistant is currently disabled." }, { status: 403 });
+      return NextResponse.json(unavailable, { status: 403 });
     }
 
     const body = await req.json();
-    const { text, conversationId, requestId } = body;
+    // The shared AI sidebar sends `message`; earlier callers send `text`.
+    const text = typeof body.text === "string" ? body.text : body.message;
+    const { conversationId, requestId } = body;
     if (!text || typeof text !== "string") {
       return NextResponse.json({ error: "Message text is required" }, { status: 400 });
     }
@@ -26,19 +31,20 @@ export async function POST(req: NextRequest) {
     const result = await tryErpAssistant({
       tenantId,
       userId: (session.user as any).id,
-      role: (session.user as any).role || "project",
+      role: String((session.user as any).role ?? ""), // never a default role: an unknown role gets no module access
       module: "projects",
-      conversationId: conversationId || `projects-${Date.now()}`,
-      requestId: requestId || `req-${Date.now()}`,
+      conversationId: conversationId || randomUUID(),
+      requestId: requestId || randomUUID(),
       text,
       brainOnly: true,
     });
 
     if (!result) {
-      return NextResponse.json({ error: "AI Brain is not available for this workspace." }, { status: 403 });
+      return NextResponse.json(unavailable, { status: 403 });
     }
 
-    return NextResponse.json(result);
+    // Same shape as the other module assistants (response / actions / conversationId); the full result is kept too.
+    return NextResponse.json({ ...result, response: result.message, actions: result.actions, conversationId: result.conversationId });
   } catch (error) {
     // Same handling as the other assistant routes: known refusals keep their message, raw exceptions never leak.
     const failure = safeErpError(error, "projects-assistant");

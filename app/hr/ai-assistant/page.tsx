@@ -250,7 +250,7 @@ export default function HRAIAssistantPage() {
             .concat({
               id: (Date.now() + 1).toString(),
               role: "assistant",
-              content: `Error: ${data?.error || "Server error"}`,
+              content: data?.handled && data?.message ? data.message : `Error: ${data?.error || "Server error"}`,
               timestamp: new Date(),
             }),
         );
@@ -262,6 +262,7 @@ export default function HRAIAssistantPage() {
         role: "assistant",
         content: data.response || "I encountered an error.",
         timestamp: new Date(),
+        quickReplies: data.actions?.map((a: { label: string; value: string }) => ({ label: a.label, value: a.value, kind: "action" as const })),
       };
 
       setMessages((prev) => prev.filter((m) => !m.isLoading).concat(assistantMessage));

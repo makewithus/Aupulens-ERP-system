@@ -19,7 +19,8 @@ export interface BrainScope { tenantId: string; userId: string; role: string }
  * so the executor never tells the user "Nothing was changed". A 4xx is a refusal before saving.
  */
 function routeError(res: Response, message: string) {
-  const err = new ErpToolError("BUSINESS_RULE", message, 400);
+  // Many existing routes put the raw exception text in a 500 reply; it never reaches the user.
+  const err = new ErpToolError("BUSINESS_RULE", res.status >= 500 ? "The server did not confirm whether it was saved." : message, 400);
   if (res.ok || res.status >= 500) (err as any).isUncertain = true;
   return err;
 }
@@ -334,8 +335,8 @@ export async function updateProductionOrderViaRoute(id: string, body: Record<str
   const json: any = await res.json().catch(() => ({}));
   if (res.status === 401 || res.status === 403) throw new ErpToolError("PERMISSION_DENIED", "Your permissions don't allow updating production orders.", 403);
   if (res.status === 404) throw new ErpToolError("BUSINESS_RULE", "That production order was not found in your workspace.", 404);
-  // The route refused the stage guard before writing: a person moved the order on since the plan was checked.
-  if (res.status === 400 && /Invalid production transition/.test(String(json?.error))) throw new ErpToolError("BUSINESS_RULE", "The order's stage changed after the plan was checked (it is no longer in Demand / Forecast), so the change was not applied.", 409);
+  // The route's compare-and-set refused before writing: a person moved the order on since the plan was checked.
+  if (res.status === 409) throw new ErpToolError("BUSINESS_RULE", "The order's stage changed after the plan was checked (it is no longer in Demand / Forecast), so the change was not applied.", 409);
   // The route's 500 reply carries the raw exception text, so it is never shown.
   if (!res.ok || !json?.order?._id) throw routeError(res, res.status === 400 && json?.error ? json.error : "The production order could not be updated.");
   if (String(json.order.tenantId) !== scope.tenantId) throw savedOutOfScope("The production order was saved under a different workspace; please check it.");

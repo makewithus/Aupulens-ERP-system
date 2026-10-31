@@ -1,15 +1,30 @@
 import mongoose from "mongoose";
 import Project from "@/models/shared/Project";
 import User from "@/models/auth/User";
+import { assertProjectWriteAllowed, projectUpdatePlan, CommandActionError } from "@/lib/ai/commandActions";
 import { lookupTool } from "../lookup";
 import { text, readResult, REF_NOTE, type BrainModule } from "../tools";
+
+/** A refusal from the project rules becomes the planner's answer; other errors keep their normal path. */
+async function subRoleRefusal(check: () => Promise<unknown>) {
+  try {
+    await check();
+    return undefined;
+  } catch (error) {
+    if (error instanceof CommandActionError && /^Unauthorized:/.test(error.message)) return { ask: error.message };
+    if (error instanceof CommandActionError) return undefined; // e.g. no changes: buildPreview reports it
+    throw error;
+  }
+}
 
 export const projects: BrainModule = {
   module: "projects",
   write: {
     create_project: {
       action: "create_project",
-      async precheck(args) {
+      async precheck(args, scope) {
+        const denied = await subRoleRefusal(() => assertProjectWriteAllowed(scope.tenantId, scope.userId));
+        if (denied) return denied;
         if (!args.name && !args.projectName) {
           return { ask: "What is the name of the project you would like to create?" };
         }
@@ -81,10 +96,12 @@ export const projects: BrainModule = {
     },
     update_project: {
       action: "update_project",
-      async precheck(args) {
+      async precheck(args, scope) {
         if (!args.project && !args.projectId && !args.name && !args.projectName) {
           return { ask: "Which project would you like to update? Please specify the project name or ID." };
         }
+        const denied = await subRoleRefusal(async () => assertProjectWriteAllowed(scope.tenantId, scope.userId, await projectUpdatePlan(args, scope.tenantId)));
+        if (denied) return denied;
         const hasAnyField =
           args.newName !== undefined ||
           args.description !== undefined ||

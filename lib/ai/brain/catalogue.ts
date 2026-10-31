@@ -4,7 +4,9 @@ import { moduleRoles, requireCommandAccess, requireWorkspaceModuleAccess } from 
 import { ErpToolError } from "@/lib/ai/erpQuery";
 import { resolveEntitlements } from "@/lib/platform/entitlements/resolve";
 import { requireRole } from "@/lib/crm/rbac";
+import mongoose from "mongoose";
 import User from "@/models/auth/User";
+import CrmAuditLog from "@/models/crm/CrmAuditLog";
 import type { BrainModule, BrainScope, ReadTool, WriteTool } from "./tools";
 import { shared } from "./modules/shared";
 import { sales } from "./modules/sales";
@@ -74,9 +76,33 @@ export async function requireToolAccess(name: string, scope: BrainScope) {
   }
 }
 
+/** Modules whose Brain reads are audited: personal (HR, Admin users/activity) and financial data. */
+const AUDITED_READ_MODULES = new Set(["finance", "hr", "admin"]);
+
 export async function runReadTool(name: string, args: Record<string, unknown>, scope: BrainScope) {
   await requireToolAccess(name, scope);
-  return READ_TOOLS[name].run(args, scope);
+  const result = await READ_TOOLS[name].run(args, scope);
+  if (AUDITED_READ_MODULES.has(toolModule(name) ?? "")) await auditRead(name, args, result, scope);
+  return result;
+}
+
+/**
+ * Who ran which lookup, on which record type, and how many rows came back; the record id when exactly one was
+ * returned. Never the filter values or any returned data (names, amounts, balances). A failed audit write never
+ * blocks the read.
+ */
+async function auditRead(name: string, args: Record<string, unknown>, result: unknown, scope: BrainScope) {
+  const r = result as { entity?: string; total?: number; rows?: { id?: string }[] } | undefined;
+  const rows = Array.isArray(r?.rows) ? r.rows : [];
+  const single = rows.length === 1 && mongoose.isValidObjectId(String(rows[0]?.id)) ? String(rows[0].id) : undefined;
+  try {
+    await CrmAuditLog.create({
+      tenantId: scope.tenantId, user_id: scope.userId, action: "view", record_type: "BrainRead", record_id: single ?? scope.userId, field_name: name,
+      new_value: `${typeof args.entity === "string" ? args.entity : r?.entity ?? name}; ${typeof args.operation === "string" ? args.operation : "list"}; ${typeof r?.total === "number" ? r.total : rows.length} record(s)`,
+    });
+  } catch (error) {
+    console.error("[ai-brain] read audit failed", { tool: name, errorType: (error as Error)?.name });
+  }
 }
 
 /** Both switches must be on: the environment kill switch and the tenant's existing plan feature flag. */

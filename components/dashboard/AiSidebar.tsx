@@ -283,7 +283,7 @@ export function AiSidebar({ onClose }: { onClose: () => void }) {
       setAttachments([]); // consumed
       // The admin route is admin-only; other roles use their own module's authorized assistant.
       const role = session?.user?.role || "";
-      const endpoint = MODULE_AI_ROLES.includes(role) ? `/api/${role}/ai-assistant` : "/api/admin/ai-assistant";
+      const endpoint = role === "project" ? "/api/projects/ai-assistant" : MODULE_AI_ROLES.includes(role) ? `/api/${role}/ai-assistant` : "/api/admin/ai-assistant";
       const response = await fetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -298,7 +298,8 @@ export function AiSidebar({ onClose }: { onClose: () => void }) {
         // Module routes reply with JSON rather than a stream.
         if (response.ok && typeof data.response === "string") {
           if (data.conversationId) setConversationId(data.conversationId);
-          updatePendingAssistant({ text: data.response });
+          const plan = Array.isArray(data.actions) ? data.actions.map((a: { label: string; value: string }) => ({ label: a.label, value: a.value, kind: "action" as const })) : [];
+          updatePendingAssistant({ text: data.response, quickReplies: plan.length ? plan : undefined });
           return;
         }
         // A handled ERP failure (permission, disabled module, failed write) carries a user-safe reason; show it, not a generic error.

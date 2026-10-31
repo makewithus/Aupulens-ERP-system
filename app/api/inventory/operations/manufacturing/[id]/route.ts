@@ -59,6 +59,13 @@ export async function PATCH(
     if (!existing)
       return NextResponse.json({ error: "Not found" }, { status: 404 });
 
+    // Optional compare-and-set (sent only by the AI Brain): refuse if the stage moved since the caller checked it, and
+    // apply the update only while it still holds. Callers that don't send it behave exactly as before.
+    const expectedStage = body.expectedProductionStatus;
+    delete body.expectedProductionStatus;
+    if (expectedStage !== undefined && existing.productionStatus !== expectedStage)
+      return NextResponse.json({ error: "The order's stage has changed since it was checked." }, { status: 409 });
+
     // ── Process chatter ────────────────────────────────────────
     if (body.chatter && Array.isArray(body.chatter)) {
       body.chatter = body.chatter.map((msg: any) => {
@@ -226,10 +233,12 @@ export async function PATCH(
     }
 
     const updated = await ManufacturingOrder.findOneAndUpdate(
-      { _id: id, tenantId },
+      { _id: id, tenantId, ...(expectedStage !== undefined ? { productionStatus: expectedStage } : {}) },
       { $set: body },
       { new: true },
     ).populate("chatter.authorId", "name image");
+    if (!updated && expectedStage !== undefined)
+      return NextResponse.json({ error: "The order's stage has changed since it was checked." }, { status: 409 });
     return NextResponse.json({ order: updated });
   } catch (error: any) {
     return NextResponse.json({ error: error.message }, { status: 500 });

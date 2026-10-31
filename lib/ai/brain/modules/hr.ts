@@ -169,14 +169,11 @@ export const hr: BrainModule = {
       async run(args, scope) {
         const filter: Record<string, unknown> = { tenantId: scope.tenantId };
         if (args.query) {
-          const rx = { $regex: escapeRegex(String(args.query).slice(0, 100)), $options: "i" };
-          filter.$or = [
-            { firstName: rx },
-            { lastName: rx },
-            { employeeCode: rx },
-            { email: rx },
-            { designation: rx },
-          ];
+          const rxOf = (s: string) => ({ $regex: escapeRegex(s.slice(0, 100)), $options: "i" });
+          const fieldsFor = (s: string) => ["firstName", "lastName", "employeeCode", "email", "designation"].map((f) => ({ [f]: rxOf(s) }));
+          // Full names ("Meera Shah") span firstName/lastName: every word must match some field.
+          const words = String(args.query).trim().split(/\s+/).filter(Boolean).slice(0, 5);
+          filter.$or = words.length > 1 ? [...fieldsFor(String(args.query)), { $and: words.map((w) => ({ $or: fieldsFor(w) })) }] : fieldsFor(String(args.query));
         }
         if (args.department) {
           const deptRx = { $regex: escapeRegex(String(args.department).slice(0, 100)), $options: "i" };

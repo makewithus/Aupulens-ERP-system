@@ -673,7 +673,7 @@ export const COMMAND_ACTIONS: Record<string, CommandActionDef> = {
       } catch (auditErr) {
         console.error("[ai-brain] Stock adjustment created but audit log write failed", {
           stockId: stockEntry._id,
-          error: auditErr,
+          errorType: (auditErr as Error)?.name
         });
       }
       return { resultRef: String(stockEntry._id), result: stockEntry };
@@ -726,7 +726,7 @@ export const COMMAND_ACTIONS: Record<string, CommandActionDef> = {
       } catch (auditErr) {
         console.error("[ai-brain] Journal entry created but audit log write failed", {
           journalId: doc._id,
-          error: auditErr,
+          errorType: (auditErr as Error)?.name
         });
       }
       return { resultRef: String(doc._id), result: doc };
@@ -766,7 +766,7 @@ export const COMMAND_ACTIONS: Record<string, CommandActionDef> = {
       } catch (auditErr) {
         console.error("[ai-brain] Leave request created but audit log write failed", {
           leaveId: leave._id,
-          error: auditErr,
+          errorType: (auditErr as Error)?.name
         });
       }
       return { resultRef: String(leave._id), result: leave };
@@ -788,14 +788,7 @@ export const COMMAND_ACTIONS: Record<string, CommandActionDef> = {
     },
     async execute(params, tenantId, userId) {
       await connectDB();
-      const caller = await User.findOne({ _id: userId, tenantId }).select("role userRole").lean();
-      const role = (caller as any)?.userRole || (caller as any)?.role;
-      if (role === "project-member") {
-        throw new CommandActionError("Unauthorized: Project members cannot create new projects. An administrator or project manager role is required.");
-      }
-      if (!["project", "projects", "project-manager", "admin", "master-admin"].includes(role)) {
-        throw new CommandActionError("Unauthorized: your role cannot create projects.");
-      }
+      await assertProjectWriteAllowed(tenantId, userId);
       const plan = await projectCreatePlan(params, tenantId, userId);
       const created = await createProjectViaRoute(plan.body, { tenantId, userId });
       try {
@@ -810,7 +803,7 @@ export const COMMAND_ACTIONS: Record<string, CommandActionDef> = {
       } catch (auditErr) {
         console.error("[ai-brain] Project created but audit log write failed", {
           projectId: created._id,
-          error: auditErr,
+          errorType: (auditErr as Error)?.name
         });
       }
       return { resultRef: String(created._id), result: created };
@@ -833,31 +826,8 @@ export const COMMAND_ACTIONS: Record<string, CommandActionDef> = {
     async execute(params, tenantId, userId) {
       await connectDB();
       const plan = await projectUpdatePlan(params, tenantId);
-      const caller = await User.findOne({ _id: userId, tenantId }).select("role userRole").lean();
-      const role = (caller as any)?.userRole || (caller as any)?.role;
-      if (role === "project-member") {
-        const isOwner = plan.projectOwnerId === String(userId);
-        const isMember = plan.projectMemberIds.includes(String(userId));
-        if (!isOwner && !isMember) {
-          throw new CommandActionError(`Unauthorized: As a project member, you can only update projects you are assigned to as an owner or member. You are not assigned to "${plan.projectName}".`);
-        }
-        if (!isOwner) {
-          if (plan.body.ownerId !== undefined) {
-            throw new CommandActionError("Unauthorized: Project members cannot transfer project ownership. A project manager, administrator, or project owner is required.");
-          }
-          if (plan.body.members !== undefined) {
-            throw new CommandActionError("Unauthorized: Project members cannot modify project team membership. A project manager, administrator, or project owner is required.");
-          }
-          if (plan.body.name !== undefined) {
-            throw new CommandActionError("Unauthorized: Project members cannot rename projects. A project manager, administrator, or project owner is required.");
-          }
-          if (plan.body.status === "cancelled") {
-            throw new CommandActionError("Unauthorized: Project members cannot cancel projects. An administrator, project manager, or project owner must cancel the project.");
-          }
-        }
-      } else if (!["project", "projects", "project-manager", "admin", "master-admin"].includes(role)) {
-        throw new CommandActionError("Unauthorized: your role cannot update projects.");
-      }
+      assertUnchanged(params.expected, plan.doc, `Project "${plan.projectName}"`);
+      await assertProjectWriteAllowed(tenantId, userId, plan);
       const updated = await updateProjectViaRoute(plan.projectId, plan.body, { tenantId, userId });
       try {
         await CrmAuditLog.create({
@@ -871,7 +841,7 @@ export const COMMAND_ACTIONS: Record<string, CommandActionDef> = {
       } catch (auditErr) {
         console.error("[ai-brain] Project updated but audit log write failed", {
           projectId: plan.projectId,
-          error: auditErr,
+          errorType: (auditErr as Error)?.name
         });
       }
       return { resultRef: String(plan.projectId), result: updated };
@@ -943,7 +913,7 @@ export const COMMAND_ACTIONS: Record<string, CommandActionDef> = {
         } catch (auditErr) {
           console.error("[ai-brain] Manufacturing order created but audit log write failed", {
             orderId: created._id,
-            error: auditErr,
+            errorType: (auditErr as Error)?.name
           });
         }
         return { resultRef: String(created._id), result: created };
@@ -979,11 +949,12 @@ export const COMMAND_ACTIONS: Record<string, CommandActionDef> = {
     async execute(params, tenantId, userId) {
       await connectDB();
       const plan = await productionOrderUpdatePlan(params, tenantId); // re-checked: still Demand / Forecast, references valid
+      assertUnchanged(params.expected, plan.doc, `Production order ${plan.orderName}`);
       const updated = await updateProductionOrderViaRoute(plan.orderId, plan.body, { tenantId });
       try {
         await CrmAuditLog.create({ tenantId, user_id: userId, action: "updated", record_type: "ManufacturingOrder", record_id: plan.orderId, new_value: `${plan.orderName}: ${plan.diffs.join("; ")}` });
       } catch (auditErr) {
-        console.error("[ai-brain] Production order updated but audit log write failed", { orderId: plan.orderId, error: auditErr });
+        console.error("[ai-brain] Production order updated but audit log write failed", { orderId: plan.orderId, errorType: (auditErr as Error)?.name });
       }
       return { resultRef: plan.orderId, result: updated };
     },
@@ -1006,7 +977,7 @@ export const COMMAND_ACTIONS: Record<string, CommandActionDef> = {
       try {
         await CrmAuditLog.create({ tenantId, user_id: userId, action: "created", record_type: "AdminTask", record_id: task._id, new_value: String(plan.body.title) });
       } catch (auditErr) {
-        console.error("[ai-brain] Admin task created but audit log write failed", { taskId: task._id, error: auditErr });
+        console.error("[ai-brain] Admin task created but audit log write failed", { taskId: task._id, errorType: (auditErr as Error)?.name });
       }
       return { resultRef: String(task._id), result: task };
     },
@@ -1023,11 +994,12 @@ export const COMMAND_ACTIONS: Record<string, CommandActionDef> = {
     async execute(params, tenantId, userId) {
       await connectDB();
       const plan = await adminTaskUpdatePlan(params, tenantId);
+      assertUnchanged(params.expected, plan.doc, `Task "${plan.taskTitle}"`);
       const task = await updateAdminTaskViaRoute(plan.taskId, plan.body, { tenantId });
       try {
         await CrmAuditLog.create({ tenantId, user_id: userId, action: "updated", record_type: "AdminTask", record_id: plan.taskId, new_value: `${plan.taskTitle}: ${plan.diffs.join("; ")}` });
       } catch (auditErr) {
-        console.error("[ai-brain] Admin task updated but audit log write failed", { taskId: plan.taskId, error: auditErr });
+        console.error("[ai-brain] Admin task updated but audit log write failed", { taskId: plan.taskId, errorType: (auditErr as Error)?.name });
       }
       return { resultRef: plan.taskId, result: task };
     },
@@ -1879,17 +1851,32 @@ export async function leaveRequestPlan(params: any, tenantId: string) {
     throw new CommandActionError("Leave duration must be at least 1 day.");
   }
 
-  // 4. Validate leave balance
+  // 4. No duplicate or overlapping request: a pending or approved leave already covering any of these days.
+  const overlap: any = await LeaveRequest.findOne({ tenantId, employeeId: employee._id, status: { $in: ["pending", "approved"] }, startDate: { $lte: end }, endDate: { $gte: start } })
+    .select("leaveType status startDate endDate").lean();
+  if (overlap) {
+    const d = (x: Date) => new Date(x).toISOString().slice(0, 10);
+    throw new CommandActionError(`${employeeName} already has ${overlap.status} ${overlap.leaveType} leave from ${d(overlap.startDate)} to ${d(overlap.endDate)}, which overlaps these dates.`);
+  }
+
+  // 5. Validate leave balance. Balances are deducted only on approval, so days already requested in pending requests of
+  // this type are not available again (the approval route clamps at 0 rather than refusing an overdraw).
   const balanceKey = leaveType as keyof typeof employee.leaveBalance;
-  const available = employee.leaveBalance?.[balanceKey] ?? 0;
+  const balance = employee.leaveBalance?.[balanceKey] ?? 0;
+  const [pendingAgg] = leaveType === "unpaid" ? [] : await LeaveRequest.aggregate([
+    { $match: { tenantId, employeeId: employee._id, leaveType, status: "pending" } },
+    { $group: { _id: null, days: { $sum: "$totalDays" } } },
+  ]);
+  const pendingDays = Number(pendingAgg?.days) || 0;
+  const available = Math.max(0, balance - pendingDays);
   if (leaveType !== "unpaid" && available < totalDays) {
     throw new CommandActionError(
-      `Insufficient ${leaveType} leave balance for ${employeeName}. Available: ${available} day(s), Requested: ${totalDays} day(s).`
+      `Insufficient ${leaveType} leave balance for ${employeeName}. Available: ${available} day(s)${pendingDays ? ` (${balance} balance − ${pendingDays} already requested in pending requests)` : ""}, Requested: ${totalDays} day(s).`
     );
   }
   const projectedRemaining = leaveType === "unpaid" ? available : available - totalDays;
 
-  // 5. Validate reason
+  // 6. Validate reason
   const reason = String(params?.reason || "").trim();
   if (!reason || reason.length < 3) {
     throw new CommandActionError("A meaningful reason or note is required for the leave request (at least 3 characters).");
@@ -2213,6 +2200,47 @@ export async function projectCreatePlan(params: any, tenantId: string, callerUse
   };
 }
 
+/**
+ * Project sub-role rules (User.userRole), run at planning (tool precheck) and again at execution. Without a plan: may
+ * the user create projects. With an update plan: may the user make these changes to this project.
+ */
+export async function assertProjectWriteAllowed(tenantId: string, userId: string, plan?: { projectOwnerId: string; projectMemberIds: string[]; projectName: string; body: Record<string, unknown> }) {
+  const caller = await User.findOne({ _id: userId, tenantId }).select("role userRole").lean();
+  const role = (caller as any)?.userRole || (caller as any)?.role;
+  if (!plan) {
+    if (role === "project-member") {
+      throw new CommandActionError("Unauthorized: Project members cannot create new projects. An administrator or project manager role is required.");
+    }
+    if (!["project", "projects", "project-manager", "admin", "master-admin"].includes(role)) {
+      throw new CommandActionError("Unauthorized: your role cannot create projects.");
+    }
+    return;
+  }
+  if (role === "project-member") {
+    const isOwner = plan.projectOwnerId === String(userId);
+    const isMember = plan.projectMemberIds.includes(String(userId));
+    if (!isOwner && !isMember) {
+      throw new CommandActionError(`Unauthorized: As a project member, you can only update projects you are assigned to as an owner or member. You are not assigned to "${plan.projectName}".`);
+    }
+    if (!isOwner) {
+      if (plan.body.ownerId !== undefined) {
+        throw new CommandActionError("Unauthorized: Project members cannot transfer project ownership. A project manager, administrator, or project owner is required.");
+      }
+      if (plan.body.members !== undefined) {
+        throw new CommandActionError("Unauthorized: Project members cannot modify project team membership. A project manager, administrator, or project owner is required.");
+      }
+      if (plan.body.name !== undefined) {
+        throw new CommandActionError("Unauthorized: Project members cannot rename projects. A project manager, administrator, or project owner is required.");
+      }
+      if (plan.body.status === "cancelled") {
+        throw new CommandActionError("Unauthorized: Project members cannot cancel projects. An administrator, project manager, or project owner must cancel the project.");
+      }
+    }
+  } else if (!["project", "projects", "project-manager", "admin", "master-admin"].includes(role)) {
+    throw new CommandActionError("Unauthorized: your role cannot update projects.");
+  }
+}
+
 export async function projectUpdatePlan(params: any, tenantId: string) {
   const project = await resolveProjectTarget(params, tenantId);
   const projectId = String(project._id);
@@ -2374,9 +2402,11 @@ export async function projectUpdatePlan(params: any, tenantId: string) {
     "Project": projectName,
     "Project ID": projectId,
     "Changes": diffs.map((d) => `${d.field}: ${d.from} → ${d.to}`),
+    snapshot: fieldSnapshot(project, pinnedKeys(body)),
   };
 
   return {
+    doc: project,
     projectId,
     projectName,
     projectOwnerId,
@@ -2640,6 +2670,25 @@ export async function resolveActionParams(actionType: string, actionParams: any,
   return params;
 }
 
+/** JSON-comparable current values of the fields a plan will change (dotted paths allowed). */
+function fieldSnapshot(doc: any, keys: string[]) {
+  return Object.fromEntries(keys.map((k) => {
+    const v = k.split(".").reduce((o, part) => o?.[part], doc);
+    return [k, v == null ? null : v instanceof Date ? v.toISOString() : Array.isArray(v) ? v.map(String).sort() : typeof v === "object" ? String(v) : v];
+  }));
+}
+/** Fields a Brain update pins at preview time; derived or guard fields are left out. */
+const pinnedKeys = (body: Record<string, unknown>) => Object.keys(body).filter((k) => !["components_tab", "expectedProductionStatus", "productionStatus", "assignmentType"].includes(k));
+/** Refuses (before any write) when someone edited a pinned field after the user saw the plan. */
+function assertUnchanged(expected: unknown, doc: any, label: string) {
+  if (!expected || typeof expected !== "object") return;
+  const now = fieldSnapshot(doc, Object.keys(expected));
+  const changed = Object.keys(expected).filter((k) => JSON.stringify((expected as any)[k]) !== JSON.stringify(now[k]));
+  if (changed.length) throw new CommandActionError(`${label} was changed by someone else after this plan was shown (${changed.join(", ")}), so it was not applied. Ask again to see the current values.`);
+}
+/** Brain updates whose preview carries a snapshot of the values shown; the confirm refuses if they changed. */
+const SNAPSHOT_UPDATES = ["update_project", "update_production_order", "update_admin_task"];
+
 /** Params to store on a proposal: for record updates, pin the previewed target and its shown values so execution
  * can never hit a different record (e.g. a later same-name match) or overwrite an edit made after the preview. */
 export function bindProposalParams(actionType: string, params: Record<string, unknown>, preview: Record<string, unknown>) {
@@ -2648,6 +2697,7 @@ export function bindProposalParams(actionType: string, params: Record<string, un
     return { ...params, customerId: p.customerId, expected: Object.fromEntries(p.changes.map((d) => [d.field, d.from ?? null])) };
   }
   // create_production_order's run-once key is not stored here: the executor passes it (proposal id + step) in ctx.
+  if (SNAPSHOT_UPDATES.includes(actionType) && preview?.snapshot) return { ...params, expected: preview.snapshot };
   return params;
 }
 
@@ -2760,16 +2810,17 @@ export async function productionOrderUpdatePlan(params: any, tenantId: string) {
     diffs.push(`Stage: Demand / Forecast → ${PRODUCTION_STATUS_LABELS[next]}`);
   }
   if (!diffs.length) throw new CommandActionError(`What should change on ${name}? (quantity, scheduled date, responsible person, notes, or stage).`);
-  // Stage guard for field-only edits: nothing ever transitions back to demand_forecast, so if a person moved the order
-  // on since this check, the route's own isValidProductionTransition refuses the PATCH (400) before writing anything.
-  if (!body.productionStatus) body.productionStatus = PRODUCTION_STATUS.DEMAND_FORECAST;
+  // Compare-and-set: the route applies the update only while the order is still in Demand / Forecast (409 otherwise),
+  // so a person firming, reserving or cancelling it at the same moment always wins.
+  body.expectedProductionStatus = PRODUCTION_STATUS.DEMAND_FORECAST;
   return {
     orderId: String(order._id),
     orderName: name,
     diffs,
     body,
     summary: `Update production order ${name}: ${diffs.join("; ")}. No stock is reserved, issued or moved; later stages stay on the Manufacturing screen.`,
-    preview: { order: name, changes: diffs, stockEffect: "none" },
+    preview: { order: name, changes: diffs, stockEffect: "none", snapshot: fieldSnapshot(order, pinnedKeys(body)) },
+    doc: order,
   };
 }
 
@@ -2836,5 +2887,5 @@ async function adminTaskUpdatePlan(params: any, tenantId: string) {
     .filter((k) => k !== "assignmentType" && show(body[k]) !== show(current(k)))
     .map((k) => `${k}: ${show(current(k))} → ${show(body[k])}`);
   if (!diffs.length) throw new CommandActionError(`Nothing would change on "${task.title}". What should be updated?`);
-  return { taskId: String(task._id), taskTitle: task.title as string, body, diffs, preview: { task: task.title, changes: diffs } };
+  return { doc: task, taskId: String(task._id), taskTitle: task.title as string, body, diffs, preview: { task: task.title, changes: diffs, snapshot: fieldSnapshot(task, pinnedKeys(body)) } };
 }

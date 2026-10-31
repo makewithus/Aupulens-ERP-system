@@ -60,7 +60,13 @@ export function lookupTool(name: string, description: string, entities: Record<s
       if (!spec) return { error: `Unknown record type. Use one of: ${Object.keys(entities).join(", ")}.` };
       const query: Record<string, unknown> = { ...spec.filter, tenantId: scope.tenantId }; // always scoped to the user's own workspace
       const rxOf = (s: unknown) => ({ $regex: escapeRegex(String(s).slice(0, 100)), $options: "i" });
-      if (args.name) query.$or = spec.search.map((f) => ({ [f]: rxOf(args.name) }));
+      if (args.name) {
+        // The whole phrase in one field (as before), or, for several words, every word in some searched field, so a
+        // full name like "Meera Shah" matches records that keep first and last names apart.
+        const words = String(args.name).trim().split(/\s+/).filter(Boolean).slice(0, 5);
+        const phrase = spec.search.map((f) => ({ [f]: rxOf(args.name) }));
+        query.$or = words.length > 1 ? [...phrase, { $and: words.map((w) => ({ $or: spec.search.map((f) => ({ [f]: rxOf(w) })) })) }] : phrase;
+      }
       if (args.status) {
         const allowed: string[] = spec.statusField ? ((spec.model.schema.path(spec.statusField) as any)?.enumValues ?? []) : [];
         const match = allowed.find((s) => s.toLowerCase() === String(args.status).toLowerCase());

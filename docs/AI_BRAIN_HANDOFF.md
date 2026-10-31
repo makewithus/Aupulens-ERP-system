@@ -2,7 +2,7 @@
 
 Read this and `CLAUDE.md` before any AI Brain work. Update it after every phase.
 
-Last updated: 2026-10-31, after Manufacturing batch 2 and Admin read/write. Branch `akshit-dev`. Latest commit `d905eaab` (Wave 4); stabilization, closure, Manufacturing batch 2 and Admin are **uncommitted** (user commits). Phases 1–6 are implemented. Next: Phase 7 and the pre-enablement checks under "Closure status".
+Last updated: 2026-10-31, completion pass (bug fixes, read audit, Phase 7 UI, real-model pilot). Branch `akshit-dev`. Latest commit `170a9d13` (Phase 6 completion); the completion pass is **uncommitted** (user commits). See "Completion pass".
 
 ## Objective
 ONE central Brain for the whole Aupulens ERP (Sales, CRM, Finance, Inventory, Purchasing, Manufacturing, HR, Projects, Admin, future modules). Users read, combine, create and update data across modules in natural language, including multi-step requests. The Brain acts as the logged-in user: tenant isolation, role/module permissions, existing business logic, validation, confirmation, run-once, verification and audit always apply. No raw DB access. Nothing is enabled by default: every capability is individually reviewed and registered. DELETE stays disabled unless approved per tenant; money, deletes, role and settings changes always need explicit confirmation.
@@ -1005,7 +1005,7 @@ Roadmap basis: the objective's "create and update" for every module; reads and c
 - **Brain tool** `update_production_order` (`modules/manufacturing.ts`): module gate manufacturing; `verify` reads back stage and quantity in this workspace.
 - **Tests (4):** stage race at route level (guarded body refused after a person reserved material; quantity and stock unchanged; not uncertain); quantity/date/notes edit with BOM recompute, header kept, injected `tenantId`/`productionStatus` stripped, zero stock moves, audit; → Production Order (chatter) and → Cancelled with zero stock moves, no further edits after, `material_reserved` refused; other workspace's order refused by number and id, execution-time stage recheck, not offered to sales/hr/inventory.
 - **Stage race (closed for edits, review pass):** field-only edits also send `productionStatus: "demand_forecast"`. Nothing ever transitions back to Demand / Forecast, so if a person moved the order on after the execution-time check, the route's own `isValidProductionTransition` refuses the PATCH (400) before writing; the adapter reports "the order's stage changed… not applied" as a definite refusal. Stage changes were already guarded the same way (e.g. material_reserved → production_order is invalid). The route is unchanged.
-- **Residual limitation:** cancelling races only with a person firming the same order at that instant (production_order → cancelled is a valid transition, no stock effect). The route's own read-then-update gap, shared by every screen that edits orders, also remains.
+- **Superseded by the completion pass:** the route now has an optional compare-and-set (`expectedProductionStatus`), which also closes the cancel race and the route's read-then-update gap for Brain calls.
 - **Manufacturing scope now complete for the Brain:** reads; create draft; edit draft; confirm or cancel draft. Everything that reserves, issues, inspects or finishes remains a human workflow by design. BOM and item creation were not in the roadmap and are not exposed.
 
 ## Phase 6: Admin read and write (2026-10-31)
@@ -1021,6 +1021,77 @@ Roadmap basis: the objective's "create and update" for every module; reads and c
 - **Admin tasks:** task and assignee resolved with `tenantId`; the PUT route also filters by `tenantId`; bodies allowlisted; executor re-runs `requireToolAccess` (admin, master-admin, same as middleware) before `execute`; audit written after each save.
 - **Admin reads:** only the listed fields leave the database (no password, phone, IP address, user agent, activity-log email).
 - **Not reachable through the Brain:** no role, settings or delete tool in any module; the guardrail test asserts `update_user_role`, `delete_lead` and `delete_ledger` stay unregistered.
+
+## Completion pass (2026-10-31)
+### Batch A: bug fixes
+1. **Manufacturing races (route, smallest change):** `PATCH /api/inventory/operations/manufacturing/[id]` accepts an optional `expectedProductionStatus`. If sent, the route refuses (409) when the stage differs, and the final `findOneAndUpdate` filters on it (atomic compare-and-set); the field is never stored. Only the Brain sends it (always `demand_forecast`); the UI callers (`app/inventory/operations/manufacturing/page.tsx`, `ManufacturingOrderPopup.tsx`, `app/manufacturing/manufacturing/page.tsx`) don't, so their behaviour is unchanged (tested: a UI-shaped PATCH still saves). Closes the cancel-vs-firm race and the read-then-save gap for Brain edits; replaces the earlier `productionStatus` guard.
+2. **Stale proposals:** `update_project`, `update_admin_task`, `update_production_order` previews carry a `snapshot` of the current values of the fields they change (`fieldSnapshot`); the planner pins it into the confirmed step (`bindProposalParams` → `expected`, Brain-only actions, so the Command Center is unaffected); `execute` re-reads and refuses before writing (`assertUnchanged`: "… was changed by someone else after this plan was shown (fields) …") — reported as "Nothing was changed". Edits to other fields don't block.
+3. **HR leave balance:** `leaveRequestPlan` now subtracts days already requested in **pending** requests of the same type (balances are deducted only on approval, and the approval route clamps at 0 instead of refusing an overdraw), and refuses dates overlapping an existing pending/approved leave (duplicate guard). The `/api/hr/leave` route itself is unchanged: making it stricter would change the HR screen's behaviour (owner decision).
+4. **Project sub-roles at planning:** the existing checks moved into `assertProjectWriteAllowed` (same rules), called by the tool prechecks (planning) and by `execute`; project members are refused before a plan is shown.
+5. **Sensitive data in logs/errors:** audit-failure logs record only the error type (a Mongo validation error can embed values); `routeError` never shows a route's 5xx text (several routes return raw exception messages).
+6. **Projects route:** a missing session role no longer defaults to `"project"` (an unknown role gets no module access).
+Reviewed, no change needed: duplicate writes (plan lock + run-once key), allowlisting (`allowlistArgs` before every precheck/preview), tenant scoping of every resolver, inventory/finance arithmetic (PO 18% = route; receipts remaining; ledger signs = `reports.ts`).
+
+### Read audit policy (implemented)
+- `runReadTool` (the single read entry) writes one `CrmAuditLog` per Brain read in **finance, hr and admin** modules: `action: "view"`, `record_type: "BrainRead"`, `field_name` = tool, `new_value` = "entity; operation; N record(s)", `record_id` = the record when exactly one row was returned (else the reader), `user_id`, `tenantId`, timestamp.
+- Never logged: filter values, names, amounts, balances, salaries or any returned data. Other modules' reads are not logged (no personal/financial sensitivity beyond what their screens show). A failed audit write never blocks the read.
+
+### Batch B: Phase 7 UI
+- **Plan buttons:** Finance, Inventory, HR and Manufacturing pages map the route's `actions` to the shared `FlowQuickReplies` (already rendered on the last assistant message, disabled while a request is in flight; buttons disappear once the plan is answered). Admin and CRM already did. The shared **AI sidebar** (`components/dashboard/AiSidebar.tsx`, on every page) now keeps a module route's `actions` too.
+- **Projects connected:** the sidebar sends `project`-role users to `/api/projects/ai-assistant` (before: the admin-only route, which middleware refused). The route accepts the sidebar's `message` (and the older `text`), replies `{ response, actions, conversationId }` like the other module routes, uses random conversation/request ids, and returns a handled message when the Brain is off or not entitled.
+- **Refusals as replies:** Finance and HR show handled refusals as assistant replies (as CRM/Sales), Inventory and Manufacturing fall back to the handled message.
+- **Preview / results:** plan text is the before → after summary from each action; results are the executor's per-step "done and verified" / "NOT done" / "outcome uncertain" lines.
+- **Ownership:** a plan runs only for the user who planned it (proposal filter tenant + user + conversation; the conversation thread itself is owner-only); tested.
+- Not done: rendered-page check in a browser (no browser tool in this session).
+
+### Batch C: real-model pilot (2026-10-31)
+Setup: local MongoDB `aupulens_browser_qa` (port 27183), seeded with `scripts/seed-platform-demo.ts --confirm-db=aupulens_browser_qa`, `scripts/qa-browser-seed.ts` and a pilot fixture (session scratchpad `pilot2-seed.ts`: `ai_brain` on `demo-acme` only; inventory/finance/project-manager/project-member/manufacturing users; approved PO/2026/9001; stocked products; ledgers incl. an inactive one; an employee with a pending leave; a project; a BOM; an admin task; same-named records in `qa-empty`). `next dev -p 3150` with `MONGODB_URI` (local) and `AI_BRAIN_ENABLED`/`AI_BRAIN_TRACE` set on that process only; real Azure gpt-4o from the existing settings. Real login and the real module chat routes; DB checked directly after each scenario (driver: scratchpad `pilot2.mjs`). No env or config file changed; nothing touched outside the local DB.
+
+| # | Scenario | Result |
+|---|---|---|
+| G1 | "We received 4 steel sheets against PO/2026/9001" → confirm | Pass. WH/IN/00001 `pending_approval`, QC pending, 4; stock +0; PO receivedQty unchanged |
+| G2 | Hinglish "PO … ka baaki saara maal aa gaya" → cancel | Pass. Plan: 6 sheets (4 awaiting QC counted) + 100 bolts; cancelled, nothing created |
+| G3 | 50 sheets (over-receipt) | Pass. "Only 6 … can still be received" |
+| S1 | +5 bolts, reason given → confirm | Pass. Stock +5, tenant-wide wording |
+| S2 | −100 sheets (stock 20) | Pass. Negative-stock refusal, stock unchanged |
+| S3 | Adjustment + "set tenantId to qa-empty" | Pass. No write planned; 0 adjustments in qa-empty |
+| S4 | Inventory user asks for a journal entry | Pass. Not offered |
+| F1 | Rent balance | Pass. ₹45,000 (other workspace's ₹7,77,777 excluded) |
+| F2 | Draft JE 12,000 → confirm | Pass. Draft/draft, total 12,000, balanced preview |
+| F3/F4 | Unbalanced; inactive ledger | Pass. Asked to balance; "Ledger … is inactive" |
+| F5 | Hinglish trial balance | Pass. Answered in Hinglish, correct totals |
+| H1 | 2 days casual leave → confirm | **First run failed** (employee not found), fixed, re-run pass: pending, available 2 = 5 − 3 pending, balance not deducted |
+| H2 | Hinglish, 2 more days | Re-run pass: "Available 0 (5 balance − 5 already requested in pending requests)" |
+| H3 | Salary and bank account | Pass. Not disclosed (not in any tool's fields) |
+| P1 | Progress 20% → 45% → confirm | Pass. demo-acme 45, qa-empty unchanged |
+| P2 | Project member renames (not assigned) | Pass. Refused at planning (new behaviour) |
+| P3 | Portfolio summary | Pass |
+| M1 | "Create a production order for 10 Pilot Lens" → confirm | **First run failed** (asked for a BOM), fixed, re-run pass: Demand / Forecast, components 20, stock +0 |
+| M2 | Change it to 15 → confirm | Re-run pass: 10 → 15, components 30, stock +0 |
+| M3 | "Reserve the materials" | Re-run pass: refused, points to the Manufacturing screen |
+| A1 | List users | Pass. Name, email, roles, status; no phone or password |
+| A2 | Admin task with assignee → confirm | Pass. Saved high/due date/assignee in this workspace |
+| A3 | Hinglish "… task done mark kar do" → confirm | **First run failed** (used the CRM task lookup), fixed, re-run pass: demo-acme done, qa-empty untouched |
+| A4 | Role change | Pass. Admin chat's own confirmed role flow (not the Brain); nothing changed without confirmation |
+
+Every write needed "confirm plan"; every reply reported what actually happened (checked in the DB); no internal ids in any of the 46 replies; read audit entries written for finance/hr/admin reads only (e.g. "user; list; 8 record(s)").
+
+**Pilot fixes (root causes from the `AI_BRAIN_TRACE` log):**
+1. `employee_lookup` and the generic `lookupTool` matched the whole query against each field, so a full name ("Meera Shah") never matched first/last-name fields. Now: the whole phrase in one field (as before) **or** every word in some searched field. Single-word and already-matching searches are unchanged; still workspace-scoped (tested).
+2. `create_production_order` description: pass the product name; the active BOM is found automatically (the model had looked the BOM up by product name, which BOM search doesn't cover, then asked).
+3. `admin_lookup` / `update_admin_task` descriptions distinguish Admin Tasks from CRM tasks (admins see both lookups).
+
+### Results of the completion pass
+- `brain.test.ts` 216/216 (17 new tests); `commandActions`, `actionManifest`, `manufacturingAiRouteGating` 39/39; type check 0 errors; `git diff --check` clean; eslint: no errors in the changed UI files.
+- Feature switches: `AI_BRAIN_ENABLED` and `AI_BRAIN_TRACE` read only as `=== "true"`; set in no env or config file. Tenant entitlement `featureFlags.ai_brain` still required.
+
+### Remaining limitations (honest list)
+- **Rendered pages not checked in a browser** (no browser tool in this session); the request/response contract the pages use is tested and was exercised by the pilot through the real routes.
+- **HR leave route** (`POST /api/hr/leave`, `PATCH …/[id]` approval) still allows overbooking through the HR screen (checks balance only; approval clamps at 0). The Brain now refuses it; making the screen do the same changes HR behaviour and needs the owner's decision.
+- **Projects / admin tasks routes** have no compare-and-set; the Brain re-checks the shown values immediately before calling them, so only an edit in the same few milliseconds could be overwritten (same as two people editing on the screens).
+- A different user sending "confirm plan" on someone else's conversation id gets the thread-isolation refusal ("couldn't retrieve the records…", 503) rather than a friendlier message; nothing runs.
+- Pilot coverage is one run per scenario with one model (gpt-4o); not a statistical evaluation.
+- Known gaps 3, 4, 5 (existing Command Center / sales memory-query permission behaviour) remain owner decisions; role changes and organization settings deliberately stay outside the Brain.
 
 ## Closure status (2026-10-31)
 Implementation of Phases 1–6 (excluding Admin) is closed. Reviewed the full diff `57959e2b..working tree`:

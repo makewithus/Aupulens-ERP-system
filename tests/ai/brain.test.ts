@@ -2858,9 +2858,8 @@ describe("AI brain Phase 6: Projects write capabilities", () => {
   it("enforces role gating: project-member cannot create projects", async () => {
     h.auth.mockResolvedValue({ user: { tenantId, id: memberUserId, role: "project", userRole: "project-member" } });
 
-    const { conv } = await proposeCreate({ name: "Member Project" }, asMember);
-    const confirmRes = await ask("confirm", conv, asMember);
-    expect(confirmRes?.message).toContain("Project members cannot create new projects");
+    const { reply } = await proposeCreate({ name: "Member Project" }, asMember);
+        expect(reply).toContain("Project members cannot create new projects");
     expect(await Project.countDocuments({ tenantId, name: "Member Project" })).toBe(0);
   });
 
@@ -2873,13 +2872,12 @@ describe("AI brain Phase 6: Projects write capabilities", () => {
 
     h.auth.mockResolvedValue({ user: { tenantId, id: memberUserId, role: "project", userRole: "project-member" } });
 
-    const { conv } = await proposeUpdate({
+    const { reply } = await proposeUpdate({
       project: "Secret Board Project",
       progress: 50,
     }, asMember);
 
-    const confirmRes = await ask("confirm", conv, asMember);
-    expect(confirmRes?.message).toContain("As a project member, you can only update projects you are assigned to as an owner or member");
+        expect(reply).toContain("As a project member, you can only update projects you are assigned to as an owner or member");
 
     const unchanged: any = await Project.findById(unassigned._id).lean();
     expect(unchanged.progress).toBe(0);
@@ -2914,13 +2912,12 @@ describe("AI brain Phase 6: Projects write capabilities", () => {
 
     h.auth.mockResolvedValue({ user: { tenantId, id: memberUserId, role: "project", userRole: "project-member" } });
 
-    const { conv } = await proposeUpdate({
+    const { reply } = await proposeUpdate({
       project: "Field Restrict Project 1",
       owner: "other@brain.test",
     }, asMember);
 
-    const done = await ask("confirm", conv, asMember);
-    expect(done?.message).toContain("Project members cannot transfer project ownership");
+        expect(reply).toContain("Project members cannot transfer project ownership");
 
     const unchanged: any = await Project.findById(assigned._id).lean();
     expect(String(unchanged.ownerId)).toBe(pmUserId);
@@ -2934,13 +2931,12 @@ describe("AI brain Phase 6: Projects write capabilities", () => {
 
     h.auth.mockResolvedValue({ user: { tenantId, id: memberUserId, role: "project", userRole: "project-member" } });
 
-    const { conv } = await proposeUpdate({
+    const { reply } = await proposeUpdate({
       project: "Field Restrict Project 2",
       members: ["other@brain.test"],
     }, asMember);
 
-    const done = await ask("confirm", conv, asMember);
-    expect(done?.message).toContain("Project members cannot modify project team membership");
+        expect(reply).toContain("Project members cannot modify project team membership");
 
     const unchanged: any = await Project.findById(assigned._id).lean();
     expect(unchanged.members.map((m: any) => String(m))).toEqual([memberUserId]);
@@ -2954,13 +2950,12 @@ describe("AI brain Phase 6: Projects write capabilities", () => {
 
     h.auth.mockResolvedValue({ user: { tenantId, id: memberUserId, role: "project", userRole: "project-member" } });
 
-    const { conv } = await proposeUpdate({
+    const { reply } = await proposeUpdate({
       project: "Field Restrict Project 3",
       newName: "Hijacked Project Name",
     }, asMember);
 
-    const done = await ask("confirm", conv, asMember);
-    expect(done?.message).toContain("Project members cannot rename projects");
+        expect(reply).toContain("Project members cannot rename projects");
 
     const unchanged: any = await Project.findById(assigned._id).lean();
     expect(unchanged.name).toBe("Field Restrict Project 3");
@@ -2975,13 +2970,12 @@ describe("AI brain Phase 6: Projects write capabilities", () => {
 
     h.auth.mockResolvedValue({ user: { tenantId, id: memberUserId, role: "project", userRole: "project-member" } });
 
-    const { conv } = await proposeUpdate({
+    const { reply } = await proposeUpdate({
       project: "Field Restrict Project 4",
       status: "cancelled",
     }, asMember);
 
-    const done = await ask("confirm", conv, asMember);
-    expect(done?.message).toContain("Project members cannot cancel projects");
+        expect(reply).toContain("Project members cannot cancel projects");
 
     const unchanged: any = await Project.findById(assigned._id).lean();
     expect(unchanged.status).toBe("active");
@@ -4387,7 +4381,7 @@ describe("AI brain Phase 6: Manufacturing read capabilities", () => {
     const { updateProductionOrderViaRoute } = await import("@/lib/ai/brain/routeAdapter");
     const mo = await draftOrder(7);
     const plan = await productionOrderUpdatePlan({ order: mo.header.name, quantity: 14 }, tenantId);
-    expect(plan.body.productionStatus).toBe("demand_forecast");
+    expect(plan.body.expectedProductionStatus).toBe("demand_forecast");
 
     // A person reserves material after the execution-time check, before the PATCH: the route refuses, nothing is written.
     await ManufacturingOrder.updateOne({ _id: mo._id }, { $set: { productionStatus: "material_reserved" } });
@@ -4526,5 +4520,182 @@ describe("AI brain Phase 6: Admin reads and writes", () => {
 
     expect((await propose("update_admin_task", { task: "Foreign task", status: "done" })).reply).toMatch(/No task "Foreign task" was found in your workspace/);
     expect((await propose("update_admin_task", { task: "Quarterly audit prep", status: "in_progress" })).reply).toMatch(/Nothing would change/);
+  });
+});
+
+describe("AI brain completion batch A: races, stale proposals, leave balance, read audit", () => {
+  const pmId = new mongoose.Types.ObjectId().toString();
+  const hrId = new mongoose.Types.ObjectId().toString();
+  const mfgId = new mongoose.Types.ObjectId().toString();
+  const admId = new mongoose.Types.ObjectId().toString();
+  const asPm = { role: "project", module: "projects" as const, userId: pmId };
+  const asHrUser = { role: "hr", module: "hr" as const, userId: hrId };
+  const asMfg = { role: "manufacturing", module: "manufacturing" as const, userId: mfgId };
+  const asAdm = { role: "admin", module: "admin" as const, userId: admId };
+  const propose = async (name: string, args: Record<string, unknown>, opts: Parameters<typeof ask>[2]) => {
+    const conv = randomUUID();
+    h.callModel.mockResolvedValueOnce(modelCalls({ name, args }));
+    return { conv, reply: (await ask("xyzzy batch a request", conv, opts))?.message ?? "" };
+  };
+  const draft = (extra: Record<string, unknown> = {}) => ManufacturingOrder.create({
+    tenantId, header: { name: `WH/MO/A-${randomUUID().slice(0, 6)}`, productId: new mongoose.Types.ObjectId(), quantity: 5 },
+    productionStatus: "demand_forecast", status: "draft", ...extra,
+  });
+
+  beforeAll(async () => {
+    await User.create([
+      { _id: pmId, tenantId, name: "Batch PM", email: "batch.pm@brain.test", phone: "9876500061", role: "project", userRole: "project-manager", password: "hashed_dummy_password" },
+      { _id: hrId, tenantId, name: "Batch HR", email: "batch.hr@brain.test", phone: "9876500062", role: "hr", userRole: "hr-manager", password: "hashed_dummy_password" },
+      { _id: mfgId, tenantId, name: "Batch Mfg", email: "batch.mfg@brain.test", phone: "9876500063", role: "manufacturing", userRole: "production-manager", password: "hashed_dummy_password" },
+      { _id: admId, tenantId, name: "Batch Admin", email: "batch.admin@brain.test", phone: "9876500064", role: "admin", userRole: "admin", password: "hashed_dummy_password" },
+    ]);
+  });
+
+  it("route compare-and-set: a Brain cancel loses to a person firming the order; UI calls without the field are unchanged", async () => {
+    h.auth.mockResolvedValue({ user: { tenantId, id: mfgId, role: "manufacturing" } });
+    const { productionOrderUpdatePlan } = await import("@/lib/ai/commandActions");
+    const { updateProductionOrderViaRoute } = await import("@/lib/ai/brain/routeAdapter");
+    const mo = await draft();
+    const plan = await productionOrderUpdatePlan({ order: mo.header.name, stage: "cancelled" }, tenantId);
+    await ManufacturingOrder.updateOne({ _id: mo._id }, { $set: { productionStatus: "production_order" } }); // a person firms it
+    const err: any = await updateProductionOrderViaRoute(plan.orderId, plan.body, { tenantId }).catch((e) => e);
+    expect(err?.message).toMatch(/stage changed after the plan was checked/);
+    expect(err?.isUncertain).toBeUndefined();
+    expect(await ManufacturingOrder.findById(mo._id).lean()).toMatchObject({ productionStatus: "production_order", status: "draft" });
+
+    // Existing callers (no expectedProductionStatus) behave as before, including the stored body (no stray field).
+    const { PATCH } = await import("@/app/api/inventory/operations/manufacturing/[id]/route");
+    const res = await PATCH(new Request("http://internal/x", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ "miscellaneous.notes": "UI edit" }) }) as any, { params: Promise.resolve({ id: String(mo._id) }) });
+    expect(res.status).toBe(200);
+    const saved: any = await ManufacturingOrder.findById(mo._id).lean();
+    expect(saved.miscellaneous.notes).toBe("UI edit");
+    expect(saved.expectedProductionStatus).toBeUndefined();
+  });
+
+  it("refuses a confirmed plan when someone edited the shown fields after the preview (project, task, production order)", async () => {
+    h.auth.mockResolvedValue({ user: { tenantId, id: pmId, role: "project", userRole: "project-manager" } });
+    const project = await Project.create({ tenantId, name: "Stale Check Project", status: "active", progress: 10, ownerId: pmId, createdBy: pmId });
+    const p1 = await propose("update_project", { project: "Stale Check Project", progress: 35 }, asPm);
+    expect(p1.reply).toMatch(/Progress: 10% → 35%/);
+    await Project.updateOne({ _id: project._id }, { $set: { progress: 50 } }); // someone else
+    expect((await ask("confirm plan", p1.conv, asPm))?.message).toMatch(/^Nothing was changed[\s\S]*changed by someone else after this plan was shown \(progress\)/);
+    expect((await Project.findById(project._id).lean<any>()).progress).toBe(50);
+    // Unrelated edits don't block: a description change by someone else, then progress still applies.
+    const p2 = await propose("update_project", { project: "Stale Check Project", progress: 60 }, asPm);
+    await Project.updateOne({ _id: project._id }, { $set: { description: "edited elsewhere" } });
+    expect((await ask("confirm plan", p2.conv, asPm))?.message).toMatch(/^Done\./);
+    expect(await Project.findById(project._id).lean()).toMatchObject({ progress: 60, description: "edited elsewhere" });
+
+    h.auth.mockResolvedValue({ user: { tenantId, id: admId, role: "admin" } });
+    const task = await AdminTask.create({ tenantId, title: "Stale Task", status: "todo", priority: "low" });
+    const t1 = await propose("update_admin_task", { task: "Stale Task", priority: "high" }, asAdm);
+    await AdminTask.updateOne({ _id: task._id }, { $set: { priority: "urgent" } });
+    expect((await ask("confirm plan", t1.conv, asAdm))?.message).toMatch(/^Nothing was changed[\s\S]*changed by someone else[\s\S]*priority/);
+    expect((await AdminTask.findById(task._id).lean<any>()).priority).toBe("urgent");
+
+    h.auth.mockResolvedValue({ user: { tenantId, id: mfgId, role: "manufacturing" } });
+    const mo = await draft();
+    const m1 = await propose("update_production_order", { order: mo.header.name, scheduledDate: "2026-12-20" }, asMfg);
+    await ManufacturingOrder.updateOne({ _id: mo._id }, { $set: { "header.scheduledDate": new Date("2026-12-24") } });
+    expect((await ask("confirm plan", m1.conv, asMfg))?.message).toMatch(/^Nothing was changed[\s\S]*header\.scheduledDate/);
+    expect((await ManufacturingOrder.findById(mo._id).lean<any>()).header.scheduledDate.toISOString().slice(0, 10)).toBe("2026-12-24");
+  });
+
+  it("leave requests count days already requested in pending requests and refuse overlapping dates", async () => {
+    h.auth.mockResolvedValue({ user: { tenantId, id: hrId, role: "hr" } });
+    const emp = await Employee.create({
+      tenantId, employeeCode: "EMP-BAL-1", firstName: "Meera", lastName: "Balance", email: "meera.balance@aupulens.test", phone: "9876512345",
+      designation: "Analyst", dateOfJoining: new Date("2024-01-15"), employmentType: "full-time", lifecycleStatus: "active", status: "active",
+      leaveBalance: { casual: 5, sick: 5, earned: 5, unpaid: 0 }, createdBy: hrId,
+    });
+    await LeaveRequest.create({ tenantId, employeeId: emp._id, leaveType: "casual", startDate: new Date("2026-11-02"), endDate: new Date("2026-11-04"), totalDays: 3, reason: "Earlier request", status: "pending" });
+    const tooMany = await propose("create_leave_request", { employee: "EMP-BAL-1", leaveType: "casual", startDate: "2026-11-16", endDate: "2026-11-18", reason: "Family function" }, asHrUser);
+    expect(tooMany.reply).toMatch(/Insufficient casual leave balance[\s\S]*Available: 2 day\(s\) \(5 balance − 3 already requested in pending requests\), Requested: 3 day\(s\)/);
+    const ok = await propose("create_leave_request", { employee: "EMP-BAL-1", leaveType: "casual", startDate: "2026-11-16", endDate: "2026-11-17", reason: "Family function" }, asHrUser);
+    expect(ok.reply).toMatch(/2 day\(s\) of casual leave/);
+    const overlap = await propose("create_leave_request", { employee: "EMP-BAL-1", leaveType: "sick", startDate: "2026-11-03", reason: "Fever recovery" }, asHrUser);
+    expect(overlap.reply).toMatch(/already has pending casual leave from 2026-11-02 to 2026-11-04, which overlaps these dates/);
+    expect(await LeaveRequest.countDocuments({ tenantId, employeeId: emp._id })).toBe(1);
+  });
+
+  it("finds people by full name across first/last-name fields (pilot finding), without widening single-word or foreign results", async () => {
+    const scope = { tenantId, userId: hrId, role: "hr" };
+    const one: any = await runReadTool("employee_lookup", { query: "Meera Balance" }, scope);
+    expect(one.rows.map((r: any) => r.employeeCode ?? r.code)).toContain("EMP-BAL-1");
+    const generic: any = await runReadTool("hr_lookup", { entity: "employee", name: "Meera Balance" }, scope);
+    expect(generic.rows).toHaveLength(1);
+    expect((await runReadTool("hr_lookup", { entity: "employee", name: "Meera Nobody" }, scope) as any).rows).toHaveLength(0);
+    expect((await runReadTool("hr_lookup", { entity: "employee", name: "Meera Balance" }, { ...scope, tenantId: otherTenant }) as any).rows ?? []).toHaveLength(0);
+  });
+
+  it("audits HR, Finance and Admin reads without names or values; other modules' reads are not logged", async () => {
+    const before = await CrmAuditLog.countDocuments({ tenantId, record_type: "BrainRead" });
+    const emp: any = await Employee.findOne({ tenantId, employeeCode: "EMP-BAL-1" }).lean();
+    const res: any = await runReadTool("hr_lookup", { entity: "employee", name: "EMP-BAL-1" }, { tenantId, userId: hrId, role: "hr" });
+    expect(res.rows).toHaveLength(1);
+    const entry: any = await CrmAuditLog.findOne({ tenantId, record_type: "BrainRead", field_name: "hr_lookup" }).sort({ timestamp: -1 }).lean();
+    expect(entry).toMatchObject({ action: "view", new_value: "employee; list; 1 record(s)" });
+    expect(String(entry.record_id)).toBe(String(emp._id));
+    expect(String(entry.user_id)).toBe(hrId);
+    expect(JSON.stringify(entry)).not.toMatch(/Meera|Balance/);
+
+    await runReadTool("admin_lookup", { entity: "user" }, { tenantId, userId: admId, role: "admin" });
+    await runReadTool("account_lookup", { name: "nothing-matches-this" }, { tenantId, userId: admId, role: "admin" });
+    await runReadTool("project_lookup", { entity: "project" }, { tenantId, userId: pmId, role: "project" });
+    const after: any[] = await CrmAuditLog.find({ tenantId, record_type: "BrainRead" }).lean();
+    expect(after.length - before).toBe(3); // hr, admin, finance; projects not logged
+    expect(after.map((e) => e.field_name)).not.toContain("project_lookup");
+  });
+});
+
+describe("AI brain completion batch B: Projects assistant route and confirmation ownership", () => {
+  const pm2 = new mongoose.Types.ObjectId().toString();
+  const other = new mongoose.Types.ObjectId().toString();
+  const post = async (body: Record<string, unknown>) => {
+    const { POST } = await import("@/app/api/projects/ai-assistant/route");
+    const res = await POST(new Request("http://internal/api/projects/ai-assistant", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }) as any);
+    return { status: res.status, data: await res.json() };
+  };
+
+  beforeAll(async () => {
+    await User.create([
+      { _id: pm2, tenantId, name: "Route PM", email: "route.pm@brain.test", phone: "9876500071", role: "project", userRole: "project-manager", password: "hashed_dummy_password" },
+      { _id: other, tenantId, name: "Other PM", email: "other.pm@brain.test", phone: "9876500072", role: "project", userRole: "project-manager", password: "hashed_dummy_password" },
+    ]);
+  });
+
+  it("answers the shared sidebar's request shape with response, plan buttons and a conversation id; only the planner can confirm", async () => {
+    h.auth.mockResolvedValue({ user: { tenantId, id: pm2, role: "project" } });
+    h.callModel.mockResolvedValueOnce(modelCalls({ name: "create_project", args: { name: "Sidebar Project", status: "planning" } }));
+    const first = await post({ message: "xyzzy create a project", requestId: randomUUID() });
+    expect(first.status).toBe(200);
+    expect(first.data.response).toMatch(/Sidebar Project/);
+    expect(first.data.actions?.map((a: any) => a.value)).toEqual(expect.arrayContaining(["confirm plan", "cancel plan"]));
+    expect(typeof first.data.conversationId).toBe("string");
+
+    // Another user in the same workspace sends "confirm plan" on that conversation: nothing runs.
+    h.auth.mockResolvedValue({ user: { tenantId, id: other, role: "project" } });
+    const stranger = await post({ message: "confirm plan", conversationId: first.data.conversationId });
+    // Refused either by the conversation's owner check (thread isolation) or by the plan filter (tenant + user).
+    expect(String(stranger.data.response ?? stranger.data.message)).not.toMatch(/^Done/);
+    expect(await Project.countDocuments({ tenantId, name: "Sidebar Project" })).toBe(0);
+
+    h.auth.mockResolvedValue({ user: { tenantId, id: pm2, role: "project" } });
+    const done = await post({ message: "confirm plan", conversationId: first.data.conversationId });
+    expect(done.data.response).toMatch(/^Done\./);
+    expect(await Project.countDocuments({ tenantId, name: "Sidebar Project" })).toBe(1);
+  });
+
+  it("gives a session without a role no project access, and a readable reply while the Brain is off", async () => {
+    h.auth.mockResolvedValue({ user: { tenantId, id: pm2 } });
+    h.callModel.mockResolvedValueOnce(modelCalls({ name: "create_project", args: { name: "Roleless Project" } }));
+    await post({ message: "xyzzy create a project" }).catch(() => undefined);
+    expect(await Project.countDocuments({ tenantId, name: "Roleless Project" })).toBe(0);
+
+    delete process.env.AI_BRAIN_ENABLED;
+    h.auth.mockResolvedValue({ user: { tenantId, id: pm2, role: "project" } });
+    const off = await post({ message: "show my projects" });
+    expect(off.status).toBe(403);
+    expect(off.data).toMatchObject({ handled: true, message: expect.stringMatching(/isn't enabled for Projects/) });
   });
 });

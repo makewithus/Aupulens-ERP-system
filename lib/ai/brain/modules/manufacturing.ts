@@ -76,7 +76,7 @@ export const manufacturing: BrainModule = {
       },
       spec: {
         name: "create_production_order",
-        description: "Draft a new manufacturing production order in the Demand / Forecast stage using authoritative BOM recipes and tenant-scoped references. Does not reserve or issue stock. Requires explicit confirmation before creation.",
+        description: "Draft a new manufacturing production order in the Demand / Forecast stage using authoritative BOM recipes and tenant-scoped references. Pass the product name or code exactly as the user gave it: the product's active BOM is found automatically, so no BOM lookup is needed first. Does not reserve or issue stock. Requires explicit confirmation before creation.",
         parameters: {
           type: "object",
           properties: {
