@@ -11,8 +11,11 @@ import { tryErpAssistant } from "@/lib/ai/erpAssistant";
 const tenantId = `destructive-qa-${randomUUID().slice(0, 8)}`;
 const userId = new mongoose.Types.ObjectId().toString();
 
+const mongoPort = process.env.QA_DISPOSABLE_MONGO_PORT || "27183";
+const mongoUri = `mongodb://127.0.0.1:${mongoPort}/aupulens_test_destructive_${randomUUID().replaceAll("-", "")}`;
+
 beforeAll(async () => {
-  await mongoose.connect(`mongodb://127.0.0.1:27017/aupulens_test_destructive_${randomUUID().replaceAll("-", "")}`, {
+  await mongoose.connect(mongoUri, {
     serverSelectionTimeoutMS: 5000,
   });
   await Organization.init();

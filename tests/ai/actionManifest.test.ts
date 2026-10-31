@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+vi.mock("@/lib/db", () => ({ default: async () => {} }));
 import { COMMAND_ACTIONS, chatActionManifest } from "@/lib/ai/commandActions";
 import { AI_ACTION_GUIDANCE } from "@/lib/ai/actionGuidance";
 import { parseErpIntent } from "@/lib/ai/erpIntent";

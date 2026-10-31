@@ -2,11 +2,15 @@ import mongoose from 'mongoose';
 import dns from 'dns';
 
 // Fix for Windows environments where Node c-ares defaults to 127.0.0.1 without a local DNS daemon,
-// which causes mongodb+srv:// SRV queries to fail with querySrv ECONNREFUSED.
+// which causes mongodb+srv:// SRV queries to fail with querySrv ECONNREFUSED in node:internal/dns/promises.
 try {
   const servers = dns.getServers();
-  if (servers.length === 1 && servers[0] === '127.0.0.1') {
-    dns.setServers(['8.8.8.8', '1.1.1.1']);
+  if (servers.length === 0 || (servers.length === 1 && servers[0] === '127.0.0.1')) {
+    const publicDns = ['8.8.8.8', '1.1.1.1'];
+    dns.setServers(publicDns);
+    if ((dns as any).promises?.setServers) {
+      (dns as any).promises.setServers(publicDns);
+    }
   }
 } catch {
   // Ignore in environments where setServers is restricted
@@ -57,7 +61,19 @@ function isTransientConnectionError(error: unknown): boolean {
 async function connectWithRetry(): Promise<typeof mongoose> {
   try {
     return await mongoose.connect(MONGODB_URI, connectionOptions);
-  } catch (error) {
+  } catch (error: any) {
+    if (error?.code === "ECONNREFUSED" || error?.syscall === "querySrv") {
+      try {
+        const publicDns = ["8.8.8.8", "1.1.1.1"];
+        dns.setServers(publicDns);
+        if ((dns as any).promises?.setServers) {
+          (dns as any).promises.setServers(publicDns);
+        }
+        return await mongoose.connect(MONGODB_URI, connectionOptions);
+      } catch {
+        // Fall through to standard retry
+      }
+    }
     if (!isTransientConnectionError(error)) throw error;
 
     // Atlas connections can occasionally lose a TLS handshake during network

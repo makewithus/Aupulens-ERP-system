@@ -1,0 +1,832 @@
+[
+  {
+    "collection": "organizations",
+    "documentId": "6ae5fcd9b9a22d1ee0cdc899",
+    "tenantId": "qa-aupulens-ai",
+    "identifierKey": "subdomain",
+    "identifierValue": "qa-aupulens-ai",
+    "qaIdentifier": "AI_BRAIN_QA_2026",
+    "markerField": "region",
+    "description": "Aupulens AI Brain QA Workspace"
+  },
+  {
+    "collection": "organizationentitlements",
+    "documentId": "6ae5fcd9b9a22d1ee0cdc89a",
+    "tenantId": "qa-aupulens-ai",
+    "identifierKey": "tenantId",
+    "identifierValue": "qa-aupulens-ai",
+    "qaIdentifier": "AI_BRAIN_QA_2026",
+    "markerField": "overrides.qaMarker",
+    "description": "Plan: enterprise"
+  },
+  {
+    "collection": "organizations",
+    "documentId": "6ae5fcd9b9a22d1ee0cdc89b",
+    "tenantId": "qa-isolated-target",
+    "identifierKey": "subdomain",
+    "identifierValue": "qa-isolated-target",
+    "qaIdentifier": "AI_BRAIN_QA_2026",
+    "markerField": "region",
+    "description": "QA Tenant Isolation Co"
+  },
+  {
+    "collection": "organizationentitlements",
+    "documentId": "6ae5fcdab9a22d1ee0cdc89c",
+    "tenantId": "qa-isolated-target",
+    "identifierKey": "tenantId",
+    "identifierValue": "qa-isolated-target",
+    "qaIdentifier": "AI_BRAIN_QA_2026",
+    "markerField": "overrides.qaMarker",
+    "description": "Plan: starter"
+  },
+  {
+    "collection": "users",
+    "documentId": "6ae5fcdab9a22d1ee0cdc89d",
+    "tenantId": "qa-aupulens-ai",
+    "identifierKey": "email",
+    "identifierValue": "admin@qa-brain.demo",
+    "qaIdentifier": "AI_BRAIN_QA_2026",
+    "markerField": "employeeId",
+    "description": "QA User (admin)"
+  },
+  {
+    "collection": "users",
+    "documentId": "6ae5fcdab9a22d1ee0cdc89e",
+    "tenantId": "qa-aupulens-ai",
+    "identifierKey": "email",
+    "identifierValue": "sales@qa-brain.demo",
+    "qaIdentifier": "AI_BRAIN_QA_2026",
+    "markerField": "employeeId",
+    "description": "QA User (sales)"
+  },
+  {
+    "collection": "users",
+    "documentId": "6ae5fcdab9a22d1ee0cdc89f",
+    "tenantId": "qa-aupulens-ai",
+    "identifierKey": "email",
+    "identifierValue": "crm@qa-brain.demo",
+    "qaIdentifier": "AI_BRAIN_QA_2026",
+    "markerField": "employeeId",
+    "description": "QA User (crm)"
+  },
+  {
+    "collection": "users",
+    "documentId": "6ae5fcdab9a22d1ee0cdc8a0",
+    "tenantId": "qa-aupulens-ai",
+    "identifierKey": "email",
+    "identifierValue": "finance@qa-brain.demo",
+    "qaIdentifier": "AI_BRAIN_QA_2026",
+    "markerField": "employeeId",
+    "description": "QA User (finance)"
+  },
+  {
+    "collection": "users",
+    "documentId": "6ae5fcdab9a22d1ee0cdc8a1",
+    "tenantId": "qa-aupulens-ai",
+    "identifierKey": "email",
+    "identifierValue": "hr@qa-brain.demo",
+    "qaIdentifier": "AI_BRAIN_QA_2026",
+    "markerField": "employeeId",
+    "description": "QA User (hr)"
+  },
+  {
+    "collection": "users",
+    "documentId": "6ae5fcdab9a22d1ee0cdc8a2",
+    "tenantId": "qa-aupulens-ai",
+    "identifierKey": "email",
+    "identifierValue": "inventory@qa-brain.demo",
+    "qaIdentifier": "AI_BRAIN_QA_2026",
+    "markerField": "employeeId",
+    "description": "QA User (inventory)"
+  },
+  {
+    "collection": "users",
+    "documentId": "6ae5fe51b9a22d1ee0cdc8a6",
+    "tenantId": "qa-aupulens-ai",
+    "identifierKey": "email",
+    "identifierValue": "purchasing@qa-brain.demo",
+    "qaIdentifier": "AI_BRAIN_QA_2026",
+    "markerField": "employeeId",
+    "description": "QA User (finance)"
+  },
+  {
+    "collection": "users",
+    "documentId": "6ae5fe51b9a22d1ee0cdc8a7",
+    "tenantId": "qa-aupulens-ai",
+    "identifierKey": "email",
+    "identifierValue": "pm@qa-brain.demo",
+    "qaIdentifier": "AI_BRAIN_QA_2026",
+    "markerField": "employeeId",
+    "description": "QA User (project)"
+  },
+  {
+    "collection": "users",
+    "documentId": "6ae5fe52b9a22d1ee0cdc8a8",
+    "tenantId": "qa-aupulens-ai",
+    "identifierKey": "email",
+    "identifierValue": "member@qa-brain.demo",
+    "qaIdentifier": "AI_BRAIN_QA_2026",
+    "markerField": "employeeId",
+    "description": "QA User (project)"
+  },
+  {
+    "collection": "users",
+    "documentId": "6ae5fe52b9a22d1ee0cdc8a9",
+    "tenantId": "qa-aupulens-ai",
+    "identifierKey": "email",
+    "identifierValue": "mfg@qa-brain.demo",
+    "qaIdentifier": "AI_BRAIN_QA_2026",
+    "markerField": "employeeId",
+    "description": "QA User (manufacturing)"
+  },
+  {
+    "collection": "users",
+    "documentId": "6ae5fe52b9a22d1ee0cdc8aa",
+    "tenantId": "qa-isolated-target",
+    "identifierKey": "email",
+    "identifierValue": "admin@qa-isolated.demo",
+    "qaIdentifier": "AI_BRAIN_QA_2026",
+    "markerField": "employeeId",
+    "description": "QA User (admin)"
+  },
+  {
+    "collection": "warehouses",
+    "documentId": "6ae5fe52b9a22d1ee0cdc8ab",
+    "tenantId": "qa-aupulens-ai",
+    "identifierKey": "warehouseCode",
+    "identifierValue": "WH/MAIN",
+    "qaIdentifier": "AI_BRAIN_QA_2026",
+    "markerField": "notes",
+    "description": "Main Central Warehouse"
+  },
+  {
+    "collection": "warehouses",
+    "documentId": "6ae5fe52b9a22d1ee0cdc8ac",
+    "tenantId": "qa-aupulens-ai",
+    "identifierKey": "warehouseCode",
+    "identifierValue": "WH/FGH",
+    "qaIdentifier": "AI_BRAIN_QA_2026",
+    "markerField": "notes",
+    "description": "Finished Goods Hub"
+  },
+  {
+    "collection": "products",
+    "documentId": "6ae5fe52b9a22d1ee0cdc8ad",
+    "tenantId": "qa-aupulens-ai",
+    "identifierKey": "default_code",
+    "identifierValue": "PROD-STEEL-01",
+    "qaIdentifier": "AI_BRAIN_QA_2026",
+    "markerField": "tab_general_information.description",
+    "description": "Industrial Steel Sheet 3mm"
+  },
+  {
+    "collection": "stocks",
+    "documentId": "6ae5fe52b9a22d1ee0cdc8ae",
+    "tenantId": "qa-aupulens-ai",
+    "identifierKey": "reference",
+    "identifierValue": "INIT-STOCK-PROD-STEEL-01",
+    "qaIdentifier": "AI_BRAIN_QA_2026",
+    "markerField": "notes / migrationSourceKey",
+    "description": "Stock: Industrial Steel Sheet 3mm"
+  },
+  {
+    "collection": "products",
+    "documentId": "6ae5fe52b9a22d1ee0cdc8af",
+    "tenantId": "qa-aupulens-ai",
+    "identifierKey": "default_code",
+    "identifierValue": "PROD-BOLT-01",
+    "qaIdentifier": "AI_BRAIN_QA_2026",
+    "markerField": "tab_general_information.description",
+    "description": "High-Tensile Hex Bolt M12"
+  },
+  {
+    "collection": "stocks",
+    "documentId": "6ae5fe52b9a22d1ee0cdc8b0",
+    "tenantId": "qa-aupulens-ai",
+    "identifierKey": "reference",
+    "identifierValue": "INIT-STOCK-PROD-BOLT-01",
+    "qaIdentifier": "AI_BRAIN_QA_2026",
+    "markerField": "notes / migrationSourceKey",
+    "description": "Stock: High-Tensile Hex Bolt M12"
+  },
+  {
+    "collection": "products",
+    "documentId": "6ae5fe52b9a22d1ee0cdc8b1",
+    "tenantId": "qa-aupulens-ai",
+    "identifierKey": "default_code",
+    "identifierValue": "PROD-LENS-01",
+    "qaIdentifier": "AI_BRAIN_QA_2026",
+    "markerField": "tab_general_information.description",
+    "description": "Precision Optical Lens L-400"
+  },
+  {
+    "collection": "stocks",
+    "documentId": "6ae5fe52b9a22d1ee0cdc8b2",
+    "tenantId": "qa-aupulens-ai",
+    "identifierKey": "reference",
+    "identifierValue": "INIT-STOCK-PROD-LENS-01",
+    "qaIdentifier": "AI_BRAIN_QA_2026",
+    "markerField": "notes / migrationSourceKey",
+    "description": "Stock: Precision Optical Lens L-400"
+  },
+  {
+    "collection": "products",
+    "documentId": "6ae5fe52b9a22d1ee0cdc8b3",
+    "tenantId": "qa-aupulens-ai",
+    "identifierKey": "default_code",
+    "identifierValue": "PROD-PIN-01",
+    "qaIdentifier": "AI_BRAIN_QA_2026",
+    "markerField": "tab_general_information.description",
+    "description": "Titanium Fastener Pin"
+  },
+  {
+    "collection": "products",
+    "documentId": "6ae5fe52b9a22d1ee0cdc8b4",
+    "tenantId": "qa-aupulens-ai",
+    "identifierKey": "default_code",
+    "identifierValue": "PROD-BOX-01",
+    "qaIdentifier": "AI_BRAIN_QA_2026",
+    "markerField": "tab_general_information.description",
+    "description": "Packaging Corrugated Box XL"
+  },
+  {
+    "collection": "stocks",
+    "documentId": "6ae5fe52b9a22d1ee0cdc8b5",
+    "tenantId": "qa-aupulens-ai",
+    "identifierKey": "reference",
+    "identifierValue": "INIT-STOCK-PROD-BOX-01",
+    "qaIdentifier": "AI_BRAIN_QA_2026",
+    "markerField": "notes / migrationSourceKey",
+    "description": "Stock: Packaging Corrugated Box XL"
+  },
+  {
+    "collection": "products",
+    "documentId": "6ae5fe53b9a22d1ee0cdc8b6",
+    "tenantId": "qa-aupulens-ai",
+    "identifierKey": "default_code",
+    "identifierValue": "PROD-RING-01",
+    "qaIdentifier": "AI_BRAIN_QA_2026",
+    "markerField": "tab_general_information.description",
+    "description": "Silicone O-Ring Seal 50mm"
+  },
+  {
+    "collection": "stocks",
+    "documentId": "6ae5fe53b9a22d1ee0cdc8b7",
+    "tenantId": "qa-aupulens-ai",
+    "identifierKey": "reference",
+    "identifierValue": "INIT-STOCK-PROD-RING-01",
+    "qaIdentifier": "AI_BRAIN_QA_2026",
+    "markerField": "notes / migrationSourceKey",
+    "description": "Stock: Silicone O-Ring Seal 50mm"
+  },
+  {
+    "collection": "products",
+    "documentId": "6ae5fe53b9a22d1ee0cdc8b8",
+    "tenantId": "qa-aupulens-ai",
+    "identifierKey": "default_code",
+    "identifierValue": "PROD-PLA10-01",
+    "qaIdentifier": "AI_BRAIN_QA_2026",
+    "markerField": "tab_general_information.description",
+    "description": "Pilot Lens Assembly PLA-10"
+  },
+  {
+    "collection": "products",
+    "documentId": "6ae5fe53b9a22d1ee0cdc8b9",
+    "tenantId": "qa-aupulens-ai",
+    "identifierKey": "default_code",
+    "identifierValue": "SERV-CALIB-01",
+    "qaIdentifier": "AI_BRAIN_QA_2026",
+    "markerField": "tab_general_information.description",
+    "description": "Standard Calibration Service"
+  },
+  {
+    "collection": "customers",
+    "documentId": "6ae5fe53b9a22d1ee0cdc8ba",
+    "tenantId": "qa-aupulens-ai",
+    "identifierKey": "header.name",
+    "identifierValue": "Apex Industrial Solutions Pvt Ltd",
+    "qaIdentifier": "AI_BRAIN_QA_2026",
+    "markerField": "remarks / customFields.qaMarker",
+    "description": "Customer: Apex Industrial Solutions Pvt Ltd"
+  },
+  {
+    "collection": "customers",
+    "documentId": "6ae5fe53b9a22d1ee0cdc8bb",
+    "tenantId": "qa-aupulens-ai",
+    "identifierKey": "header.name",
+    "identifierValue": "Apex Engineering Works",
+    "qaIdentifier": "AI_BRAIN_QA_2026",
+    "markerField": "remarks / customFields.qaMarker",
+    "description": "Customer: Apex Engineering Works"
+  },
+  {
+    "collection": "customers",
+    "documentId": "6ae5fe53b9a22d1ee0cdc8bc",
+    "tenantId": "qa-aupulens-ai",
+    "identifierKey": "header.name",
+    "identifierValue": "Kaveri Polymers Ltd",
+    "qaIdentifier": "AI_BRAIN_QA_2026",
+    "markerField": "remarks / customFields.qaMarker",
+    "description": "Customer: Kaveri Polymers Ltd"
+  },
+  {
+    "collection": "customers",
+    "documentId": "6ae5fe53b9a22d1ee0cdc8bd",
+    "tenantId": "qa-aupulens-ai",
+    "identifierKey": "header.name",
+    "identifierValue": "Zenith Medical Instruments",
+    "qaIdentifier": "AI_BRAIN_QA_2026",
+    "markerField": "remarks / customFields.qaMarker",
+    "description": "Customer: Zenith Medical Instruments"
+  },
+  {
+    "collection": "customers",
+    "documentId": "6ae5fe53b9a22d1ee0cdc8be",
+    "tenantId": "qa-aupulens-ai",
+    "identifierKey": "header.name",
+    "identifierValue": "Dormant Retailers LLP",
+    "qaIdentifier": "AI_BRAIN_QA_2026",
+    "markerField": "remarks / customFields.qaMarker",
+    "description": "Customer: Dormant Retailers LLP"
+  },
+  {
+    "collection": "customers",
+    "documentId": "6ae5fe53b9a22d1ee0cdc8bf",
+    "tenantId": "qa-aupulens-ai",
+    "identifierKey": "header.name",
+    "identifierValue": "Bharat Metals & Alloys",
+    "qaIdentifier": "AI_BRAIN_QA_2026",
+    "markerField": "remarks / customFields.qaMarker",
+    "description": "Supplier: Bharat Metals & Alloys"
+  },
+  {
+    "collection": "customers",
+    "documentId": "6ae5fe53b9a22d1ee0cdc8c0",
+    "tenantId": "qa-aupulens-ai",
+    "identifierKey": "header.name",
+    "identifierValue": "Precision Fasteners India",
+    "qaIdentifier": "AI_BRAIN_QA_2026",
+    "markerField": "remarks / customFields.qaMarker",
+    "description": "Supplier: Precision Fasteners India"
+  },
+  {
+    "collection": "customers",
+    "documentId": "6ae5fe53b9a22d1ee0cdc8c1",
+    "tenantId": "qa-aupulens-ai",
+    "identifierKey": "header.name",
+    "identifierValue": "Global Optics Corp",
+    "qaIdentifier": "AI_BRAIN_QA_2026",
+    "markerField": "remarks / customFields.qaMarker",
+    "description": "Supplier: Global Optics Corp"
+  },
+  {
+    "collection": "salesquotations",
+    "documentId": "6ae5fe53b9a22d1ee0cdc8c2",
+    "tenantId": "qa-aupulens-ai",
+    "identifierKey": "quoteNumber",
+    "identifierValue": "QT/2026/7001",
+    "qaIdentifier": "AI_BRAIN_QA_2026",
+    "markerField": "reference / customerNotes",
+    "description": "Quote for Apex Industrial Solutions Pvt Ltd"
+  },
+  {
+    "collection": "salesquotations",
+    "documentId": "6ae5fe53b9a22d1ee0cdc8c3",
+    "tenantId": "qa-aupulens-ai",
+    "identifierKey": "quoteNumber",
+    "identifierValue": "QT/2026/7002",
+    "qaIdentifier": "AI_BRAIN_QA_2026",
+    "markerField": "reference / customerNotes",
+    "description": "Quote for Kaveri Polymers Ltd"
+  },
+  {
+    "collection": "saleorders",
+    "documentId": "6ae5fe54b9a22d1ee0cdc8c4",
+    "tenantId": "qa-aupulens-ai",
+    "identifierKey": "header.name",
+    "identifierValue": "SO/2026/5001",
+    "qaIdentifier": "AI_BRAIN_QA_2026",
+    "markerField": "customerNotes",
+    "description": "Confirmed Sale Order"
+  },
+  {
+    "collection": "purchaseorders",
+    "documentId": "6ae5fe54b9a22d1ee0cdc8c5",
+    "tenantId": "qa-aupulens-ai",
+    "identifierKey": "name",
+    "identifierValue": "PO/2026/9001",
+    "qaIdentifier": "AI_BRAIN_QA_2026",
+    "markerField": "notes",
+    "description": "Approved PO (Steel + Bolts)"
+  },
+  {
+    "collection": "purchaseorders",
+    "documentId": "6ae5fe54b9a22d1ee0cdc8c6",
+    "tenantId": "qa-aupulens-ai",
+    "identifierKey": "name",
+    "identifierValue": "PO/2026/9002",
+    "qaIdentifier": "AI_BRAIN_QA_2026",
+    "markerField": "notes",
+    "description": "Draft PO (1800 Hex Bolts)"
+  },
+  {
+    "collection": "accounts",
+    "documentId": "6ae5fe54b9a22d1ee0cdc8c7",
+    "tenantId": "qa-aupulens-ai",
+    "identifierKey": "code",
+    "identifierValue": "1001",
+    "qaIdentifier": "AI_BRAIN_QA_2026",
+    "markerField": "description",
+    "description": "Ledger: HDFC Current Bank Account"
+  },
+  {
+    "collection": "accounts",
+    "documentId": "6ae5fe54b9a22d1ee0cdc8c8",
+    "tenantId": "qa-aupulens-ai",
+    "identifierKey": "code",
+    "identifierValue": "2001",
+    "qaIdentifier": "AI_BRAIN_QA_2026",
+    "markerField": "description",
+    "description": "Ledger: Accounts Payable"
+  },
+  {
+    "collection": "accounts",
+    "documentId": "6ae5fe54b9a22d1ee0cdc8c9",
+    "tenantId": "qa-aupulens-ai",
+    "identifierKey": "code",
+    "identifierValue": "3001",
+    "qaIdentifier": "AI_BRAIN_QA_2026",
+    "markerField": "description",
+    "description": "Ledger: Office Rental Expense"
+  },
+  {
+    "collection": "accounts",
+    "documentId": "6ae5fe54b9a22d1ee0cdc8ca",
+    "tenantId": "qa-aupulens-ai",
+    "identifierKey": "code",
+    "identifierValue": "3002",
+    "qaIdentifier": "AI_BRAIN_QA_2026",
+    "markerField": "description",
+    "description": "Ledger: Consulting & Professional Fees"
+  },
+  {
+    "collection": "accounts",
+    "documentId": "6ae5fe54b9a22d1ee0cdc8cb",
+    "tenantId": "qa-aupulens-ai",
+    "identifierKey": "code",
+    "identifierValue": "4001",
+    "qaIdentifier": "AI_BRAIN_QA_2026",
+    "markerField": "description",
+    "description": "Ledger: Product Sales Revenue"
+  },
+  {
+    "collection": "accounts",
+    "documentId": "6ae5fe54b9a22d1ee0cdc8cc",
+    "tenantId": "qa-aupulens-ai",
+    "identifierKey": "code",
+    "identifierValue": "3099",
+    "qaIdentifier": "AI_BRAIN_QA_2026",
+    "markerField": "description",
+    "description": "Ledger: Legacy Freight Clearing"
+  },
+  {
+    "collection": "journalentries",
+    "documentId": "6ae5fe54b9a22d1ee0cdc8cd",
+    "tenantId": "qa-aupulens-ai",
+    "identifierKey": "header.name",
+    "identifierValue": "JE/2026/0001",
+    "qaIdentifier": "AI_BRAIN_QA_2026",
+    "markerField": "header.ref",
+    "description": "JE JE/2026/0001 (Office Rent Payment Oct 2026)"
+  },
+  {
+    "collection": "journalentries",
+    "documentId": "6ae5fe54b9a22d1ee0cdc8ce",
+    "tenantId": "qa-aupulens-ai",
+    "identifierKey": "header.name",
+    "identifierValue": "JE/2026/0002",
+    "qaIdentifier": "AI_BRAIN_QA_2026",
+    "markerField": "header.ref",
+    "description": "JE JE/2026/0002 (Consulting Services Accrual)"
+  },
+  {
+    "collection": "crmaccounts",
+    "documentId": "6ae5fe54b9a22d1ee0cdc8cf",
+    "tenantId": "qa-aupulens-ai",
+    "identifierKey": "company_name",
+    "identifierValue": "Vanguard Solar Technologies",
+    "qaIdentifier": "AI_BRAIN_QA_2026",
+    "markerField": "tags",
+    "description": "CRM Account"
+  },
+  {
+    "collection": "crmopportunities",
+    "documentId": "6ae5fe55b9a22d1ee0cdc8d0",
+    "tenantId": "qa-aupulens-ai",
+    "identifierKey": "deal_name",
+    "identifierValue": "Solar Farm Inverter Deal",
+    "qaIdentifier": "AI_BRAIN_QA_2026",
+    "markerField": "notes / tags",
+    "description": "CRM Opportunity"
+  },
+  {
+    "collection": "crmleads",
+    "documentId": "6ae5fe55b9a22d1ee0cdc8d1",
+    "tenantId": "qa-aupulens-ai",
+    "identifierKey": "lead_name",
+    "identifierValue": "Rohan Deshmukh",
+    "qaIdentifier": "AI_BRAIN_QA_2026",
+    "markerField": "notes / tags",
+    "description": "Lead: Rohan Deshmukh"
+  },
+  {
+    "collection": "crmleads",
+    "documentId": "6ae5fe55b9a22d1ee0cdc8d2",
+    "tenantId": "qa-aupulens-ai",
+    "identifierKey": "lead_name",
+    "identifierValue": "Priya Nambiar",
+    "qaIdentifier": "AI_BRAIN_QA_2026",
+    "markerField": "notes / tags",
+    "description": "Lead: Priya Nambiar"
+  },
+  {
+    "collection": "crmleads",
+    "documentId": "6ae5fe55b9a22d1ee0cdc8d3",
+    "tenantId": "qa-aupulens-ai",
+    "identifierKey": "lead_name",
+    "identifierValue": "Amitabh Sen",
+    "qaIdentifier": "AI_BRAIN_QA_2026",
+    "markerField": "notes / tags",
+    "description": "Lead: Amitabh Sen"
+  },
+  {
+    "collection": "crmleads",
+    "documentId": "6ae5fe55b9a22d1ee0cdc8d4",
+    "tenantId": "qa-aupulens-ai",
+    "identifierKey": "lead_name",
+    "identifierValue": "Vikram Singhania",
+    "qaIdentifier": "AI_BRAIN_QA_2026",
+    "markerField": "notes / tags",
+    "description": "Lead: Vikram Singhania"
+  },
+  {
+    "collection": "crmleads",
+    "documentId": "6ae5fe55b9a22d1ee0cdc8d5",
+    "tenantId": "qa-aupulens-ai",
+    "identifierKey": "lead_name",
+    "identifierValue": "Rahul Verma",
+    "qaIdentifier": "AI_BRAIN_QA_2026",
+    "markerField": "notes / tags",
+    "description": "Lead: Rahul Verma"
+  },
+  {
+    "collection": "crmtasks",
+    "documentId": "6ae5fe55b9a22d1ee0cdc8d6",
+    "tenantId": "qa-aupulens-ai",
+    "identifierKey": "title",
+    "identifierValue": "Send updated brochure to Rohan",
+    "qaIdentifier": "AI_BRAIN_QA_2026",
+    "markerField": "description",
+    "description": "CRM Task"
+  },
+  {
+    "collection": "departments",
+    "documentId": "6ae5fe55b9a22d1ee0cdc8d7",
+    "tenantId": "qa-aupulens-ai",
+    "identifierKey": "code",
+    "identifierValue": "ENG",
+    "qaIdentifier": "AI_BRAIN_QA_2026",
+    "markerField": "description",
+    "description": "Department: Engineering"
+  },
+  {
+    "collection": "departments",
+    "documentId": "6ae5fe55b9a22d1ee0cdc8d8",
+    "tenantId": "qa-aupulens-ai",
+    "identifierKey": "code",
+    "identifierValue": "OPS",
+    "qaIdentifier": "AI_BRAIN_QA_2026",
+    "markerField": "description",
+    "description": "Department: Operations"
+  },
+  {
+    "collection": "departments",
+    "documentId": "6ae5fe55b9a22d1ee0cdc8d9",
+    "tenantId": "qa-aupulens-ai",
+    "identifierKey": "code",
+    "identifierValue": "SALES",
+    "qaIdentifier": "AI_BRAIN_QA_2026",
+    "markerField": "description",
+    "description": "Department: Sales & Marketing"
+  },
+  {
+    "collection": "employees",
+    "documentId": "6ae5fe55b9a22d1ee0cdc8da",
+    "tenantId": "qa-aupulens-ai",
+    "identifierKey": "employeeCode",
+    "identifierValue": "EMP001",
+    "qaIdentifier": "AI_BRAIN_QA_2026",
+    "markerField": "workLocation / chatter / qa-manifest",
+    "description": "Employee: Meera Shah"
+  },
+  {
+    "collection": "employees",
+    "documentId": "6ae5fe55b9a22d1ee0cdc8db",
+    "tenantId": "qa-aupulens-ai",
+    "identifierKey": "employeeCode",
+    "identifierValue": "EMP002",
+    "qaIdentifier": "AI_BRAIN_QA_2026",
+    "markerField": "workLocation / chatter / qa-manifest",
+    "description": "Employee: Kavita Nair"
+  },
+  {
+    "collection": "employees",
+    "documentId": "6ae5fe55b9a22d1ee0cdc8dc",
+    "tenantId": "qa-aupulens-ai",
+    "identifierKey": "employeeCode",
+    "identifierValue": "EMP003",
+    "qaIdentifier": "AI_BRAIN_QA_2026",
+    "markerField": "workLocation / chatter / qa-manifest",
+    "description": "Employee: Arjun Kapoor"
+  },
+  {
+    "collection": "employees",
+    "documentId": "6ae5fe55b9a22d1ee0cdc8dd",
+    "tenantId": "qa-aupulens-ai",
+    "identifierKey": "employeeCode",
+    "identifierValue": "EMP004",
+    "qaIdentifier": "AI_BRAIN_QA_2026",
+    "markerField": "workLocation / chatter / qa-manifest",
+    "description": "Employee: Sunil Gavaskar"
+  },
+  {
+    "collection": "employees",
+    "documentId": "6ae5fe55b9a22d1ee0cdc8de",
+    "tenantId": "qa-aupulens-ai",
+    "identifierKey": "employeeCode",
+    "identifierValue": "EMP005",
+    "qaIdentifier": "AI_BRAIN_QA_2026",
+    "markerField": "workLocation / chatter / qa-manifest",
+    "description": "Employee: Devika Pillai"
+  },
+  {
+    "collection": "leaverequests",
+    "documentId": "6ae5fe56b9a22d1ee0cdc8df",
+    "tenantId": "qa-aupulens-ai",
+    "identifierKey": "reason",
+    "identifierValue": "Nov 15-17 casual leave",
+    "qaIdentifier": "AI_BRAIN_QA_2026",
+    "markerField": "reason",
+    "description": "Pending Leave: Meera Shah"
+  },
+  {
+    "collection": "projects",
+    "documentId": "6ae5fe56b9a22d1ee0cdc8e0",
+    "tenantId": "qa-aupulens-ai",
+    "identifierKey": "name",
+    "identifierValue": "Project Alpha: Solar Tracker Deployment",
+    "qaIdentifier": "AI_BRAIN_QA_2026",
+    "markerField": "description",
+    "description": "Project: Project Alpha: Solar Tracker Deployment"
+  },
+  {
+    "collection": "projects",
+    "documentId": "6ae5fe56b9a22d1ee0cdc8e1",
+    "tenantId": "qa-aupulens-ai",
+    "identifierKey": "name",
+    "identifierValue": "Project Beta: Cleanroom ISO Upgrade",
+    "qaIdentifier": "AI_BRAIN_QA_2026",
+    "markerField": "description",
+    "description": "Project: Project Beta: Cleanroom ISO Upgrade"
+  },
+  {
+    "collection": "projects",
+    "documentId": "6ae5fe56b9a22d1ee0cdc8e2",
+    "tenantId": "qa-aupulens-ai",
+    "identifierKey": "name",
+    "identifierValue": "Project Gamma: Warehouse ERP Migration",
+    "qaIdentifier": "AI_BRAIN_QA_2026",
+    "markerField": "description",
+    "description": "Project: Project Gamma: Warehouse ERP Migration"
+  },
+  {
+    "collection": "billofmaterials",
+    "documentId": "6ae5fe56b9a22d1ee0cdc8e3",
+    "tenantId": "qa-aupulens-ai",
+    "identifierKey": "header.reference",
+    "identifierValue": "BOM-PLA10-V1",
+    "qaIdentifier": "AI_BRAIN_QA_2026",
+    "markerField": "chatter / qa-manifest",
+    "description": "BOM for Pilot Lens Assembly"
+  },
+  {
+    "collection": "manufacturingorders",
+    "documentId": "6ae5fe56b9a22d1ee0cdc8e4",
+    "tenantId": "qa-aupulens-ai",
+    "identifierKey": "header.name",
+    "identifierValue": "MO/2026/0001",
+    "qaIdentifier": "AI_BRAIN_QA_2026",
+    "markerField": "miscellaneous.notes",
+    "description": "MO for 5 Pilot Lens Assemblies"
+  },
+  {
+    "collection": "tasks",
+    "documentId": "6ae5fe56b9a22d1ee0cdc8e5",
+    "tenantId": "qa-aupulens-ai",
+    "identifierKey": "title",
+    "identifierValue": "Review ISO-9001 audit findings",
+    "qaIdentifier": "AI_BRAIN_QA_2026",
+    "markerField": "description",
+    "description": "Admin Task 1"
+  },
+  {
+    "collection": "tasks",
+    "documentId": "6ae5fe56b9a22d1ee0cdc8e6",
+    "tenantId": "qa-aupulens-ai",
+    "identifierKey": "title",
+    "identifierValue": "Renew software vendor licenses",
+    "qaIdentifier": "AI_BRAIN_QA_2026",
+    "markerField": "description",
+    "description": "Admin Task 2"
+  },
+  {
+    "collection": "salesinvoices",
+    "documentId": "6ae6096cb9a22d1ee0cdca53",
+    "tenantId": "qa-aupulens-ai",
+    "identifierKey": "number",
+    "identifierValue": "INV/2026/0001",
+    "qaIdentifier": "AI_BRAIN_QA_2026",
+    "markerField": "notes",
+    "description": "Sales Invoice: INV/2026/0001 (paid)"
+  },
+  {
+    "collection": "salesinvoices",
+    "documentId": "6ae6096cb9a22d1ee0cdca54",
+    "tenantId": "qa-aupulens-ai",
+    "identifierKey": "number",
+    "identifierValue": "INV/2026/0002",
+    "qaIdentifier": "AI_BRAIN_QA_2026",
+    "markerField": "notes",
+    "description": "Sales Invoice: INV/2026/0002 (paid)"
+  },
+  {
+    "collection": "salesinvoices",
+    "documentId": "6ae6096cb9a22d1ee0cdca55",
+    "tenantId": "qa-aupulens-ai",
+    "identifierKey": "number",
+    "identifierValue": "INV/2026/0003",
+    "qaIdentifier": "AI_BRAIN_QA_2026",
+    "markerField": "notes",
+    "description": "Sales Invoice: INV/2026/0003 (saved)"
+  },
+  {
+    "collection": "journalentries",
+    "documentId": "6ae6096cb9a22d1ee0cdca56",
+    "tenantId": "qa-aupulens-ai",
+    "identifierKey": "header.name",
+    "identifierValue": "JE/2026/0003",
+    "qaIdentifier": "AI_BRAIN_QA_2026",
+    "markerField": "header.ref",
+    "description": "Posted Sales Revenue Entry (₹2,35,000)"
+  },
+  {
+    "collection": "crmopportunities",
+    "documentId": "6ae6096db9a22d1ee0cdca5a",
+    "tenantId": "qa-aupulens-ai",
+    "identifierKey": "deal_name",
+    "identifierValue": "Optical Sensor Array Contract",
+    "qaIdentifier": "AI_BRAIN_QA_2026",
+    "markerField": "notes / tags",
+    "description": "Deal: Optical Sensor Array Contract (Negotiation)"
+  },
+  {
+    "collection": "crmopportunities",
+    "documentId": "6ae6096db9a22d1ee0cdca5b",
+    "tenantId": "qa-aupulens-ai",
+    "identifierKey": "deal_name",
+    "identifierValue": "Medical Laser Optics Supply",
+    "qaIdentifier": "AI_BRAIN_QA_2026",
+    "markerField": "notes / tags",
+    "description": "Deal: Medical Laser Optics Supply (Closed Won)"
+  },
+  {
+    "collection": "crmopportunities",
+    "documentId": "6ae6096db9a22d1ee0cdca5c",
+    "tenantId": "qa-aupulens-ai",
+    "identifierKey": "deal_name",
+    "identifierValue": "Aerospace Fastener Trial",
+    "qaIdentifier": "AI_BRAIN_QA_2026",
+    "markerField": "notes / tags",
+    "description": "Deal: Aerospace Fastener Trial (Qualified)"
+  },
+  {
+    "collection": "manufacturingorders",
+    "documentId": "6ae6096db9a22d1ee0cdca5d",
+    "tenantId": "qa-aupulens-ai",
+    "identifierKey": "header.name",
+    "identifierValue": "MO/2026/0002",
+    "qaIdentifier": "AI_BRAIN_QA_2026",
+    "markerField": "miscellaneous.notes",
+    "description": "In-Progress MO (15 PLA-10)"
+  }
+]
