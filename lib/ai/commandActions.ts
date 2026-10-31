@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import { validateQuoteInput } from "@/lib/sales/quoteValidation";
 /**
  * Generalized AI Command Center action registry.
@@ -22,6 +23,7 @@ import CrmTask from "@/models/crm/Task";
 import CrmAuditLog from "@/models/crm/CrmAuditLog";
 import Customer from "@/models/sales/Customer";
 import Employee from "@/models/hr/Employee";
+import LeaveRequest from "@/models/hr/LeaveRequest";
 import Account from "@/models/finance/Account";
 import JournalEntry from "@/models/finance/JournalEntry";
 import User from "@/models/auth/User";
@@ -35,12 +37,15 @@ import { createSalesQuote } from "@/lib/sales/createQuote";
 import { createJournalEntry } from "@/lib/accounting/posting";
 import CrmAccount from "@/models/crm/Account";
 import CrmOpportunity from "@/models/crm/Opportunity";
-import { createOpportunityViaRoute, createAccountViaRoute, createContactViaRoute, createSalesOrderViaRoute, createPurchaseOrderViaRoute, createGoodsReceiptViaRoute, createStockAdjustmentViaRoute, createJournalEntryViaRoute } from "@/lib/ai/brain/routeAdapter";
+import { createOpportunityViaRoute, createAccountViaRoute, createContactViaRoute, createSalesOrderViaRoute, createPurchaseOrderViaRoute, createGoodsReceiptViaRoute, createStockAdjustmentViaRoute, createJournalEntryViaRoute, createLeaveRequestViaRoute, createProjectViaRoute, updateProjectViaRoute, createProductionOrderViaRoute } from "@/lib/ai/brain/routeAdapter";
 import CrmContact from "@/models/crm/Contact";
 import Product from "@/models/inventory/Product";
 import PurchaseOrder from "@/models/finance/PurchaseOrder";
 import StockTransfer from "@/models/inventory/StockTransfer";
 import Warehouse from "@/models/inventory/Warehouse";
+import Project from "@/models/shared/Project";
+import BillOfMaterial from "@/models/manufacturing/BillOfMaterial";
+import ManufacturingOrder from "@/models/manufacturing/ManufacturingOrder";
 import { getOnHandQuantity, checkNegativeStockGuard } from "@/lib/inventory/stockGuard";
 
 /** No discounts, charges or round-off: the same totals inputs for a quote's preview and for createSalesQuote. */
@@ -110,6 +115,8 @@ export interface CommandActionDef {
   /** Reachable only through the AI Brain (lib/ai/brain): never offered to or accepted by the Command Center. */
   brainOnly?: boolean;
 }
+
+const inFlightProductionOrders = new Map<string, Promise<{ resultRef: string; result: any }>>();
 
 export const COMMAND_ACTIONS: Record<string, CommandActionDef> = {
   // ── CRM: create a follow-up task (non-destructive) ──────────────────────────
@@ -722,6 +729,233 @@ export const COMMAND_ACTIONS: Record<string, CommandActionDef> = {
         });
       }
       return { resultRef: String(doc._id), result: doc };
+    },
+  },
+
+  // ── HR: submit a leave request (Brain-only, reviewed write) ────────────────
+  // Proposes a leave request for an employee with balance validation.
+  // Created strictly in PENDING status for manager approval.
+  // The AI Brain NEVER approves/rejects requests; leave balances are deducted
+  // only when approved by an HR manager on the Leave screen.
+  create_leave_request: {
+    module: "hr",
+    destructive: false,
+    brainOnly: true,
+    async buildPreview(params, tenantId) {
+      await connectDB();
+      const plan = await leaveRequestPlan(params, tenantId);
+      return {
+        summary: plan.summary,
+        preview: plan.preview,
+      };
+    },
+    async execute(params, tenantId, userId) {
+      await connectDB();
+      const plan = await leaveRequestPlan(params, tenantId); // Revalidate business rules and employee leave balance at execution time!
+      const leave = await createLeaveRequestViaRoute(plan.body, { tenantId, userId });
+      try {
+        await CrmAuditLog.create({
+          tenantId,
+          user_id: userId,
+          action: "created",
+          record_type: "LeaveRequest",
+          record_id: leave._id,
+          new_value: `${plan.employeeName} (${plan.employeeCode}) — ${plan.leaveType} leave for ${plan.totalDays} day(s) (${plan.dateRange}) — Reason: ${plan.reason}`,
+        });
+      } catch (auditErr) {
+        console.error("[ai-brain] Leave request created but audit log write failed", {
+          leaveId: leave._id,
+          error: auditErr,
+        });
+      }
+      return { resultRef: String(leave._id), result: leave };
+    },
+  },
+
+  // ── Projects: create a project (Brain-only, reviewed write) ─────────────────
+  create_project: {
+    module: "projects",
+    destructive: false,
+    brainOnly: true,
+    async buildPreview(params, tenantId) {
+      await connectDB();
+      const plan = await projectCreatePlan(params, tenantId);
+      return {
+        summary: plan.summary,
+        preview: plan.preview,
+      };
+    },
+    async execute(params, tenantId, userId) {
+      await connectDB();
+      const caller = await User.findOne({ _id: userId, tenantId }).select("role userRole").lean();
+      const role = (caller as any)?.userRole || (caller as any)?.role;
+      if (role === "project-member") {
+        throw new CommandActionError("Unauthorized: Project members cannot create new projects. An administrator or project manager role is required.");
+      }
+      if (!["project", "projects", "project-manager", "admin", "master-admin"].includes(role)) {
+        throw new CommandActionError("Unauthorized: your role cannot create projects.");
+      }
+      const plan = await projectCreatePlan(params, tenantId, userId);
+      const created = await createProjectViaRoute(plan.body, { tenantId, userId });
+      try {
+        await CrmAuditLog.create({
+          tenantId,
+          user_id: userId,
+          action: "created",
+          record_type: "Project",
+          record_id: created._id,
+          new_value: `${created.name} (${created.status || "planning"}, ${created.priority || "Medium"})`,
+        });
+      } catch (auditErr) {
+        console.error("[ai-brain] Project created but audit log write failed", {
+          projectId: created._id,
+          error: auditErr,
+        });
+      }
+      return { resultRef: String(created._id), result: created };
+    },
+  },
+
+  // ── Projects: update an existing project (Brain-only, reviewed write) ───────
+  update_project: {
+    module: "projects",
+    destructive: false,
+    brainOnly: true,
+    async buildPreview(params, tenantId) {
+      await connectDB();
+      const plan = await projectUpdatePlan(params, tenantId);
+      return {
+        summary: plan.summary,
+        preview: plan.preview,
+      };
+    },
+    async execute(params, tenantId, userId) {
+      await connectDB();
+      const plan = await projectUpdatePlan(params, tenantId);
+      const caller = await User.findOne({ _id: userId, tenantId }).select("role userRole").lean();
+      const role = (caller as any)?.userRole || (caller as any)?.role;
+      if (role === "project-member") {
+        const isOwner = plan.projectOwnerId === String(userId);
+        const isMember = plan.projectMemberIds.includes(String(userId));
+        if (!isOwner && !isMember) {
+          throw new CommandActionError(`Unauthorized: As a project member, you can only update projects you are assigned to as an owner or member. You are not assigned to "${plan.projectName}".`);
+        }
+        if (!isOwner) {
+          if (plan.body.ownerId !== undefined) {
+            throw new CommandActionError("Unauthorized: Project members cannot transfer project ownership. A project manager, administrator, or project owner is required.");
+          }
+          if (plan.body.members !== undefined) {
+            throw new CommandActionError("Unauthorized: Project members cannot modify project team membership. A project manager, administrator, or project owner is required.");
+          }
+          if (plan.body.name !== undefined) {
+            throw new CommandActionError("Unauthorized: Project members cannot rename projects. A project manager, administrator, or project owner is required.");
+          }
+          if (plan.body.status === "cancelled") {
+            throw new CommandActionError("Unauthorized: Project members cannot cancel projects. An administrator, project manager, or project owner must cancel the project.");
+          }
+        }
+      } else if (!["project", "projects", "project-manager", "admin", "master-admin"].includes(role)) {
+        throw new CommandActionError("Unauthorized: your role cannot update projects.");
+      }
+      const updated = await updateProjectViaRoute(plan.projectId, plan.body, { tenantId, userId });
+      try {
+        await CrmAuditLog.create({
+          tenantId,
+          user_id: userId,
+          action: "updated",
+          record_type: "Project",
+          record_id: plan.projectId,
+          new_value: `${plan.projectName}: ${plan.diffs.map((d) => `${d.field} -> ${d.to}`).join(", ")}`,
+        });
+      } catch (auditErr) {
+        console.error("[ai-brain] Project updated but audit log write failed", {
+          projectId: plan.projectId,
+          error: auditErr,
+        });
+      }
+      return { resultRef: String(plan.projectId), result: updated };
+    },
+  },
+
+  // ── Manufacturing: create a draft production order (Brain-only, reviewed write) ──
+  create_production_order: {
+    module: "manufacturing",
+    destructive: false,
+    brainOnly: true,
+    async buildPreview(params, tenantId) {
+      await connectDB();
+      const plan = await productionOrderCreatePlan(params, tenantId);
+      return {
+        summary: plan.summary,
+        preview: plan.preview,
+      };
+    },
+    async execute(params, tenantId, userId) {
+      await connectDB();
+      const caller = await User.findOne({ _id: userId, tenantId }).select("role userRole").lean<any>();
+      const role = caller?.userRole || caller?.role;
+      const allowedRoles = ["manufacturing", "production-manager", "production-staff", "admin", "master-admin"];
+      if (!allowedRoles.includes(role)) {
+        throw new CommandActionError("Unauthorized: your role does not have permission to create manufacturing orders.");
+      }
+
+      const idempotencyKey = (params.idempotencyKey as string) || (params.referenceKey as string) || (typeof params.source === "string" && params.source.startsWith("AI-PLAN-") ? params.source.replace("AI-PLAN-", "") : undefined);
+
+      if (idempotencyKey) {
+        const lockKey = `${tenantId}:${idempotencyKey}`;
+        const inFlight = inFlightProductionOrders.get(lockKey);
+        if (inFlight) {
+          return await inFlight;
+        }
+      }
+
+      const runExecute = async () => {
+        // Pre-execution read-back reconciliation: prevent duplicate creation on retry or after uncertain outcome
+        if (idempotencyKey) {
+          const existing = await ManufacturingOrder.findOne({
+            tenantId,
+            $or: [
+              { "miscellaneous.source": `AI-PLAN-${idempotencyKey}` },
+              { "demandSource.referenceId": idempotencyKey },
+            ],
+          }).lean<any>();
+          if (existing) {
+            return { resultRef: String(existing._id), result: existing };
+          }
+        }
+
+        const plan = await productionOrderCreatePlan({ ...params, idempotencyKey }, tenantId, userId);
+        const created = await createProductionOrderViaRoute(plan.body, { tenantId, userId }, idempotencyKey);
+        try {
+          await CrmAuditLog.create({
+            tenantId,
+            user_id: userId,
+            action: "created",
+            record_type: "ManufacturingOrder",
+            record_id: created._id,
+            new_value: `Production Order ${created.header?.name || created._id} — ${plan.productName} (${plan.quantity} units, demand_forecast)`,
+          });
+        } catch (auditErr) {
+          console.error("[ai-brain] Manufacturing order created but audit log write failed", {
+            orderId: created._id,
+            error: auditErr,
+          });
+        }
+        return { resultRef: String(created._id), result: created };
+      };
+
+      if (!idempotencyKey) {
+        return await runExecute();
+      }
+
+      const lockKey = `${tenantId}:${idempotencyKey}`;
+      const execPromise = runExecute();
+      inFlightProductionOrders.set(lockKey, execPromise);
+      try {
+        return await execPromise;
+      } finally {
+        inFlightProductionOrders.delete(lockKey);
+      }
     },
   },
 
@@ -1534,6 +1768,774 @@ async function resolveAccount(params: any, tenantId: string): Promise<Record<str
   return acc;
 }
 
+export async function leaveRequestPlan(params: any, tenantId: string) {
+  // 1. Resolve employee within authenticated tenant
+  const employee = await resolveEmployee(params, tenantId);
+  const employeeId = String(employee._id);
+  const employeeName = `${employee.firstName || ""} ${employee.lastName || ""}`.trim() || employee.employeeCode;
+  const employeeCode = employee.employeeCode;
+
+  // 2. Validate leaveType
+  const rawType = String(params?.leaveType || "").toLowerCase().trim();
+  const validTypes = ["casual", "sick", "earned", "unpaid"] as const;
+  if (!rawType || !validTypes.includes(rawType as any)) {
+    throw new CommandActionError("Leave type must be one of: casual, sick, earned, or unpaid.");
+  }
+  const leaveType = rawType as typeof validTypes[number];
+
+  // 3. Validate dates and duration
+  const startRaw = params?.startDate ? String(params.startDate).trim() : "";
+  if (!startRaw) throw new CommandActionError("A valid start date (YYYY-MM-DD) is required.");
+  const start = new Date(startRaw);
+  if (Number.isNaN(start.getTime())) throw new CommandActionError(`Invalid start date: "${startRaw}". Expected format: YYYY-MM-DD.`);
+
+  const endRaw = params?.endDate ? String(params.endDate).trim() : startRaw;
+  const end = new Date(endRaw);
+  if (Number.isNaN(end.getTime())) throw new CommandActionError(`Invalid end date: "${endRaw}". Expected format: YYYY-MM-DD.`);
+
+  if (end.getTime() < start.getTime()) {
+    throw new CommandActionError(`End date (${endRaw}) cannot be earlier than start date (${startRaw}).`);
+  }
+
+  // Calculate totalDays: matching existing ERP logic (inclusive days)
+  const totalDays = Math.ceil((end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24)) + 1;
+  if (totalDays < 1) {
+    throw new CommandActionError("Leave duration must be at least 1 day.");
+  }
+
+  // 4. Validate leave balance
+  const balanceKey = leaveType as keyof typeof employee.leaveBalance;
+  const available = employee.leaveBalance?.[balanceKey] ?? 0;
+  if (leaveType !== "unpaid" && available < totalDays) {
+    throw new CommandActionError(
+      `Insufficient ${leaveType} leave balance for ${employeeName}. Available: ${available} day(s), Requested: ${totalDays} day(s).`
+    );
+  }
+  const projectedRemaining = leaveType === "unpaid" ? available : available - totalDays;
+
+  // 5. Validate reason
+  const reason = String(params?.reason || "").trim();
+  if (!reason || reason.length < 3) {
+    throw new CommandActionError("A meaningful reason or note is required for the leave request (at least 3 characters).");
+  }
+
+  const startDateStr = start.toISOString().slice(0, 10);
+  const endDateStr = end.toISOString().slice(0, 10);
+  const dateRange = startDateStr === endDateStr ? startDateStr : `${startDateStr} to ${endDateStr}`;
+
+  const body = {
+    employeeId,
+    leaveType,
+    startDate: startDateStr,
+    endDate: endDateStr,
+    totalDays,
+    reason,
+  };
+
+  const summary = `Create a leave request for ${employeeName} (${employeeCode}): ${totalDays} day(s) of ${leaveType} leave (${dateRange}). Available ${leaveType} balance: ${available} day(s) (projected remaining after approval: ${projectedRemaining} day(s)). Reason: "${reason}". Saved as "pending" for manager approval; leave balance is not deducted until approved.`;
+
+  const preview = {
+    "Employee": `${employeeName} (${employeeCode})`,
+    "Leave Type": leaveType,
+    "Start Date": startDateStr,
+    "End Date": endDateStr,
+    "Duration (Days)": totalDays,
+    "Available Balance": `${available} day(s)`,
+    "Projected Remaining (if approved)": `${projectedRemaining} day(s)`,
+    "Reason": reason,
+    "Status": "pending",
+    "Approval Notice": "This leave request will be created in 'pending' status. It must be approved by an HR manager on the Leave screen before leave balance is deducted.",
+  };
+
+  return {
+    employeeId,
+    employeeName,
+    employeeCode,
+    leaveType,
+    startDate: startDateStr,
+    endDate: endDateStr,
+    dateRange,
+    totalDays,
+    available,
+    projectedRemaining,
+    reason,
+    body,
+    summary,
+    preview,
+  };
+}
+
+/** Resolve an employee by ID, employeeCode, email, or name within the authenticated tenant. */
+export async function resolveEmployee(params: any, tenantId: string) {
+  // If employeeId is directly provided
+  if (params?.employeeId) {
+    const id = String(params.employeeId).trim();
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      throw new CommandActionError("Invalid employee ID provided.");
+    }
+    const emp = await Employee.findOne({ _id: id, tenantId }).lean<any>();
+    if (!emp) throw new CommandActionError("Employee not found in your workspace.");
+    if (emp.lifecycleStatus === "exited" || emp.status === "inactive") {
+      const name = `${emp.firstName || ""} ${emp.lastName || ""}`.trim() || emp.employeeCode;
+      throw new CommandActionError(`Employee "${name}" (${emp.employeeCode}) is inactive or exited.`);
+    }
+    return emp;
+  }
+
+  const query = String(params?.employee || params?.employeeCode || params?.name || "").trim();
+  if (!query) {
+    throw new CommandActionError("Which employee is this leave request for? Please provide their name or employee code.");
+  }
+
+  // If query is 24-hex string and valid ObjectId
+  if (mongoose.Types.ObjectId.isValid(query) && query.length === 24) {
+    const byId = await Employee.findOne({ _id: query, tenantId }).lean<any>();
+    if (byId) {
+      if (byId.lifecycleStatus === "exited" || byId.status === "inactive") {
+        const name = `${byId.firstName || ""} ${byId.lastName || ""}`.trim() || byId.employeeCode;
+        throw new CommandActionError(`Employee "${name}" (${byId.employeeCode}) is inactive or exited.`);
+      }
+      return byId;
+    }
+  }
+
+  const rx = new RegExp(escapeRegex(query), "i");
+  const words = query.split(/\s+/).filter(Boolean).map((w) => new RegExp(escapeRegex(w), "i"));
+
+  const matches = await Employee.find({
+    tenantId,
+    $or: [
+      { employeeCode: { $regex: new RegExp(`^${escapeRegex(query)}$`, "i") } },
+      { email: { $regex: new RegExp(`^${escapeRegex(query)}$`, "i") } },
+      words.length >= 2
+        ? { $and: [{ firstName: words[0] }, { lastName: words[1] }] }
+        : { $or: [{ firstName: rx }, { lastName: rx }, { employeeCode: rx }] },
+    ],
+  }).limit(5).lean<any[]>();
+
+  if (!matches.length) {
+    throw new CommandActionError(`No employee matching "${query}" was found in your workspace.`);
+  }
+
+  // Exact code match disambiguation
+  const exactCode = matches.find((m) => m.employeeCode.toLowerCase() === query.toLowerCase());
+  const chosen = exactCode || (matches.length === 1 ? matches[0] : null);
+
+  if (!chosen) {
+    const names = matches.map((m) => `${m.firstName} ${m.lastName} (${m.employeeCode})`).join(", ");
+    throw new CommandActionError(`Multiple employees match "${query}" (${names}). Please specify the exact employee code.`);
+  }
+
+  if (chosen.lifecycleStatus === "exited" || chosen.status === "inactive") {
+    const name = `${chosen.firstName || ""} ${chosen.lastName || ""}`.trim() || chosen.employeeCode;
+    throw new CommandActionError(`Employee "${name}" (${chosen.employeeCode}) is inactive or exited.`);
+  }
+
+  return chosen;
+}
+
+/** Resolve a User (owner/member) by ID, email, or name within the authenticated tenant. */
+export async function resolveProjectUser(query: unknown, tenantId: string) {
+  const str = String(query || "").trim();
+  if (!str) throw new CommandActionError("A user name, email, or ID is required.");
+
+  if (mongoose.isValidObjectId(str)) {
+    const user = await User.findOne({ _id: str, tenantId }).select("name email role").lean<any>();
+    if (user) return user;
+  }
+
+  const rx = new RegExp(`^${escapeRegex(str)}$`, "i");
+  let user = await User.findOne({ tenantId, email: rx }).select("name email role").lean<any>();
+  if (!user) {
+    user = await User.findOne({ tenantId, name: rx }).select("name email role").lean<any>();
+  }
+  if (!user) {
+    const matches = await User.find({ tenantId, name: new RegExp(escapeRegex(str), "i") }).select("name email role").limit(5).lean<any[]>();
+    if (matches.length === 1) user = matches[0];
+    else if (matches.length > 1) {
+      const names = matches.map((m) => `${m.name} (${m.email})`).join(", ");
+      throw new CommandActionError(`Multiple users match "${str}" (${names}). Please specify their exact email.`);
+    }
+  }
+
+  if (!user) {
+    throw new CommandActionError(`User "${str}" not found in your workspace.`);
+  }
+  return user;
+}
+
+/** Resolve target Project within authenticated tenant. */
+export async function resolveProjectTarget(params: any, tenantId: string) {
+  if (params?.projectId) {
+    const id = String(params.projectId).trim();
+    if (!mongoose.isValidObjectId(id)) throw new CommandActionError("Invalid project ID provided.");
+    const proj = await Project.findOne({ _id: id, tenantId }).lean<any>();
+    if (!proj) throw new CommandActionError("Project not found in your workspace.");
+    return proj;
+  }
+
+  const query = String(params?.project || params?.name || params?.projectName || "").trim();
+  if (!query) throw new CommandActionError("Which project would you like to update? Please provide a project name or ID.");
+
+  if (mongoose.isValidObjectId(query)) {
+    const byId = await Project.findOne({ _id: query, tenantId }).lean<any>();
+    if (byId) return byId;
+  }
+
+  const exactMatches = await Project.find({ tenantId, name: new RegExp(`^${escapeRegex(query)}$`, "i") }).lean<any[]>();
+  if (exactMatches.length === 1) return exactMatches[0];
+  if (exactMatches.length > 1) {
+    throw new CommandActionError(`Multiple projects named "${query}" found. Please specify by project ID.`);
+  }
+
+  const partialMatches = await Project.find({ tenantId, name: new RegExp(escapeRegex(query), "i") }).limit(5).lean<any[]>();
+  if (partialMatches.length === 0) {
+    throw new CommandActionError(`No project matching "${query}" was found in your workspace.`);
+  }
+  if (partialMatches.length === 1) return partialMatches[0];
+
+  const names = partialMatches.map((p) => `"${p.name}" (ID: ${p._id})`).join(", ");
+  throw new CommandActionError(`Multiple projects match "${query}": ${names}. Please specify the project ID or exact name.`);
+}
+
+export async function projectCreatePlan(params: any, tenantId: string, callerUserId?: string) {
+  const rawName = String(params?.name || params?.projectName || "").trim();
+  if (!rawName || rawName.length < 2) {
+    throw new CommandActionError("A project name is required (at least 2 characters).");
+  }
+  if (rawName.length > 120) {
+    throw new CommandActionError("Project name cannot exceed 120 characters.");
+  }
+  const name = rawName;
+
+  // Duplicate name warning check
+  const duplicate = await Project.findOne({ tenantId, name: new RegExp(`^${escapeRegex(name)}$`, "i") }).lean<any>();
+
+  const description = params?.description ? String(params.description).trim().slice(0, 2000) : undefined;
+
+  // Status validation
+  const validStatuses = ["planning", "active", "on_hold", "completed", "cancelled"] as const;
+  const rawStatus = params?.status ? String(params.status).toLowerCase().trim() : "planning";
+  if (!validStatuses.includes(rawStatus as any)) {
+    throw new CommandActionError(`Invalid project status "${params?.status}". Allowed values: ${validStatuses.join(", ")}.`);
+  }
+  const status = rawStatus as typeof validStatuses[number];
+
+  // Priority validation
+  const validPriorities = ["Low", "Medium", "High"] as const;
+  let priority: "Low" | "Medium" | "High" = "Medium";
+  if (params?.priority) {
+    const rawPriority = String(params.priority).trim();
+    const matched = validPriorities.find((p) => p.toLowerCase() === rawPriority.toLowerCase());
+    if (!matched) {
+      throw new CommandActionError(`Invalid priority "${params?.priority}". Allowed values: Low, Medium, High.`);
+    }
+    priority = matched;
+  }
+
+  // Progress validation
+  let progress = 0;
+  if (params?.progress !== undefined && params?.progress !== null && params?.progress !== "") {
+    const num = Number(params.progress);
+    if (Number.isNaN(num) || num < 0 || num > 100) {
+      throw new CommandActionError("Project progress must be a number between 0 and 100.");
+    }
+    progress = Math.round(num);
+  }
+
+  // Dates validation
+  let startDate: string | undefined;
+  let dueDate: string | undefined;
+  if (params?.startDate) {
+    const d = new Date(String(params.startDate).trim());
+    if (Number.isNaN(d.getTime())) throw new CommandActionError(`Invalid start date: "${params.startDate}". Expected format: YYYY-MM-DD.`);
+    startDate = d.toISOString().slice(0, 10);
+  }
+  if (params?.dueDate) {
+    const d = new Date(String(params.dueDate).trim());
+    if (Number.isNaN(d.getTime())) throw new CommandActionError(`Invalid due date: "${params.dueDate}". Expected format: YYYY-MM-DD.`);
+    dueDate = d.toISOString().slice(0, 10);
+  }
+  if (startDate && dueDate && new Date(dueDate).getTime() < new Date(startDate).getTime()) {
+    throw new CommandActionError(`Due date (${dueDate}) cannot be earlier than start date (${startDate}).`);
+  }
+
+  // Resolve Owner
+  let ownerId: string | undefined;
+  let ownerDisplay: string = "Current User (Project Owner)";
+  if (params?.owner || params?.ownerId) {
+    const ownerUser = await resolveProjectUser(params.owner || params.ownerId, tenantId);
+    ownerId = String(ownerUser._id);
+    ownerDisplay = `${ownerUser.name || ownerUser.email} (${ownerUser.email})`;
+  } else if (callerUserId && mongoose.isValidObjectId(callerUserId)) {
+    ownerId = callerUserId;
+    const caller = await User.findOne({ _id: callerUserId, tenantId }).select("name email").lean<any>();
+    if (caller) ownerDisplay = `${caller.name || caller.email} (${caller.email})`;
+  }
+
+  // Resolve Members
+  const memberIds: string[] = [];
+  const memberDisplays: string[] = [];
+  if (params?.members) {
+    const rawMembers = Array.isArray(params.members)
+      ? params.members
+      : String(params.members).split(",").map((s: string) => s.trim()).filter(Boolean);
+    for (const m of rawMembers) {
+      const u = await resolveProjectUser(m, tenantId);
+      const uid = String(u._id);
+      if (!memberIds.includes(uid)) {
+        memberIds.push(uid);
+        memberDisplays.push(`${u.name || u.email} (${u.email})`);
+      }
+    }
+  }
+
+  const body: Record<string, unknown> = {
+    name,
+    status,
+    priority,
+    progress,
+  };
+  if (description) body.description = description;
+  if (startDate) body.startDate = startDate;
+  if (dueDate) body.dueDate = dueDate;
+  if (ownerId) body.ownerId = ownerId;
+  if (memberIds.length) body.members = memberIds;
+
+  const summary = `Create project "${name}" with status "${status}", priority "${priority}", and initial progress ${progress}%.${
+    duplicate ? ` [Notice: A project named "${name}" already exists in your workspace.]` : ""
+  }`;
+
+  const preview: Record<string, unknown> = {
+    "Project Name": name,
+    "Status": status,
+    "Priority": priority,
+    "Progress": `${progress}%`,
+    "Owner": ownerDisplay,
+    "Members": memberDisplays.length ? memberDisplays.join(", ") : "None assigned",
+    "Start Date": startDate || "Not set",
+    "Due Date": dueDate || "Not set",
+    "Description": description || "None",
+  };
+  if (duplicate) {
+    preview["Existing Project Notice"] = `A project with the name "${name}" already exists (ID: ${duplicate._id}). Creating another will share the same name.`;
+  }
+
+  return {
+    name,
+    description,
+    status,
+    priority,
+    progress,
+    startDate,
+    dueDate,
+    ownerId,
+    memberIds,
+    body,
+    summary,
+    preview,
+  };
+}
+
+export async function projectUpdatePlan(params: any, tenantId: string) {
+  const project = await resolveProjectTarget(params, tenantId);
+  const projectId = String(project._id);
+  const projectName = project.name;
+  const projectOwnerId = project.ownerId ? String(project.ownerId) : "";
+  const projectMemberIds = Array.isArray(project.members) ? project.members.map((m: any) => String(m)) : [];
+
+  const body: Record<string, unknown> = {};
+  const diffs: { field: string; from: string; to: string }[] = [];
+
+  // Name update
+  if (params?.name || params?.newName) {
+    const newName = String(params.name || params.newName).trim();
+    if (!newName || newName.length < 2) throw new CommandActionError("Project name must be at least 2 characters.");
+    if (newName.length > 120) throw new CommandActionError("Project name cannot exceed 120 characters.");
+    if (newName !== project.name) {
+      body.name = newName;
+      diffs.push({ field: "Name", from: project.name, to: newName });
+    }
+  }
+
+  // Description update
+  if (params?.description !== undefined) {
+    const newDesc = String(params.description).trim().slice(0, 2000);
+    const oldDesc = project.description || "";
+    if (newDesc !== oldDesc) {
+      body.description = newDesc;
+      diffs.push({ field: "Description", from: oldDesc ? (oldDesc.length > 40 ? oldDesc.slice(0, 37) + "..." : oldDesc) : "None", to: newDesc ? (newDesc.length > 40 ? newDesc.slice(0, 37) + "..." : newDesc) : "None" });
+    }
+  }
+
+  // Status update
+  if (params?.status) {
+    const validStatuses = ["planning", "active", "on_hold", "completed", "cancelled"] as const;
+    const rawStatus = String(params.status).toLowerCase().trim();
+    if (!validStatuses.includes(rawStatus as any)) {
+      throw new CommandActionError(`Invalid project status "${params.status}". Allowed values: ${validStatuses.join(", ")}.`);
+    }
+    if (rawStatus !== project.status) {
+      body.status = rawStatus;
+      diffs.push({ field: "Status", from: project.status, to: rawStatus });
+      // If marking completed and progress was not explicitly supplied, set progress to 100
+      if (rawStatus === "completed" && params?.progress === undefined && (project.progress ?? 0) < 100) {
+        body.progress = 100;
+        diffs.push({ field: "Progress", from: `${project.progress ?? 0}%`, to: "100%" });
+      }
+    }
+  }
+
+  // Priority update
+  if (params?.priority) {
+    const validPriorities = ["Low", "Medium", "High"] as const;
+    const rawPriority = String(params.priority).trim();
+    const matched = validPriorities.find((p) => p.toLowerCase() === rawPriority.toLowerCase());
+    if (!matched) {
+      throw new CommandActionError(`Invalid priority "${params.priority}". Allowed values: Low, Medium, High.`);
+    }
+    if (matched !== project.priority) {
+      body.priority = matched;
+      diffs.push({ field: "Priority", from: project.priority || "Medium", to: matched });
+    }
+  }
+
+  // Progress update
+  if (params?.progress !== undefined && params?.progress !== null && params?.progress !== "") {
+    const num = Number(params.progress);
+    if (Number.isNaN(num) || num < 0 || num > 100) {
+      throw new CommandActionError("Project progress must be a number between 0 and 100.");
+    }
+    const rounded = Math.round(num);
+    if (rounded !== project.progress) {
+      body.progress = rounded;
+      diffs.push({ field: "Progress", from: `${project.progress ?? 0}%`, to: `${rounded}%` });
+    }
+  }
+
+  // Dates update
+  let updatedStartDate = project.startDate ? new Date(project.startDate).toISOString().slice(0, 10) : undefined;
+  let updatedDueDate = project.dueDate ? new Date(project.dueDate).toISOString().slice(0, 10) : undefined;
+
+  if (params?.startDate !== undefined) {
+    if (params.startDate === null || params.startDate === "") {
+      if (project.startDate) {
+        body.startDate = null;
+        diffs.push({ field: "Start Date", from: updatedStartDate || "None", to: "Cleared" });
+        updatedStartDate = undefined;
+      }
+    } else {
+      const d = new Date(String(params.startDate).trim());
+      if (Number.isNaN(d.getTime())) throw new CommandActionError(`Invalid start date: "${params.startDate}". Expected format: YYYY-MM-DD.`);
+      const dStr = d.toISOString().slice(0, 10);
+      if (dStr !== updatedStartDate) {
+        body.startDate = dStr;
+        diffs.push({ field: "Start Date", from: updatedStartDate || "None", to: dStr });
+        updatedStartDate = dStr;
+      }
+    }
+  }
+
+  if (params?.dueDate !== undefined) {
+    if (params.dueDate === null || params.dueDate === "") {
+      if (project.dueDate) {
+        body.dueDate = null;
+        diffs.push({ field: "Due Date", from: updatedDueDate || "None", to: "Cleared" });
+        updatedDueDate = undefined;
+      }
+    } else {
+      const d = new Date(String(params.dueDate).trim());
+      if (Number.isNaN(d.getTime())) throw new CommandActionError(`Invalid due date: "${params.dueDate}". Expected format: YYYY-MM-DD.`);
+      const dStr = d.toISOString().slice(0, 10);
+      if (dStr !== updatedDueDate) {
+        body.dueDate = dStr;
+        diffs.push({ field: "Due Date", from: updatedDueDate || "None", to: dStr });
+        updatedDueDate = dStr;
+      }
+    }
+  }
+
+  if (updatedStartDate && updatedDueDate && new Date(updatedDueDate).getTime() < new Date(updatedStartDate).getTime()) {
+    throw new CommandActionError(`Due date (${updatedDueDate}) cannot be earlier than start date (${updatedStartDate}).`);
+  }
+
+  // Owner update
+  if (params?.owner || params?.ownerId) {
+    const newOwner = await resolveProjectUser(params.owner || params.ownerId, tenantId);
+    const newOwnerId = String(newOwner._id);
+    if (newOwnerId !== projectOwnerId) {
+      body.ownerId = newOwnerId;
+      diffs.push({ field: "Owner", from: projectOwnerId ? "Previous owner" : "None", to: `${newOwner.name || newOwner.email} (${newOwner.email})` });
+    }
+  }
+
+  // Members update
+  if (params?.members !== undefined) {
+    const rawMembers = Array.isArray(params.members)
+      ? params.members
+      : String(params.members).split(",").map((s: string) => s.trim()).filter(Boolean);
+    const newMemberIds: string[] = [];
+    const newMemberDisplays: string[] = [];
+    for (const m of rawMembers) {
+      const u = await resolveProjectUser(m, tenantId);
+      const uid = String(u._id);
+      if (!newMemberIds.includes(uid)) {
+        newMemberIds.push(uid);
+        newMemberDisplays.push(`${u.name || u.email}`);
+      }
+    }
+    body.members = newMemberIds;
+    diffs.push({ field: "Members", from: `${projectMemberIds.length} member(s)`, to: newMemberDisplays.length ? newMemberDisplays.join(", ") : "None" });
+  }
+
+  if (diffs.length === 0) {
+    throw new CommandActionError(`No changes were specified for project "${projectName}".`);
+  }
+
+  const summary = `Update project "${projectName}": ${diffs.map((d) => `${d.field}: ${d.from} → ${d.to}`).join("; ")}.`;
+
+  const preview: Record<string, unknown> = {
+    "Project": projectName,
+    "Project ID": projectId,
+    "Changes": diffs.map((d) => `${d.field}: ${d.from} → ${d.to}`),
+  };
+
+  return {
+    projectId,
+    projectName,
+    projectOwnerId,
+    projectMemberIds,
+    body,
+    diffs,
+    summary,
+    preview,
+  };
+}
+
+export async function productionOrderCreatePlan(params: any, tenantId: string, callerUserId?: string) {
+  // 1. Validate quantity
+  const rawQty = params?.quantity;
+  if (rawQty === undefined || rawQty === null || rawQty === "") {
+    throw new CommandActionError("Quantity to produce is required.");
+  }
+  const quantity = Number(rawQty);
+  if (Number.isNaN(quantity) || !Number.isFinite(quantity) || quantity <= 0) {
+    throw new CommandActionError("Quantity to produce must be a positive number greater than zero.");
+  }
+
+  // 2. Resolve Finished Product
+  const productQuery = String(params?.productId || params?.product || "").trim();
+  if (!productQuery) {
+    throw new CommandActionError("A product to produce is required. Please specify a product name, code or ID.");
+  }
+
+  let productDoc: any;
+  if (mongoose.isValidObjectId(productQuery)) {
+    productDoc = await Product.findOne({ _id: productQuery, tenantId }).lean();
+  }
+  if (!productDoc) {
+    const rxExact = new RegExp(`^${escapeRegex(productQuery)}$`, "i");
+    productDoc = await Product.findOne({
+      tenantId,
+      $or: [{ "header.name": rxExact }, { "tab_general_information.default_code": rxExact }],
+    }).lean();
+  }
+  if (!productDoc) {
+    const rxPartial = new RegExp(escapeRegex(productQuery), "i");
+    const matches = await Product.find({
+      tenantId,
+      $or: [{ "header.name": rxPartial }, { "tab_general_information.default_code": rxPartial }],
+    }).limit(5).lean();
+    if (matches.length === 1) productDoc = matches[0];
+    else if (matches.length > 1) {
+      const list = matches.map((p: any) => `"${p.header?.name || p.name}" (${p.tab_general_information?.default_code || p._id})`).join(", ");
+      throw new CommandActionError(`Multiple products match "${productQuery}": ${list}. Please specify the product ID or exact name.`);
+    }
+  }
+  if (!productDoc) {
+    throw new CommandActionError(`No product matching "${productQuery}" was found in your workspace.`);
+  }
+
+  const productName = productDoc.header?.name || productDoc.name || "Product";
+  const productCode = productDoc.tab_general_information?.default_code || "";
+  const productUnit = productDoc.tab_general_information?.unit || "Units";
+
+  // 3. Resolve Bill of Materials (BOM) & Check Product Consistency
+  const bomQuery = String(params?.bomId || params?.bom || "").trim();
+  let bomDoc: any;
+  if (bomQuery) {
+    if (mongoose.isValidObjectId(bomQuery)) {
+      bomDoc = await BillOfMaterial.findOne({ _id: bomQuery, tenantId }).lean();
+    }
+    if (!bomDoc) {
+      const rxExact = new RegExp(`^${escapeRegex(bomQuery)}$`, "i");
+      bomDoc = await BillOfMaterial.findOne({ tenantId, "header.reference": rxExact }).lean();
+    }
+    if (!bomDoc) {
+      const rxPartial = new RegExp(escapeRegex(bomQuery), "i");
+      const matches = await BillOfMaterial.find({ tenantId, "header.reference": rxPartial }).limit(5).lean();
+      if (matches.length === 1) bomDoc = matches[0];
+      else if (matches.length > 1) {
+        const list = matches.map((b: any) => `"${b.header?.reference || b._id}"`).join(", ");
+        throw new CommandActionError(`Multiple BOMs match "${bomQuery}": ${list}. Please specify the BOM ID or exact reference.`);
+      }
+    }
+    if (!bomDoc) {
+      throw new CommandActionError(`No Bill of Materials (BOM) matching "${bomQuery}" was found in your workspace.`);
+    }
+
+    // Consistency check: BOM must match the product to produce
+    if (String(bomDoc.header?.productId) !== String(productDoc._id)) {
+      const bomProd = await Product.findOne({ _id: bomDoc.header?.productId, tenantId }).select("header.name").lean<any>();
+      const bomProdName = bomProd?.header?.name || String(bomDoc.header?.productId);
+      throw new CommandActionError(`BOM "${bomDoc.header?.reference || bomDoc._id}" is for product "${bomProdName}", not for "${productName}".`);
+    }
+  } else {
+    // If not explicitly provided, find active BOM for this product in caller's workspace
+    bomDoc = await BillOfMaterial.findOne({
+      tenantId,
+      "header.productId": productDoc._id,
+      active: true,
+    }).lean();
+  }
+
+  // 4. Calculate Authoritative Component Requirements from BOM
+  const components_tab: Array<{ productId: mongoose.Types.ObjectId; toConsume: number; consumed: number }> = [];
+  const componentDisplays: Array<{ name: string; code: string; toConsume: number; unit: string }> = [];
+
+  if (bomDoc && Array.isArray(bomDoc.components_tab)) {
+    const baseBomQty = Number(bomDoc.header?.quantity) > 0 ? Number(bomDoc.header.quantity) : 1;
+    const ratio = quantity / baseBomQty;
+
+    for (const comp of bomDoc.components_tab) {
+      const compQty = Number(comp.quantity || 0);
+      const needed = Math.round(compQty * ratio * 1000) / 1000;
+      components_tab.push({
+        productId: new mongoose.Types.ObjectId(String(comp.productId)),
+        toConsume: needed,
+        consumed: 0,
+      });
+
+      const cProd = await Product.findOne({ _id: comp.productId, tenantId })
+        .select("header.name tab_general_information.default_code tab_general_information.unit")
+        .lean<any>();
+      componentDisplays.push({
+        name: cProd?.header?.name || "Unknown Component",
+        code: cProd?.tab_general_information?.default_code || "",
+        toConsume: needed,
+        unit: cProd?.tab_general_information?.unit || "Units",
+      });
+    }
+  }
+
+  // 5. Validate Scheduled Date
+  let scheduledDate: Date | undefined;
+  let scheduledDateStr: string | undefined;
+  if (params?.scheduledDate) {
+    const d = new Date(String(params.scheduledDate).trim());
+    if (Number.isNaN(d.getTime())) {
+      throw new CommandActionError(`Invalid scheduled date: "${params.scheduledDate}". Expected format: YYYY-MM-DD.`);
+    }
+    scheduledDate = d;
+    scheduledDateStr = d.toISOString().slice(0, 10);
+  }
+
+  // 6. Resolve Responsible User
+  let responsibleId: string | undefined;
+  let responsibleDisplay = "Unassigned";
+  const respQuery = String(params?.responsibleId || params?.responsible || "").trim();
+  if (respQuery) {
+    let respUser: any;
+    if (mongoose.isValidObjectId(respQuery)) {
+      respUser = await User.findOne({ _id: respQuery, tenantId }).select("name email").lean();
+    }
+    if (!respUser) {
+      const rxExact = new RegExp(`^${escapeRegex(respQuery)}$`, "i");
+      respUser = await User.findOne({ tenantId, $or: [{ name: rxExact }, { email: rxExact }] }).select("name email").lean();
+    }
+    if (!respUser) {
+      const rxPartial = new RegExp(escapeRegex(respQuery), "i");
+      const matches = await User.find({ tenantId, $or: [{ name: rxPartial }, { email: rxPartial }] }).select("name email").limit(5).lean();
+      if (matches.length === 1) respUser = matches[0];
+      else if (matches.length > 1) {
+        const names = matches.map((u: any) => `"${u.name || u.email}"`).join(", ");
+        throw new CommandActionError(`Multiple users match "${respQuery}": ${names}. Please specify the user ID or exact email.`);
+      }
+    }
+    if (!respUser) {
+      throw new CommandActionError(`No user matching "${respQuery}" was found in your workspace.`);
+    }
+    responsibleId = String(respUser._id);
+    responsibleDisplay = `${respUser.name || respUser.email} (${respUser.email || ""})`.trim();
+  } else if (callerUserId && mongoose.isValidObjectId(callerUserId)) {
+    responsibleId = callerUserId;
+    const caller = await User.findOne({ _id: callerUserId, tenantId }).select("name email").lean<any>();
+    if (caller) responsibleDisplay = `${caller.name || caller.email} (${caller.email || ""})`.trim();
+  }
+
+  // 7. Assemble Order Body
+  const body: Record<string, unknown> = {
+    header: {
+      productId: String(productDoc._id),
+      quantity,
+      ...(bomDoc ? { bomId: String(bomDoc._id) } : {}),
+      ...(scheduledDate ? { scheduledDate } : {}),
+      ...(responsibleId ? { responsibleId } : {}),
+    },
+    components_tab,
+    miscellaneous: {
+      source: params?.idempotencyKey
+        ? `AI-PLAN-${params.idempotencyKey}`
+        : params?.source
+        ? String(params.source).trim()
+        : "AI Draft",
+      ...(params?.projectId ? { projectId: String(params.projectId).trim() } : {}),
+      ...(params?.notes ? { notes: String(params.notes).trim() } : {}),
+    },
+    demandSource: {
+      type: "forecast",
+      referenceId: params?.idempotencyKey ? String(params.idempotencyKey).trim() : undefined,
+    },
+    productionStatus: "demand_forecast",
+    status: "draft",
+  };
+
+  const bomRef = bomDoc ? (bomDoc.header?.reference || String(bomDoc._id)) : "None (No BOM linked)";
+  const summary = `Create draft production order for ${quantity} ${productUnit} of "${productName}" in Demand / Forecast stage.${
+    bomDoc ? ` Linked BOM: "${bomRef}" (${components_tab.length} component line(s)).` : " No BOM linked."
+  }`;
+
+  const preview: Record<string, unknown> = {
+    "Product to Produce": `${productName}${productCode ? ` (${productCode})` : ""}`,
+    "Product ID": String(productDoc._id),
+    "Quantity to Produce": `${quantity} ${productUnit}`,
+    "Stage": "Demand / Forecast (Draft / Planning)",
+    "Bill of Materials (BOM)": bomRef,
+    "BOM ID": bomDoc ? String(bomDoc._id) : "None",
+    "Scheduled Date": scheduledDateStr || "Not scheduled",
+    "Responsible Person": responsibleDisplay,
+    "Component Requirements": componentDisplays.length
+      ? componentDisplays.map((c) => `${c.name}: ${c.toConsume} ${c.unit}`).join("; ")
+      : "None",
+    "Stock Posting": "None (Draft / Planning only — no stock reserved or issued)",
+    "Notes": params?.notes ? String(params.notes).trim() : "None",
+  };
+
+  return {
+    productId: String(productDoc._id),
+    productName,
+    quantity,
+    bomId: bomDoc ? String(bomDoc._id) : undefined,
+    bomReference: bomRef,
+    scheduledDate: scheduledDateStr,
+    responsibleId,
+    componentsCount: components_tab.length,
+    body,
+    summary,
+    preview,
+  };
+}
+
 function escapeRegex(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
@@ -1565,9 +2567,15 @@ export async function resolveActionParams(actionType: string, actionParams: any,
 /** Params to store on a proposal: for record updates, pin the previewed target and its shown values so execution
  * can never hit a different record (e.g. a later same-name match) or overwrite an edit made after the preview. */
 export function bindProposalParams(actionType: string, params: Record<string, unknown>, preview: Record<string, unknown>) {
-  if (actionType !== "update_customer") return params;
-  const p = preview as { customerId: string; changes: { field: string; from?: string }[] };
-  return { ...params, customerId: p.customerId, expected: Object.fromEntries(p.changes.map((d) => [d.field, d.from ?? null])) };
+  if (actionType === "update_customer") {
+    const p = preview as { customerId: string; changes: { field: string; from?: string }[] };
+    return { ...params, customerId: p.customerId, expected: Object.fromEntries(p.changes.map((d) => [d.field, d.from ?? null])) };
+  }
+  if (actionType === "create_production_order") {
+    const idempotencyKey = (params.idempotencyKey as string) || (params.referenceKey as string) || crypto.randomUUID();
+    return { ...params, idempotencyKey };
+  }
+  return params;
 }
 
 export function isCommandAction(actionType: string): boolean {

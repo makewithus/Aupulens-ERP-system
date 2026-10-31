@@ -11,6 +11,9 @@ import { sales } from "./modules/sales";
 import { crm } from "./modules/crm";
 import { inventory } from "./modules/inventory";
 import { finance } from "./modules/finance";
+import { hr } from "./modules/hr";
+import { projects } from "./modules/projects";
+import { manufacturing } from "./modules/manufacturing";
 
 /**
  * The AI brain's capability catalogue: the ONLY tools the model is offered. Each ERP module registers its reviewed
@@ -19,7 +22,7 @@ import { finance } from "./modules/finance";
  */
 export type { BrainScope, WriteTool };
 
-const BRAIN_MODULES: BrainModule[] = [shared, sales, crm, inventory, finance];
+const BRAIN_MODULES: BrainModule[] = [shared, sales, crm, inventory, finance, hr, projects, manufacturing];
 
 export const READ_TOOLS: Record<string, ReadTool> = {};
 export const WRITE_TOOLS: Record<string, WriteTool> = {};

@@ -5,7 +5,7 @@ import { ErpToolError } from "@/lib/ai/erpQuery";
 import { WRITE_TOOLS, requireToolAccess, type BrainScope } from "./catalogue";
 import { STEP_REF } from "./planner";
 
-type Step = { tool: string; args: Record<string, unknown>; summary: string; status: "pending" | "done" | "failed" | "skipped"; resultRef?: string; error?: string };
+type Step = { tool: string; args: Record<string, unknown>; summary: string; status: "pending" | "done" | "failed" | "skipped"; resultRef?: string; error?: string; isUncertain?: boolean };
 
 const openPlanFilter = (scope: BrainScope, conversationId: string) => ({
   tenantId: scope.tenantId, userId: scope.userId, actionType: "ai_plan", "params.conversationId": conversationId, status: A.PROPOSED,
@@ -69,7 +69,12 @@ export async function confirmPlan(scope: BrainScope, conversationId: string): Pr
       const check = await tool.precheck?.(args, scope);
       if (check?.ask) throw new CommandActionError(check.ask);
       const outcome = await def.execute(args, scope.tenantId, scope.userId);
-      if (!(await tool.verify(outcome.resultRef, args, scope.tenantId))) throw new CommandActionError("it ran, but the result could not be verified in the database — please check it before retrying");
+      const verified = await tool.verify(outcome.resultRef, args, scope.tenantId);
+      if (!verified) {
+        const verifyErr = new CommandActionError("it ran, but the result could not be verified in the database — please check your records before retrying");
+        (verifyErr as any).isUncertain = true;
+        throw verifyErr;
+      }
       step.status = "done";
       step.resultRef = outcome.resultRef;
       results[i] = outcome.resultRef;
@@ -78,6 +83,9 @@ export async function confirmPlan(scope: BrainScope, conversationId: string): Pr
       if (!known) console.error("[ai-brain] step failed", { proposalId: String(locked._id), step: i + 1, tool: step.tool, errorType: (error as Error)?.name });
       step.status = "failed";
       step.error = known ? (error as Error).message : "an unexpected error occurred";
+      if ((error as any)?.isUncertain === true) {
+        step.isUncertain = true;
+      }
       failedAt = i;
     }
   }
@@ -91,12 +99,15 @@ export async function confirmPlan(scope: BrainScope, conversationId: string): Pr
     console.error("[ai-brain] could not record plan outcome; the steps above already ran", { proposalId: String(locked._id), errorType: (error as Error)?.name });
   }
 
+  const hasUncertainFailure = steps.some((s) => s.isUncertain);
   const lines = steps.map((s, i) => ({ ...s, summary: s.summary.replace(/\.$/, "") })).map((s, i) =>
     s.status === "done" ? `✓ ${i + 1}. ${s.summary} — done and verified.`
       : s.status === "failed" ? `✗ ${i + 1}. ${s.summary} — NOT done: ${String(s.error).replace(/\.+$/, "")}.`
       : `– ${i + 1}. ${s.summary} — not run.`);
   const head = outcome === "completed" ? `Done. All ${steps.length} step${steps.length === 1 ? "" : "s"} completed and verified:`
     : outcome === "partial" ? `Partly done: ${done} of ${steps.length} steps completed. Step ${failedAt + 1} failed, so the remaining steps were not run. Completed steps were kept:`
-    : "Nothing was changed. The first step failed:";
+    : hasUncertainFailure
+      ? "Execution stopped with an uncertain outcome. Changes may have been saved in your workspace — please check your records before retrying:"
+      : "Nothing was changed. The first step failed:";
   return { message: `${head}\n${lines.join("\n")}`, ranAny: done > 0 };
 }

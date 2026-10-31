@@ -7,7 +7,7 @@ import { isMongoStorageLimitError } from "@/lib/db/mongoStorageError";
 import { callClaudeForTenant, resolveTenantAiSettings } from "@/lib/ai/tenantAi";
 import { randomUUID } from "crypto";
 
-const MODULES: AiModule[] = ["admin", "finance", "sales", "inventory", "manufacturing", "hr", "crm"];
+const MODULES: AiModule[] = ["admin", "finance", "sales", "inventory", "manufacturing", "hr", "crm", "projects"];
 const STOP_WORDS = new Set("what whats when where which who how why the this that those these with from have has had did does can could would should please tell about chat chats conversation conversations previous prior discussed discuss remember recall earlier last current before said was were our you your and for are any anything everything done".split(" "));
 const sameTurn = (a: ChatTurn, b: ChatTurn) => a.role === b.role && a.content === b.content;
 
@@ -79,7 +79,20 @@ export interface ConversationContextInput {
 
 export async function loadConversationContext(input: ConversationContextInput): Promise<{ history: ChatTurn[]; conversationId: string }> {
   if (!input.tenantId || !input.userId) throw new Error("An authenticated user and workspace are required for chat memory.");
-  const roleModules: Record<string, AiModule[]> = { finance: ["finance", "inventory"], sales: ["sales"], inventory: ["inventory"], manufacturing: ["manufacturing"], hr: ["hr"], crm: ["crm"] };
+  const roleModules: Record<string, AiModule[]> = {
+    finance: ["finance", "inventory"],
+    sales: ["sales"],
+    inventory: ["inventory"],
+    manufacturing: ["manufacturing"],
+    "production-manager": ["manufacturing"],
+    "production-staff": ["manufacturing"],
+    hr: ["hr"],
+    crm: ["crm"],
+    project: ["projects"],
+    projects: ["projects"],
+    "project-manager": ["projects"],
+    "project-member": ["projects"],
+  };
   const modules = input.role === "admin" || input.role === "master-admin" ? MODULES : roleModules[input.role ?? ""] ?? [];
   if (!modules.includes(input.module)) throw new Error("Chat memory is not accessible for this module.");
   await connectDB();

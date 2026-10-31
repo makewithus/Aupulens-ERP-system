@@ -16,12 +16,21 @@ export async function requireWorkspaceModuleAccess(moduleName: string, tenantId:
     if (access.source === "permissive_default") throw new ErpToolError("CONFIGURATION_UNAVAILABLE", "Workspace access settings are temporarily unavailable.", 503);
     modules = access.modules;
   }
-  if (!isModuleAccessible(moduleName, org.tier, org.settings?.enabledModules || [], org.subscriptionStatus, modules)) throw new ErpToolError("PERMISSION_DENIED", "This module is not enabled for your workspace.", 403);
+  const mod = moduleName === "projects" ? "project" : moduleName;
+  if (!isModuleAccessible(mod, org.tier, org.settings?.enabledModules || [], org.subscriptionStatus, modules)) throw new ErpToolError("PERMISSION_DENIED", "This module is not enabled for your workspace.", 403);
 }
 
 /** Roles allowed into a module; mirrors the existing module route role gates. */
-export const moduleRoles = (moduleName: string) =>
-  moduleName === "crm" ? ["sales", "crm", "admin", "master-admin"] : [moduleName, "admin", "master-admin"];
+export const moduleRoles = (moduleName: string) => {
+  if (moduleName === "crm") return ["sales", "crm", "admin", "master-admin"];
+  if (moduleName === "projects" || moduleName === "project") {
+    return ["project", "projects", "project-manager", "project-member", "admin", "master-admin"];
+  }
+  if (moduleName === "manufacturing") {
+    return ["manufacturing", "production-manager", "production-staff", "admin", "master-admin"];
+  }
+  return [moduleName, "admin", "master-admin"];
+};
 
 /** Mirrors the existing module route role gates for confirmed native actions. */
 export async function requireCommandAccess(moduleName: string, role: string, tenantId: string) {

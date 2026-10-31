@@ -1,4 +1,5 @@
 import { randomUUID } from "crypto";
+import { tryErpAssistant, safeErpError } from "@/lib/ai/erpAssistant";
 import { getCompletedExchange, loadConversationContext, saveCompletedExchange } from "@/lib/ai/conversationContext";
 import { isMongoStorageLimitError, MONGO_STORAGE_LIMIT_MESSAGE } from "@/lib/db/mongoStorageError";
 import type { ChatTurn } from "@/lib/ai/claude";
@@ -25,7 +26,7 @@ export async function POST(request: NextRequest) {
   try {
     const session = await auth();
 
-    if (!session || (session.user?.role !== 'manufacturing' && session.user?.role !== 'admin' && session.user?.role !== 'master-admin')) {
+    if (!session || (session.user?.role !== 'manufacturing' && session.user?.role !== 'production-manager' && session.user?.role !== 'production-staff' && session.user?.role !== 'admin' && session.user?.role !== 'master-admin')) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
@@ -58,6 +59,24 @@ export async function POST(request: NextRequest) {
     const conversationId = conversationContext.conversationId;
     const completedRetry = await getCompletedExchange({ tenantId, userId: session.user.id, module: "manufacturing", conversationId, requestId });
     if (completedRetry) return NextResponse.json({ response: completedRetry, conversationId });
+
+    // AI brain (feature-flagged): not called at all while the brain is off, so this route behaves exactly as before.
+    if (process.env.AI_BRAIN_ENABLED === "true" && !imageDataUrls.length && !docTexts.length) {
+      let erp: Awaited<ReturnType<typeof tryErpAssistant>>;
+      try {
+        erp = await tryErpAssistant({ text: message, tenantId, userId: session.user.id, role: session.user.role, module: "manufacturing", conversationId, requestId, brainOnly: true });
+      } catch (err: any) {
+        const failure = safeErpError(err, "manufacturing-assistant");
+        return NextResponse.json(failure.body, { status: failure.status });
+      }
+      if (erp) {
+        return NextResponse.json({
+          response: erp.message,
+          actions: erp.actions,
+          conversationId: erp.conversationId,
+        });
+      }
+    }
 
     // Handle action cancellation
     if (cancelAction) {

@@ -165,6 +165,10 @@ const ManufacturingOrderSchema: Schema<IManufacturingOrder> = new Schema(
 // field index existed, with no sort coverage.
 ManufacturingOrderSchema.index({ tenantId: 1, createdAt: -1 });
 ManufacturingOrderSchema.index({ tenantId: 1, productionStatus: 1, createdAt: -1 });
+ManufacturingOrderSchema.index(
+  { tenantId: 1, "demandSource.referenceId": 1 },
+  { unique: true, partialFilterExpression: { "demandSource.referenceId": { $type: "string" } } }
+);
 
 const ManufacturingOrder: Model<IManufacturingOrder> =
   (mongoose.models.ManufacturingOrder as Model<IManufacturingOrder>) ||

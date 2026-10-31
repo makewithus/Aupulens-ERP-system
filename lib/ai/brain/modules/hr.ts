@@ -1,0 +1,261 @@
+import mongoose from "mongoose";
+import Employee from "@/models/hr/Employee";
+import Department from "@/models/hr/Department";
+import Attendance from "@/models/hr/Attendance";
+import LeaveRequest from "@/models/hr/LeaveRequest";
+import { lookupTool } from "../lookup";
+import { text, readResult, REF_NOTE, type BrainModule } from "../tools";
+import { escapeRegex } from "@/lib/ai/erpQuery";
+
+export const hr: BrainModule = {
+  module: "hr",
+  write: {
+    create_leave_request: {
+      action: "create_leave_request",
+      async precheck(args) {
+        if (!args.employee && !args.employeeId) {
+          return { ask: "Which employee is this leave request for?" };
+        }
+        if (!args.leaveType) {
+          return { ask: "What type of leave is requested? (casual, sick, earned, or unpaid)" };
+        }
+        const lt = String(args.leaveType).toLowerCase().trim();
+        if (!["casual", "sick", "earned", "unpaid"].includes(lt)) {
+          return { ask: `Invalid leave type "${args.leaveType}". Please choose from: casual, sick, earned, or unpaid.` };
+        }
+        if (!args.startDate) {
+          return { ask: "What is the start date (and end date) for the leave? (YYYY-MM-DD)" };
+        }
+        if (!args.reason || typeof args.reason !== "string" || args.reason.trim().length < 3) {
+          return { ask: "Please provide a reason or note for the leave request (at least 3 characters)." };
+        }
+        return undefined;
+      },
+      verify: async (id, _args, tenantId) => {
+        if (!id || !mongoose.isValidObjectId(id)) return false;
+        const l = await LeaveRequest.findOne({ _id: id, tenantId }).select("status totalDays employeeId").lean<{ status?: string }>();
+        return Boolean(l && l.status === "pending");
+      },
+      spec: {
+        name: "create_leave_request",
+        description: "Submit a leave request for an employee (casual, sick, earned, or unpaid). Checks available leave balance and records the request in 'pending' status for manager approval. Never approves or rejects leave requests; leave balance is deducted only upon human approval on the HR Leave screen.",
+        parameters: {
+          type: "object",
+          properties: {
+            employee: text("Employee name or code"),
+            employeeId: text(`Employee id, if known. ${REF_NOTE}`),
+            leaveType: {
+              type: "string",
+              enum: ["casual", "sick", "earned", "unpaid"],
+              description: "Type of leave: casual, sick, earned, or unpaid",
+            },
+            startDate: text("Leave start date YYYY-MM-DD"),
+            endDate: text("Leave end date YYYY-MM-DD (defaults to startDate for single-day leave)"),
+            reason: text("Reason or note for the leave request"),
+          },
+          required: ["leaveType", "startDate", "reason"],
+          additionalProperties: false,
+        },
+      },
+    },
+  },
+  read: {
+    hr_lookup: lookupTool(
+      "hr_lookup",
+      "List, count or total HR employees, departments, attendance records and leave requests.",
+      {
+        employee: {
+          model: Employee,
+          search: ["firstName", "lastName", "employeeCode", "email", "phone", "designation"],
+          statusField: "lifecycleStatus",
+          dateField: "dateOfJoining",
+          sort: { dateOfJoining: -1 },
+          fields: {
+            code: "employeeCode",
+            firstName: "firstName",
+            lastName: "lastName",
+            email: "email",
+            phone: "phone",
+            designation: "designation",
+            employmentType: "employmentType",
+            workLocation: "workLocation",
+            dateOfJoining: "dateOfJoining",
+            status: "lifecycleStatus",
+            casualLeave: "leaveBalance.casual",
+            sickLeave: "leaveBalance.sick",
+            earnedLeave: "leaveBalance.earned",
+          },
+          links: {
+            departmentId: "departmentId",
+            reportingManagerId: "reportingManagerId",
+          },
+        },
+        department: {
+          model: Department,
+          search: ["name", "code", "costCenter"],
+          fields: {
+            name: "name",
+            code: "code",
+            description: "description",
+            costCenter: "costCenter",
+            isActive: "isActive",
+          },
+          links: {
+            headOfDepartmentId: "headOfDepartment",
+            parentDepartmentId: "parentDepartmentId",
+          },
+        },
+        attendance: {
+          model: Attendance,
+          search: ["notes"],
+          statusField: "status",
+          dateField: "date",
+          amountField: "hoursWorked",
+          sort: { date: -1 },
+          fields: {
+            date: "date",
+            status: "status",
+            hoursWorked: "hoursWorked",
+            overtime: "overtime",
+            leaveType: "leaveType",
+            notes: "notes",
+          },
+          links: {
+            employeeId: "employeeId",
+          },
+        },
+        leave_request: {
+          model: LeaveRequest,
+          search: ["reason", "leaveType"],
+          statusField: "status",
+          dateField: "startDate",
+          amountField: "totalDays",
+          sort: { startDate: -1 },
+          fields: {
+            leaveType: "leaveType",
+            startDate: "startDate",
+            endDate: "endDate",
+            totalDays: "totalDays",
+            reason: "reason",
+            status: "status",
+            rejectionReason: "rejectionReason",
+          },
+          links: {
+            employeeId: "employeeId",
+          },
+        },
+      },
+      {
+        employeeId: { model: Employee, search: ["firstName", "lastName", "employeeCode", "email"] },
+        departmentId: { model: Department, search: ["name", "code"] },
+        reportingManagerId: { model: Employee, search: ["firstName", "lastName", "employeeCode"] },
+        headOfDepartmentId: { model: Employee, search: ["firstName", "lastName", "employeeCode"] },
+        parentDepartmentId: { model: Department, search: ["name", "code"] },
+      }
+    ),
+    employee_lookup: {
+      spec: {
+        name: "employee_lookup",
+        description: "Find employees by name, employee code, email, designation or department. Returns profile information, department name, manager, work location, status and leave balances.",
+        parameters: {
+          type: "object",
+          properties: {
+            query: text("Employee name, code, email, or designation to search for"),
+            department: text("Department name or code to filter by, optional"),
+          },
+          additionalProperties: false,
+        },
+      },
+      async run(args, scope) {
+        const filter: Record<string, unknown> = { tenantId: scope.tenantId };
+        if (args.query) {
+          const rx = { $regex: escapeRegex(String(args.query).slice(0, 100)), $options: "i" };
+          filter.$or = [
+            { firstName: rx },
+            { lastName: rx },
+            { employeeCode: rx },
+            { email: rx },
+            { designation: rx },
+          ];
+        }
+        if (args.department) {
+          const deptRx = { $regex: escapeRegex(String(args.department).slice(0, 100)), $options: "i" };
+          const depts = await Department.find({
+            tenantId: scope.tenantId,
+            $or: [{ name: deptRx }, { code: deptRx }],
+          }).select("_id").lean<{ _id: any }[]>();
+          const deptIds = depts.map((d) => d._id);
+          filter.departmentId = { $in: deptIds };
+        }
+
+        const employees = await Employee.find(filter)
+          .select("employeeCode firstName lastName email phone designation departmentId reportingManagerId employmentType workLocation dateOfJoining lifecycleStatus leaveBalance")
+          .populate("departmentId", "name code")
+          .populate("reportingManagerId", "firstName lastName employeeCode")
+          .limit(10)
+          .maxTimeMS(5000)
+          .lean<any[]>();
+
+        const rows = employees.map((e) => {
+          const dept = e.departmentId as any;
+          const mgr = e.reportingManagerId as any;
+          return {
+            id: String(e._id),
+            code: e.employeeCode,
+            name: `${e.firstName || ""} ${e.lastName || ""}`.trim() || e.employeeCode,
+            email: e.email,
+            phone: e.phone,
+            designation: e.designation || "Not specified",
+            department: dept?.name || null,
+            departmentCode: dept?.code || null,
+            reportingManager: mgr ? `${mgr.firstName || ""} ${mgr.lastName || ""}`.trim() : null,
+            employmentType: e.employmentType || "full-time",
+            workLocation: e.workLocation || null,
+            dateOfJoining: e.dateOfJoining ? new Date(e.dateOfJoining).toISOString().slice(0, 10) : null,
+            status: e.lifecycleStatus || "active",
+            leaveBalance: e.leaveBalance || { casual: 0, sick: 0, earned: 0, unpaid: 0 },
+          };
+        });
+
+        return readResult("employee", rows);
+      },
+    },
+    hr_summary: {
+      spec: {
+        name: "hr_summary",
+        description: "Get real-time HR and workforce overview for this workspace: total employees, active count, onboarding count, department count, and pending leave requests.",
+        parameters: {
+          type: "object",
+          properties: {},
+          additionalProperties: false,
+        },
+      },
+      async run(_args, scope) {
+        const [
+          totalEmployees,
+          activeEmployees,
+          onboardingEmployees,
+          totalDepartments,
+          pendingLeaves,
+        ] = await Promise.all([
+          Employee.countDocuments({ tenantId: scope.tenantId }),
+          Employee.countDocuments({ tenantId: scope.tenantId, lifecycleStatus: "active" }),
+          Employee.countDocuments({ tenantId: scope.tenantId, lifecycleStatus: { $in: ["candidate", "onboarding"] } }),
+          Department.countDocuments({ tenantId: scope.tenantId, isActive: true }),
+          LeaveRequest.countDocuments({ tenantId: scope.tenantId, status: "pending" }),
+        ]);
+
+        const row = {
+          id: "hr_summary",
+          totalEmployees,
+          activeEmployees,
+          onboardingEmployees,
+          activeDepartments: totalDepartments,
+          pendingLeaveRequests: pendingLeaves,
+        };
+
+        return readResult("hr_summary", [row]);
+      },
+    },
+  },
+};

@@ -12,7 +12,7 @@ vi.mock("@/lib/ai/tenantAi", () => ({
 }));
 vi.mock("@/lib/platform/entitlements/resolve", async (orig) => ({
   ...(await orig<any>()),
-  resolveEntitlements: async (tenantId: string) => ({ source: "plan", planKey: "enterprise", modules: ["sales", "crm", "finance", "admin", "inventory"], limits: {}, featureFlags: { ai_brain: !tenantId.startsWith("noflag") } }),
+  resolveEntitlements: async (tenantId: string) => ({ source: "plan", planKey: "enterprise", modules: ["sales", "crm", "finance", "admin", "inventory", "hr", "project", "manufacturing"], limits: {}, featureFlags: { ai_brain: !tenantId.startsWith("noflag") } }),
 }));
 
 import Customer from "@/models/sales/Customer";
@@ -41,6 +41,15 @@ import Stock from "@/models/inventory/Stock";
 import PurchaseOrder from "@/models/finance/PurchaseOrder";
 import Account from "@/models/finance/Account";
 import JournalEntry from "@/models/finance/JournalEntry";
+import Employee from "@/models/hr/Employee";
+import Department from "@/models/hr/Department";
+import Attendance from "@/models/hr/Attendance";
+import LeaveRequest from "@/models/hr/LeaveRequest";
+import Project from "@/models/shared/Project";
+import ManufacturingOrder from "@/models/manufacturing/ManufacturingOrder";
+import BillOfMaterial from "@/models/manufacturing/BillOfMaterial";
+import ItemBOM from "@/models/manufacturing/ItemBOM";
+import Item from "@/models/manufacturing/Item";
 import { getOnHandQuantity } from "@/lib/inventory/stockGuard";
 
 const mongoPort = process.env.QA_DISPOSABLE_MONGO_PORT || "27183";
@@ -50,14 +59,14 @@ const noFlagTenant = `noflag-${randomUUID()}`;
 const otherTenant = `brain-other-${randomUUID()}`;
 const salesUserId = new mongoose.Types.ObjectId().toString();
 
-const ask = (text: string, conversationId: string, opts: { role?: string; tenant?: string; userId?: string; module?: "sales" | "finance" | "admin" | "inventory" | "crm"; brainOnly?: boolean } = {}) =>
-  tryErpAssistant({ tenantId: opts.tenant ?? tenantId, userId: opts.userId ?? salesUserId, role: opts.role ?? "sales", module: opts.module ?? "sales", conversationId, text, requestId: randomUUID(), brainOnly: opts.brainOnly ?? (opts.module === "crm" || opts.module === "inventory") });
+const ask = (text: string, conversationId: string, opts: { role?: string; tenant?: string; userId?: string; module?: "sales" | "finance" | "admin" | "inventory" | "crm" | "hr" | "projects" | "manufacturing"; brainOnly?: boolean } = {}) =>
+  tryErpAssistant({ tenantId: opts.tenant ?? tenantId, userId: opts.userId ?? salesUserId, role: opts.role ?? "sales", module: (opts.module as any) ?? "sales", conversationId, text, requestId: randomUUID(), brainOnly: opts.brainOnly ?? (opts.module === "crm" || opts.module === "inventory" || opts.module === "hr" || opts.module === "projects" || opts.module === "manufacturing") });
 const modelCalls = (...calls: { name: string; args: Record<string, unknown> }[]) => ({ gated: false, text: "", toolCalls: calls });
 const modelText = (text: string) => ({ gated: false, text });
 
 beforeAll(async () => {
   await mongoose.connect(mongoUri, { serverSelectionTimeoutMS: 5000 });
-  await Promise.all([Customer.init(), SalesInvoice.init(), CrmTask.init(), CrmLead.init(), CrmAuditLog.init(), AiCommandProposal.init(), ChatHistory.init(), Organization.init(), User.init(), Account.init(), JournalEntry.init()]);
+  await Promise.all([Customer.init(), SalesInvoice.init(), CrmTask.init(), CrmLead.init(), CrmAuditLog.init(), AiCommandProposal.init(), ChatHistory.init(), Organization.init(), User.init(), Account.init(), JournalEntry.init(), Employee.init(), Department.init(), Attendance.init(), LeaveRequest.init(), Project.init(), ManufacturingOrder.init(), BillOfMaterial.init(), ItemBOM.init()]);
   for (const t of [tenantId, noFlagTenant, otherTenant]) await Organization.create({ name: `Org ${t}`, subdomain: t, ownerUserId: salesUserId, tier: "enterprise", subscriptionStatus: "active" });
   await User.create({ _id: salesUserId, tenantId, name: "Brain Sales", email: "sales@brain.test", phone: "9876500001", role: "sales", userRole: "sales-executive", password: "hashed_dummy_password" });
 });
@@ -241,13 +250,19 @@ describe("AI brain module permissions", () => {
     const { toolSpecsFor } = await import("@/lib/ai/brain/catalogue");
     const all = ["create_account", "create_contact", "create_customer", "create_invoice", "create_lead", "create_opportunity", "create_quote", "create_sales_order", "create_task", "crm_lookup", "erp_query", "get_customer", "sales_lookup", "search", "update_customer", "update_lead_status"];
     const financeTools = ["account_lookup", "create_journal_entry", "create_purchase_order", "financial_summary", "journal_lookup", "purchase_lookup", "supplier_lookup"];
+    const hrTools = ["create_leave_request", "employee_lookup", "hr_lookup", "hr_summary"];
+    const projectTools = ["create_project", "project_lookup", "project_summary", "update_project"];
+    const manufacturingTools = ["bom_details", "create_production_order", "manufacturing_lookup", "manufacturing_summary", "production_order_details"];
     for (const [role, expected] of [
-      ["admin", [...all, "inventory_lookup", "stock_level", ...financeTools, "create_goods_receipt", "create_stock_adjustment"]],
+      ["admin", [...all, "inventory_lookup", "stock_level", ...financeTools, "create_goods_receipt", "create_stock_adjustment", ...hrTools, ...projectTools, ...manufacturingTools]],
       ["sales", all],
       ["crm", ["create_account", "create_contact", "create_lead", "create_opportunity", "create_task", "crm_lookup", "search", "update_lead_status"]],
       ["finance", [...financeTools, "search"]],
       ["inventory", ["create_goods_receipt", "create_stock_adjustment", "inventory_lookup", "search", "stock_level"]],
-      ["hr", ["search"]],
+      ["hr", [...hrTools, "search"]],
+      ["project", [...projectTools, "search"]],
+      ["manufacturing", [...manufacturingTools, "search"]],
+      ["production-manager", [...manufacturingTools, "search"]],
       ["unknown-role", ["search"]],
     ] as const) {
       const names = (await toolSpecsFor({ tenantId, userId: salesUserId, role })).map((t) => t.name).sort();
@@ -277,6 +292,8 @@ describe("AI brain module permissions", () => {
     for (const name of Object.keys(READ_TOOLS)) expect(toolModule(name)).toBeTruthy();
     for (const banned of ["delete_lead", "delete_ledger", "update_user_role"]) expect(WRITE_TOOLS[banned]).toBeUndefined();
     expect(WRITE_TOOLS.create_journal_entry).toBeDefined();
+    expect(WRITE_TOOLS.create_leave_request).toBeDefined();
+    expect(WRITE_TOOLS.create_production_order).toBeDefined();
   });
 });
 
@@ -2101,5 +2118,2137 @@ describe("AI brain Phase 5: Finance (account lookup, journal lookup, financial s
     const confirmed = await ask("confirm plan", conv, asFinance);
     expect(confirmed?.message).toMatch(/done and verified/);
     expect(await JournalEntry.countDocuments({ tenantId, "header.ref": "Valid entry with active accounts" })).toBe(1);
+  });
+});
+
+describe("AI brain Phase 6: HR (employee lookup, department lookup, attendance and leave reads)", () => {
+  const hrUserId = new mongoose.Types.ObjectId().toString();
+  const asHr = { role: "hr", module: "hr", userId: hrUserId } as const;
+
+  const department = (name: string, code: string, extra: Record<string, unknown> = {}, tenant = tenantId) =>
+    Department.create({
+      tenantId: tenant,
+      name,
+      code,
+      description: `${name} Department`,
+      costCenter: `CC-${code}`,
+      isActive: true,
+      createdBy: hrUserId,
+      ...extra,
+    });
+
+  const employee = (firstName: string, lastName: string, code: string, extra: Record<string, unknown> = {}, tenant = tenantId) =>
+    Employee.create({
+      tenantId: tenant,
+      employeeCode: code,
+      firstName,
+      lastName,
+      email: `${firstName.toLowerCase()}.${lastName.toLowerCase()}@aupulens.test`,
+      phone: `98765${Math.floor(10000 + Math.random() * 90000)}`,
+      designation: "Software Engineer",
+      dateOfJoining: new Date("2024-01-15"),
+      employmentType: "full-time",
+      lifecycleStatus: "active",
+      status: "active",
+      leaveBalance: { casual: 8, sick: 7, earned: 15, unpaid: 0 },
+      createdBy: hrUserId,
+      ...extra,
+    });
+
+  beforeEach(() => {
+    h.auth.mockResolvedValue({ user: { tenantId, id: hrUserId, role: "hr" } });
+  });
+
+  it("looks up employees by name, code or designation via hr_lookup", async () => {
+    const devDept = await department("Engineering", "ENG");
+    const e1 = await employee("Vikram", "Sharma", "EMP001", { departmentId: devDept._id, designation: "Lead Architect" });
+    const e2 = await employee("Pooja", "Patel", "EMP002", { departmentId: devDept._id, designation: "QA Engineer", lifecycleStatus: "onboarding" });
+
+    // 1. Search by name
+    const resByName = await runReadTool("hr_lookup", { entity: "employee", name: "Vikram" }, { tenantId, userId: hrUserId, role: "hr" });
+    expect("rows" in resByName && resByName.rows.length).toBe(1);
+    expect((resByName as any).rows[0].code).toBe("EMP001");
+    expect((resByName as any).rows[0].designation).toBe("Lead Architect");
+
+    // 2. Filter by status (lifecycleStatus enum)
+    const resByStatus = await runReadTool("hr_lookup", { entity: "employee", status: "onboarding" }, { tenantId, userId: hrUserId, role: "hr" });
+    expect("rows" in resByStatus && resByStatus.rows.length).toBe(1);
+    expect((resByStatus as any).rows[0].code).toBe("EMP002");
+    expect((resByStatus as any).rows[0].status).toBe("onboarding");
+
+    // 3. Count employees
+    const countRes = await runReadTool("hr_lookup", { entity: "employee", operation: "count" }, { tenantId, userId: hrUserId, role: "hr" });
+    expect("total" in countRes && countRes.total).toBeGreaterThanOrEqual(2);
+  });
+
+  it("looks up departments with code, description and cost center via hr_lookup", async () => {
+    await department("Human Resources", "HR", { costCenter: "CC-HR-01" });
+    await department("Finance & Accounts", "FIN", { costCenter: "CC-FIN-01" });
+
+    const res = await runReadTool("hr_lookup", { entity: "department", name: "Human" }, { tenantId, userId: hrUserId, role: "hr" });
+    expect("rows" in res && res.rows.length).toBe(1);
+    expect((res as any).rows[0].name).toBe("Human Resources");
+    expect((res as any).rows[0].code).toBe("HR");
+    expect((res as any).rows[0].costCenter).toBe("CC-HR-01");
+  });
+
+  it("looks up attendance records and sums hours worked via hr_lookup", async () => {
+    const emp = await employee("Rahul", "Verma", "EMP003");
+    const d1 = new Date("2026-10-28T09:00:00Z");
+    const d2 = new Date("2026-10-29T09:00:00Z");
+
+    await Attendance.create([
+      { tenantId, employeeId: emp._id, date: d1, hoursWorked: 8.5, overtime: 0.5, status: "present", isLocked: false },
+      { tenantId, employeeId: emp._id, date: d2, hoursWorked: 7.5, overtime: 0, status: "present", isLocked: false },
+    ]);
+
+    // Query attendance linked to employee
+    const res = await runReadTool("hr_lookup", { entity: "attendance", linkedTo: { field: "employeeId", id: String(emp._id) } }, { tenantId, userId: hrUserId, role: "hr" });
+    expect("rows" in res && res.rows.length).toBe(2);
+
+    // Sum hours worked
+    const sumRes = await runReadTool("hr_lookup", { entity: "attendance", operation: "sum", linkedTo: { field: "employeeId", id: String(emp._id) } }, { tenantId, userId: hrUserId, role: "hr" });
+    expect("sum" in sumRes && sumRes.sum).toBe(16);
+  });
+
+  it("looks up leave requests with status filtering and totals leave days via hr_lookup", async () => {
+    const emp = await employee("Sneha", "Gupta", "EMP004");
+
+    await LeaveRequest.create([
+      { tenantId, employeeId: emp._id, leaveType: "casual", startDate: new Date("2026-11-01"), endDate: new Date("2026-11-03"), totalDays: 3, reason: "Family event", status: "pending" },
+      { tenantId, employeeId: emp._id, leaveType: "sick", startDate: new Date("2026-10-15"), endDate: new Date("2026-10-16"), totalDays: 2, reason: "Viral fever", status: "approved" },
+    ]);
+
+    // 1. Filter pending leave requests
+    const pendingRes = await runReadTool("hr_lookup", { entity: "leave_request", status: "pending" }, { tenantId, userId: hrUserId, role: "hr" });
+    expect("rows" in pendingRes && pendingRes.rows.length).toBe(1);
+    expect((pendingRes as any).rows[0].reason).toBe("Family event");
+    expect((pendingRes as any).rows[0].totalDays).toBe(3);
+
+    // 2. Sum pending leave days
+    const sumDays = await runReadTool("hr_lookup", { entity: "leave_request", operation: "sum", status: "pending" }, { tenantId, userId: hrUserId, role: "hr" });
+    expect("sum" in sumDays && sumDays.sum).toBe(3);
+  });
+
+  it("finds employees with resolved department and manager via employee_lookup", async () => {
+    const salesDept = await department("Sales Operations", "SLS");
+    const mgr = await employee("Anil", "Kapoor", "MGR001", { designation: "VP Sales", departmentId: salesDept._id });
+    const emp = await employee("Rohan", "Mehra", "EMP005", { designation: "Account Executive", departmentId: salesDept._id, reportingManagerId: mgr._id });
+
+    // 1. Search by name query
+    const res = await runReadTool("employee_lookup", { query: "Rohan" }, { tenantId, userId: hrUserId, role: "hr" });
+    expect("rows" in res && res.rows.length).toBe(1);
+    const row = (res as any).rows[0];
+    expect(row.code).toBe("EMP005");
+    expect(row.name).toBe("Rohan Mehra");
+    expect(row.department).toBe("Sales Operations");
+    expect(row.reportingManager).toBe("Anil Kapoor");
+    expect(row.leaveBalance.casual).toBe(8);
+
+    // 2. Filter by department
+    const resDept = await runReadTool("employee_lookup", { department: "SLS" }, { tenantId, userId: hrUserId, role: "hr" });
+    expect("rows" in resDept && resDept.rows.length).toBe(2);
+  });
+
+  it("reports real-time workforce metrics via hr_summary", async () => {
+    const summaryRes = await runReadTool("hr_summary", {}, { tenantId, userId: hrUserId, role: "hr" });
+    expect("rows" in summaryRes && summaryRes.rows.length).toBe(1);
+    const summary = (summaryRes as any).rows[0];
+    expect(summary.id).toBe("hr_summary");
+    expect(typeof summary.totalEmployees).toBe("number");
+    expect(typeof summary.activeEmployees).toBe("number");
+    expect(typeof summary.activeDepartments).toBe("number");
+    expect(typeof summary.pendingLeaveRequests).toBe("number");
+  });
+
+  it("enforces tenant isolation across all HR reads (never exposes foreign workspace records)", async () => {
+    const foreignDept = await department("Foreign Secret Dept", "FSD", {}, otherTenant);
+    const foreignEmp = await employee("Foreign", "Spy", "ESP007", { departmentId: foreignDept._id }, otherTenant);
+    await LeaveRequest.create({ tenantId: otherTenant, employeeId: foreignEmp._id, leaveType: "casual", startDate: new Date(), endDate: new Date(), totalDays: 5, reason: "Foreign leave", status: "pending" });
+
+    // 1. hr_lookup does not expose foreign employee
+    const resEmp = await runReadTool("hr_lookup", { entity: "employee", name: "Foreign" }, { tenantId, userId: hrUserId, role: "hr" });
+    expect("rows" in resEmp && resEmp.rows.length).toBe(0);
+
+    // 2. employee_lookup does not expose foreign employee
+    const resLookup = await runReadTool("employee_lookup", { query: "ESP007" }, { tenantId, userId: hrUserId, role: "hr" });
+    expect("rows" in resLookup && resLookup.rows.length).toBe(0);
+
+    // 3. hr_summary does not count foreign records
+    const resSum = await runReadTool("hr_summary", {}, { tenantId, userId: hrUserId, role: "hr" });
+    const localTotal = await Employee.countDocuments({ tenantId });
+    expect((resSum as any).rows[0].totalEmployees).toBe(localTotal);
+  });
+
+  it("enforces role gating (sales and inventory roles cannot access HR read tools)", async () => {
+    const salesScope = { tenantId, userId: salesUserId, role: "sales" };
+    await expect(runReadTool("hr_lookup", { entity: "employee" }, salesScope)).rejects.toMatchObject({ code: "PERMISSION_DENIED" });
+    await expect(runReadTool("employee_lookup", { query: "Any" }, salesScope)).rejects.toMatchObject({ code: "PERMISSION_DENIED" });
+    await expect(runReadTool("hr_summary", {}, salesScope)).rejects.toMatchObject({ code: "PERMISSION_DENIED" });
+  });
+
+  it("lets HR users reach the Brain from the HR chat only while it is on", async () => {
+    h.callModel.mockResolvedValueOnce(modelText("Found 5 active employees in Engineering."));
+    const res = await ask("Show Engineering headcount", randomUUID(), asHr);
+    expect(res?.message).toBe("Found 5 active employees in Engineering.");
+  });
+
+  const propose = async (args: Record<string, unknown>, conv = randomUUID(), opts: Parameters<typeof ask>[2] = asHr) => {
+    h.callModel.mockResolvedValueOnce(modelCalls({ name: "create_leave_request", args }));
+    return { conv, reply: (await ask("xyzzy create leave request", conv, opts))?.message ?? "" };
+  };
+
+  it("plans a valid leave request, shows preview fields, preserves pending status on confirmation, and keeps leave balance un-deducted", async () => {
+    const emp = await employee("Arjun", "Reddy", "EMP-HR-101", {
+      leaveBalance: { casual: 8, sick: 5, earned: 12, unpaid: 0 },
+    });
+
+    const { conv, reply } = await propose({
+      employee: "EMP-HR-101",
+      leaveType: "casual",
+      startDate: "2026-11-10",
+      endDate: "2026-11-12",
+      reason: "Attending sister's wedding in Jaipur",
+    });
+
+    expect(reply).toContain("Arjun Reddy");
+    expect(reply).toContain("EMP-HR-101");
+    expect(reply).toContain("casual");
+    expect(reply).toContain("pending");
+    expect(reply).toContain("Attending sister's wedding in Jaipur");
+
+    // Verify preview dictionary directly
+    const { COMMAND_ACTIONS: actions } = await import("@/lib/ai/commandActions");
+    const previewResult = await actions.create_leave_request.buildPreview({
+      employee: "EMP-HR-101",
+      leaveType: "casual",
+      startDate: "2026-11-10",
+      endDate: "2026-11-12",
+      reason: "Attending sister's wedding in Jaipur",
+    }, tenantId);
+
+    expect(previewResult.preview["Employee"]).toBe("Arjun Reddy (EMP-HR-101)");
+    expect(previewResult.preview["Leave Type"]).toBe("casual");
+    expect(previewResult.preview["Start Date"]).toBe("2026-11-10");
+    expect(previewResult.preview["End Date"]).toBe("2026-11-12");
+    expect(previewResult.preview["Duration (Days)"]).toBe(3);
+    expect(previewResult.preview["Available Balance"]).toBe("8 day(s)");
+    expect(previewResult.preview["Projected Remaining (if approved)"]).toBe("5 day(s)");
+    expect(previewResult.preview["Reason"]).toBe("Attending sister's wedding in Jaipur");
+    expect(previewResult.preview["Status"]).toBe("pending");
+    expect(previewResult.preview["Approval Notice"]).toMatch(/must be approved by an HR manager on the Leave screen before leave balance is deducted/);
+
+    // Verify sensitive fields (salary, bank details) are NOT exposed in preview
+    expect((previewResult.preview as any).salary).toBeUndefined();
+    expect((previewResult.preview as any).bankDetails).toBeUndefined();
+
+    // Confirm plan execution
+    const res = await ask("confirm plan", conv, asHr);
+    expect(res?.message).toContain("done and verified");
+
+    // Verify LeaveRequest record in DB
+    const leaves = await LeaveRequest.find({ tenantId, employeeId: emp._id }).lean();
+    expect(leaves).toHaveLength(1);
+    const leave = leaves[0];
+    expect(leave.status).toBe("pending");
+    expect(leave.totalDays).toBe(3);
+    expect(leave.leaveType).toBe("casual");
+    expect(leave.reason).toBe("Attending sister's wedding in Jaipur");
+
+    // CRITICAL: Employee leave balance must remain UN-DEDUCTED (deductions only happen on human approval)
+    const empInDb = await Employee.findById(emp._id).lean();
+    expect((empInDb as any).leaveBalance.casual).toBe(8);
+
+    // Verify audit log
+    const audit = await CrmAuditLog.findOne({ tenantId, record_id: leave._id }).lean();
+    expect(audit).toBeTruthy();
+    expect(audit?.action).toBe("created");
+    expect(audit?.record_type).toBe("LeaveRequest");
+    expect(audit?.new_value).toContain("EMP-HR-101");
+  });
+
+  it("handles single-day leave requests where endDate is omitted", async () => {
+    const emp = await employee("Meera", "Nair", "EMP-HR-102", {
+      leaveBalance: { casual: 5, sick: 5, earned: 10, unpaid: 0 },
+    });
+
+    const { conv, reply } = await propose({
+      employee: "EMP-HR-102",
+      leaveType: "sick",
+      startDate: "2026-11-20",
+      reason: "Doctor consultation and health checkup",
+    });
+
+    expect(reply).toContain("1 day(s)");
+    expect(reply).toContain("Doctor consultation");
+
+    const res = await ask("confirm plan", conv, asHr);
+    expect(res?.message).toContain("done and verified");
+
+    const leave = await LeaveRequest.findOne({ tenantId, employeeId: emp._id }).lean();
+    expect(leave?.totalDays).toBe(1);
+    expect(leave?.status).toBe("pending");
+  });
+
+  it("permits unpaid leave even when available balance is 0", async () => {
+    const emp = await employee("Karan", "Johar", "EMP-HR-103", {
+      leaveBalance: { casual: 0, sick: 0, earned: 0, unpaid: 0 },
+    });
+
+    const { conv, reply } = await propose({
+      employee: "EMP-HR-103",
+      leaveType: "unpaid",
+      startDate: "2026-12-01",
+      endDate: "2026-12-05",
+      reason: "Personal sabbatical travel",
+    });
+
+    expect(reply).toContain("5 day(s)");
+    expect(reply).toContain("unpaid");
+
+    const res = await ask("confirm plan", conv, asHr);
+    expect(res?.message).toContain("done and verified");
+
+    const leave = await LeaveRequest.findOne({ tenantId, employeeId: emp._id }).lean();
+    expect(leave?.totalDays).toBe(5);
+    expect(leave?.leaveType).toBe("unpaid");
+    expect(leave?.status).toBe("pending");
+  });
+
+  it("rejects leave request when requested duration exceeds available balance", async () => {
+    const emp = await employee("Sunita", "Rao", "EMP-HR-104", {
+      leaveBalance: { casual: 2, sick: 1, earned: 5, unpaid: 0 },
+    });
+
+    const { reply } = await propose({
+      employee: "EMP-HR-104",
+      leaveType: "casual",
+      startDate: "2026-11-01",
+      endDate: "2026-11-05", // 5 days requested, only 2 available
+      reason: "Extended family vacation",
+    });
+
+    expect(reply).toContain("Insufficient casual leave balance for Sunita Rao. Available: 2 day(s), Requested: 5 day(s).");
+    expect(await LeaveRequest.countDocuments({ tenantId, employeeId: emp._id })).toBe(0);
+  });
+
+  it("rejects invalid date orders where end date is earlier than start date", async () => {
+    await employee("Tarun", "Verma", "EMP-HR-105");
+
+    const { reply } = await propose({
+      employee: "EMP-HR-105",
+      leaveType: "casual",
+      startDate: "2026-11-10",
+      endDate: "2026-11-08",
+      reason: "Invalid date travel",
+    });
+
+    expect(reply).toContain("End date (2026-11-08) cannot be earlier than start date (2026-11-10).");
+  });
+
+  it("rejects missing employee, missing leave type, or missing/too short reason", async () => {
+    await employee("Deepak", "Kumar", "EMP-HR-106");
+
+    expect((await propose({ leaveType: "casual", startDate: "2026-11-10", reason: "Valid reason" })).reply).toMatch(/Which employee is this leave request for\?/);
+    expect((await propose({ employee: "EMP-HR-106", startDate: "2026-11-10", reason: "Valid reason" })).reply).toMatch(/What type of leave is requested\?/);
+    expect((await propose({ employee: "EMP-HR-106", leaveType: "sabbatical", startDate: "2026-11-10", reason: "Valid reason" })).reply).toMatch(/Invalid leave type/);
+    expect((await propose({ employee: "EMP-HR-106", leaveType: "casual", startDate: "2026-11-10" })).reply).toMatch(/Please provide a reason or note/);
+    expect((await propose({ employee: "EMP-HR-106", leaveType: "casual", startDate: "2026-11-10", reason: "no" })).reply).toMatch(/Please provide a reason or note/);
+  });
+
+  it("rejects leave requests for inactive or exited employees", async () => {
+    await employee("Former", "Colleague", "EMP-EXIT-01", { lifecycleStatus: "exited" });
+    await employee("Inactive", "Colleague", "EMP-INACT-01", { status: "inactive" });
+
+    const resExited = await propose({
+      employee: "EMP-EXIT-01",
+      leaveType: "casual",
+      startDate: "2026-11-10",
+      reason: "Trying to take leave after exit",
+    });
+    expect(resExited.reply).toContain("is inactive or exited.");
+
+    const resInactive = await propose({
+      employee: "EMP-INACT-01",
+      leaveType: "casual",
+      startDate: "2026-11-10",
+      reason: "Trying to take leave while inactive",
+    });
+    expect(resInactive.reply).toContain("is inactive or exited.");
+  });
+
+  it("enforces tenant isolation (rejects leave requests targeting foreign employees)", async () => {
+    const foreignEmp = await employee("Foreign", "Worker", "EMP-FOREIGN-01", {}, otherTenant);
+
+    const { reply } = await propose({
+      employee: "EMP-FOREIGN-01",
+      leaveType: "casual",
+      startDate: "2026-11-10",
+      reason: "Cross-tenant leave attempt",
+    });
+
+    expect(reply).toContain('No employee matching "EMP-FOREIGN-01" was found in your workspace.');
+    expect(await LeaveRequest.countDocuments({ employeeId: foreignEmp._id })).toBe(0);
+  });
+
+  it("enforces role gating (unauthorized roles cannot execute create_leave_request)", async () => {
+    const emp = await employee("Protected", "Employee", "EMP-HR-107");
+
+    h.auth.mockResolvedValue({ user: { tenantId, id: salesUserId, role: "sales" } });
+    const args = {
+      employee: "EMP-HR-107",
+      leaveType: "casual",
+      startDate: "2026-11-10",
+      reason: "Unauthorized role attempt",
+    };
+    h.callModel.mockResolvedValueOnce(modelCalls({ name: "create_leave_request", args }));
+    await expect(ask("xyzzy create leave request", randomUUID(), { role: "sales", module: "sales", userId: salesUserId })).rejects.toMatchObject({ code: "PERMISSION_DENIED" });
+    expect(await LeaveRequest.countDocuments({ tenantId, employeeId: emp._id })).toBe(0);
+  });
+
+  it("cancels proposals cleanly without creating records", async () => {
+    const emp = await employee("Cancel", "Test", "EMP-HR-108");
+
+    const { conv } = await propose({
+      employee: "EMP-HR-108",
+      leaveType: "casual",
+      startDate: "2026-11-10",
+      reason: "Will cancel this request",
+    });
+
+    const cancelRes = await ask("cancel plan", conv, asHr);
+    expect(cancelRes?.message).toBe("Plan cancelled. Nothing was changed.");
+    expect(await LeaveRequest.countDocuments({ tenantId, employeeId: emp._id })).toBe(0);
+  });
+
+  it("prevents repeated confirmation using proposal idempotency locks", async () => {
+    const emp = await employee("Idemp", "Worker", "EMP-HR-IDEMP", {
+      leaveBalance: { casual: 10, sick: 5, earned: 5, unpaid: 0 },
+    });
+
+    const { conv } = await propose({
+      employee: "EMP-HR-IDEMP",
+      leaveType: "casual",
+      startDate: "2026-11-25",
+      endDate: "2026-11-26",
+      reason: "Idempotency test leave",
+    });
+
+    const firstRes = await ask("confirm plan", conv, asHr);
+    expect(firstRes?.message).toContain("done and verified");
+    expect(await LeaveRequest.countDocuments({ tenantId, employeeId: emp._id })).toBe(1);
+
+    const secondRes = await ask("confirm plan", conv, asHr);
+    expect(secondRes?.message).toMatch(/There's no plan waiting for confirmation|already been executed/);
+    expect(await LeaveRequest.countDocuments({ tenantId, employeeId: emp._id })).toBe(1);
+  });
+
+  it("stays out of Command Center and verifies created leave request in pending state", async () => {
+    const { COMMAND_ACTION_TYPES, isCommandAction } = await import("@/lib/ai/commandActions");
+    const { WRITE_TOOLS } = await import("@/lib/ai/brain/catalogue");
+
+    expect(COMMAND_ACTION_TYPES).not.toContain("create_leave_request");
+    expect(isCommandAction("create_leave_request")).toBe(false);
+
+    const emp = await employee("Verify", "Check", "EMP-HR-109");
+    const leave = await LeaveRequest.create({
+      tenantId,
+      employeeId: emp._id,
+      leaveType: "casual",
+      startDate: new Date("2026-11-01"),
+      endDate: new Date("2026-11-02"),
+      totalDays: 2,
+      reason: "Verification check",
+      status: "pending",
+    });
+
+    const verify = WRITE_TOOLS.create_leave_request.verify;
+    expect(await verify(String(leave._id), {}, tenantId)).toBe(true);
+    expect(await verify(String(leave._id), {}, otherTenant)).toBe(false);
+
+    // If leave is approved, verification of a freshly created pending leave would not match
+    leave.status = "approved";
+    await leave.save();
+    expect(await verify(String(leave._id), {}, tenantId)).toBe(false);
+  });
+});
+
+describe("AI brain Phase 6: Projects read capabilities", () => {
+  const projectUserId = new mongoose.Types.ObjectId().toString();
+  const asProject = { role: "project", module: "projects", userId: projectUserId } as const;
+
+  const project = (name: string, extra: Record<string, unknown> = {}, tenant = tenantId) =>
+    Project.create({
+      tenantId: tenant,
+      name,
+      description: `Description for ${name}`,
+      status: "active",
+      priority: "Medium",
+      progress: 40,
+      ownerId: projectUserId,
+      dueDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+      createdBy: projectUserId,
+      ...extra,
+    });
+
+  beforeEach(() => {
+    h.auth.mockResolvedValue({ user: { tenantId, id: projectUserId, role: "project" } });
+  });
+
+  it("looks up projects by name or description with status, progress, and priority via project_lookup", async () => {
+    await project("ERP Modernization", { status: "active", progress: 65, priority: "High" });
+    await project("Mobile App Redesign", { status: "planning", progress: 10, priority: "Medium" });
+
+    const scope = { tenantId, userId: projectUserId, role: "project" };
+
+    // 1. Search by name
+    const resName = await runReadTool("project_lookup", { entity: "project", name: "ERP" }, scope);
+    expect("rows" in resName && resName.rows.length).toBe(1);
+    expect((resName as any).rows[0].name).toBe("ERP Modernization");
+    expect((resName as any).rows[0].progress).toBe(65);
+    expect((resName as any).rows[0].priority).toBe("High");
+    expect((resName as any).rows[0].status).toBe("active");
+
+    // 2. Filter by status
+    const resStatus = await runReadTool("project_lookup", { entity: "project", status: "planning" }, scope);
+    expect("rows" in resStatus && resStatus.rows.length).toBe(1);
+    expect((resStatus as any).rows[0].name).toBe("Mobile App Redesign");
+
+    // 3. Sum progress
+    const sumRes = await runReadTool("project_lookup", { entity: "project", operation: "sum" }, scope);
+    expect("sum" in sumRes && sumRes.sum).toBe(75);
+  });
+
+  it("computes portfolio overview and overdue count via project_summary", async () => {
+    const pastDate = new Date(Date.now() - 5 * 24 * 60 * 60 * 1000); // 5 days ago
+    const futureDate = new Date(Date.now() + 15 * 24 * 60 * 60 * 1000);
+
+    const initialTotal = await Project.countDocuments({ tenantId });
+
+    await project("P1 Active Overdue", { status: "active", progress: 50, dueDate: pastDate });
+    await project("P2 Planning On Time", { status: "planning", progress: 20, dueDate: futureDate });
+    await project("P3 Completed", { status: "completed", progress: 100, dueDate: pastDate });
+    await project("P4 On Hold", { status: "on_hold", progress: 30, dueDate: futureDate });
+    await project("P5 Cancelled", { status: "cancelled", progress: 0, dueDate: pastDate });
+    await project("P6 Active No Due Date", { status: "active", progress: 60, dueDate: undefined });
+
+    const scope = { tenantId, userId: projectUserId, role: "project" };
+    const summaryRes = await runReadTool("project_summary", {}, scope);
+    expect("rows" in summaryRes && summaryRes.rows.length).toBe(1);
+
+    const s = (summaryRes as any).rows[0];
+    expect(s.id).toBe("project_summary");
+    expect(s.totalProjects).toBe(initialTotal + 6);
+    expect(s.activeProjects).toBeGreaterThanOrEqual(2);
+    expect(s.planningProjects).toBeGreaterThanOrEqual(1);
+    expect(s.onHoldProjects).toBe(1);
+    expect(s.completedProjects).toBe(1);
+    expect(s.cancelledProjects).toBe(1);
+    // Overdue only counts active/planning/on-hold with an actual past due date (P3 and P5 excluded, P6 has no due date)
+    expect(s.overdueProjects).toBe(1);
+    expect(typeof s.averageProgress).toBe("number");
+  });
+
+  it("enforces tenant isolation (never returns or counts foreign workspace projects)", async () => {
+    await project("Local Safe Project", { progress: 80 });
+    await project("Foreign Secret Initiative", { progress: 90 }, otherTenant);
+
+    const scope = { tenantId, userId: projectUserId, role: "project" };
+
+    // 1. Lookup hides foreign project
+    const resLookup = await runReadTool("project_lookup", { entity: "project", name: "Foreign" }, scope);
+    expect("rows" in resLookup && resLookup.rows.length).toBe(0);
+
+    // 2. Summary does not count foreign project
+    const summaryRes = await runReadTool("project_summary", {}, scope);
+    const expectedLocal = await Project.countDocuments({ tenantId });
+    expect((summaryRes as any).rows[0].totalProjects).toBe(expectedLocal);
+  });
+
+  it("enforces role gating (non-project roles without admin cannot access project tools)", async () => {
+    const salesScope = { tenantId, userId: salesUserId, role: "sales" };
+    const hrScope = { tenantId, userId: salesUserId, role: "hr" };
+
+    await expect(runReadTool("project_lookup", { entity: "project" }, salesScope)).rejects.toMatchObject({ code: "PERMISSION_DENIED" });
+    await expect(runReadTool("project_summary", {}, hrScope)).rejects.toMatchObject({ code: "PERMISSION_DENIED" });
+  });
+
+  it("lets Project users reach the Brain from the Projects chat only while it is on", async () => {
+    h.callModel.mockResolvedValueOnce(modelText("Found 4 active capital projects with 62% average progress."));
+    const res = await ask("Show project progress summary", randomUUID(), asProject);
+    expect(res?.message).toBe("Found 4 active capital projects with 62% average progress.");
+  });
+});
+
+describe("AI brain Phase 6: Projects write capabilities", () => {
+  const pmUserId = new mongoose.Types.ObjectId().toString();
+  const memberUserId = new mongoose.Types.ObjectId().toString();
+  const otherUserId = new mongoose.Types.ObjectId().toString();
+
+  const asManager = { role: "project", module: "projects", userId: pmUserId } as const;
+  const asMember = { role: "project", module: "projects", userId: memberUserId } as const;
+  const asAdmin = { role: "admin", module: "projects", userId: pmUserId } as const;
+
+  const project = (name: string, extra: Record<string, unknown> = {}, tenant = tenantId) =>
+    Project.create({
+      tenantId: tenant,
+      name,
+      description: `Description for ${name}`,
+      status: "planning",
+      priority: "Medium",
+      progress: 0,
+      ownerId: pmUserId,
+      members: [memberUserId],
+      dueDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+      createdBy: pmUserId,
+      ...extra,
+    });
+
+  beforeEach(async () => {
+    h.auth.mockResolvedValue({ user: { tenantId, id: pmUserId, role: "project", userRole: "project-manager" } });
+    await User.deleteMany({ _id: { $in: [pmUserId, memberUserId, otherUserId] } });
+    await User.create([
+      { _id: pmUserId, tenantId, name: "Project Manager", email: "pm@brain.test", phone: "9876500010", role: "project", userRole: "project-manager", password: "hashed_dummy_password" },
+      { _id: memberUserId, tenantId, name: "Team Member", email: "member@brain.test", phone: "9876500011", role: "project", userRole: "project-member", password: "hashed_dummy_password" },
+      { _id: otherUserId, tenantId, name: "Other Member", email: "other@brain.test", phone: "9876500012", role: "project", userRole: "project-member", password: "hashed_dummy_password" },
+    ]);
+  });
+
+  const proposeCreate = async (args: Record<string, unknown>, opts: { role?: string; module?: "projects"; userId?: string } = asManager) => {
+    const conv = randomUUID();
+    h.callModel.mockResolvedValueOnce(modelCalls({ name: "create_project", args }));
+    const plan = await ask("Create a project", conv, opts);
+    return { conv, plan, reply: plan?.message || "" };
+  };
+
+  const proposeUpdate = async (args: Record<string, unknown>, opts: { role?: string; module?: "projects"; userId?: string } = asManager) => {
+    const conv = randomUUID();
+    h.callModel.mockResolvedValueOnce(modelCalls({ name: "update_project", args }));
+    const plan = await ask("Update project", conv, opts);
+    return { conv, plan, reply: plan?.message || "" };
+  };
+
+  it("proposes project creation with preview, asks confirmation, and creates on confirm", async () => {
+    const { conv, plan } = await proposeCreate({
+      name: "Cloud Migration Initiative",
+      description: "Migrate legacy servers to AWS and configure autoscaling",
+      status: "active",
+      priority: "High",
+      progress: 15,
+      startDate: "2026-11-01",
+      dueDate: "2026-12-15",
+      owner: "pm@brain.test",
+      members: ["member@brain.test"],
+    });
+
+    expect(plan?.message).toContain('Create project "Cloud Migration Initiative" with status "active", priority "High", and initial progress 15%');
+    expect(plan?.actions?.map((a) => a.value)).toEqual(["confirm plan", "cancel plan"]);
+
+    // Nothing created in DB before confirmation
+    expect(await Project.countDocuments({ tenantId, name: "Cloud Migration Initiative" })).toBe(0);
+
+    // Confirm plan
+    const done = await ask("confirm", conv, asManager);
+    expect(done?.message).toMatch(/^Done\. All 1 step/i);
+
+    // Verify DB record
+    const created: any = await Project.findOne({ tenantId, name: "Cloud Migration Initiative" }).lean();
+    expect(created).toBeTruthy();
+    expect(created.name).toBe("Cloud Migration Initiative");
+    expect(created.status).toBe("active");
+    expect(created.priority).toBe("High");
+    expect(created.progress).toBe(15);
+    expect(String(created.ownerId)).toBe(pmUserId);
+    expect(created.members.map(String)).toContain(memberUserId);
+
+    // Verify audit log
+    const audit = await CrmAuditLog.findOne({ tenantId, record_id: created._id, record_type: "Project", action: "created" }).lean();
+    expect(audit).toBeTruthy();
+    expect((audit as any)?.new_value).toContain("Cloud Migration Initiative");
+  });
+
+  it("proposes project updates with diff preview and applies changes on confirm", async () => {
+    const existing = await project("Data Warehouse V2", { status: "planning", progress: 0, priority: "Medium" });
+
+    const { conv, plan } = await proposeUpdate({
+      project: "Data Warehouse V2",
+      status: "active",
+      progress: 35,
+      priority: "High",
+      dueDate: "2026-12-31",
+    });
+
+    expect(plan?.message).toContain('Update project "Data Warehouse V2"');
+    expect(plan?.message).toContain("Status: planning → active");
+    expect(plan?.message).toContain("Progress: 0% → 35%");
+    expect(plan?.message).toContain("Priority: Medium → High");
+
+    // DB remains untouched before confirmation
+    const beforeConfirm: any = await Project.findById(existing._id).lean();
+    expect(beforeConfirm.status).toBe("planning");
+    expect(beforeConfirm.progress).toBe(0);
+
+    // Confirm update
+    const done = await ask("confirm", conv, asManager);
+    expect(done?.message).toMatch(/^Done\. All 1 step/i);
+
+    const afterConfirm: any = await Project.findById(existing._id).lean();
+    expect(afterConfirm.status).toBe("active");
+    expect(afterConfirm.progress).toBe(35);
+    expect(afterConfirm.priority).toBe("High");
+
+    // Audit log written
+    const audit = await CrmAuditLog.findOne({ tenantId, record_id: existing._id, record_type: "Project", action: "updated" }).lean();
+    expect(audit).toBeTruthy();
+  });
+
+  it("automatically advances progress to 100% when marked completed without explicit progress", async () => {
+    const existing = await project("Q4 Compliance Audit", { status: "active", progress: 75 });
+
+    const { conv } = await proposeUpdate({
+      project: "Q4 Compliance Audit",
+      status: "completed",
+    });
+
+    const done = await ask("confirm", conv, asManager);
+    expect(done?.message).toMatch(/^Done\. All 1 step/i);
+
+    const updated: any = await Project.findById(existing._id).lean();
+    expect(updated.status).toBe("completed");
+    expect(updated.progress).toBe(100);
+  });
+
+  it("warns about duplicate project name in proposal preview", async () => {
+    await project("Mobile Banking App");
+
+    const { reply } = await proposeCreate({
+      name: "Mobile Banking App",
+      status: "planning",
+    });
+
+    expect(reply).toContain('A project named "Mobile Banking App" already exists in your workspace');
+  });
+
+  it("rejects project creation when name is missing or shorter than 2 characters", async () => {
+    const res = await proposeCreate({ name: " " });
+    expect(res.reply).toContain("Please provide a valid project name (at least 2 characters).");
+
+    const resShort = await proposeCreate({ name: "X" });
+    expect(resShort.reply).toContain("Please provide a valid project name (at least 2 characters).");
+  });
+
+  it("rejects update when no changes are specified", async () => {
+    await project("Static Project");
+    const res = await proposeUpdate({ project: "Static Project" });
+    expect(res.reply).toContain("What changes would you like to make to the project?");
+  });
+
+  it("rejects invalid date order (due date earlier than start date)", async () => {
+    const res = await proposeCreate({
+      name: "Time Travel Project",
+      startDate: "2026-11-20",
+      dueDate: "2026-11-10",
+    });
+    expect(res.reply).toContain("Due date (2026-11-10) cannot be earlier than start date (2026-11-20).");
+  });
+
+  it("enforces role gating: project-member cannot create projects", async () => {
+    h.auth.mockResolvedValue({ user: { tenantId, id: memberUserId, role: "project", userRole: "project-member" } });
+
+    const { conv } = await proposeCreate({ name: "Member Project" }, asMember);
+    const confirmRes = await ask("confirm", conv, asMember);
+    expect(confirmRes?.message).toContain("Project members cannot create new projects");
+    expect(await Project.countDocuments({ tenantId, name: "Member Project" })).toBe(0);
+  });
+
+  it("enforces role gating: project-member cannot update projects they are not assigned to", async () => {
+    // Project where memberUserId is neither owner nor member
+    const unassigned = await project("Secret Board Project", {
+      ownerId: pmUserId,
+      members: [otherUserId],
+    });
+
+    h.auth.mockResolvedValue({ user: { tenantId, id: memberUserId, role: "project", userRole: "project-member" } });
+
+    const { conv } = await proposeUpdate({
+      project: "Secret Board Project",
+      progress: 50,
+    }, asMember);
+
+    const confirmRes = await ask("confirm", conv, asMember);
+    expect(confirmRes?.message).toContain("As a project member, you can only update projects you are assigned to as an owner or member");
+
+    const unchanged: any = await Project.findById(unassigned._id).lean();
+    expect(unchanged.progress).toBe(0);
+  });
+
+  it("allows project-member to update projects where they are assigned members", async () => {
+    const assigned = await project("Assigned Sprint Work", {
+      ownerId: pmUserId,
+      members: [memberUserId],
+      progress: 20,
+    });
+
+    h.auth.mockResolvedValue({ user: { tenantId, id: memberUserId, role: "project", userRole: "project-member" } });
+
+    const { conv } = await proposeUpdate({
+      project: "Assigned Sprint Work",
+      progress: 60,
+    }, asMember);
+
+    const done = await ask("confirm", conv, asMember);
+    expect(done?.message).toMatch(/^Done\. All 1 step/i);
+
+    const updated: any = await Project.findById(assigned._id).lean();
+    expect(updated.progress).toBe(60);
+  });
+
+  it("enforces field-level restrictions: non-owner project-member cannot transfer ownership", async () => {
+    const assigned = await project("Field Restrict Project 1", {
+      ownerId: pmUserId,
+      members: [memberUserId],
+    });
+
+    h.auth.mockResolvedValue({ user: { tenantId, id: memberUserId, role: "project", userRole: "project-member" } });
+
+    const { conv } = await proposeUpdate({
+      project: "Field Restrict Project 1",
+      owner: "other@brain.test",
+    }, asMember);
+
+    const done = await ask("confirm", conv, asMember);
+    expect(done?.message).toContain("Project members cannot transfer project ownership");
+
+    const unchanged: any = await Project.findById(assigned._id).lean();
+    expect(String(unchanged.ownerId)).toBe(pmUserId);
+  });
+
+  it("enforces field-level restrictions: non-owner project-member cannot modify members", async () => {
+    const assigned = await project("Field Restrict Project 2", {
+      ownerId: pmUserId,
+      members: [memberUserId],
+    });
+
+    h.auth.mockResolvedValue({ user: { tenantId, id: memberUserId, role: "project", userRole: "project-member" } });
+
+    const { conv } = await proposeUpdate({
+      project: "Field Restrict Project 2",
+      members: ["other@brain.test"],
+    }, asMember);
+
+    const done = await ask("confirm", conv, asMember);
+    expect(done?.message).toContain("Project members cannot modify project team membership");
+
+    const unchanged: any = await Project.findById(assigned._id).lean();
+    expect(unchanged.members.map((m: any) => String(m))).toEqual([memberUserId]);
+  });
+
+  it("enforces field-level restrictions: non-owner project-member cannot rename project", async () => {
+    const assigned = await project("Field Restrict Project 3", {
+      ownerId: pmUserId,
+      members: [memberUserId],
+    });
+
+    h.auth.mockResolvedValue({ user: { tenantId, id: memberUserId, role: "project", userRole: "project-member" } });
+
+    const { conv } = await proposeUpdate({
+      project: "Field Restrict Project 3",
+      newName: "Hijacked Project Name",
+    }, asMember);
+
+    const done = await ask("confirm", conv, asMember);
+    expect(done?.message).toContain("Project members cannot rename projects");
+
+    const unchanged: any = await Project.findById(assigned._id).lean();
+    expect(unchanged.name).toBe("Field Restrict Project 3");
+  });
+
+  it("enforces field-level restrictions: non-owner project-member cannot cancel project", async () => {
+    const assigned = await project("Field Restrict Project 4", {
+      ownerId: pmUserId,
+      members: [memberUserId],
+      status: "active",
+    });
+
+    h.auth.mockResolvedValue({ user: { tenantId, id: memberUserId, role: "project", userRole: "project-member" } });
+
+    const { conv } = await proposeUpdate({
+      project: "Field Restrict Project 4",
+      status: "cancelled",
+    }, asMember);
+
+    const done = await ask("confirm", conv, asMember);
+    expect(done?.message).toContain("Project members cannot cancel projects");
+
+    const unchanged: any = await Project.findById(assigned._id).lean();
+    expect(unchanged.status).toBe("active");
+  });
+
+  it("allows project-manager or project owner to modify ownership, members, name and cancel", async () => {
+    const managed = await project("Manager Controlled Project", {
+      ownerId: pmUserId,
+      members: [memberUserId],
+      status: "active",
+    });
+
+    h.auth.mockResolvedValue({ user: { tenantId, id: pmUserId, role: "project", userRole: "project-manager" } });
+
+    const { conv } = await proposeUpdate({
+      project: "Manager Controlled Project",
+      newName: "Manager Renamed Project",
+      status: "cancelled",
+      owner: "other@brain.test",
+    }, asManager);
+
+    const done = await ask("confirm", conv, asManager);
+    expect(done?.message).toMatch(/^Done\. All 1 step/i);
+
+    const updated: any = await Project.findById(managed._id).lean();
+    expect(updated.name).toBe("Manager Renamed Project");
+    expect(updated.status).toBe("cancelled");
+    expect(String(updated.ownerId)).toBe(otherUserId);
+  });
+
+  it("allows project-member to update allowed fields (description, dates, priority, status completed)", async () => {
+    const assigned = await project("Field Restrict Allowed", {
+      ownerId: pmUserId,
+      members: [memberUserId],
+      status: "active",
+      priority: "Low",
+      progress: 50,
+    });
+
+    h.auth.mockResolvedValue({ user: { tenantId, id: memberUserId, role: "project", userRole: "project-member" } });
+
+    const { conv } = await proposeUpdate({
+      project: "Field Restrict Allowed",
+      description: "Updated member deliverables and sprint progress",
+      priority: "High",
+      status: "completed",
+    }, asMember);
+
+    const done = await ask("confirm", conv, asMember);
+    expect(done?.message).toMatch(/^Done\. All 1 step/i);
+
+    const updated: any = await Project.findById(assigned._id).lean();
+    expect(updated.description).toBe("Updated member deliverables and sprint progress");
+    expect(updated.priority).toBe("High");
+    expect(updated.status).toBe("completed");
+    expect(updated.progress).toBe(100); // Auto 100% on completed
+  });
+
+  it("enforces tenant isolation (cannot target foreign workspace projects for update)", async () => {
+    const foreign = await project("Foreign Confidential", { progress: 10 }, otherTenant);
+
+    const { reply } = await proposeUpdate({
+      project: "Foreign Confidential",
+      progress: 99,
+    });
+
+    expect(reply).toContain('No project matching "Foreign Confidential" was found in your workspace.');
+    const unchanged: any = await Project.findById(foreign._id).lean();
+    expect(unchanged.progress).toBe(10);
+  });
+
+  it("cancels proposals cleanly without creating or updating records", async () => {
+    const { conv } = await proposeCreate({ name: "Abandoned Project" });
+    const cancelRes = await ask("cancel plan", conv, asManager);
+    expect(cancelRes?.message).toBe("Plan cancelled. Nothing was changed.");
+    expect(await Project.countDocuments({ tenantId, name: "Abandoned Project" })).toBe(0);
+  });
+
+  it("prevents repeated confirmation using proposal idempotency locks", async () => {
+    const { conv } = await proposeCreate({ name: "Idempotency Project" });
+    const first = await ask("confirm plan", conv, asManager);
+    expect(first?.message).toMatch(/^Done\. All 1 step/i);
+    expect(await Project.countDocuments({ tenantId, name: "Idempotency Project" })).toBe(1);
+
+    const second = await ask("confirm plan", conv, asManager);
+    expect(second?.message).toMatch(/There's no plan waiting for confirmation|already been executed/);
+    expect(await Project.countDocuments({ tenantId, name: "Idempotency Project" })).toBe(1);
+  });
+
+  it("verifies write tools via verify() helper", async () => {
+    const { WRITE_TOOLS } = await import("@/lib/ai/brain/catalogue");
+    const p = await project("Verify Target", { status: "active" });
+
+    // Valid local project
+    expect(await WRITE_TOOLS.create_project.verify(String(p._id), {}, tenantId)).toBe(true);
+    expect(await WRITE_TOOLS.update_project.verify(String(p._id), {}, tenantId)).toBe(true);
+
+    // Foreign tenant project fails verification
+    expect(await WRITE_TOOLS.create_project.verify(String(p._id), {}, otherTenant)).toBe(false);
+    expect(await WRITE_TOOLS.update_project.verify(String(p._id), {}, otherTenant)).toBe(false);
+
+    // Non-existent id fails verification
+    expect(await WRITE_TOOLS.create_project.verify(new mongoose.Types.ObjectId().toString(), {}, tenantId)).toBe(false);
+    expect(await WRITE_TOOLS.update_project.verify(new mongoose.Types.ObjectId().toString(), {}, tenantId)).toBe(false);
+  });
+});
+
+describe("AI brain Phase 6: Manufacturing read capabilities", () => {
+  const prodMgrUserId = new mongoose.Types.ObjectId().toString();
+  const prodStaffUserId = new mongoose.Types.ObjectId().toString();
+
+  const asProductionMgr = { role: "production-manager", module: "manufacturing" as const, userId: prodMgrUserId };
+  const asProductionStaff = { role: "production-staff", module: "manufacturing" as const, userId: prodStaffUserId };
+
+  let finishedLens: any;
+  let rawPoly: any;
+  let rawCoating: any;
+  let sampleBom: any;
+  let activeMo: any;
+  let forecastMo: any;
+  let finishedMo: any;
+  let qcMo: any;
+  let reworkMo: any;
+  let foreignMo: any;
+
+  beforeEach(async () => {
+    h.auth.mockResolvedValue({ user: { tenantId, id: prodMgrUserId, role: "manufacturing", userRole: "production-manager" } });
+    await User.deleteMany({ _id: { $in: [prodMgrUserId, prodStaffUserId] } });
+    await ManufacturingOrder.deleteMany({ tenantId: { $in: [tenantId, otherTenant] } });
+    await BillOfMaterial.deleteMany({ tenantId: { $in: [tenantId, otherTenant] } });
+    await ItemBOM.deleteMany({ tenantId: { $in: [tenantId, otherTenant] } });
+    await Item.deleteMany({ tenantId: { $in: [tenantId, otherTenant] } });
+    await Product.deleteMany({ tenantId: { $in: [tenantId, otherTenant] } });
+    await Stock.deleteMany({ tenantId: { $in: [tenantId, otherTenant] } });
+    await User.create([
+      { _id: prodMgrUserId, tenantId, name: "Production Head", email: "prod.head@brain.test", phone: "9876500030", role: "manufacturing", userRole: "production-manager", password: "hashed_dummy_password" },
+      { _id: prodStaffUserId, tenantId, name: "Line Operator", email: "prod.staff@brain.test", phone: "9876500031", role: "manufacturing", userRole: "production-staff", password: "hashed_dummy_password" },
+    ]);
+
+    // Create Products
+    finishedLens = await Product.create({
+      tenantId,
+      createdBy: prodMgrUserId,
+      header: { name: "Precision Polycarbonate Lens", sale_ok: true, purchase_ok: false, can_be_expensed: false },
+      tab_general_information: { type: "consu", default_code: "LENS-POLY-01", unit: "Pairs", list_price: 2500, standard_price: 1200 },
+      allowNegativeStock: false,
+    });
+    rawPoly = await Product.create({
+      tenantId,
+      createdBy: prodMgrUserId,
+      header: { name: "Optical Grade Monomer", sale_ok: false, purchase_ok: true, can_be_expensed: true },
+      tab_general_information: { type: "consu", default_code: "RAW-MONO-10", unit: "Kg", list_price: 0, standard_price: 300 },
+      allowNegativeStock: false,
+    });
+    rawCoating = await Product.create({
+      tenantId,
+      createdBy: prodMgrUserId,
+      header: { name: "Anti-Reflective Hydrophobic Coating", sale_ok: false, purchase_ok: true, can_be_expensed: true },
+      tab_general_information: { type: "consu", default_code: "RAW-COAT-05", unit: "Liters", list_price: 0, standard_price: 800 },
+      allowNegativeStock: false,
+    });
+
+    // Create Stocks for components
+    await Stock.create([
+      { tenantId, product: rawPoly._id, quantity: 150, type: "in", reference: "INIT" },
+      { tenantId, product: rawCoating._id, quantity: 10, type: "in", reference: "INIT" },
+    ]);
+
+    // Create BOM
+    sampleBom = await BillOfMaterial.create({
+      tenantId,
+      header: {
+        productId: finishedLens._id,
+        bomType: "mrp",
+        quantity: 1,
+        reference: "BOM/POLY/2026/01",
+      },
+      components_tab: [
+        { productId: rawPoly._id, quantity: 2 },
+        { productId: rawCoating._id, quantity: 1 },
+      ],
+      miscellaneous: {
+        flexibleConsumption: "allowed",
+        manufLeadTime: 3,
+        batchSize: 10,
+      },
+      active: true,
+    });
+
+    // Create Manufacturing Orders
+    activeMo = await ManufacturingOrder.create({
+      tenantId,
+      header: {
+        name: "WH/MO/2026/001",
+        productId: finishedLens._id,
+        quantity: 50,
+        bomId: sampleBom._id,
+        scheduledDate: new Date("2026-11-20"),
+        responsibleId: prodMgrUserId,
+      },
+      components_tab: [
+        { productId: rawPoly._id, toConsume: 100, consumed: 40 },
+        { productId: rawCoating._id, toConsume: 50, consumed: 10 },
+      ],
+      miscellaneous: {
+        source: "SO-2026-901",
+        notes: "High priority optical export batch",
+        projectId: "PROJECT-OPT-01",
+      },
+      status: "approved",
+      productionStatus: "in_production",
+      materialReservation: { isFullyReserved: false },
+      reworkCount: 1,
+    });
+
+    forecastMo = await ManufacturingOrder.create({
+      tenantId,
+      header: {
+        name: "WH/MO/2026/002",
+        productId: finishedLens._id,
+        quantity: 100,
+        scheduledDate: new Date("2026-12-05"),
+      },
+      status: "draft",
+      productionStatus: "demand_forecast",
+    });
+
+    finishedMo = await ManufacturingOrder.create({
+      tenantId,
+      header: {
+        name: "WH/MO/2026/003",
+        productId: finishedLens._id,
+        quantity: 80,
+      },
+      status: "closed",
+      productionStatus: "finished",
+      finishedAt: new Date(),
+    });
+
+    qcMo = await ManufacturingOrder.create({
+      tenantId,
+      header: {
+        name: "WH/MO/2026/004",
+        productId: finishedLens._id,
+        quantity: 25,
+      },
+      status: "approved",
+      productionStatus: "qc_pending",
+      qcDetails: { result: "passed", defectRate: 2 },
+    });
+
+    reworkMo = await ManufacturingOrder.create({
+      tenantId,
+      header: {
+        name: "WH/MO/2026/005",
+        productId: finishedLens._id,
+        quantity: 15,
+      },
+      status: "approved",
+      productionStatus: "rework",
+      reworkCount: 2,
+    });
+
+    foreignMo = await ManufacturingOrder.create({
+      tenantId: otherTenant,
+      header: {
+        name: "WH/MO/FOREIGN/999",
+        productId: finishedLens._id,
+        quantity: 500,
+      },
+      productionStatus: "in_production",
+    });
+  });
+
+  const mScope = { tenantId, userId: prodMgrUserId, role: "manufacturing" };
+
+  it("looks up production orders with name search and status filter via manufacturing_lookup", async () => {
+    const res: any = await runReadTool("manufacturing_lookup", {
+      entity: "production_order",
+      name: "WH/MO/2026/001",
+    }, mScope);
+
+    expect(res.rows).toHaveLength(1);
+    expect(res.rows[0].name).toBe("WH/MO/2026/001");
+    expect(res.rows[0].quantity).toBe(50);
+    expect(res.rows[0].productionStatus).toBe("in_production");
+    expect(res.rows[0].source).toBe("SO-2026-901");
+    expect(res.rows[0].productId).toBe(String(finishedLens._id));
+    expect(res.rows[0].bomId).toBe(String(sampleBom._id));
+  });
+
+  it("filters production orders by productionStatus and totals quantities via sum operation", async () => {
+    const res: any = await runReadTool("manufacturing_lookup", {
+      entity: "production_order",
+      status: "in_production",
+    }, mScope);
+
+    expect(res.rows).toHaveLength(1);
+    expect(res.rows[0].name).toBe("WH/MO/2026/001");
+
+    const sumRes: any = await runReadTool("manufacturing_lookup", {
+      entity: "production_order",
+      operation: "sum",
+    }, mScope);
+
+    // 50 + 100 + 80 + 25 + 15 = 270
+    expect(sumRes.sum).toBe(270);
+    expect(sumRes.total).toBe(5);
+  });
+
+  it("looks up active work orders excluding planned and finished orders", async () => {
+    const res: any = await runReadTool("manufacturing_lookup", {
+      entity: "work_order",
+    }, mScope);
+
+    const orderNames = res.rows.map((r: any) => r.name);
+    expect(orderNames).toContain("WH/MO/2026/001"); // in_production
+    expect(orderNames).toContain("WH/MO/2026/004"); // qc_pending
+    expect(orderNames).toContain("WH/MO/2026/005"); // rework
+    expect(orderNames).not.toContain("WH/MO/2026/002"); // demand_forecast (excluded)
+    expect(orderNames).not.toContain("WH/MO/2026/003"); // finished (excluded)
+  });
+
+  it("looks up bills of materials (BOM) resolving linked finished product", async () => {
+    const res: any = await runReadTool("manufacturing_lookup", {
+      entity: "bom",
+      name: "BOM/POLY/2026/01",
+    }, mScope);
+
+    expect(res.rows).toHaveLength(1);
+    expect(res.rows[0].reference).toBe("BOM/POLY/2026/01");
+    expect(res.rows[0].bomType).toBe("mrp");
+    expect(res.rows[0].quantity).toBe(1);
+    expect(res.rows[0].productId).toBe(String(finishedLens._id));
+    expect(res.rows[0].flexibleConsumption).toBe("allowed");
+  });
+
+  it("looks up item BOMs via manufacturing_lookup", async () => {
+    const rawItem = await Item.create({
+      tenantId,
+      name: "Standard Lens Blank",
+      unit: "Pcs",
+      createdBy: prodMgrUserId,
+    });
+    await ItemBOM.create({
+      tenantId,
+      name: "Item Assembly Recipe",
+      bomNumber: "IBOM-001",
+      itemToProduceId: rawItem._id,
+      quantity: 5,
+      components: [{ itemId: rawItem._id, quantity: 5 }],
+      createdBy: prodMgrUserId,
+    });
+
+    const res: any = await runReadTool("manufacturing_lookup", {
+      entity: "item_bom",
+      name: "IBOM-001",
+    }, mScope);
+
+    expect(res.rows).toHaveLength(1);
+    expect(res.rows[0].bomNumber).toBe("IBOM-001");
+    expect(res.rows[0].quantity).toBe(5);
+  });
+
+  it("computes overall plant metrics via manufacturing_summary", async () => {
+    const res: any = await runReadTool("manufacturing_summary", {}, mScope);
+
+    expect(res.rows).toHaveLength(1);
+    const summary = res.rows[0];
+    expect(summary.totalOrders).toBe(5);
+    expect(summary.demandForecast).toBe(1);
+    expect(summary.inProduction).toBe(1);
+    expect(summary.qcPending).toBe(1);
+    expect(summary.rework).toBe(1);
+    expect(summary.activeWorkOrders).toBe(3); // inProduction (1) + qcPending (1) + rework (1)
+    expect(summary.finished).toBe(1);
+    expect(summary.totalBoms).toBe(1);
+  });
+
+  it("accurately counts active work orders across all six active stages (material_reserved, material_issued, in_production, qc_pending, rework, qc_failed) in lookup and summary", async () => {
+    // Clean slate for this test
+    await ManufacturingOrder.deleteMany({ tenantId });
+
+    // Fixtures for all six active stages
+    const activeStages = [
+      { name: "MO/STAGE/01", status: "material_reserved", qty: 10 },
+      { name: "MO/STAGE/02", status: "material_issued", qty: 20 },
+      { name: "MO/STAGE/03", status: "in_production", qty: 30 },
+      { name: "MO/STAGE/04", status: "qc_pending", qty: 40 },
+      { name: "MO/STAGE/05", status: "rework", qty: 50 },
+      { name: "MO/STAGE/06", status: "qc_failed", qty: 60 },
+    ];
+
+    // Non-active stages that must be strictly excluded from activeWorkOrders
+    const inactiveStages = [
+      { name: "MO/STAGE/PLAN", status: "demand_forecast", qty: 100 },
+      { name: "MO/STAGE/DONE", status: "finished", qty: 200 },
+      { name: "MO/STAGE/CANCEL", status: "cancelled", qty: 300 },
+    ];
+
+    for (const s of [...activeStages, ...inactiveStages]) {
+      await ManufacturingOrder.create({
+        tenantId,
+        header: {
+          name: s.name,
+          productId: finishedLens._id,
+          quantity: s.qty,
+        },
+        status: s.status === "finished" ? "closed" : s.status === "cancelled" ? "cancelled" : s.status === "demand_forecast" ? "draft" : "approved",
+        productionStatus: s.status,
+      });
+    }
+
+    // 1. manufacturing_lookup for work_order must return exactly the 6 active stages
+    const lookupRes: any = await runReadTool("manufacturing_lookup", {
+      entity: "work_order",
+    }, mScope);
+
+    expect(lookupRes.rows).toHaveLength(6);
+    const lookupNames = lookupRes.rows.map((r: any) => r.name);
+    for (const s of activeStages) {
+      expect(lookupNames).toContain(s.name);
+    }
+    expect(lookupNames).not.toContain("MO/STAGE/PLAN");
+    expect(lookupNames).not.toContain("MO/STAGE/DONE");
+    expect(lookupNames).not.toContain("MO/STAGE/CANCEL");
+
+    // 2. manufacturing_summary must report activeWorkOrders exactly equal to 6
+    const summaryRes: any = await runReadTool("manufacturing_summary", {}, mScope);
+    const summary = summaryRes.rows[0];
+
+    expect(summary.totalOrders).toBe(9); // 6 active + 1 forecast + 1 finished + 1 cancelled
+    expect(summary.activeWorkOrders).toBe(6); // EXACTLY the 6 active stages, counted once
+    expect(summary.demandForecast).toBe(1);
+    expect(summary.finished).toBe(1);
+  });
+
+  it("preserves legacy compatibility for records without productionStatus without double counting", async () => {
+    // Clean slate for this test
+    await ManufacturingOrder.deleteMany({ tenantId });
+
+    // 1. Legacy record with status="in_progress" and no productionStatus (qty: 10)
+    await ManufacturingOrder.collection.insertOne({
+      tenantId,
+      header: {
+        name: "MO/LEGACY/IN_PROG",
+        productId: finishedLens._id,
+        quantity: 10,
+      },
+      status: "in_progress",
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+
+    // 2. Legacy record with status="to_close" and null productionStatus (qty: 20)
+    await ManufacturingOrder.collection.insertOne({
+      tenantId,
+      header: {
+        name: "MO/LEGACY/TO_CLOSE",
+        productId: finishedLens._id,
+        quantity: 20,
+      },
+      status: "to_close",
+      productionStatus: null,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+
+    // 3. Modern active record with productionStatus="material_issued" (qty: 30)
+    await ManufacturingOrder.collection.insertOne({
+      tenantId,
+      header: {
+        name: "MO/MODERN/ISSUED",
+        productId: finishedLens._id,
+        quantity: 30,
+      },
+      status: "approved",
+      productionStatus: "material_issued",
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+
+    // 4. Overlapping record with BOTH productionStatus="in_production" AND status="in_progress" (qty: 40)
+    // Must be counted EXACTLY ONCE (no double counting)
+    await ManufacturingOrder.collection.insertOne({
+      tenantId,
+      header: {
+        name: "MO/DUAL/IN_PROD",
+        productId: finishedLens._id,
+        quantity: 40,
+      },
+      status: "in_progress",
+      productionStatus: "in_production",
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+
+    // 5. Inactive records that must NOT be counted as active work orders:
+    // a. Legacy draft (qty: 100)
+    await ManufacturingOrder.collection.insertOne({
+      tenantId,
+      header: { name: "MO/LEGACY/DRAFT", productId: finishedLens._id, quantity: 100 },
+      status: "draft",
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+    // b. Legacy done (qty: 200)
+    await ManufacturingOrder.collection.insertOne({
+      tenantId,
+      header: { name: "MO/LEGACY/DONE", productId: finishedLens._id, quantity: 200 },
+      status: "done",
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+    // c. Modern finished (qty: 300)
+    await ManufacturingOrder.collection.insertOne({
+      tenantId,
+      header: { name: "MO/MODERN/FINISHED", productId: finishedLens._id, quantity: 300 },
+      status: "closed",
+      productionStatus: "finished",
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+
+    // 1. manufacturing_lookup for work_order
+    const lookupRes: any = await runReadTool("manufacturing_lookup", {
+      entity: "work_order",
+    }, mScope);
+
+    expect(lookupRes.rows).toHaveLength(4);
+    const names = lookupRes.rows.map((r: any) => r.name);
+    expect(names).toContain("MO/LEGACY/IN_PROG");
+    expect(names).toContain("MO/LEGACY/TO_CLOSE");
+    expect(names).toContain("MO/MODERN/ISSUED");
+    expect(names).toContain("MO/DUAL/IN_PROD");
+    expect(names).not.toContain("MO/LEGACY/DRAFT");
+    expect(names).not.toContain("MO/LEGACY/DONE");
+    expect(names).not.toContain("MO/MODERN/FINISHED");
+
+    // 2. Sum operation on work_order to verify no double counting in aggregation
+    const sumRes: any = await runReadTool("manufacturing_lookup", {
+      entity: "work_order",
+      operation: "sum",
+    }, mScope);
+    expect(sumRes.sum).toBe(100);
+    expect(sumRes.total).toBe(4);
+
+    // 3. manufacturing_summary verification
+    const summaryRes: any = await runReadTool("manufacturing_summary", {}, mScope);
+    const summary = summaryRes.rows[0];
+
+    expect(summary.totalOrders).toBe(7);
+    expect(summary.activeWorkOrders).toBe(4); // 2 legacy + 1 modern + 1 dual (no double counting)
+    expect(summary.inProduction).toBe(3); // MO/LEGACY/IN_PROG + MO/MODERN/ISSUED + MO/DUAL/IN_PROD
+    expect(summary.qcPending).toBe(1); // MO/LEGACY/TO_CLOSE
+    expect(summary.demandForecast).toBe(1); // MO/LEGACY/DRAFT
+    expect(summary.finished).toBe(2); // MO/LEGACY/DONE + MO/MODERN/FINISHED
+  });
+
+  it("inspects production order details including component consumption and live inventory shortages", async () => {
+    const res: any = await runReadTool("production_order_details", {
+      order: "WH/MO/2026/001",
+    }, mScope);
+
+    expect(res.rows).toHaveLength(1);
+    const detail = res.rows[0];
+    expect(detail.orderName).toBe("WH/MO/2026/001");
+    expect(detail.finishedProduct).toBe("Precision Polycarbonate Lens");
+    expect(detail.productCode).toBe("LENS-POLY-01");
+    expect(detail.quantity).toBe(50);
+    expect(detail.productionStatus).toBe("in_production");
+    expect(detail.responsible).toBe("Production Head");
+    expect(detail.reworkCount).toBe(1);
+
+    // Verify stockScope communication
+    expect(detail.stockScope).toBe("tenant_wide");
+    expect(detail.stockScopeNote).toContain("tenant-wide inventory across all locations");
+
+    // Verify components tracking
+    expect(detail.components).toHaveLength(2);
+
+    // Component 1 (Monomer): toConsume=100, consumed=40, needed=60, onHand=150 -> shortage=0
+    const comp1 = detail.components.find((c: any) => c.productCode === "RAW-MONO-10");
+    expect(comp1).toBeDefined();
+    expect(comp1.toConsume).toBe(100);
+    expect(comp1.consumed).toBe(40);
+    expect(comp1.onHand).toBe(150);
+    expect(comp1.shortage).toBe(0);
+    expect(comp1.stockScope).toBe("tenant_wide");
+
+    // Component 2 (Coating): toConsume=50, consumed=10, needed=40, onHand=10 -> shortage=30!
+    const comp2 = detail.components.find((c: any) => c.productCode === "RAW-COAT-05");
+    expect(comp2).toBeDefined();
+    expect(comp2.toConsume).toBe(50);
+    expect(comp2.consumed).toBe(10);
+    expect(comp2.onHand).toBe(10);
+    expect(comp2.shortage).toBe(30);
+    expect(comp2.stockScope).toBe("tenant_wide");
+
+    expect(detail.componentsWithShortages).toBe(1);
+  });
+
+  it("inspects bill of materials recipe details and live inventory stock via bom_details", async () => {
+    const res: any = await runReadTool("bom_details", {
+      bom: "BOM/POLY/2026/01",
+    }, mScope);
+
+    expect(res.rows).toHaveLength(1);
+    const bDetail = res.rows[0];
+    expect(bDetail.reference).toBe("BOM/POLY/2026/01");
+    expect(bDetail.finishedProduct).toBe("Precision Polycarbonate Lens");
+    expect(bDetail.yieldQuantity).toBe(1);
+    expect(bDetail.flexibleConsumption).toBe("allowed");
+    expect(bDetail.manufLeadTimeDays).toBe(3);
+    expect(bDetail.stockScope).toBe("tenant_wide");
+    expect(bDetail.stockScopeNote).toContain("tenant-wide inventory across all locations");
+    expect(bDetail.components).toHaveLength(2);
+
+    const compPoly = bDetail.components.find((c: any) => c.productCode === "RAW-MONO-10");
+    expect(compPoly.quantityPerBatch).toBe(2);
+    expect(compPoly.onHand).toBe(150);
+    expect(compPoly.stockScope).toBe("tenant_wide");
+  });
+
+  it("returns clear errors on missing or invalid order and BOM references", async () => {
+    const badOrder: any = await runReadTool("production_order_details", {
+      order: "WH/MO/NONEXISTENT",
+    }, mScope);
+    expect(badOrder.error).toContain('No manufacturing order matching "WH/MO/NONEXISTENT" was found in your workspace.');
+
+    const badBom: any = await runReadTool("bom_details", {
+      bom: "BOM/NONEXISTENT",
+    }, mScope);
+    expect(badBom.error).toContain('No Bill of Materials matching "BOM/NONEXISTENT" was found in your workspace.');
+  });
+
+  it("enforces tenant isolation across all manufacturing reads (never exposes foreign orders or BOMs)", async () => {
+    const foreignLookup: any = await runReadTool("manufacturing_lookup", {
+      entity: "production_order",
+      name: "WH/MO/FOREIGN/999",
+    }, mScope);
+    expect(foreignLookup.rows).toHaveLength(0);
+
+    const foreignDetail: any = await runReadTool("production_order_details", {
+      orderId: String(foreignMo._id),
+    }, mScope);
+    expect(foreignDetail.error).toContain("No manufacturing order matching");
+
+    const foreignSummary: any = await runReadTool("manufacturing_summary", {}, {
+      tenantId: otherTenant,
+      userId: prodMgrUserId,
+      role: "manufacturing",
+    });
+    // In otherTenant, only foreignMo exists
+    expect(foreignSummary.rows[0].totalOrders).toBe(1);
+    expect(foreignSummary.rows[0].totalBoms).toBe(0);
+  });
+
+  it("enforces role gating (sales and HR roles cannot access manufacturing tools)", async () => {
+    const { toolSpecsFor } = await import("@/lib/ai/brain/catalogue");
+    const salesTools = (await toolSpecsFor({ tenantId, userId: salesUserId, role: "sales" })).map((t) => t.name);
+    expect(salesTools).not.toContain("manufacturing_lookup");
+    expect(salesTools).not.toContain("manufacturing_summary");
+    expect(salesTools).not.toContain("production_order_details");
+    expect(salesTools).not.toContain("bom_details");
+    expect(salesTools).not.toContain("create_production_order");
+
+    const hrTools = (await toolSpecsFor({ tenantId, userId: salesUserId, role: "hr" })).map((t) => t.name);
+    expect(hrTools).not.toContain("manufacturing_lookup");
+    expect(hrTools).not.toContain("create_production_order");
+
+    // Production staff and production manager CAN access manufacturing tools
+    const staffTools = (await toolSpecsFor({ tenantId, userId: prodStaffUserId, role: "production-staff" })).map((t) => t.name);
+    expect(staffTools).toContain("manufacturing_lookup");
+    expect(staffTools).toContain("manufacturing_summary");
+    expect(staffTools).toContain("production_order_details");
+    expect(staffTools).toContain("bom_details");
+    expect(staffTools).toContain("create_production_order");
+  });
+
+  it("lets manufacturing users reach the Brain from the manufacturing chat only while it is on", async () => {
+    const prevFlag = process.env.AI_BRAIN_ENABLED;
+    const conv = randomUUID();
+
+    try {
+      // Flag OFF
+      delete process.env.AI_BRAIN_ENABLED;
+      const off = await ask("Show active work orders", conv, asProductionMgr);
+      expect(off).toBeNull();
+
+      // Flag ON
+      process.env.AI_BRAIN_ENABLED = "true";
+      h.callModel.mockResolvedValueOnce(modelCalls({ name: "manufacturing_summary", args: {} }));
+      h.callModel.mockResolvedValueOnce(modelText("There are 2 active work orders currently on the shop floor."));
+
+      const on = await ask("Show active work orders", conv, asProductionMgr);
+      expect(on?.message).toBe("There are 2 active work orders currently on the shop floor.");
+    } finally {
+      process.env.AI_BRAIN_ENABLED = prevFlag;
+    }
+  });
+
+  const proposeOrder = async (args: Record<string, unknown>, conv = randomUUID(), opts: Parameters<typeof ask>[2] = asProductionMgr) => {
+    h.callModel.mockResolvedValueOnce(modelCalls({ name: "create_production_order", args }));
+    return { conv, reply: (await ask("xyzzy create production order", conv, opts))?.message ?? "" };
+  };
+
+  it("proposes a draft production order with preview, validates component requirements against BOM, and executes in demand_forecast with zero stock moves", async () => {
+    const { conv, reply } = await proposeOrder({
+      product: "Precision Polycarbonate Lens",
+      quantity: 35,
+      scheduledDate: "2026-11-20",
+      responsible: "Production Head",
+    });
+
+    expect(reply).toContain("Precision Polycarbonate Lens");
+    expect(reply).toContain("35");
+    expect(reply).toContain("Demand / Forecast");
+    expect(reply).toContain("BOM/POLY/2026/01");
+
+    // Verify preview dictionary directly
+    const { COMMAND_ACTIONS: actions } = await import("@/lib/ai/commandActions");
+    const previewRes = await actions.create_production_order.buildPreview({
+      product: "Precision Polycarbonate Lens",
+      quantity: 35,
+      scheduledDate: "2026-11-20",
+      responsible: "Production Head",
+    }, tenantId);
+
+    expect(previewRes.preview["Product to Produce"]).toContain("Precision Polycarbonate Lens (LENS-POLY-01)");
+    expect(previewRes.preview["Quantity to Produce"]).toBe("35 Pairs");
+    expect(previewRes.preview["Bill of Materials (BOM)"]).toBe("BOM/POLY/2026/01");
+    expect(previewRes.preview["Stage"]).toContain("Demand / Forecast");
+    expect(previewRes.preview["Scheduled Date"]).toBe("2026-11-20");
+    expect(previewRes.preview["Component Requirements"]).toContain("Optical Grade Monomer: 70 Kg");
+    expect(previewRes.preview["Component Requirements"]).toContain("Anti-Reflective Hydrophobic Coating: 35 Liters");
+    expect(previewRes.preview["Responsible Person"]).toContain("Production Head");
+    expect(previewRes.preview["Stock Posting"]).toContain("no stock reserved or issued");
+
+    // No MO created before confirmation
+    expect(await ManufacturingOrder.countDocuments({ tenantId, "header.quantity": 35 })).toBe(0);
+
+    // Confirm plan execution
+    const done = await ask("confirm plan", conv, asProductionMgr);
+    expect(done?.message).toMatch(/done and verified/i);
+
+    // Verify DB record
+    const created: any = await ManufacturingOrder.findOne({ tenantId, "header.quantity": 35 }).lean();
+    expect(created).toBeTruthy();
+    expect(String(created.header?.productId)).toBe(String(finishedLens._id));
+    expect(created.header?.quantity).toBe(35);
+    expect(created.productionStatus).toBe("demand_forecast");
+    expect(created.status).toBe("draft");
+    expect(created.components_tab).toHaveLength(2);
+
+    const compPoly = created.components_tab.find((c: any) => String(c.productId) === String(rawPoly._id));
+    const compCoat = created.components_tab.find((c: any) => String(c.productId) === String(rawCoating._id));
+    expect(compPoly.toConsume).toBe(70);
+    expect(compPoly.consumed).toBe(0);
+    expect(compCoat.toConsume).toBe(35);
+    expect(compCoat.consumed).toBe(0);
+
+    // Verify zero stock changes
+    const polyStock = await Stock.find({ tenantId, product: rawPoly._id }).lean();
+    expect(polyStock).toHaveLength(1);
+    expect(polyStock[0].quantity).toBe(150);
+
+    // Verify CrmAuditLog
+    const audit = await CrmAuditLog.findOne({
+      tenantId,
+      record_id: created._id,
+      record_type: "ManufacturingOrder",
+      action: "created",
+    }).lean();
+    expect(audit).toBeTruthy();
+    expect((audit as any)?.new_value).toContain("demand_forecast");
+  });
+
+  it("automatically resolves active BOM and responsible user when omitted", async () => {
+    const { conv, reply } = await proposeOrder({
+      product: "LENS-POLY-01",
+      quantity: 10,
+    });
+
+    expect(reply).toContain("BOM/POLY/2026/01");
+
+    const done = await ask("confirm plan", conv, asProductionMgr);
+    expect(done?.message).toMatch(/done and verified/i);
+
+    const created: any = await ManufacturingOrder.findOne({ tenantId, "header.quantity": 10 }).lean();
+    expect(created).toBeTruthy();
+    expect(String(created.header?.bomId)).toBe(String(sampleBom._id));
+    expect(String(created.header?.responsibleId)).toBe(prodMgrUserId);
+  });
+
+  it("rejects input with precheck validation errors (missing product, non-positive quantity, invalid date)", async () => {
+    const noProd = await proposeOrder({ quantity: 10 });
+    expect(noProd.reply).toContain("Which product would you like to produce?");
+
+    const zeroQty = await proposeOrder({ product: "LENS-POLY-01", quantity: 0 });
+    expect(zeroQty.reply).toContain("Quantity must be a positive number greater than zero.");
+
+    const negQty = await proposeOrder({ product: "LENS-POLY-01", quantity: -5 });
+    expect(negQty.reply).toContain("Quantity must be a positive number greater than zero.");
+
+    const strQty = await proposeOrder({ product: "LENS-POLY-01", quantity: "not-a-number" });
+    expect(strQty.reply).toContain("Quantity must be a positive number greater than zero.");
+
+    const badDate = await proposeOrder({ product: "LENS-POLY-01", quantity: 10, scheduledDate: "invalid-date-format" });
+    expect(badDate.reply).toContain('Invalid scheduled date: "invalid-date-format"');
+  });
+
+  it("rejects non-existent product, foreign-tenant product, and BOM/product mismatch at plan time", async () => {
+    const { COMMAND_ACTIONS: actions } = await import("@/lib/ai/commandActions");
+
+    // Non-existent product
+    await expect(actions.create_production_order.buildPreview({
+      product: "NON_EXISTENT_LENS_PRODUCT",
+      quantity: 10,
+    }, tenantId)).rejects.toThrow(/No product matching/);
+
+    // Foreign-tenant product
+    await Product.create({
+      tenantId: otherTenant,
+      createdBy: prodMgrUserId,
+      header: { name: "Other Tenant Secret Lens", sale_ok: true, purchase_ok: false, can_be_expensed: false },
+      tab_general_information: { type: "consu", default_code: "OTHER-LENS" },
+    });
+    await expect(actions.create_production_order.buildPreview({
+      product: "Other Tenant Secret Lens",
+      quantity: 10,
+    }, tenantId)).rejects.toThrow(/No product matching/);
+
+    // BOM / Product mismatch
+    await Product.create({
+      tenantId,
+      createdBy: prodMgrUserId,
+      header: { name: "Different Frame Accessory", sale_ok: true, purchase_ok: false, can_be_expensed: false },
+      tab_general_information: { type: "consu", default_code: "FRAME-01" },
+    });
+    await expect(actions.create_production_order.buildPreview({
+      product: "FRAME-01",
+      bom: "BOM/POLY/2026/01",
+      quantity: 10,
+    }, tenantId)).rejects.toThrow(/is for product "Precision Polycarbonate Lens", not for "Different Frame Accessory"/);
+  });
+
+  it("enforces role gating (unauthorized roles cannot execute create_production_order)", async () => {
+    const { COMMAND_ACTIONS: actions } = await import("@/lib/ai/commandActions");
+    await actions.create_production_order.buildPreview({
+      product: "Precision Polycarbonate Lens",
+      quantity: 15,
+    }, tenantId);
+
+    // Sales role cannot execute
+    await expect(actions.create_production_order.execute({
+      product: "Precision Polycarbonate Lens",
+      quantity: 15,
+    }, tenantId, salesUserId)).rejects.toThrow(/Unauthorized: your role does not have permission/);
+  });
+
+  it("cancels proposal without creating records when user cancels plan", async () => {
+    const countBefore = await ManufacturingOrder.countDocuments({ tenantId });
+    const { conv } = await proposeOrder({
+      product: "Precision Polycarbonate Lens",
+      quantity: 99,
+    });
+
+    const cancelled = await ask("cancel plan", conv, asProductionMgr);
+    expect(cancelled?.message).toMatch(/plan.*cancelled/i);
+
+    const countAfter = await ManufacturingOrder.countDocuments({ tenantId });
+    expect(countAfter).toBe(countBefore);
+  });
+
+  it("enforces idempotency / run-once protection on repeated plan confirmation", async () => {
+    const { conv } = await proposeOrder({
+      product: "Precision Polycarbonate Lens",
+      quantity: 42,
+    });
+
+    const done1 = await ask("confirm plan", conv, asProductionMgr);
+    expect(done1?.message).toMatch(/done and verified/i);
+
+    const count1 = await ManufacturingOrder.countDocuments({ tenantId, "header.quantity": 42 });
+    expect(count1).toBe(1);
+
+    // Confirming again must NOT create another order
+    const done2 = await ask("confirm plan", conv, asProductionMgr);
+    expect(done2?.message).toMatch(/There's no plan waiting for confirmation|already.*(executed|completed)|nothing.*to.*run/i);
+
+    const count2 = await ManufacturingOrder.countDocuments({ tenantId, "header.quantity": 42 });
+    expect(count2).toBe(1);
+  });
+
+  it("verifies created order via verify helper and rejects foreign or non-forecast orders", async () => {
+    const { WRITE_TOOLS } = await import("@/lib/ai/brain/catalogue");
+    const verify = WRITE_TOOLS.create_production_order.verify;
+
+    // Forecast order in tenant verified
+    expect(await verify(String(forecastMo._id), {}, tenantId)).toBe(true);
+    expect(await verify("WH/MO/2026/002", {}, tenantId)).toBe(true);
+
+    // Foreign order rejected
+    expect(await verify(String(forecastMo._id), {}, otherTenant)).toBe(false);
+
+    // Active (non-forecast) order rejected
+    expect(await verify(String(activeMo._id), {}, tenantId)).toBe(false);
+
+    // Non-existent order rejected
+    expect(await verify("WH/MO/NONEXISTENT", {}, tenantId)).toBe(false);
+  });
+
+  it("enforces authentication context, tenant isolation, and author verification in createProductionOrderViaRoute", async () => {
+    const { createProductionOrderViaRoute } = await import("@/lib/ai/brain/routeAdapter");
+
+    const validBody = {
+      header: {
+        productId: String(finishedLens._id),
+        quantity: 12,
+        bomId: String(sampleBom._id),
+      },
+      components_tab: [
+        { productId: rawPoly._id, toConsume: 24, consumed: 0 },
+      ],
+      productionStatus: "demand_forecast",
+      status: "draft",
+    };
+
+    // 1. Unauthenticated session check (when auth() returns null)
+    h.auth.mockResolvedValueOnce(null);
+    await expect(createProductionOrderViaRoute(validBody, { tenantId, userId: prodMgrUserId }))
+      .rejects.toThrow(/Unauthorized|permissions/i);
+
+    // 2. Tenant isolation check (when auth() returns a different tenant than scope.tenantId)
+    h.auth.mockResolvedValueOnce({
+      user: { tenantId: otherTenant, id: prodMgrUserId, role: "manufacturing", userRole: "production-manager" },
+    });
+    await expect(createProductionOrderViaRoute(validBody, { tenantId, userId: prodMgrUserId }))
+      .rejects.toThrow(/different workspace/i);
+
+    // 3. User session mismatch check (when auth() returns a different user than scope.userId)
+    const strangerUserId = new mongoose.Types.ObjectId().toString();
+    h.auth.mockResolvedValueOnce({
+      user: { tenantId, id: strangerUserId, role: "manufacturing", userRole: "production-manager" },
+    });
+    await expect(createProductionOrderViaRoute(validBody, { tenantId, userId: prodMgrUserId }))
+      .rejects.toThrow(/different workspace or session/i);
+
+    // 4. Parameter manipulation check: tampering with body.tenantId does NOT override route's session tenant
+    h.auth.mockResolvedValueOnce({
+      user: { tenantId, id: prodMgrUserId, role: "manufacturing", userRole: "production-manager" },
+    });
+    const tamperedBody = {
+      ...validBody,
+      tenantId: otherTenant, // attacker tries to inject otherTenant into body
+    };
+    const order = await createProductionOrderViaRoute(tamperedBody, { tenantId, userId: prodMgrUserId });
+    expect(order).toBeTruthy();
+    expect(String(order._id)).toBeDefined();
+
+    // Verify in database: order was strictly saved under tenantId, NOT otherTenant!
+    const savedOrder: any = await ManufacturingOrder.findById(order._id).lean();
+    expect(savedOrder.tenantId).toBe(tenantId);
+    expect(savedOrder.tenantId).not.toBe(otherTenant);
+    expect(savedOrder.chatter?.[0]?.authorId?.toString()).toBe(prodMgrUserId);
+  });
+
+  it("handles post-create verification failure: warns of uncertain outcome and NEVER claims nothing changed", async () => {
+    const { WRITE_TOOLS } = await import("@/lib/ai/brain/catalogue");
+    const origVerify = WRITE_TOOLS.create_production_order.verify;
+
+    // Simulate verification failing after successful database write (e.g. replica lag or verification timeout)
+    WRITE_TOOLS.create_production_order.verify = async () => false;
+
+    try {
+      const { conv } = await proposeOrder({
+        product: "Precision Polycarbonate Lens",
+        quantity: 55,
+      });
+
+      const result = await ask("confirm plan", conv, asProductionMgr);
+
+      // 1. Must report an uncertain outcome and warn the user to check records
+      expect(result?.message).toContain("Execution stopped with an uncertain outcome. Changes may have been saved in your workspace — please check your records before retrying:");
+      expect(result?.message).toContain("it ran, but the result could not be verified in the database — please check your records before retrying");
+
+      // 2. Must NEVER claim "Nothing was changed"
+      expect(result?.message).not.toContain("Nothing was changed");
+
+      // 3. Database write DID succeed in reality
+      const mo = await ManufacturingOrder.findOne({ tenantId, "header.quantity": 55 }).lean();
+      expect(mo).toBeTruthy();
+
+      // 4. Run-once protection is preserved: proposal is marked EXECUTED and cannot be run again
+      const proposal: any = await AiCommandProposal.findOne({ tenantId, actionType: "ai_plan", "params.conversationId": conv }).lean();
+      expect(proposal.status).toBe("executed");
+
+      const secondRun = await ask("confirm plan", conv, asProductionMgr);
+      expect(secondRun?.message).toMatch(/There's no plan waiting for confirmation/i);
+    } finally {
+      WRITE_TOOLS.create_production_order.verify = origVerify;
+    }
+  });
+
+  it("performs read-back reconciliation on response parse failure using stable idempotency key", async () => {
+    const { createProductionOrderViaRoute } = await import("@/lib/ai/brain/routeAdapter");
+    const testIdemKey = `idem-parse-test-${randomUUID()}`;
+
+    const validBody = {
+      header: {
+        productId: String(finishedLens._id),
+        quantity: 18,
+        bomId: String(sampleBom._id),
+      },
+      components_tab: [
+        { productId: rawPoly._id, toConsume: 36, consumed: 0 },
+      ],
+      miscellaneous: {
+        source: `AI-PLAN-${testIdemKey}`,
+      },
+      demandSource: {
+        type: "forecast",
+        referenceId: testIdemKey,
+      },
+      productionStatus: "demand_forecast",
+      status: "draft",
+    };
+
+    h.auth.mockResolvedValueOnce({
+      user: { tenantId, id: prodMgrUserId, role: "manufacturing", userRole: "production-manager" },
+    });
+
+    // Mock Response.prototype.json to simulate response stream / parsing failure after DB write
+    const origJson = Response.prototype.json;
+    Response.prototype.json = async function () {
+      throw new SyntaxError("Unexpected token in JSON at position 0");
+    };
+
+    try {
+      // Despite json() parsing failing, read-back reconciliation resolves the created order by idempotencyKey
+      const order = await createProductionOrderViaRoute(validBody, { tenantId, userId: prodMgrUserId }, testIdemKey);
+      expect(order).toBeTruthy();
+      expect(order.header?.quantity).toBe(18);
+
+      const savedMo = await ManufacturingOrder.findOne({ tenantId, "demandSource.referenceId": testIdemKey }).lean<any>();
+      expect(savedMo).toBeTruthy();
+      expect(String(savedMo._id)).toBe(String(order._id));
+    } finally {
+      Response.prototype.json = origJson;
+    }
+  });
+
+  it("throws uncertain error when response parsing fails without recoverable idempotency key", async () => {
+    const { createProductionOrderViaRoute } = await import("@/lib/ai/brain/routeAdapter");
+
+    const validBody = {
+      header: {
+        productId: String(finishedLens._id),
+        quantity: 19,
+        bomId: String(sampleBom._id),
+      },
+      components_tab: [
+        { productId: rawPoly._id, toConsume: 38, consumed: 0 },
+      ],
+      productionStatus: "demand_forecast",
+      status: "draft",
+    };
+
+    h.auth.mockResolvedValueOnce({
+      user: { tenantId, id: prodMgrUserId, role: "manufacturing", userRole: "production-manager" },
+    });
+
+    const origJson = Response.prototype.json;
+    Response.prototype.json = async function () {
+      throw new SyntaxError("Unexpected token in JSON at position 0");
+    };
+
+    try {
+      let threw: any;
+      try {
+        await createProductionOrderViaRoute(validBody, { tenantId, userId: prodMgrUserId });
+      } catch (err) {
+        threw = err;
+      }
+      expect(threw).toBeTruthy();
+      expect(threw.isUncertain).toBe(true);
+      expect(threw.message).toMatch(/Order creation response could not be parsed/i);
+    } finally {
+      Response.prototype.json = origJson;
+    }
+  });
+
+  it("prevents duplicate creation on retry via pre-execution read-back reconciliation", async () => {
+    const { COMMAND_ACTIONS: actions } = await import("@/lib/ai/commandActions");
+    const testIdemKey = `idem-dup-prevention-${randomUUID()}`;
+
+    h.auth.mockResolvedValue({
+      user: { tenantId, id: prodMgrUserId, role: "manufacturing", userRole: "production-manager" },
+    });
+
+    const params = {
+      product: "Precision Polycarbonate Lens",
+      quantity: 22,
+      idempotencyKey: testIdemKey,
+    };
+
+    // First execution: creates the order
+    const firstExec = await actions.create_production_order.execute(params, tenantId, prodMgrUserId);
+    expect(firstExec.resultRef).toBeDefined();
+
+    const countAfterFirst = await ManufacturingOrder.countDocuments({
+      tenantId,
+      $or: [
+        { "miscellaneous.source": `AI-PLAN-${testIdemKey}` },
+        { "demandSource.referenceId": testIdemKey },
+      ],
+    });
+    expect(countAfterFirst).toBe(1);
+
+    // Second execution (e.g. retry after uncertain outcome or connection drop)
+    const secondExec = await actions.create_production_order.execute(params, tenantId, prodMgrUserId);
+    expect(secondExec.resultRef).toBe(firstExec.resultRef);
+
+    // Document count MUST remain exactly 1 — no duplicate was created
+    const countAfterSecond = await ManufacturingOrder.countDocuments({
+      tenantId,
+      $or: [
+        { "miscellaneous.source": `AI-PLAN-${testIdemKey}` },
+        { "demandSource.referenceId": testIdemKey },
+      ],
+    });
+    expect(countAfterSecond).toBe(1);
+  });
+
+  it("marks session-context mismatch as uncertain and confirms executor never reports nothing changed", async () => {
+    const { createProductionOrderViaRoute } = await import("@/lib/ai/brain/routeAdapter");
+
+    const validBody = {
+      header: {
+        productId: String(finishedLens._id),
+        quantity: 26,
+        bomId: String(sampleBom._id),
+      },
+      components_tab: [
+        { productId: rawPoly._id, toConsume: 52, consumed: 0 },
+      ],
+      productionStatus: "demand_forecast",
+      status: "draft",
+    };
+
+    const strangerUserId = new mongoose.Types.ObjectId().toString();
+    h.auth.mockResolvedValueOnce({
+      user: { tenantId, id: strangerUserId, role: "manufacturing", userRole: "production-manager" },
+    });
+
+    let threw: any;
+    try {
+      await createProductionOrderViaRoute(validBody, { tenantId, userId: prodMgrUserId });
+    } catch (err) {
+      threw = err;
+    }
+    expect(threw).toBeTruthy();
+    expect(threw.isUncertain).toBe(true);
+    expect(threw.message).toMatch(/different workspace or session/i);
+  });
+
+  it("accurately reports 'Nothing was changed' when a failure is definitely pre-write", async () => {
+    // Propose an order with invalid arguments that triggers a precheck failure during proposal
+    const { reply } = await proposeOrder({
+      product: "Precision Polycarbonate Lens",
+      quantity: -10, // Definite pre-write rejection
+    });
+
+    expect(reply).toContain("Quantity must be a positive number greater than zero.");
+    expect(reply).toContain("Nothing was changed.");
+    expect(await ManufacturingOrder.countDocuments({ tenantId, "header.quantity": -10 })).toBe(0);
+  });
+
+  it("guarantees atomic single-execution when two confirmations run concurrently on the same proposal", async () => {
+    const { conv } = await proposeOrder({
+      product: "Precision Polycarbonate Lens",
+      quantity: 67,
+    });
+
+    // Run two confirmPlan calls concurrently on the same pending proposal
+    const [res1, res2] = await Promise.allSettled([
+      ask("confirm plan", conv, asProductionMgr),
+      ask("confirm plan", conv, asProductionMgr),
+    ]);
+
+    // Exactly one must succeed, and the other must be rejected by the atomic proposal lock
+    const fulfilled = [res1, res2].filter((r) => r.status === "fulfilled" && (r as any).value?.message?.includes("done and verified"));
+    const lockedOut = [res1, res2].filter((r) => r.status === "rejected" && String((r as any).reason).includes("already being run") || (r.status === "fulfilled" && (r as any).value?.message?.includes("already")));
+
+    expect(fulfilled).toHaveLength(1);
+    expect(lockedOut.length).toBeGreaterThanOrEqual(1);
+
+    // Exactly one ManufacturingOrder was created in MongoDB — zero duplicates
+    const moCount = await ManufacturingOrder.countDocuments({ tenantId, "header.quantity": 67 });
+    expect(moCount).toBe(1);
+  });
+
+  it("guarantees single execution and prevents duplicate creation when two executions run concurrently with the same idempotencyKey", async () => {
+    const { COMMAND_ACTIONS: actions } = await import("@/lib/ai/commandActions");
+    const testIdemKey = `concurrent-idem-test-${randomUUID()}`;
+
+    h.auth.mockResolvedValue({
+      user: { tenantId, id: prodMgrUserId, role: "manufacturing", userRole: "production-manager" },
+    });
+
+    const params = {
+      product: "Precision Polycarbonate Lens",
+      quantity: 73,
+      idempotencyKey: testIdemKey,
+    };
+
+    // Run two executions concurrently using the exact same idempotencyKey
+    const [res1, res2] = await Promise.all([
+      actions.create_production_order.execute(params, tenantId, prodMgrUserId),
+      actions.create_production_order.execute(params, tenantId, prodMgrUserId),
+    ]);
+
+    // Both callers receive the exact same result reference
+    expect(res1.resultRef).toBeDefined();
+    expect(res2.resultRef).toBe(res1.resultRef);
+
+    // Exactly one ManufacturingOrder document was inserted in MongoDB
+    const moCount = await ManufacturingOrder.countDocuments({
+      tenantId,
+      $or: [
+        { "miscellaneous.source": `AI-PLAN-${testIdemKey}` },
+        { "demandSource.referenceId": testIdemKey },
+      ],
+    });
+    expect(moCount).toBe(1);
+  });
+
+  it("cleans up in-flight promise on rejection so subsequent retries are not stuck", async () => {
+    const { COMMAND_ACTIONS: actions } = await import("@/lib/ai/commandActions");
+    const testIdemKey = `in-flight-reject-test-${randomUUID()}`;
+
+    h.auth.mockResolvedValue({
+      user: { tenantId, id: prodMgrUserId, role: "manufacturing", userRole: "production-manager" },
+    });
+
+    const badParams = {
+      product: "Precision Polycarbonate Lens",
+      quantity: 10,
+      scheduledDate: "not-a-valid-date",
+      idempotencyKey: testIdemKey,
+    };
+
+    // First attempt rejects due to validation
+    await expect(actions.create_production_order.execute(badParams, tenantId, prodMgrUserId))
+      .rejects.toThrow(/Invalid scheduled date/i);
+
+    // Second attempt with fixed date must succeed — promise was cleaned up, not permanently rejected
+    const goodParams = {
+      product: "Precision Polycarbonate Lens",
+      quantity: 10,
+      scheduledDate: "2026-12-01",
+      idempotencyKey: testIdemKey,
+    };
+
+    const retryRes = await actions.create_production_order.execute(goodParams, tenantId, prodMgrUserId);
+    expect(retryRes.resultRef).toBeDefined();
+
+    const saved = await ManufacturingOrder.findById(retryRes.resultRef).lean<any>();
+    expect(saved).toBeTruthy();
+    expect(saved.demandSource?.referenceId).toBe(testIdemKey);
   });
 });

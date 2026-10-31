@@ -1,4 +1,6 @@
 import mongoose from "mongoose";
+import connectDB from "@/lib/db";
+import ManufacturingOrder from "@/models/manufacturing/ManufacturingOrder";
 import { requireCommandAccess } from "@/lib/ai/commandAccess";
 import { ErpToolError } from "@/lib/ai/erpQuery";
 
@@ -177,6 +179,172 @@ export async function createJournalEntryViaRoute(body: Record<string, unknown>, 
     throw new ErpToolError("BUSINESS_RULE", "The journal entry was saved under a different session; please check it.", 409);
   }
   return json as { _id: string; header: { name: string; journalType: string }; status: string; voucherStatus: string; totals?: any; lineIds?: any[] };
+}
+
+/**
+ * Review status of POST /api/hr/leave: session required, tenantId enforcement,
+ * validates employeeId within tenant, verifies leave balance, creates LeaveRequest with status PENDING.
+ * Approved.
+ */
+export async function createLeaveRequestViaRoute(body: Record<string, unknown>, scope: { tenantId: string; userId?: string }) {
+  const { POST } = await import("@/app/api/hr/leave/route");
+  const res = await POST(new Request("http://internal/api/hr/leave", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  }) as any);
+  const json: any = await res.json().catch(() => ({}));
+  if (res.status === 403) throw new ErpToolError("PERMISSION_DENIED", json?.error || "Your permissions don't allow creating leave requests.", 403);
+  if (!res.ok || (!json?.leave && !json?._id)) {
+    throw new ErpToolError("BUSINESS_RULE", json?.error || "The leave request could not be created.", 400);
+  }
+  const leave = json.leave || json;
+  if (String(leave.tenantId) !== scope.tenantId) {
+    throw new ErpToolError("BUSINESS_RULE", "The leave request was saved under a different workspace; please check it.", 409);
+  }
+  return leave as { _id: string; employeeId: string; leaveType: string; status: string; totalDays: number };
+}
+
+/**
+ * Review status of POST /api/projects: session required, tenantId enforcement,
+ * creates Project with name, description, status, priority, progress, startDate, dueDate, ownerId, members.
+ * Approved.
+ */
+export async function createProjectViaRoute(body: Record<string, unknown>, scope: { tenantId: string; userId?: string }) {
+  const { POST } = await import("@/app/api/projects/route");
+  const res = await POST(new Request("http://internal/api/projects", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  }) as any);
+  const json: any = await res.json().catch(() => ({}));
+  if (res.status === 403) throw new ErpToolError("PERMISSION_DENIED", json?.message || "Your permissions don't allow creating projects.", 403);
+  if (!res.ok || !json?.data?._id) {
+    throw new ErpToolError("BUSINESS_RULE", json?.message || "The project could not be created.", 400);
+  }
+  if (String(json.data.tenantId) !== scope.tenantId) {
+    throw new ErpToolError("BUSINESS_RULE", "The project was saved under a different workspace; please check it.", 409);
+  }
+  return json.data as { _id: string; name: string; status: string; priority: string; progress: number };
+}
+
+/**
+ * Review status of PUT /api/projects/[id]: session required, tenantId enforcement,
+ * updates allowlisted project fields (name, description, status, priority, progress, startDate, dueDate, ownerId, members).
+ * Approved.
+ */
+export async function updateProjectViaRoute(id: string, body: Record<string, unknown>, scope: { tenantId: string; userId?: string }) {
+  const { PUT } = await import("@/app/api/projects/[id]/route");
+  const res = await PUT(new Request(`http://internal/api/projects/${id}`, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  }) as any, { params: Promise.resolve({ id }) });
+  const json: any = await res.json().catch(() => ({}));
+  if (res.status === 403) throw new ErpToolError("PERMISSION_DENIED", json?.message || "Your permissions don't allow updating projects.", 403);
+  if (res.status === 404) throw new ErpToolError("BUSINESS_RULE", "Project not found.", 404);
+  if (!res.ok || !json?.data?._id) {
+    throw new ErpToolError("BUSINESS_RULE", json?.message || "The project could not be updated.", 400);
+  }
+  if (String(json.data.tenantId) !== scope.tenantId) {
+    throw new ErpToolError("BUSINESS_RULE", "The project was saved under a different workspace; please check it.", 409);
+  }
+  return json.data as { _id: string; name: string; status: string; priority: string; progress: number };
+}
+
+/**
+ * Review status of POST /api/inventory/operations/manufacturing: session required, tenantId enforcement,
+ * creates ManufacturingOrder in demand_forecast stage with header, components_tab, and miscellaneous.
+ * Does not reserve stock, does not move inventory, does not create ledger postings.
+ * Approved.
+ */
+export async function createProductionOrderViaRoute(
+  body: Record<string, unknown>,
+  scope: { tenantId: string; userId?: string },
+  idempotencyKey?: string,
+) {
+  const reqHeaders: Record<string, string> = { "content-type": "application/json" };
+  try {
+    const { headers } = await import("next/headers");
+    const h = await headers();
+    const cookie = h.get("cookie");
+    if (cookie) reqHeaders["cookie"] = cookie;
+    const authHeader = h.get("authorization");
+    if (authHeader) reqHeaders["authorization"] = authHeader;
+  } catch {
+    // Outside active Next.js request context (e.g. tests or standalone execution)
+  }
+
+  const { POST } = await import("@/app/api/inventory/operations/manufacturing/route");
+  const res = await POST(new Request("http://internal/api/inventory/operations/manufacturing", {
+    method: "POST",
+    headers: reqHeaders,
+    body: JSON.stringify(body),
+  }) as any);
+
+  let json: any;
+  try {
+    json = await res.json();
+  } catch (parseErr) {
+    // Response parsing failed after the route handler executed.
+    // Read-back reconciliation: check if the order was created in MongoDB before throwing.
+    if (idempotencyKey) {
+      await connectDB();
+      const reconciled = await ManufacturingOrder.findOne({
+        tenantId: scope.tenantId,
+        $or: [
+          { "miscellaneous.source": `AI-PLAN-${idempotencyKey}` },
+          { "demandSource.referenceId": idempotencyKey },
+        ],
+      }).lean<any>();
+      if (reconciled) {
+        return reconciled as {
+          _id: string;
+          header: { name: string; productId: string; quantity: number; bomId?: string; scheduledDate?: Date; responsibleId?: string };
+          productionStatus: string;
+          status: string;
+        };
+      }
+    }
+    const err = new ErpToolError("BUSINESS_RULE", "Order creation response could not be parsed; please check your records before retrying.", 500);
+    (err as any).isUncertain = true;
+    throw err;
+  }
+
+  if (res.status === 401 || res.status === 403) {
+    throw new ErpToolError("PERMISSION_DENIED", json?.error || "Your permissions don't allow creating production orders.", res.status);
+  }
+  if (!res.ok || !json?.order?._id) {
+    if (idempotencyKey) {
+      await connectDB();
+      const reconciled = await ManufacturingOrder.findOne({
+        tenantId: scope.tenantId,
+        $or: [
+          { "miscellaneous.source": `AI-PLAN-${idempotencyKey}` },
+          { "demandSource.referenceId": idempotencyKey },
+        ],
+      }).lean<any>();
+      if (reconciled) {
+        return reconciled as any;
+      }
+    }
+    const err = new ErpToolError("BUSINESS_RULE", json?.error || "The manufacturing order could not be created.", res.status || 400);
+    if (res.status >= 500) {
+      (err as any).isUncertain = true;
+    }
+    throw err;
+  }
+  if (String(json.order.tenantId) !== scope.tenantId || (scope.userId && json.order.chatter?.[0]?.authorId && String(json.order.chatter[0].authorId) !== scope.userId)) {
+    const err = new ErpToolError("BUSINESS_RULE", "The manufacturing order was saved under a different workspace or session; please check it.", 409);
+    (err as any).isUncertain = true;
+    throw err;
+  }
+  return json.order as {
+    _id: string;
+    header: { name: string; productId: string; quantity: number; bomId?: string; scheduledDate?: Date; responsibleId?: string };
+    productionStatus: string;
+    status: string;
+  };
 }
 
 export async function getCustomerViaRoute(customerId: unknown, scope: BrainScope) {

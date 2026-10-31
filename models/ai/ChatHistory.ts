@@ -7,7 +7,8 @@ export type AiModule =
   | "sales"
   | "inventory"
   | "manufacturing"
-  | "crm";
+  | "crm"
+  | "projects";
 
 export interface IChatMessage {
   role: "user" | "assistant";
@@ -50,7 +51,7 @@ const ChatMessageSchema = new Schema({
 });
 
 const AI_MODULES: AiModule[] = [
-  "admin", "finance", "hr", "sales", "inventory", "manufacturing", "crm",
+  "admin", "finance", "hr", "sales", "inventory", "manufacturing", "crm", "projects",
 ];
 
 const ChatHistorySchema: Schema<IChatHistory> = new Schema(

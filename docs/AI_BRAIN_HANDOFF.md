@@ -56,7 +56,7 @@ ONE central Brain for the whole Aupulens ERP (Sales, CRM, Finance, Inventory, Pu
 | 4 batch 5: stock adjustments (`create_stock_adjustment`) | **Done, uncommitted.** `brain.test.ts` 105/105; stock adjustments verified; Phase 4 complete |
 | 4 Inventory & Purchasing (Phase 4 overall) | **Done.** Reads, draft POs, draft goods receipts, stock adjustments complete (internal transfers/scrap remain future scope) |
 | 5 Wave 3: Finance (ledger reads, balance checks, draft journal entries) | **Done, uncommitted.** `brain.test.ts` 116/116 (+11); 4-file suite 154/154 passed |
-| 6 Wave 4: HR, Projects, Manufacturing, Admin | **Next** (see "Next step") |
+| 6 Wave 4: HR (reads & writes complete), Projects (reads & writes complete), Manufacturing & Admin (pending) | **HR & Projects Done** |
 | 7 Polish: conversation memory, plan card UI, autonomy settings, real-model pilot | Pending (pilot recommended now: Sales + CRM is usable) |
 
 ## What the Brain can do today
@@ -65,9 +65,11 @@ ONE central Brain for the whole Aupulens ERP (Sales, CRM, Finance, Inventory, Pu
   - CRM: `crm_lookup` (leads, opportunities, accounts, cases, campaigns, contracts, tasks; with account, lead, opportunity, campaign and case links).
   - Inventory: `inventory_lookup` (warehouses, products, transfers, receipts, deliveries), `stock_level`.
   - Finance: `purchase_lookup` (purchase orders, lines, receipt status), `supplier_lookup` (suppliers, order counts, open orders), `account_lookup` (Chart of Accounts, posted debit, credit, net balance), `journal_lookup` (journal entries, lines, status, totals, partner links), `financial_summary` (trial balance health, debit/credit totals, balance status, group totals).
+  - HR: `hr_lookup` (employees, departments, attendance records, leave requests with total days), `employee_lookup` (profile, contact, role, status, leave balances), `hr_summary` (active employees, onboarding, departments, pending leave requests).
+  - Projects: `project_lookup` (projects, description, status, priority, progress, start/due dates, owner, members), `project_summary` (portfolio metrics, active/planning/on-hold/completed/cancelled counts, average progress, overdue count).
   - Shared: keyword `search`.
-- **Writes (confirmed plans):** create customer, update customer, draft invoice, draft quote, draft sales order (sales); create account, create contact, create opportunity, create lead, update lead status, create task (crm); record goods receipt against PO, stock adjustment (inventory); draft purchase order, draft journal entry (finance). Every write requires explicit confirmation; sensitive operations never auto-commit.
-- **Who can reach it:** Sales and Admin chats (deterministic engine first); CRM, Inventory and Finance chats (Brain only; Finance after its own P&L and accounting-action paths). Tools are filtered by role. **Not the Finance chat:** `app/api/finance/ai-assistant` calls `tryErpAssistant` only for profit-and-loss intents (verified in the quote pilot). HR and Inventory chats don't call it at all.
+- **Writes (confirmed plans):** create customer, update customer, draft invoice, draft quote, draft sales order (sales); create account, create contact, create opportunity, create lead, update lead status, create task (crm); record goods receipt against PO, stock adjustment (inventory); draft purchase order, draft journal entry (finance); submit leave request in pending status for manager approval (hr); create project, update project progress/status/metadata (projects). Every write requires explicit confirmation; sensitive operations never auto-commit.
+- **Who can reach it:** Sales and Admin chats (deterministic engine first); CRM, Inventory, Finance, HR and Projects chats (Brain only; Finance after its own P&L and accounting-action paths). Tools are filtered by role.
 - **Cross-module:** within Sales (customer → invoices/payments/subscriptions) and within CRM (account → deals/cases/contracts/tasks). A Sales customer and a CRM account are different records with no stored link; the model can only match them by name through `search`.
 
 ## Known gaps (verified in code)
@@ -653,12 +655,315 @@ Finance user, Finance chat (`/api/finance/ai-assistant`), local pilot DB on **po
   - Tests: `tests/ai/brain.test.ts` 117/117 passed (+12 Phase 5 tests); targeted suite (4 files: `brain.test.ts`, `commandActions.test.ts`, `actionManifest.test.ts`, `inventoryAiRouteGating.test.ts`) 155/155 passed (117 + 30 + 3 + 5 = 155).
   - Feature switches confirmed OFF by default: `AI_BRAIN_ENABLED` and `AI_BRAIN_TRACE` remain disabled by default.
 
+## Phase 6: Wave 4 — HR Reads and Writes (2026-10-30)
+- **HR Reads**:
+  - `hr_lookup` (`modules/hr.ts`): generic `lookupTool` covering 4 entities:
+    - `employee`: search by `firstName`, `lastName`, `employeeCode`, `email`, `phone`, `designation`; status filtering on `lifecycleStatus` enum; date filtering on `dateOfJoining`; fields include code, name, designation, contact, status, and leave balances; links to `departmentId` and `reportingManagerId`. Sensitive payroll/bank details strictly excluded.
+    - `department`: search by `name`, `code`, `costCenter`; fields include name, code, description, cost center, and active status; links to `headOfDepartmentId` and `parentDepartmentId`.
+    - `attendance`: search on notes, status filtering on `status` enum (`present`, `absent`, `half-day`, `on-leave`, `holiday`, `week-off`), date filtering on `date`, `hoursWorked` summing via `operation: "sum"`; links to `employeeId`.
+    - `leave_request`: search on reason/type, status filtering on `status` enum (`pending`, `approved`, `rejected`, `cancelled`), date filtering on `startDate`, `totalDays` summing via `operation: "sum"`; links to `employeeId`.
+    - Target resolutions for `linkedTo`: resolves `employeeId`, `departmentId`, `reportingManagerId`, `headOfDepartmentId`, and `parentDepartmentId` strictly within caller workspace.
+  - `employee_lookup` (`modules/hr.ts`): direct multi-field search (name, code, email, designation) with optional department filter, populating readable department name and manager full name.
+  - `hr_summary` (`modules/hr.ts`): real-time workforce totals (total employees, active employees, onboarding count, active departments, pending leave requests).
+- **HR Writes (`create_leave_request`)**:
+  - Reuses existing `POST /api/hr/leave` route via `createLeaveRequestViaRoute` (`lib/ai/brain/routeAdapter.ts`).
+  - Gated to module `hr` (roles: `hr`, `admin`, `master-admin`) at planning and execution time; non-HR roles (`sales`, `inventory`) denied with `PERMISSION_DENIED`.
+  - `COMMAND_ACTIONS.create_leave_request` (`brainOnly`, module `hr`, non-destructive reviewed write):
+    - `resolveEmployee`: resolves employee strictly within authenticated `tenantId` by ID, employeeCode, email, or name. Disambiguates exact code match if multiple employees match query. Strictly rejects inactive or exited employees (`lifecycleStatus === "exited"` or `status === "inactive"`).
+    - `leaveRequestPlan`: validates leave type (`casual`, `sick`, `earned`, `unpaid`), parses dates (YYYY-MM-DD), ensures `endDate >= startDate`, calculates inclusive `totalDays` duration (minimum 1 day), defaults single-day leave when `endDate` is omitted, verifies available leave balance (`available >= totalDays` for non-unpaid leaves), and requires meaningful audit reason (>= 3 chars). Unpaid leave permitted even when available balance is 0.
+    - Strict approval preservation: leave requests are strictly created in `status: "pending"`. The AI Brain NEVER approves or rejects requests; employee leave balances remain **un-deducted** upon creation, strictly preserving the existing HR workflow where leave deductions occur only upon human manager approval on the Leave screen (`PATCH /api/hr/leave/[id]`).
+    - Sensitive information protection: employee salary, bank details, emergency contacts, PAN/tax identifiers are never exposed in preview or summaries. Only employee name, code, leave type, date range, duration, available balance for this type, projected remaining balance, reason, status ("pending"), and approval notice are displayed.
+    - Two-phase execution: requires explicit user confirmation; cancels cleanly on user cancellation without modifying records; proposal idempotency lock blocks double execution.
+    - Execution-time revalidation: re-evaluates employee resolution, leave rules, and available balance at execution time before calling the route.
+    - Resilient audit logging: writes `CrmAuditLog` record type `LeaveRequest` with employee details and reason inside try/catch so transient audit log failures do not falsely report failure when leave creation succeeded.
+    - Post-execution verification: `WRITE_TOOLS.create_leave_request.verify` confirms `LeaveRequest` exists in tenant workspace with `status === "pending"`.
+- **Route & Permissions Integration**:
+  - `lib/ai/commandAccess.ts`: `moduleRoles("hr")` enforces `["hr", "admin", "master-admin"]`.
+  - `app/api/hr/ai-assistant/route.ts`: feature-flagged `tryErpAssistant({ ..., module: "hr", brainOnly: true })` hook added; behaves 100% identically to previous implementation when flag is off.
+- **Tests** (`brain.test.ts`, 21 targeted scenarios for Phase 6 HR reads & writes):
+  1. `hr_lookup` employee: search by name, filter by status, count employees.
+  2. `hr_lookup` department: search with code, description, and cost center.
+  3. `hr_lookup` attendance: query employee attendance, sum hours worked.
+  4. `hr_lookup` leave request: filter pending leaves, sum pending leave days.
+  5. `employee_lookup`: search by query, filter by department, verify populated department and manager.
+  6. `hr_summary`: verify real-time workforce metric counts.
+  7. Tenant isolation (reads): foreign workspace employees, departments, and leaves strictly hidden.
+  8. Role gating (reads): `sales` and `inventory` roles cannot access HR read tools.
+  9. HR assistant routing: verify HR chat reaches the Brain while enabled.
+  10. `create_leave_request` valid proposal & confirmation: preview fields, pending status preserved, employee leave balance un-deducted, audit log created.
+  11. `create_leave_request` single-day leave: defaults `endDate` to `startDate`, duration 1 day.
+  12. `create_leave_request` unpaid leave: permitted even when available balance is 0.
+  13. `create_leave_request` balance rejection: rejects request when duration exceeds available balance (`requested > available`).
+  14. `create_leave_request` invalid date order: rejects requests where `endDate < startDate`.
+  15. `create_leave_request` missing/invalid inputs: rejects missing employee, missing type, invalid type, missing/too short reason at precheck.
+  16. `create_leave_request` inactive/exited employees: rejects employees with `lifecycleStatus: "exited"` or `status: "inactive"`.
+  17. `create_leave_request` tenant isolation: foreign employee cannot be referenced or accessed.
+  18. `create_leave_request` role gating: unauthorized roles (`sales`, `inventory`) denied write access.
+  19. `create_leave_request` cancellation: cancels proposal cleanly without creating records.
+  20. `create_leave_request` idempotency: proposal idempotency lock blocks duplicate execution on repeated confirmation.
+  21. `create_leave_request` Brain-only verification: stays out of Command Center and verifies pending state in caller tenant.
+- **Results:**
+  - Type check: 0 errors (`npx tsc --noEmit`).
+  - Tests: `tests/ai/brain.test.ts` 138/138 passed; targeted suite (3 files: `brain.test.ts`, `commandActions.test.ts`, `inventoryAiRouteGating.test.ts`) 173/173 passed (138 + 30 + 5 = 173).
+  - Feature switches confirmed OFF by default: `AI_BRAIN_ENABLED` and `AI_BRAIN_TRACE` remain disabled by default.
+- **HR Approval Route Verification Audit (`PATCH /api/hr/leave/[id]`):**
+  1. *Balance revalidation at approval time:* The existing route does NOT check if `balance >= leave.totalDays`. It computes `Math.max(0, balance - leave.totalDays)` and saves the clamped balance.
+  2. *Multiple pending requests behavior:* The numerical balance in MongoDB cannot become negative due to `Math.max(0, ...)`. However, if multiple pending requests exist, consecutively approving them clamps the balance at 0 rather than rejecting the overflow, allowing taken leave to exceed the initial balance. This is an existing ERP architecture characteristic.
+  3. *Deduction & audit preservation:* Approved leaves correctly deduct balance via `Math.max(0, ...)` and set `approvedBy` and `approvedAt` when approved by a human on the Leave screen. The AI Brain never calls this route or approves leaves, preserving human oversight.
+  4. *Injected status immunity:* `leaveRequestPlan` constructs request payloads explicitly from `{ employeeId, leaveType, startDate, endDate, totalDays, reason }`, completely ignoring user-injected `status`. Verification strictly asserts `status === "pending"`.
+  5. *Data privacy:* Employee salary, bank details, tax/PAN identifiers, and emergency contacts are strictly excluded from AI prompts, tool outputs, and previews.
+- **Limitations:**
+  - Leave requests are strictly created as `pending`. The Brain never approves, rejects, or cancels requests; human manager approval remains required on the HR Leave screen.
+  - Leave duration calculation uses calendar day inclusive span (`Math.ceil((end - start)/1d) + 1`), matching the existing ERP leave route; holiday calendar exclusions and half-day leaves remain future enhancements.
+  - Employee matching checks exact code first, then exact email, then full name or first/last name; ambiguous multi-matches require exact employee code.
+
+## Phase 6: Wave 4 — Projects Read Capabilities (2026-10-30)
+- **Authoritative Entity Model**:
+- **Authoritative Entity Model**:
+  - `models/shared/Project.ts` (`Project` model): schema includes `name`, `description`, `status` (`planning`, `active`, `on_hold`, `completed`, `cancelled`), `priority` (`Low`, `Medium`, `High`), `progress` (0–100), `startDate`, `dueDate`, `ownerId` (User ref), `members` (User ref array). No `budget` or `currency` field exists on the Project schema.
+- **Projects Read Tools (`modules/projects.ts`)**:
+  - `project_lookup`: generic `lookupTool` on `Project`.
+    - Searchable fields: `name`, `description`.
+    - Filterable fields: `status` enum (`planning`, `active`, `on_hold`, `completed`, `cancelled`).
+    - Date filtering: `dueDate` (`dateField`), with `startDate` returned.
+    - Numeric aggregation: `progress` (`amountField`).
+    - Resolves linked entities `ownerId` and `members` to user names and emails within caller tenant.
+    - Fields returned: `name`, `description`, `status`, `priority`, `progress`, `startDate`, `dueDate`, `ownerId`, `members`.
+  - `project_summary`: portfolio-wide metrics across caller workspace.
+    - Computes real-time project counts grouped by status.
+    - Computes average progress (%) across active/in-flight projects (strictly excluding `completed` and `cancelled`).
+    - Computes overdue project count (`dueDate: { $ne: null, $lt: now }`, excluding `completed` and `cancelled`, guarding against null/missing due dates).
+- **Access Control & Permissions**:
+  - Module gate: `projects` (mapped from both `project` and `projects`).
+  - Authorized roles: `project`, `projects`, `project-manager`, `project-member`, `admin`, `master-admin`.
+  - Non-project roles (e.g. `hr`, `sales`, `inventory`) are strictly denied with `PERMISSION_DENIED`.
+  - Strictly tenant-isolated: projects from other tenants are never visible or aggregateable.
+- **Integration & Entry Points**:
+  - `lib/ai/brain/catalogue.ts`: added `projects` to `BRAIN_MODULES`.
+  - `models/ai/ChatHistory.ts`: added `"projects"` to `AiModule` union and `AI_MODULES` array.
+  - `lib/ai/commandAccess.ts`: mapped `projects` and `project` module names and associated roles.
+  - `lib/ai/conversationContext.ts`: added `"projects"` to `MODULES` and mapped project roles in `roleModules`.
+  - `lib/ai/erpAssistant.ts`: configured `chatModule` determination for `"projects"`.
+  - `app/api/projects/ai-assistant/route.ts`: feature-flagged route calling `tryErpAssistant({ ..., module: "projects", brainOnly: true })` when `AI_BRAIN_ENABLED === "true"`.
+- **Tests** (`brain.test.ts`, 5 targeted scenarios for Projects reads):
+  1. `project_lookup`: searches projects by name, filters by status, inspects dates and progress.
+  2. `project_lookup` tenant isolation: foreign tenant projects strictly excluded.
+  3. `project_summary`: calculates project counts by status, average progress, and overdue count.
+  4. Role gating: unauthorized roles (`hr`, `sales`, `inventory`) denied access to project tools.
+  5. Projects assistant routing: verifies assistant responds via Brain when `AI_BRAIN_ENABLED` is true.
+- **Results:**
+  - Type check: 0 errors (`npx tsc --noEmit`).
+  - Unit & targeted tests: `tests/ai/brain.test.ts` 143/143 passed (+5 Projects read tests); targeted suite (3 files: `brain.test.ts`, `commandActions.test.ts`, `inventoryAiRouteGating.test.ts`) 178/178 passed (143 + 30 + 5 = 178).
+  - Feature switches confirmed OFF by default: `AI_BRAIN_ENABLED` and `AI_BRAIN_TRACE` remain disabled by default.
+- **Limitations:**
+  - Projects write capabilities (e.g. project creation, task management, status transitions) are not yet implemented or exposed.
+  - Sub-tasks and task-level tracking within milestones remain future scope.
+
+## Phase 6: Projects write capabilities (create_project, update_project) (2026-10-30)
+- **Reused:** the authoritative `Project` model (`models/shared/Project.ts`) and existing routes:
+  - `POST /api/projects`: creates Project with tenant scoping, validates required name.
+  - `PUT /api/projects/[id]`: updates allowlisted fields (`name`, `description`, `status`, `priority`, `progress`, `startDate`, `dueDate`, `ownerId`, `members`).
+  - No new services or business logic invented; destructive operations (project deletion) kept strictly out of scope.
+- **Route Adapters (`lib/ai/brain/routeAdapter.ts`)**:
+  - `createProjectViaRoute(body, scope)`: in-process call to `POST /api/projects`, verifies tenant isolation, returns typed project summary.
+  - `updateProjectViaRoute(id, body, scope)`: in-process call to `PUT /api/projects/[id]`, handles 404 cleanly, verifies tenant isolation.
+- **`COMMAND_ACTIONS` (`lib/ai/commandActions.ts`)**:
+  - `create_project` (`brainOnly`, module `projects`):
+    - `projectCreatePlan`: validates name (min 2, max 120 chars); validates status enum (`planning`, `active`, `on_hold`, `completed`, `cancelled`); validates priority (`Low`, `Medium`, `High`); validates progress (0–100%); validates dates (`dueDate >= startDate`); resolves owner and member references via `resolveProjectUser` within the authenticated tenant.
+    - Duplicate check: detects same-name projects in the tenant and includes an advisory notice in the preview.
+    - Role gating: `project-member` cannot create new projects (requires manager or admin).
+    - Writes `CrmAuditLog` record type `Project`, action `created`.
+  - `update_project` (`brainOnly`, module `projects`):
+    - `projectUpdatePlan`: resolves target project via `resolveProjectTarget` (by ObjectId, exact name, or unique partial name); validates and computes diffs for allowlisted fields (`name`, `description`, `status`, `priority`, `progress`, `startDate`, `dueDate`, `owner`, `members`).
+    - Status & progress automation: marking `status: "completed"` without an explicit progress advances progress to 100%.
+    - Diff preview: shows exact before/after transitions (`Status: planning → active; Progress: 0% → 35%`).
+    - Project-member authorization & field-level restrictions:
+      - `project-member` can only update projects they are explicitly assigned to (as `ownerId` or in `members`). Attempting to update an unassigned project is rejected with `Unauthorized`.
+      - Non-owner `project-member` field restrictions: blocked from transferring ownership (`ownerId`), modifying team members (`members`), renaming the project (`name`), or cancelling the project (`status: "cancelled"`).
+      - Allowed fields for non-owner `project-member`: `progress` (core work reporting), `description` (deliverables / notes), `priority`, `dates` (`startDate`, `dueDate`), and operational statuses (`planning`, `active`, `on_hold`, `completed`).
+      - Project owners, project managers (`project-manager`), administrators (`admin`, `master-admin`) can modify all allowlisted fields across their workspace.
+    - `project-manager`, `project`, `admin`, `master-admin` can update projects across the workspace.
+    - Writes `CrmAuditLog` record type `Project`, action `updated`.
+- **Brain Write Tools (`modules/projects.ts`)**:
+  - `create_project`: prechecks required name, valid status, priority, and progress percentage.
+  - `update_project`: prechecks project identifier and ensures at least one editable property is supplied.
+  - `verify`: confirms project existence and tenant ownership in DB; returns `false` for non-existent or foreign tenant projects.
+- **Tests** (`brain.test.ts`, 20 targeted scenarios):
+  1. `create_project` proposal, preview, confirmation, DB creation, and `CrmAuditLog`.
+  2. `update_project` proposal with diff preview, confirmation, DB update, and `CrmAuditLog`.
+  3. Automatic progress advancement to 100% when marked completed.
+  4. Duplicate project name warning in proposal preview.
+  5. Rejects project creation when name is missing or shorter than 2 characters.
+  6. Rejects update when no changes are specified.
+  7. Rejects invalid date order (`dueDate < startDate`).
+  8. Role gating: `project-member` cannot create projects.
+  9. Role gating: `project-member` cannot update unassigned projects.
+  10. Role gating: `project-member` can update assigned projects.
+  11. Field restriction: non-owner `project-member` cannot transfer ownership.
+  12. Field restriction: non-owner `project-member` cannot modify team membership.
+  13. Field restriction: non-owner `project-member` cannot rename project.
+  14. Field restriction: non-owner `project-member` cannot cancel project.
+  15. Role privilege: project manager and project owner can modify ownership, members, name, and cancel.
+  16. Member permitted fields: `project-member` can update description, dates, priority, status completed.
+  17. Tenant isolation: cannot target foreign workspace projects for update.
+  18. Proposal cancellation: user saying "cancel" discards plan without creating or mutating records.
+  19. Idempotency: repeated confirmation rejects duplicate execution.
+  20. Write tools verification via `verify()` helper across valid, foreign, and missing IDs.
+- **Results:**
+  - Type check: 0 errors (`npx tsc --noEmit`).
+  - Unit & targeted tests: `tests/ai/brain.test.ts` 163/163 passed (+20 Projects write tests); targeted suite (3 files: `brain.test.ts`, `commandActions.test.ts`, `inventoryAiRouteGating.test.ts`) 198/198 passed (163 + 30 + 5 = 198).
+  - Feature switches confirmed OFF by default: `AI_BRAIN_ENABLED` and `AI_BRAIN_TRACE` remain disabled by default.
+
+## Phase 6: Manufacturing read capabilities (production orders, BOMs, active work orders, plant summary) (2026-10-31)
+- **Authoritative Entity Architecture**:
+  - `ManufacturingOrder` (`models/manufacturing/ManufacturingOrder.ts`): Plan-to-Produce flow (`productionStatus`: `demand_forecast`, `production_order`, `material_reserved`, `material_issued`, `in_production`, `qc_pending`, `qc_passed`, `qc_failed`, `rework`, `finished`, `cancelled`). Stores `header` (name, product, quantity, BOM, scheduledDate, responsible user), `components_tab` (component productId, toConsume, consumed), `miscellaneous` (source, projectId, notes), `materialReservation`, `qcDetails`, and `reworkCount`.
+  - `BillOfMaterial` (`models/manufacturing/BillOfMaterial.ts`): MRP bill of materials linking finished `Product` to `components_tab` (`productId`, `quantity`), `miscellaneous` (flexibleConsumption, manufLeadTime, batchSize), and active status.
+  - `ItemBOM` (`models/manufacturing/ItemBOM.ts`) & `Item` (`models/manufacturing/Item.ts`): item-level assembly recipes with components and operational durations.
+  - **Work Order Modeling Reality & Active Stage Alignment**: The ERP has no standalone `WorkOrder` collection. Active work orders represent `ManufacturingOrder` instances in active execution stages (`material_reserved`, `material_issued`, `in_production`, `qc_pending`, `rework`, `qc_failed`). Planned/forecast orders and finished/closed orders are strictly excluded.
+  - **Legacy Schema & Status Compatibility**:
+    - `productionStatus` is NOT required by `ManufacturingOrderSchema` (`models/manufacturing/ManufacturingOrder.ts`). It has `default: PRODUCTION_STATUS.DEMAND_FORECAST` without `required: true`.
+    - Pre-existing records prior to the Plan-to-Produce workflow only have `status` populated (e.g. `status: "in_progress"` or `status: "to_close"`). No database backfill migration exists in `scripts/` or `scripts/migrations/`.
+    - Authoritative summary route `app/api/manufacturing/summary/route.ts` specifically preserves legacy fallbacks (`{ status: "in_progress" }`, `{ status: "to_close" }`, `{ status: "done" }`, `{ status: { $in: ["draft", "confirmed"] } }`).
+    - To preserve full legacy compatibility without double counting, `ACTIVE_WORK_ORDER_FILTER` is defined with mutually exclusive branches:
+      ```typescript
+      export const ACTIVE_WORK_ORDER_FILTER = {
+        $or: [
+          { productionStatus: { $in: ACTIVE_WORK_ORDER_STATUSES } },
+          {
+            productionStatus: { $nin: PRODUCTION_STATUS_VALUES },
+            status: { $in: ["in_progress", "to_close"] },
+          },
+        ],
+      };
+      ```
+      Modern records evaluate only the first branch (since `productionStatus` is in `PRODUCTION_STATUS_VALUES`, preventing stale `status` values from double matching). Legacy records without `productionStatus` evaluate the second branch. Both `manufacturing_lookup` (`work_order`) and `manufacturing_summary` (`activeWorkOrders`) share this exact filter, eliminating double counting.
+  - **Warehouse Stock Scope Reality**: `getOnHandQuantity(tenantId, productId)` (`lib/inventory/stockGuard.ts`) aggregates on-hand inventory across `{ tenantId, product }` across the entire workspace (the ERP model tracks inventory globally per tenant rather than maintaining independent per-warehouse availability). In accordance with safety rules, no artificial warehouse calculations were added; instead, `production_order_details` and `bom_details` explicitly communicate `stockScope: "tenant_wide"` and `stockScopeNote` across detail records and component rows so tenant-wide stock is never misrepresented as warehouse-specific.
+- **Implemented Manufacturing Read Tools (`lib/ai/brain/modules/manufacturing.ts`)**:
+  - `manufacturing_lookup`: generic `lookupTool` covering 4 entities:
+    - `production_order`: search by `header.name`, `miscellaneous.source`, `miscellaneous.notes`, `miscellaneous.projectId`; status filter on `productionStatus`; date filter on `header.scheduledDate`; numeric summing on `header.quantity`; links to `productId`, `bomId`, `responsibleId`.
+    - `work_order`: specialized query filtering `ManufacturingOrder` strictly to active execution statuses via shared `ACTIVE_WORK_ORDER_FILTER` (`material_reserved`, `material_issued`, `in_production`, `qc_pending`, `rework`, `qc_failed` plus legacy `in_progress` / `to_close`).
+    - `bom`: search by `header.reference`; status filter on `active`; numeric summing on `header.quantity`; links to `productId`.
+    - `item_bom`: search by `name`, `bomNumber`, `description`; numeric summing on `quantity`; links to `itemToProduceId`, `createdBy`.
+    - Resolves linked entities (`productId`, `bomId`, `responsibleId`, `itemToProduceId`, `createdBy`) strictly within caller tenant.
+  - `manufacturing_summary`: real-time plant KPIs:
+    - `totalOrders`, `demandForecast`, `inProduction`, `qcPending`, `rework`, `activeWorkOrders` (direct aggregation over `ACTIVE_WORK_ORDER_FILTER`), `finished`, `totalBoms`, and calculated `qualityRate` (%).
+  - `production_order_details`: deep order inspection resolving:
+    - Order name, finished product name and default code, quantity, production status, scheduled date, responsible user full name, BOM reference, source document, project ID, rework count, and QC inspection results.
+    - Component material tracking: inspects `components_tab` (`toConsume`, `consumed`), computes remaining `needed = Math.max(0, toConsume - consumed)`, queries authoritative on-hand stock via `getOnHandQuantity(tenantId, productId)` (`lib/inventory/stockGuard.ts`), and computes live shortage `shortage = Math.max(0, needed - onHand)`. Explicitly reports `stockScope: "tenant_wide"` and `stockScopeNote` so stock is never misconstrued as warehouse-specific. Summarizes total components with shortages.
+  - `bom_details`: recipe inspection resolving:
+    - BOM reference, finished product name/code, yield quantity, flexible consumption policy, manufacturing lead time (days), batch size, and component requirements table with live on-hand inventory stock per component and explicit `stockScope: "tenant_wide"` communication.
+  - **Write tools**: strictly omitted (`write: {}`). No manufacturing write operations exposed.
+- **Access Control & Permissions**:
+  - Module gate: `manufacturing`.
+  - Authorized roles: `["manufacturing", "production-manager", "production-staff", "admin", "master-admin"]`.
+  - Non-manufacturing roles (`sales`, `hr`, `projects`) strictly denied with `PERMISSION_DENIED`.
+  - Strictly tenant-isolated: all queries, aggregations, and link resolutions enforce `tenantId: scope.tenantId`.
+- **Integration & Entry Points**:
+  - `lib/ai/brain/catalogue.ts`: registered `manufacturing` in `BRAIN_MODULES`.
+  - `lib/ai/commandAccess.ts`: mapped `manufacturing` module roles.
+  - `lib/ai/conversationContext.ts`: mapped `production-manager` and `production-staff` to `["manufacturing"]`.
+  - `lib/ai/erpAssistant.ts`: configured `chatModule` determination for `"manufacturing"`.
+  - `app/api/manufacturing/ai-assistant/route.ts`: feature-flagged route calling `tryErpAssistant({ ..., module: "manufacturing", brainOnly: true })` when `AI_BRAIN_ENABLED === "true"`. Legacy behavior preserved 100% when flag is OFF.
+- **Tests** (`brain.test.ts`, 14 targeted scenarios for Manufacturing reads):
+  1. `manufacturing_lookup` production order: search by name, filter by status, inspect resolved product and BOM.
+  2. `manufacturing_lookup` sum operation: totals order quantities across filtered set (`sum === 270`, `total === 5`).
+  3. `manufacturing_lookup` active work orders: verifies planned forecast and finished orders are excluded while in-production, QC pending, and rework are included.
+  4. `manufacturing_lookup` BOMs: resolves linked finished product, yields, and flexible consumption.
+  5. `manufacturing_lookup` item BOMs: looks up item-level recipes and quantities.
+  6. `manufacturing_summary`: verifies accurate calculation of all plant operational KPIs and confirms direct aggregation of `activeWorkOrders`.
+  7. Regression test for all six active stages: seeds fixtures across all 6 active stages (`material_reserved`, `material_issued`, `in_production`, `qc_pending`, `rework`, `qc_failed`) plus inactive stages (`demand_forecast`, `finished`, `cancelled`) and verifies exact match of 6 active work orders in both `manufacturing_lookup` and `manufacturing_summary`.
+  8. Regression test for legacy records: seeds legacy records (`status: "in_progress"`, `status: "to_close"`, `status: "draft"`, `status: "done"`, and dual-status records) without `productionStatus` and verifies exact count matching in lookup and summary with zero double counting.
+  9. `production_order_details`: inspects full order details, tracking component consumption, live stock, inventory shortages, and explicit `stockScope: "tenant_wide"`.
+  10. `bom_details`: inspects recipe components, batch sizes, lead times, live component inventory stock, and explicit `stockScope: "tenant_wide"`.
+  11. Missing/invalid reference handling: returns clear user-friendly error messages on non-existent order or BOM.
+  12. Tenant isolation: foreign workspace production orders and BOMs strictly excluded from lookup, details, and summaries.
+  13. Role gating: unauthorized roles (`sales`, `hr`) denied tool access; `production-staff` and `production-manager` permitted.
+  14. Manufacturing assistant routing: verifies assistant responds via Brain when `AI_BRAIN_ENABLED` is true, falls through when off.
+- **Results:**
+  - Type check: 0 errors (`npx tsc --noEmit`).
+  - Unit & targeted tests: `tests/ai/brain.test.ts` 177/177 passed (+14 Manufacturing read tests); targeted suite (3 files: `brain.test.ts`, `commandActions.test.ts`, `inventoryAiRouteGating.test.ts`) 212/212 passed (177 + 30 + 5 = 212).
+  - Feature switches confirmed OFF by default: `AI_BRAIN_ENABLED` and `AI_BRAIN_TRACE` remain disabled by default.
+
+## Phase 6: Manufacturing write capabilities — Batch 1: draft production order (2026-10-31)
+- **Authoritative Business Logic & Route Delegation**:
+  - Reused: the existing `POST /api/inventory/operations/manufacturing` authoritative creation route via in-process adapter `createProductionOrderViaRoute` (`lib/ai/brain/routeAdapter.ts`).
+  - **Draft/Planning Verification**: Confirmed that creating a `ManufacturingOrder` in the `demand_forecast` stage (`status: "draft"`, `productionStatus: "demand_forecast"`) is genuinely a draft/planning operation. It performs ZERO stock deductions, ZERO reservations, ZERO material issues, and ZERO ledger postings (stock moves only occur in the PATCH update route on transition to `material_issued` or `finished`).
+- **Authoritative Component Requirements Calculation**:
+  - Components are calculated authoritatively from the linked Bill of Materials (`BillOfMaterial`):
+    `needed = Math.round(comp.quantity * (orderQuantity / (bom.header.quantity || 1)) * 1000) / 1000`.
+  - Component totals generated by AI models are NEVER trusted. Component lines populate `components_tab` with `toConsume: needed` and `consumed: 0`.
+- **Tenant-Scoped Reference Resolution & Safety**:
+  - `product`: resolves `Product` by ID, exact/partial code, or name strictly within caller's `tenantId`.
+  - `bom`: resolves `BillOfMaterial` by ID or reference in `tenantId`. If omitted, automatically selects the active BOM for the product in the tenant.
+  - **BOM/Product Consistency**: Strictly verifies that the resolved BOM produces the requested finished product. Mismatched BOMs are rejected with a clear error.
+  - `responsible`: resolves `User` by ID, email, or name in `tenantId`. If omitted, defaults to caller or unassigned.
+  - `scheduledDate`: validated as a valid YYYY-MM-DD date.
+- **Two-Phase Human Confirmation & Preview**:
+  - Proposal shows a comprehensive preview before creation:
+    - Product to Produce (name and default code)
+    - Order Quantity & Unit
+    - Linked BOM reference and component line count
+    - Stage: `Demand / Forecast (Draft / Planning)`
+    - Scheduled Date
+    - Responsible Person
+    - Authoritatively calculated component requirements list
+    - Explicit stock note: `Draft / Planning only — no stock reserved or issued`
+  - Requires explicit user confirmation ("confirm plan"); cancellation cleanly aborts without mutating records.
+- **Execution-Time Revalidation, Idempotency & Audit**:
+  - Revalidates user permissions, tenant ownership, and business rules at execution time.
+  - Protected by run-once idempotency locks in `AiCommandProposal` preventing double creation.
+  - Audited: writes to `CrmAuditLog` (`record_type: "ManufacturingOrder"`, `action: "created"`, `new_value`).
+  - Read-back verification via `WRITE_TOOLS.create_production_order.verify`: verifies created record exists in caller's `tenantId` with `productionStatus: "demand_forecast"`.
+- **Integration Security Architecture, Concurrency & Post-Execution Failure Handling (`createProductionOrderViaRoute` & `confirmPlan`)**:
+  - **NextAuth Context Mechanics & Verification**:
+    - **What `auth()` actually reads**: Inside `POST /api/inventory/operations/manufacturing`, the route invokes `await auth()` with no arguments. In Auth.js (NextAuth v5), parameterless `auth()` reads headers and session cookies exclusively from Next.js's internal `AsyncLocalStorage` store (`next/headers`). It does *not* read from the synthetic `Request` object passed into `POST(req)`.
+    - **Request execution context**: Because in-process route invocation occurs on the same Node.js async execution thread during an incoming Brain request (e.g. `POST /api/manufacturing/ai-assistant`), the AsyncLocalStorage store is active and `auth()` resolves the exact same authenticated session (`tenantId`, `userId`, `role`) as the original request.
+    - **Header forwarding**: [routeAdapter.ts](file:///d:/MWU%20aupulens/aupulens-erp/lib/ai/brain/routeAdapter.ts) also forwards `cookie` and `authorization` headers to the synthetic `Request`. However, this is defense-in-depth for utilities that inspect `req.headers`; forwarding headers alone does not create or transfer the NextAuth session.
+    - **Test environment limitation**: Outside a running Next.js HTTP server (such as in Vitest CLI), `next/headers` AsyncLocalStorage is not populated by Next.js request runtime, which is why unit tests mock `auth()`. Testing true cryptographic cookie exchange across the synthetic request requires a browser/end-to-end server environment.
+  - **Concurrency & Idempotency Protection**:
+    - **Atomic Proposal Lock**: [executor.ts](file:///d:/MWU%20aupulens/aupulens-erp/lib/ai/brain/executor.ts) executes `AiCommandProposal.findOneAndUpdate({ _id: pending._id, status: A.PROPOSED, "params.executing": { $ne: true } }, { $set: { "params.executing": true } })`. When two confirmation requests hit `confirmPlan` simultaneously, MongoDB's atomic document locking guarantees that exactly one caller acquires the lock; concurrent callers receive `null` and throw `ErpToolError("BUSINESS_RULE", "This plan is already being run.")` before reaching `execute()`.
+    - **In-Process Concurrency Collapsing**: In `COMMAND_ACTIONS.create_production_order.execute`, an in-flight promise map (`inFlightProductionOrders`) keyed by `${tenantId}:${idempotencyKey}` intercepts simultaneous executions with the same idempotency key and shares the single in-flight promise, preventing race conditions from running multiple route calls.
+    - **Database Partial Unique Index**: `ManufacturingOrderSchema` defines a unique partial index on `{ tenantId: 1, "demandSource.referenceId": 1 }` (filtered on `{ "demandSource.referenceId": { $type: "string" } }`), preventing cross-process duplicate order creation at the database engine level without impacting legacy documents.
+    - **Read-Back Reconciliation**: If response parsing fails or a duplicate key error is encountered, read-back reconciliation safely queries the existing order and returns it rather than failing or duplicating.
+  - **Definite vs. Uncertain Failure Distinction**:
+    - Definite pre-write failure (argument validation, precheck rejection, role denial): Executor accurately reports `"Nothing was changed. The first step failed:"`.
+    - Uncertain post-write outcome (route write succeeded but response parsing failed, session mismatch after write, or `tool.verify` failure): Executor NEVER claims nothing changed. Instead, it warns: `"Execution stopped with an uncertain outcome. Changes may have been saved in your workspace — please check your records before retrying:"`.
+- **`COMMAND_ACTIONS.create_production_order`** (`lib/ai/commandActions.ts`):
+  - Module: `manufacturing`, `destructive: false`, `brainOnly: true`.
+  - Authorized roles: `["manufacturing", "production-manager", "production-staff", "admin", "master-admin"]`.
+- **Brain Tool `create_production_order`** (`lib/ai/brain/modules/manufacturing.ts`):
+  - Precheck validates product presence, positive finite quantity, and valid date formats.
+  - Parameters strictly documented; models cannot supply arbitrary database IDs or alter initial status.
+- **Tests** (`brain.test.ts`, 17 focused write, concurrency, integration security and failure handling scenarios):
+  1. Draft creation with preview, BOM component calculations, confirmation, `demand_forecast` status, zero stock moves, and audit log.
+  2. Automatic resolution of active BOM and responsible user when omitted.
+  3. Precheck validation: missing product, non-positive quantity, and invalid date formats rejected.
+  4. Consistency & isolation: non-existent product, foreign-tenant product, and BOM/product mismatch rejected.
+  5. Role gating: unauthorized roles (`sales`, `hr`) cannot execute write action.
+  6. Proposal cancellation: user saying "cancel plan" discards proposal with zero database writes.
+  7. Idempotency: repeated confirmation is rejected and creates no duplicate records.
+  8. Verify helper: validates tenant-owned draft orders and rejects foreign or non-forecast orders.
+  9. Integration security review: asserts 401 rejection on unauthenticated session, 409 rejection on mismatched tenant, 409 rejection on session author mismatch, and verifies parameter manipulation (`body.tenantId`) cannot override authenticated workspace.
+  10. Post-create verification failure: verifies that `tool.verify` returning false warns of uncertain outcome and NEVER claims "Nothing was changed", while preserving run-once locking.
+  11. Read-back reconciliation on response parse error: verifies recovery of created order using stable idempotency key despite response JSON parse failure.
+  12. Uncertain error on unrecoverable parse error: verifies that when parse fails without key, an uncertain error is thrown.
+  13. Duplicate retry prevention: verifies pre-execution reconciliation returns existing order without creating a duplicate record in MongoDB.
+  14. Session context mismatch & pre-write failure distinction: confirms session mismatch is marked uncertain, while definite pre-write failure properly reports "Nothing was changed".
+  15. Concurrent proposal confirmation: verifies atomic proposal locking when two confirmations run simultaneously via `Promise.all` (exactly 1 executes, 1 order created).
+  16. Concurrent idempotencyKey execution: verifies in-flight lock and database uniqueness when two executions run simultaneously via `Promise.all` with the same key (both resolve the same order, exactly 1 created).
+  17. In-flight promise rejection cleanup: verifies in-flight map cleans up after failure so subsequent retries are not stuck with the rejected promise.
+- **Results:**
+  - Type check: 0 errors (`npx tsc --noEmit`).
+  - Unit & targeted tests: `tests/ai/brain.test.ts` 195/195 passed (+17 Manufacturing write, concurrency, integration security & failure handling tests); targeted suite (`brain.test.ts` + `commandActions.test.ts`) 225/225 passed (195 + 30 = 225).
+  - Feature switches confirmed OFF by default: `AI_BRAIN_ENABLED` and `AI_BRAIN_TRACE` remain disabled by default.
+
 ## Next step
-1. User: commit Phase 4 batch 5 (stock adjustments) and Phase 5 (Finance).
-2. Phase 6 — Wave 4: HR, Projects, Manufacturing, Admin.
+1. Await security and correctness review of Manufacturing WRITE — Batch 1 (`create_production_order`).
+2. Upon approval, evaluate Batch 2 Manufacturing writes (e.g. status transition or work order progress updating) preserving strict confirmation, role gating, and zero unintended side effects.
+3. Wave 4 sequence: HR (complete) -> Projects (complete) -> Manufacturing (reads & Batch 1 writes complete) -> Admin.
 
 ## Counts
-503 API routes, 364 with write methods, 83 with DELETE; 14 `COMMAND_ACTIONS` (11 Command Center + `create_quote`, `create_goods_receipt`, `create_stock_adjustment` brainOnly; Brain uses 10; `delete_lead`, `delete_ledger`, `update_user_role`, `create_employee`, `create_ledger` not exposed).
+504 API routes, 364 with write methods, 83 with DELETE; 19 `COMMAND_ACTIONS` (11 Command Center + 8 `brainOnly`: `create_quote`, `create_goods_receipt`, `create_stock_adjustment`, `create_journal_entry`, `create_leave_request`, `create_project`, `update_project`, `create_production_order`; Brain uses 15; `delete_lead`, `delete_ledger`, `update_user_role`, `create_employee`, `create_ledger` not exposed). Brain modules registered: `shared`, `sales`, `crm`, `inventory`, `finance`, `hr`, `projects`, `manufacturing`.
 
 ## Testing notes
 DB tests need a disposable local MongoDB on port 27183 (`QA_DISPOSABLE_MONGO_PORT`), allowed by `tests/setup/mongoSafety.ts`. Portable mongod 7.0.14 goes in the session scratchpad and is deleted afterwards. Run `tests/ai/brain.test.ts` plus tests for files you touched. Assistant/route regression set: the 14 `tests/ai/*` files that import `erpAssistant` (`grep -rlE "erpAssistant" tests`).

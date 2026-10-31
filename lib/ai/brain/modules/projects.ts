@@ -1,0 +1,257 @@
+import mongoose from "mongoose";
+import Project from "@/models/shared/Project";
+import User from "@/models/auth/User";
+import { lookupTool } from "../lookup";
+import { text, readResult, REF_NOTE, type BrainModule } from "../tools";
+
+export const projects: BrainModule = {
+  module: "projects",
+  write: {
+    create_project: {
+      action: "create_project",
+      async precheck(args) {
+        if (!args.name && !args.projectName) {
+          return { ask: "What is the name of the project you would like to create?" };
+        }
+        const name = String(args.name || args.projectName).trim();
+        if (name.length < 2) {
+          return { ask: "Please provide a valid project name (at least 2 characters)." };
+        }
+        if (args.status) {
+          const s = String(args.status).toLowerCase().trim();
+          if (!["planning", "active", "on_hold", "completed", "cancelled"].includes(s)) {
+            return { ask: `Invalid status "${args.status}". Allowed values: planning, active, on_hold, completed, cancelled.` };
+          }
+        }
+        if (args.priority) {
+          const p = String(args.priority).trim().toLowerCase();
+          if (!["low", "medium", "high"].includes(p)) {
+            return { ask: `Invalid priority "${args.priority}". Allowed values: Low, Medium, High.` };
+          }
+        }
+        if (args.progress !== undefined && args.progress !== null && args.progress !== "") {
+          const num = Number(args.progress);
+          if (Number.isNaN(num) || num < 0 || num > 100) {
+            return { ask: "Progress must be a percentage between 0 and 100." };
+          }
+        }
+        return undefined;
+      },
+      verify: async (id, _args, tenantId) => {
+        if (!id || !mongoose.isValidObjectId(id)) return false;
+        const p = await Project.findOne({ _id: id, tenantId }).select("name status").lean<{ name?: string; status?: string }>();
+        return Boolean(p && p.name);
+      },
+      spec: {
+        name: "create_project",
+        description: "Create a new project in the workspace with initial status, priority, progress percentage, description, timeline dates, and assigned owner and team members. Requires explicit confirmation before creation.",
+        parameters: {
+          type: "object",
+          properties: {
+            name: text("Project name (required, at least 2 characters)"),
+            description: text("Project scope, deliverables or description"),
+            status: {
+              type: "string",
+              enum: ["planning", "active", "on_hold", "completed", "cancelled"],
+              description: "Initial project status, default planning",
+            },
+            priority: {
+              type: "string",
+              enum: ["Low", "Medium", "High"],
+              description: "Project priority level, default Medium",
+            },
+            progress: {
+              type: "number",
+              description: "Initial completion percentage (0-100), default 0",
+            },
+            startDate: text("Project start date (YYYY-MM-DD)"),
+            dueDate: text("Target completion or due date (YYYY-MM-DD)"),
+            owner: text("Project owner name, email, or user ID"),
+            ownerId: text(`Owner user ID, if known. ${REF_NOTE}`),
+            members: {
+              type: "array",
+              items: { type: "string" },
+              description: "List of team member names, emails, or user IDs to assign",
+            },
+          },
+          required: ["name"],
+          additionalProperties: false,
+        },
+      },
+    },
+    update_project: {
+      action: "update_project",
+      async precheck(args) {
+        if (!args.project && !args.projectId && !args.name && !args.projectName) {
+          return { ask: "Which project would you like to update? Please specify the project name or ID." };
+        }
+        const hasAnyField =
+          args.newName !== undefined ||
+          args.description !== undefined ||
+          args.status !== undefined ||
+          args.priority !== undefined ||
+          args.progress !== undefined ||
+          args.startDate !== undefined ||
+          args.dueDate !== undefined ||
+          args.owner !== undefined ||
+          args.ownerId !== undefined ||
+          args.members !== undefined;
+        if (!hasAnyField) {
+          return { ask: "What changes would you like to make to the project? (e.g., update progress, status, priority, description, or due date)" };
+        }
+        if (args.status) {
+          const s = String(args.status).toLowerCase().trim();
+          if (!["planning", "active", "on_hold", "completed", "cancelled"].includes(s)) {
+            return { ask: `Invalid status "${args.status}". Allowed values: planning, active, on_hold, completed, cancelled.` };
+          }
+        }
+        if (args.priority) {
+          const p = String(args.priority).trim().toLowerCase();
+          if (!["low", "medium", "high"].includes(p)) {
+            return { ask: `Invalid priority "${args.priority}". Allowed values: Low, Medium, High.` };
+          }
+        }
+        if (args.progress !== undefined && args.progress !== null && args.progress !== "") {
+          const num = Number(args.progress);
+          if (Number.isNaN(num) || num < 0 || num > 100) {
+            return { ask: "Progress must be a percentage between 0 and 100." };
+          }
+        }
+        return undefined;
+      },
+      verify: async (id, _args, tenantId) => {
+        if (!id || !mongoose.isValidObjectId(id)) return false;
+        const p = await Project.findOne({ _id: id, tenantId }).select("name status progress").lean<{ name?: string; status?: string; progress?: number }>();
+        return Boolean(p && p.name);
+      },
+      spec: {
+        name: "update_project",
+        description: "Update an existing project's status, progress percentage, priority, description, timeline dates, or team assignments. Requires explicit confirmation before applying changes.",
+        parameters: {
+          type: "object",
+          properties: {
+            project: text("Project name or ID to update"),
+            projectId: text(`Project ID, if known. ${REF_NOTE}`),
+            newName: text("Updated project name"),
+            description: text("Updated project description"),
+            status: {
+              type: "string",
+              enum: ["planning", "active", "on_hold", "completed", "cancelled"],
+              description: "Updated project status (e.g. active, completed, on_hold)",
+            },
+            priority: {
+              type: "string",
+              enum: ["Low", "Medium", "High"],
+              description: "Updated priority level (Low, Medium, High)",
+            },
+            progress: {
+              type: "number",
+              description: "Updated completion percentage (0-100)",
+            },
+            startDate: text("Updated start date (YYYY-MM-DD), or empty string to clear"),
+            dueDate: text("Updated due date (YYYY-MM-DD), or empty string to clear"),
+            owner: text("Updated project owner name, email, or user ID"),
+            ownerId: text(`Updated owner user ID. ${REF_NOTE}`),
+            members: {
+              type: "array",
+              items: { type: "string" },
+              description: "Updated list of team member names, emails, or user IDs",
+            },
+          },
+          additionalProperties: false,
+        },
+      },
+    },
+  },
+  read: {
+    project_lookup: lookupTool(
+      "project_lookup",
+      "List, count or total projects with their status, priority, progress percentage, owner, and due dates.",
+      {
+        project: {
+          model: Project,
+          search: ["name", "description"],
+          statusField: "status",
+          dateField: "dueDate",
+          amountField: "progress",
+          sort: { dueDate: 1, createdAt: -1 },
+          fields: {
+            name: "name",
+            description: "description",
+            status: "status",
+            priority: "priority",
+            progress: "progress",
+            startDate: "startDate",
+            dueDate: "dueDate",
+          },
+          links: {
+            ownerId: "ownerId",
+            members: "members",
+          },
+        },
+      },
+      {
+        ownerId: { model: User, search: ["name", "email"] },
+        members: { model: User, search: ["name", "email"] },
+      }
+    ),
+    project_summary: {
+      spec: {
+        name: "project_summary",
+        description: "Get portfolio overview of projects in this workspace: total projects, count by status (planning, active, on_hold, completed, cancelled), average progress percentage, and overdue project count.",
+        parameters: {
+          type: "object",
+          properties: {},
+          additionalProperties: false,
+        },
+      },
+      async run(_args, scope) {
+        const now = new Date();
+        const [
+          totalProjects,
+          planningProjects,
+          activeProjects,
+          onHoldProjects,
+          completedProjects,
+          cancelledProjects,
+          overdueProjects,
+          activeProjectsList,
+        ] = await Promise.all([
+          Project.countDocuments({ tenantId: scope.tenantId }),
+          Project.countDocuments({ tenantId: scope.tenantId, status: "planning" }),
+          Project.countDocuments({ tenantId: scope.tenantId, status: { $in: ["active", "in_progress"] } }),
+          Project.countDocuments({ tenantId: scope.tenantId, status: "on_hold" }),
+          Project.countDocuments({ tenantId: scope.tenantId, status: "completed" }),
+          Project.countDocuments({ tenantId: scope.tenantId, status: "cancelled" }),
+          Project.countDocuments({
+            tenantId: scope.tenantId,
+            status: { $in: ["active", "in_progress", "planning", "on_hold"] },
+            dueDate: { $ne: null, $lt: now },
+          }),
+          Project.find({
+            tenantId: scope.tenantId,
+            status: { $nin: ["completed", "cancelled"] },
+          }).select("progress").lean<{ progress?: number }[]>(),
+        ]);
+
+        const avgProgress = activeProjectsList.length > 0
+          ? Math.round(activeProjectsList.reduce((sum, p) => sum + (p.progress || 0), 0) / activeProjectsList.length)
+          : 0;
+
+        const row = {
+          id: "project_summary",
+          totalProjects,
+          activeProjects,
+          planningProjects,
+          onHoldProjects,
+          completedProjects,
+          cancelledProjects,
+          overdueProjects,
+          averageProgress: avgProgress,
+        };
+
+        return readResult("project_summary", [row]);
+      },
+    },
+  },
+};
