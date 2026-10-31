@@ -60,6 +60,7 @@ export async function confirmPlan(scope: BrainScope, conversationId: string): Pr
   for (const [i, step] of steps.entries()) {
     if (failedAt >= 0) { step.status = "skipped"; continue; }
     const tool = WRITE_TOOLS[step.tool];
+    let writeStarted = false;
     try {
       if (!tool) throw new CommandActionError("this action is no longer available to the assistant");
       const def = COMMAND_ACTIONS[tool.action];
@@ -68,7 +69,9 @@ export async function confirmPlan(scope: BrainScope, conversationId: string): Pr
       // Re-checked now: e.g. a matching customer may have been created since the plan was shown.
       const check = await tool.precheck?.(args, scope);
       if (check?.ask) throw new CommandActionError(check.ask);
-      const outcome = await def.execute(args, scope.tenantId, scope.userId);
+      writeStarted = true;
+      // Trusted run-once key: the locked proposal and step, never anything the model supplied.
+      const outcome = await def.execute(args, scope.tenantId, scope.userId, { idempotencyKey: `${String(locked._id)}:${i}` });
       const verified = await tool.verify(outcome.resultRef, args, scope.tenantId);
       if (!verified) {
         const verifyErr = new CommandActionError("it ran, but the result could not be verified in the database — please check your records before retrying");
@@ -83,7 +86,9 @@ export async function confirmPlan(scope: BrainScope, conversationId: string): Pr
       if (!known) console.error("[ai-brain] step failed", { proposalId: String(locked._id), step: i + 1, tool: step.tool, errorType: (error as Error)?.name });
       step.status = "failed";
       step.error = known ? (error as Error).message : "an unexpected error occurred";
-      if ((error as any)?.isUncertain === true) {
+      // Business-rule refusals (known errors) are raised before saving unless marked uncertain; an unexpected error
+      // once execute() has started (a DB or audit failure, a crash) may come after the save.
+      if ((error as any)?.isUncertain === true || (writeStarted && !known)) {
         step.isUncertain = true;
       }
       failedAt = i;
@@ -102,10 +107,11 @@ export async function confirmPlan(scope: BrainScope, conversationId: string): Pr
   const hasUncertainFailure = steps.some((s) => s.isUncertain);
   const lines = steps.map((s, i) => ({ ...s, summary: s.summary.replace(/\.$/, "") })).map((s, i) =>
     s.status === "done" ? `✓ ${i + 1}. ${s.summary} — done and verified.`
+      : s.status === "failed" && s.isUncertain ? `? ${i + 1}. ${s.summary} — outcome uncertain, it may have been saved: ${String(s.error).replace(/\.+$/, "")}.`
       : s.status === "failed" ? `✗ ${i + 1}. ${s.summary} — NOT done: ${String(s.error).replace(/\.+$/, "")}.`
       : `– ${i + 1}. ${s.summary} — not run.`);
   const head = outcome === "completed" ? `Done. All ${steps.length} step${steps.length === 1 ? "" : "s"} completed and verified:`
-    : outcome === "partial" ? `Partly done: ${done} of ${steps.length} steps completed. Step ${failedAt + 1} failed, so the remaining steps were not run. Completed steps were kept:`
+    : outcome === "partial" ? `Partly done: ${done} of ${steps.length} steps completed. Step ${failedAt + 1} ${hasUncertainFailure ? "stopped with an uncertain outcome (it may have been saved — please check your records before retrying)" : "failed"}, so the remaining steps were not run. Completed steps were kept:`
     : hasUncertainFailure
       ? "Execution stopped with an uncertain outcome. Changes may have been saved in your workspace — please check your records before retrying:"
       : "Nothing was changed. The first step failed:";

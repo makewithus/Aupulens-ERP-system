@@ -23,12 +23,9 @@ export async function requireWorkspaceModuleAccess(moduleName: string, tenantId:
 /** Roles allowed into a module; mirrors the existing module route role gates. */
 export const moduleRoles = (moduleName: string) => {
   if (moduleName === "crm") return ["sales", "crm", "admin", "master-admin"];
-  if (moduleName === "projects" || moduleName === "project") {
-    return ["project", "projects", "project-manager", "project-member", "admin", "master-admin"];
-  }
-  if (moduleName === "manufacturing") {
-    return ["manufacturing", "production-manager", "production-staff", "admin", "master-admin"];
-  }
+  // Session roles are module roles (User.role). Sub-roles such as project-member live in User.userRole and are
+  // checked by the actions themselves; middleware admits only the "project" role to /api/projects.
+  if (moduleName === "projects" || moduleName === "project") return ["project", "admin", "master-admin"];
   return [moduleName, "admin", "master-admin"];
 };
 

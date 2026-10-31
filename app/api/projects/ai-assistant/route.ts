@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import { requireTenantId } from "@/lib/auth/requireTenantId";
-import { tryErpAssistant } from "@/lib/ai/erpAssistant";
+import { tryErpAssistant, safeErpError } from "@/lib/ai/erpAssistant";
 
 export async function POST(req: NextRequest) {
   try {
@@ -39,7 +39,9 @@ export async function POST(req: NextRequest) {
     }
 
     return NextResponse.json(result);
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message || "Internal server error" }, { status: 500 });
+  } catch (error) {
+    // Same handling as the other assistant routes: known refusals keep their message, raw exceptions never leak.
+    const failure = safeErpError(error, "projects-assistant");
+    return NextResponse.json(failure.body, { status: failure.status });
   }
 }

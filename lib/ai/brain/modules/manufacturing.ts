@@ -97,6 +97,41 @@ export const manufacturing: BrainModule = {
         },
       },
     },
+    update_production_order: {
+      action: "update_production_order",
+      async precheck(args) {
+        if (!args.order && !args.orderId) return { ask: "Which production order should be changed? Give its number (e.g. WH/MO/00001)." };
+        if (![args.quantity, args.scheduledDate, args.responsible, args.responsibleId, args.notes, args.stage].some((v) => v !== undefined && v !== "")) {
+          return { ask: "What should change on that production order? (quantity, scheduled date, responsible person, notes, or stage)" };
+        }
+        return undefined;
+      },
+      // Read-back: the order is in this workspace and shows the requested stage and quantity.
+      verify: async (id, args, tenantId) => {
+        if (!mongoose.isValidObjectId(id)) return false;
+        const mo = await ManufacturingOrder.findOne({ _id: id, tenantId }).select("productionStatus header.quantity").lean<any>();
+        if (!mo) return false;
+        if (mo.productionStatus !== (args.stage ? String(args.stage) : "demand_forecast")) return false;
+        return args.quantity === undefined || Number(mo.header?.quantity) === Number(args.quantity);
+      },
+      spec: {
+        name: "update_production_order",
+        description: "Change a production order that is still in the Demand / Forecast stage: quantity (components are recalculated from its BOM), scheduled date, responsible person or notes; or move it to Production Order, or cancel it. Never reserves, issues or moves stock; orders past Demand / Forecast can't be changed here (use the Manufacturing screen). Requires explicit confirmation.",
+        parameters: {
+          type: "object",
+          properties: {
+            order: text("Production order number, e.g. WH/MO/00001"),
+            orderId: text(`Production order id, if known from a lookup. ${REF_NOTE}`),
+            quantity: { type: "number", description: "New quantity to produce (> 0)" },
+            scheduledDate: text("New scheduled date (YYYY-MM-DD)"),
+            responsible: text("New responsible user name or email"),
+            notes: text("Replacement production notes"),
+            stage: { type: "string", enum: ["production_order", "cancelled"], description: "Move out of Demand / Forecast: confirm as a Production Order, or cancel" },
+          },
+          additionalProperties: false,
+        },
+      },
+    },
   },
   read: {
     manufacturing_lookup: lookupTool(

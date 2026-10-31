@@ -14,6 +14,18 @@ import { ErpToolError } from "@/lib/ai/erpQuery";
  */
 export interface BrainScope { tenantId: string; userId: string; role: string }
 
+/**
+ * A failed route call that may already have saved (a 2xx without the expected record, or a 5xx) is marked uncertain,
+ * so the executor never tells the user "Nothing was changed". A 4xx is a refusal before saving.
+ */
+function routeError(res: Response, message: string) {
+  const err = new ErpToolError("BUSINESS_RULE", message, 400);
+  if (res.ok || res.status >= 500) (err as any).isUncertain = true;
+  return err;
+}
+/** The route saved a record outside this plan's scope: something was written, so always uncertain. */
+const savedOutOfScope = (message: string) => Object.assign(new ErpToolError("BUSINESS_RULE", message, 409), { isUncertain: true });
+
 const CUSTOMER_OUTPUT = (c: any) => ({
   id: String(c._id),
   name: c.header?.displayName || c.header?.companyName || c.header?.name,
@@ -36,9 +48,9 @@ export async function createOpportunityViaRoute(body: Record<string, unknown>, s
   const res = await POST(new Request("http://internal/api/crm/opportunities", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }) as any);
   const json = await res.json().catch(() => ({}));
   if (res.status === 403) throw new ErpToolError("PERMISSION_DENIED", "Your CRM permissions don't allow creating opportunities.", 403);
-  if (!res.ok || !json?.data?._id) throw new ErpToolError("BUSINESS_RULE", "The opportunity could not be created. Nothing was saved.", 400);
+  if (!res.ok || !json?.data?._id) throw routeError(res, "The opportunity could not be created.");
   // The route acts on the request's own session; it must be the same user and workspace the plan was confirmed for.
-  if (String(json.data.tenantId) !== scope.tenantId || String(json.data.createdBy) !== scope.userId) throw new ErpToolError("BUSINESS_RULE", "The opportunity was saved under a different session; please check it.", 409);
+  if (String(json.data.tenantId) !== scope.tenantId || String(json.data.createdBy) !== scope.userId) throw savedOutOfScope("The opportunity was saved under a different session; please check it.");
   return json.data as { _id: string; deal_name: string };
 }
 
@@ -54,9 +66,9 @@ export async function createAccountViaRoute(body: Record<string, unknown>, scope
   const json = await res.json().catch(() => ({}));
   if (res.status === 403) throw new ErpToolError("PERMISSION_DENIED", "Your CRM permissions don't allow creating accounts.", 403);
   if (res.status === 409) throw new ErpToolError("BUSINESS_RULE", `An account named "${String(body.company_name)}" already exists in your workspace.`, 409);
-  if (!res.ok || !json?.data?._id) throw new ErpToolError("BUSINESS_RULE", "The account could not be created. Nothing was saved.", 400);
+  if (!res.ok || !json?.data?._id) throw routeError(res, "The account could not be created.");
   // The route acts on the request's own session; it must be the same user and workspace the plan was confirmed for.
-  if (String(json.data.tenantId) !== scope.tenantId || String(json.data.createdBy) !== scope.userId) throw new ErpToolError("BUSINESS_RULE", "The account was saved under a different session; please check it.", 409);
+  if (String(json.data.tenantId) !== scope.tenantId || String(json.data.createdBy) !== scope.userId) throw savedOutOfScope("The account was saved under a different session; please check it.");
   return json.data as { _id: string; company_name: string };
 }
 
@@ -67,9 +79,9 @@ async function createViaRoute(handler: (req: any) => Promise<Response>, path: st
   if (res.status === 403) throw new ErpToolError("PERMISSION_DENIED", `Your permissions don't allow creating ${what}.`, 403);
   if (res.status === 409) throw new ErpToolError("BUSINESS_RULE", duplicateMessage, 409);
   const data = json?.[resultKey];
-  if (!res.ok || !data?._id) throw new ErpToolError("BUSINESS_RULE", `The ${what.replace(/s$/, "")} could not be created. Nothing was saved.`, 400);
+  if (!res.ok || !data?._id) throw routeError(res, `The ${what.replace(/s$/, "")} could not be created.`);
   if (String(data.tenantId) !== scope.tenantId || (scope.userId && data.createdBy && String(data.createdBy) !== scope.userId)) {
-    throw new ErpToolError("BUSINESS_RULE", `The ${what.replace(/s$/, "")} was saved under a different session; please check it.`, 409);
+    throw savedOutOfScope(`The ${what.replace(/s$/, "")} was saved under a different session; please check it.`);
   }
   return data as { _id: string };
 }
@@ -126,10 +138,10 @@ export async function createGoodsReceiptViaRoute(body: Record<string, unknown>, 
     res = await PATCH(new Request(`http://internal/api/inventory/operations/transfers/${id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ status: "pending_approval" }) }) as any, { params: Promise.resolve({ id }) });
     json = await res.json().catch(() => ({}));
   } catch (err: any) {
-    throw new ErpToolError("BUSINESS_RULE", `Receipt ${receiptLabel} was created as a draft but could not be marked as goods received (QC Pending); please review receipt ${receiptLabel} on the Receipts screen.`, 400);
+    throw savedOutOfScope(`Receipt ${receiptLabel} was created as a draft but could not be marked as goods received (QC Pending); please review receipt ${receiptLabel} on the Receipts screen.`);
   }
   if (!res.ok || json?.transfer?.status !== "pending_approval" || String(json.transfer?.tenantId) !== scope.tenantId) {
-    throw new ErpToolError("BUSINESS_RULE", `Receipt ${receiptLabel} was created as a draft but could not be marked as goods received (QC Pending); please review receipt ${receiptLabel} on the Receipts screen.`, 400);
+    throw savedOutOfScope(`Receipt ${receiptLabel} was created as a draft but could not be marked as goods received (QC Pending); please review receipt ${receiptLabel} on the Receipts screen.`);
   }
   return json.transfer as { _id: string; header: { name: string } };
 }
@@ -149,36 +161,9 @@ export async function createStockAdjustmentViaRoute(body: Record<string, unknown
   }));
   const json: any = await res.json().catch(() => ({}));
   if (res.status === 403) throw new ErpToolError("PERMISSION_DENIED", "Your permissions don't allow adjusting stock.", 403);
-  if (!res.ok || !json?._id) {
-    throw new ErpToolError("BUSINESS_RULE", json?.error || "The stock adjustment could not be created.", 400);
-  }
-  if (String(json.tenantId) !== scope.tenantId) {
-    throw new ErpToolError("BUSINESS_RULE", "The stock adjustment was saved under a different workspace; please check it.", 409);
-  }
+  if (!res.ok || !json?._id) throw routeError(res, json?.error || "The stock adjustment could not be created.");
+  if (String(json.tenantId) !== scope.tenantId) throw savedOutOfScope("The stock adjustment was saved under a different workspace; please check it.");
   return json as { _id: string; product: string; quantity: number; warehouse?: string; reference: string };
-}
-
-/**
- * Review status of POST /api/finance/journal-entries: session required, tenantId enforcement,
- * transaction lock check, smart accounting rules check, double-entry balance check (Math.abs(debit - credit) <= 0.001),
- * canonical voucher naming and DRAFT voucher assignment via createJournalEntry service. Approved.
- */
-export async function createJournalEntryViaRoute(body: Record<string, unknown>, scope: { tenantId: string; userId?: string }) {
-  const { POST } = await import("@/app/api/finance/journal-entries/route");
-  const res = await POST(new Request("http://internal/api/finance/journal-entries", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(body),
-  }) as any);
-  const json: any = await res.json().catch(() => ({}));
-  if (res.status === 403) throw new ErpToolError("PERMISSION_DENIED", json?.error || "Your permissions don't allow creating journal entries.", 403);
-  if (!res.ok || !json?._id) {
-    throw new ErpToolError("BUSINESS_RULE", json?.error || "The journal entry could not be created. Nothing was saved.", 400);
-  }
-  if (String(json.tenantId) !== scope.tenantId || (scope.userId && json.createdBy && String(json.createdBy) !== scope.userId)) {
-    throw new ErpToolError("BUSINESS_RULE", "The journal entry was saved under a different session; please check it.", 409);
-  }
-  return json as { _id: string; header: { name: string; journalType: string }; status: string; voucherStatus: string; totals?: any; lineIds?: any[] };
 }
 
 /**
@@ -195,12 +180,10 @@ export async function createLeaveRequestViaRoute(body: Record<string, unknown>, 
   }) as any);
   const json: any = await res.json().catch(() => ({}));
   if (res.status === 403) throw new ErpToolError("PERMISSION_DENIED", json?.error || "Your permissions don't allow creating leave requests.", 403);
-  if (!res.ok || (!json?.leave && !json?._id)) {
-    throw new ErpToolError("BUSINESS_RULE", json?.error || "The leave request could not be created.", 400);
-  }
+  if (!res.ok || (!json?.leave && !json?._id)) throw routeError(res, json?.error || "The leave request could not be created.");
   const leave = json.leave || json;
   if (String(leave.tenantId) !== scope.tenantId) {
-    throw new ErpToolError("BUSINESS_RULE", "The leave request was saved under a different workspace; please check it.", 409);
+    throw savedOutOfScope("The leave request was saved under a different workspace; please check it.");
   }
   return leave as { _id: string; employeeId: string; leaveType: string; status: string; totalDays: number };
 }
@@ -219,11 +202,9 @@ export async function createProjectViaRoute(body: Record<string, unknown>, scope
   }) as any);
   const json: any = await res.json().catch(() => ({}));
   if (res.status === 403) throw new ErpToolError("PERMISSION_DENIED", json?.message || "Your permissions don't allow creating projects.", 403);
-  if (!res.ok || !json?.data?._id) {
-    throw new ErpToolError("BUSINESS_RULE", json?.message || "The project could not be created.", 400);
-  }
+  if (!res.ok || !json?.data?._id) throw routeError(res, json?.message || "The project could not be created.");
   if (String(json.data.tenantId) !== scope.tenantId) {
-    throw new ErpToolError("BUSINESS_RULE", "The project was saved under a different workspace; please check it.", 409);
+    throw savedOutOfScope("The project was saved under a different workspace; please check it.");
   }
   return json.data as { _id: string; name: string; status: string; priority: string; progress: number };
 }
@@ -243,11 +224,9 @@ export async function updateProjectViaRoute(id: string, body: Record<string, unk
   const json: any = await res.json().catch(() => ({}));
   if (res.status === 403) throw new ErpToolError("PERMISSION_DENIED", json?.message || "Your permissions don't allow updating projects.", 403);
   if (res.status === 404) throw new ErpToolError("BUSINESS_RULE", "Project not found.", 404);
-  if (!res.ok || !json?.data?._id) {
-    throw new ErpToolError("BUSINESS_RULE", json?.message || "The project could not be updated.", 400);
-  }
+  if (!res.ok || !json?.data?._id) throw routeError(res, json?.message || "The project could not be updated.");
   if (String(json.data.tenantId) !== scope.tenantId) {
-    throw new ErpToolError("BUSINESS_RULE", "The project was saved under a different workspace; please check it.", 409);
+    throw savedOutOfScope("The project was saved under a different workspace; please check it.");
   }
   return json.data as { _id: string; name: string; status: string; priority: string; progress: number };
 }
@@ -328,11 +307,7 @@ export async function createProductionOrderViaRoute(
         return reconciled as any;
       }
     }
-    const err = new ErpToolError("BUSINESS_RULE", json?.error || "The manufacturing order could not be created.", res.status || 400);
-    if (res.status >= 500) {
-      (err as any).isUncertain = true;
-    }
-    throw err;
+    throw routeError(res, json?.error || "The manufacturing order could not be created.");
   }
   if (String(json.order.tenantId) !== scope.tenantId || (scope.userId && json.order.chatter?.[0]?.authorId && String(json.order.chatter[0].authorId) !== scope.userId)) {
     const err = new ErpToolError("BUSINESS_RULE", "The manufacturing order was saved under a different workspace or session; please check it.", 409);
@@ -345,6 +320,47 @@ export async function createProductionOrderViaRoute(
     productionStatus: string;
     status: string;
   };
+}
+
+/**
+ * Review status of PATCH /api/inventory/operations/manufacturing/[id]: session + workspace; checks production transitions
+ * (isValidProductionTransition); writes Stock moves only for material_issued / finished / legacy close; then $sets the
+ * WHOLE body. Approved ONLY with a body built by COMMAND_ACTIONS.update_production_order: an order still in Demand /
+ * Forecast, dotted field paths, and at most the no-stock transitions to production_order or cancelled.
+ */
+export async function updateProductionOrderViaRoute(id: string, body: Record<string, unknown>, scope: { tenantId: string }) {
+  const { PATCH } = await import("@/app/api/inventory/operations/manufacturing/[id]/route");
+  const res = await PATCH(new Request(`http://internal/api/inventory/operations/manufacturing/${id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }) as any, { params: Promise.resolve({ id }) });
+  const json: any = await res.json().catch(() => ({}));
+  if (res.status === 401 || res.status === 403) throw new ErpToolError("PERMISSION_DENIED", "Your permissions don't allow updating production orders.", 403);
+  if (res.status === 404) throw new ErpToolError("BUSINESS_RULE", "That production order was not found in your workspace.", 404);
+  // The route refused the stage guard before writing: a person moved the order on since the plan was checked.
+  if (res.status === 400 && /Invalid production transition/.test(String(json?.error))) throw new ErpToolError("BUSINESS_RULE", "The order's stage changed after the plan was checked (it is no longer in Demand / Forecast), so the change was not applied.", 409);
+  // The route's 500 reply carries the raw exception text, so it is never shown.
+  if (!res.ok || !json?.order?._id) throw routeError(res, res.status === 400 && json?.error ? json.error : "The production order could not be updated.");
+  if (String(json.order.tenantId) !== scope.tenantId) throw savedOutOfScope("The production order was saved under a different workspace; please check it.");
+  return json.order as { _id: string; header: { name: string; quantity: number }; productionStatus: string };
+}
+
+/**
+ * Review status of POST / PUT /api/admin/tasks: session + workspace (middleware Admin gate); POST copies the whole body
+ * plus tenantId; PUT updates { _id, tenantId } with the rest of the body (runValidators). No audit, no createdBy.
+ * Approved ONLY with allowlisted bodies built by COMMAND_ACTIONS.create_admin_task / update_admin_task (which audit).
+ */
+export async function createAdminTaskViaRoute(body: Record<string, unknown>, scope: { tenantId: string }) {
+  const { POST } = await import("@/app/api/admin/tasks/route");
+  return createViaRoute(POST, "/api/admin/tasks", body, scope, "tasks", "That task already exists.", "task") as Promise<{ _id: string; title: string }>;
+}
+
+export async function updateAdminTaskViaRoute(id: string, body: Record<string, unknown>, scope: { tenantId: string }) {
+  const { PUT } = await import("@/app/api/admin/tasks/route");
+  const res = await PUT(new Request("http://internal/api/admin/tasks", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...body, _id: id }) }) as any);
+  const json: any = await res.json().catch(() => ({}));
+  if (res.status === 401 || res.status === 403) throw new ErpToolError("PERMISSION_DENIED", "Your permissions don't allow updating tasks.", 403);
+  if (res.status === 404) throw new ErpToolError("BUSINESS_RULE", "That task was not found in your workspace.", 404);
+  if (!res.ok || !json?.task?._id) throw routeError(res, "The task could not be updated.");
+  if (String(json.task.tenantId) !== scope.tenantId) throw savedOutOfScope("The task was saved under a different workspace; please check it.");
+  return json.task as { _id: string; title: string };
 }
 
 export async function getCustomerViaRoute(customerId: unknown, scope: BrainScope) {

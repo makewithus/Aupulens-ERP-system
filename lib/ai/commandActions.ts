@@ -1,4 +1,3 @@
-import crypto from "crypto";
 import { validateQuoteInput } from "@/lib/sales/quoteValidation";
 /**
  * Generalized AI Command Center action registry.
@@ -32,12 +31,12 @@ import { resolveEntitlements } from "@/lib/platform/entitlements/resolve";
 import { SalesInvoice } from "@/models/sales/SalesInvoice";
 import { computeInvoiceTotals } from "@/lib/sales/invoiceMath";
 import { generateInvoiceNumber } from "@/lib/sales/invoiceNumbering";
-import { SALES_INVOICE_STATUS, DOCUMENT_STATUS, QUOTE_STATUS, SALES_ORDER_STATUS, VOUCHER_STATUS, VOUCHER_TYPE } from "@/lib/constants/statuses";
+import { SALES_INVOICE_STATUS, DOCUMENT_STATUS, QUOTE_STATUS, SALES_ORDER_STATUS, VOUCHER_STATUS, VOUCHER_TYPE, PRODUCTION_STATUS, PRODUCTION_STATUS_LABELS, TASK_STATUS_VALUES, isValidProductionTransition, type ProductionStatus } from "@/lib/constants/statuses";
 import { createSalesQuote } from "@/lib/sales/createQuote";
 import { createJournalEntry } from "@/lib/accounting/posting";
 import CrmAccount from "@/models/crm/Account";
 import CrmOpportunity from "@/models/crm/Opportunity";
-import { createOpportunityViaRoute, createAccountViaRoute, createContactViaRoute, createSalesOrderViaRoute, createPurchaseOrderViaRoute, createGoodsReceiptViaRoute, createStockAdjustmentViaRoute, createJournalEntryViaRoute, createLeaveRequestViaRoute, createProjectViaRoute, updateProjectViaRoute, createProductionOrderViaRoute } from "@/lib/ai/brain/routeAdapter";
+import { createOpportunityViaRoute, createAccountViaRoute, createContactViaRoute, createSalesOrderViaRoute, createPurchaseOrderViaRoute, createGoodsReceiptViaRoute, createStockAdjustmentViaRoute, createLeaveRequestViaRoute, createProjectViaRoute, updateProjectViaRoute, createProductionOrderViaRoute, updateProductionOrderViaRoute, createAdminTaskViaRoute, updateAdminTaskViaRoute } from "@/lib/ai/brain/routeAdapter";
 import CrmContact from "@/models/crm/Contact";
 import Product from "@/models/inventory/Product";
 import PurchaseOrder from "@/models/finance/PurchaseOrder";
@@ -46,6 +45,7 @@ import Warehouse from "@/models/inventory/Warehouse";
 import Project from "@/models/shared/Project";
 import BillOfMaterial from "@/models/manufacturing/BillOfMaterial";
 import ManufacturingOrder from "@/models/manufacturing/ManufacturingOrder";
+import AdminTask from "@/models/admin/Task";
 import { getOnHandQuantity, checkNegativeStockGuard } from "@/lib/inventory/stockGuard";
 
 /** No discounts, charges or round-off: the same totals inputs for a quote's preview and for createSalesQuote. */
@@ -109,7 +109,8 @@ export interface CommandActionDef {
   module: string;
   destructive: boolean;
   buildPreview: (params: any, tenantId: string) => Promise<{ summary: string; preview: Record<string, unknown> }>;
-  execute: (params: any, tenantId: string, userId: string) => Promise<{ resultRef: string; result: unknown }>;
+  /** ctx comes only from the executor (never from model or request input): idempotencyKey = locked proposal id + step. */
+  execute: (params: any, tenantId: string, userId: string, ctx?: { idempotencyKey?: string }) => Promise<{ resultRef: string; result: unknown }>;
   /** Set only when the main chat can carry this action end to end (propose → confirm → execute), with a request it understands. */
   chat?: { does: string; example: string };
   /** Reachable only through the AI Brain (lib/ai/brain): never offered to or accepted by the Command Center. */
@@ -890,7 +891,7 @@ export const COMMAND_ACTIONS: Record<string, CommandActionDef> = {
         preview: plan.preview,
       };
     },
-    async execute(params, tenantId, userId) {
+    async execute(rawParams, tenantId, userId, ctx) {
       await connectDB();
       const caller = await User.findOne({ _id: userId, tenantId }).select("role userRole").lean<any>();
       const role = caller?.userRole || caller?.role;
@@ -899,7 +900,11 @@ export const COMMAND_ACTIONS: Record<string, CommandActionDef> = {
         throw new CommandActionError("Unauthorized: your role does not have permission to create manufacturing orders.");
       }
 
-      const idempotencyKey = (params.idempotencyKey as string) || (params.referenceKey as string) || (typeof params.source === "string" && params.source.startsWith("AI-PLAN-") ? params.source.replace("AI-PLAN-", "") : undefined);
+      // The key comes only from the executor's ctx. Any key-like value in params (model input) is dropped, and a
+      // model-supplied "AI-PLAN-…" source can't match or impersonate one.
+      const { idempotencyKey: _k, referenceKey: _r, ...params } = rawParams ?? {};
+      if (typeof params.source === "string" && params.source.startsWith("AI-PLAN-")) delete params.source;
+      const idempotencyKey = ctx?.idempotencyKey;
 
       if (idempotencyKey) {
         const lockKey = `${tenantId}:${idempotencyKey}`;
@@ -956,6 +961,75 @@ export const COMMAND_ACTIONS: Record<string, CommandActionDef> = {
       } finally {
         inFlightProductionOrders.delete(lockKey);
       }
+    },
+  },
+
+  // ── Manufacturing: edit a draft production order (Brain-only, reviewed write) ──
+  // Only orders still in Demand / Forecast, and only the no-stock moves out of it (to Production Order, or Cancelled).
+  // Material reservation, issue, QC and finishing stay with a person on the Manufacturing screen.
+  update_production_order: {
+    module: "manufacturing",
+    destructive: false,
+    brainOnly: true,
+    async buildPreview(params, tenantId) {
+      await connectDB();
+      const plan = await productionOrderUpdatePlan(params, tenantId);
+      return { summary: plan.summary, preview: plan.preview };
+    },
+    async execute(params, tenantId, userId) {
+      await connectDB();
+      const plan = await productionOrderUpdatePlan(params, tenantId); // re-checked: still Demand / Forecast, references valid
+      const updated = await updateProductionOrderViaRoute(plan.orderId, plan.body, { tenantId });
+      try {
+        await CrmAuditLog.create({ tenantId, user_id: userId, action: "updated", record_type: "ManufacturingOrder", record_id: plan.orderId, new_value: `${plan.orderName}: ${plan.diffs.join("; ")}` });
+      } catch (auditErr) {
+        console.error("[ai-brain] Production order updated but audit log write failed", { orderId: plan.orderId, error: auditErr });
+      }
+      return { resultRef: plan.orderId, result: updated };
+    },
+  },
+
+  // ── Admin: create / update an admin task (Brain-only, reviewed writes) ──────
+  create_admin_task: {
+    module: "admin",
+    destructive: false,
+    brainOnly: true,
+    async buildPreview(params, tenantId) {
+      await connectDB();
+      const plan = await adminTaskPlan(params, tenantId);
+      return { summary: `Create admin task "${plan.body.title}"${plan.details.length ? ` (${plan.details.join(", ")})` : ""}.`, preview: plan.preview };
+    },
+    async execute(params, tenantId, userId) {
+      await connectDB();
+      const plan = await adminTaskPlan(params, tenantId);
+      const task = await createAdminTaskViaRoute(plan.body, { tenantId });
+      try {
+        await CrmAuditLog.create({ tenantId, user_id: userId, action: "created", record_type: "AdminTask", record_id: task._id, new_value: String(plan.body.title) });
+      } catch (auditErr) {
+        console.error("[ai-brain] Admin task created but audit log write failed", { taskId: task._id, error: auditErr });
+      }
+      return { resultRef: String(task._id), result: task };
+    },
+  },
+  update_admin_task: {
+    module: "admin",
+    destructive: false,
+    brainOnly: true,
+    async buildPreview(params, tenantId) {
+      await connectDB();
+      const plan = await adminTaskUpdatePlan(params, tenantId);
+      return { summary: `Update admin task "${plan.taskTitle}": ${plan.diffs.join("; ")}.`, preview: plan.preview };
+    },
+    async execute(params, tenantId, userId) {
+      await connectDB();
+      const plan = await adminTaskUpdatePlan(params, tenantId);
+      const task = await updateAdminTaskViaRoute(plan.taskId, plan.body, { tenantId });
+      try {
+        await CrmAuditLog.create({ tenantId, user_id: userId, action: "updated", record_type: "AdminTask", record_id: plan.taskId, new_value: `${plan.taskTitle}: ${plan.diffs.join("; ")}` });
+      } catch (auditErr) {
+        console.error("[ai-brain] Admin task updated but audit log write failed", { taskId: plan.taskId, error: auditErr });
+      }
+      return { resultRef: plan.taskId, result: task };
     },
   },
 
@@ -1724,7 +1798,7 @@ async function resolveJournalLines(params: any, tenantId: string) {
     const accId = l?.accountId ? String(l.accountId).trim() : (mongoose.Types.ObjectId.isValid(String(l?.account || "")) && String(l?.account).length === 24 ? String(l.account).trim() : undefined);
     const accName = String(l?.account || l?.accountName || l?.ledger || "").trim();
     if (!accId && !accName) throw new CommandActionError("Every journal line needs a ledger/account name.");
-    const acc = await resolveAccount(accId ? { accountId: accId } : { name: accName }, tenantId);
+    const acc = await resolveAccount(accId ? { accountId: accId } : { name: accName }, tenantId, { requireActive: true });
     const debit = Math.round((Number(l?.debit ?? 0) || 0) * 100) / 100;
     const credit = Math.round((Number(l?.credit ?? 0) || 0) * 100) / 100;
     if (debit < 0 || credit < 0) throw new CommandActionError("Debit and credit amounts cannot be negative.");
@@ -1741,11 +1815,13 @@ async function resolveJournalLines(params: any, tenantId: string) {
 }
 
 /** Resolve a ledger/account by id or (fuzzy, unique) name for finance actions. */
-async function resolveAccount(params: any, tenantId: string): Promise<Record<string, unknown>> {
+// requireActive: journal lines only. delete_ledger must still find a deactivated (unused) ledger, as before.
+async function resolveAccount(params: any, tenantId: string, opts: { requireActive?: boolean } = {}): Promise<Record<string, unknown>> {
   if (params?.accountId) {
+    if (!mongoose.isValidObjectId(String(params.accountId))) throw new CommandActionError("Ledger not found.");
     const byId = await Account.findOne({ _id: params.accountId, tenantId }).lean();
     if (!byId) throw new CommandActionError("Ledger not found.");
-    if ((byId as any).isActive === false || (byId as any).status === "inactive") {
+    if (opts.requireActive && ((byId as any).isActive === false || (byId as any).status === "inactive")) {
       const name = (byId as any).name || (byId as any).accountName || (byId as any).code || params.accountId;
       throw new CommandActionError(`Ledger "${name}" is inactive.`);
     }
@@ -1761,7 +1837,7 @@ async function resolveAccount(params: any, tenantId: string): Promise<Record<str
   if (matches.length === 0) throw new CommandActionError(`No ledger named "${nameQ}" found.`);
   if (matches.length > 1) throw new CommandActionError(`Multiple ledgers match "${nameQ}". Please be more specific.`);
   const acc = matches[0] as any;
-  if (acc.isActive === false || acc.status === "inactive") {
+  if (opts.requireActive && (acc.isActive === false || acc.status === "inactive")) {
     const name = acc.name || acc.accountName || acc.code || nameQ;
     throw new CommandActionError(`Ledger "${name}" is inactive.`);
   }
@@ -2571,10 +2647,7 @@ export function bindProposalParams(actionType: string, params: Record<string, un
     const p = preview as { customerId: string; changes: { field: string; from?: string }[] };
     return { ...params, customerId: p.customerId, expected: Object.fromEntries(p.changes.map((d) => [d.field, d.from ?? null])) };
   }
-  if (actionType === "create_production_order") {
-    const idempotencyKey = (params.idempotencyKey as string) || (params.referenceKey as string) || crypto.randomUUID();
-    return { ...params, idempotencyKey };
-  }
+  // create_production_order's run-once key is not stored here: the executor passes it (proposal id + step) in ctx.
   return params;
 }
 
@@ -2621,4 +2694,147 @@ export async function executeCommandBatch(
     }
   }
   return { completed: steps.length, total: steps.length, results, failedIndex: null };
+}
+
+const ymd = (v: unknown, what: string) => {
+  const s = String(v ?? "").trim();
+  const d = /^\d{4}-\d{2}-\d{2}$/.test(s) ? new Date(`${s}T00:00:00.000Z`) : new Date(NaN);
+  if (Number.isNaN(d.getTime())) throw new CommandActionError(`Invalid ${what}: "${s}". Expected format: YYYY-MM-DD.`);
+  return d;
+};
+
+/**
+ * Edit a production order still in Demand / Forecast in THIS workspace. A new quantity recomputes the components from
+ * the linked BOM (same formula as creation). Stage moves allowed: → production_order or → cancelled (no stock effect).
+ * The body uses dotted paths only, because the PATCH route $sets the whole body.
+ */
+export async function productionOrderUpdatePlan(params: any, tenantId: string) {
+  const ref = String(params?.orderId || params?.order || "").trim();
+  if (!ref) throw new CommandActionError("Which production order should be changed? Give its number (e.g. WH/MO/00001).");
+  let order: any = mongoose.isValidObjectId(ref) ? await ManufacturingOrder.findOne({ _id: ref, tenantId }).lean() : null;
+  if (!order) order = await ManufacturingOrder.findOne({ tenantId, "header.name": new RegExp(`^${escapeRegex(ref)}$`, "i") }).lean();
+  if (!order) throw new CommandActionError(`No production order "${ref}" was found in your workspace.`);
+  const name = order.header?.name || String(order._id);
+  if (order.productionStatus !== PRODUCTION_STATUS.DEMAND_FORECAST) {
+    const label = PRODUCTION_STATUS_LABELS[order.productionStatus as ProductionStatus] || order.productionStatus || order.status || "a later stage";
+    throw new CommandActionError(`Production order ${name} is at "${label}". The assistant can only change orders still in Demand / Forecast; reservation, material issue, QC and finishing are done on the Manufacturing screen.`);
+  }
+
+  const body: Record<string, unknown> = {};
+  const diffs: string[] = [];
+  if (params?.quantity !== undefined && params?.quantity !== null && params?.quantity !== "") {
+    const qty = Number(params.quantity);
+    if (!Number.isFinite(qty) || qty <= 0) throw new CommandActionError("Quantity to produce must be a positive number greater than zero.");
+    if (qty !== Number(order.header?.quantity)) {
+      body["header.quantity"] = qty;
+      diffs.push(`Quantity: ${order.header?.quantity} → ${qty}`);
+      if (order.header?.bomId) {
+        const bom: any = await BillOfMaterial.findOne({ _id: order.header.bomId, tenantId }).lean();
+        if (!bom) throw new CommandActionError(`The BOM linked to ${name} was not found in your workspace, so its component requirements can't be recalculated.`);
+        const ratio = qty / (Number(bom.header?.quantity) > 0 ? Number(bom.header.quantity) : 1);
+        body.components_tab = (bom.components_tab ?? []).map((c: any) => ({ productId: String(c.productId), toConsume: Math.round(Number(c.quantity || 0) * ratio * 1000) / 1000, consumed: 0 }));
+        diffs.push(`components recalculated from BOM "${bom.header?.reference || bom._id}"`);
+      }
+    }
+  }
+  if (params?.scheduledDate) {
+    const d = ymd(params.scheduledDate, "scheduled date");
+    body["header.scheduledDate"] = d;
+    diffs.push(`Scheduled date: ${order.header?.scheduledDate ? new Date(order.header.scheduledDate).toISOString().slice(0, 10) : "none"} → ${d.toISOString().slice(0, 10)}`);
+  }
+  if (params?.responsible || params?.responsibleId) {
+    const u = await resolveProjectUser(params.responsibleId || params.responsible, tenantId);
+    body["header.responsibleId"] = String(u._id);
+    diffs.push(`Responsible: ${u.name || u.email}`);
+  }
+  if (params?.notes) {
+    body["miscellaneous.notes"] = String(params.notes).trim().slice(0, 500);
+    diffs.push("Notes updated");
+  }
+  if (params?.stage) {
+    const next = String(params.stage).trim() as ProductionStatus;
+    if (!([PRODUCTION_STATUS.PRODUCTION_ORDER, PRODUCTION_STATUS.CANCELLED] as string[]).includes(next) || !isValidProductionTransition(order.productionStatus, next)) {
+      throw new CommandActionError(`The assistant can only move ${name} from Demand / Forecast to Production Order, or cancel it.`);
+    }
+    body.productionStatus = next;
+    diffs.push(`Stage: Demand / Forecast → ${PRODUCTION_STATUS_LABELS[next]}`);
+  }
+  if (!diffs.length) throw new CommandActionError(`What should change on ${name}? (quantity, scheduled date, responsible person, notes, or stage).`);
+  // Stage guard for field-only edits: nothing ever transitions back to demand_forecast, so if a person moved the order
+  // on since this check, the route's own isValidProductionTransition refuses the PATCH (400) before writing anything.
+  if (!body.productionStatus) body.productionStatus = PRODUCTION_STATUS.DEMAND_FORECAST;
+  return {
+    orderId: String(order._id),
+    orderName: name,
+    diffs,
+    body,
+    summary: `Update production order ${name}: ${diffs.join("; ")}. No stock is reserved, issued or moved; later stages stay on the Manufacturing screen.`,
+    preview: { order: name, changes: diffs, stockEffect: "none" },
+  };
+}
+
+const ADMIN_TASK_PRIORITIES = ["low", "medium", "high", "urgent"];
+
+/** Allowlisted admin task fields resolved in THIS workspace; never tenantId, aiGenerated or project links from input. */
+async function adminTaskFields(params: any, tenantId: string) {
+  const body: Record<string, unknown> = {};
+  const details: string[] = [];
+  if (params?.description !== undefined) body.description = String(params.description).trim().slice(0, 2000);
+  if (params?.priority) {
+    const p = String(params.priority).trim().toLowerCase();
+    if (!ADMIN_TASK_PRIORITIES.includes(p)) throw new CommandActionError(`Priority must be one of: ${ADMIN_TASK_PRIORITIES.join(", ")}.`);
+    body.priority = p;
+    details.push(`priority ${p}`);
+  }
+  if (params?.status) {
+    const s = String(params.status).trim().toLowerCase().replace(/\s+/g, "_");
+    if (!(TASK_STATUS_VALUES as readonly string[]).includes(s)) throw new CommandActionError(`Status must be one of: ${TASK_STATUS_VALUES.join(", ")}.`);
+    body.status = s;
+    details.push(`status ${s}`);
+  }
+  if (params?.dueDate) {
+    const d = ymd(params.dueDate, "due date");
+    body.dueDate = d;
+    details.push(`due ${d.toISOString().slice(0, 10)}`);
+  }
+  if (params?.assignee || params?.assigneeId) {
+    const u = await resolveProjectUser(params.assigneeId || params.assignee, tenantId);
+    body.assignee = String(u._id);
+    body.assignmentType = "user";
+    details.push(`assigned to ${u.name || u.email}`);
+  }
+  return { body, details };
+}
+
+async function adminTaskPlan(params: any, tenantId: string) {
+  const title = String(params?.title ?? "").trim();
+  if (!title) throw new CommandActionError("What is the task's title?");
+  if (title.length > 200) throw new CommandActionError("The task title must be 200 characters or fewer.");
+  const { body, details } = await adminTaskFields(params, tenantId);
+  return { body: { title, ...body }, details, preview: { title, ...body } };
+}
+
+async function adminTaskUpdatePlan(params: any, tenantId: string) {
+  const ref = String(params?.taskId || params?.task || "").trim();
+  if (!ref) throw new CommandActionError("Which task should be updated?");
+  let task: any = mongoose.isValidObjectId(ref) ? await AdminTask.findOne({ _id: ref, tenantId }).lean() : null;
+  if (!task) {
+    const matches: any[] = await AdminTask.find({ tenantId, title: new RegExp(`^${escapeRegex(ref)}$`, "i") }).limit(2).lean();
+    if (matches.length > 1) throw new CommandActionError(`More than one task is titled "${ref}". Which one?`);
+    task = matches[0];
+  }
+  if (!task) throw new CommandActionError(`No task "${ref}" was found in your workspace.`);
+  const { body } = await adminTaskFields(params, tenantId);
+  if (params?.title) {
+    const t = String(params.title).trim();
+    if (!t || t.length > 200) throw new CommandActionError("The task title must be 1–200 characters.");
+    body.title = t;
+  }
+  const show = (v: unknown) => (v instanceof Date ? v.toISOString().slice(0, 10) : v == null || v === "" ? "none" : String(v));
+  const current = (k: string) => (k === "assignee" ? (task.assignee ? String(task.assignee) : undefined) : task[k]);
+  const diffs = Object.keys(body)
+    .filter((k) => k !== "assignmentType" && show(body[k]) !== show(current(k)))
+    .map((k) => `${k}: ${show(current(k))} → ${show(body[k])}`);
+  if (!diffs.length) throw new CommandActionError(`Nothing would change on "${task.title}". What should be updated?`);
+  return { taskId: String(task._id), taskTitle: task.title as string, body, diffs, preview: { task: task.title, changes: diffs } };
 }

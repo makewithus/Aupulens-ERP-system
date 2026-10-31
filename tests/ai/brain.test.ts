@@ -47,6 +47,7 @@ import Attendance from "@/models/hr/Attendance";
 import LeaveRequest from "@/models/hr/LeaveRequest";
 import Project from "@/models/shared/Project";
 import ManufacturingOrder from "@/models/manufacturing/ManufacturingOrder";
+import AdminTask from "@/models/admin/Task";
 import BillOfMaterial from "@/models/manufacturing/BillOfMaterial";
 import ItemBOM from "@/models/manufacturing/ItemBOM";
 import Item from "@/models/manufacturing/Item";
@@ -252,9 +253,10 @@ describe("AI brain module permissions", () => {
     const financeTools = ["account_lookup", "create_journal_entry", "create_purchase_order", "financial_summary", "journal_lookup", "purchase_lookup", "supplier_lookup"];
     const hrTools = ["create_leave_request", "employee_lookup", "hr_lookup", "hr_summary"];
     const projectTools = ["create_project", "project_lookup", "project_summary", "update_project"];
-    const manufacturingTools = ["bom_details", "create_production_order", "manufacturing_lookup", "manufacturing_summary", "production_order_details"];
+    const manufacturingTools = ["bom_details", "create_production_order", "manufacturing_lookup", "manufacturing_summary", "production_order_details", "update_production_order"];
+    const adminTools = ["admin_lookup", "create_admin_task", "update_admin_task"];
     for (const [role, expected] of [
-      ["admin", [...all, "inventory_lookup", "stock_level", ...financeTools, "create_goods_receipt", "create_stock_adjustment", ...hrTools, ...projectTools, ...manufacturingTools]],
+      ["admin", [...all, "inventory_lookup", "stock_level", ...financeTools, "create_goods_receipt", "create_stock_adjustment", ...hrTools, ...projectTools, ...manufacturingTools, ...adminTools]],
       ["sales", all],
       ["crm", ["create_account", "create_contact", "create_lead", "create_opportunity", "create_task", "crm_lookup", "search", "update_lead_status"]],
       ["finance", [...financeTools, "search"]],
@@ -262,7 +264,7 @@ describe("AI brain module permissions", () => {
       ["hr", [...hrTools, "search"]],
       ["project", [...projectTools, "search"]],
       ["manufacturing", [...manufacturingTools, "search"]],
-      ["production-manager", [...manufacturingTools, "search"]],
+      ["production-manager", ["search"]], // a sub-role (User.userRole), never a session role
       ["unknown-role", ["search"]],
     ] as const) {
       const names = (await toolSpecsFor({ tenantId, userId: salesUserId, role })).map((t) => t.name).sort();
@@ -1475,6 +1477,7 @@ describe("AI brain Phase 4 batch 4: receiving goods against purchase orders", ()
     };
     await expect(createGoodsReceiptViaRoute(badBody, { tenantId })).rejects.toMatchObject({
       code: "BUSINESS_RULE",
+      isUncertain: true,
       message: expect.stringMatching(/was created as a draft but could not be marked as goods received \(QC Pending\); please review receipt .* on the Receipts screen/),
     });
   });
@@ -3090,8 +3093,8 @@ describe("AI brain Phase 6: Manufacturing read capabilities", () => {
   const prodMgrUserId = new mongoose.Types.ObjectId().toString();
   const prodStaffUserId = new mongoose.Types.ObjectId().toString();
 
-  const asProductionMgr = { role: "production-manager", module: "manufacturing" as const, userId: prodMgrUserId };
-  const asProductionStaff = { role: "production-staff", module: "manufacturing" as const, userId: prodStaffUserId };
+  const asProductionMgr = { role: "manufacturing", module: "manufacturing" as const, userId: prodMgrUserId };
+  const asProductionStaff = { role: "manufacturing", module: "manufacturing" as const, userId: prodStaffUserId };
 
   let finishedLens: any;
   let rawPoly: any;
@@ -3651,7 +3654,7 @@ describe("AI brain Phase 6: Manufacturing read capabilities", () => {
     expect(hrTools).not.toContain("create_production_order");
 
     // Production staff and production manager CAN access manufacturing tools
-    const staffTools = (await toolSpecsFor({ tenantId, userId: prodStaffUserId, role: "production-staff" })).map((t) => t.name);
+    const staffTools = (await toolSpecsFor({ tenantId, userId: prodStaffUserId, role: "manufacturing" })).map((t) => t.name);
     expect(staffTools).toContain("manufacturing_lookup");
     expect(staffTools).toContain("manufacturing_summary");
     expect(staffTools).toContain("production_order_details");
@@ -4083,11 +4086,10 @@ describe("AI brain Phase 6: Manufacturing read capabilities", () => {
     const params = {
       product: "Precision Polycarbonate Lens",
       quantity: 22,
-      idempotencyKey: testIdemKey,
     };
 
     // First execution: creates the order
-    const firstExec = await actions.create_production_order.execute(params, tenantId, prodMgrUserId);
+    const firstExec = await actions.create_production_order.execute(params, tenantId, prodMgrUserId, { idempotencyKey: testIdemKey });
     expect(firstExec.resultRef).toBeDefined();
 
     const countAfterFirst = await ManufacturingOrder.countDocuments({
@@ -4100,7 +4102,7 @@ describe("AI brain Phase 6: Manufacturing read capabilities", () => {
     expect(countAfterFirst).toBe(1);
 
     // Second execution (e.g. retry after uncertain outcome or connection drop)
-    const secondExec = await actions.create_production_order.execute(params, tenantId, prodMgrUserId);
+    const secondExec = await actions.create_production_order.execute(params, tenantId, prodMgrUserId, { idempotencyKey: testIdemKey });
     expect(secondExec.resultRef).toBe(firstExec.resultRef);
 
     // Document count MUST remain exactly 1 — no duplicate was created
@@ -4193,13 +4195,12 @@ describe("AI brain Phase 6: Manufacturing read capabilities", () => {
     const params = {
       product: "Precision Polycarbonate Lens",
       quantity: 73,
-      idempotencyKey: testIdemKey,
     };
 
     // Run two executions concurrently using the exact same idempotencyKey
     const [res1, res2] = await Promise.all([
-      actions.create_production_order.execute(params, tenantId, prodMgrUserId),
-      actions.create_production_order.execute(params, tenantId, prodMgrUserId),
+      actions.create_production_order.execute(params, tenantId, prodMgrUserId, { idempotencyKey: testIdemKey }),
+      actions.create_production_order.execute(params, tenantId, prodMgrUserId, { idempotencyKey: testIdemKey }),
     ]);
 
     // Both callers receive the exact same result reference
@@ -4229,11 +4230,10 @@ describe("AI brain Phase 6: Manufacturing read capabilities", () => {
       product: "Precision Polycarbonate Lens",
       quantity: 10,
       scheduledDate: "not-a-valid-date",
-      idempotencyKey: testIdemKey,
     };
 
     // First attempt rejects due to validation
-    await expect(actions.create_production_order.execute(badParams, tenantId, prodMgrUserId))
+    await expect(actions.create_production_order.execute(badParams, tenantId, prodMgrUserId, { idempotencyKey: testIdemKey }))
       .rejects.toThrow(/Invalid scheduled date/i);
 
     // Second attempt with fixed date must succeed — promise was cleaned up, not permanently rejected
@@ -4241,14 +4241,290 @@ describe("AI brain Phase 6: Manufacturing read capabilities", () => {
       product: "Precision Polycarbonate Lens",
       quantity: 10,
       scheduledDate: "2026-12-01",
-      idempotencyKey: testIdemKey,
     };
 
-    const retryRes = await actions.create_production_order.execute(goodParams, tenantId, prodMgrUserId);
+    const retryRes = await actions.create_production_order.execute(goodParams, tenantId, prodMgrUserId, { idempotencyKey: testIdemKey });
     expect(retryRes.resultRef).toBeDefined();
 
     const saved = await ManufacturingOrder.findById(retryRes.resultRef).lean<any>();
     expect(saved).toBeTruthy();
     expect(saved.demandSource?.referenceId).toBe(testIdemKey);
+  });
+
+  it("derives the run-once key from the confirmed proposal on the real Brain path; model input can't set or match it", async () => {
+    h.auth.mockResolvedValue({ user: { tenantId, id: prodMgrUserId, role: "manufacturing", userRole: "production-manager" } });
+    // An existing order whose source looks like an AI plan key: before the fix, a model-supplied source matched it.
+    const decoy = await ManufacturingOrder.create({ tenantId, header: { name: "WH/MO/DECOY", productId: finishedLens._id, quantity: 1 }, miscellaneous: { source: "AI-PLAN-decoy-key" }, demandSource: { type: "forecast", referenceId: "decoy-key" }, productionStatus: "demand_forecast", status: "draft" });
+    const { conv } = await proposeOrder({ product: "Precision Polycarbonate Lens", quantity: 41, source: "AI-PLAN-decoy-key", idempotencyKey: "decoy-key", referenceKey: "decoy-key" });
+    expect((await ask("confirm plan", conv, asProductionMgr))?.message).toMatch(/^Done\./);
+
+    const proposal: any = await AiCommandProposal.findOne({ tenantId, actionType: "ai_plan", "params.conversationId": conv }).lean();
+    expect(proposal.params.steps[0].args.idempotencyKey).toBeUndefined(); // stripped at planning
+    const created = await ManufacturingOrder.findById(proposal.params.steps[0].resultRef).lean<any>();
+    expect(String(created._id)).not.toBe(String(decoy._id));
+    expect(created.header.quantity).toBe(41);
+    expect(created.demandSource.referenceId).toBe(`${proposal._id}:0`);
+    expect(created.miscellaneous.source).toBe(`AI-PLAN-${proposal._id}:0`);
+    expect(await ManufacturingOrder.countDocuments({ tenantId, "header.quantity": 41 })).toBe(1);
+    expect((await ManufacturingOrder.findById(decoy._id).lean<any>()).header.quantity).toBe(1);
+  });
+
+  it("reports an unexpected error after the write started (e.g. audit failure) as uncertain, never 'Nothing was changed'", async () => {
+    h.auth.mockResolvedValue({ user: { tenantId, id: prodMgrUserId, role: "manufacturing", userRole: "production-manager" } });
+    const { COMMAND_ACTIONS: actions } = await import("@/lib/ai/commandActions");
+    const orig = actions.create_production_order.execute;
+    actions.create_production_order.execute = async (...a: Parameters<typeof orig>) => { await orig(...a); throw new Error("audit write timed out"); };
+    try {
+      const { conv } = await proposeOrder({ product: "Precision Polycarbonate Lens", quantity: 43 });
+      const msg = (await ask("confirm plan", conv, asProductionMgr))?.message ?? "";
+      expect(msg).toMatch(/^Execution stopped with an uncertain outcome/);
+      expect(msg).toMatch(/\? 1\. .*outcome uncertain, it may have been saved: an unexpected error occurred\./);
+      expect(msg).not.toContain("Nothing was changed");
+      expect(msg).not.toContain("audit write timed out"); // raw error text stays out of the reply
+      expect(await ManufacturingOrder.countDocuments({ tenantId, "header.quantity": 43 })).toBe(1);
+    } finally {
+      actions.create_production_order.execute = orig;
+    }
+  });
+
+  it("still says 'Nothing was changed' for a refusal raised before the write", async () => {
+    h.auth.mockResolvedValue({ user: { tenantId, id: prodMgrUserId, role: "manufacturing", userRole: "production-manager" } });
+    const { conv } = await proposeOrder({ product: "Precision Polycarbonate Lens", quantity: 44 });
+    await Product.updateOne({ _id: finishedLens._id }, { $set: { tenantId: otherTenant } }); // product gone from this workspace
+    try {
+      const msg = (await ask("confirm plan", conv, asProductionMgr))?.message ?? "";
+      expect(msg).toMatch(/^Nothing was changed\. The first step failed:/);
+      expect(msg).toMatch(/✗ 1\./);
+    } finally {
+      await Product.updateOne({ _id: finishedLens._id }, { $set: { tenantId } });
+    }
+    expect(await ManufacturingOrder.countDocuments({ tenantId, "header.quantity": 44 })).toBe(0);
+  });
+
+  // ── Manufacturing batch 2: editing draft production orders ──
+  const draftOrder = (qty = 10, extra: Record<string, unknown> = {}) => ManufacturingOrder.create({
+    tenantId, header: { name: `WH/MO/EDIT-${randomUUID().slice(0, 6)}`, productId: finishedLens._id, quantity: qty, bomId: sampleBom._id },
+    components_tab: [{ productId: rawPoly._id, toConsume: 2 * qty, consumed: 0 }, { productId: rawCoating._id, toConsume: qty, consumed: 0 }],
+    productionStatus: "demand_forecast", status: "draft", ...extra,
+  });
+  const proposeUpdate = async (args: Record<string, unknown>, opts: Parameters<typeof ask>[2] = asProductionMgr) => {
+    const conv = randomUUID();
+    h.callModel.mockResolvedValueOnce(modelCalls({ name: "update_production_order", args }));
+    return { conv, reply: (await ask("xyzzy change production order", conv, opts))?.message ?? "" };
+  };
+
+  it("edits a Demand / Forecast order: quantity recomputes BOM components, other header fields kept, no stock moves, audited", async () => {
+    h.auth.mockResolvedValue({ user: { tenantId, id: prodMgrUserId, role: "manufacturing", userRole: "production-manager" } });
+    const mo = await draftOrder(10);
+    const stockBefore = await Stock.countDocuments({ tenantId });
+    const { conv, reply } = await proposeUpdate({ order: mo.header.name, quantity: 25, scheduledDate: "2026-12-05", notes: "Rush batch", tenantId: otherTenant, productionStatus: "finished" } as any);
+    expect(reply).toMatch(/Quantity: 10 → 25/);
+    expect(reply).toMatch(/components recalculated from BOM "BOM\/POLY\/2026\/01"/);
+    expect(reply).toMatch(/No stock is reserved, issued or moved/);
+    expect((await ask("confirm plan", conv, asProductionMgr))?.message).toMatch(/^Done\./);
+
+    const saved: any = await ManufacturingOrder.findById(mo._id).lean();
+    expect(saved.tenantId).toBe(tenantId);
+    expect(saved.productionStatus).toBe("demand_forecast"); // injected productionStatus stripped
+    expect(saved.header.name).toBe(mo.header.name); // dotted paths: the rest of the header is kept
+    expect(String(saved.header.productId)).toBe(String(finishedLens._id));
+    expect(saved.header.quantity).toBe(25);
+    expect(saved.header.scheduledDate.toISOString().slice(0, 10)).toBe("2026-12-05");
+    expect(saved.miscellaneous.notes).toBe("Rush batch");
+    expect(saved.components_tab.map((c: any) => c.toConsume)).toEqual([50, 25]);
+    expect(await Stock.countDocuments({ tenantId })).toBe(stockBefore);
+    expect(await CrmAuditLog.countDocuments({ tenantId, record_type: "ManufacturingOrder", action: "updated", record_id: mo._id })).toBe(1);
+  });
+
+  it("moves a draft to Production Order or cancels it, with no stock effect; later stages are refused", async () => {
+    h.auth.mockResolvedValue({ user: { tenantId, id: prodMgrUserId, role: "manufacturing", userRole: "production-manager" } });
+    const stockBefore = await Stock.countDocuments({ tenantId });
+    const a = await draftOrder(4);
+    const { conv } = await proposeUpdate({ order: a.header.name, stage: "production_order" });
+    expect((await ask("confirm plan", conv, asProductionMgr))?.message).toMatch(/^Done\./);
+    const savedA: any = await ManufacturingOrder.findById(a._id).lean();
+    expect(savedA.productionStatus).toBe("production_order");
+    expect(savedA.chatter.some((m: any) => /demand_forecast → production_order/.test(m.body))).toBe(true);
+
+    // Past Demand / Forecast: no further edits through the assistant.
+    expect((await proposeUpdate({ order: a.header.name, quantity: 9 })).reply).toMatch(/can only change orders still in Demand \/ Forecast/);
+    // Stages beyond the two no-stock moves are refused even if the model passes them.
+    const b = await draftOrder(4);
+    expect((await proposeUpdate({ order: b.header.name, stage: "material_reserved" })).reply).toMatch(/can only move .* to Production Order, or cancel it/);
+
+    const c = await draftOrder(4);
+    const cancel = await proposeUpdate({ order: c.header.name, stage: "cancelled" });
+    expect((await ask("confirm plan", cancel.conv, asProductionMgr))?.message).toMatch(/^Done\./);
+    const savedC: any = await ManufacturingOrder.findById(c._id).lean();
+    expect(savedC.productionStatus).toBe("cancelled");
+    expect(savedC.status).toBe("cancelled");
+    expect(await Stock.countDocuments({ tenantId })).toBe(stockBefore);
+  });
+
+  it("refuses other workspaces' orders, re-checks the stage at execution, and is not offered to other roles", async () => {
+    h.auth.mockResolvedValue({ user: { tenantId, id: prodMgrUserId, role: "manufacturing", userRole: "production-manager" } });
+    const foreign = await ManufacturingOrder.create({ tenantId: otherTenant, header: { name: "WH/MO/FOREIGN-EDIT", productId: finishedLens._id, quantity: 3 }, productionStatus: "demand_forecast", status: "draft" });
+    expect((await proposeUpdate({ order: "WH/MO/FOREIGN-EDIT", quantity: 5 })).reply).toMatch(/No production order "WH\/MO\/FOREIGN-EDIT" was found/);
+    expect((await proposeUpdate({ orderId: String(foreign._id), quantity: 5 })).reply).toMatch(/was found in your workspace|No production order/);
+    expect((await ManufacturingOrder.findById(foreign._id).lean<any>()).header.quantity).toBe(3);
+
+    // A person reserves material between the plan and the confirm: the step is refused, nothing changes.
+    const mo = await draftOrder(6);
+    const { conv } = await proposeUpdate({ order: mo.header.name, quantity: 12 });
+    await ManufacturingOrder.updateOne({ _id: mo._id }, { $set: { productionStatus: "material_reserved" } });
+    expect((await ask("confirm plan", conv, asProductionMgr))?.message).toMatch(/^Nothing was changed[\s\S]*Material Reserved/);
+    expect((await ManufacturingOrder.findById(mo._id).lean<any>()).header.quantity).toBe(6);
+
+    const { toolSpecsFor } = await import("@/lib/ai/brain/catalogue");
+    for (const role of ["sales", "hr", "inventory"]) {
+      expect((await toolSpecsFor({ tenantId, userId: salesUserId, role })).map((t) => t.name)).not.toContain("update_production_order");
+    }
+  });
+
+  it("closes the stage race: a field-only edit carries a demand_forecast guard the route itself refuses once the order moved on", async () => {
+    h.auth.mockResolvedValue({ user: { tenantId, id: prodMgrUserId, role: "manufacturing", userRole: "production-manager" } });
+    const { productionOrderUpdatePlan } = await import("@/lib/ai/commandActions");
+    const { updateProductionOrderViaRoute } = await import("@/lib/ai/brain/routeAdapter");
+    const mo = await draftOrder(7);
+    const plan = await productionOrderUpdatePlan({ order: mo.header.name, quantity: 14 }, tenantId);
+    expect(plan.body.productionStatus).toBe("demand_forecast");
+
+    // A person reserves material after the execution-time check, before the PATCH: the route refuses, nothing is written.
+    await ManufacturingOrder.updateOne({ _id: mo._id }, { $set: { productionStatus: "material_reserved" } });
+    const stockBefore = await Stock.countDocuments({ tenantId });
+    const err: any = await updateProductionOrderViaRoute(plan.orderId, plan.body, { tenantId }).catch((e) => e);
+    expect(err?.message).toMatch(/stage changed after the plan was checked/);
+    expect(err?.isUncertain).toBeUndefined(); // a refusal before writing, so "Nothing was changed" is accurate
+    const saved: any = await ManufacturingOrder.findById(mo._id).lean();
+    expect(saved).toMatchObject({ productionStatus: "material_reserved", header: expect.objectContaining({ quantity: 7 }) });
+    expect(await Stock.countDocuments({ tenantId })).toBe(stockBefore);
+  });
+});
+
+describe("AI brain stabilization fixes", () => {
+  const finUserId = new mongoose.Types.ObjectId().toString();
+  const ledger = (name: string, code: string, extra: Record<string, unknown> = {}) => Account.create({
+    tenantId, name, accountName: name, code, accountCode: code, internal_group: "asset", account_type: "asset_cash", isActive: true, status: "active", createdBy: finUserId, ...extra,
+  });
+
+  it("Command Center delete_ledger still finds a deactivated unused ledger; journal lines still refuse it", async () => {
+    const { COMMAND_ACTIONS: actions } = await import("@/lib/ai/commandActions");
+    await ledger("Stab Old Ledger", "9101", { isActive: false, status: "inactive" });
+    await ledger("Stab Live Ledger", "9102");
+    expect((await actions.delete_ledger.buildPreview({ name: "Stab Old Ledger" }, tenantId)).summary).toMatch(/PERMANENTLY DELETE the ledger "Stab Old Ledger"/);
+    await expect(actions.create_journal_entry.buildPreview({ lines: [{ account: "Stab Old Ledger", debit: 10 }, { account: "Stab Live Ledger", credit: 10 }] }, tenantId))
+      .rejects.toThrow(/Ledger "Stab Old Ledger" is inactive/);
+    await expect(actions.create_journal_entry.buildPreview({ lines: [{ accountId: "not-an-id", debit: 10 }, { account: "Stab Live Ledger", credit: 10 }] }, tenantId))
+      .rejects.toThrow(/Ledger not found/);
+  });
+
+  it("account_lookup combines name and category with AND", async () => {
+    await ledger("Stab Axis Bank", "9201");
+    await ledger("Stab Axis Charges", "9202", { internal_group: "expense", account_type: "expense" });
+    await ledger("Stab Other Bank", "9203");
+    const scope = { tenantId, userId: finUserId, role: "finance" };
+    const res: any = await runReadTool("account_lookup", { name: "Stab Axis", category: "bank" }, scope);
+    expect(res.rows.map((r: any) => r.name)).toEqual(["Stab Axis Bank"]);
+  });
+
+  it("Brain role lists match middleware: sub-roles are never session roles", async () => {
+    const { moduleRoles } = await import("@/lib/ai/commandAccess");
+    expect(moduleRoles("projects")).toEqual(["project", "admin", "master-admin"]);
+    expect(moduleRoles("manufacturing")).toEqual(["manufacturing", "admin", "master-admin"]);
+    const { toolSpecsFor } = await import("@/lib/ai/brain/catalogue");
+    for (const role of ["project-member", "project-manager", "projects", "production-staff", "production-manager"]) {
+      const names = (await toolSpecsFor({ tenantId, userId: finUserId, role })).map((t) => t.name);
+      expect(names.some((n) => /project|manufactur|production|bom/.test(n))).toBe(false);
+    }
+  });
+
+  it("Projects assistant route never returns raw exception text", async () => {
+    h.auth.mockResolvedValue({ user: { tenantId, id: finUserId, role: "project" } });
+    h.callModel.mockRejectedValueOnce(new Error("connect failed mongodb://admin:s3cret@db.internal"));
+    const { POST } = await import("@/app/api/projects/ai-assistant/route");
+    const res = await POST(new Request("http://internal/api/projects/ai-assistant", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "xyzzy show projects" }) }) as any);
+    const body = JSON.stringify(await res.json());
+    expect(res.status).toBeGreaterThanOrEqual(500);
+    expect(body).not.toMatch(/s3cret|mongodb:\/\//);
+  });
+});
+
+describe("AI brain Phase 6: Admin reads and writes", () => {
+  const adminId = new mongoose.Types.ObjectId().toString();
+  const otherAdminId = new mongoose.Types.ObjectId().toString();
+  const ownerId = new mongoose.Types.ObjectId().toString();
+  const staffId = new mongoose.Types.ObjectId().toString();
+  const foreignUserId = new mongoose.Types.ObjectId().toString();
+  const asAdmin = { role: "admin", module: "admin" as const, userId: adminId };
+  const propose = async (name: string, args: Record<string, unknown>, opts: Parameters<typeof ask>[2] = asAdmin) => {
+    const conv = randomUUID();
+    h.callModel.mockResolvedValueOnce(modelCalls({ name, args }));
+    return { conv, reply: (await ask("xyzzy admin request", conv, opts))?.message ?? "" };
+  };
+
+  beforeAll(async () => {
+    const ActivityLog = (await import("@/models/admin/ActivityLog")).default;
+    await User.create([
+      { _id: adminId, tenantId, name: "Ada Admin", email: "ada.admin@brain.test", phone: "9876500041", role: "admin", userRole: "admin", password: "hashed_dummy_password" },
+      { _id: otherAdminId, tenantId, name: "Second Admin", email: "second.admin@brain.test", phone: "9876500042", role: "admin", userRole: "admin", password: "hashed_dummy_password" },
+      { _id: ownerId, tenantId, name: "Platform Owner", email: "owner@brain.test", phone: "9876500043", role: "master-admin", password: "hashed_dummy_password" },
+      { _id: staffId, tenantId, name: "Ravi Staff", email: "ravi.staff@brain.test", phone: "9876500044", role: "sales", userRole: "sales-executive", password: "hashed_dummy_password" },
+      { _id: foreignUserId, tenantId: otherTenant, name: "Ravi Staff", email: "ravi.other@brain.test", phone: "9876500045", role: "sales", userRole: "sales-executive", password: "hashed_dummy_password" },
+    ]);
+    await ActivityLog.create([
+      { tenantId, userId: staffId, userName: "Ravi Staff", userEmail: "ravi.staff@brain.test", userRole: "sales", activity: "Logged in", ipAddress: "10.0.0.7", userAgent: "UA-secret" },
+      { tenantId: otherTenant, userId: foreignUserId, userName: "Ravi Staff", userEmail: "ravi.other@brain.test", userRole: "sales", activity: "Foreign login" },
+    ]);
+  });
+  beforeEach(() => { h.auth.mockResolvedValue({ user: { tenantId, id: adminId, role: "admin" } }); });
+
+  it("admin_lookup returns users and the activity log without secrets, only from this workspace", async () => {
+    const scope = { tenantId, userId: adminId, role: "admin" };
+    const people: any = await runReadTool("admin_lookup", { entity: "user", name: "Ravi" }, scope);
+    expect(people.rows).toHaveLength(1);
+    expect(people.rows[0]).toMatchObject({ name: "Ravi Staff", email: "ravi.staff@brain.test", role: "sales", orgRole: "sales-executive" });
+    const all = JSON.stringify(await runReadTool("admin_lookup", { entity: "user" }, scope));
+    expect(all).not.toMatch(/hashed_dummy_password|98765000|ravi\.other/);
+
+    const log = JSON.stringify(await runReadTool("admin_lookup", { entity: "activity" }, scope));
+    expect(log).toContain("Logged in");
+    expect(log).not.toMatch(/10\.0\.0\.7|UA-secret|Foreign login/);
+
+    const { toolSpecsFor } = await import("@/lib/ai/brain/catalogue");
+    for (const role of ["sales", "finance", "hr", "crm", "manufacturing", "project"]) {
+      const names = (await toolSpecsFor({ tenantId, userId: staffId, role })).map((t) => t.name);
+      expect(names.some((n) => ["admin_lookup", "create_admin_task", "update_admin_task", "update_user_role"].includes(n)), role).toBe(false);
+    }
+  });
+
+  it("creates an admin task through the route with only allowlisted fields, audited, run once", async () => {
+    const { conv, reply } = await propose("create_admin_task", { title: "Renew office lease", priority: "high", dueDate: "2026-12-01", assignee: "Ravi Staff", tenantId: otherTenant, aiGenerated: true, project: new mongoose.Types.ObjectId().toString() } as any);
+    expect(reply).toMatch(/Create admin task "Renew office lease" \(priority high, due 2026-12-01, assigned to Ravi Staff\)/);
+    const [first, second] = await Promise.allSettled([ask("confirm plan", conv, asAdmin), ask("confirm plan", conv, asAdmin)]);
+    expect([first, second].some((r) => r.status === "fulfilled" && /^Done\./.test(r.value?.message ?? ""))).toBe(true);
+    const tasks: any[] = await AdminTask.find({ title: "Renew office lease" }).lean();
+    expect(tasks).toHaveLength(1);
+    expect(tasks[0]).toMatchObject({ tenantId, priority: "high", status: "todo", assignmentType: "user" });
+    expect(String(tasks[0].assignee)).toBe(staffId); // this workspace's Ravi, never the other workspace's
+    expect(tasks[0].aiGenerated).not.toBe(true);
+    expect(tasks[0].project).toBeUndefined();
+    expect(await CrmAuditLog.countDocuments({ tenantId, record_type: "AdminTask", action: "created" })).toBe(1);
+
+    const cancelled = await propose("create_admin_task", { title: "Never created" });
+    expect((await ask("cancel plan", cancelled.conv, asAdmin))?.message).toBe("Plan cancelled. Nothing was changed.");
+    expect(await AdminTask.countDocuments({ title: "Never created" })).toBe(0);
+  });
+
+  it("updates an admin task with a before/after diff; other workspaces' tasks are not found", async () => {
+    const task = await AdminTask.create({ tenantId, title: "Quarterly audit prep", status: "todo", priority: "medium" });
+    await AdminTask.create({ tenantId: otherTenant, title: "Foreign task", status: "todo" });
+    const { conv, reply } = await propose("update_admin_task", { task: "Quarterly audit prep", status: "in progress", priority: "urgent" });
+    expect(reply).toMatch(/priority: medium → urgent; status: todo → in_progress/);
+    expect((await ask("confirm plan", conv, asAdmin))?.message).toMatch(/^Done\./);
+    expect(await AdminTask.findById(task._id).lean()).toMatchObject({ status: "in_progress", priority: "urgent", title: "Quarterly audit prep" });
+    expect(await CrmAuditLog.countDocuments({ tenantId, record_type: "AdminTask", action: "updated", record_id: task._id })).toBe(1);
+
+    expect((await propose("update_admin_task", { task: "Foreign task", status: "done" })).reply).toMatch(/No task "Foreign task" was found in your workspace/);
+    expect((await propose("update_admin_task", { task: "Quarterly audit prep", status: "in_progress" })).reply).toMatch(/Nothing would change/);
   });
 });

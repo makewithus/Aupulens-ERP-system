@@ -2,7 +2,7 @@
 
 Read this and `CLAUDE.md` before any AI Brain work. Update it after every phase.
 
-Last updated: 2026-10-30, after Phase 5 Finance (account lookup, journal lookup, financial summary & create_journal_entry). Branch `akshit-dev`. Latest commit `ff1d6c89` (Phase 4 batch 4); Phase 4 batch 5 and Phase 5 are **uncommitted** (user commits). Next: Phase 6 — HR, Projects, Manufacturing, Admin.
+Last updated: 2026-10-31, after Manufacturing batch 2 and Admin read/write. Branch `akshit-dev`. Latest commit `d905eaab` (Wave 4); stabilization, closure, Manufacturing batch 2 and Admin are **uncommitted** (user commits). Phases 1–6 are implemented. Next: Phase 7 and the pre-enablement checks under "Closure status".
 
 ## Objective
 ONE central Brain for the whole Aupulens ERP (Sales, CRM, Finance, Inventory, Purchasing, Manufacturing, HR, Projects, Admin, future modules). Users read, combine, create and update data across modules in natural language, including multi-step requests. The Brain acts as the logged-in user: tenant isolation, role/module permissions, existing business logic, validation, confirmation, run-once, verification and audit always apply. No raw DB access. Nothing is enabled by default: every capability is individually reviewed and registered. DELETE stays disabled unless approved per tenant; money, deletes, role and settings changes always need explicit confirmation.
@@ -13,7 +13,7 @@ ONE central Brain for the whole Aupulens ERP (Sales, CRM, Finance, Inventory, Pu
   - CRM chat (`app/api/crm/ai-assistant/route.ts`) calls it with `brainOnly: true`: only the Brain and its plan confirm/cancel run, never the Sales deterministic engine. With `AI_BRAIN_ENABLED` off it returns `null` before touching anything, so the CRM route is unchanged.
   - The CRM page shows plan buttons from `data.actions`.
 - **Flag:** env `AI_BRAIN_ENABLED=true` **and** tenant entitlement `featureFlags.ai_brain` (fails closed).
-- **Module files** `lib/ai/brain/modules/<module>.ts`: each exports a `BrainModule` `{ module, read, write }` of reviewed tools. Current: `shared.ts` (search), `sales.ts`, `crm.ts`.
+- **Module files** `lib/ai/brain/modules/<module>.ts`: each exports a `BrainModule` `{ module, read, write }` of reviewed tools. Current: `shared.ts` (search), `sales.ts`, `crm.ts`, `inventory.ts`, `finance.ts`, `hr.ts`, `projects.ts`, `manufacturing.ts`.
 - **`lib/ai/brain/tools.ts`:** shared types and helpers, and the read-result format.
 - **`lib/ai/brain/lookup.ts`:** `lookupTool(name, description, entities)`, a generic tenant-scoped read for any module. Per record type it declares the model, searchable fields, status field (valid values read from the schema enum, never copied), date field, amount field, approved output `fields`, and `links` (`*Id` → ObjectId path, also usable as `linkedTo` filters). Operations: list (10 rows), count, sum. Regex input is escaped; queries have `maxTimeMS`.
 - **Registry** `lib/ai/brain/catalogue.ts`:
@@ -24,8 +24,9 @@ ONE central Brain for the whole Aupulens ERP (Sales, CRM, Finance, Inventory, Pu
 - **Permissions:** module roles only from `lib/ai/commandAccess.ts` (`moduleRoles`, `requireCommandAccess`, `requireWorkspaceModuleAccess`); CRM write permissions from `lib/crm/rbac.ts` (`requireRole`). CRM reads are allowed for every role that passes the module gate, exactly as in the CRM routes.
 - **Read-result format:** `{ entity, total, rows: [{ id, ...approved fields, *Id links }], truncated, sum? }`.
 - **Planner** `lib/ai/brain/planner.ts`: tool-calling via `callClaudeForTenant(..., { tools })`; up to 3 read rounds; writes become a plan (max 6 steps, `{{step:N}}`, 30 min TTL).
-- **Executor** `lib/ai/brain/executor.ts`: `AiCommandProposal` `actionType: "ai_plan"`; atomic lock; per step `requireToolAccess` → existing action `execute` → `verify`; stops on failure; no auto-undo.
-- **Route adapter** `lib/ai/brain/routeAdapter.ts`: reviewed `GET /api/sales/customers/[id]` only.
+- **Executor** `lib/ai/brain/executor.ts`: `AiCommandProposal` `actionType: "ai_plan"`; atomic lock; per step `requireToolAccess` → `precheck` → existing action `execute(args, tenantId, userId, { idempotencyKey: "<proposalId>:<step>" })` → `verify`; stops on failure; no auto-undo.
+  - Outcome wording: a refusal raised before saving → "Nothing was changed" / "NOT done". A step whose save may already have happened (verify failed; a route error marked `isUncertain`; or any unexpected error once `execute` started, e.g. an audit-log failure) → "Execution stopped with an uncertain outcome… please check your records" and "? N. … outcome uncertain, it may have been saved". Raw error text is never shown.
+- **Route adapter** `lib/ai/brain/routeAdapter.ts`: in-process calls to reviewed routes as the current session (`GET /api/sales/customers/[id]`; POST for CRM opportunities/accounts/contacts, sales orders, purchase orders, incoming transfers (+ PATCH to QC pending), `/api/inventory/stock`, `/api/hr/leave`, `/api/projects` (+ PUT `[id]`), `/api/inventory/operations/manufacturing`). Middleware does NOT run for in-process calls, so the Brain's module gate (`moduleRoles`) must never be wider than middleware. `routeError()` marks a 2xx-without-record or 5xx reply as uncertain; `savedOutOfScope()` marks a saved-but-wrong-scope record as uncertain. Journal entries use the `createJournalEntry` service directly (no route adapter).
 - **Provider:** `callClaudeWithTools*` in `lib/ai/claude.ts` (OpenAI/Azure gpt-4o); optional `tools` in `lib/ai/tenantAi.ts`.
 
 ## How to add a module (no core changes)
@@ -53,10 +54,14 @@ ONE central Brain for the whole Aupulens ERP (Sales, CRM, Finance, Inventory, Pu
 | 4 batches 1-2: Inventory + Purchasing reads; Inventory/Finance chats reach the Brain | **Done, committed `45270959`.** |
 | 4 batch 3: draft purchase orders (`create_purchase_order`) | **Done, committed `57959e2b`.** `brain.test.ts` 82/82; real-model pilot passed |
 | 4 batch 4: goods receipts against POs (`create_goods_receipt`) | **Done, committed `ff1d6c89`.** `brain.test.ts` 90/90; stock strictly untouched before human QC/posting |
-| 4 batch 5: stock adjustments (`create_stock_adjustment`) | **Done, uncommitted.** `brain.test.ts` 105/105; stock adjustments verified; Phase 4 complete |
+| 4 batch 5: stock adjustments (`create_stock_adjustment`) | **Done, committed `3b996076`.** Phase 4 complete |
 | 4 Inventory & Purchasing (Phase 4 overall) | **Done.** Reads, draft POs, draft goods receipts, stock adjustments complete (internal transfers/scrap remain future scope) |
-| 5 Wave 3: Finance (ledger reads, balance checks, draft journal entries) | **Done, uncommitted.** `brain.test.ts` 116/116 (+11); 4-file suite 154/154 passed |
-| 6 Wave 4: HR (reads & writes complete), Projects (reads & writes complete), Manufacturing & Admin (pending) | **HR & Projects Done** |
+| 5 Wave 3: Finance (ledger reads, balance checks, draft journal entries) | **Done, committed `3b996076`.** |
+| 6 Wave 4: HR, Projects, Manufacturing (reads + draft production orders) | **Done, committed `d905eaab`.** Admin read/write **not started** |
+| Independent verification + stabilization (2026-10-31) | **Done, uncommitted.** `brain.test.ts` 202/202; 3 related files 39/39; type check 0 errors |
+| Closure: optional ManufacturingOrder unique index removed (owner decision) | **Done, uncommitted.** Manufacturing tests 35/35 |
+| 6 Manufacturing batch 2: edit draft production orders (`update_production_order`) | **Done, uncommitted.** Review pass added the stage guard; Manufacturing tests 39/39 |
+| 6 Admin read (`admin_lookup`) and write (`create_admin_task`, `update_admin_task`) | **Done, uncommitted.** `brain.test.ts` 208/208; `commandActions`, `actionManifest`, `adminAiRouteGating` 38/38; type check 0 errors |
 | 7 Polish: conversation memory, plan card UI, autonomy settings, real-model pilot | Pending (pilot recommended now: Sales + CRM is usable) |
 
 ## What the Brain can do today
@@ -64,21 +69,23 @@ ONE central Brain for the whole Aupulens ERP (Sales, CRM, Finance, Inventory, Pu
   - Sales: `erp_query` (invoices, quotes, sales orders, customers, products), `sales_lookup` (payments, subscriptions, delivery challans; payments and subscriptions link to `customerId`), `get_customer`.
   - CRM: `crm_lookup` (leads, opportunities, accounts, cases, campaigns, contracts, tasks; with account, lead, opportunity, campaign and case links).
   - Inventory: `inventory_lookup` (warehouses, products, transfers, receipts, deliveries), `stock_level`.
-  - Finance: `purchase_lookup` (purchase orders, lines, receipt status), `supplier_lookup` (suppliers, order counts, open orders), `account_lookup` (Chart of Accounts, posted debit, credit, net balance), `journal_lookup` (journal entries, lines, status, totals, partner links), `financial_summary` (trial balance health, debit/credit totals, balance status, group totals).
+  - Finance: `purchase_lookup` (purchase orders, lines, receipt status), `supplier_lookup` (suppliers, order counts, open orders), `account_lookup` (Chart of Accounts, posted debit, credit, net balance; name and category combine with AND; "bank" means `asset_cash`), `journal_lookup` (journal entries, status, totals, partner links), `financial_summary` (trial balance health, debit/credit totals, balance status, group totals).
   - HR: `hr_lookup` (employees, departments, attendance records, leave requests with total days), `employee_lookup` (profile, contact, role, status, leave balances), `hr_summary` (active employees, onboarding, departments, pending leave requests).
   - Projects: `project_lookup` (projects, description, status, priority, progress, start/due dates, owner, members), `project_summary` (portfolio metrics, active/planning/on-hold/completed/cancelled counts, average progress, overdue count).
+  - Manufacturing: `manufacturing_lookup` (production orders, active work orders, BOMs, item BOMs), `manufacturing_summary`, `production_order_details`, `bom_details` (component stock is tenant-wide, labelled as such).
+  - Admin: `admin_lookup` (users without passwords/phones, admin tasks, vendors, activity log without IP/user agent).
   - Shared: keyword `search`.
-- **Writes (confirmed plans):** create customer, update customer, draft invoice, draft quote, draft sales order (sales); create account, create contact, create opportunity, create lead, update lead status, create task (crm); record goods receipt against PO, stock adjustment (inventory); draft purchase order, draft journal entry (finance); submit leave request in pending status for manager approval (hr); create project, update project progress/status/metadata (projects). Every write requires explicit confirmation; sensitive operations never auto-commit.
-- **Who can reach it:** Sales and Admin chats (deterministic engine first); CRM, Inventory, Finance, HR and Projects chats (Brain only; Finance after its own P&L and accounting-action paths). Tools are filtered by role.
+- **Writes (confirmed plans):** create customer, update customer, draft invoice, draft quote, draft sales order (sales); create account, create contact, create opportunity, create lead, update lead status, create task (crm); record goods receipt against PO, stock adjustment (inventory); draft purchase order, draft journal entry (finance); submit leave request in pending status for manager approval (hr); create project, update project progress/status/metadata (projects); draft production order in Demand / Forecast, and edit it (quantity with BOM recalculation, date, responsible, notes) or move it to Production Order / cancel it, never reserving, issuing or moving stock (manufacturing); create and update admin tasks (admin). Every write requires explicit confirmation; nothing is posted, approved or finalized by the Brain.
+- **Who can reach it:** Sales and Admin chats (deterministic engine first); CRM, Inventory, Finance, HR, Projects and Manufacturing chats (Brain only; Finance after its own P&L and accounting-action paths; Inventory/Finance/HR/Manufacturing call the Brain only when `AI_BRAIN_ENABLED === "true"`; the new `/api/projects/ai-assistant` returns 403 when it is off). Tools are filtered by the session role (`User.role`, the module role); sub-roles (`User.userRole`, e.g. project-member) are checked inside the actions.
 - **Cross-module:** within Sales (customer → invoices/payments/subscriptions) and within CRM (account → deals/cases/contracts/tasks). A Sales customer and a CRM account are different records with no stored link; the model can only match them by name through `search`.
 
 ## Known gaps (verified in code)
-1. **HR, Inventory and Manufacturing chats don't reach the Brain yet.** Their routes (`app/api/{hr,inventory}/ai-assistant`) don't call `tryErpAssistant`. Use the same `brainOnly` hook as CRM when their wave adds tools. `chatModule` in `erpAssistant.ts` honours a non-sales module only for `brainOnly` CRM; extend that list the same way.
+1. ~~Module chats don't reach the Brain.~~ Resolved: every module chat now has the `brainOnly` hook. Their pages don't render plan buttons yet (users type "confirm plan"); Phase 7.
 2. **No new Sales/CRM write types yet.** Every existing non-destructive Sales/CRM `COMMAND_ACTION` is already registered. Opportunities, quotes, contacts, accounts and sales orders have their logic only in API routes, so they need either new `COMMAND_ACTIONS` wrapping that logic or executor support for reviewed route writes (route adapter + manifest + verify). That is Phase 3b.
 3. **Command Center CRM actions skip CRM write permissions.** `create_lead` and `update_lead_status` in `lib/ai/commandActions.ts` don't apply `requireRole` as the CRM screens do. The Brain now enforces it; the Command Center does not. Fixing it changes Command Center behaviour, so ask the user.
 4. **Existing sales memory-query route permission gap:** only middleware's `/api/sales` gate plus admin-only `activity_log`, so a sales user can read vendor bills, expenses and admin users there. Not used by the Brain; fixing it changes behaviour, so ask the user.
 5. `GET /api/crm/leads` and `GET /api/crm/leads/[id]` call `requireRole(...)` without using its result (no effect today, since reads are always allowed). Harmless now; worth fixing when real read permissions arrive.
-6. `moduleRoles("inventory")` is stricter than the middleware (which also admits finance). Align it in Wave 2 if finance users need inventory reads.
+6. `moduleRoles("inventory")` is stricter than the middleware (which also admits finance). That direction is safe. The reverse (Brain wider than middleware) must never happen, because in-process route calls skip middleware; tested in "AI brain stabilization fixes".
 7. Reads are not audited. Decide before HR/finance reads.
 8. Real model verified (pilot 1 + re-run); browser not yet. The CRM page's task-flow pre-check runs before the AI route; not verified in a browser that it never intercepts "confirm plan" (the API path works).
 
@@ -629,12 +636,13 @@ Finance user, Finance chat (`/api/finance/ai-assistant`), local pilot DB on **po
   - `journal_lookup` (`modules/finance.ts`): generic `lookupTool` on `JournalEntry` supporting list, count and sum with filtering by status, date range, journal type, and partner (`Customer`).
   - `financial_summary` (`modules/finance.ts`): reports posted general ledger health, debit/credit totals, balanced check (`|debit - credit| <= 0.01`), posted entry count, and group totals (asset, liability, equity, income, expense) reusing authoritative `buildPostedJournalReport` (`lib/accounting/reports.ts`).
 - **Journal-Entry Creation (`create_journal_entry`)**:
-  - Reuses existing accounting posting service `createJournalEntry` (`lib/accounting/posting.ts`) and route adapter `createJournalEntryViaRoute` (`POST /api/finance/journal-entries`).
+  - Reuses the existing accounting service `createJournalEntry` (`lib/accounting/posting.ts`) directly; it posts only when `voucherStatus` is POSTED, which the Brain never sends. (An unused `createJournalEntryViaRoute` adapter was removed in the stabilization pass.)
+  - This is the existing Command Center action, so the Command Center gets the same balanced-draft and inactive-ledger checks.
   - Strict double-entry balance enforcement: `Math.abs(totalDebit - totalCredit) <= 0.001`; rejects unbalanced entries at precheck and execution time with explicit difference explanation.
   - Never writes directly to the database or modifies posted entries; journal entries are strictly created as **DRAFT** (`status: "draft"`, `voucherStatus: "draft"`). Posting remains strictly human-controlled in the Finance UI.
   - Precheck validates >= 2 lines, non-negative amounts, and debit XOR credit on every line. Resolves accounts by name, code, or ObjectId strictly within the caller workspace.
   - Preview explicitly renders each account line (Dr / Cr), total Dr, total Cr, balanced status, and notice that nothing is posted until reviewed by human in Finance.
-  - Inactive account protection: `resolveAccount` (`lib/ai/commandActions.ts`) strictly rejects accounts when `isActive === false` or `status === "inactive"` (supporting both legacy and modern COA schemas), preventing inactive accounts from being resolved by name, code or ObjectId.
+  - Inactive account protection: journal lines call `resolveAccount(..., { requireActive: true })`, which rejects `isActive === false` or `status === "inactive"`. Other callers (Command Center `delete_ledger`) still resolve deactivated ledgers, as before Phase 5.
   - Audit resilience: writes `CrmAuditLog` inside try/catch so transient audit DB write errors do not falsely report failure when journal creation succeeded.
   - Idempotency & role gating: only `finance`, `admin`, `master-admin` roles can execute; other roles refused with `PERMISSION_DENIED`.
 - **Tests** (`brain.test.ts`, 12 targeted scenarios for Phase 5):
@@ -734,8 +742,8 @@ Finance user, Finance chat (`/api/finance/ai-assistant`), local pilot DB on **po
     - Computes average progress (%) across active/in-flight projects (strictly excluding `completed` and `cancelled`).
     - Computes overdue project count (`dueDate: { $ne: null, $lt: now }`, excluding `completed` and `cancelled`, guarding against null/missing due dates).
 - **Access Control & Permissions**:
-  - Module gate: `projects` (mapped from both `project` and `projects`).
-  - Authorized roles: `project`, `projects`, `project-manager`, `project-member`, `admin`, `master-admin`.
+  - Module gate: `projects` (workspace module key `project`).
+  - Session roles admitted (= middleware for `/api/projects`): `project`, `admin`, `master-admin`. `project-manager` / `project-member` are `User.userRole` sub-roles of a `project` user, enforced inside `create_project` / `update_project`.
   - Non-project roles (e.g. `hr`, `sales`, `inventory`) are strictly denied with `PERMISSION_DENIED`.
   - Strictly tenant-isolated: projects from other tenants are never visible or aggregateable.
 - **Integration & Entry Points**:
@@ -771,7 +779,7 @@ Finance user, Finance chat (`/api/finance/ai-assistant`), local pilot DB on **po
   - `create_project` (`brainOnly`, module `projects`):
     - `projectCreatePlan`: validates name (min 2, max 120 chars); validates status enum (`planning`, `active`, `on_hold`, `completed`, `cancelled`); validates priority (`Low`, `Medium`, `High`); validates progress (0–100%); validates dates (`dueDate >= startDate`); resolves owner and member references via `resolveProjectUser` within the authenticated tenant.
     - Duplicate check: detects same-name projects in the tenant and includes an advisory notice in the preview.
-    - Role gating: `project-member` cannot create new projects (requires manager or admin).
+    - Role gating (execution time, from `User.userRole`): `project-member` cannot create new projects. Not checked at planning, so a member sees a plan that is refused on confirm.
     - Writes `CrmAuditLog` record type `Project`, action `created`.
   - `update_project` (`brainOnly`, module `projects`):
     - `projectUpdatePlan`: resolves target project via `resolveProjectTarget` (by ObjectId, exact name, or unique partial name); validates and computes diffs for allowlisted fields (`name`, `description`, `status`, `priority`, `progress`, `startDate`, `dueDate`, `owner`, `members`).
@@ -855,13 +863,13 @@ Finance user, Finance chat (`/api/finance/ai-assistant`), local pilot DB on **po
   - **Write tools**: strictly omitted (`write: {}`). No manufacturing write operations exposed.
 - **Access Control & Permissions**:
   - Module gate: `manufacturing`.
-  - Authorized roles: `["manufacturing", "production-manager", "production-staff", "admin", "master-admin"]`.
+  - Session roles admitted (= middleware for `/api/manufacturing`): `manufacturing`, `admin`, `master-admin`. `production-manager` / `production-staff` are `User.userRole` sub-roles of a `manufacturing` user.
   - Non-manufacturing roles (`sales`, `hr`, `projects`) strictly denied with `PERMISSION_DENIED`.
   - Strictly tenant-isolated: all queries, aggregations, and link resolutions enforce `tenantId: scope.tenantId`.
 - **Integration & Entry Points**:
   - `lib/ai/brain/catalogue.ts`: registered `manufacturing` in `BRAIN_MODULES`.
-  - `lib/ai/commandAccess.ts`: mapped `manufacturing` module roles.
-  - `lib/ai/conversationContext.ts`: mapped `production-manager` and `production-staff` to `["manufacturing"]`.
+  - `lib/ai/commandAccess.ts`: default module roles (`manufacturing`, admin, master-admin).
+  - `lib/ai/conversationContext.ts`: extra sub-role keys were added; they are harmless (session roles are module roles) and unused.
   - `lib/ai/erpAssistant.ts`: configured `chatModule` determination for `"manufacturing"`.
   - `app/api/manufacturing/ai-assistant/route.ts`: feature-flagged route calling `tryErpAssistant({ ..., module: "manufacturing", brainOnly: true })` when `AI_BRAIN_ENABLED === "true"`. Legacy behavior preserved 100% when flag is OFF.
 - **Tests** (`brain.test.ts`, 14 targeted scenarios for Manufacturing reads):
@@ -922,9 +930,10 @@ Finance user, Finance chat (`/api/finance/ai-assistant`), local pilot DB on **po
     - **Test environment limitation**: Outside a running Next.js HTTP server (such as in Vitest CLI), `next/headers` AsyncLocalStorage is not populated by Next.js request runtime, which is why unit tests mock `auth()`. Testing true cryptographic cookie exchange across the synthetic request requires a browser/end-to-end server environment.
   - **Concurrency & Idempotency Protection**:
     - **Atomic Proposal Lock**: [executor.ts](file:///d:/MWU%20aupulens/aupulens-erp/lib/ai/brain/executor.ts) executes `AiCommandProposal.findOneAndUpdate({ _id: pending._id, status: A.PROPOSED, "params.executing": { $ne: true } }, { $set: { "params.executing": true } })`. When two confirmation requests hit `confirmPlan` simultaneously, MongoDB's atomic document locking guarantees that exactly one caller acquires the lock; concurrent callers receive `null` and throw `ErpToolError("BUSINESS_RULE", "This plan is already being run.")` before reaching `execute()`.
-    - **In-Process Concurrency Collapsing**: In `COMMAND_ACTIONS.create_production_order.execute`, an in-flight promise map (`inFlightProductionOrders`) keyed by `${tenantId}:${idempotencyKey}` intercepts simultaneous executions with the same idempotency key and shares the single in-flight promise, preventing race conditions from running multiple route calls.
-    - **Database Partial Unique Index**: `ManufacturingOrderSchema` defines a unique partial index on `{ tenantId: 1, "demandSource.referenceId": 1 }` (filtered on `{ "demandSource.referenceId": { $type: "string" } }`), preventing cross-process duplicate order creation at the database engine level without impacting legacy documents.
-    - **Read-Back Reconciliation**: If response parsing fails or a duplicate key error is encountered, read-back reconciliation safely queries the existing order and returns it rather than failing or duplicating.
+    - **Trusted key (stabilization pass)**: the executor passes `ctx.idempotencyKey = "<proposalId>:<step>"`. `execute` ignores any `idempotencyKey`/`referenceKey` in params and drops a model-supplied `source` starting with `AI-PLAN-`. Saved as `demandSource.referenceId` and `miscellaneous.source = AI-PLAN-<key>`. (Before: `bindProposalParams` stored a random UUID in the step args; the model never controlled it on the real path, but `execute` also accepted key-like params as a fallback.)
+    - **In-Process Concurrency Collapsing**: an in-flight promise map (`inFlightProductionOrders`) keyed by `${tenantId}:${idempotencyKey}` shares one in-flight promise between simultaneous executions with the same key. Defense in depth: the proposal lock already prevents a step running twice.
+    - **No database unique index** (removed in the closure pass by owner decision; it was optional). Run-once rests on the atomic proposal lock, the per-step key and the in-process in-flight map.
+    - **Read-Back Reconciliation**: If the route's response can't be parsed or reports a failure, the order is looked up by the run-once key and returned if it was saved, rather than failing or duplicating.
   - **Definite vs. Uncertain Failure Distinction**:
     - Definite pre-write failure (argument validation, precheck rejection, role denial): Executor accurately reports `"Nothing was changed. The first step failed:"`.
     - Uncertain post-write outcome (route write succeeded but response parsing failed, session mismatch after write, or `tool.verify` failure): Executor NEVER claims nothing changed. Instead, it warns: `"Execution stopped with an uncertain outcome. Changes may have been saved in your workspace — please check your records before retrying:"`.
@@ -950,20 +959,97 @@ Finance user, Finance chat (`/api/finance/ai-assistant`), local pilot DB on **po
   13. Duplicate retry prevention: verifies pre-execution reconciliation returns existing order without creating a duplicate record in MongoDB.
   14. Session context mismatch & pre-write failure distinction: confirms session mismatch is marked uncertain, while definite pre-write failure properly reports "Nothing was changed".
   15. Concurrent proposal confirmation: verifies atomic proposal locking when two confirmations run simultaneously via `Promise.all` (exactly 1 executes, 1 order created).
-  16. Concurrent idempotencyKey execution: verifies in-flight lock and database uniqueness when two executions run simultaneously via `Promise.all` with the same key (both resolve the same order, exactly 1 created).
+  16. Concurrent idempotencyKey execution: verifies the in-flight lock when two executions run simultaneously via `Promise.all` with the same key (both resolve the same order, exactly 1 created).
   17. In-flight promise rejection cleanup: verifies in-flight map cleans up after failure so subsequent retries are not stuck with the rejected promise.
 - **Results:**
   - Type check: 0 errors (`npx tsc --noEmit`).
-  - Unit & targeted tests: `tests/ai/brain.test.ts` 195/195 passed (+17 Manufacturing write, concurrency, integration security & failure handling tests); targeted suite (`brain.test.ts` + `commandActions.test.ts`) 225/225 passed (195 + 30 = 225).
+  - Unit & targeted tests: `tests/ai/brain.test.ts` 195/195 passed (+17); targeted suite (`brain.test.ts` + `commandActions.test.ts`) 225/225. Note: tests 11–13 and 16–17 call `execute` directly with a key (now via `ctx`); the real-path key is tested in the stabilization section.
   - Feature switches confirmed OFF by default: `AI_BRAIN_ENABLED` and `AI_BRAIN_TRACE` remain disabled by default.
 
+## Verification and stabilization (2026-10-31)
+Independent review by Claude of `ff1d6c89`, `3b996076`, `d905eaab`: every new write traced planner → precheck → executor lock → `requireToolAccess` → action → route adapter → existing route → `verify`, checked against `middleware.ts`. Verified: tenant scoping everywhere; protected fields stripped by `allowlistArgs`; goods receipts stop at QC pending (stock and PO `receivedQty` change only on human `approved → posted`); journal entries stay draft; leave requests stay pending with balance un-deducted; production orders reserve/issue nothing; flags off by default; flag-off routes unchanged.
+
+**Fixed (uncommitted):**
+1. **Production-order run-once key** comes only from the executor (`<proposalId>:<step>`); model params can't set it or match an existing order through `source: "AI-PLAN-…"`. `bindProposalParams`' UUID branch removed. Files: `executor.ts`, `commandActions.ts`.
+2. **"Nothing was changed" after a possible save**: the executor marks a step uncertain when `verify` fails, when a route error is marked uncertain, or when any unexpected error happens once `execute` started (covers audit-log failures in every action, including the older quote/opportunity/account/contact/sales-order/PO/goods-receipt actions, without editing each). Route adapters: `routeError()` / `savedOutOfScope()` (2xx without record, 5xx, wrong scope after save; goods-receipt PATCH failure after the draft was created). Partial plans name the uncertain step.
+3. `account_lookup`: name AND category (was OR); `bank` maps to `asset_cash` (the schema has no bank type, so "bank" matched nothing).
+4. `/api/projects/ai-assistant`: errors go through `safeErpError` (no raw exception text).
+5. `moduleRoles`: projects = `project`, admin, master-admin; manufacturing = default. The Manufacturing assistant route's role check reverted to the original (the widening was inert: session roles are module roles).
+6. Inactive-ledger check limited to journal lines (`requireActive`); Command Center `delete_ledger` behaves as before. A malformed `accountId` is a clean "Ledger not found".
+7. Removed unused `createJournalEntryViaRoute` and the now-unused `crypto` import.
+
+**Tests added** (`brain.test.ts`): real-path trusted key with a decoy `AI-PLAN-` order and injected key args; post-write unexpected error → uncertain wording, no raw text, order exists; pre-write refusal → still "Nothing was changed"; goods-receipt PATCH failure is `isUncertain`; `delete_ledger` finds a deactivated ledger while journal lines refuse it; `account_lookup` AND; role lists vs middleware; Projects route sanitized 500. Manufacturing fixtures now use the real session role `manufacturing` (sub-role in `userRole`); the module-permission test expects `production-manager` as a session role to get only `search`.
+
+**Results:** `brain.test.ts` 202/202; `commandActions`, `actionManifest`, `manufacturingAiRouteGating` 39/39; type check 0 errors; `git diff --check` clean. Earlier in the review (before fixes): `actionManifest`, `assistantMemoryTransparency`, `commandActions`, `hrAiRouteGating`, `manufacturingAiRouteGating`, `financeAiRoute`, `inventoryAiRouteGating` 81/81.
+
+**ManufacturingOrder unique index: removed (closure pass, owner decision).** The `{ tenantId, "demandSource.referenceId" }` unique partial index added in Wave 4 was optional and is gone; `models/manufacturing/ManufacturingOrder.ts` is identical to before Wave 4, so no new production index is built. Not needed for safety: each plan step runs once under the atomic proposal lock with a key unique to that step. Without the index, two *separate processes* executing the same proposal step can't happen, because only one can take the lock.
+
+**Remaining limitations:**
+- Unexpected errors during `execute`'s own re-validation (before the save) are also reported as uncertain: conservative, never falsely "nothing changed".
+- No automatic retry/reconciliation for uncertain steps except production orders; the user checks records.
+- Project sub-role checks run at execution only (a member sees a plan, then a refusal).
+- Concurrency windows documented per batch (goods receipts, stock adjustments, duplicate-name rechecks) still apply; no Mongo transactions.
+- Real-model pilots not run for Phase 4 batches 4–5, Phase 5 or Wave 4; no browser check of plan buttons on any page.
+- Known gaps 3, 4, 5, 7 above remain (need owner decisions).
+
+## Phase 6: Manufacturing batch 2 — editing draft production orders (2026-10-31)
+Roadmap basis: the objective's "create and update" for every module; reads and creation were done, update was not (the previous handoff's next step: "status transition or work order progress").
+- **Reused:** `PATCH /api/inventory/operations/manufacturing/[id]` via `updateProductionOrderViaRoute`. The route checks transitions with `isValidProductionTransition`, writes Stock moves only for `material_issued` / `finished` / legacy close, then `$set`s the **whole body**; so the Brain sends only a body it builds, with dotted paths (`header.quantity`, `header.scheduledDate`, `header.responsibleId`, `miscellaneous.notes`), never a whole `header`.
+- **`COMMAND_ACTIONS.update_production_order`** (`brainOnly`, module manufacturing), `productionOrderUpdatePlan`:
+  - order by number or id **in this workspace**, and only while `productionStatus` is `demand_forecast`; later stages are refused with a pointer to the Manufacturing screen;
+  - quantity > 0 recomputes `components_tab` from the linked BOM with the creation formula (`consumed: 0`);
+  - scheduled date (YYYY-MM-DD), responsible (tenant user via `resolveProjectUser`), notes (≤500);
+  - stage: only `production_order` or `cancelled` (the two no-stock moves out of Demand / Forecast; the route adds the chatter entry and sets `status: cancelled`). Material reservation, issue, QC and finishing stay human.
+  - Preview lists before → after; audit `CrmAuditLog` ManufacturingOrder "updated" (non-fatal).
+  - Re-checked at execution (a person reserving material between plan and confirm stops the step: "Nothing was changed").
+- **Brain tool** `update_production_order` (`modules/manufacturing.ts`): module gate manufacturing; `verify` reads back stage and quantity in this workspace.
+- **Tests (4):** stage race at route level (guarded body refused after a person reserved material; quantity and stock unchanged; not uncertain); quantity/date/notes edit with BOM recompute, header kept, injected `tenantId`/`productionStatus` stripped, zero stock moves, audit; → Production Order (chatter) and → Cancelled with zero stock moves, no further edits after, `material_reserved` refused; other workspace's order refused by number and id, execution-time stage recheck, not offered to sales/hr/inventory.
+- **Stage race (closed for edits, review pass):** field-only edits also send `productionStatus: "demand_forecast"`. Nothing ever transitions back to Demand / Forecast, so if a person moved the order on after the execution-time check, the route's own `isValidProductionTransition` refuses the PATCH (400) before writing; the adapter reports "the order's stage changed… not applied" as a definite refusal. Stage changes were already guarded the same way (e.g. material_reserved → production_order is invalid). The route is unchanged.
+- **Residual limitation:** cancelling races only with a person firming the same order at that instant (production_order → cancelled is a valid transition, no stock effect). The route's own read-then-update gap, shared by every screen that edits orders, also remains.
+- **Manufacturing scope now complete for the Brain:** reads; create draft; edit draft; confirm or cancel draft. Everything that reserves, issues, inspects or finishes remains a human workflow by design. BOM and item creation were not in the roadmap and are not exposed.
+
+## Phase 6: Admin read and write (2026-10-31)
+- **Module** `lib/ai/brain/modules/admin.ts`, module gate `admin` (admin, master-admin; same as middleware for `/api/admin`). Reached from the Admin chat (deterministic engine first, then the Brain when enabled).
+- **Read `admin_lookup`** (`lookupTool`): users (name, email, role, orgRole, department, designation, status; never password or phone), admin tasks (title, description, status, priority, due date, assignment; `assigneeId` link), vendors (name, category, email, state, country, payment terms, AI rating), activity log (user, role, activity, details, time; never IP address, user agent or email; newest first). All workspace-scoped; `linkedTo` resolves users by name/email in the workspace.
+- **Write `create_admin_task` / `update_admin_task`** (`brainOnly`, module admin): reuse `POST` / `PUT /api/admin/tasks` via `createAdminTaskViaRoute` / `updateAdminTaskViaRoute`. Both routes copy the body and write no audit, so the actions build an allowlisted body (title ≤200, description ≤2000, priority low/medium/high/urgent, status from `TASK_STATUS_VALUES`, due date, assignee resolved in this workspace) and write `CrmAuditLog` AdminTask "created"/"updated" (non-fatal). Never `tenantId`, `aiGenerated` or project links. Update finds the task by id or a unique exact title in this workspace and shows before → after; "nothing would change" is refused.
+- **Deliberately not exposed** (existing guardrail test "no destructive actions"): `update_user_role` (destructive; the Admin chat already has its own confirmed role-change flow), `delete_*`, and organization settings (billing, modules, plan). Exposing role changes to the Brain needs an explicit owner decision and a change to that guardrail test.
+- **Tests (4):** lookup without secrets or other workspaces, non-admin roles offered no admin tools; task create with injected fields stripped, workspace-scoped assignee, audit, concurrent confirms create one, cancel creates none; task update diff, audit, other workspace's task not found, no-op refused.
+- **Results:** `brain.test.ts` 208/208; `commandActions`, `actionManifest`, `adminAiRouteGating` 38/38; type check 0 errors.
+
+## Review of Manufacturing batch 2 and Admin (2026-10-31)
+- **Manufacturing protected fields / stock:** the PATCH body holds only `header.quantity`, `components_tab` (recomputed from the BOM), `header.scheduledDate`, `header.responsibleId`, `miscellaneous.notes` and `productionStatus` (demand_forecast guard, production_order or cancelled). Model args are allowlisted first, so `tenantId`, `status`, `materialReservation`, `header.name`/`productId`/`bomId` and chatter can't be sent. The route writes Stock only for material_issued / finished / legacy close (`status: closed` without a stage), none of which this body can trigger. Tested: zero stock moves; header kept.
+- **Admin tasks:** task and assignee resolved with `tenantId`; the PUT route also filters by `tenantId`; bodies allowlisted; executor re-runs `requireToolAccess` (admin, master-admin, same as middleware) before `execute`; audit written after each save.
+- **Admin reads:** only the listed fields leave the database (no password, phone, IP address, user agent, activity-log email).
+- **Not reachable through the Brain:** no role, settings or delete tool in any module; the guardrail test asserts `update_user_role`, `delete_lead` and `delete_ledger` stay unregistered.
+
+## Closure status (2026-10-31)
+Implementation of Phases 1–6 (excluding Admin) is closed. Reviewed the full diff `57959e2b..working tree`:
+- **Production configuration, env, deployment, scripts, middleware, auth, package files:** unchanged.
+- **Models:** only `ChatHistory` (additive `"projects"` module value). `ManufacturingOrder` unchanged from before Wave 4.
+- **Existing ERP routes:** `POST /api/inventory/stock` now refuses a product or warehouse outside the caller's workspace (closes an existing cross-tenant write; UI unaffected). HR, Manufacturing, Inventory and Finance assistant routes only gained a block that runs when `AI_BRAIN_ENABLED === "true"`. `/api/projects/ai-assistant` is new and returns 403 while the flag is off.
+- **Command Center (flag-independent):** `create_journal_entry` now uses the `createJournalEntry` service, stays draft, and refuses inactive ledgers or a malformed account id. `delete_ledger` unchanged in behaviour (a malformed id now gives "Ledger not found").
+- **Feature switches:** `AI_BRAIN_ENABLED` and `AI_BRAIN_TRACE` are read only as `=== "true"` / `!== "true"`; neither is set in any env or config file. The Brain also needs the tenant entitlement `featureFlags.ai_brain` (fails closed).
+
+**Blockers before enabling the Brain for real tenants** (nothing blocks committing with the flag off):
+1. Real-model pilot for Phase 4 batches 4–5, Phase 5 and Wave 4 (only Sales/CRM/PO were piloted with the real model).
+2. Browser check of the module pages; Finance, Inventory, HR, Projects and Manufacturing pages don't render plan buttons yet (users must type "confirm plan"), and the Projects page has no chat wired to `/api/projects/ai-assistant`.
+3. Decide gap 7 (reads are not audited) before enabling HR/Finance reads for a tenant.
+4. Enable per tenant only via `featureFlags.ai_brain`, and set `AI_BRAIN_ENABLED=true` in that deployment's environment (owner action).
+
+**Optional improvements (not blockers):**
+- Gaps 3 and 4 (Command Center CRM `requireRole`; sales memory-query permissions) and 5 (unused `requireRole` result in lead reads): existing behaviour, owner decision.
+- Project sub-role checks at planning time (today: refused at confirm).
+- Automatic reconciliation of uncertain steps for actions other than production orders.
+- Mongo transactions for the documented concurrency windows (goods receipts, stock adjustments, duplicate rechecks).
+- Phase 7 polish (memory, plan card UI, autonomy settings).
+
 ## Next step
-1. Await security and correctness review of Manufacturing WRITE — Batch 1 (`create_production_order`).
-2. Upon approval, evaluate Batch 2 Manufacturing writes (e.g. status transition or work order progress updating) preserving strict confirmation, role gating, and zero unintended side effects.
-3. Wave 4 sequence: HR (complete) -> Projects (complete) -> Manufacturing (reads & Batch 1 writes complete) -> Admin.
+1. Owner commits the working tree.
+2. Decide whether role changes should become a Brain tool (currently Admin-chat only).
+3. Phase 7 and the pilot/browser checks listed under "Closure status".
 
 ## Counts
-504 API routes, 364 with write methods, 83 with DELETE; 19 `COMMAND_ACTIONS` (11 Command Center + 8 `brainOnly`: `create_quote`, `create_goods_receipt`, `create_stock_adjustment`, `create_journal_entry`, `create_leave_request`, `create_project`, `update_project`, `create_production_order`; Brain uses 15; `delete_lead`, `delete_ledger`, `update_user_role`, `create_employee`, `create_ledger` not exposed). Brain modules registered: `shared`, `sales`, `crm`, `inventory`, `finance`, `hr`, `projects`, `manufacturing`.
+504 API routes, 364 with write methods, 83 with DELETE; `COMMAND_ACTIONS`: Command Center actions plus `brainOnly` ones (`create_quote`, `create_opportunity`, `create_account`, `create_contact`, `create_sales_order`, `create_purchase_order`, `create_goods_receipt`, `create_stock_adjustment`, `create_leave_request`, `create_project`, `update_project`, `create_production_order`, `update_production_order`, `create_admin_task`, `update_admin_task`; `create_journal_entry` is a Command Center action the Brain also uses); `delete_lead`, `delete_ledger`, `update_user_role`, `create_employee`, `create_ledger` not exposed). Brain modules registered: `shared`, `sales`, `crm`, `inventory`, `finance`, `hr`, `projects`, `manufacturing`, `admin`.
 
 ## Testing notes
 DB tests need a disposable local MongoDB on port 27183 (`QA_DISPOSABLE_MONGO_PORT`), allowed by `tests/setup/mongoSafety.ts`. Portable mongod 7.0.14 goes in the session scratchpad and is deleted afterwards. Run `tests/ai/brain.test.ts` plus tests for files you touched. Assistant/route regression set: the 14 `tests/ai/*` files that import `erpAssistant` (`grep -rlE "erpAssistant" tests`).

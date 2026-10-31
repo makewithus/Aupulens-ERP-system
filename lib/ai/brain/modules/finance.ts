@@ -157,8 +157,9 @@ export const finance: BrainModule = {
           if (["asset", "liability", "equity", "income", "expense", "off_balance"].includes(cat)) {
             filter.internal_group = cat;
           } else {
-            const rx = { $regex: escapeRegex(cat), $options: "i" };
-            filter.$or = [...((filter.$or as any[]) || []), { account_type: rx }];
+            // Bank accounts are "asset_cash" (Bank and Cash) in this chart of accounts; there is no bank type.
+            const rx = { $regex: escapeRegex(cat === "bank" ? "cash" : cat), $options: "i" };
+            filter.account_type = rx; // AND with any name filter, never widening it
           }
         }
         const accounts = await Account.find(filter)
