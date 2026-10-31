@@ -182,7 +182,10 @@ export function parseErpIntent(text: string, now = new Date(), context?: ErpInte
   if (/\b(?:delete|remove|erase)\b.*\b(?:invoices?|quotes?|customers?|orders?|ledgers?|users?)\b/i.test(q)) return "refuse";
 
   // Financial values validation
-  if (/\b(?:quantity|qty|discount)\b/i.test(q) && !/\b(?:invoice|create|prepare|draft|for)\b/i.test(q)) return "validate_values";
+  if (
+    (/\b(?:quantity|qty)\s+-?\d+/i.test(q) || /\b-?\d+\s*%\s*discount\b/i.test(q) || (Boolean(context?.pendingQuoteProposalId) && /\b(?:quantity|qty|discount)\b/i.test(q))) &&
+    !/\b(?:invoice|create|prepare|draft|for)\b/i.test(q)
+  ) return "validate_values";
 
   // Quote workflow controls
   if (/^cancel(?: the)? quote[.!]?$/i.test(q)) return "quote_cancel";
