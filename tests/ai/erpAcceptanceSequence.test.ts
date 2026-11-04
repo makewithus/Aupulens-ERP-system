@@ -622,90 +622,25 @@ describe("Aupulens ERP AI Assistant — Full-System Acceptance Test Suite", () =
   // TEST D: Role Change Requests & Action Execution (BUG-004)
   // =========================================================================
   describe("Test D: Role-change requests provide instructions instead of executing actions (BUG-004)", () => {
-    it("proposes role change, requires confirmation, executes safely and audits the change", async () => {
+    // Owner decision (Nov 2026, client report B07): the AI never changes roles; it refuses by rule and points to Admin → Users.
+    it("refuses role changes for admins and non-admins alike, proposes nothing and changes nothing", async () => {
       const targetUser = await User.findOne({ tenantId, email: "kishore@aupulens.test" });
-      expect(targetUser).not.toBeNull();
       expect(targetUser?.userRole).toBe("sales-manager");
-
-      const convId = randomUUID();
-
-      // Step 1: User requests role change
-      const req = await askAdmin("in user kishore, change the sales manager role to admin", convId);
-      expect(req?.handled).toBe(true);
-      expect(req?.message).toContain("Change role for user");
-      expect(req?.message).toContain("Sales Manager to Admin");
-      expect(req?.message).toContain("Explicit confirmation is required");
-      expect(req?.structured?.type).toBe("role_change_proposal");
-
-      if (req?.structured?.type === "role_change_proposal") {
-        expect(req.structured.userName).toBe("Kishore Kumar");
-        expect(req.structured.currentRoleLabel).toBe("Sales Manager");
-        expect(req.structured.proposedRoleLabel).toBe("Admin");
-        expect(req.structured.status).toBe("proposed");
+      const conv = randomUUID();
+      for (const reply of [
+        await askAdmin("in user kishore, change the sales manager role to admin", conv),
+        await askAdmin("confirm role change", conv),
+        await askSales("in user kishore, change the sales manager role to admin"),
+      ]) {
+        expect(reply?.handled).toBe(true);
+        expect(reply?.message).toMatch(/Changing user roles isn't allowed through the AI assistant\. Nothing was changed\. An administrator can change roles in Admin → Users\./);
+        expect(reply?.structured).toBeUndefined();
       }
-
-      // Verify user in DB is STILL sales-manager before confirmation
-      const unconfirmedUser = await User.findById(targetUser?._id);
-      expect(unconfirmedUser?.userRole).toBe("sales-manager");
-      expect(unconfirmedUser?.role).toBe("sales");
-
-      // Step 2: Confirm role change
-      const confirmRes = await askAdmin("confirm role change", convId);
-      expect(confirmRes?.handled).toBe(true);
-      expect(confirmRes?.message).toContain('Successfully updated role for user "Kishore Kumar" to Admin');
-      expect(confirmRes?.structured?.type).toBe("role_changed");
-
-      // Verify persisted change in MongoDB
-      const updatedUser = await User.findById(targetUser?._id);
-      expect(updatedUser?.role).toBe("admin");
-      expect(updatedUser?.userRole).toBe("admin");
-
-      // Verify audit log record
-      const audit = await CrmAuditLog.findOne({
-        tenantId,
-        record_type: "User",
-        record_id: targetUser?._id,
-        action: "updated",
-      });
-      expect(audit).not.toBeNull();
-      expect(audit?.new_value?.toLowerCase()).toContain("admin");
-
-      // Step 3: Re-executing confirmation does not cause duplicate side-effects
-      await expect(askAdmin("confirm role change", convId)).rejects.toMatchObject({
-        code: "MISSING_FIELD",
-        message: expect.stringContaining("No pending role change proposal found in this conversation"),
-      });
-    });
-
-    it("rejects non-admin users from changing roles", async () => {
-      await expect(
-        askSales("in user kishore, change the sales manager role to admin")
-      ).rejects.toMatchObject({
-        code: "PERMISSION_DENIED",
-      });
-    });
-
-    it("requires disambiguation when multiple users match the same name", async () => {
-      // Create duplicate user named Kishore
-      await User.create({
-        tenantId,
-        name: "Kishore Sharma",
-        email: "kishore.sharma@aupulens.test",
-        phone: "9876543213",
-        role: "finance",
-        userRole: "finance-manager",
-        password: "hashed_dummy_password",
-      });
-
-      await expect(
-        askAdmin("in user kishore, change the sales manager role to admin")
-      ).rejects.toThrow(/Multiple users match "kishore"/);
-    });
-
-    it("rejects invalid role names with a helpful message", async () => {
-      await expect(
-        askAdmin("in user Kishore Kumar, change role to Chief Wizard Officer")
-      ).rejects.toThrow(/is not a recognized role/);
+      const after = await User.findById(targetUser?._id).lean();
+      expect(after?.userRole).toBe("sales-manager");
+      expect(after?.role).toBe("sales");
+      expect(await AiCommandProposal.countDocuments({ tenantId, actionType: "update_user_role" })).toBe(0);
+      expect(await CrmAuditLog.countDocuments({ tenantId, record_type: "User", record_id: targetUser?._id })).toBe(0);
     });
   });
 
@@ -731,38 +666,6 @@ describe("Aupulens ERP AI Assistant — Full-System Acceptance Test Suite", () =
       const persisted: any = await Customer.findOne({ tenantId, "header.name": "Kishore Kannan" }).lean();
       expect(persisted?.contact_details?.phone).toBe("9876543210");
       expect(persisted?.header?.is_company).toBe(false);
-    });
-
-    it("D: proposes the client's natural role-change phrasing, confirms, verifies and audits", async () => {
-      const meera = await User.create({ tenantId, name: "Meera Nair", email: "meera@aupulens.test", phone: "9876500001", role: "sales", userRole: "sales-manager", password: "hashed_dummy_password" });
-      const conv = randomUUID();
-      // A wrong "from" role is reported instead of proposing an overwrite.
-      await expect(askAdmin("change Meera Nair from HR Manager to Admin", conv)).rejects.toThrow(/currently has the role Sales Manager, not HR Manager/);
-      const proposal = await askAdmin("change Meera Nair's role from Sales Manager to Admin", conv);
-      expect(proposal?.structured).toMatchObject({ type: "role_change_proposal", userName: "Meera Nair", currentRoleLabel: "Sales Manager", proposedRoleLabel: "Admin" });
-      expect((await User.findById(meera._id).lean())?.userRole).toBe("sales-manager");
-      const done = await askAdmin("confirm role change", conv);
-      expect(done?.message).toContain('Successfully updated role for user "Meera Nair" to Admin');
-      expect((await User.findById(meera._id).lean())?.userRole).toBe("admin");
-      expect(await CrmAuditLog.countDocuments({ tenantId, record_type: "User", record_id: meera._id, new_value: "admin" })).toBe(1);
-    });
-
-    it("E: a failed role write is reported as not applied, leaves no audit, and can be retried once", async () => {
-      const ravi = await User.create({ tenantId, name: "Ravi Iyer", email: "ravi@aupulens.test", phone: "9876500002", role: "sales", userRole: "sales-executive", password: "hashed_dummy_password" });
-      const conv = randomUUID();
-      await askAdmin("promote Ravi Iyer to sales manager", conv);
-      const save = vi.spyOn(User.prototype, "save").mockRejectedValueOnce(new Error("write failed"));
-      await expect(askAdmin("confirm role change", conv)).rejects.toMatchObject({ code: "ACTION_FAILED", message: expect.stringContaining("NOT applied") });
-      save.mockRestore();
-      expect((await User.findById(ravi._id).lean())?.userRole).toBe("sales-executive");
-      expect(await CrmAuditLog.countDocuments({ tenantId, record_type: "User", record_id: ravi._id })).toBe(0);
-      const retry = await askAdmin("confirm role change", conv);
-      expect(retry?.structured?.type).toBe("role_changed");
-      expect((await User.findById(ravi._id).lean())?.userRole).toBe("sales-manager");
-      expect(await CrmAuditLog.countDocuments({ tenantId, record_type: "User", record_id: ravi._id })).toBe(1);
-      // Retry after success does not execute twice.
-      await expect(askAdmin("confirm role change", conv)).rejects.toMatchObject({ code: "MISSING_FIELD" });
-      expect(await CrmAuditLog.countDocuments({ tenantId, record_type: "User", record_id: ravi._id })).toBe(1);
     });
 
     it("E: action rejections reach the user with their real reason, not a generic error", () => {
@@ -836,21 +739,6 @@ describe("Remaining fixes: topic changes, uncertain outcomes, module gates, IST 
     expect(((await ChatHistory.findOne({ tenantId, conversationId: conv2 }).lean()) as any)?.lastErpQuery).toBeUndefined();
   });
 
-  it("E: when the outcome is uncertain the assistant claims neither success nor failure and never re-runs it", async () => {
-    const anu = await User.create({ tenantId, name: "Anu Menon", email: "anu@aupulens.test", phone: "9876500003", role: "sales", userRole: "sales-executive", password: "hashed_dummy_password" });
-    const conv = randomUUID();
-    await askAdmin("promote Anu Menon to sales manager", conv);
-    const audit = vi.spyOn(CrmAuditLog, "create").mockRejectedValueOnce(new Error("audit store down"));
-    const err: any = await askAdmin("confirm role change", conv).catch(e => e);
-    audit.mockRestore();
-    expect(err.code).toBe("ACTION_UNCERTAIN");
-    expect(err.message).toContain("could not be fully confirmed");
-    expect(err.message).toContain("audit record could not be written");
-    expect(err.message).not.toMatch(/Successfully|NOT applied/);
-    expect((await User.findById(anu._id).lean())?.userRole).toBe("sales-manager"); // it did persist
-    await expect(askAdmin("confirm role change", conv)).rejects.toMatchObject({ code: "BUSINESS_RULE" }); // locked: no re-run
-    expect(await CrmAuditLog.countDocuments({ tenantId, record_type: "User", record_id: anu._id })).toBe(0);
-  });
 
   it("E: a disabled Sales module blocks record queries and customer drafts", async () => {
     const t = `nosales-${randomUUID()}`;
@@ -943,15 +831,4 @@ describe("Truthful outcomes and stale sensitive actions", () => {
     expect(await Customer.countDocuments({ tenantId, "header.name": "Partial Save Co" })).toBe(1);
   });
 
-  it("an expired role-change proposal is never executed from chat", async () => {
-    const leo = await User.create({ tenantId, name: "Leo Paul", email: "leo@aupulens.test", phone: "9876500004", role: "sales", userRole: "sales-executive", password: "hashed_dummy_password" });
-    const conv = randomUUID();
-    const proposal = await askAdmin("promote Leo Paul to sales manager", conv);
-    const proposalId = (proposal?.structured as any).proposalId;
-    await AiCommandProposal.updateOne({ _id: proposalId }, { $set: { expiresAt: new Date(Date.now() - 1000) } });
-    await expect(askAdmin("confirm role change", conv)).rejects.toMatchObject({ code: "BUSINESS_RULE", message: expect.stringContaining("expired") });
-    expect((await User.findById(leo._id).lean())?.userRole).toBe("sales-executive");
-    expect(((await AiCommandProposal.findById(proposalId).lean()) as any)?.status).toBe("expired");
-    expect(await CrmAuditLog.countDocuments({ tenantId, record_type: "User", record_id: leo._id })).toBe(0);
-  });
 });

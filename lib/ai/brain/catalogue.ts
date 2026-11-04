@@ -1,4 +1,4 @@
-import { COMMAND_ACTIONS } from "@/lib/ai/commandActions";
+import { COMMAND_ACTIONS, AI_REFUSED_ACTIONS } from "@/lib/ai/commandActions";
 import type { AiToolSpec } from "@/lib/ai/claude";
 import { moduleRoles, requireCommandAccess, requireWorkspaceModuleAccess } from "@/lib/ai/commandAccess";
 import { ErpToolError } from "@/lib/ai/erpQuery";
@@ -37,6 +37,7 @@ for (const m of BRAIN_MODULES) {
       if (TOOL_MODULE[name] || tool.spec.name !== name) throw new Error(`[ai-brain] duplicate or misnamed tool: ${name}`);
       // A write runs an existing action, so it must sit in that action's own module (same permission gate).
       if (kind === "write" && COMMAND_ACTIONS[(tool as WriteTool).action]?.module !== m.module) throw new Error(`[ai-brain] ${name} is registered outside its action's module`);
+      if (kind === "write" && AI_REFUSED_ACTIONS.has((tool as WriteTool).action)) throw new Error(`[ai-brain] ${name} runs an action excluded from the AI`);
       TOOL_MODULE[name] = m.module;
       if (kind === "read") READ_TOOLS[name] = tool as ReadTool;
       else WRITE_TOOLS[name] = tool as WriteTool;

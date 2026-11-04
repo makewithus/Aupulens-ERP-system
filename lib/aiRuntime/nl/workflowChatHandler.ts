@@ -16,6 +16,12 @@ import AiCommandProposal from "@/models/ai/AiCommandProposal";
  * `NextResponse`) so it's directly testable without mocking Next's request/response types.
  */
 
+// Owner decision (Nov 2026, B16): chat-started runs of the schedule workflows never post (the runtime executor forces
+// the draft path for triggerSource "chat"); the user is told the drafts need normal posting in Finance.
+const SCHEDULE_POSTING_WORKFLOWS = new Set(["AI-07", "AI-08", "AI-10"]);
+export const CHAT_DRAFT_ONLY_NOTE = "Journal entries from this AI run are saved as drafts only. They need the normal review and posting in Finance → Journal Entries; the AI never posts journals from chat.";
+const withDraftNote = (workflowId: string, text: string) => (SCHEDULE_POSTING_WORKFLOWS.has(workflowId) ? `${text}\n\n${CHAT_DRAFT_ONLY_NOTE}` : text);
+
 export interface WorkflowChatResult {
   action: "explain" | "confirm" | "unknown";
   message: string;
@@ -42,7 +48,7 @@ export async function handleWorkflowIntent(tenantId: string, userId: string, wor
 
   // Above OBSERVE: preview only (no act(), nothing persisted) — then the SAME AiCommandProposal
   // confirm gate every other Command Center action already uses (A.2 — no second chassis).
-  const preview = await previewWorkflow(workflow, { tenantId, eventKey, payload: { ...parameters, actingUserId: userId } });
+  const preview = await previewWorkflow(workflow, { tenantId, eventKey, payload: { ...parameters, actingUserId: userId, triggerSource: "chat" } });
   const { summary, recordCount, totalAmount } = summarizePreview(workflowId, preview);
 
   await connectDB();
@@ -60,7 +66,7 @@ export async function handleWorkflowIntent(tenantId: string, userId: string, wor
 
   return {
     action: "confirm",
-    message: `${summary} Confirm to proceed.`,
+    message: withDraftNote(workflowId, `${summary} Confirm to proceed.`),
     workflowId,
     proposalId: String(proposal._id),
     destructive: proposal.destructive,
@@ -75,5 +81,5 @@ export async function handleWorkflowIntent(tenantId: string, userId: string, wor
 export async function executeWorkflowProposal(tenantId: string, userId: string, params: { workflowId: string; eventKey: string; parameters: Record<string, unknown> }) {
   const envelope = await runWorkflowFromChat(params.workflowId, params.eventKey, tenantId, userId, params.parameters);
   const explanation = await explainRun(envelope);
-  return { resultRef: envelope.runId, result: { envelope, message: explanation.message } };
+  return { resultRef: envelope.runId, result: { envelope, message: withDraftNote(params.workflowId, explanation.message) } };
 }

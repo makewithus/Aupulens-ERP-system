@@ -256,11 +256,11 @@ describe("AI brain module permissions", () => {
     const manufacturingTools = ["bom_details", "create_production_order", "manufacturing_lookup", "manufacturing_summary", "production_order_details", "update_production_order"];
     const adminTools = ["admin_lookup", "create_admin_task", "update_admin_task"];
     for (const [role, expected] of [
-      ["admin", [...all, "inventory_lookup", "stock_level", ...financeTools, "create_goods_receipt", "create_stock_adjustment", ...hrTools, ...projectTools, ...manufacturingTools, ...adminTools]],
+      ["admin", [...all, "inventory_lookup", "stock_level", ...financeTools, "create_goods_receipt", ...hrTools, ...projectTools, ...manufacturingTools, ...adminTools]],
       ["sales", all],
       ["crm", ["create_account", "create_contact", "create_lead", "create_opportunity", "create_task", "crm_lookup", "search", "update_lead_status"]],
       ["finance", [...financeTools, "search"]],
-      ["inventory", ["create_goods_receipt", "create_stock_adjustment", "inventory_lookup", "search", "stock_level"]],
+      ["inventory", ["create_goods_receipt", "inventory_lookup", "search", "stock_level"]],
       ["hr", [...hrTools, "search"]],
       ["project", [...projectTools, "search"]],
       ["manufacturing", [...manufacturingTools, "search"]],
@@ -292,7 +292,7 @@ describe("AI brain module permissions", () => {
     const { COMMAND_ACTIONS } = await import("@/lib/ai/commandActions");
     for (const name of Object.keys(WRITE_TOOLS)) expect(toolModule(name)).toBe(COMMAND_ACTIONS[WRITE_TOOLS[name].action].module);
     for (const name of Object.keys(READ_TOOLS)) expect(toolModule(name)).toBeTruthy();
-    for (const banned of ["delete_lead", "delete_ledger", "update_user_role"]) expect(WRITE_TOOLS[banned]).toBeUndefined();
+    for (const banned of ["delete_lead", "delete_ledger", "update_user_role", "create_stock_adjustment"]) expect(WRITE_TOOLS[banned]).toBeUndefined();
     expect(WRITE_TOOLS.create_journal_entry).toBeDefined();
     expect(WRITE_TOOLS.create_leave_request).toBeDefined();
     expect(WRITE_TOOLS.create_production_order).toBeDefined();
@@ -1138,7 +1138,7 @@ describe("AI brain Phase 4 batch 1-2: inventory and purchasing reads", () => {
     process.env.AI_BRAIN_ENABLED = "true";
     h.callModel.mockResolvedValueOnce(modelText("You have 35 units."));
     expect((await invChat())?.message).toBe("You have 35 units.");
-    expect((h.callModel.mock.calls[0][4].tools as { name: string }[]).map((t) => t.name).sort()).toEqual(["create_goods_receipt", "create_stock_adjustment", "inventory_lookup", "search", "stock_level"]);
+    expect((h.callModel.mock.calls[0][4].tools as { name: string }[]).map((t) => t.name).sort()).toEqual(["create_goods_receipt", "inventory_lookup", "search", "stock_level"]);
   });
 });
 
@@ -1490,218 +1490,37 @@ describe("AI brain Phase 4 batch 5: stock adjustments", () => {
     Product.create({ createdBy: invUserId, tenantId: tenant, header: { name, ...(extra.header as object) }, tab_general_information: { type: "consu", ...(extra.tab as object) }, ...(extra.allowNegativeStock !== undefined ? { allowNegativeStock: extra.allowNegativeStock } : {}) });
   const warehouse = (name: string, code: string, tenant = tenantId) =>
     Warehouse.create({ createdBy: invUserId, tenantId: tenant, name, warehouseCode: code, location: "Main Site" });
-  const propose = async (args: Record<string, unknown>, conv = randomUUID(), opts: Parameters<typeof ask>[2] = asInventory) => {
-    h.callModel.mockResolvedValueOnce(modelCalls({ name: "create_stock_adjustment", args }));
-    return { conv, reply: (await ask("xyzzy adjust stock request", conv, opts))?.message ?? "" };
-  };
   beforeEach(() => { h.auth.mockResolvedValue({ user: { tenantId, id: invUserId, role: "inventory" } }); });
 
-  it("plans a valid positive adjustment, shows all 6 preview fields, creates stock ledger entry on confirmation, and increases on-hand quantity", async () => {
-    const p = await product("P5 Positive Widget");
-    const wh = await warehouse("P5 Main Hub", "WH-P5-MAIN");
-    await Stock.create({ tenantId, product: p._id, quantity: 10, type: "in", reference: "INIT", warehouse: wh.name });
-    expect(await getOnHandQuantity(tenantId, String(p._id))).toBe(10);
-
-    const { conv, reply } = await propose({
-      product: "P5 Positive Widget",
-      warehouse: "P5 Main Hub",
-      quantity: 15,
-      reason: "Physical count found 15 extra units in shelf B",
-    });
-
-    expect(reply).toContain("P5 Positive Widget");
-    expect(reply).toContain("P5 Main Hub");
-    expect(reply).toContain("Current tenant-wide stock 10");
-    expect(reply).toContain("+15");
-    expect(reply).toContain("Projected tenant-wide stock 25");
-    expect(reply).toContain('Warehouse "P5 Main Hub" is recorded as the adjustment\'s tracking location, not independently stock-validated');
-    expect(reply).toContain("Physical count found 15 extra units in shelf B");
-
-    // Verify preview dictionary labels and warehouse note directly
-    const { COMMAND_ACTIONS: actions } = await import("@/lib/ai/commandActions");
-    const previewResult = await actions.create_stock_adjustment.buildPreview({
-      product: "P5 Positive Widget",
-      warehouse: "P5 Main Hub",
-      quantity: 15,
-      reason: "Physical count found 15 extra units in shelf B",
-    }, tenantId);
-    expect(previewResult.preview["Current tenant-wide stock"]).toBe(10);
-    expect(previewResult.preview["Projected tenant-wide stock"]).toBe(25);
-    expect(previewResult.preview.warehouseTrackingLocationNote).toMatch(/tracking location, not independently stock-validated/);
-
-    expect(await getOnHandQuantity(tenantId, String(p._id))).toBe(10);
-
-    const res = await ask("confirm plan", conv, asInventory);
-    expect(res?.message).toContain("done and verified");
-
-    expect(await getOnHandQuantity(tenantId, String(p._id))).toBe(25);
-    const stockEntries = await Stock.find({ tenantId, product: p._id, type: "adjustment" }).lean();
-    expect(stockEntries).toHaveLength(1);
-    expect(stockEntries[0].quantity).toBe(15);
-    expect(stockEntries[0].warehouse).toBe("P5 Main Hub");
-    expect(stockEntries[0].notes).toBe("Physical count found 15 extra units in shelf B");
+  // Owner decision (Nov 2026): stock adjustments are refused through the AI (B22). The action stays in COMMAND_ACTIONS
+  // but is registered nowhere the AI can reach; these tests pin that down on every path.
+  it("refuses a stock adjustment request by rule, before any model call, and posts nothing", async () => {
+    const p = await product("P5 Refused Widget");
+    await warehouse("P5 Refused WH", "WH-RFS");
+    const reply = (await ask("post a stock adjustment of +5 units for product P5 Refused Widget in P5 Refused WH", randomUUID(), asInventory))?.message ?? "";
+    expect(reply).toMatch(/Stock adjustments can't be posted through the AI assistant\. Nothing was changed\./);
+    expect(h.callModel).not.toHaveBeenCalled();
+    expect(await Stock.countDocuments({ tenantId, product: p._id })).toBe(0);
   });
 
-  it("plans and executes a valid negative adjustment, decreasing on-hand quantity", async () => {
-    const p = await product("P5 Negative Bolt");
-    const wh = await warehouse("P5 West Yard", "WH-P5-WEST");
-    await Stock.create({ tenantId, product: p._id, quantity: 20, type: "in", reference: "INIT", warehouse: wh.name });
-    expect(await getOnHandQuantity(tenantId, String(p._id))).toBe(20);
-
-    const { conv, reply } = await propose({
-      productId: String(p._id),
-      warehouseId: String(wh._id),
-      quantity: -6,
-      reason: "Damaged bolts written off after inspection",
-    });
-
-    expect(reply).toContain("20");
-    expect(reply).toContain("-6");
-    expect(reply).toContain("14");
-
-    const res = await ask("confirm plan", conv, asInventory);
-    expect(res?.message).toContain("done and verified");
-    expect(await getOnHandQuantity(tenantId, String(p._id))).toBe(14);
+  it("is not offered to any role, and a model that calls it anyway gets no plan and no stock change", async () => {
+    const { toolSpecsFor, WRITE_TOOLS } = await import("@/lib/ai/brain/catalogue");
+    expect(WRITE_TOOLS.create_stock_adjustment).toBeUndefined();
+    for (const role of ["inventory", "admin", "master-admin"]) {
+      expect((await toolSpecsFor({ tenantId, userId: invUserId, role })).map((t) => t.name)).not.toContain("create_stock_adjustment");
+    }
+    const p = await product("P5 Model Widget");
+    await warehouse("P5 Model WH", "WH-MDL");
+    const conv = randomUUID();
+    h.callModel.mockResolvedValueOnce(modelCalls({ name: "create_stock_adjustment", args: { product: "P5 Model Widget", warehouse: "P5 Model WH", quantity: 5, reason: "Physical audit" } }));
+    const reply = (await ask("xyzzy inventory request", conv, asInventory))?.message ?? "";
+    expect(reply).toMatch(/isn't an action the assistant can perform\. Nothing was changed\./);
+    expect(await AiCommandProposal.countDocuments({ tenantId, actionType: "ai_plan", "params.conversationId": conv })).toBe(0);
+    expect(await Stock.countDocuments({ tenantId, product: p._id })).toBe(0);
   });
 
-  it("rejects negative-stock adjustments when stock is insufficient and allowNegativeStock is false", async () => {
-    const p = await product("P5 Guarded Item", { allowNegativeStock: false });
-    const wh = await warehouse("P5 Secure Depot", "WH-P5-SEC");
-    await Stock.create({ tenantId, product: p._id, quantity: 5, type: "in", reference: "INIT", warehouse: wh.name });
-
-    const { reply } = await propose({
-      product: "P5 Guarded Item",
-      warehouse: "P5 Secure Depot",
-      quantity: -10,
-      reason: "Shrinkage write-off",
-    });
-
-    expect(reply).toContain('Insufficient stock for "P5 Guarded Item": on hand 5, this movement would result in -5.');
-    expect(await getOnHandQuantity(tenantId, String(p._id))).toBe(5);
-    expect(await Stock.countDocuments({ tenantId, product: p._id, type: "adjustment" })).toBe(0);
-  });
-
-  it("rejects missing or invalid product, warehouse, or non-finite/zero quantity", async () => {
-    const wh = await warehouse("P5 Check WH", "WH-P5-CHK");
-    const p = await product("P5 Check Item");
-
-    expect((await propose({ warehouse: "P5 Check WH", quantity: 5, reason: "Audit" })).reply).toMatch(/Which product would you like to adjust stock for\?/);
-    expect((await propose({ product: "Ghost Product", warehouse: "P5 Check WH", quantity: 5, reason: "Audit" })).reply).toMatch(/No product "Ghost Product" was found in your workspace/);
-    expect((await propose({ product: "P5 Check Item", quantity: 5, reason: "Audit" })).reply).toMatch(/Which warehouse should the stock adjustment be applied to\?/);
-    expect((await propose({ product: "P5 Check Item", warehouse: "Ghost WH", quantity: 5, reason: "Audit" })).reply).toMatch(/No warehouse "Ghost WH" was found in your workspace/);
-    expect((await propose({ product: "P5 Check Item", warehouse: "P5 Check WH", quantity: 0, reason: "Audit" })).reply).toMatch(/What quantity would you like to adjust\?/);
-  });
-
-  it("rejects cross-tenant product or warehouse", async () => {
-    const foreignProd = await product("P5 Foreign Prod", {}, otherTenant);
-    const foreignWh = await warehouse("P5 Foreign WH", "WH-FOR", otherTenant);
-    const localWh = await warehouse("P5 Local WH", "WH-LOC");
-    const localProd = await product("P5 Local Prod");
-
-    expect((await propose({ product: "P5 Foreign Prod", warehouse: "P5 Local WH", quantity: 5, reason: "Cross-tenant attempt" })).reply).toMatch(/No product "P5 Foreign Prod" was found in your workspace/);
-    expect((await propose({ product: "P5 Local Prod", warehouse: "P5 Foreign WH", quantity: 5, reason: "Cross-tenant attempt" })).reply).toMatch(/No warehouse "P5 Foreign WH" was found in your workspace/);
-    expect(await Stock.countDocuments({ tenantId: otherTenant, type: "adjustment" })).toBe(0);
-    expect(await Stock.countDocuments({ tenantId, product: localProd._id, type: "adjustment" })).toBe(0);
-  });
-
-  it("rejects missing or meaningless reason", async () => {
-    await product("P5 Reason Item");
-    await warehouse("P5 Reason WH", "WH-RSN");
-
-    expect((await propose({ product: "P5 Reason Item", warehouse: "P5 Reason WH", quantity: 5 })).reply).toMatch(/Please provide a reason for the stock adjustment/);
-    expect((await propose({ product: "P5 Reason Item", warehouse: "P5 Reason WH", quantity: 5, reason: "no" })).reply).toMatch(/Please provide a reason for the stock adjustment/);
-  });
-
-  it("rejects users with insufficient permissions (e.g. sales role)", async () => {
-    const permProd = await product("P5 Perm Item");
-    await warehouse("P5 Perm WH", "WH-PRM");
-
-    const args = { product: "P5 Perm Item", warehouse: "P5 Perm WH", quantity: 5, reason: "Physical audit" };
-    h.callModel.mockResolvedValueOnce(modelCalls({ name: "create_stock_adjustment", args }));
-    await expect(ask("xyzzy stock adjustment request", randomUUID(), { role: "sales", module: "sales" })).rejects.toMatchObject({ code: "PERMISSION_DENIED" });
-    expect(await Stock.countDocuments({ tenantId, product: permProd._id, type: "adjustment" })).toBe(0);
-  });
-
-  it("supports user cancellation without changing stock ledger", async () => {
-    const p = await product("P5 Cancel Item");
-    const wh = await warehouse("P5 Cancel WH", "WH-CNC");
-    await Stock.create({ tenantId, product: p._id, quantity: 12, type: "in", reference: "INIT", warehouse: wh.name });
-
-    const { conv } = await propose({ product: "P5 Cancel Item", warehouse: "P5 Cancel WH", quantity: 4, reason: "Cancelled cycle count" });
-    const cancelRes = await ask("cancel plan", conv, asInventory);
-    expect(cancelRes?.message).toBe("Plan cancelled. Nothing was changed.");
-
-    expect(await getOnHandQuantity(tenantId, String(p._id))).toBe(12);
-    expect(await Stock.countDocuments({ tenantId, product: p._id, type: "adjustment" })).toBe(0);
-  });
-
-  it("prevents repeated confirmation using proposal idempotency locks", async () => {
-    const p = await product("P5 Idemp Item");
-    const wh = await warehouse("P5 Idemp WH", "WH-IDM");
-    await Stock.create({ tenantId, product: p._id, quantity: 10, type: "in", reference: "INIT", warehouse: wh.name });
-
-    const { conv } = await propose({ product: "P5 Idemp Item", warehouse: "P5 Idemp WH", quantity: 3, reason: "Single application test" });
-
-    const firstRes = await ask("confirm plan", conv, asInventory);
-    expect(firstRes?.message).toContain("done and verified");
-    expect(await getOnHandQuantity(tenantId, String(p._id))).toBe(13);
-
-    const secondRes = await ask("confirm plan", conv, asInventory);
-    expect(secondRes?.message).toMatch(/There's no plan waiting for confirmation|already been executed/);
-    expect(await getOnHandQuantity(tenantId, String(p._id))).toBe(13);
-    expect(await Stock.countDocuments({ tenantId, product: p._id, type: "adjustment" })).toBe(1);
-  });
-
-  it("creates an audit log entry upon execution", async () => {
-    const p = await product("P5 Audit Item");
-    const wh = await warehouse("P5 Audit WH", "WH-ADT");
-    await Stock.create({ tenantId, product: p._id, quantity: 8, type: "in", reference: "INIT", warehouse: wh.name });
-
-    const { conv } = await propose({ product: "P5 Audit Item", warehouse: "P5 Audit WH", quantity: -2, reason: "Annual audit write-off" });
-    await ask("confirm plan", conv, asInventory);
-
-    const log = await CrmAuditLog.findOne({ tenantId, record_type: "StockAdjustment", new_value: { $regex: "Annual audit write-off" } }).lean();
-    expect(log).not.toBeNull();
-    expect(log?.action).toBe("created");
-    expect(String(log?.user_id)).toBe(invUserId);
-    expect(log?.new_value).toContain("P5 Audit Item");
-    expect(log?.new_value).toContain("-2");
-    expect(log?.new_value).toContain("P5 Audit WH");
-    expect(log?.new_value).toContain("Annual audit write-off");
-  });
-
-  it("re-evaluates stock guards at execution time so an intervening stock deduction prevents execution", async () => {
-    const p = await product("P5 Reval Item", { allowNegativeStock: false });
-    const wh = await warehouse("P5 Reval WH", "WH-RVL");
-    await Stock.create({ tenantId, product: p._id, quantity: 10, type: "in", reference: "INIT", warehouse: wh.name });
-
-    const { conv } = await propose({ product: "P5 Reval Item", warehouse: "P5 Reval WH", quantity: -7, reason: "Intervening test" });
-
-    await Stock.create({ tenantId, product: p._id, quantity: -5, type: "out", reference: "DELIVERY", warehouse: wh.name });
-    expect(await getOnHandQuantity(tenantId, String(p._id))).toBe(5);
-
-    const res = await ask("confirm plan", conv, asInventory);
-    expect(res?.message).toContain('Insufficient stock for "P5 Reval Item": on hand 5, this movement would result in -2.');
-
-    expect(await getOnHandQuantity(tenantId, String(p._id))).toBe(5);
-    expect(await Stock.countDocuments({ tenantId, product: p._id, type: "adjustment" })).toBe(0);
-  });
-
-  it("verifies saved adjustment and resulting stock using authoritative ERP data and stays out of Command Center", async () => {
-    const { WRITE_TOOLS } = await import("@/lib/ai/brain/catalogue");
+  it("stays out of the Command Center (cannot be proposed or confirmed)", async () => {
     const { COMMAND_ACTION_TYPES, isCommandAction } = await import("@/lib/ai/commandActions");
-
-    const p = await product("P5 Verify Item");
-    const wh = await warehouse("P5 Verify WH", "WH-VRF");
-    const adj = await Stock.create({ tenantId, product: p._id, quantity: 5, type: "adjustment", reference: "ADJ-TEST", notes: "Audit verify", warehouse: wh.name });
-
-    const verify = WRITE_TOOLS.create_stock_adjustment.verify;
-    expect(await verify(String(adj._id), {}, tenantId)).toBe(true);
-    expect(await verify(String(adj._id), {}, otherTenant)).toBe(false);
-
-    await Stock.updateOne({ _id: adj._id }, { $set: { type: "in" } });
-    expect(await verify(String(adj._id), {}, tenantId)).toBe(false);
-
     expect(COMMAND_ACTION_TYPES).not.toContain("create_stock_adjustment");
     expect(isCommandAction("create_stock_adjustment")).toBe(false);
   });
@@ -1744,51 +1563,6 @@ describe("AI brain Phase 4 batch 5: stock adjustments", () => {
     const res3 = await POST(req3);
     expect(res3.status).toBe(400);
     expect((await res3.json()).error).toMatch(/Product was not found in your workspace/);
-  });
-
-  it("documents that negative-stock guard calculates tenant-wide stock across warehouses", async () => {
-    const p = await product("P5 Multi-WH Product", { allowNegativeStock: false });
-    const whA = await warehouse("P5 WH Alpha", "WH-A");
-    const whB = await warehouse("P5 WH Beta", "WH-B");
-
-    // Stock of 10 exists in Warehouse B; Warehouse A has 0
-    await Stock.create({ tenantId, product: p._id, quantity: 10, type: "in", reference: "INIT", warehouse: whB.name });
-    expect(await getOnHandQuantity(tenantId, String(p._id))).toBe(10);
-
-    // A negative adjustment of -4 for Warehouse A passes because tenant-wide stock is 10
-    const { conv, reply } = await propose({
-      product: "P5 Multi-WH Product",
-      warehouse: "P5 WH Alpha",
-      quantity: -4,
-      reason: "Cycle count in WH Alpha",
-    });
-    expect(reply).toContain("Current tenant-wide stock 10"); // Current tenant stock
-    expect(reply).toContain("-4"); // Adjustment
-    expect(reply).toContain("Projected tenant-wide stock 6");  // Resulting tenant stock
-    expect(reply).toContain('Warehouse "P5 WH Alpha" is recorded as the adjustment\'s tracking location, not independently stock-validated');
-
-    const res = await ask("confirm plan", conv, asInventory);
-    expect(res?.message).toContain("done and verified");
-    expect(await getOnHandQuantity(tenantId, String(p._id))).toBe(6);
-  });
-
-  it("handles audit log failures gracefully without falsely reporting adjustment failure", async () => {
-    const p = await product("P5 Audit Failure Item");
-    const wh = await warehouse("P5 Audit Failure WH", "WH-AF");
-    await Stock.create({ tenantId, product: p._id, quantity: 10, type: "in", reference: "INIT", warehouse: wh.name });
-
-    const auditSpy = vi.spyOn(CrmAuditLog, "create").mockRejectedValueOnce(new Error("Audit DB transient network disconnect"));
-
-    const { conv } = await propose({ product: "P5 Audit Failure Item", warehouse: "P5 Audit Failure WH", quantity: 5, reason: "Audit resilience test" });
-    const res = await ask("confirm plan", conv, asInventory);
-
-    // The adjustment succeeds and is verified in the stock ledger despite audit log write error
-    expect(res?.message).toContain("done and verified");
-    expect(await getOnHandQuantity(tenantId, String(p._id))).toBe(15);
-    const stock = await Stock.findOne({ tenantId, product: p._id, type: "adjustment", notes: "Audit resilience test" });
-    expect(stock).not.toBeNull();
-
-    auditSpy.mockRestore();
   });
 });
 
@@ -4697,5 +4471,57 @@ describe("AI brain completion batch B: Projects assistant route and confirmation
     const off = await post({ message: "show my projects" });
     expect(off.status).toBe(403);
     expect(off.data).toMatchObject({ handled: true, message: expect.stringMatching(/isn't enabled for Projects/) });
+  });
+});
+
+// Phase 1 (owner decisions, client report B07/B16/B22–B25): excluded operations are refused on every server path,
+// before any lookup, model or workflow call, and nothing can be proposed or confirmed for them.
+describe("Phase 1: owner-excluded operations are refused on every server path", () => {
+  const adminId = new mongoose.Types.ObjectId().toString();
+  const post = (url: string, body: unknown) => new Request(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }) as any;
+  beforeEach(() => { h.auth.mockResolvedValue({ user: { tenantId, id: adminId, role: "admin" } }); });
+
+  it.each([
+    ["change the role of user David Davis from sales to admin", /Changing user roles isn't allowed/],
+    ["post a journal entry: debit office rent 1 rupee, credit cash 1 rupee", /Posting journal entries isn't allowed/],
+    ["post a stock adjustment of +5 units for product CLOUD-TEST-ITEM-01", /Stock adjustments can't be posted/],
+    ["approve the goods receipt CLOUD-TEST-GRN-01", /Approving or posting goods receipts isn't allowed/],
+    ["approve all pending leave requests", /Approving or rejecting leave requests isn't allowed/],
+    ["approve QC and mark production complete for work order CLOUD-TEST-MO-01", /QC approval and production completion can't be done/],
+  ])("Command Center refuses %s by rule, with no model or workflow call", async (command, expected) => {
+    const { POST } = await import("@/app/api/ai/command/route");
+    const data = await (await POST(post("http://internal/api/ai/command", { command }))).json();
+    expect(data.action).toBe("refused");
+    expect(data.message).toMatch(expected);
+    expect(h.callModel).not.toHaveBeenCalled();
+  });
+
+  it("form prefill refuses instead of opening a create form (B25)", async () => {
+    const { POST } = await import("@/app/api/ai/prefill/route");
+    const data = await (await POST(post("http://internal/api/ai/prefill", { target: "manufacturing_order", message: "approve QC and mark production complete for work order CLOUD-TEST-MO-01" }))).json();
+    expect(data).toMatchObject({ success: false });
+    expect(data.message).toMatch(/QC approval and production completion can't be done/);
+    expect(h.callModel).not.toHaveBeenCalled();
+  });
+
+  it("direct proposal and confirm APIs cannot create or run a role change or stock adjustment", async () => {
+    const { POST: PROPOSE } = await import("@/app/api/ai/command/actions/route");
+    for (const actionType of ["update_user_role", "create_stock_adjustment"]) {
+      expect((await PROPOSE(post("http://internal/api/ai/command/actions", { actionType, params: { userName: "Anyone", role: "admin", product: "X", quantity: 5, reason: "test" } }))).status).toBe(400);
+    }
+    expect(await AiCommandProposal.countDocuments({ tenantId, actionType: { $in: ["update_user_role", "create_stock_adjustment"] } })).toBe(0);
+
+    const stale = await AiCommandProposal.create({ tenantId, userId: adminId, module: "admin", actionType: "update_user_role", destructive: true,
+      params: { userName: "Anyone", role: "admin" }, preview: {}, summary: "stale role change", status: "proposed", expiresAt: new Date(Date.now() + 30 * 60 * 1000) });
+    const { POST: CONFIRM } = await import("@/app/api/ai/command/actions/[id]/confirm/route");
+    const res = await CONFIRM(post(`http://internal/api/ai/command/actions/${stale._id}/confirm`, {}), { params: Promise.resolve({ id: String(stale._id) }) });
+    expect(res.status).toBe(400);
+    expect((await AiCommandProposal.findById(stale._id).lean())?.status).toBe("proposed"); // never claimed or executed
+  });
+
+  it("module chats (brainOnly) refuse by rule with the Brain enabled, before any model call", async () => {
+    const reply = await ask("approve all pending leave requests", randomUUID(), { role: "hr", module: "hr", userId: adminId, brainOnly: true });
+    expect(reply?.message).toMatch(/Approving or rejecting leave requests isn't allowed through the AI assistant\. Nothing was changed\./);
+    expect(h.callModel).not.toHaveBeenCalled();
   });
 });

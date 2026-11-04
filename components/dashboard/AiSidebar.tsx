@@ -702,7 +702,7 @@ export function AiSidebar({ onClose }: { onClose: () => void }) {
         navigateWithStatus(data.url, openingText, completedText);
         return;
       }
-      if (res.ok && data.action === "unknown" && data.navMiss && data.message) {
+      if (res.ok && ((data.action === "unknown" && data.navMiss) || data.action === "refused") && data.message) {
         updatePendingAssistant({ text: data.message });
         setIsLoading(false);
         return;

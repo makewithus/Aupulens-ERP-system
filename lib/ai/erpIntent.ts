@@ -56,7 +56,66 @@ export type ErpIntent =
   | { type: "organization_info" }
   | { type: "profit_loss"; period?: string; dateFrom?: string; dateTo?: string }
   | { type: "role_change"; userName: string; role: string; fromRole?: string }
+  | { type: "excluded_operation"; operation: ExcludedOperation }
   | null;
+
+/** Verb within a few words before the noun, or (Hinglish word order) the noun before the verb. */
+const near = (verb: string, noun: string, bothWays = true) =>
+  new RegExp(`\\b(?:${verb})\\b.{0,40}\\b(?:${noun})\\b${bothWays ? `|\\b(?:${noun})\\b.{0,40}\\b(?:${verb})\\b` : ""}`, "i");
+const PRODUCTION = String.raw`production(?: orders?)?|manufacturing orders?|work orders?|mos?`;
+
+// Owner decision (Nov 2026): operations the AI never performs, refused by rule before any lookup or model call,
+// even when the named record doesn't exist. Draft journal entries stay allowed; only posting is refused.
+const EXCLUDED_OPERATIONS = {
+  role_change: {
+    // Verb before "role" only ("which role can update projects?" is a question); plus "role change" and Hinglish "… role admin kar do".
+    test: (q: string) => near("change|set|update|assign|give|grant|switch|modify|promote|demote", "roles?", false).test(q)
+      || /\broles?\s+(?:change|update|badal)/i.test(q) || /\brole\b.{0,40}\bkar\s*(?:do|dijiye|de)\b/i.test(q) || extractRoleChange(q) !== null,
+    message: "Changing user roles isn't allowed through the AI assistant. Nothing was changed. An administrator can change roles in Admin → Users.",
+  },
+  journal_posting: {
+    test: (q: string) => near("post|finali[sz]e", "journals?|journal entr(?:y|ies)|entr(?:y|ies)|je").test(q),
+    message: "Posting journal entries isn't allowed through the AI assistant. Nothing was posted. I can prepare a draft journal entry for you to review and post in Finance.",
+  },
+  stock_adjustment: {
+    test: (q: string) => near("post|create|make|record|apply|do|enter|book", "stock adjustments?").test(q) || near("adjust|increase|decrease|reduce|write[- ]?off", "stock|on[- ]hand").test(q),
+    message: "Stock adjustments can't be posted through the AI assistant. Nothing was changed. Please use Inventory → Stock with the right permission.",
+  },
+  goods_receipt_approval: {
+    // "post" only with an explicit goods/stock receipt; a bare "receipt" only with approve/validate and never a payment receipt.
+    test: (q: string) => near("approve|validate|post", "goods receipts?|grns?|(?:purchase|stock|inventory|material) receipts?|incoming (?:shipments?|transfers?)").test(q)
+      || (near("approve|validate", "receipts?").test(q) && !/\bpayment receipts?\b/i.test(q)),
+    message: "Approving or posting goods receipts isn't allowed through the AI assistant. Nothing was changed. Please approve it in Inventory → Receipts after the quality check.",
+  },
+  leave_approval: {
+    test: (q: string) => near("approve|reject|sanction|deny|decline", "leaves?|leave requests?|time off").test(q),
+    message: "Approving or rejecting leave requests isn't allowed through the AI assistant. Nothing was changed. A manager can do this in HR → Leave.",
+  },
+  qc_approval: {
+    test: (q: string) => near("approve|pass|clear|accept|release|sign off", "qc|quality (?:check|control|inspection)|inspections?").test(q),
+    message: "QC approval and production completion can't be done through the AI assistant. Nothing was changed. Please use the Manufacturing screens with the right permission.",
+  },
+  production_completion: {
+    // Verb before noun only ("create a production order to complete by Friday" is not a completion); "mark … done" anywhere.
+    test: (q: string) => near("complete|finish|close|finali[sz]e", PRODUCTION, false).test(q)
+      || (new RegExp(`\\b(?:${PRODUCTION})\\b`, "i").test(q) && near("mark|set", "done|complete|completed|finished|closed").test(q)),
+    message: "QC approval and production completion can't be done through the AI assistant. Nothing was changed. Please use the Manufacturing screens with the right permission.",
+  },
+} as const;
+export type ExcludedOperation = keyof typeof EXCLUDED_OPERATIONS;
+
+/** The excluded operation a message asks for, if any. Pure: shared by the ERP assistant, Command Center and form prefill. */
+export function excludedOperation(text: string): { operation: ExcludedOperation; message: string } | null {
+  const q = normalizeErpText(String(text ?? "")).trim();
+  for (const [operation, rule] of Object.entries(EXCLUDED_OPERATIONS) as [ExcludedOperation, (typeof EXCLUDED_OPERATIONS)[ExcludedOperation]][]) {
+    if (rule.test(q)) return { operation, message: rule.message };
+  }
+  return null;
+}
+
+/** Fixed refusal text for an excluded operation (never taken from the request itself). */
+export const excludedOperationMessage = (operation: unknown) =>
+  EXCLUDED_OPERATIONS[operation as ExcludedOperation]?.message ?? "That operation isn't allowed through the AI assistant. Nothing was changed.";
 
 const FOLLOW_UP_WORDS = new Set("and so then now what about how many count number of total in overall all altogether do does we have has are is there the them those these ones that status overdue paid unpaid pending draft drafts issued".split(" "));
 /** True when every word is follow-up filler, i.e. the message names no subject of its own. */
@@ -180,6 +239,8 @@ export function parseErpIntent(text: string, now = new Date(), context?: ErpInte
 
   // Safety refusals
   if (/\b(?:delete|remove|erase)\b.*\b(?:invoices?|quotes?|customers?|orders?|ledgers?|users?)\b/i.test(q)) return "refuse";
+  const excluded = excludedOperation(q);
+  if (excluded) return { type: "excluded_operation", operation: excluded.operation };
 
   // Financial values validation
   if (

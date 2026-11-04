@@ -58,142 +58,75 @@ afterAll(async () => {
 });
 
 describe("proposal lifecycle", () => {
-  it("proposes and confirms in a thread that was saved under another module (no E11000, one document)", async () => {
-    const target = await seedTarget("Cross Module");
+  // Owner decision (Nov 2026): role changes are refused through the AI (B07). The proposal lifecycle is still covered
+  // by the customer draft/update tests below; these pin down that no role path can propose or execute anything.
+  const ROLE_REFUSAL = /Changing user roles isn't allowed through the AI assistant\. Nothing was changed\./;
+
+  it("refuses a role-change request in any phrasing, for any user or workspace, and proposes nothing", async () => {
+    const target = await seedTarget("Refused Target");
+    for (const text of ["change Refused Target's role to admin", "promote Refused Target to admin", "change the role of user Refused Target from sales to admin"]) {
+      expect((await askAdmin(text, randomUUID()))?.message).toMatch(ROLE_REFUSAL);
+    }
+    expect((await tryErpAssistant({ tenantId, userId: salesUserId, role: "sales", module: "sales", conversationId: randomUUID(), text: "change Refused Target's role to admin", requestId: randomUUID() }))?.message).toMatch(ROLE_REFUSAL);
+    expect((await tryErpAssistant({ tenantId: otherTenantId, userId: otherAdminId, role: "admin", module: "admin", conversationId: randomUUID(), text: "change Refused Target's role to admin", requestId: randomUUID() }))?.message).toMatch(ROLE_REFUSAL);
+    expect(await AiCommandProposal.countDocuments({ actionType: "update_user_role" })).toBe(0);
+    expect(await roleOf(target._id)).toBe("sales-manager");
+    expect(await roleAudits(target._id)).toBe(0);
+  });
+
+  it("refuses a client-sent role toolQuery (direct API) without proposing or executing", async () => {
+    const target = await seedTarget("ToolQuery Target");
+    for (const toolQuery of [{ type: "role_change", userName: "ToolQuery Target", role: "admin" }, "role_confirm"]) {
+      const reply = await tryErpAssistant({ tenantId, userId: adminUserId, role: "admin", module: "admin", conversationId: randomUUID(), text: "x", toolQuery, requestId: randomUUID() });
+      expect(reply?.message).toMatch(ROLE_REFUSAL);
+    }
+    expect(await AiCommandProposal.countDocuments({ tenantId, actionType: "update_user_role" })).toBe(0);
+    expect(await roleOf(target._id)).toBe("sales-manager");
+  });
+
+  it("never executes a role proposal left pending from before the change, whichever way it is confirmed", async () => {
+    const target = await seedTarget("Stale Target");
+    const conv = randomUUID();
+    await askAdmin("how many customers do we have?", conv);
+    const stale = await AiCommandProposal.create({
+      tenantId, userId: adminUserId, module: "admin", actionType: "update_user_role", destructive: true,
+      params: { userId: String(target._id), userName: "Stale Target", role: "admin", conversationId: conv },
+      preview: {}, summary: "Change Stale Target's role to Admin", status: "proposed", expiresAt: new Date(Date.now() + 30 * 60 * 1000),
+    });
+    await ChatHistory.updateOne({ tenantId, conversationId: conv }, { $set: { pendingRoleProposalId: stale._id } });
+
+    for (const text of ["confirm", "yes, confirm", "confirm role change"]) expect((await askAdmin(text, conv))?.message).toMatch(ROLE_REFUSAL);
+    expect(await roleOf(target._id)).toBe("sales-manager");
+    expect(await roleAudits(target._id)).toBe(0);
+    expect((await AiCommandProposal.findById(stale._id).lean())?.status).toBe("proposed"); // never claimed or executed
+  });
+
+  // Generic lifecycle coverage restored with the customer flows (the removed role tests were its only vehicle).
+  it("confirms a customer draft in a thread that was saved under another module (no E11000, one document)", async () => {
     const conv = randomUUID();
     // The thread was started on the Sales screen and is resumed from the admin sidebar.
     await askAdmin("how many customers do we have?", conv, "sales");
-    const proposal = await askAdmin("change Cross Module's role to admin", conv, "admin");
-    expect(proposal?.structured?.type).toBe("role_change_proposal");
-
-    const confirmed = await askAdmin("confirm role change", conv, "admin");
-    expect(confirmed?.structured?.type).toBe("role_changed");
-    expect(await roleOf(target._id)).toBe("admin");
+    await askAdmin("create customer Cross Module Traders, company", conv, "admin");
+    await askAdmin("confirm customer", conv, "admin");
+    expect(await Customer.countDocuments({ tenantId, "header.name": "Cross Module Traders" })).toBe(1);
     expect(await ChatHistory.countDocuments({ tenantId, conversationId: conv })).toBe(1);
     const chat: any = await ChatHistory.findOne({ tenantId, conversationId: conv }).lean();
     expect(chat.module).toBe("sales"); // the original module is kept
-    expect(chat.pendingRoleProposalId).toBeUndefined();
+    expect(chat.pendingCustomerProposalId).toBeUndefined();
   });
 
-  it("executes a role change once when confirmed twice concurrently", async () => {
-    const target = await seedTarget("Double Confirm");
-    const conv = randomUUID();
-    await askAdmin("change Double Confirm's role to admin", conv);
-    const results = await Promise.allSettled([askAdmin("confirm role change", conv), askAdmin("confirm role change", conv)]);
-
-    expect(results.some(r => r.status === "fulfilled" && r.value?.structured?.type === "role_changed")).toBe(true);
-    expect(await roleOf(target._id)).toBe("admin");
-    expect(await roleAudits(target._id)).toBe(1);
-    // A later confirm reports the earlier result instead of running again.
-    await askAdmin("change Double Confirm's role to admin", conv).catch(() => undefined); // already admin: rejected, nothing proposed
-    expect(await roleAudits(target._id)).toBe(1);
-  });
-
-  it("refuses an expired proposal, changes nothing, and clears the pointer", async () => {
-    const target = await seedTarget("Expired Target");
-    const conv = randomUUID();
-    const proposed = await askAdmin("change Expired Target's role to admin", conv);
-    const proposalId = (proposed?.structured as any).proposalId;
-    // Past expiry but before the TTL monitor removes it.
-    await AiCommandProposal.updateOne({ _id: proposalId }, { $set: { expiresAt: new Date(Date.now() - 1000) } });
-
-    await expect(askAdmin("confirm role change", conv)).rejects.toMatchObject({ code: expect.stringMatching(/^(BUSINESS_RULE|NOT_FOUND)$/), message: expect.stringContaining("expired") }); // NOT_FOUND if TTL already removed it
-    expect(await roleOf(target._id)).toBe("sales-manager");
-    // The TTL monitor (every ~60 s) may already have removed the expired document; either way it never executed.
-    expect(["expired", undefined]).toContain((await AiCommandProposal.findById(proposalId).lean())?.status);
-    expect((await ChatHistory.findOne({ tenantId, conversationId: conv }).lean() as any)?.pendingRoleProposalId).toBeUndefined();
-  });
-
-  it("explains a missing (TTL-removed) proposal and clears the stale pointer", async () => {
-    const target = await seedTarget("Missing Target");
-    const conv = randomUUID();
-    const proposed = await askAdmin("change Missing Target's role to admin", conv);
-    await AiCommandProposal.deleteOne({ _id: (proposed?.structured as any).proposalId });
-
-    await expect(askAdmin("confirm role change", conv)).rejects.toMatchObject({ code: "NOT_FOUND", message: expect.stringContaining("no longer available") });
-    expect(await roleOf(target._id)).toBe("sales-manager");
-    expect((await ChatHistory.findOne({ tenantId, conversationId: conv }).lean() as any)?.pendingRoleProposalId).toBeUndefined();
-  });
-
-  it("never executes a proposal that belongs to another conversation", async () => {
-    const target = await seedTarget("Bound Target");
-    const convA = randomUUID();
-    const convB = randomUUID();
-    const proposed = await askAdmin("change Bound Target's role to admin", convA);
-    await askAdmin("how many customers do we have?", convB);
-    await ChatHistory.updateOne({ tenantId, conversationId: convB }, { $set: { pendingRoleProposalId: (proposed?.structured as any).proposalId } });
-
-    await expect(askAdmin("confirm role change", convB)).rejects.toMatchObject({ code: "NOT_FOUND" });
-    expect(await roleOf(target._id)).toBe("sales-manager");
-  });
-
-  it("does not let another tenant or a non-admin confirm a proposal", async () => {
-    const target = await seedTarget("Isolated Target");
-    const conv = randomUUID();
-    const proposed = await askAdmin("change Isolated Target's role to admin", conv);
-    const proposalId = (proposed?.structured as any).proposalId;
-
-    await expect(tryErpAssistant({ tenantId, userId: salesUserId, role: "sales", module: "sales", conversationId: randomUUID(), text: "confirm role change", requestId: randomUUID() }))
-      .rejects.toMatchObject({ code: "PERMISSION_DENIED" });
-
-    const otherConv = randomUUID();
-    await tryErpAssistant({ tenantId: otherTenantId, userId: otherAdminId, role: "admin", module: "admin", conversationId: otherConv, text: "how many customers do we have?", requestId: randomUUID() });
-    await ChatHistory.updateOne({ tenantId: otherTenantId, conversationId: otherConv }, { $set: { pendingRoleProposalId: proposalId } });
-    await expect(tryErpAssistant({ tenantId: otherTenantId, userId: otherAdminId, role: "admin", module: "admin", conversationId: otherConv, text: "confirm role change", requestId: randomUUID() }))
-      .rejects.toMatchObject({ code: "NOT_FOUND" });
-    expect(await roleOf(target._id)).toBe("sales-manager");
-  });
-
-  it("asks which request a bare confirm means when several are pending, and executes nothing", async () => {
-    const target = await seedTarget("Ambiguous Target");
+  it("asks which request a bare confirm or cancel means when several are pending, and executes nothing", async () => {
+    await Customer.create({ tenantId, createdBy: adminUserId, header: { name: "Ambiguity Existing", displayName: "Ambiguity Existing" }, contact_details: { email: "old@ambiguity.test", phone: "9876543210" } });
     const conv = randomUUID();
     await askAdmin("create customer Ambiguity Traders, company", conv);
-    await askAdmin("change Ambiguous Target's role to admin", conv);
+    await askAdmin("change Ambiguity Existing's email to new@ambiguity.test", conv);
 
     const reply = await askAdmin("confirm", conv);
     expect(reply?.message).toMatch(/Which one should I confirm/);
-    expect(reply?.actions?.map(a => a.value)).toEqual(["confirm customer", "confirm role change"]);
-    expect(await roleOf(target._id)).toBe("sales-manager");
+    expect(reply?.actions?.map(a => a.value)).toEqual(["confirm customer", "confirm customer update"]);
+    expect((await askAdmin("cancel", conv))?.message).toMatch(/Which one should I cancel/);
     expect(await Customer.countDocuments({ tenantId, "header.name": "Ambiguity Traders" })).toBe(0);
-
-    const cancel = await askAdmin("cancel", conv);
-    expect(cancel?.message).toMatch(/Which one should I cancel/);
-
-    // The explicit choice still works.
-    expect((await askAdmin("confirm role change", conv))?.structured?.type).toBe("role_changed");
-  });
-
-  it("discards a proposal that cannot be linked to the conversation instead of showing an unconfirmable one", async () => {
-    await seedTarget("Unlinked Target");
-    const conv = randomUUID();
-    const original = ChatHistory.updateOne.bind(ChatHistory);
-    vi.spyOn(ChatHistory, "updateOne").mockImplementation(((filter: any, update: any, ...rest: any[]) =>
-      update?.$set?.pendingRoleProposalId ? Promise.resolve({ matchedCount: 0, modifiedCount: 0, acknowledged: true }) : original(filter, update, ...rest)) as any);
-
-    await expect(askAdmin("change Unlinked Target's role to admin", conv)).rejects.toMatchObject({ code: "PERSISTENCE_FAILED" });
-    const proposals = await AiCommandProposal.find({ tenantId, actionType: "update_user_role", "params.userName": "Unlinked Target" }).lean();
-    expect(proposals).toHaveLength(1);
-    expect(proposals[0].status).toBe("rejected");
-  });
-
-  it("reports a completed role change as successful even if the proposal status write fails, and never re-runs it", async () => {
-    const target = await seedTarget("Bookkeeping Target");
-    const conv = randomUUID();
-    await askAdmin("change Bookkeeping Target's role to admin", conv);
-    const original = AiCommandProposal.updateOne.bind(AiCommandProposal);
-    const spy = vi.spyOn(AiCommandProposal, "updateOne").mockImplementation(((filter: any, update: any, ...rest: any[]) =>
-      update?.$set?.status === "executed" ? Promise.reject(new mongoose.Error("simulated write failure")) : original(filter, update, ...rest)) as any);
-    vi.spyOn(console, "error").mockImplementation(() => {});
-
-    const confirmed = await askAdmin("confirm role change", conv);
-    expect(confirmed?.structured?.type).toBe("role_changed");
-    expect(await roleOf(target._id)).toBe("admin");
-    spy.mockRestore();
-
-    // The execution lock is still held: no second execution, no second audit row.
-    expect(await roleAudits(target._id)).toBe(1);
-    const proposal: any = await AiCommandProposal.findOne({ tenantId, "params.userName": "Bookkeeping Target" }).lean();
-    expect(proposal.params.executing).toBe(true);
+    expect((await Customer.findOne({ tenantId, "header.name": "Ambiguity Existing" }).lean() as any)?.contact_details?.email).toBe("old@ambiguity.test");
   });
 
   it("answers invoice questions during a pending customer draft and leaves the draft intact", async () => {

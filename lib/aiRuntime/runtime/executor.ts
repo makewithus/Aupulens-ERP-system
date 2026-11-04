@@ -29,6 +29,16 @@ import type {
 } from "@/lib/aiRuntime/workflows/types";
 
 /**
+ * Owner decision (Nov 2026, client report B16): a run started from AI chat never auto-posts journals.
+ * Schedule workflows (AI-07, AI-08, AI-10) then take their existing draft path; scheduled/event/UI runs
+ * keep the tenant's autoPostSchedules policy. triggerSource "chat" is set server-side by chatBridge.
+ */
+function chatDraftOnly<C extends { policy: { autoPostSchedules: boolean } }>(event: TriggerEvent, context: C): C {
+  if (event.payload?.triggerSource !== "chat") return context;
+  return { ...context, policy: { ...context.policy, autoPostSchedules: false } }; // copy: never mutate a shared policy object
+}
+
+/**
  * The fixed 10-stage pipeline (Part 2.1). This is THE executor — no workflow
  * can skip a stage because every stage runs here, not inside workflow code.
  * `context`, `learn`, and `explain` are fully generic (they don't vary per
@@ -114,7 +124,7 @@ export async function runWorkflow(
 
   try {
     // context — read-only bundle assembly (Part 2.2), fully generic.
-    const context = await buildContext(event.tenantId, workflow.id, observed.entityId, observed.subjectRef);
+    const context = chatDraftOnly(event, await buildContext(event.tenantId, workflow.id, observed.entityId, observed.subjectRef));
 
     // extract
     const extracted = await workflow.extract(observed, context);
@@ -334,7 +344,7 @@ export interface WorkflowPreview {
 export async function previewWorkflow(workflow: WorkflowDefinition<any, any, any>, event: TriggerEvent): Promise<WorkflowPreview> {
   await connectDB();
   const observed = await workflow.observe(event);
-  const context = await buildContext(event.tenantId, workflow.id, observed.entityId, observed.subjectRef);
+  const context = chatDraftOnly(event, await buildContext(event.tenantId, workflow.id, observed.entityId, observed.subjectRef));
   const extracted = await workflow.extract(observed, context);
   const reasoned = await workflow.reason(extracted, context);
   const validation = await workflow.validate(reasoned, context);

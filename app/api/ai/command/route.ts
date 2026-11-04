@@ -8,6 +8,7 @@ import { AI_MAX_TOKENS } from "@/lib/ai/featureLimits";
 import { runCombinedSearch } from "@/lib/search/universalSearch";
 import { COMMAND_ACTIONS, COMMAND_ACTION_TYPES, CommandActionError, isCommandAction, bindProposalParams, resolveActionParams } from "@/lib/ai/commandActions";
 import { resolveNavDestination, topNavSuggestions } from "@/lib/ai/navRoutes";
+import { excludedOperation } from "@/lib/ai/erpIntent";
 import AiCommandProposal from "@/models/ai/AiCommandProposal";
 import CrmLead from "@/models/crm/Lead";
 import CrmOpportunity from "@/models/crm/Opportunity";
@@ -57,6 +58,10 @@ export async function POST(req: NextRequest) {
     const { command, context } = await req.json();
     if (!command) return NextResponse.json({ error: "No command provided" }, { status: 400 });
 
+    // Owner-excluded operations (role changes, approvals, postings) are refused by rule, before any workflow or model call.
+    const excluded = excludedOperation(String(command));
+    if (excluded) return NextResponse.json({ action: "refused", message: excluded.message });
+
     // Layer 1/2 — cheap, deterministic, no LLM call (docs/ai/BRIEF-08b-FINAL.md B.1).
     bootstrapAiRuntime();
     const cheapMatch = resolveWorkflowIntentCheap(command);
@@ -95,7 +100,6 @@ Intents:
     • delete_ledger → {"name":"..."}
     • create_invoice → {"customerName":"...","lineItems":[{"name":"...","qty":1,"unitPrice":1000,"taxRate":18,"hsn":"..."}],"notes":"...","reference":"..."}
     • create_journal_entry → {"narration":"...","journalType":"general|sale|purchase|cash|bank","lines":[{"account":"<ledger name>","debit":5000,"credit":0,"label":"..."},{"account":"<ledger name>","debit":0,"credit":5000}]}  (debits MUST equal credits; each line is debit XOR credit)
-    • update_user_role → {"userName":"...","role":"admin|sales-manager|hr-manager|finance-manager|inventory-manager|production-manager|crm-manager"}
   Extract every detail the user gives (names, emails, phones, amounts, GSTIN, quantities, tax rates) into actionParams. Do NOT invent values the user did not state. For journal entries, infer the correct debit/credit sides so the entry balances, using ledger names as the user refers to them.
 - "batch": user wants MULTIPLE actions in one request (e.g. "create a customer AND an invoice for them", "add a lead and a follow-up task and a ledger"). Provide "actions": an ARRAY of {"actionType":"...","actionParams":{...}} using the SAME actionTypes/params as "action" above, ordered so that anything others depend on is created FIRST (e.g. create the customer before the invoice that references it).
 - "workflow": user wants the AI OPERATING LAYER to DO or EXPLAIN something it already owns — reconcile an account, explain a margin/variance, prepare accruals, check close readiness, find duplicate bills/payments, chase collections, forecast cash, show supporting evidence for a number, or explain why the system did something. Provide "workflowId" — ONE of exactly these registered ids, never another: ${registeredWorkflowIds.join(", ")}. Pick the closest real match; if truly nothing fits, use "unknown" instead.

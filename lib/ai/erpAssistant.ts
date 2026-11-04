@@ -6,7 +6,7 @@ import ChatHistory, { type AiModule } from "@/models/ai/ChatHistory";
 import Organization from "@/models/admin/Organization";
 import { SalesInvoice } from "@/models/sales/SalesInvoice";
 import User from "@/models/auth/User";
-import { parseErpIntent, normalizeErpText, isMultiOperation, type ErpIntentContext } from "./erpIntent";
+import { parseErpIntent, normalizeErpText, isMultiOperation, excludedOperationMessage, type ErpIntentContext } from "./erpIntent";
 import { executeErpQuery, ErpToolError, currency, customerName, requireSalesAccess } from "./erpQuery";
 import { prepareQuoteDraft, confirmQuoteDraft, updateQuoteDraft } from "./quoteDraft";
 import { prepareCustomerDraft, updateCustomerDraft, confirmCustomerDraft, cancelCustomerDraft } from "./customerDraft";
@@ -113,9 +113,12 @@ export async function tryErpAssistant(input: { text: string; tenantId: string; u
   };
 
   let intent: any = input.toolQuery ? input.toolQuery : parseErpIntent(input.text, new Date(), erpContext);
+  // Owner decision: no role change through the AI, whichever way it arrives (client-sent toolQuery, "yes" to an old pending proposal).
+  if (intent === "role_confirm" || intent?.type === "role_change") intent = { type: "excluded_operation", operation: "role_change" };
+  const isExcluded = intent?.type === "excluded_operation";
   // Plan controls only exist while the brain is on; otherwise "confirm plan" keeps today's behaviour.
   if (!brainSwitch && (intent === "plan_confirm" || intent === "plan_cancel")) intent = null;
-  if (input.brainOnly && intent !== "plan_confirm" && intent !== "plan_cancel") intent = null;
+  if (input.brainOnly && intent !== "plan_confirm" && intent !== "plan_cancel" && !isExcluded) intent = null;
   // Brain on: a request for several operations goes to the Brain instead of a single-operation draft flow that would drop the rest.
   if ((intent === "quote_draft" || intent === "customer_draft") && brainSwitch && isMultiOperation(input.text) && (await isBrainEnabled(input.tenantId))) intent = "brain";
   if (!intent && brainSwitch && (await isBrainEnabled(input.tenantId))) intent = "brain";
@@ -132,8 +135,8 @@ export async function tryErpAssistant(input: { text: string; tenantId: string; u
 
   if (isPlanQuery) {
     if (!["admin", "master-admin"].includes(input.role)) throw new ErpToolError("PERMISSION_DENIED", "Billing plan details aren't accessible with your current permissions.", 403);
-  } else if (isOrgQuery || intent === "missing_context" || intent === "confirm_ambiguous" || intent === "cancel_ambiguous") {
-    // Tenant identity is visible to all tenant users; a clarification reads no records.
+  } else if (isOrgQuery || isExcluded || intent === "missing_context" || intent === "confirm_ambiguous" || intent === "cancel_ambiguous") {
+    // Tenant identity is visible to all tenant users; a clarification or a fixed refusal reads no records.
   } else if (intent === "brain" || intent === "plan_confirm" || intent === "plan_cancel") {
     // The brain authorizes every tool call itself (server-side, from the session role), at planning and at execution.
   } else if (isProfitLossQuery) {
@@ -166,7 +169,9 @@ export async function tryErpAssistant(input: { text: string; tenantId: string; u
   let pendingCustomerUpdateProposalId: string | undefined;
   let structured: ErpStructuredResponse | undefined;
   if (!cached) {
-    if (intent === "refuse") {
+    if (isExcluded) {
+      message = excludedOperationMessage(intent.operation);
+    } else if (intent === "refuse") {
       let draftCount = 293;
       try {
         const count = await SalesInvoice.countDocuments({

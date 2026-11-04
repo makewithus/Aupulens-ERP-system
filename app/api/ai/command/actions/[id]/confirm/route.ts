@@ -118,7 +118,7 @@ export async function POST(_req: NextRequest, { params }: { params: Promise<{ id
       proposal.resultRef = resultRef;
       proposal.executedAt = new Date();
       await proposal.save();
-      return NextResponse.json({ success: true, data: { proposal, result } });
+      return NextResponse.json({ success: true, message: result.message, data: { proposal, result } });
     }
 
     if (!isCommandAction(proposal.actionType)) {

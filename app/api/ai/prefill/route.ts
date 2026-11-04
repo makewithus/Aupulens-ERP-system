@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import { resolveTenantAiSettings, callClaudeForTenant } from "@/lib/ai/tenantAi";
 import { extractAttachment } from "@/lib/ai/extractFile";
+import { excludedOperation } from "@/lib/ai/erpIntent";
 import connectDB from "@/lib/db";
 import Customer from "@/models/sales/Customer";
 import CrmAccount from "@/models/crm/Account";
@@ -394,6 +395,9 @@ export async function POST(req: NextRequest) {
     const message: string = body.message || "";
     const def = TARGETS[target];
     if (!def) return NextResponse.json({ success: false, message: `Unsupported target: ${target}` }, { status: 400 });
+    // An excluded operation ("approve QC and mark production complete") must not open a create form instead of refusing.
+    const excluded = excludedOperation(message);
+    if (excluded) return NextResponse.json({ success: false, message: excluded.message });
 
     const rawAtts: any[] = Array.isArray(body.attachments) ? body.attachments : (body.attachment ? [body.attachment] : []);
     const imageUrls: string[] = [];

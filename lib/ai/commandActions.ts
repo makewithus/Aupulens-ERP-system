@@ -1061,7 +1061,6 @@ export const COMMAND_ACTIONS: Record<string, CommandActionDef> = {
   update_user_role: {
     module: "admin",
     destructive: true,
-    chat: { does: "change a user's role (administrators only, after explicit confirmation)", example: "Change Kishore's role to Sales Manager" },
     async buildPreview(params, tenantId) {
       await connectDB();
       const userName = String(params?.userName || params?.name || params?.user || "").trim();
@@ -2646,7 +2645,10 @@ function escapeRegex(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-export const COMMAND_ACTION_TYPES = Object.keys(COMMAND_ACTIONS).filter((k) => !COMMAND_ACTIONS[k].brainOnly);
+/** Owner decision (Nov 2026): never offered, proposed or executed through any AI path (Command Center, chat or Brain). */
+export const AI_REFUSED_ACTIONS: ReadonlySet<string> = new Set(["update_user_role", "create_stock_adjustment"]);
+
+export const COMMAND_ACTION_TYPES = Object.keys(COMMAND_ACTIONS).filter((k) => isCommandAction(k));
 
 /** Generated from the registry, so the assistant is only ever told about actions the chat can really perform. */
 export function chatActionManifest(): string {
@@ -2702,7 +2704,7 @@ export function bindProposalParams(actionType: string, params: Record<string, un
 }
 
 export function isCommandAction(actionType: string): boolean {
-  return Object.prototype.hasOwnProperty.call(COMMAND_ACTIONS, actionType) && !COMMAND_ACTIONS[actionType].brainOnly;
+  return Object.prototype.hasOwnProperty.call(COMMAND_ACTIONS, actionType) && !COMMAND_ACTIONS[actionType].brainOnly && !AI_REFUSED_ACTIONS.has(actionType);
 }
 
 export interface BatchStep {

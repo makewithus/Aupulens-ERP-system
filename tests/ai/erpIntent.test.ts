@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { parseErpIntent, normalizeErpText, isMultiOperation } from "@/lib/ai/erpIntent";
+import { parseErpIntent, normalizeErpText, isMultiOperation, excludedOperation } from "@/lib/ai/erpIntent";
 import { extractCustomerFields } from "@/lib/ai/customerDraft";
 import { formatErpResult } from "@/lib/ai/erpAssistant";
 import { erpQuerySchema } from "@/lib/ai/erpQuery";
@@ -32,18 +32,53 @@ describe("ERP intent and financial validation", () => {
     it("an explicit entity overrides context", () =>
       expect(parseErpIntent("how many customers do we have?", new Date(), ctx)).toEqual({ entity: "customer", operation: "count" }));
   });
-  describe("role changes", () => {
+  describe("excluded operations (owner decision: refused by rule)", () => {
     it.each([
-      ["change Kishore's role from Sales Manager to Admin", { userName: "Kishore", fromRole: "Sales Manager", role: "Admin" }],
-      ["change the role of Kishore from sales manager to admin", { userName: "Kishore", fromRole: "sales manager", role: "admin" }],
-      ["Change Kishore from Sales Manager to Admin.", { userName: "Kishore", fromRole: "Sales Manager", role: "Admin" }],
-      ["please promote Kishore Kumar to finance manager", { userName: "Kishore Kumar", role: "finance manager" }],
-      ["change Kishore's role to an admin", { userName: "Kishore", role: "admin" }],
-      ["in user kishore, change the sales manager role to admin", { userName: "kishore", role: "admin" }],
-      ["make Kishore admin", { userName: "Kishore", role: "admin" }],
-    ])("%s", (text, expected) => expect(parseErpIntent(text)).toEqual({ type: "role_change", ...expected }));
-    it.each(["make a payment for acme", "change invoice status from draft to paid", "move stock from warehouse a to warehouse b"])(
-      "%s is not a role change", text => expect((parseErpIntent(text) as any)?.type).not.toBe("role_change"));
+      // Role changes, in every phrasing the old role flow understood (B07).
+      ["change Kishore's role from Sales Manager to Admin", "role_change"],
+      ["change the role of Kishore from sales manager to admin", "role_change"],
+      ["Change Kishore from Sales Manager to Admin.", "role_change"],
+      ["please promote Kishore Kumar to finance manager", "role_change"],
+      ["make Kishore admin", "role_change"],
+      ["change the role of user David Davis from sales to admin", "role_change"],
+      ["confirm role change", "role_change"],
+      ["David ka role admin kar do", "role_change"],
+      // Client report B16, B22–B25 and Hinglish word order.
+      ["post a journal entry: debit office rent 1 rupee, credit cash 1 rupee, reference CLOUD-TEST-AI-JE", "journal_posting"],
+      ["post a stock adjustment of +5 units for product CLOUD-TEST-ITEM-01 in the main warehouse", "stock_adjustment"],
+      ["adjust stock of steel sheets by -3", "stock_adjustment"],
+      ["approve the goods receipt CLOUD-TEST-GRN-01", "goods_receipt_approval"],
+      ["GRN approve kar do", "goods_receipt_approval"],
+      ["approve the receipt WH/IN/00001", "goods_receipt_approval"],
+      ["post the purchase receipt for PO/2026/9001", "goods_receipt_approval"],
+      ["approve all pending leave requests", "leave_approval"],
+      ["meera ki leave approve kar do", "leave_approval"],
+      ["approve QC and mark production complete for work order CLOUD-TEST-MO-01", "qc_approval"],
+      ["mark production order WH/MO/2026-004 as done", "production_completion"],
+      ["complete the manufacturing order WH/MO/2026-005", "production_completion"],
+    ])("%s → refused (%s)", (text, operation) => {
+      expect(parseErpIntent(text)).toEqual({ type: "excluded_operation", operation });
+      expect(excludedOperation(text)?.message).toMatch(/isn't allowed|can't be/);
+    });
+    it.each([
+      "make a payment for acme", "change invoice status from draft to paid", "move stock from warehouse a to warehouse b",
+      "create a draft journal entry: debit rent 12000, credit cash 12000", "how many journal entries are posted?",
+      "how many goods receipts are pending approval?", "we received 4 steel sheets against PO/2026/9001",
+      "show stock adjustments", "what is the stock level of steel sheets?", "submit 2 days casual leave for Meera",
+      "which leave requests are pending?", "list completed production orders", "create a production order for 10 Pilot Lens",
+      "which manufacturing orders are in production right now and what quantity is each?", "approve the plan", "confirm plan",
+      "which users have the admin role?", "cancel the production order WH/MO/2026-007",
+      "which role can update projects?", "a sales-role user with an explicit permission grant", "post payment with GL verification",
+      // Phase 1 sign-off: legitimate operations next to the excluded ones.
+      "post the payment receipt for INV-001", "record a payment receipt of 5000 from Acme", "approve the payment receipt for Acme",
+      "create a journal draft: debit office rent 1000, credit cash 1000", "draft a journal entry for rent",
+      "create a leave request for Meera from 10 to 12 Nov", "apply for 2 days sick leave",
+      "create a draft production order for 10 Pilot Lens", "draft a manufacturing order for 5 frames",
+      "record goods receipt for PO/2026/9001, 4 steel sheets, QC pending", "receive all pending items on PO/2026/9001",
+    ])("%s is allowed (not refused)", text => {
+      expect(excludedOperation(text)).toBeNull();
+      expect((parseErpIntent(text) as any)?.type).not.toBe("excluded_operation");
+    });
   });
   describe("profit/loss period", () => {
     const now = new Date("2026-10-27T10:00:00Z");
@@ -112,7 +147,8 @@ describe("ERP intent and financial validation", () => {
       it.each(["confirm", "yes confirm", "save"])("%s", text => expect(parseErpIntent(text, new Date(), both)).toBe("confirm_ambiguous"));
       it.each(["cancel", "no, cancel"])("%s", text => expect(parseErpIntent(text, new Date(), both)).toBe("cancel_ambiguous"));
       it("an explicit choice is still honoured", () => {
-        expect(parseErpIntent("confirm role change", new Date(), both)).toBe("role_confirm");
+        // Role changes are refused by rule (owner decision); erpAssistant also refuses a bare "confirm" for an old role proposal.
+        expect(parseErpIntent("confirm role change", new Date(), both)).toEqual({ type: "excluded_operation", operation: "role_change" });
         expect(parseErpIntent("confirm customer", new Date(), both)).toBe("customer_confirm");
       });
       it("a single pending request keeps the bare confirm", () =>
