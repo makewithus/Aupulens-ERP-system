@@ -2646,7 +2646,7 @@ function escapeRegex(s: string): string {
 }
 
 /** Owner decision (Nov 2026): never offered, proposed or executed through any AI path (Command Center, chat or Brain). */
-export const AI_REFUSED_ACTIONS: ReadonlySet<string> = new Set(["update_user_role", "create_stock_adjustment"]);
+export const AI_REFUSED_ACTIONS: ReadonlySet<string> = new Set(["update_user_role", "create_stock_adjustment", "delete_lead"]);
 
 export const COMMAND_ACTION_TYPES = Object.keys(COMMAND_ACTIONS).filter((k) => isCommandAction(k));
 

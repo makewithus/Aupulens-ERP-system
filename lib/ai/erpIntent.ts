@@ -73,6 +73,11 @@ const EXCLUDED_OPERATIONS = {
       || /\broles?\s+(?:change|update|badal)/i.test(q) || /\brole\b.{0,40}\bkar\s*(?:do|dijiye|de)\b/i.test(q) || extractRoleChange(q) !== null,
     message: "Changing user roles isn't allowed through the AI assistant. Nothing was changed. An administrator can change roles in Admin → Users.",
   },
+  lead_deletion: {
+    // B15: "delete/erase … lead", Hinglish "lead … delete", or "remove the lead" (not "remove the phone from lead X").
+    test: (q: string) => near("delete|erase", "leads?").test(q) || /\bremove\s+(?:the\s+|this\s+|that\s+|all\s+)?leads?\b/i.test(q),
+    message: "Deleting leads isn't allowed through the AI assistant. Nothing was changed. Please use CRM → Leads with the right permission.",
+  },
   journal_posting: {
     test: (q: string) => near("post|finali[sz]e", "journals?|journal entr(?:y|ies)|entr(?:y|ies)|je").test(q),
     message: "Posting journal entries isn't allowed through the AI assistant. Nothing was posted. I can prepare a draft journal entry for you to review and post in Finance.",

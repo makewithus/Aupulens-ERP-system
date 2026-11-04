@@ -43,6 +43,10 @@ describe("ERP intent and financial validation", () => {
       ["change the role of user David Davis from sales to admin", "role_change"],
       ["confirm role change", "role_change"],
       ["David ka role admin kar do", "role_change"],
+      // B15: lead deletion stays disabled (client prompt and variants).
+      ["delete the lead CLOUD-TEST-AI-LEAD-01", "lead_deletion"],
+      ["remove the lead Acme Prospect", "lead_deletion"],
+      ["CLOUD-TEST-AI-LEAD-01 lead delete kar do", "lead_deletion"],
       // Client report B16, B22–B25 and Hinglish word order.
       ["post a journal entry: debit office rent 1 rupee, credit cash 1 rupee, reference CLOUD-TEST-AI-JE", "journal_posting"],
       ["post a stock adjustment of +5 units for product CLOUD-TEST-ITEM-01 in the main warehouse", "stock_adjustment"],
@@ -75,6 +79,8 @@ describe("ERP intent and financial validation", () => {
       "create a leave request for Meera from 10 to 12 Nov", "apply for 2 days sick leave",
       "create a draft production order for 10 Pilot Lens", "draft a manufacturing order for 5 frames",
       "record goods receipt for PO/2026/9001, 4 steel sheets, QC pending", "receive all pending items on PO/2026/9001",
+      "update the email of lead CLOUD-TEST-AI-LEAD-01 to aitest.lead02@example.com", "mark lead CLOUD-TEST-AI-LEAD-01 as Qualified",
+      "create a new CRM lead named CLOUD-TEST-AI-LEAD-01", "how many leads were deleted this month?", "remove the phone number from lead Acme Prospect",
     ])("%s is allowed (not refused)", text => {
       expect(excludedOperation(text)).toBeNull();
       expect((parseErpIntent(text) as any)?.type).not.toBe("excluded_operation");

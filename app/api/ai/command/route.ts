@@ -91,7 +91,6 @@ Intents:
 - "action": user wants to CREATE, CHANGE, or DELETE data. Provide "actionType" (one of: ${COMMAND_ACTION_TYPES.join(", ")}) and "actionParams". Examples:
     • create_task → {"title":"...","dueInDays":3}
     • update_lead_status → {"leadName":"...","status":"Qualified"}
-    • delete_lead → {"leadName":"..."}
     • create_lead → {"lead_name":"...","company_name":"...","email":"...","phone":"...","source":"Referral"}
     • create_customer → {"name":"...","is_company":true,"email":"...","phone":"...","gstin":"...","currency":"INR"}
     • update_customer → {"customerName":"...","changes":{"email":"..."}}  (changes may only contain email, phone, mobile, gstin, pan)

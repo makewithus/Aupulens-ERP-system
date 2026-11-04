@@ -28,11 +28,12 @@ describe("chat action manifest", () => {
   });
 
   it("owner-excluded actions can't be proposed or confirmed through the Command Center", () => {
-    for (const type of ["update_user_role", "create_stock_adjustment"]) {
+    for (const type of ["update_user_role", "create_stock_adjustment", "delete_lead"]) {
       expect(AI_REFUSED_ACTIONS.has(type)).toBe(true);
       expect(isCommandAction(type)).toBe(false);
       expect(COMMAND_ACTION_TYPES).not.toContain(type);
     }
     expect(isCommandAction("create_journal_entry")).toBe(true); // drafts stay allowed
+    expect(isCommandAction("update_lead_status")).toBe(true); // B15 blocks deletion only; lead updates stay allowed
   });
 });

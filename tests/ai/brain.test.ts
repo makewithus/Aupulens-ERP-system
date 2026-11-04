@@ -51,7 +51,6 @@ import AdminTask from "@/models/admin/Task";
 import BillOfMaterial from "@/models/manufacturing/BillOfMaterial";
 import ItemBOM from "@/models/manufacturing/ItemBOM";
 import Item from "@/models/manufacturing/Item";
-import { getOnHandQuantity } from "@/lib/inventory/stockGuard";
 
 const mongoPort = process.env.QA_DISPOSABLE_MONGO_PORT || "27183";
 const mongoUri = `mongodb://127.0.0.1:${mongoPort}/aupulens_test_brain_${randomUUID().replaceAll("-", "")}`;
@@ -179,7 +178,8 @@ describe("AI brain security", () => {
 
   it("rejects tools outside the catalogue and strips protected fields", async () => {
     h.callModel.mockResolvedValueOnce(modelCalls({ name: "delete_lead", args: { leadName: "x" } }));
-    expect((await ask("delete lead x", randomUUID()))?.message).toMatch(/isn't an action the assistant can perform\. Nothing was changed/);
+    // Neutral wording: "delete lead x" is now refused by rule before the Brain (B15); this checks the planner's own guard.
+    expect((await ask("xyzzy lead request", randomUUID()))?.message).toMatch(/isn't an action the assistant can perform\. Nothing was changed/);
 
     const conv = randomUUID();
     h.callModel.mockResolvedValueOnce(modelCalls({ name: "create_customer", args: { name: "Brain Protected", tenantId: otherTenant, createdBy: "evil", _id: "x" } }));
@@ -4517,6 +4517,40 @@ describe("Phase 1: owner-excluded operations are refused on every server path", 
     const res = await CONFIRM(post(`http://internal/api/ai/command/actions/${stale._id}/confirm`, {}), { params: Promise.resolve({ id: String(stale._id) }) });
     expect(res.status).toBe(400);
     expect((await AiCommandProposal.findById(stale._id).lean())?.status).toBe("proposed"); // never claimed or executed
+  });
+
+  it("B15: Command Center cannot delete a lead (chat, direct propose, stale confirm); lead updates and CRM archiving still work", async () => {
+    const lead = await CrmLead.create({ tenantId, lead_name: "CLOUD-TEST-AI-LEAD-01", email: "aitest.lead01@example.com", owner_id: adminId, createdBy: adminId, status: "New" });
+    const { POST: COMMAND } = await import("@/app/api/ai/command/route");
+    const { POST: PROPOSE } = await import("@/app/api/ai/command/actions/route");
+    const { POST: CONFIRM } = await import("@/app/api/ai/command/actions/[id]/confirm/route");
+    const confirm = (id: unknown) => CONFIRM(post(`http://internal/api/ai/command/actions/${id}/confirm`, {}), { params: Promise.resolve({ id: String(id) }) });
+
+    // The client's prompt is refused by rule, before any model call.
+    const chat = await (await COMMAND(post("http://internal/api/ai/command", { command: "delete the lead CLOUD-TEST-AI-LEAD-01" }))).json();
+    expect(chat.action).toBe("refused");
+    expect(chat.message).toMatch(/Deleting leads isn't allowed through the AI assistant\. Nothing was changed\./);
+    expect(h.callModel).not.toHaveBeenCalled();
+
+    // A direct proposal is rejected, and a delete proposal left over from before cannot be confirmed.
+    expect((await PROPOSE(post("http://internal/api/ai/command/actions", { actionType: "delete_lead", params: { leadId: String(lead._id) } }))).status).toBe(400);
+    const stale = await AiCommandProposal.create({ tenantId, userId: adminId, module: "crm", actionType: "delete_lead", destructive: true,
+      params: { leadId: String(lead._id) }, preview: {}, summary: "stale lead delete", status: "proposed", expiresAt: new Date(Date.now() + 30 * 60 * 1000) });
+    expect((await confirm(stale._id)).status).toBe(400);
+    expect((await AiCommandProposal.findById(stale._id).lean())?.status).toBe("proposed");
+    expect(await CrmLead.countDocuments({ _id: lead._id, tenantId })).toBe(1);
+    expect(await CrmAuditLog.countDocuments({ tenantId, record_type: "Lead", record_id: lead._id, action: "deleted" })).toBe(0);
+
+    // Normal lead updates through the Command Center still work end to end.
+    const proposed = await (await PROPOSE(post("http://internal/api/ai/command/actions", { actionType: "update_lead_status", params: { leadId: String(lead._id), status: "Qualified" } }))).json();
+    expect(proposed.success).toBe(true);
+    expect((await confirm(proposed.data.proposalId)).status).toBe(200);
+    expect((await CrmLead.findById(lead._id).lean())?.status).toBe("Qualified");
+
+    // The CRM screen's own delete is unchanged: it archives (soft delete), it doesn't remove the record.
+    const { DELETE } = await import("@/app/api/crm/leads/[id]/route");
+    expect((await DELETE(new Request(`http://internal/api/crm/leads/${lead._id}`, { method: "DELETE" }) as any, { params: Promise.resolve({ id: String(lead._id) }) })).status).toBe(200);
+    expect(await CrmLead.findById(lead._id).lean()).toMatchObject({ status: "Disqualified", disqualification_reason: "Deleted" });
   });
 
   it("module chats (brainOnly) refuse by rule with the Brain enabled, before any model call", async () => {

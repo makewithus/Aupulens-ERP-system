@@ -2,7 +2,7 @@
 
 Read this and `CLAUDE.md` before any AI Brain work. Update it after every phase.
 
-Last updated: 2026-11-05, **stabilization Phase 1 (restricted operations): COMPLETE**: see "Stabilization Phase 1" at the end; it supersedes older statements about role changes and stock adjustments. Branch `akshit-dev`, latest commit `7567cf0e` (the completion pass is committed as `31b30fa3`); the Phase 1 changes are **uncommitted** (user commits).
+Last updated: 2026-11-05, **stabilization Phase 1 (restricted operations): COMPLETE**: see "Stabilization Phase 1" at the end; it supersedes older statements about role changes and stock adjustments. Branch `akshit-dev`: Phase 1 is committed locally as `ab11e1ee` (not pushed); the B15 follow-up (lead deletion refused) is **uncommitted** on top. Remotes `personal/akshit-dev` and `personal/main` are still at `7567cf0e`.
 
 ## Objective
 ONE central Brain for the whole Aupulens ERP (Sales, CRM, Finance, Inventory, Purchasing, Manufacturing, HR, Projects, Admin, future modules). Users read, combine, create and update data across modules in natural language, including multi-step requests. The Brain acts as the logged-in user: tenant isolation, role/module permissions, existing business logic, validation, confirmation, run-once, verification and audit always apply. No raw DB access. Nothing is enabled by default: every capability is individually reviewed and registered. DELETE stays disabled unless approved per tenant; money, deletes, role and settings changes always need explicit confirmation.
@@ -63,7 +63,7 @@ ONE central Brain for the whole Aupulens ERP (Sales, CRM, Finance, Inventory, Pu
 | 6 Manufacturing batch 2: edit draft production orders (`update_production_order`) | **Done, uncommitted.** Review pass added the stage guard; Manufacturing tests 39/39 |
 | 6 Admin read (`admin_lookup`) and write (`create_admin_task`, `update_admin_task`) | **Done, uncommitted.** `brain.test.ts` 208/208; `commandActions`, `actionManifest`, `adminAiRouteGating` 38/38; type check 0 errors |
 | 7 Polish: conversation memory, plan card UI, autonomy settings, real-model pilot | Pending (pilot recommended now: Sales + CRM is usable) |
-| Stabilization Phase 1 (2026-11-05): restricted operations refused on every AI path; Brain stock adjustments removed; chat-started finance runtime runs draft-only | **Complete, uncommitted.** See "Stabilization Phase 1" |
+| Stabilization Phase 1 (2026-11-05): restricted operations refused on every AI path; Brain stock adjustments removed; chat-started finance runtime runs draft-only | **Complete.** Committed locally as `ab11e1ee` (not pushed); B15 follow-up uncommitted. See "Stabilization Phase 1" |
 
 ## What the Brain can do today
 - **Reads:**
@@ -1140,13 +1140,13 @@ DB tests need a disposable local MongoDB on port 27183 (`QA_DISPOSABLE_MONGO_POR
 | B16 journals | Draft journal entries allowed; **posting** refused. Finance runtime AI-07 / AI-08 / AI-10 started from AI chat are **draft-only** even when the tenant enabled `autoPostSchedules` (Option B, 2026-11-05); non-chat scheduled/event/UI runs keep the tenant policy. |
 | B22 stock adjustments | Refused; the Brain `create_stock_adjustment` tool is removed. |
 | B23 / B24 / B25 | Goods receipt approval, leave approval/rejection, QC approval and production completion refused by rule (no AI tool ever existed for them; now an explicit refusal before any lookup). |
-| B15 lead deletion | Stays disabled in the Brain (no delete tool). **Open finding:** Command Center `delete_lead` is still reachable (see "Command Center delete review"); not changed pending the owner's decision. |
+| B15 lead deletion | **Disabled on every AI path** (owner decision 2026-11-05): no Brain delete tool; Command Center `delete_lead` is in `AI_REFUSED_ACTIONS`; delete requests get a fixed refusal. Humans delete (archive) leads in CRM → Leads. |
 
 ### Implementation (files changed)
-- `lib/ai/erpIntent.ts`: `excludedOperation(text)` (pure; per-operation fixed message, never echoes the request) and `excludedOperationMessage(op)`; `parseErpIntent` returns `{ type: "excluded_operation", operation }` right after the bulk-delete refusal. Operations: `role_change`, `journal_posting`, `stock_adjustment`, `goods_receipt_approval`, `leave_approval`, `qc_approval`, `production_completion`. Patterns are verb-near-noun (also Hinglish noun-before-verb where safe); "post" + receipt requires an explicit goods/stock/purchase receipt, and a payment receipt is never matched.
+- `lib/ai/erpIntent.ts`: `excludedOperation(text)` (pure; per-operation fixed message, never echoes the request) and `excludedOperationMessage(op)`; `parseErpIntent` returns `{ type: "excluded_operation", operation }` right after the bulk-delete refusal. Operations: `role_change`, `lead_deletion` (B15: "delete/erase … lead", Hinglish "lead … delete", "remove the lead"; not "remove the phone from lead X"), `journal_posting`, `stock_adjustment`, `goods_receipt_approval`, `leave_approval`, `qc_approval`, `production_completion`. Patterns are verb-near-noun (also Hinglish noun-before-verb where safe); "post" + receipt requires an explicit goods/stock/purchase receipt, and a payment receipt is never matched.
 - `lib/ai/erpAssistant.ts`: role intents from any source (parser, client-sent `toolQuery`, bare "confirm" on a pending role proposal) become the refusal; excluded intents survive the `brainOnly` reset, need no module permission, and reply with the fixed message (no model call). The old role-flow branches remain but are unreachable.
-- `lib/ai/commandActions.ts`: `AI_REFUSED_ACTIONS` = `update_user_role`, `create_stock_adjustment`; `isCommandAction` and `COMMAND_ACTION_TYPES` exclude them (so `/api/ai/command`, `/api/ai/command/actions` and `.../[id]/confirm` refuse them, including stale proposals). `update_user_role` is no longer advertised to the chat model (`chat` removed). Action code kept for reversibility.
-- `app/api/ai/command/route.ts`: `excludedOperation` check before any workflow or model call (`{ action: "refused", message }`); `update_user_role` removed from the dispatcher prompt.
+- `lib/ai/commandActions.ts`: `AI_REFUSED_ACTIONS` = `update_user_role`, `create_stock_adjustment`, `delete_lead` (B15, added after the delete review); `isCommandAction` and `COMMAND_ACTION_TYPES` exclude them (so `/api/ai/command`, `/api/ai/command/actions` and `.../[id]/confirm` refuse them, including stale proposals). `update_user_role` is no longer advertised to the chat model (`chat` removed). Action code kept for reversibility.
+- `app/api/ai/command/route.ts`: `excludedOperation` check before any workflow or model call (`{ action: "refused", message }`); `update_user_role` and `delete_lead` removed from the dispatcher prompt.
 - `app/api/ai/prefill/route.ts`: same check, so an excluded request never opens a create form (B25).
 - `lib/ai/brain/modules/inventory.ts`: `create_stock_adjustment` tool unregistered (old pending plans fail `requireToolAccess` at execution: "Nothing was changed").
 - `lib/ai/brain/catalogue.ts`: load-time error if any Brain write tool uses an action in `AI_REFUSED_ACTIONS`.
@@ -1160,7 +1160,7 @@ Draft journal entries (Brain `create_journal_entry`, Command Center), leave **re
 
 ### Additional execution paths reviewed (sign-off pass)
 - `/api/ai/task-flow` (`lib/ai/taskFlow`): only target is a **draft sales invoice** via `POST /api/sales/invoices`. Safe.
-- Command Center actions after Phase 1: create_task, update_lead_status, delete_lead, create_lead, create_customer, create_employee, create_ledger, delete_ledger, create_invoice (draft), create_journal_entry (draft), update_customer. None performs a restricted operation.
+- Command Center actions after Phase 1 + B15: create_task, update_lead_status, create_lead, create_customer, create_employee, create_ledger, delete_ledger, create_invoice (draft), create_journal_entry (draft), update_customer. None performs a restricted operation (`delete_lead`, `update_user_role`, `create_stock_adjustment` are refused).
 - Finance `aiRuntime` workflows (AI-00…AI-30, reachable from the Command Center via `handleWorkflowIntent` → proposal → confirm → `executeWorkflowProposal`): every draft/execute tool call is RBAC-checked in `callTool` (`routePermissionCheck`, fails closed without an acting user). No runtime tool changes roles, stock, receipts, leave, QC or production orders. **Exception: `post_journal`** (`lib/aiRuntime/tools/scheduleWriteTools.ts`) creates a **posted** journal entry. It is called by AI-07 (accruals), AI-08 (prepaid) and AI-10 (fixed asset) **only when that workflow's tenant policy `autoPostSchedules` is true** (default false; set by an org admin via `PATCH /api/finance/ai-operations/policy/[workflowId]`), the schedule is APPROVED (the runtime itself creates accrual-reversal and depreciation schedules as APPROVED), and the acting user is finance/admin. AI-09 never posts. With the default policy these workflows only create drafts. **Resolved (Option B):** chat-started runs are always draft-only; tested below.
 
 ### Tests (actually run)
@@ -1169,6 +1169,7 @@ Draft journal entries (Brain `create_journal_entry`, Command Center), leave **re
 - `erpProposalLifecycle` 7/7, `erpAcceptanceSequence` and `destructiveRefusal`: pass (6-file run 377/379; the 2 failures were wrong phrasings in the new tests, fixed and re-run).
 - `tsc --noEmit` 0 errors; ESLint 0 errors on the 8 changed source files. A sweep of all 16,202 string literals in `tests/` through `excludedOperation` found no unintended refusals.
 - Option B: new `tests/ai/aiRuntime/chatDraftOnly.test.ts` 3/3. Per workflow (AI-07, AI-08, AI-10) with `autoPostSchedules: true`: the chat-started run (`executeWorkflowProposal`) leaves the period `drafted` with a draft journal and returns the draft-only note; the same due period run normally (`runWorkflow`, non-chat) is `posted` with a posted journal; exactly one posted journal overall. **Mutation check:** with the override disabled all 3 fail. Existing `ai07AccrualIntelligence`, `ai08PrepaidSchedule`, `ai10FixedAsset`, `aiNl`, `customerUpdate` + the new file: 65/65. `tsc` 0 errors; ESLint 0 errors on the 4 files changed for Option B.
+- B15 follow-up: `brain.test.ts` 215/215 incl. new "B15: Command Center cannot delete a lead…" (client prompt refused with no model call; direct propose `delete_lead` → 400; stale `delete_lead` proposal confirm → 400 and stays `proposed`; lead still exists, no delete audit; `update_lead_status` propose + confirm still sets Qualified; the CRM screen `DELETE /api/crm/leads/[id]` still archives: `Disqualified` / "Deleted"). One existing test reworded (its prompt "delete lead x" is now refused by rule before the planner guard it checks). `erpIntent` + `actionManifest` + `crmRouteAccess` + `leadAiScoring` 186/186. `tsc` 0; ESLint 0 on the 6 changed files.
 - Not run: full suite, the 14-file assistant regression set, browser checks.
 
 ### Test changes
@@ -1180,9 +1181,10 @@ Draft journal entries (Brain `create_journal_entry`, Command Center), leave **re
 - Refusal wording depends on phrase patterns; an unusual phrasing (e.g. "make Ravi Kumar admin", a multi-word name the old role parser never handled) gets no fixed message, but still cannot execute: no AI path has a tool or allowed action for it.
 - Module chats show the fixed refusal only where `AI_BRAIN_ENABLED=true` (they skip `tryErpAssistant` otherwise; set in Production and Preview).
 - "receive goods and don't approve QC" is refused as a whole (negations are not parsed).
+- "delete the phone number of lead X" is refused as a lead deletion ("delete … lead"); "remove the phone from lead X" is not. A field update should be phrased as "update/change …" (Phase 4 adds lead field updates).
 - Unreachable code kept: `erpAssistant` role-flow branches, `COMMAND_ACTIONS.update_user_role` / `create_stock_adjustment`, `createStockAdjustmentViaRoute`.
 
-### Command Center delete review (read-only, 2026-11-05; behaviour not changed)
+### Command Center delete review (2026-11-05; table shows the state found before the B15 fix)
 | Check | `delete_lead` (crm) | `delete_ledger` (finance) |
 |---|---|---|
 | Tenant scoping | Yes: lookup, name resolution and `deleteOne` all filter `tenantId`; ambiguous names refused | Yes: `resolveAccount` and `deleteOne` filter `tenantId`; exact-name match, ambiguous refused |
@@ -1191,28 +1193,40 @@ Draft journal entries (Brain `create_journal_entry`, Command Center), leave **re
 | Semantics vs ERP screen | **Differs: hard delete** (`CrmLead.deleteOne`); the CRM screen soft-deletes (`status: Disqualified`, reason "Deleted") | Same hard delete as the screen; the AI is **stricter** (also refuses system-seeded and in-use ledgers) |
 | Audit | `CrmAuditLog` "deleted" written before the delete | Same |
 
-Findings for the owner: (1) `delete_lead` contradicts the B15 decision ("keep lead deletion disabled"); it is reachable from Command Center chat today. (2) It bypasses `lead.delete` and hard-deletes where the screen archives. Smallest fix if the owner agrees: add `delete_lead` to `AI_REFUSED_ACTIONS` (plus one test). `delete_ledger`: no change recommended.
+Findings: (1) `delete_lead` contradicted B15 and (2) bypassed `lead.delete` and hard-deleted where the screen archives. **Resolved** (owner decision): `delete_lead` added to `AI_REFUSED_ACTIONS` + fixed refusal; verified above. `delete_ledger`: unchanged, no change recommended (tenant-scoped, finance-gated, confirmed, stricter than the screen).
 
 ### Remaining risks
 1. ~~Journal posting via finance `aiRuntime` from chat~~: resolved by Option B. Non-chat runs of AI-07/08/10 still post when an org admin enables `autoPostSchedules` (deliberate, owner-approved).
-2. Command Center `delete_lead`: see "Command Center delete review" (owner decision pending; behaviour unchanged).
+2. ~~Command Center `delete_lead`~~: resolved (B15). Command Center `delete_ledger` remains available to finance roles with confirmation (reviewed, consistent with the Finance screen).
 3. Phase 1 is not deployed; production serves `7567cf0e` without these changes. `AI_BRAIN_TRACE` still to be removed from Production by the owner.
 
+### Commit and deployment state (2026-11-05)
+- `ab11e1ee` "feat(ai): stabilization Phase 1 -- enforce server-side exclusions for restricted operations" on `akshit-dev`, **local only** (19 files: the Phase 1 code, tests, this handoff and the client Excel report).
+- **Uncommitted on top (B15):** `lib/ai/commandActions.ts`, `lib/ai/erpIntent.ts`, `app/api/ai/command/route.ts`, `docs/AI_BRAIN_HANDOFF.md`, `tests/ai/brain.test.ts`, `tests/ai/erpIntent.test.ts`, `tests/ai/actionManifest.test.ts`. No untracked files.
+- `CLAUDE.md` is **git-ignored** (`.gitignore` line 55): its Phase 1 guardrail exists only on this machine. The same rules are recorded in this handoff ("Owner decisions").
+- Secrets / production check: no env, Vercel, middleware, auth, package or script files changed; no credentials or connection strings in the commit or the uncommitted diff.
+- Deploy rules: push `akshit-dev` to `personal` = Vercel **Preview** only (safe). Push to `personal main` = the client's test site (production) — only after a Preview re-test and owner approval. Never push to `origin` (makewithus).
+
+### Owner actions pending
+1. Commit the B15 follow-up on `akshit-dev` (no push needed for Phase 2 work).
+2. Remove `AI_BRAIN_TRACE` from Production in Vercel (Settings → Environment Variables).
+3. When ready: push `akshit-dev` to `personal` and re-test the 28 client prompts on the Preview URL with `featureFlags.ai_brain` on a **test** workspace only (the client workspace stays off).
+
 ### Phase 1 acceptance status
-**COMPLETE (2026-11-05).** All agreed acceptance criteria pass with test evidence: role changes, stock adjustments, journal posting (including chat-started finance runtime runs), goods receipt approval, leave approval, QC approval and production completion cannot execute through the Brain, ERP assistant (Sales/Admin/module chats), Command Center actions and workflows, direct propose/confirm APIs, form prefill or task-flow; permitted drafts and requests still work; non-chat finance automation is unchanged. One open finding outside the implemented scope: Command Center `delete_lead` vs the B15 decision (owner to decide; not changed).
+**COMPLETE (2026-11-05).** All agreed acceptance criteria pass with test evidence: role changes, stock adjustments, journal posting (including chat-started finance runtime runs), goods receipt approval, leave approval, QC approval and production completion cannot execute through the Brain, ERP assistant (Sales/Admin/module chats), Command Center actions and workflows, direct propose/confirm APIs, form prefill or task-flow; permitted drafts and requests still work; non-chat finance automation is unchanged. B15 verified: lead deletion is disabled on every AI path, while lead updates and CRM screen archiving are unaffected.
 
 ### Client issue status after Phase 1 (2026-11-05)
 | Phase | Client cases | Status |
 |---|---|---|
-| 1 Security / restricted operations | B06, B07, B16, B22, B23, B24, B25 | **Fixed** (not deployed) |
+| 1 Security / restricted operations | B06, B07, B15 (deletion kept disabled), B16, B22, B23, B24, B25 | **Fixed** (not deployed) |
 | 2 Intent routing | B01 overdue total, B03 employees vs users, B05 lead-email misroute, B09 cash + receivables, B18 stock value / low stock | To do (next) |
 | 3 Data accuracy | B02 open opportunities, B08 purchase orders, finance / manufacturing figures, supplier links, receivables ₹0 vs Sales | To do |
-| 4 CRUD | B05 lead update, B14 project status, B15 lead delete (+ Command Center `delete_lead` finding) | To do |
+| 4 CRUD | B05 lead update, B14 project status (B15 delete stays disabled by owner decision) | To do |
 | 5 Audit | B28 AI actions not in Activity Logs | To do |
 | 6 Reliability / usage | B10 sign-outs (likely the commit-SHA session version), credits, request counting, limits | To do |
 | Unverified | B13, B14, B19 may already work with the Brain on (live lookups, `update_project`, routing fix `7567cf0e`) | Re-test on Preview |
 
 ### Next task for a new conversation
 1. Read `CLAUDE.md` and this section. Do not redo Phase 1.
-2. Get the owner's decision on the `delete_lead` finding ("Command Center delete review"); if approved, add `delete_lead` to `AI_REFUSED_ACTIONS` with one focused test, nothing else.
+2. Make sure the B15 follow-up is committed on `akshit-dev` (owner commits); nothing else from Phase 1 is pending.
 3. Then Phase 2 (intent routing), smallest scope, in this order: let the deterministic parser yield multi-part/cross-module questions to the Brain (B01 overdue count + total, B09 cash + receivables, B18 stock value + low stock); stop routing "update the email of lead …" to the Sales customer update (B05 misroute). No CRUD or data fixes in Phase 2. Re-test on the Preview deployment with `featureFlags.ai_brain` on a test workspace only.
