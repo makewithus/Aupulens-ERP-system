@@ -1,3 +1,4 @@
+import { businessDate } from "@/lib/accounting/reportDate";
 import mongoose from "mongoose";
 import Employee from "@/models/hr/Employee";
 import Department from "@/models/hr/Department";
@@ -218,7 +219,7 @@ export const hr: BrainModule = {
             reportingManager: mgr ? `${mgr.firstName || ""} ${mgr.lastName || ""}`.trim() : null,
             employmentType: e.employmentType || "full-time",
             workLocation: e.workLocation || null,
-            dateOfJoining: e.dateOfJoining ? new Date(e.dateOfJoining).toISOString().slice(0, 10) : null,
+            dateOfJoining: businessDate(e.dateOfJoining),
             status: e.lifecycleStatus || "active",
             leaveBalance: e.leaveBalance || { casual: 0, sick: 0, earned: 0, unpaid: 0 },
           };

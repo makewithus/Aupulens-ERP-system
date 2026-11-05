@@ -1,5 +1,6 @@
 import mongoose from "mongoose";
 import { escapeRegex } from "@/lib/ai/erpQuery";
+import { businessDate, businessDayRange, businessTimestamp, isValidDateOnly } from "@/lib/accounting/reportDate";
 import { text, readResult, type ReadRow, type ReadTool } from "./tools";
 
 /**
@@ -16,6 +17,8 @@ export interface EntitySpec {
   statusGroups?: Record<string, Record<string, unknown>>;
   dateField?: string;
   amountField?: string;
+  /** Output keys whose time of day matters. Every other date field is a business date. */
+  timestamps?: string[];
   /** Approved output fields: output key → document path. */
   fields: Record<string, string>;
   /** Links to records in other tools: output key (ending in "Id") → ObjectId path. Also usable as filters. */
@@ -29,12 +32,7 @@ export interface EntitySpec {
 export type LinkTargets = Record<string, { model: mongoose.Model<any>; search: string[] }>;
 
 const get = (doc: any, path: string) => path.split(".").reduce((v, k) => v?.[k], doc);
-const plain = (v: unknown) => (v instanceof Date ? v.toISOString().slice(0, 10) : v instanceof mongoose.Types.ObjectId ? String(v) : v);
-const day = (s: unknown, endOfDay = false) => {
-  if (typeof s !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return undefined;
-  const d = new Date(`${s}T${endOfDay ? "23:59:59.999" : "00:00:00.000"}Z`);
-  return Number.isNaN(d.getTime()) ? undefined : d;
-};
+const plain = (v: unknown, timestamp = false) => (v instanceof Date ? (timestamp ? businessTimestamp(v) : businessDate(v)) : v instanceof mongoose.Types.ObjectId ? String(v) : v);
 
 export function lookupTool(name: string, description: string, entities: Record<string, EntitySpec>, targets: LinkTargets = {}): ReadTool {
   const linkKeys = [...new Set(Object.values(entities).flatMap((e) => Object.keys(e.links ?? {})))];
@@ -77,11 +75,9 @@ export function lookupTool(name: string, description: string, entities: Record<s
         query[spec.statusField!] = match ?? group;
       }
       if (spec.dateField && (args.dateFrom || args.dateTo)) {
-        const range: Record<string, Date> = {};
-        const from = day(args.dateFrom), to = day(args.dateTo, true);
-        if (from) range.$gte = from;
-        if (to) range.$lte = to;
-        if (Object.keys(range).length) query[spec.dateField] = range;
+        const dateOnly = (s: unknown) => (typeof s === "string" && isValidDateOnly(s) ? s : "");
+        const range = businessDayRange(dateOnly(args.dateFrom), dateOnly(args.dateTo));
+        if (range) query[spec.dateField] = range;
       }
       if (args.linkedTo?.field) {
         const path = spec.links?.[args.linkedTo.field];
@@ -111,7 +107,7 @@ export function lookupTool(name: string, description: string, entities: Record<s
       const rows = docs.map((d: any) => {
         const row: ReadRow = { id: String(d._id) };
         for (const [key, path] of Object.entries({ ...spec.fields, ...spec.links })) {
-          const v = plain(get(d, path));
+          const v = plain(get(d, path), spec.timestamps?.includes(key));
           if (v !== undefined && v !== null && v !== "") row[key] = v;
         }
         return row;

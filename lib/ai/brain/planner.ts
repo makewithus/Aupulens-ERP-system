@@ -10,6 +10,7 @@ import { resolveTenantAiSettings, callClaudeForTenant } from "@/lib/ai/tenantAi"
 import type { ChatTurn } from "@/lib/ai/claude";
 import { READ_TOOLS, WRITE_TOOLS, toolSpecsFor, runReadTool, requireToolAccess, allowlistArgs, type BrainScope } from "./catalogue";
 import { UNVERIFIED_REPLY, groundedReply, hasUnsourcedFigures } from "./grounding";
+import { businessDate } from "@/lib/accounting/reportDate";
 
 export const MAX_PLAN_STEPS = 6;
 /** Model rounds per request: lookups, dependent proposals, then a final reply. */
@@ -56,7 +57,7 @@ export async function planRequest(input: { text: string; history: ChatTurn[]; sc
   let toolRequired = false;
   for (let round = 0; round < MAX_ROUNDS; round++) {
     const result = await callClaudeForTenant(scope.tenantId, tier, aiSettings, prompt, {
-      systemPrompt: SYSTEM_PROMPT, history, maxTokens: 900, userId: scope.userId, subscriptionBlocked,
+      systemPrompt: `${SYSTEM_PROMPT}\nToday is ${businessDate(new Date())} (India time). Resolve "last month", "yesterday" and similar from this date. Dates in tool results are India calendar dates.`, history, maxTokens: 900, userId: scope.userId, subscriptionBlocked,
       // Forced lookups only: a clarifying question ("apply 18% GST?") must never turn into a proposed write.
       ...(toolRequired ? { tools: tools.filter((t) => READ_TOOLS[t.name]), toolChoice: "required" as const } : { tools }),
     });

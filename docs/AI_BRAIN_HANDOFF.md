@@ -1691,3 +1691,15 @@ B02: path 3 had no "open" concept, so it counted all 18. B08: path 3 obeyed the 
 **Known limits:** path 4 stays ungrounded in code, so a finance-role user with the Brain off can still get a model answer. Lookup turns are not checked. `asksForTotals` comes from the model. A strict grounding check can replace a good reply with the plain tool wording; that is deliberate, since the fallback is always correct. The planner's round-0 check adds one model call only when a reply states an unsourced figure.
 
 **Not done from the 2026-11-05 request:** the full module capability matrix and the stage plan.
+
+## Shared IST dates (2026-11-05, uncommitted, not on Preview)
+
+**Root cause:** the AI paths printed and filtered days in the server's timezone or in UTC. On Vercel (assumed UTC, not confirmed in project settings) a record saved at midnight IST showed one day early, and a day filter ran from 05:30 IST to 05:29 IST the next day. The Brain planner was never told today's date.
+
+**Fixed through `lib/accounting/reportDate.ts`:** chat dates, all date filters and the model's "today" in both `ai-memory-query` routes, including four inline filters in the sales route; Brain `lookupTool` output and filters; `dateOfJoining`, production `scheduledDate`, `latestPostedDate`; the invoice record card date in `erpAssistant.ts`; today's date in the planner prompt. Brain Activity Log `at` keeps its time through `EntitySpec.timestamps`.
+
+**Left on purpose:** CSV exports (separate step), `finance_position.asOf`, `financial_summary` date arguments, finance reports, overdue logic, browser screens, `formatSalesDate` itself (client components need browser time).
+
+**Not covered yet:** AI context builders that format dates in `lib/ai/commandActions.ts`, `adminDataFetcher.ts`, `businessHealth.ts`, `rag.ts`, module assistant routes, `api/finance/ai`, and the visualization routes.
+
+**Tests:** `tests/accounting/businessDate.test.ts` and `tests/ai/dateBoundaries.testdb.test.ts` under both timezones. Forcing the zone to UTC fails 12 tests.

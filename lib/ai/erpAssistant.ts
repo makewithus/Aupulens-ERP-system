@@ -16,7 +16,7 @@ import { isBrainEnabled } from "./brain/catalogue";
 import { planRequest } from "./brain/planner";
 import { confirmPlan, cancelPlan, findPendingPlan } from "./brain/executor";
 import { buildPostedJournalReport, toDateEndInTimeZone } from "@/lib/accounting/reports";
-import { dateInTimeZone } from "@/lib/accounting/reportDate";
+import { businessDate, dateInTimeZone } from "@/lib/accounting/reportDate";
 import { preferredAccountCodes } from "@/lib/accounting/inventory";
 import { issuedInvoiceFilter } from "@/lib/sales/invoiceEligibility";
 import { AI_ACTION_STATUS as A } from "@/lib/constants/statuses";
@@ -855,7 +855,7 @@ export async function tryErpAssistant(input: { text: string; tenantId: string; u
             const outstanding = r.markedFullyPaid ? 0 : Math.max(0, r.totalAmount - paid);
             const displayAmount = ["unpaid", "overdue"].includes(result.query.status || "") ? outstanding : r.totalAmount;
             const rawDate = r.invoiceDate || r.quoteDate;
-            const formattedDate = rawDate ? formatSalesDate(rawDate) : undefined;
+            const formattedDate = rawDate ? formatSalesDate(businessDate(rawDate)) : undefined;
             return {
               id: String(r._id),
               number: r.number || r.quoteNumber,

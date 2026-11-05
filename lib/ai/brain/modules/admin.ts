@@ -78,7 +78,7 @@ export const admin: BrainModule = {
         fields: { name: "name", category: "category", email: "contactEmail", state: "state", country: "country", paymentTerms: "paymentTerms", rating: "aiAnalysis.rating" },
       },
       activity: {
-        model: ActivityLog, search: ["activity", "details", "userName"], dateField: "timestamp", sort: { timestamp: -1 },
+        model: ActivityLog, search: ["activity", "details", "userName"], dateField: "timestamp", sort: { timestamp: -1 }, timestamps: ["at"],
         fields: { user: "userName", role: "userRole", activity: "activity", details: "details", at: "timestamp" },
         links: { userId: "userId" },
       },

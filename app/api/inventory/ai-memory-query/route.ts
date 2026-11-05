@@ -1,3 +1,4 @@
+import { businessDate, businessDayRange as dateRangeFilter, formatBusinessDate as formatDate } from "@/lib/accounting/reportDate";
 import { NextRequest, NextResponse } from "next/server";
 import mongoose from "mongoose";
 import { auth } from "@/auth";
@@ -32,28 +33,12 @@ function formatCurrency(n: number): string {
   return "₹" + Number(n || 0).toLocaleString("en-IN", { maximumFractionDigits: 0 });
 }
 
-function formatDate(d: any): string {
-  if (!d) return "—";
-  return new Date(d).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
-}
-
 function customerDisplayName(c: any): string {
   return c?.header?.displayName || c?.header?.companyName || c?.header?.name || "Unnamed customer";
 }
 
 /** Shared $gte/$lte range builder for a Date-typed field — end date is
  * inclusive through 23:59:59.999 so "up to 31 Aug" includes all of the 31st. */
-function dateRangeFilter(fromValid: string, toValid: string): Record<string, Date> | undefined {
-  if (!fromValid && !toValid) return undefined;
-  const range: Record<string, Date> = {};
-  if (fromValid) range.$gte = new Date(fromValid);
-  if (toValid) {
-    const end = new Date(toValid);
-    end.setHours(23, 59, 59, 999);
-    range.$lte = end;
-  }
-  return range;
-}
 
 /** Shared $gte/$lte range builder for a numeric amount/quantity field. */
 function amountRangeFilter(min: number | null, max: number | null): Record<string, number> | undefined {
@@ -134,7 +119,7 @@ export async function POST(request: NextRequest) {
     }
 
     const today = new Date();
-    const todayIso = today.toISOString().slice(0, 10);
+    const todayIso = businessDate(today)!; // the business day in India, not UTC
 
     // Recent conversation, if the client sent any — lets a bare follow-up
     // ("and returns?", "now show me all of them") resolve against what was

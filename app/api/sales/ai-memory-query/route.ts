@@ -3,6 +3,7 @@ import { tryErpAssistant, safeErpError } from "@/lib/ai/erpAssistant";
 import { legacyLookupOverride, asksForEmployeesNotUsers } from "@/lib/ai/erpIntent";
 import { summaryReply } from "@/lib/ai/brain/summaryReplies";
 import { CLOSED_OPPORTUNITY_STAGES } from "@/lib/crm/pipelineEngine";
+import { businessDate, businessDayRange as dateRangeFilter, formatBusinessDate as formatDate } from "@/lib/accounting/reportDate";
 import { runReadTool } from "@/lib/ai/brain/catalogue";
 import { ErpToolError } from "@/lib/ai/erpQuery";
 import { moduleRoles } from "@/lib/ai/commandAccess";
@@ -57,11 +58,6 @@ function formatCurrency(n: number): string {
   return "₹" + Number(n || 0).toLocaleString("en-IN", { maximumFractionDigits: 0 });
 }
 
-function formatDate(d: any): string {
-  if (!d) return "—";
-  return new Date(d).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
-}
-
 function customerDisplayName(c: any): string {
   return c?.header?.displayName || c?.header?.companyName || c?.header?.name || "Unnamed customer";
 }
@@ -81,17 +77,6 @@ function matchStatus(raw: string, values: readonly string[]): string | undefined
 
 /** Shared $gte/$lte range builder for a Date-typed field — end date is
  * inclusive through 23:59:59.999 so "up to 31 Aug" includes all of the 31st. */
-function dateRangeFilter(fromValid: string, toValid: string): Record<string, Date> | undefined {
-  if (!fromValid && !toValid) return undefined;
-  const range: Record<string, Date> = {};
-  if (fromValid) range.$gte = new Date(fromValid);
-  if (toValid) {
-    const end = new Date(toValid);
-    end.setHours(23, 59, 59, 999);
-    range.$lte = end;
-  }
-  return range;
-}
 
 /** Shared $gte/$lte range builder for a numeric amount field. */
 function amountRangeFilter(min: number | null, max: number | null): Record<string, number> | undefined {
@@ -196,7 +181,7 @@ export async function POST(request: NextRequest) {
     if (body.authoritativeOnly) return NextResponse.json({ success: true, handled: false });
 
     const today = new Date();
-    const todayIso = today.toISOString().slice(0, 10);
+    const todayIso = businessDate(today)!; // the business day in India, not UTC
 
     // Recent conversation, if the client sent any — lets a bare follow-up
     // ("and quotes?", "now show me all of them") resolve against what was
@@ -324,15 +309,8 @@ Rules:
           { "contact_details.email": rx },
         ];
       }
-      if (dateFromValid || dateToValid) {
-        query.createdAt = {};
-        if (dateFromValid) query.createdAt.$gte = new Date(dateFromValid);
-        if (dateToValid) {
-          const end = new Date(dateToValid);
-          end.setHours(23, 59, 59, 999);
-          query.createdAt.$lte = end;
-        }
-      }
+      const createdRange = dateRangeFilter(dateFromValid, dateToValid);
+      if (createdRange) query.createdAt = createdRange;
       // "Receivables"/"balance"/"outstanding" on a customer maps to the real
       // openingBalance field shown as the "Receivables" column on
       // /sales/customers — the only amount actually stored per-customer.
@@ -467,15 +445,8 @@ Rules:
         query.number = { $regex: escapeRegex(extracted.nameQuery), $options: "i" };
       }
     }
-    if (dateFromValid || dateToValid) {
-      query.invoiceDate = {};
-      if (dateFromValid) query.invoiceDate.$gte = new Date(dateFromValid);
-      if (dateToValid) {
-        const end = new Date(dateToValid);
-        end.setHours(23, 59, 59, 999);
-        query.invoiceDate.$lte = end;
-      }
-    }
+    const invoiceRange = dateRangeFilter(dateFromValid, dateToValid);
+    if (invoiceRange) query.invoiceDate = invoiceRange;
     // Tracks whether `extracted.status` was actually a recognized value applied
     // to the query — the redirect below must only echo it when true, or a
     // status the model invented (not in this entity's real enum) still lands
@@ -1374,13 +1345,12 @@ Rules:
       // the two ranges overlap, including open-ended campaigns with no
       // end_date set.
       const overlapConditions: any[] = [];
-      if (dateFromValid) {
-        overlapConditions.push({ $or: [{ end_date: { $gte: new Date(dateFromValid) } }, { end_date: { $exists: false } }] });
+      const campaignRange = dateRangeFilter(dateFromValid, dateToValid);
+      if (campaignRange?.$gte) {
+        overlapConditions.push({ $or: [{ end_date: { $gte: campaignRange.$gte } }, { end_date: { $exists: false } }] });
       }
-      if (dateToValid) {
-        const end = new Date(dateToValid);
-        end.setHours(23, 59, 59, 999);
-        overlapConditions.push({ start_date: { $lte: end } });
+      if (campaignRange?.$lte) {
+        overlapConditions.push({ start_date: { $lte: campaignRange.$lte } });
       }
       if (overlapConditions.length > 0) query.$and = overlapConditions;
       const CAMPAIGN_STATUS_VALUES = ["Draft", "Planned", "Active", "Paused", "Completed", "Archived"];
@@ -1438,12 +1408,9 @@ Rules:
       }
       // A contract spans [start_date, end_date] — "within this window" means
       // the two ranges overlap.
-      if (dateFromValid) query.end_date = { $gte: new Date(dateFromValid) };
-      if (dateToValid) {
-        const end = new Date(dateToValid);
-        end.setHours(23, 59, 59, 999);
-        query.start_date = { $lte: end };
-      }
+      const contractRange = dateRangeFilter(dateFromValid, dateToValid);
+      if (contractRange?.$gte) query.end_date = { $gte: contractRange.$gte };
+      if (contractRange?.$lte) query.start_date = { $lte: contractRange.$lte };
       const CONTRACT_STATUS_VALUES = ["Draft", "Active", "Renewal Due", "Expiring", "Expired", "Terminated", "Cancelled"];
       const matchedContractStatus = matchStatus(extracted.status, CONTRACT_STATUS_VALUES);
       if (matchedContractStatus) query.status = matchedContractStatus;

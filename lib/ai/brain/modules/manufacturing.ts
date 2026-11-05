@@ -1,3 +1,4 @@
+import { businessDate } from "@/lib/accounting/reportDate";
 import mongoose from "mongoose";
 import ManufacturingOrder from "@/models/manufacturing/ManufacturingOrder";
 import BillOfMaterial from "@/models/manufacturing/BillOfMaterial";
@@ -473,7 +474,7 @@ export const manufacturing: BrainModule = {
           statusLabel,
           bomReference,
           responsible: responsibleName,
-          scheduledDate: orderDoc.header?.scheduledDate ? new Date(orderDoc.header.scheduledDate).toISOString().slice(0, 10) : "Not scheduled",
+          scheduledDate: orderDoc.header?.scheduledDate ? businessDate(orderDoc.header.scheduledDate) : "Not scheduled",
           isFullyReserved: Boolean(orderDoc.materialReservation?.isFullyReserved),
           stockScope: "tenant_wide",
           stockScopeNote: "Component on-hand stock and shortages reflect aggregated tenant-wide inventory across all locations, as tracked by the ERP.",

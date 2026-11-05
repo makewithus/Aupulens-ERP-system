@@ -8,6 +8,7 @@ import { SalesInvoice } from "@/models/sales/SalesInvoice";
 import { buildAgedPartnerReport, buildPostedCashFlowTotals, buildPostedJournalReport } from "@/lib/accounting/reports";
 import { invoiceOutstandingExpression, issuedInvoiceFilter, unpaidInvoiceFilter } from "@/lib/sales/invoiceEligibility";
 import { DOCUMENT_STATUS, PAYMENT_STATE } from "@/lib/constants/statuses";
+import { businessDate } from "@/lib/accounting/reportDate";
 import { customerName, escapeRegex } from "@/lib/ai/erpQuery";
 import { lookupTool } from "../lookup";
 import { text, readResult, REF_NOTE, type BrainModule } from "../tools";
@@ -341,7 +342,7 @@ export const finance: BrainModule = {
           creditTotal: report.totals.credit,
           balanced: report.totals.balanced,
           postedEntries: report.activity.postedEntryCount,
-          latestPostedDate: report.activity.latestPostedDate ? report.activity.latestPostedDate.toISOString().slice(0, 10) : null,
+          latestPostedDate: businessDate(report.activity.latestPostedDate),
           assetTotal: Math.round(report.asset.total * 100) / 100,
           liabilityTotal: Math.round(report.liability.total * 100) / 100,
           equityTotal: Math.round(report.equity.total * 100) / 100,

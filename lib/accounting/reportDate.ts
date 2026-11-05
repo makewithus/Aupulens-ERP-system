@@ -8,6 +8,16 @@ function validTimeZone(requestedTimeZone: string | undefined) {
   }
 }
 
+/** The company's calendar day. Stored values stay UTC; this applies only when reading or displaying them. */
+export const BUSINESS_TIMEZONE = "Asia/Kolkata";
+
+type DateInput = Date | string | number | null | undefined;
+const toDate = (value: DateInput) => {
+  if (value === null || value === undefined || value === "") return null;
+  const date = value instanceof Date ? value : new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date;
+};
+
 export function isValidDateOnly(value: string) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
   const parsed = new Date(`${value}T00:00:00.000Z`);
@@ -72,4 +82,40 @@ export function toDateEndInTimeZone(date: Date, timeZone: string) {
     timeZone,
   );
   return new Date(startOfNextDay.getTime() - 1);
+}
+
+/** YYYY-MM-DD of a stored date in the business timezone; null when there is no valid date. */
+export function businessDate(value: DateInput) {
+  const date = toDate(value);
+  return date ? dateInTimeZone(date, BUSINESS_TIMEZONE) : null;
+}
+
+/** "22 Oct 2026" on any server timezone. */
+export function formatBusinessDate(value: DateInput) {
+  const date = toDate(value);
+  return date ? date.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: BUSINESS_TIMEZONE }) : "—";
+}
+
+/** For values where the time of day matters: "22 Oct 2026, 2:05 pm IST". */
+export function businessTimestamp(value: DateInput) {
+  const date = toDate(value);
+  return date ? `${date.toLocaleString("en-IN", { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit", timeZone: BUSINESS_TIMEZONE })} IST` : "—";
+}
+
+const businessDay = (value: string) => (isValidDateOnly(value) ? value : businessDate(value));
+
+/**
+ * Filter for whole business days, both ends inclusive: 00:00:00.000 IST on `from` to 23:59:59.999 IST on `to`. Takes
+ * YYYY-MM-DD (or anything Date can read); a value with no valid date leaves that end open.
+ */
+export function businessDayRange(from: string, to: string): Record<string, Date> | undefined {
+  const range: Record<string, Date> = {};
+  const fromDay = from ? businessDay(from) : null;
+  const toDay = to ? businessDay(to) : null;
+  if (fromDay) {
+    const [year, month, day] = fromDay.split("-").map(Number);
+    range.$gte = zonedMidnightToUtc(year, month, day, BUSINESS_TIMEZONE);
+  }
+  if (toDay) range.$lte = toDateEndInTimeZone(new Date(`${toDay}T00:00:00.000Z`), BUSINESS_TIMEZONE);
+  return Object.keys(range).length ? range : undefined;
 }
