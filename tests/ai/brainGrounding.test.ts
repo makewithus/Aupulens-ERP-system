@@ -10,7 +10,7 @@ vi.mock("@/lib/ai/tenantAi", () => ({
   callClaudeForTenant: h.callModel,
 }));
 vi.mock("@/lib/ai/brain/catalogue", () => ({
-  READ_TOOLS: { purchase_order_summary: { spec: { parameters: { properties: {} } } }, finance_position: { spec: { parameters: { properties: {} } } }, purchase_lookup: { spec: { parameters: { properties: {} } } } },
+  READ_TOOLS: { inventory_summary: { spec: { parameters: { properties: {} } } }, purchase_order_summary: { spec: { parameters: { properties: {} } } }, finance_position: { spec: { parameters: { properties: {} } } }, purchase_lookup: { spec: { parameters: { properties: {} } } } },
   WRITE_TOOLS: {},
   toolSpecsFor: async () => [{ name: "purchase_order_summary" }, { name: "create_purchase_order" }],
   runReadTool: h.runReadTool,
@@ -116,11 +116,27 @@ describe("a model that called the tool and then embellished", () => {
   });
 });
 
+describe("B18 with nothing in stock", () => {
+  it("states the exact figures whatever the model wrote", async () => {
+    h.runReadTool.mockResolvedValue({ rows: [{ productCount: 0, stockValue: 0, lowStockCount: 0, lowStockThreshold: 5, lowestProducts: [] }] });
+    h.callModel.mockResolvedValueOnce(call("inventory_summary")).mockResolvedValueOnce(say("No products are recorded. Total stock value: ₹0. Low stock items: None."));
+    expect((await ask("how many products, what stock value, any low?")).message).toBe("Products: 0\nStock value: ₹0\nLow-stock products: 0\nStock health: can't be assessed, because no inventory products are recorded.");
+  });
+
+  it("keeps the model's wording when products exist", async () => {
+    h.runReadTool.mockResolvedValue({ rows: [{ productCount: 2, stockValue: 130, lowStockCount: 1, lowStockThreshold: 5, lowestProducts: [] }] });
+    h.callModel.mockResolvedValueOnce(call("inventory_summary")).mockResolvedValueOnce(say("2 products worth ₹130, 1 low."));
+    expect((await ask("what is our stock?")).message).toBe("2 products worth ₹130, 1 low.");
+  });
+});
+
 describe("rupee formatting", () => {
   it.each([
     ["₹112,200,000 pipeline", "₹11,22,00,000 pipeline"],
     ["₹ 269100 owed", "₹2,69,100 owed"],
     ["₹2,69,100 stays", "₹2,69,100 stays"],
+    ["₹130, 1 low keeps the comma", "₹130, 1 low keeps the comma"],
+    ["₹112,200,000, then more", "₹11,22,00,000, then more"],
     ["₹1,250.50 keeps paise", "₹1,250.5 keeps paise"],
     ["₹11.22 Cr keeps its scale", "₹11.22 Cr keeps its scale"],
     ["₹13.2 lakh keeps its scale", "₹13.2 lakh keeps its scale"],

@@ -11,12 +11,13 @@ const PAST: Record<string, string> = { create: "created", update: "updated" };
  * happened, so a failed log must not turn it into a failure or invite a retry. Returns whether the entry was saved.
  * Actor and tenant come from the confirmed plan's server-side scope, never from the model.
  */
-export async function recordAiAction(input: { scope: BrainScope; tool: string; args: Record<string, unknown>; resultRef?: string; uncertain?: boolean; planId: string }) {
-  const { scope, tool, args, resultRef, uncertain, planId } = input;
+export async function recordAiAction(input: { scope: BrainScope; tool: string; args: Record<string, unknown>; summary?: string; resultRef?: string; uncertain?: boolean; planId: string }) {
+  const { scope, tool, args, summary, resultRef, uncertain, planId } = input;
   try {
     const [verb, ...noun] = tool.split("_");
     const entity = noun.join(" ");
-    const name = NAME_ARGS.map((k) => args[k]).find((v) => typeof v === "string" && v && !v.startsWith("{{"));
+    // A plan bound to an id has no name argument; every plan summary quotes the record's name first.
+    const name = NAME_ARGS.map((k) => args[k]).find((v) => typeof v === "string" && v && !v.startsWith("{{")) ?? summary?.match(/"([^"]+)"/)?.[1];
     const label = name ? `${entity} "${String(name).slice(0, 120)}"` : entity;
     const user = await User.findOne({ _id: scope.userId, tenantId: scope.tenantId }).select("name email").lean<{ name?: string; email?: string }>();
     const entry = await ActivityLog.create({

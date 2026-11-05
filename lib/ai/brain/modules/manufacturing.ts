@@ -137,7 +137,7 @@ export const manufacturing: BrainModule = {
   read: {
     manufacturing_lookup: lookupTool(
       "manufacturing_lookup",
-      "List, count or total manufacturing production orders, active work orders, bills of materials (BOM), and item BOMs.",
+      "List, count or total manufacturing orders and bills of materials. Entity production_order is EVERY manufacturing order, including draft and finished ones: use it whenever the user asks for manufacturing orders, MOs or work orders in general. Entity work_order is only the orders active on the shop floor right now: use it only when the user says active or in progress. Also bom and item_bom for bills of materials.",
       {
         production_order: {
           model: ManufacturingOrder,

@@ -96,7 +96,7 @@ export async function confirmPlan(scope: BrainScope, conversationId: string): Pr
     }
     // Only steps that changed something, or may have. A refusal changed nothing, and never affects the step's own result.
     if (step.status === "done" || step.isUncertain) {
-      const logged = await recordAiAction({ scope, tool: step.tool, args: step.args, resultRef: step.resultRef, uncertain: step.isUncertain, planId: String(locked._id) });
+      const logged = await recordAiAction({ scope, tool: step.tool, args: step.args, summary: step.summary, resultRef: step.resultRef, uncertain: step.isUncertain, planId: String(locked._id) });
       if (!logged) step.notLogged = true;
     }
   }

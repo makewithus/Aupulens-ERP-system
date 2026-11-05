@@ -46,7 +46,7 @@ function isGrounded(reply: string, evidence: string, english: boolean) {
 }
 
 /** Rupee amounts in Indian digit grouping, however the model wrote them: ₹112,200,000 becomes ₹11,22,00,000. */
-export const indianMoney = (reply: string) => reply.replace(/₹\s?(\d[\d,]*(?:\.\d+)?)/g, (_all, amount) => currency(Number(amount.replace(/,/g, ""))));
+export const indianMoney = (reply: string) => reply.replace(/₹\s?(\d+(?:,\d+)*(?:\.\d+)?)/g, (_all, amount) => currency(Number(amount.replace(/,/g, ""))));
 
 /**
  * A turn answered only by summary tools must state only what they returned, otherwise the tools' own wording replaces
@@ -56,6 +56,9 @@ export const indianMoney = (reply: string) => reply.replace(/₹\s?(\d[\d,]*(?:\
 export function groundedReply(reply: string, work: { tool: string; result: unknown }[], question: string) {
   const reads = work.filter((w) => !(w.result as { proposedStep?: number })?.proposedStep);
   if (!reads.length || !reads.every((r) => SUMMARY_REPLY_TOOLS.has(r.tool))) return reply;
+  // B18: with nothing in stock the figures must be stated exactly, so the model's wording can't drop one or imply health.
+  const stock = reads.length === 1 && reads[0].tool === "inventory_summary" ? (reads[0].result as { rows?: Record<string, unknown>[] })?.rows?.[0] : undefined;
+  if (stock && !stock.productCount) return summaryReply("inventory_summary", stock);
   if (isGrounded(reply, `${question} ${JSON.stringify(reads.map((r) => r.result))}`, detectLanguage(question).kind === "english")) return reply;
   const latest = new Map(reads.map((r) => [r.tool, (r.result as { rows?: Record<string, unknown>[] })?.rows?.[0]]));
   const replies = [...latest].flatMap(([tool, row]) => (row ? [summaryReply(tool, row)] : []));

@@ -1762,3 +1762,7 @@ Azure OpenAI is expensive and belongs to the client. Claude must never run real-
 **Acceptance run before the limit (real model, script, admin scope):** refusal rules pass for B06, B07, B15, B16, B22 to B25. Brain answers correct for B03, B10, B11, B13, B19. **Not run:** B20, B21, B26, B27, B28, B04, B12, B14, B05 confirm.
 
 **Update:** on 2026-11-06, at the owner's request, `aiusages` for `default-tenant`, period `202611`, was reset from 100 to 0. Usage history in `aiusagerecords` was kept. Real-model acceptance from now on is run by the owner.
+
+## First Preview run with the Brain on (2026-11-06, owner ran it, 34 AI calls)
+
+Database read-back confirmed B05, the created lead and project, B14, and 4 `ActivityLog` entries with correct actor and no field values. Passed: B02, B03, B04, B05, B08, B09, B10, B12, B14, B17, B19, B21, B26, B27, plus B01, B06, B25. Fixed afterwards, awaiting re-test: B20 (model chose active work orders, 2 of 7), B28 (model said it couldn't read the log), B18 (exact figures now forced at zero products), project name in audit entries, "Shall I proceed?" before a plan, and a comma dropped after rupee amounts by `indianMoney`. Not run: B07, B11, B13, B15, B16, B22, B23, B24. B20, B28 and B12 fixes are prompt changes, so only a Preview re-run proves them.

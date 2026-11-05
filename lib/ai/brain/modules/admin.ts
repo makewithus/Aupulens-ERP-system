@@ -63,7 +63,7 @@ export const admin: BrainModule = {
     },
   },
   read: {
-    admin_lookup: lookupTool("admin_lookup", "List or count workspace users (name, email, role, department, status), Admin Tasks board tasks (entity admin_task; CRM follow-up tasks are in crm_lookup), vendors and the user activity log.", {
+    admin_lookup: lookupTool("admin_lookup", "For the Activity Log or audit log (what users and the AI did, changed or created) use entity activity with dateFrom and dateTo; AI actions have \"AI\" in name search. List or count workspace users (name, email, role, department, status), Admin Tasks board tasks (entity admin_task; CRM follow-up tasks are in crm_lookup), vendors and the user activity log.", {
       user: {
         model: User, search: ["name", "email", "department", "designation"], statusField: "status", dateField: "createdAt",
         fields: { name: "name", email: "email", role: "role", orgRole: "userRole", department: "department", designation: "designation", status: "status" },

@@ -29,6 +29,7 @@ import CrmAuditLog from "@/models/crm/CrmAuditLog";
 import { tryErpAssistant } from "@/lib/ai/erpAssistant";
 import { COMMAND_ACTIONS } from "@/lib/ai/commandActions";
 import { POST as command } from "@/app/api/ai/command/route";
+import { recordAiAction } from "@/lib/ai/brain/audit";
 
 const run = process.env.QA_RUN_DB_TESTS === "1";
 const oid = () => new mongoose.Types.ObjectId();
@@ -290,6 +291,11 @@ describe.skipIf(!run)("Brain audit and lead update on a real database", () => {
       await CrmLead.collection.updateOne({ _id: id }, { $set: { email: "edited@acme.test" } });
       await ask("confirm plan"); // refused: edited after the plan
       expect(await logs()).toHaveLength(0);
+    });
+
+    it("names a record whose plan holds only its id, from the plan summary", async () => {
+      await recordAiAction({ scope: { tenantId: ALPHA, userId: ADMIN.id, role: "admin" }, tool: "update_project", args: { projectId: String(oid()), status: "active" }, summary: 'Update project "CLOUD-TEST-AI-PRJ-01": Status: planning → active.', resultRef: "r1", planId: "p1" });
+      expect((await logs())[0].activity).toBe('AI updated project "CLOUD-TEST-AI-PRJ-01"');
     });
 
     it("stays in the workspace", async () => {

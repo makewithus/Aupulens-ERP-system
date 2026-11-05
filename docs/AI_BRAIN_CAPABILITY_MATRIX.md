@@ -39,17 +39,17 @@ Working document: update it with every batch. Status comes from the code and fro
 | B02 | Open pipeline | Preview | Client |
 | B03 | HR summary | Preview | Client |
 | B04, B12 | Create lead, project | Previously passed | Re-check on the Brain path |
-| B05 | Update lead email | Built, DB; Brain-on workspaces only; refusal kept elsewhere | Preview, then remove `lead_field_update` |
+| B05 | Update lead email | **Preview passed** on `QA-B05-TEST-LEAD`, read back in the database | Client |
 | B06, B07, B15, B16, B22–B25 | Owner-excluded operations | Code and Test | Preview pass of all refusals |
 | B08 | PO summary | Preview; vendor data unavailable, IST dates awaiting Preview | Vendor evidence |
 | B09 | Cash and receivables | Preview | Client told ₹12.5 lakh was never real |
 | B10 | Session expiry | **Open** | Investigate |
 | B11, B20, B21 | Projects, MOs, users | Previously correct | Regression |
-| B13, B14 | Read back and update project | Brain tools exist; **not verified** | Preview |
-| B18 | Inventory summary and empty state | Preview found a false "healthy"; fixed, DB; **re-test on Preview** | Preview |
+| B13, B14 | Read back and update project | B14 **Preview passed**; B13 awaits Preview | Preview |
+| B18 | Inventory summary and empty state | Preview reply dropped figures; fixed; **re-test on Preview** | Preview |
 | B19 | MOs in production | Previously correct | Regression |
 | B26, B27 | Tenant isolation | DB | Preview |
-| B28 | AI actions in Activity Log | Built, DB; Brain plans only | Preview; decide on other AI write paths |
+| B28 | AI actions in Activity Log | Entries **Preview verified** in the database; chat read fixed, awaiting re-test; Brain plans only | Re-test; decide on other AI write paths |
 
 ## Foundation issues
 | Issue | Impact | State |
