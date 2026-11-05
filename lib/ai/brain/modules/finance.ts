@@ -109,7 +109,7 @@ export const finance: BrainModule = {
   },
   read: {
     purchase_lookup: lookupTool("purchase_lookup", "List, count or total purchase orders. Each order's lines show ordered (productQty) and received (receivedQty) quantities, so pending receipts are lines where received < ordered.", {
-      purchase_order: { model: PurchaseOrder, search: ["name"], statusField: "status", statusGroups: { open: { $nin: ["closed", "cancelled", "rejected"] } }, dateField: "dateOrder", amountField: "totals.amountTotal", sort: { dateOrder: -1 },
+      purchase_order: { model: PurchaseOrder, search: ["name"], statusField: "status", statusGroups: { open: { filter: () => ({ status: { $nin: ["closed", "cancelled", "rejected"] } }) } }, dateField: "dateOrder", amountField: "totals.amountTotal", sort: { dateOrder: -1 },
         fields: { number: "name", date: "dateOrder", total: "totals.amountTotal", status: "status", lines: "orderLines" }, links: { supplierId: "partnerId" } },
     }, { supplierId: { model: Customer, search: ["header.name", "header.displayName", "header.companyName"] } }),
     supplier_lookup: {

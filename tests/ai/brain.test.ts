@@ -249,7 +249,7 @@ describe("AI brain read tools", () => {
 describe("AI brain module permissions", () => {
   it("offers each role only the tools of modules it may use", async () => {
     const { toolSpecsFor } = await import("@/lib/ai/brain/catalogue");
-    const all = ["create_account", "create_contact", "create_customer", "create_invoice", "create_lead", "create_opportunity", "create_quote", "create_sales_order", "create_task", "crm_lookup", "erp_query", "get_customer", "pipeline_summary", "sales_lookup", "search", "update_customer", "update_lead_status"];
+    const all = ["create_account", "create_contact", "create_customer", "create_invoice", "create_lead", "create_opportunity", "create_quote", "create_sales_order", "create_task", "crm_lookup", "erp_query", "get_customer", "pipeline_summary", "sales_lookup", "search", "update_customer", "update_lead", "update_lead_status"];
     const financeTools = ["account_lookup", "create_journal_entry", "create_purchase_order", "finance_position", "financial_summary", "journal_lookup", "purchase_lookup", "purchase_order_summary", "supplier_lookup"];
     const hrTools = ["create_leave_request", "employee_lookup", "hr_lookup", "hr_summary"];
     const projectTools = ["create_project", "project_lookup", "project_summary", "update_project"];
@@ -258,7 +258,7 @@ describe("AI brain module permissions", () => {
     for (const [role, expected] of [
       ["admin", [...all, "inventory_lookup", "inventory_summary", "stock_level", ...financeTools, "create_goods_receipt", ...hrTools, ...projectTools, ...manufacturingTools, ...adminTools]],
       ["sales", all],
-      ["crm", ["create_account", "create_contact", "create_lead", "create_opportunity", "create_task", "crm_lookup", "pipeline_summary", "search", "update_lead_status"]],
+      ["crm", ["create_account", "create_contact", "create_lead", "create_opportunity", "create_task", "crm_lookup", "pipeline_summary", "search", "update_lead", "update_lead_status"]],
       ["finance", [...financeTools, "search"]],
       ["inventory", ["create_goods_receipt", "inventory_lookup", "inventory_summary", "search", "stock_level"]],
       ["hr", [...hrTools, "search"]],
@@ -314,7 +314,7 @@ describe("AI brain Sales and CRM coverage", () => {
     h.callModel.mockResolvedValueOnce(modelText("Here is what I found."));
     // A Sales question the deterministic Sales engine would answer goes to the brain instead, which only offers CRM tools.
     expect((await crmChat("how many invoices do we have"))?.message).toBe("Here is what I found.");
-    expect((h.callModel.mock.calls[0][4].tools as { name: string }[]).map((t) => t.name).sort()).toEqual(["create_account", "create_contact", "create_lead", "create_opportunity", "create_task", "crm_lookup", "pipeline_summary", "search", "update_lead_status"]);
+    expect((h.callModel.mock.calls[0][4].tools as { name: string }[]).map((t) => t.name).sort()).toEqual(["create_account", "create_contact", "create_lead", "create_opportunity", "create_task", "crm_lookup", "pipeline_summary", "search", "update_lead", "update_lead_status"]);
   });
 
   it("reads CRM records with links, filters by a linked record and never crosses workspaces", async () => {

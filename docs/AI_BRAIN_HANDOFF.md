@@ -1692,7 +1692,7 @@ B02: path 3 had no "open" concept, so it counted all 18. B08: path 3 obeyed the 
 
 **Not done from the 2026-11-05 request:** the full module capability matrix and the stage plan.
 
-## Shared IST dates (2026-11-05, uncommitted, not on Preview)
+## Shared IST dates (2026-11-05, committed dd5ed513, not yet verified on Preview)
 
 **Root cause:** the AI paths printed and filtered days in the server's timezone or in UTC. On Vercel (assumed UTC, not confirmed in project settings) a record saved at midnight IST showed one day early, and a day filter ran from 05:30 IST to 05:29 IST the next day. The Brain planner was never told today's date.
 
@@ -1703,3 +1703,15 @@ B02: path 3 had no "open" concept, so it counted all 18. B08: path 3 obeyed the 
 **Not covered yet:** AI context builders that format dates in `lib/ai/commandActions.ts`, `adminDataFetcher.ts`, `businessHealth.ts`, `rag.ts`, module assistant routes, `api/finance/ai`, and the visualization routes.
 
 **Tests:** `tests/accounting/businessDate.test.ts` and `tests/ai/dateBoundaries.testdb.test.ts` under both timezones. Forcing the zone to UTC fails 12 tests.
+
+## Shared lookup engine (2026-11-05, uncommitted, not on Preview)
+
+`lookupTool` gained `operation: "group"` (status, IST month, link), `sortBy`, `offset` and linked record names, for every module that uses it. `sales_lookup` now covers invoices, quotes and sales orders, with unpaid, overdue and issued groupings from `lib/sales/invoiceEligibility.ts`. `list`, `count` and `sum` are unchanged except that list rows may add `*Name` fields. Groups over a link inside an array (journal partners) are refused because they would double count. Tests: `tests/ai/brainRetrieval.testdb.test.ts`, which caught a stored `overdue` status overriding the due-date grouping. Real-model use of group is not yet verified. Plan and status: `docs/AI_BRAIN_CAPABILITY_MATRIX.md`.
+
+## B28 and B05 (2026-11-05, uncommitted, not on Preview)
+
+**B28:** `lib/ai/brain/audit.ts` writes one `ActivityLog` entry per Brain step that changed something or may have, after the step's own result is settled, then reads it back. A failure is caught, adds a note to the reply and never changes the step. Actor and tenant come from the confirmed plan's scope. Name fields only; never emails, phones, amounts or notes. **Not covered:** Command Center actions, quote and customer draft confirmations, and prefilled forms. The client's B28 lead and project came from prefilled forms, so B28 isn't fully closed for that scenario.
+
+**B05:** `COMMAND_ACTIONS.update_lead` (`brainOnly`) calls `PUT /api/crm/leads/[id]` through `updateLeadViaRoute`, with a body built from an allowlist. It uses the existing plan snapshot, so a confirm is refused if the record changed after the plan was shown. `leadUpdateApplied` compares each saved value. **The refusal is kept** wherever the Brain is off. With the Brain on, `tryErpAssistant` routes to the Brain and `/api/ai/command` returns `unknown` so the Sidebar reaches the role's assistant. Clearing a field isn't supported.
+
+**Tests:** `tests/ai/brainLeadUpdate.testdb.test.ts`. Real model and Preview not run.

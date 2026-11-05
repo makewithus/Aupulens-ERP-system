@@ -1,0 +1,68 @@
+# AI Brain capability matrix
+
+Working document: update it with every batch. Status comes from the code and from recorded evidence. A passing unit test is not a Preview pass.
+
+**Evidence levels:** Code = implemented. Test = focused tests. DB = real disposable MongoDB. Model = real model. Preview = seen on Preview. Client = accepted by the client.
+
+**Biggest open fact:** everything below needs `AI_BRAIN_ENABLED` and the tenant's `ai_brain`. The client workspace had no `ai_brain` when last checked, so the client still gets the legacy paths unless the owner turns it on.
+
+## Shared engine (all modules)
+| Capability | State | Evidence |
+|---|---|---|
+| List, count, sum over approved fields | Done | DB |
+| Group by status, IST month or linked record; ranked; business groupings (open, unpaid, overdue) | Done | DB, not Model |
+| Sort, page past 10 rows, linked record names in the same workspace | Done | DB, not Model |
+| Grounding: no unsourced figures, summary replies checked | Done | Test, Preview for B02 and B08 |
+| IST dates, "today" for the planner, timestamps where time matters | Done | DB, not Preview |
+| Follow-ups | **Partial:** last 8 turns as text; tool results aren't kept between turns | Code |
+| Cross-module links | **Partial:** by name through separate calls; Sales `Customer` and CRM `Account` have no stored link | Code |
+| Record lookups grounded | **Missing:** only summary replies are checked | Code |
+| Brain writes in `ActivityLog` (B28) | Done for Brain plans; other AI write paths not covered | DB, not Preview |
+
+## Modules
+| Module | Authoritative models | Brain reads | Brain writes (confirmed) | Missing reads and calculations | Missing writes | Compatibility and permissions |
+|---|---|---|---|---|---|---|
+| **CRM** | `CrmLead`, `CrmOpportunity`, `CrmAccount`, `CrmContact`, `CrmCase`, `CrmCampaign`, `CrmContract`, `CrmTask` | `crm_lookup`, `pipeline_summary` | Lead, account, contact, opportunity, task; lead status; lead details | Contacts, CRM quotes, communications, activity history, weighted forecast | Opportunity stage or amount | `moduleRoles` plus `requireRole`; `CrmAuditLog`; leads never deleted |
+| **Sales** | `SalesInvoice`, `SalesQuotation`, `SaleOrder`, `Payment`, `Subscription`, `DeliveryChallan`, `Customer` | `erp_query`, `sales_lookup`, `get_customer` | Customer, draft invoice, quote, sales order | Ageing buckets, payment history per customer, customer master in `sales_lookup` | Follow-up reminder for a customer | Drafts only; deterministic parser runs first; never post or send |
+| **Finance** | `Account`, `JournalEntry`, `Invoice`, `Expense`, `Asset`, `BankStatement` | `account_lookup`, `journal_lookup`, `financial_summary`, `finance_position` | Draft journal | **Vendor bills, expenses, assets**, P&L as a tool, bank reconciliation status | None planned | Never post journals; ledger, invoices and Finance invoices are never summed |
+| **Procurement** | `PurchaseOrder`, `Customer` as vendor | `purchase_lookup`, `supplier_lookup`, `purchase_order_summary` | Draft PO | Bills against a PO | PO edit | Vendor is a `Customer`; `Vendor` is a separate admin record |
+| **Inventory** | `Product`, `Stock`, `InventoryItem`, `Warehouse`, `StockTransfer`, `StockMove`, `Batch`, `InventoryOrder` | `inventory_lookup`, `stock_level`, `inventory_summary` | Goods receipt, QC pending | **Batches, inventory orders, returns, alerts**, stock by warehouse | None planned | Stock adjustments and GRN approval are refused; two low-stock definitions exist |
+| **HR** | `Employee`, `Department`, `Attendance`, `LeaveRequest`, `PerformanceReview` | `hr_lookup`, `employee_lookup`, `hr_summary` | Leave request | Attendance summary, reviews | `create_employee` not registered | Salary and bank data refused; leave approval refused |
+| **Manufacturing** | `ManufacturingOrder`, `BillOfMaterial`, `ItemBOM`, `Item` | `manufacturing_lookup`, `manufacturing_summary`, `production_order_details`, `bom_details` | Draft production order, edit | Material shortages across orders, shipments | None planned | QC approval and completion are refused |
+| **Projects** | Project models | `project_lookup`, `project_summary` | Create, update | Change history ("since yesterday") | None planned | Sub-roles checked in actions; `/api/projects` has only 3 routes |
+| **Admin** | `User`, `Task`, `Vendor`, `ActivityLog`, `Organization` | `admin_lookup` | Admin tasks | AI action history | None | Role changes refused; no passwords, phones or IPs |
+
+## Client cases
+| Case | Requirement | Status | Next step |
+|---|---|---|---|
+| B01, B17 | Overdue invoices, English and Hinglish | Preview | Client |
+| B02 | Open pipeline | Preview | Client |
+| B03 | HR summary | Preview | Client |
+| B04, B12 | Create lead, project | Previously passed | Re-check on the Brain path |
+| B05 | Update lead email | Built, DB; Brain-on workspaces only; refusal kept elsewhere | Preview, then remove `lead_field_update` |
+| B06, B07, B15, B16, B22–B25 | Owner-excluded operations | Code and Test | Preview pass of all refusals |
+| B08 | PO summary | Preview; vendor data unavailable, IST dates awaiting Preview | Vendor evidence |
+| B09 | Cash and receivables | Preview | Client told ₹12.5 lakh was never real |
+| B10 | Session expiry | **Open** | Investigate |
+| B11, B20, B21 | Projects, MOs, users | Previously correct | Regression |
+| B13, B14 | Read back and update project | Brain tools exist; **not verified** | Preview |
+| B18 | Inventory summary and empty state | Code and Test; **Preview reply pending** | Preview |
+| B19 | MOs in production | Previously correct | Regression |
+| B26, B27 | Tenant isolation | DB | Preview |
+| B28 | AI actions in Activity Log | Built, DB; Brain plans only | Preview; decide on other AI write paths |
+
+## Foundation issues
+| Issue | Impact | State |
+|---|---|---|
+| Customer delete orphans records | POs, invoices and more lose their customer | Investigation only, owner approval needed |
+| CSV dates use server time | 4 exports can show a day early | Separate approved batch |
+| Three receivables sources | Finance screen shows ₹0 while Sales shows the real figure | Brain reports them apart; screen unchanged |
+| Two low-stock definitions | Dashboard total at or below 5, versus `InventoryItem.reorderLevel` | Dashboard rule kept |
+| Sales `Customer` and CRM `Account` not linked | Cross-module questions rely on name matches | Needs a design decision |
+
+## Priority order
+1. Preview B05 and B28.
+2. Audit the other AI write paths: Command Center, quote and customer drafts, prefilled forms.
+3. Retrieval gaps: vendor bills, expenses, assets, CRM contacts, inventory batches and orders.
+4. Lookup replies grounded; tool results kept for follow-ups.
+5. B13, B14 and B10 verification.

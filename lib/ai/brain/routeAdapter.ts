@@ -233,6 +233,22 @@ export async function updateProjectViaRoute(id: string, body: Record<string, unk
 }
 
 /**
+ * Review status of PUT /api/crm/leads/[id]: session plus requireRole('lead.edit' | 'lead.write'), tenant-scoped find,
+ * recalculates the lead score. It assigns the whole body, so it is approved ONLY with a body built from an allowlist
+ * (COMMAND_ACTIONS.update_lead), which never carries status, owner or tenant.
+ */
+export async function updateLeadViaRoute(id: string, body: Record<string, unknown>, scope: { tenantId: string }) {
+  const { PUT } = await import("@/app/api/crm/leads/[id]/route");
+  const res = await PUT(new Request(`http://internal/api/crm/leads/${id}`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }) as any, { params: Promise.resolve({ id }) });
+  const json: any = await res.json().catch(() => ({}));
+  if (res.status === 403) throw new ErpToolError("PERMISSION_DENIED", "Your CRM permissions don't allow updating leads.", 403);
+  if (res.status === 404) throw new ErpToolError("BUSINESS_RULE", "Lead not found.", 404);
+  if (!res.ok || !json?.data?._id) throw routeError(res, json?.message || "The lead could not be updated.");
+  if (String(json.data.tenantId) !== scope.tenantId) throw savedOutOfScope("The lead was saved under a different workspace; please check it.");
+  return json.data;
+}
+
+/**
  * Review status of POST /api/inventory/operations/manufacturing: session required, tenantId enforcement,
  * creates ManufacturingOrder in demand_forecast stage with header, components_tab, and miscellaneous.
  * Does not reserve stock, does not move inventory, does not create ledger postings.

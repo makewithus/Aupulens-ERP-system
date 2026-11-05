@@ -1,6 +1,6 @@
 import mongoose from "mongoose";
 import { escapeRegex } from "@/lib/ai/erpQuery";
-import { businessDate, businessDayRange, businessTimestamp, isValidDateOnly } from "@/lib/accounting/reportDate";
+import { BUSINESS_TIMEZONE, businessDate, businessDayRange, businessTimestamp, isValidDateOnly } from "@/lib/accounting/reportDate";
 import { text, readResult, type ReadRow, type ReadTool } from "./tools";
 
 /**
@@ -13,8 +13,8 @@ export interface EntitySpec {
   search: string[];
   /** Status/stage field; its valid values come from the schema enum. */
   statusField?: string;
-  /** Business groupings of statuses a user can ask for by name, e.g. open = every stage except the closed ones. */
-  statusGroups?: Record<string, Record<string, unknown>>;
+  /** Business groupings a user can ask for by name, e.g. open = every stage except the closed ones. */
+  statusGroups?: Record<string, StatusGroup>;
   dateField?: string;
   amountField?: string;
   /** Output keys whose time of day matters. Every other date field is a business date. */
@@ -28,14 +28,36 @@ export interface EntitySpec {
   filter?: Record<string, unknown>;
 }
 
+export interface StatusGroup {
+  filter: (now: Date) => Record<string, unknown>;
+  /** What "amount" means inside this group when it isn't amountField, e.g. the outstanding balance of unpaid invoices. */
+  amount?: unknown;
+}
+
 /** Records a link key points at, so `linkedTo {field, name}` can be resolved by name. Same module as the tool. */
 export type LinkTargets = Record<string, { model: mongoose.Model<any>; search: string[] }>;
 
+const MAX_GROUPS = 25;
+const SORTS = ["newest", "oldest", "largest", "smallest"];
 const get = (doc: any, path: string) => path.split(".").reduce((v, k) => v?.[k], doc);
 const plain = (v: unknown, timestamp = false) => (v instanceof Date ? (timestamp ? businessTimestamp(v) : businessDate(v)) : v instanceof mongoose.Types.ObjectId ? String(v) : v);
 
+/** A sort the record type supports; anything else keeps its usual order. */
+function sortFor(spec: EntitySpec, by: string): Record<string, 1 | -1> {
+  const field = by === "largest" || by === "smallest" ? spec.amountField : spec.dateField;
+  const direction = by === "largest" || by === "newest" ? -1 : 1;
+  return field ? { [field]: direction } : spec.sort ?? { createdAt: -1 };
+}
+
 export function lookupTool(name: string, description: string, entities: Record<string, EntitySpec>, targets: LinkTargets = {}): ReadTool {
   const linkKeys = [...new Set(Object.values(entities).flatMap((e) => Object.keys(e.links ?? {})))];
+  /** Display name of each linked record, read inside the user's own workspace only; populate has no tenant filter. */
+  const linkNames = async (key: string, ids: unknown[], tenantId: string) => {
+    const target = targets[key];
+    if (!target || !ids.length) return new Map<string, string>();
+    const docs = await target.model.find({ tenantId, _id: { $in: ids } }).select(target.search.join(" ")).maxTimeMS(5000).lean();
+    return new Map((docs as any[]).map((d) => [String(d._id), String(target.search.map((f) => get(d, f)).find(Boolean) ?? "")]));
+  };
   return {
     spec: {
       name,
@@ -44,7 +66,10 @@ export function lookupTool(name: string, description: string, entities: Record<s
         type: "object",
         properties: {
           entity: { type: "string", enum: Object.keys(entities) },
-          operation: { type: "string", enum: ["list", "count", "sum"], description: "sum totals the record type's amount" },
+          operation: { type: "string", enum: ["list", "count", "sum", "group"], description: "sum totals the record type's amount. group breaks ALL matching records down by groupBy, with a count and amount per group, biggest first: use it for 'by month', 'by status', 'which customer or vendor is highest' and any ranking" },
+          groupBy: { type: "string", enum: ["status", "month", ...linkKeys], description: "With operation group: what to break the records down by" },
+          sortBy: { type: "string", enum: SORTS, description: "With operation list: newest, oldest, largest or smallest amount first" },
+          offset: { type: "number", description: "With operation list: skip this many records to see the next page. Each page has 10" },
           name: text("Text to search for (names, numbers, emails)"),
           status: text("Status or stage, exactly as the ERP names it"),
           dateFrom: text("YYYY-MM-DD"),
@@ -60,6 +85,7 @@ export function lookupTool(name: string, description: string, entities: Record<s
       if (!spec) return { error: `Unknown record type. Use one of: ${Object.keys(entities).join(", ")}.` };
       const query: Record<string, unknown> = { ...spec.filter, tenantId: scope.tenantId }; // always scoped to the user's own workspace
       const rxOf = (s: unknown) => ({ $regex: escapeRegex(String(s).slice(0, 100)), $options: "i" });
+      let statusGroup: StatusGroup | undefined;
       if (args.name) {
         // The whole phrase in one field (as before), or, for several words, every word in some searched field, so a
         // full name like "Meera Shah" matches records that keep first and last names apart.
@@ -69,10 +95,12 @@ export function lookupTool(name: string, description: string, entities: Record<s
       }
       if (args.status) {
         const allowed: string[] = spec.statusField ? ((spec.model.schema.path(spec.statusField) as any)?.enumValues ?? []) : [];
-        const match = allowed.find((s) => s.toLowerCase() === String(args.status).toLowerCase());
-        const group = spec.statusGroups?.[String(args.status).toLowerCase()];
-        if (!match && !group) return { error: allowed.length ? `Status must be one of: ${[...allowed, ...Object.keys(spec.statusGroups ?? {})].join(", ")}.` : "This record type can't be filtered by status." };
-        query[spec.statusField!] = match ?? group;
+        // A named grouping wins over a stored status of the same name: invoices are overdue by due date, whatever their status says.
+        statusGroup = spec.statusGroups?.[String(args.status).toLowerCase()];
+        const match = statusGroup ? undefined : allowed.find((s) => s.toLowerCase() === String(args.status).toLowerCase());
+        if (!match && !statusGroup) return { error: allowed.length ? `Status must be one of: ${[...allowed, ...Object.keys(spec.statusGroups ?? {})].join(", ")}.` : "This record type can't be filtered by status." };
+        if (match) query[spec.statusField!] = match;
+        else Object.assign(query, statusGroup!.filter(new Date()));
       }
       if (spec.dateField && (args.dateFrom || args.dateTo)) {
         const dateOnly = (s: unknown) => (typeof s === "string" && isValidDateOnly(s) ? s : "");
@@ -95,15 +123,37 @@ export function lookupTool(name: string, description: string, entities: Record<s
         }
       }
 
+      const amount = statusGroup?.amount ?? (spec.amountField ? `$${spec.amountField}` : null);
       if (args.operation === "sum") {
-        if (!spec.amountField) return { error: `${args.entity} records have no amount to total.` };
-        const [agg] = await spec.model.aggregate([{ $match: query }, { $group: { _id: null, sum: { $sum: `$${spec.amountField}` }, total: { $sum: 1 } } }]).option({ maxTimeMS: 5000 });
+        if (!amount) return { error: `${args.entity} records have no amount to total.` };
+        const [agg] = await spec.model.aggregate([{ $match: query }, { $group: { _id: null, sum: { $sum: amount }, total: { $sum: 1 } } }]).option({ maxTimeMS: 5000 });
         return readResult(args.entity, [], agg?.total ?? 0, { sum: agg?.sum ?? 0 });
+      }
+      if (args.operation === "group") {
+        const by = String(args.groupBy ?? "");
+        const linkPath = spec.links?.[by];
+        const month = by === "month" && spec.dateField;
+        const key = month ? { $dateToString: { format: "%Y-%m", date: `$${spec.dateField}`, timezone: BUSINESS_TIMEZONE } } : by === "status" && spec.statusField ? `$${spec.statusField}` : linkPath ? `$${linkPath}` : null;
+        if (!key) return { error: `${args.entity} records can't be grouped by ${by || "that"}. Use one of: ${[spec.statusField && "status", spec.dateField && "month", ...Object.keys(spec.links ?? {})].filter(Boolean).join(", ")}.` };
+        // A link inside an array has no single value per record, so a group total would double count.
+        if (linkPath && (spec.model.schema.path(linkPath.split(".")[0]) as any)?.instance === "Array") return { error: `${args.entity} records can't be grouped by ${by}.` };
+        const groups = await spec.model.aggregate([{ $match: query }, { $group: { _id: key, count: { $sum: 1 }, amount: { $sum: amount ?? 0 } } }, { $sort: month ? { _id: 1 } : { amount: -1, count: -1 } }]).option({ maxTimeMS: 5000 });
+        const shown = month ? groups.slice(-MAX_GROUPS) : groups.slice(0, MAX_GROUPS);
+        const names = linkPath ? await linkNames(by, shown.map((g: any) => g._id).filter(Boolean), scope.tenantId) : null;
+        const rows: ReadRow[] = shown.map((g: any) => ({
+          id: String(g._id ?? "none"),
+          group: names ? names.get(String(g._id)) ?? "Not linked" : g._id ?? "Not set",
+          count: g.count,
+          ...(amount ? { amount: Math.round(g.amount * 100) / 100 } : {}),
+        }));
+        return { entity: args.entity, total: groups.length, rows, truncated: groups.length > shown.length, ...(amount ? { sum: Math.round(groups.reduce((n: number, g: any) => n + g.amount, 0) * 100) / 100 } : {}) };
       }
       const total = await spec.model.countDocuments(query).maxTimeMS(5000);
       if (args.operation === "count") return readResult(args.entity, [], total);
       const paths = [...Object.values(spec.fields), ...Object.values(spec.links ?? {})];
-      const docs = await spec.model.find(query).select(paths.join(" ")).sort(spec.sort ?? { createdAt: -1 }).limit(10).maxTimeMS(5000).lean();
+      const offset = Number.isInteger(args.offset) && args.offset > 0 ? args.offset : 0;
+      const sort = SORTS.includes(args.sortBy) ? sortFor(spec, args.sortBy) : spec.sort ?? { createdAt: -1 };
+      const docs = await spec.model.find(query).select(paths.join(" ")).sort(sort).skip(offset).limit(10).maxTimeMS(5000).lean();
       const rows = docs.map((d: any) => {
         const row: ReadRow = { id: String(d._id) };
         for (const [key, path] of Object.entries({ ...spec.fields, ...spec.links })) {
@@ -112,7 +162,15 @@ export function lookupTool(name: string, description: string, entities: Record<s
         }
         return row;
       });
+      for (const [key, path] of Object.entries(spec.links ?? {})) {
+        const names = await linkNames(key, [...new Set(docs.map((d: any) => get(d, path)).filter((v: unknown) => v instanceof mongoose.Types.ObjectId))], scope.tenantId);
+        for (const row of rows) {
+          const name = names.get(String(row[key]));
+          if (name) row[key.replace(/Id$/, "Name")] = name;
+        }
+      }
       const result = readResult(args.entity, rows, total);
+      if (offset) result.truncated = offset + rows.length < total;
       if (!total && args.name && spec.links) result.note = `No ${args.entity} matched "${String(args.name).slice(0, 100)}" in its own fields (${spec.search.join(", ")}). To filter by a related record's name, use linkedTo {field, name}.`;
       return result;
     },

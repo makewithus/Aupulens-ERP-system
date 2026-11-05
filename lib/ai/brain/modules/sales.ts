@@ -9,6 +9,7 @@ import SaleOrder from "@/models/sales/SaleOrder";
 import Payment from "@/models/sales/Payment";
 import Subscription from "@/models/sales/Subscription";
 import DeliveryChallan from "@/models/sales/DeliveryChallan";
+import { invoiceOutstandingExpression, issuedInvoiceFilter, unpaidInvoiceFilter } from "@/lib/sales/invoiceEligibility";
 import { lookupTool } from "../lookup";
 import { getCustomerViaRoute } from "../routeAdapter";
 import { text, REF_NOTE, exists, idOf, readResult, type BrainModule, type WriteTool } from "../tools";
@@ -75,7 +76,18 @@ function draftDocument(kind: string, tail: string): Pick<WriteTool, "precheck" |
 export const sales: BrainModule = {
   module: "sales",
   read: {
-    sales_lookup: lookupTool("sales_lookup", "List, count or total customer payments, subscriptions and delivery challans.", {
+    sales_lookup: lookupTool("sales_lookup", "List, count, total, rank or break down sales invoices, quotes, sales orders, customer payments, subscriptions and delivery challans, by date, status or customer. For invoices, status unpaid or overdue totals the outstanding balance: group those by customerId for who owes the most.", {
+      invoice: { model: SalesInvoice as any, search: ["number"], statusField: "status", dateField: "invoiceDate", amountField: "totalAmount", sort: { invoiceDate: -1 },
+        statusGroups: {
+          unpaid: { filter: () => unpaidInvoiceFilter(), amount: invoiceOutstandingExpression },
+          overdue: { filter: (now) => unpaidInvoiceFilter(now), amount: invoiceOutstandingExpression },
+          issued: { filter: () => issuedInvoiceFilter() },
+        },
+        fields: { number: "number", date: "invoiceDate", dueDate: "dueDate", total: "totalAmount", status: "status" }, links: { customerId: "customerId" } },
+      quote: { model: SalesQuotation, search: ["quoteNumber"], statusField: "status", dateField: "quoteDate", amountField: "totalAmount", sort: { quoteDate: -1 },
+        fields: { number: "quoteNumber", date: "quoteDate", total: "totalAmount", status: "status" }, links: { customerId: "customerId" } },
+      sales_order: { model: SaleOrder, search: ["header.name"], statusField: "status", dateField: "header.dateOrder", amountField: "totals.amountTotal", sort: { "header.dateOrder": -1 },
+        fields: { number: "header.name", date: "header.dateOrder", total: "totals.amountTotal", status: "status" }, links: { customerId: "header.partnerId" } },
       payment: { model: Payment, search: ["paymentNumber", "reference"], statusField: "status", dateField: "paymentDate", amountField: "amountReceived", sort: { paymentDate: -1 },
         fields: { number: "paymentNumber", date: "paymentDate", amount: "amountReceived", mode: "mode", status: "status", reference: "reference" }, links: { customerId: "customerId" } },
       subscription: { model: Subscription, search: ["number", "profileName", "referenceNumber"], statusField: "status", dateField: "startDate", amountField: "totalAmount", sort: { startDate: -1 },

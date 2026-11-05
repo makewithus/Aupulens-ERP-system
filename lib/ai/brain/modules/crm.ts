@@ -1,4 +1,4 @@
-import { LEAD_STATUSES } from "@/lib/ai/commandActions";
+import { LEAD_STATUSES, leadUpdateApplied } from "@/lib/ai/commandActions";
 import CrmLead from "@/models/crm/Lead";
 import CrmTask from "@/models/crm/Task";
 import CrmOpportunity from "@/models/crm/Opportunity";
@@ -43,7 +43,7 @@ export const crm: BrainModule = {
       lead: { model: CrmLead, search: ["lead_name", "company_name", "email", "phone"], statusField: "status", dateField: "createdAt",
         fields: { name: "lead_name", company: "company_name", email: "email", phone: "phone", status: "status", score: "lead_score", source: "source", nextFollowUp: "next_followup_date" },
         links: { campaignId: "campaign_id", accountId: "converted_account_id", opportunityId: "converted_opportunity_id" } },
-      opportunity: { model: CrmOpportunity, search: ["deal_name"], statusField: "stage", statusGroups: { open: { $nin: CLOSED_OPPORTUNITY_STAGES } }, dateField: "expected_close_date", amountField: "amount", sort: { expected_close_date: -1 },
+      opportunity: { model: CrmOpportunity, search: ["deal_name"], statusField: "stage", statusGroups: { open: { filter: () => ({ stage: { $nin: CLOSED_OPPORTUNITY_STAGES } }) } }, dateField: "expected_close_date", amountField: "amount", sort: { expected_close_date: -1 },
         fields: { name: "deal_name", stage: "stage", amount: "amount", probability: "probability", expectedClose: "expected_close_date", priority: "priority", nextAction: "next_action" },
         links: { accountId: "account_id", leadId: "lead_id", campaignId: "campaign_id" } },
       account: { model: CrmAccount, search: ["company_name", "industry"], statusField: "status", dateField: "createdAt",
@@ -164,6 +164,32 @@ export const crm: BrainModule = {
           type: "object",
           properties: { leadName: text("Lead name"), leadId: text(`Lead id, if known. ${REF_NOTE}`), status: { type: "string", enum: LEAD_STATUSES } },
           required: ["status"], additionalProperties: false,
+        },
+      },
+    },
+    update_lead: {
+      action: "update_lead",
+      crmPermissions: ["lead.edit", "lead.write"], // as PUT /api/crm/leads/[id]
+      async precheck(args) {
+        if (!args.leadId && !args.leadName) return { ask: "Which lead should be updated?" };
+        const fields = ["newName", "company_name", "email", "phone", "location", "industry", "priority", "source", "notes", "budget_range", "expected_timeline", "next_followup_date"];
+        return fields.some((f) => args[f]) ? undefined : { ask: "What should change on this lead?" };
+      },
+      verify: (id, args, tenantId) => leadUpdateApplied(id, args, tenantId),
+      spec: {
+        name: "update_lead",
+        description: "Change a CRM lead's details such as email, phone or company. Pass only the fields the user asked to change. For the lead's status use update_lead_status. A new value must come from the user, never be guessed.",
+        parameters: {
+          type: "object",
+          properties: {
+            leadName: text("The lead's current name"), leadId: text(`Lead id, if known. ${REF_NOTE}`),
+            newName: text("New lead name, only if renaming"), company_name: text("Company"), email: text("Email"), phone: text("Phone"),
+            location: text("Location"), industry: text("Industry"), notes: text("Notes; replaces the current notes"), budget_range: text("Budget range"), expected_timeline: text("Expected timeline"),
+            priority: { type: "string", enum: (CrmLead.schema.path("priority") as any).enumValues },
+            source: { type: "string", enum: (CrmLead.schema.path("source") as any).enumValues },
+            next_followup_date: text("YYYY-MM-DD"),
+          },
+          additionalProperties: false,
         },
       },
     },

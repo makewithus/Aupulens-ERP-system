@@ -36,7 +36,7 @@ import { createSalesQuote } from "@/lib/sales/createQuote";
 import { createJournalEntry } from "@/lib/accounting/posting";
 import CrmAccount from "@/models/crm/Account";
 import CrmOpportunity from "@/models/crm/Opportunity";
-import { createOpportunityViaRoute, createAccountViaRoute, createContactViaRoute, createSalesOrderViaRoute, createPurchaseOrderViaRoute, createGoodsReceiptViaRoute, createStockAdjustmentViaRoute, createLeaveRequestViaRoute, createProjectViaRoute, updateProjectViaRoute, createProductionOrderViaRoute, updateProductionOrderViaRoute, createAdminTaskViaRoute, updateAdminTaskViaRoute } from "@/lib/ai/brain/routeAdapter";
+import { updateLeadViaRoute, createOpportunityViaRoute, createAccountViaRoute, createContactViaRoute, createSalesOrderViaRoute, createPurchaseOrderViaRoute, createGoodsReceiptViaRoute, createStockAdjustmentViaRoute, createLeaveRequestViaRoute, createProjectViaRoute, updateProjectViaRoute, createProductionOrderViaRoute, updateProductionOrderViaRoute, createAdminTaskViaRoute, updateAdminTaskViaRoute } from "@/lib/ai/brain/routeAdapter";
 import CrmContact from "@/models/crm/Contact";
 import Product from "@/models/inventory/Product";
 import PurchaseOrder from "@/models/finance/PurchaseOrder";
@@ -51,6 +51,7 @@ import { getOnHandQuantity, checkNegativeStockGuard } from "@/lib/inventory/stoc
 /** No discounts, charges or round-off: the same totals inputs for a quote's preview and for createSalesQuote. */
 const QUOTE_TOTALS_OPTIONS = { itemLevelDiscountPercent: 0, additionalCharges: [], extraDiscount: 0, extraDiscountMode: "amount" as const, roundOff: false };
 import { isValidEmail, isValidPhone } from "@/lib/sales/customerValidation";
+import { businessDate, isValidDateOnly } from "@/lib/accounting/reportDate";
 import { validateCustomerGstin, validateCustomerPan } from "@/lib/ai/customerDraft";
 import { resolveCustomer as resolveCustomerByName, customerName as displayCustomerName, ErpToolError } from "@/lib/ai/erpQuery";
 import { safeEmitEvent } from "@/lib/aiRuntime/runtime/safeEmit";
@@ -175,6 +176,31 @@ export const COMMAND_ACTIONS: Record<string, CommandActionDef> = {
       await lead.save();
       await CrmAuditLog.create({ tenantId, user_id: userId, action: "status_changed", record_type: "Lead", record_id: lead._id, old_value: from, new_value: params.status });
       return { resultRef: String(lead._id), result: { from, to: params.status } };
+    },
+  },
+
+  // ── CRM: change a lead's details through PUT /api/crm/leads/[id] (Brain only) ─
+  update_lead: {
+    module: "crm",
+    destructive: false,
+    brainOnly: true,
+    async buildPreview(params, tenantId) {
+      await connectDB();
+      const plan = await leadUpdatePlan(params, tenantId);
+      return { summary: plan.summary, preview: { leadName: plan.leadName, changes: plan.diffs, snapshot: plan.snapshot } };
+    },
+    async execute(params, tenantId, userId) {
+      await connectDB();
+      const plan = await leadUpdatePlan(params, tenantId);
+      assertUnchanged(params.expected, plan.doc, `Lead "${plan.leadName}"`);
+      const updated = await updateLeadViaRoute(plan.leadId, plan.body, { tenantId });
+      try {
+        // Field names only: the values are personal data and the lead itself holds them.
+        await CrmAuditLog.create({ tenantId, user_id: userId, action: "updated", record_type: "Lead", record_id: plan.leadId, new_value: `${plan.leadName}: ${Object.keys(plan.body).join(", ")}` });
+      } catch (auditErr) {
+        console.error("[ai-brain] Lead updated but audit log write failed", { leadId: plan.leadId, errorType: (auditErr as Error)?.name });
+      }
+      return { resultRef: plan.leadId, result: updated };
     },
   },
 
@@ -2661,9 +2687,61 @@ export function chatActionManifest(): string {
  * resolve their own targets inside buildPreview/execute, so this is a no-op for them.
  * (Moved from app/api/ai/command/route.ts; the name is now regex-escaped so it matches literally.)
  */
+/** The lead fields the AI may change. Status has its own action; owner, score, tenant and conversion links are never editable here. */
+const LEAD_TEXT_FIELDS: Record<string, number> = { company_name: 200, location: 200, industry: 100, budget_range: 100, expected_timeline: 100, notes: 2000 };
+
+function leadUpdateBody(params: any) {
+  const body: Record<string, unknown> = {};
+  const given = (v: unknown) => typeof v === "string" && v.trim() !== "";
+  if (given(params?.newName)) body.lead_name = String(params.newName).trim().slice(0, 200);
+  for (const [field, max] of Object.entries(LEAD_TEXT_FIELDS)) {
+    if (given(params?.[field])) body[field] = String(params[field]).trim().slice(0, max);
+  }
+  if (given(params?.email)) {
+    if (!isValidEmail(params.email)) throw new CommandActionError(`"${params.email}" is not a valid email address.`);
+    body.email = String(params.email).trim();
+  }
+  if (given(params?.phone)) {
+    if (!isValidPhone(params.phone)) throw new CommandActionError(`"${params.phone}" is not a valid phone number.`);
+    body.phone = String(params.phone).trim();
+  }
+  for (const field of ["priority", "source"]) {
+    if (!given(params?.[field])) continue;
+    const allowed: string[] = (CrmLead.schema.path(field) as any).enumValues;
+    const match = allowed.find((v) => v.toLowerCase() === String(params[field]).trim().toLowerCase());
+    if (!match) throw new CommandActionError(`Lead ${field} must be one of: ${allowed.join(", ")}.`);
+    body[field] = match;
+  }
+  if (given(params?.next_followup_date)) {
+    if (!isValidDateOnly(String(params.next_followup_date))) throw new CommandActionError("The next follow-up date must be a real date in YYYY-MM-DD format.");
+    body.next_followup_date = String(params.next_followup_date);
+  }
+  return body;
+}
+
+const sameValue = (current: unknown, next: unknown) => (current instanceof Date ? current.toISOString().slice(0, 10) === next : String(current ?? "") === String(next));
+
+async function leadUpdatePlan(params: any, tenantId: string) {
+  if (!params?.leadId) throw new CommandActionError("Which lead should be updated?");
+  const doc = await CrmLead.findOne({ _id: params.leadId, tenantId });
+  if (!doc) throw new CommandActionError("Lead not found.");
+  const requested = leadUpdateBody(params);
+  const body = Object.fromEntries(Object.entries(requested).filter(([k, v]) => !sameValue(doc.get(k), v)));
+  if (!Object.keys(body).length) throw new CommandActionError(Object.keys(requested).length ? `Lead "${doc.lead_name}" already has those details.` : "Which lead details should change?");
+  const diffs = Object.entries(body).map(([field, to]) => ({ field, from: doc.get(field), to }));
+  const summary = `Update lead "${doc.lead_name}": ${diffs.map((d) => `${d.field.replace(/_/g, " ")} ${d.from ? `from "${d.from instanceof Date ? businessDate(d.from) : d.from}" ` : ""}to "${d.to}"`).join(", ")}.`;
+  return { doc, leadId: String(doc._id), leadName: doc.lead_name, body, diffs, summary, snapshot: fieldSnapshot(doc, Object.keys(body)) };
+}
+
+/** Read-back: every requested field holds the requested value. Used by the Brain's verify step. */
+export async function leadUpdateApplied(leadId: string, params: any, tenantId: string) {
+  const doc = await CrmLead.findOne({ _id: leadId, tenantId });
+  return Boolean(doc) && Object.entries(leadUpdateBody(params)).every(([k, v]) => sameValue(doc!.get(k), v));
+}
+
 export async function resolveActionParams(actionType: string, actionParams: any, tenantId: string) {
   const params = { ...actionParams };
-  if ((actionType === "update_lead_status" || actionType === "delete_lead") && !params.leadId && params.leadName) {
+  if ((actionType === "update_lead_status" || actionType === "update_lead" || actionType === "delete_lead") && !params.leadId && params.leadName) {
     const matches = await CrmLead.find({ tenantId, lead_name: new RegExp(escapeRegex(String(params.leadName)), "i") }).select("lead_name").limit(2).lean();
     if (matches.length === 0) throw new CommandActionError(`No lead named "${params.leadName}" found.`);
     if (matches.length > 1) throw new CommandActionError(`Multiple leads match "${params.leadName}". Please be more specific.`);
@@ -2689,7 +2767,7 @@ function assertUnchanged(expected: unknown, doc: any, label: string) {
   if (changed.length) throw new CommandActionError(`${label} was changed by someone else after this plan was shown (${changed.join(", ")}), so it was not applied. Ask again to see the current values.`);
 }
 /** Brain updates whose preview carries a snapshot of the values shown; the confirm refuses if they changed. */
-const SNAPSHOT_UPDATES = ["update_project", "update_production_order", "update_admin_task"];
+const SNAPSHOT_UPDATES = ["update_project", "update_production_order", "update_admin_task", "update_lead"];
 
 /** Params to store on a proposal: for record updates, pin the previewed target and its shown values so execution
  * can never hit a different record (e.g. a later same-name match) or overwrite an edit made after the preview. */
@@ -2698,6 +2776,7 @@ export function bindProposalParams(actionType: string, params: Record<string, un
     const p = preview as { customerId: string; changes: { field: string; from?: string }[] };
     return { ...params, customerId: p.customerId, expected: Object.fromEntries(p.changes.map((d) => [d.field, d.from ?? null])) };
   }
+  if (actionType === "update_lead") return { ...params, leadName: preview.leadName, expected: preview.snapshot };
   // create_production_order's run-once key is not stored here: the executor passes it (proposal id + step) in ctx.
   if (SNAPSHOT_UPDATES.includes(actionType) && preview?.snapshot) return { ...params, expected: preview.snapshot };
   return params;

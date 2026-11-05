@@ -4,8 +4,9 @@ import { COMMAND_ACTIONS, CommandActionError } from "@/lib/ai/commandActions";
 import { ErpToolError } from "@/lib/ai/erpQuery";
 import { WRITE_TOOLS, requireToolAccess, type BrainScope } from "./catalogue";
 import { STEP_REF } from "./planner";
+import { recordAiAction } from "./audit";
 
-type Step = { tool: string; args: Record<string, unknown>; summary: string; status: "pending" | "done" | "failed" | "skipped"; resultRef?: string; error?: string; isUncertain?: boolean };
+type Step = { tool: string; args: Record<string, unknown>; summary: string; status: "pending" | "done" | "failed" | "skipped"; resultRef?: string; error?: string; isUncertain?: boolean; notLogged?: boolean };
 
 const openPlanFilter = (scope: BrainScope, conversationId: string) => ({
   tenantId: scope.tenantId, userId: scope.userId, actionType: "ai_plan", "params.conversationId": conversationId, status: A.PROPOSED,
@@ -93,6 +94,11 @@ export async function confirmPlan(scope: BrainScope, conversationId: string): Pr
       }
       failedAt = i;
     }
+    // Only steps that changed something, or may have. A refusal changed nothing, and never affects the step's own result.
+    if (step.status === "done" || step.isUncertain) {
+      const logged = await recordAiAction({ scope, tool: step.tool, args: step.args, resultRef: step.resultRef, uncertain: step.isUncertain, planId: String(locked._id) });
+      if (!logged) step.notLogged = true;
+    }
   }
 
   const done = steps.filter((s) => s.status === "done").length;
@@ -115,5 +121,6 @@ export async function confirmPlan(scope: BrainScope, conversationId: string): Pr
     : hasUncertainFailure
       ? "Execution stopped with an uncertain outcome. Changes may have been saved in your workspace — please check your records before retrying:"
       : "Nothing was changed. The first step failed:";
-  return { message: `${head}\n${lines.join("\n")}`, ranAny: done > 0 };
+  const auditNote = steps.some((s) => s.notLogged) ? "\n\nThis could not be recorded in the Activity Log, so it won't appear there. Please don't repeat it." : "";
+  return { message: `${head}\n${lines.join("\n")}${auditNote}`, ranAny: done > 0 };
 }
