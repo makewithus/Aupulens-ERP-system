@@ -2,7 +2,7 @@
 
 Read this and `CLAUDE.md` before any AI Brain work. Update it after every phase.
 
-Last updated: 2026-11-05, **stabilization Phase 1 (restricted operations): COMPLETE** (B06 and B15 closed): see "Stabilization Phase 1" at the end; it supersedes older statements about role changes and stock adjustments. Branch `akshit-dev`: Phase 1 is `ab11e1ee`, B15 is `f63c7c5d` (both local, not pushed); the B06 fix and this handoff update are **uncommitted** on top, awaiting owner approval. Remotes `personal/akshit-dev` and `personal/main` are still at `7567cf0e` (checked live 2026-11-05).
+Last updated: 2026-11-05, **stabilization Phase 2 (intent routing) implemented, not yet verified on Preview**; **Phase 1 (restricted operations) COMPLETE**. See "Stabilization Phase 1" and "Stabilization Phase 2" at the end; they supersede older statements about role changes and stock adjustments. Branch `akshit-dev`: `ab11e1ee` (Phase 1), `f63c7c5d` (B15), `090287ca` (B06), all local, not pushed; the Phase 2 change is **uncommitted** on top. Remotes `personal/akshit-dev` and `personal/main` were at `7567cf0e` when last checked (2026-11-05).
 
 ## Objective
 ONE central Brain for the whole Aupulens ERP (Sales, CRM, Finance, Inventory, Purchasing, Manufacturing, HR, Projects, Admin, future modules). Users read, combine, create and update data across modules in natural language, including multi-step requests. The Brain acts as the logged-in user: tenant isolation, role/module permissions, existing business logic, validation, confirmation, run-once, verification and audit always apply. No raw DB access. Nothing is enabled by default: every capability is individually reviewed and registered. DELETE stays disabled unless approved per tenant; money, deletes, role and settings changes always need explicit confirmation.
@@ -63,7 +63,8 @@ ONE central Brain for the whole Aupulens ERP (Sales, CRM, Finance, Inventory, Pu
 | 6 Manufacturing batch 2: edit draft production orders (`update_production_order`) | **Done, uncommitted.** Review pass added the stage guard; Manufacturing tests 39/39 |
 | 6 Admin read (`admin_lookup`) and write (`create_admin_task`, `update_admin_task`) | **Done, uncommitted.** `brain.test.ts` 208/208; `commandActions`, `actionManifest`, `adminAiRouteGating` 38/38; type check 0 errors |
 | 7 Polish: conversation memory, plan card UI, autonomy settings, real-model pilot | Pending (pilot recommended now: Sales + CRM is usable) |
-| Stabilization Phase 1 (2026-11-05): restricted operations refused on every AI path; Brain stock adjustments removed; chat-started finance runtime runs draft-only; salary, compensation and bank details refused and removed from the legacy HR context | **Complete.** Commits `ab11e1ee` + `f63c7c5d` (local, not pushed); B06 uncommitted. See "Stabilization Phase 1" |
+| Stabilization Phase 1 (2026-11-05): restricted operations refused on every AI path; Brain stock adjustments removed; chat-started finance runtime runs draft-only; salary, compensation and bank details refused and removed from the legacy HR context | **Complete.** Commits `ab11e1ee`, `f63c7c5d`, `090287ca` (local, not pushed). See "Stabilization Phase 1" |
+| Stabilization Phase 2 (2026-11-05): parser routing for B01, B05, B09, B18 | **Implemented, uncommitted.** Focused tests pass; Preview and real-model checks still needed. See "Stabilization Phase 2" |
 
 ## What the Brain can do today
 - **Reads:**
@@ -1210,13 +1211,13 @@ Findings: (1) `delete_lead` contradicted B15 and (2) bypassed `lead.delete` and 
 ### Commit and deployment state (2026-11-05)
 - `ab11e1ee` "feat(ai): stabilization Phase 1 -- enforce server-side exclusions for restricted operations" on `akshit-dev`, **local only** (19 files: the Phase 1 code, tests, this handoff and the client Excel report).
 - `f63c7c5d` "feat(ai): stabilization Phase 1 follow-up -- disable lead deletion across all AI paths (B15)" on `akshit-dev`, **local only** (7 files: `lib/ai/commandActions.ts`, `lib/ai/erpIntent.ts`, `app/api/ai/command/route.ts`, `docs/AI_BRAIN_HANDOFF.md`, `tests/ai/brain.test.ts`, `tests/ai/erpIntent.test.ts`, `tests/ai/actionManifest.test.ts`). Working tree was clean at the start of the 2026-11-05 review.
-- **Uncommitted on top (B06, awaiting owner approval):** `app/api/hr/ai-assistant/route.ts`, `lib/ai/erpIntent.ts`, `tests/ai/erpIntent.test.ts`, `tests/ai/hrAiRouteGating.test.ts`, `docs/AI_BRAIN_HANDOFF.md`. No untracked files.
+- `090287ca` "feat(ai): stabilization Phase 1 close -- refuse salary and bank details on AI paths (B06)" on `akshit-dev`, **local only** (5 files: `app/api/hr/ai-assistant/route.ts`, `lib/ai/erpIntent.ts`, `tests/ai/erpIntent.test.ts`, `tests/ai/hrAiRouteGating.test.ts`, this handoff). Working tree clean after the commit.
 - `CLAUDE.md` is **git-ignored** (`.gitignore` line 55): its Phase 1 guardrail exists only on this machine. The same rules are recorded in this handoff ("Owner decisions").
 - Secrets / production check: no env, Vercel, middleware, auth, package or script files changed in `ab11e1ee`, `f63c7c5d` or the B06 change; `.env` and `.env.qa-credentials.local` are git-ignored; no credentials or connection strings found (the only scan hit is a test-user fixture password).
 - Deploy rules: push `akshit-dev` to `personal` = Vercel **Preview** only (safe). Push to `personal main` = the client's test site (production) — only after a Preview re-test and owner approval. Never push to `origin` (makewithus).
 
 ### Owner actions pending
-1. Approve the commit of the B06 fix and this handoff on `akshit-dev` (no push needed for Phase 2 work).
+1. Approve the Phase 2 commit on `akshit-dev` (see "Stabilization Phase 2").
 2. Remove `AI_BRAIN_TRACE` from Production in Vercel (Settings → Environment Variables).
 3. When ready: push `akshit-dev` to `personal` and re-test the 28 client prompts on the Preview URL with `featureFlags.ai_brain` on a **test** workspace only (the client workspace stays off).
 
@@ -1227,7 +1228,7 @@ Findings: (1) `delete_lead` contradicted B15 and (2) bypassed `lead.delete` and 
 | Phase | Client cases | Status |
 |---|---|---|
 | 1 Security / restricted operations | B06, B07, B15 (intentionally disabled by owner decision; differs from the client's expected delete/archive), B16, B22, B23, B24, B25 | **Fixed** (not deployed) |
-| 2 Intent routing | B01 overdue total, B03 employees vs users, B05 lead-email misroute, B09 cash + receivables, B18 stock value / low stock | To do (next) |
+| 2 Intent routing | B01 overdue total, B05 lead-email misroute, B09 cash + receivables, B18 stock value / low stock: parser fixed, see "Stabilization Phase 2". B03: already reaches the Brain, needs a real-model re-test | **Implemented, not verified on Preview** |
 | 3 Data accuracy | B02 open opportunities, B08 purchase orders, finance / manufacturing figures, supplier links, receivables ₹0 vs Sales | To do |
 | 4 CRUD | B05 lead update, B14 project status (B15 delete stays disabled by owner decision) | To do |
 | 5 Audit | B28 AI actions not in Activity Logs | To do |
@@ -1235,7 +1236,38 @@ Findings: (1) `delete_lead` contradicted B15 and (2) bypassed `lead.delete` and 
 | Unverified | B13, B14, B19 may already work with the Brain on (live lookups, `update_project`, routing fix `7567cf0e`) | Re-test on Preview |
 
 ### Next task for a new conversation
-1. Read `CLAUDE.md` and this section. Do not redo Phase 1.
-2. If the B06 change is still uncommitted, commit only with owner approval. Nothing else from Phase 1 is pending.
-3. Phase 2 (intent routing) needs owner approval before it starts. Parser results for the client prompts (2026-11-05): B01 `count` (drops the total; the Hinglish B17 prompt gets `search`, which shows both), B05 `customer_field_update` with customer "lead CLOUD-TEST-AI-LEAD-01", B09 customer `search`, B18 product `count`. B02, B03, B08 and B19 return null, so they already reach the Brain where it is enabled and need a real-model re-test, not a parser change.
-4. Smallest Phase 2 scope: fix those four parser outcomes in `parseErpIntent` only (B01 to the path that returns count and total; B05, B09, B18 yield to the Brain), with client-prompt tests in `erpIntent.test.ts`. No CRUD or data fixes: B05's lead email update is Phase 4. Re-test on the Preview deployment with `featureFlags.ai_brain` on a test workspace only.
+Phase 1 is finished; do not redo it. Continue from "Stabilization Phase 2" below.
+
+## Stabilization Phase 2: intent routing (2026-11-05)
+
+### Scope and result
+All changes are in `parseErpIntent` (`lib/ai/erpIntent.ts`) with tests in `tests/ai/erpIntent.test.ts`. No other code changed.
+| Client case | Before | Now |
+|---|---|---|
+| B01 | `count`: 39, no total | `search` when a count of **overdue or unpaid** invoices also asks for a total amount or "how much". That path (used by Hinglish B17, correct in the client test) adds "Total outstanding" (`erpAssistant.ts:772`). Other statuses stay `count`, because that path shows no total for them. |
+| B05 | `customer_field_update` for "lead X" | `null`: goes to the Brain or legacy chat. **Routing only: the lead email is not updated.** The field update is Phase 4. An explicit "customer Lead Industries" stays a customer update. |
+| B09 | Customer list | `null` when a customer question mentions cash, bank balance, receivable, payable, owe or baaki/bakaya. Whether the figures are correct is Phase 3. |
+| B18 | Product count only | `null` when a product question mentions stock or inventory value. "low stock" alone is unchanged. Whether the figures are correct is Phase 3. |
+| B02, B03, B08, B19 | `null` | Unchanged, pinned by tests. Their answers depend on the Brain planner and were not tested here. |
+
+### Tests (actually run, 2026-11-05, after the change)
+- `erpIntent.test.ts` 196/196 (14 new, using the client prompts of B01, B02, B03, B05, B08, B09, B18, B19, plus B17 and unaffected customer and product flows). `tsc --noEmit` 0 errors; ESLint 0 errors on the 2 changed files.
+- Before/after parser diff over 11,680 string literals from `tests/` (no database): 8 outcomes changed, 7 the intended prompts above, 1 a finance test title that is not a prompt and is not parsed in that test. A first attempt at this sweep was invalid (its extraction missed known changes) and was discarded; the valid run included controls for B01 and B09 (2/2 found).
+- Not run: `brain.test.ts`, the DB-backed assistant files (`customerUpdate`, `customerCountFixtures`, `revenueReconciliation`, others; no database on this machine), full suite, browser, Preview, real model.
+
+### Known limits
+- **Brain off (the client workspace today):** B05, B09 and B18 fall to the legacy chat, not the Brain. B18 loses its correct product count there and depends on the legacy reply. B01 works with the Brain on or off.
+- **Command Center runs first for "update" prompts:** the sidebar sends messages containing an action verb to `/api/ai/command`, which uses its own model dispatcher, not this parser. B05 from the sidebar can therefore still be sent to `update_customer` by the model and fail on the name; that was not tested. Check on Preview; the fix belongs with Phase 4 if it reproduces.
+- A customer literally named "Lead …" without the word "customer" no longer uses the customer update flow.
+
+### Needs Preview verification (real model, test workspace with `featureFlags.ai_brain`; never the client workspace)
+- B01: shows 39 and ₹2,69,100 (the parser is tested; the rendered reply is not).
+- B03: the planner uses HR employees, not login users, and answers leave today.
+- B09, B18: the Brain answers each part.
+- B02, B08, B19: the Brain's answers (their filters and totals may be Phase 3).
+- B05: what the sidebar actually does (see limits above); no record may change.
+
+### Next task for a new conversation
+1. Read `CLAUDE.md` and this section.
+2. Commit the Phase 2 change only with owner approval. Push `akshit-dev` to `personal` only with owner approval, then run the Preview list above.
+3. Do not start Phase 3 until the owner approves it. Use the Preview results to decide what Phase 3 must fix.

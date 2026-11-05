@@ -290,6 +290,8 @@ export function parseErpIntent(text: string, now = new Date(), context?: ErpInte
 
   // Existing-customer field updates
   const fieldUpdate = extractCustomerFieldUpdate(q);
+  // B05: a lead isn't a customer; the customer update flow must not take it (the lead field update itself is Phase 4).
+  if (/^leads?\s/i.test(fieldUpdate?.customer ?? "") && !/\b(?:customer|client)\s+leads?\b/i.test(q)) return null;
   // "mail for him is …" while a customer draft is open is about the draft, which the draft branch below handles.
   if (fieldUpdate && !(fieldUpdate.customer === null && context?.pendingCustomerProposalId)) return { type: "customer_field_update", ...fieldUpdate };
 
@@ -432,6 +434,10 @@ export function parseErpIntent(text: string, now = new Date(), context?: ErpInte
 
   if (!entity) return null;
 
+  // B09 / B18: finance and stock-value questions only name a customer or product; a record list can't answer them, so the Brain does.
+  if (entity === "customer" && /\b(?:cash|bank balance|receivables?|payables?|owes?|baaki|bakaya)\b/i.test(q)) return null;
+  if (entity === "product" && /\b(?:stock|inventory) value\b|\bvalue of (?:the |our )?(?:stock|inventory)\b/i.test(q)) return null;
+
   const query: Partial<ErpQuery> = { entity, operation: /\b(?:how many|count|number of)\b/i.test(q) ? "count" : "search" };
   if (entity === "invoice") {
     if (/\boverdue\b/i.test(q)) query.status = "overdue";
@@ -441,6 +447,8 @@ export function parseErpIntent(text: string, now = new Date(), context?: ErpInte
     if (/\b(?:biggest|largest|highest)\b/i.test(q)) Object.assign(query, { status: "issued", sort: "amount_desc", limit: 1 });
     if (/\b(?:smallest|lowest)\b/i.test(q)) Object.assign(query, { status: "issued", sort: "amount_asc", limit: 1 });
   }
+  // B01: "how many ... and the total amount" needs the search path, which adds the total to overdue and unpaid results.
+  if (query.operation === "count" && (query.status === "overdue" || query.status === "unpaid") && /\btotal\b.{0,30}\b(?:amount|value|outstanding|due|balance)\b|\bhow much\b/i.test(q)) query.operation = "search";
   const forCustomer = q.match(/\bfor\s+(.+?)[?.!]?$/i)?.[1];
   if (forCustomer && ["invoice", "quote", "sales_order"].includes(entity)) query.customer = forCustomer.trim();
   if (entity === "customer" && query.operation === "search") {

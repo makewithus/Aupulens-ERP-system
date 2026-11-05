@@ -32,6 +32,42 @@ describe("ERP intent and financial validation", () => {
     it("an explicit entity overrides context", () =>
       expect(parseErpIntent("how many customers do we have?", new Date(), ctx)).toEqual({ entity: "customer", operation: "count" }));
   });
+  describe("Phase 2 routing of the client's prompts", () => {
+    it("B01: overdue count plus total uses the search path that adds the total, like Hinglish B17", () => {
+      for (const text of ["how many invoices are overdue and what is the total overdue amount?", "mere kitne invoices overdue hai aur total kitna paisa baaki hai?", "how many unpaid invoices and how much is due?"]) {
+        expect(parseErpIntent(text)).toMatchObject({ entity: "invoice", operation: "search" });
+      }
+    });
+    it("B01: a plain count stays a count", () => {
+      for (const [text, status] of [["how many invoices are overdue?", "overdue"], ["how many paid invoices and what is the total amount?", "paid"]]) {
+        expect(parseErpIntent(text)).toMatchObject({ entity: "invoice", operation: "count", status });
+      }
+      expect(parseErpIntent("how many invoices in total?")).toMatchObject({ entity: "invoice", operation: "count" });
+    });
+    it.each([
+      ["B05", "update the email of lead CLOUD-TEST-AI-LEAD-01 to aitest.lead02@example.com"],
+      ["B05", "change lead Acme Prospect's phone to 9876543210"],
+      ["B09", "what is our cash balance and how much do customers owe us in total?"],
+      ["B09", "how much does customer Acme owe?"],
+      ["B09", "customers ka total baaki kitna hai?"],
+      ["B18", "how many products do we have in inventory, what is the total stock value, and are any items low on stock?"],
+      ["B18", "what is the value of our stock?"],
+      ["B02", "how many open opportunities do we have in CRM and what is the total pipeline value?"],
+      ["B03", "how many employees do we have and how many are on leave today?"],
+      ["B08", "how many purchase orders do we have, how many are approved and what is their total value?"],
+      ["B19", "which manufacturing orders are in production right now and what quantity is each?"],
+    ])("%s reaches the Brain: %s", (_id, text) => {
+      expect(parseErpIntent(text)).toBeNull();
+    });
+    it("customer and product flows that aren't affected keep their routing", () => {
+      expect(parseErpIntent("update the email of customer Acme to a@b.com")).toMatchObject({ type: "customer_field_update", customer: "Acme" });
+      expect(parseErpIntent("update the email of customer Lead Industries to a@b.com")).toMatchObject({ type: "customer_field_update", customer: "Lead Industries" });
+      expect(parseErpIntent("list customers")).toMatchObject({ entity: "customer", operation: "search" });
+      expect(parseErpIntent("how many products do we have?")).toMatchObject({ entity: "product", operation: "count" });
+      expect(parseErpIntent("how many customers do we have?")).toMatchObject({ entity: "customer", operation: "count" });
+    });
+  });
+
   describe("excluded operations (owner decision: refused by rule)", () => {
     it.each([
       // Role changes, in every phrasing the old role flow understood (B07).
