@@ -74,7 +74,7 @@ export const inventory: BrainModule = {
     inventory_summary: {
       spec: {
         name: "inventory_summary",
-        description: "Inventory totals, the same figures as the Inventory dashboard: product count, total stock value (on-hand quantity × standard price), how many products are low on stock, and the lowest ones by name. Low means a stock record at or below lowStockThreshold; a product with no stock record at all is not counted. productCount 0 means nothing is recorded yet: say that, and never call stock healthy. Use for valuation and 'what is running low' questions.",
+        description: "Inventory totals, the same figures as the Inventory dashboard: product count, total stock value (on-hand quantity × standard price), how many products are low on stock, and the lowest ones by name. Low means a stock record at or below lowStockThreshold; a product with no stock record at all is not counted. productCount 0 means nothing is recorded yet: report the three zeros and say stock health can't be assessed. Never call stock healthy. Use for valuation and 'what is running low' questions.",
         parameters: { type: "object", properties: {}, additionalProperties: false },
       },
       async run(_args, scope) {

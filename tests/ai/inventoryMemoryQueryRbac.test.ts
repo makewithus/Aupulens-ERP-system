@@ -22,6 +22,7 @@ vi.mock("@/auth", () => ({ auth: h.auth }));
 vi.mock("@/lib/db", () => ({ default: async () => {} }));
 vi.mock("@/lib/ai/erpAssistant", () => ({ tryErpAssistant: async () => null }));
 vi.mock("@/lib/ai/tenantAi", () => ({ resolveTenantAiSettings: async () => ({ tier: "x", aiSettings: {} }), callClaudeForTenant: h.provider }));
+vi.mock("@/lib/inventory/summaryMetrics", () => ({ LOW_STOCK_THRESHOLD: 5, inventoryMetrics: async () => ({ productCount: 1, totalValue: 0, lowStockCount: 0, lowestStock: [] }) }));
 vi.mock("@/models/inventory/Product", () => h.model());
 vi.mock("@/models/inventory/Batch", () => h.model());
 vi.mock("@/models/inventory/Warehouse", () => h.model());

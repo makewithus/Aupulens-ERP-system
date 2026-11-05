@@ -46,7 +46,7 @@ Working document: update it with every batch. Status comes from the code and fro
 | B10 | Session expiry | **Open** | Investigate |
 | B11, B20, B21 | Projects, MOs, users | Previously correct | Regression |
 | B13, B14 | Read back and update project | Brain tools exist; **not verified** | Preview |
-| B18 | Inventory summary and empty state | Code and Test; **Preview reply pending** | Preview |
+| B18 | Inventory summary and empty state | Preview found a false "healthy"; fixed, DB; **re-test on Preview** | Preview |
 | B19 | MOs in production | Previously correct | Regression |
 | B26, B27 | Tenant isolation | DB | Preview |
 | B28 | AI actions in Activity Log | Built, DB; Brain plans only | Preview; decide on other AI write paths |

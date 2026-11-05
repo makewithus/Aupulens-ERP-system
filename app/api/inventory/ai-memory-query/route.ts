@@ -15,6 +15,8 @@ import Customer from "@/models/sales/Customer";
 import { resolveTenantAiSettings, callClaudeForTenant } from "@/lib/ai/tenantAi";
 import { tryErpAssistant } from "@/lib/ai/erpAssistant";
 import { moduleRoles } from "@/lib/ai/commandAccess";
+import { summaryReply } from "@/lib/ai/brain/summaryReplies";
+import { inventoryMetrics, LOW_STOCK_THRESHOLD } from "@/lib/inventory/summaryMetrics";
 import { INVENTORY_LOOKUP_ROLES } from "@/lib/ai/inventoryMemoryFlow";
 import {
   PRODUCT_STATUS_VALUES,
@@ -676,8 +678,13 @@ Rules:
 
       const forWhom = extracted.nameQuery ? ` matching "${extracted.nameQuery}"` : "";
       let message2: string;
-      if (total === 0) {
-        message2 = `No active reorder alerts${forWhom}${statusFilter ? ` for ${statusFilter.replace(/_/g, " ")}` : ""} right now — stock levels look healthy.`;
+      if (total === 0 && !extracted.nameQuery && (!statusFilter || statusFilter === "low_stock")) {
+        // No alert says nothing about stock on its own: these rows are separate from products, so answer from the dashboard's figures.
+        const metrics = await inventoryMetrics(tenantId).catch(() => null); // without figures, say only what is known
+        const figures = metrics && summaryReply("inventory_summary", { productCount: metrics.productCount, stockValue: metrics.totalValue, lowStockCount: metrics.lowStockCount, lowStockThreshold: LOW_STOCK_THRESHOLD, lowestProducts: [] });
+        message2 = !metrics ? "No active reorder alerts right now." : metrics.productCount ? `No active reorder alerts right now. ${figures}` : figures!;
+      } else if (total === 0) {
+        message2 = `No active reorder alerts${forWhom}${statusFilter ? ` for ${statusFilter.replace(/_/g, " ")}` : ""} right now.`;
       } else {
         const lines = alerts.slice(0, 10).map((a: any) => {
           const isOut = a.quantity === 0;

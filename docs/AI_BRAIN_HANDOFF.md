@@ -1715,3 +1715,12 @@ B02: path 3 had no "open" concept, so it counted all 18. B08: path 3 obeyed the 
 **B05:** `COMMAND_ACTIONS.update_lead` (`brainOnly`) calls `PUT /api/crm/leads/[id]` through `updateLeadViaRoute`, with a body built from an allowlist. It uses the existing plan snapshot, so a confirm is refused if the record changed after the plan was shown. `leadUpdateApplied` compares each saved value. **The refusal is kept** wherever the Brain is off. With the Brain on, `tryErpAssistant` routes to the Brain and `/api/ai/command` returns `unknown` so the Sidebar reaches the role's assistant. Clearing a field isn't supported.
 
 **Tests:** `tests/ai/brainLeadUpdate.testdb.test.ts`. Real model and Preview not run.
+
+## Read-only database findings (2026-11-05, owner-approved reads only, nothing written)
+
+Connection: `MONGODB_URI` in `.env`, database `Aupulens-erp`. Its 8 POs match the Preview figures exactly (₹13,21,600; ₹6,13,600 approved; ₹7,08,000 posted), and they are in `default-tenant`, "Aupulens Workspace", the workspace the client tested. So Preview very likely shares the client's data.
+
+- **Vendors:** all 8 `partnerId` values are ObjectIds, `6adfce5e086ae017a35af9b7` to `...be`, consecutive, created about 5 seconds before the POs were dated. None matches a `customers` or `vendors` record in any workspace. Orphaned references, most likely invented when the POs were seeded. The workspace has 3 customers and 0 vendors. Never relink automatically.
+- **Brain:** `default-tenant` has plan `enterprise`, no `overrides.featureFlags`, and the plan has no flags, so `ai_brain` is off. This is why B05 refuses. The only workspace with `ai_brain` is `qa-aupulens-ai` (active, 10 users, 5 leads, 8 products).
+- **Dates:** `dateOrder` for PO/2026/0001 is `2026-10-21T22:04:19Z`, 22 Oct 03:34 IST, which confirms the IST fix.
+- `default-tenant` has 0 products and 1 lead named CLOUD-TEST-AI-LEAD-01. `AI_BRAIN_ENABLED` for Preview was not checked.

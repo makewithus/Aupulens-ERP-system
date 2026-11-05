@@ -41,7 +41,7 @@ export function summaryReply(tool: string, row: Record<string, any>): string {
     return lines.join("\n");
   }
   if (tool === "inventory_summary") {
-    if (!row.productCount) return "No inventory products are recorded in this workspace yet, so there is no stock value or low-stock position to assess.";
+    if (!row.productCount) return `Products: 0\nStock value: ${currency(row.stockValue)}\nLow-stock products: ${row.lowStockCount}\nStock health: can't be assessed, because no inventory products are recorded.`;
     const lowest = row.lowestProducts.map((p: any) => `- ${p.name}: ${p.onHand}`).join("\n");
     return `${plural(row.productCount, "product")}, total stock value ${currency(row.stockValue)}, ${row.lowStockCount} low on stock (${row.lowStockThreshold} or fewer on hand).${lowest ? `\n\nLowest:\n${lowest}` : ""}`;
   }

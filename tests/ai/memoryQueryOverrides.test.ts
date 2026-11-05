@@ -91,11 +91,10 @@ describe("ai-memory-query overrides when the Brain declines", () => {
       expect(h.callModel).toHaveBeenCalledTimes(1); // the extraction only
     });
 
-    it("zero products says nothing is recorded, never healthy or ₹0", async () => {
+    it("zero products gives the three zeros and says health can't be assessed", async () => {
       h.runReadTool.mockResolvedValue({ rows: [{ productCount: 0, stockValue: 0, lowStockCount: 0, lowStockThreshold: 5, lowestProducts: [] }] });
       const body = await ask("what is the total stock value?", { authoritativeOnly: true });
-      expect(body.message).toMatch(/No inventory products are recorded/);
-      expect(body.message).not.toMatch(/₹|healthy/i);
+      expect(body.message).toBe("Products: 0\nStock value: ₹0\nLow-stock products: 0\nStock health: can't be assessed, because no inventory products are recorded.");
     });
   });
 
