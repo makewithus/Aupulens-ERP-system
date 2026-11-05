@@ -1,3 +1,4 @@
+import { recordAiAction } from "@/lib/ai/brain/audit";
 import { requireWorkspaceModuleAccess } from "./commandAccess";
 import { createHash } from "crypto";
 import Product from "@/models/inventory/Product";
@@ -154,6 +155,7 @@ export async function confirmQuoteDraft(scope: Scope, proposalId: string) {
     if (changed.length) throw new ErpToolError("PRICE_CHANGED", "Product details or pricing changed. Please request a new draft and review the updated total.", 409);
     const quote = await createSalesQuote(scope.tenantId, scope.userId, { customerId: params.customerId, lineItems: [params.line], status: "draft" }, proposalId);
     await AiCommandProposal.updateOne(filter, { $set: { status: A.EXECUTED, resultRef: String(quote._id), executedAt: new Date() } });
+    await recordAiAction({ scope, tool: "create_quote", args: { name: quote.quoteNumber }, resultRef: String(quote._id), planId: proposalId });
     return quote;
   } catch (error) {
     // Releasing the claim is safe: a persisted quote is discovered first on retry and the unique index prevents duplication.

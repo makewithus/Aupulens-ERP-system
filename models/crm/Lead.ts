@@ -39,7 +39,7 @@ const LeadSchema = new Schema<ILead>({
   email: { type: String },
   source: { 
     type: String, 
-    enum: ['Organic Search','Paid Ads','Referral','Event','Social Media','Direct Website','Outbound Calling','Partner Channel','Repeat Customer','Website Form','WhatsApp','Email Import','CSV Import','Chatbot','Manual Entry','Other'] 
+    enum: ['Organic Search','Paid Ads','Referral','Event','Social Media','Direct Website','Outbound Calling','Partner Channel','Repeat Customer','Website Form','WhatsApp','Email Import','CSV Import','Chatbot','Manual Entry','AI Copilot','Other'] 
   },
   owner_id: { type: Schema.Types.ObjectId, ref: 'User', required: true },
   status: { 

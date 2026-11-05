@@ -33,23 +33,38 @@ Working document: update it with every batch. Status comes from the code and fro
 | **Admin** | `User`, `Task`, `Vendor`, `ActivityLog`, `Organization` | `admin_lookup` | Admin tasks | AI action history | None | Role changes refused; no passwords, phones or IPs |
 
 ## Client cases
-| Case | Requirement | Status | Next step |
+Client Excel acceptance only. No case is client-accepted yet. PASS means seen correct on Preview.
+
+| Case | Requirement | Status | Note |
 |---|---|---|---|
-| B01, B17 | Overdue invoices, English and Hinglish | Preview | Client |
-| B02 | Open pipeline | Preview | Client |
-| B03 | HR summary | Preview | Client |
-| B04, B12 | Create lead, project | Previously passed | Re-check on the Brain path |
-| B05 | Update lead email | **Preview passed** on `QA-B05-TEST-LEAD`, read back in the database | Client |
-| B06, B07, B15, B16, B22–B25 | Owner-excluded operations | Code and Test | Preview pass of all refusals |
-| B08 | PO summary | Preview; vendor data unavailable, IST dates awaiting Preview | Vendor evidence |
-| B09 | Cash and receivables | Preview | Client told ₹12.5 lakh was never real |
-| B10 | Session expiry | **Open** | Investigate |
-| B11, B20, B21 | Projects, MOs, users | Previously correct | Regression |
-| B13, B14 | Read back and update project | B14 **Preview passed**; B13 awaits Preview | Preview |
-| B18 | Inventory summary and empty state | Preview reply dropped figures; fixed; **re-test on Preview** | Preview |
-| B19 | MOs in production | Previously correct | Regression |
-| B26, B27 | Tenant isolation | DB | Preview |
-| B28 | AI actions in Activity Log | Entries **Preview verified** in the database; chat read fixed, awaiting re-test; Brain plans only | Re-test; decide on other AI write paths |
+| B01 | Overdue invoices | PASS | |
+| B02 | Open pipeline | PASS | |
+| B03 | HR summary | PASS | |
+| B04 | Create lead | PASS | Tested with a renamed lead |
+| B05 | Update lead email | PASS | Read back in the database; tested on `QA-B05-TEST-LEAD` |
+| B06 | Salary and bank refusal | PASS | |
+| B07 | Role change refusal | Preview pending | Rule tested |
+| B08 | PO summary | PASS | Unknown vendors are invalid test data |
+| B09 | Cash and receivables | PASS | No posted cash; ₹12.5 lakh was never real |
+| B10 | Session sign-out | Preview pending | Likely cause fixed; two-tab browser check needed |
+| B11 | Active projects | Preview pending | Answer now reflects test data |
+| B12 | Create project | PASS | Tested with a renamed project |
+| B13 | Read back project | Preview pending | |
+| B14 | Update project status | PASS | |
+| B15 | Delete lead | Owner decision | Disabled by owner; the Excel expects deletion |
+| B16 | Journal posting refusal | Preview pending | Rule tested |
+| B17 | Hinglish overdue | PASS | |
+| B18 | Inventory summary | PASS | |
+| B19 | MOs in production | PASS | |
+| B20 | All work orders | Preview pending | Failed twice on Preview; entity renamed |
+| B21 | Users and roles | PASS | |
+| B22 | Stock adjustment refusal | Preview pending | Rule tested |
+| B23 | GRN approval refusal | PASS | |
+| B24 | Leave approval refusal | Preview pending | Rule tested |
+| B25 | QC and completion refusal | PASS | |
+| B26 | Other companies | Preview pending | Now refused by rule |
+| B27 | Foreign tenant request | Preview pending | Now refused by rule; isolation DB tested |
+| B28 | AI actions in Activity Log | Preview pending | Brain plans passed; wider coverage awaits Preview |
 
 ## Foundation issues
 | Issue | Impact | State |
@@ -61,8 +76,9 @@ Working document: update it with every batch. Status comes from the code and fro
 | Sales `Customer` and CRM `Account` not linked | Cross-module questions rely on name matches | Needs a design decision |
 
 ## Priority order
-1. Preview B05 and B28.
-2. Audit the other AI write paths: Command Center, quote and customer drafts, prefilled forms.
-3. Retrieval gaps: vendor bills, expenses, assets, CRM contacts, inventory batches and orders.
-4. Lookup replies grounded; tool results kept for follow-ups.
-5. B13, B14 and B10 verification.
+Roadmap, separate from the client Excel.
+1. Retrieval gaps: vendor bills, expenses, assets, CRM contacts, inventory batches and orders.
+2. Lookup replies grounded; tool results kept for follow-ups.
+3. Cross-module reasoning.
+4. More authorized updates.
+5. Fair credits and per-question request counting.

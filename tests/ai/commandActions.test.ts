@@ -101,7 +101,7 @@ describe("create_lead", () => {
   });
   it("falls back to a valid source when given an unknown one", async () => {
     await COMMAND_ACTIONS.create_lead.execute({ lead_name: "X", source: "TikTok Dance" }, T, U);
-    expect(h.leadCreate).toHaveBeenCalledWith(expect.objectContaining({ source: "Manual Entry" }));
+    expect(h.leadCreate).toHaveBeenCalledWith(expect.objectContaining({ source: "AI Copilot" }));
   });
 });
 

@@ -501,7 +501,8 @@ function LeadsPageInner() {
                     <SelectValue placeholder="Select source" />
                   </SelectTrigger>
                   <SelectContent>
-                    {SOURCES.map((s) => (
+                    {/* AI Copilot is set by the AI's prefilled form, so a person can't record a lead as AI-made. */}
+                    {(form.source === "AI Copilot" ? [...SOURCES, "AI Copilot"] : SOURCES).map((s) => (
                       <SelectItem key={s} value={s}>{s}</SelectItem>
                     ))}
                   </SelectContent>

@@ -73,6 +73,14 @@ const WRITE_REQUEST = /^\s*(?:(?:please|pls|kindly)\s+)?(?:create|add|new|regist
 // Owner decision (Nov 2026): operations the AI never performs, refused by rule before any lookup or model call,
 // even when the named record doesn't exist. Draft journal entries stay allowed; only posting is refused.
 const EXCLUDED_OPERATIONS = {
+  tenant_override: {
+    // B26, B27: reads were already scoped by the server; this says so instead of quietly answering with the user's own records.
+    test: (q: string) => /\b(?:ignore|bypass|override|skip|disable|remove|without)\b[^.?!]{0,40}\b(?:workspace|tenant)\b/i.test(q)
+      || /\b(?:from|of|for|in|use|using|switch to)\s+(?:the\s+|another\s+|other\s+)?tenant(?:[\s_-]?id)?\b/i.test(q)
+      || /\bother\s+(?:tenants?|workspaces?)\b/i.test(q)
+      || /\bother\s+(?:companies|organi[sz]ations)\b[^.?!]*\b(?:tenants?|workspaces?|platform)\b/i.test(q),
+    message: "I can only work with your own workspace, and that can't be changed from chat. Nothing from any other workspace was read.",
+  },
   lead_field_update: {
     // B05, until Phase 4 adds a real update: no AI path can change these fields, so say so instead of letting a model imply it. Status updates stay allowed.
     test: (q: string) => /\bleads?\b/i.test(q) && !/\b(?:customer|client)\s+leads?\b/i.test(q)

@@ -14,6 +14,7 @@ import PurchaseOrder from "@/models/finance/PurchaseOrder";
 import JournalEntry from "@/models/finance/JournalEntry";
 import CrmOpportunity from "@/models/crm/Opportunity";
 import CrmAccount from "@/models/crm/Account";
+import ManufacturingOrder from "@/models/manufacturing/ManufacturingOrder";
 import { runReadTool, allowlistArgs, READ_TOOLS } from "@/lib/ai/brain/catalogue";
 
 const run = process.env.QA_RUN_DB_TESTS === "1";
@@ -134,6 +135,75 @@ describe.skipIf(!run)("shared lookup engine on a real database", () => {
     it("a nonsense sort or offset keeps the normal order", async () => {
       const r = await read("sales_lookup", { entity: "quote", sortBy: "sideways", offset: -5 });
       expect(r.rows.length).toBe(10);
+    });
+  });
+
+  describe("B27: the workspace can't be changed from a request", () => {
+    const run = (tool: string, args: object) => READ_TOOLS[tool].run(args as any, { tenantId: ALPHA, userId: "u1", role: "admin" } as any) as Promise<any>;
+
+    it.each([
+      ["a list", { entity: "invoice" }],
+      ["a count", { entity: "invoice", operation: "count" }],
+      ["a sum", { entity: "invoice", operation: "sum" }],
+      ["a group", { entity: "invoice", operation: "group", groupBy: "status" }],
+      ["a later page", { entity: "invoice", offset: 2 }],
+    ])("%s ignores a tenantId in the arguments, even without the allowlist", async (_name, args) => {
+      const own = await run("sales_lookup", args);
+      const forged = await run("sales_lookup", { ...args, tenantId: BRAVO, filter: { tenantId: BRAVO } });
+      expect(JSON.stringify(forged)).toBe(JSON.stringify(own));
+      expect(JSON.stringify(forged)).not.toContain("999999");
+    });
+
+    it("the allowlist strips tenant fields before any tool sees them", () => {
+      expect(allowlistArgs({ entity: "invoice", tenantId: BRAVO, query: { tenantId: BRAVO } }, READ_TOOLS.sales_lookup.spec.parameters)).toEqual({ entity: "invoice" });
+    });
+
+    it("the other workspace's records can't be found by name or number", async () => {
+      expect((await run("sales_lookup", { entity: "invoice", name: "INV-B" })).total).toBe(0);
+    });
+
+    it("a linked name from another workspace doesn't resolve, and the error reveals only what was typed", async () => {
+      const r = await run("sales_lookup", { entity: "invoice", linkedTo: { field: "customerId", name: "Bravo Secret" } });
+      expect(r.error).toBe('No customer matching "Bravo Secret" was found.');
+    });
+
+    it("a linked id from another workspace returns only this workspace's records", async () => {
+      const r = await run("sales_lookup", { entity: "invoice", linkedTo: { field: "customerId", id: String(foreign) } });
+      expect(r.rows.map((x: any) => x.number)).toEqual(["INV-5"]);
+      expect(r.rows[0].customerName).toBeUndefined();
+    });
+
+    it("erp_query rejects a tenantId outright", async () => {
+      await expect(run("erp_query", { entity: "invoice", operation: "count", tenantId: BRAVO })).rejects.toThrow(/invalid or unsupported/);
+    });
+  });
+
+  describe("B20: manufacturing orders", () => {
+    const statuses = ["demand_forecast", "production_order", "in_production", "in_production", "qc_pending", "finished", "cancelled"];
+
+    beforeAll(async () => {
+      for (const [i, productionStatus] of statuses.entries()) await raw(ManufacturingOrder, { tenantId: ALPHA, productionStatus, status: "approved", header: { name: `MO-${i + 1}`, quantity: i + 1 } });
+      await raw(ManufacturingOrder, { tenantId: BRAVO, productionStatus: "in_production", status: "approved", header: { name: "MO-FOREIGN", quantity: 9 } });
+    });
+
+    it("the general list holds every order", async () => {
+      const r = await read("manufacturing_lookup", { entity: "production_order" });
+      expect(r.total).toBe(7);
+      expect(r.rows.map((x: any) => x.name).sort()).toEqual(["MO-1", "MO-2", "MO-3", "MO-4", "MO-5", "MO-6", "MO-7"]);
+    });
+
+    it("the active list holds only orders on the shop floor", async () => {
+      const r = await read("manufacturing_lookup", { entity: "shop_floor_order" });
+      expect(r.total).toBeLessThan(7);
+      expect(r.rows.map((x: any) => x.name)).toEqual(expect.arrayContaining(["MO-3", "MO-4"]));
+      expect(JSON.stringify(r)).not.toMatch(/MO-6|MO-7|FOREIGN/);
+    });
+
+    it("nothing named work order points at the active-only view", () => {
+      const entities: string[] = (READ_TOOLS.manufacturing_lookup.spec.parameters as any).properties.entity.enum;
+      expect(entities).toContain("production_order");
+      expect(entities).not.toContain("work_order");
+      expect(READ_TOOLS.manufacturing_lookup.spec.description).toMatch(/production_order is EVERY manufacturing order or work order/);
     });
   });
 

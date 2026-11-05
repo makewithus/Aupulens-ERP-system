@@ -1,5 +1,6 @@
 "use client";
-import { assistantEndpoint, runErpAssistant } from "@/lib/ai/erpAssistantClient";
+import { assistantEndpoint, runErpAssistant, SESSION_EXPIRED_MESSAGE } from "@/lib/ai/erpAssistantClient";
+import { keepAliveWhileLoading } from "@/lib/auth/sessionActivity";
 import { VoiceActivity } from "@/components/ai/VoiceActivity";
 import { AiMarkdown } from "@/components/ai/AiMarkdown";
 
@@ -62,6 +63,9 @@ export function AiSidebar({ onClose }: { onClose: () => void }) {
   const [input, setInput] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const usageRequestWasActive = useRef(false);
+  // B10: waiting for an answer is activity. No mouse moves while reading it, and the idle timer must not end the session.
+  useEffect(() => (isLoading ? keepAliveWhileLoading() : undefined), [isLoading]);
+
   useEffect(() => {
     if (!isLoading) {
       if (usageRequestWasActive.current) refreshAiUsage();
@@ -303,7 +307,7 @@ export function AiSidebar({ onClose }: { onClose: () => void }) {
           updatePendingAssistant({ text: data.message });
           return;
         }
-        const errMessage = data.error || "Failed to get response";
+        const errMessage = response.status === 401 ? SESSION_EXPIRED_MESSAGE : data.error || "Failed to get response";
         const isCreditError = data.code === "AI_CREDITS_EXHAUSTED" || data.code === "AI_LIMIT_REACHED" || /credit|usage limit|exhausted/i.test(errMessage);
         if (isCreditError) {
           toast.error(errMessage, { duration: 6000 });

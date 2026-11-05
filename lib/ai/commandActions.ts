@@ -69,7 +69,7 @@ export const CUSTOMER_UPDATE_FIELDS = {
 type CustomerUpdateField = keyof typeof CUSTOMER_UPDATE_FIELDS;
 
 export const LEAD_STATUSES = ["New", "Attempting Contact", "Connected", "Qualified", "Nurture", "Disqualified", "Converted"];
-const LEAD_SOURCES = ["Organic Search", "Paid Ads", "Referral", "Event", "Social Media", "Direct Website", "Outbound Calling", "Partner Channel", "Repeat Customer", "Website Form", "WhatsApp", "Email Import", "CSV Import", "Chatbot", "Manual Entry", "Other"];
+const LEAD_SOURCES = ["Organic Search", "Paid Ads", "Referral", "Event", "Social Media", "Direct Website", "Outbound Calling", "Partner Channel", "Repeat Customer", "Website Form", "WhatsApp", "Email Import", "CSV Import", "Chatbot", "Manual Entry", "AI Copilot", "Other"];
 // Chart-of-accounts categories the AI may create, mapped to the model's
 // account_type + internal_group so a created ledger is immediately usable.
 const LEDGER_TYPES: Record<string, { account_type: string; internal_group: string }> = {
@@ -238,7 +238,7 @@ export const COMMAND_ACTIONS: Record<string, CommandActionDef> = {
       if (!name) throw new CommandActionError("A lead name is required (the person or company to add).");
       return {
         summary: `Create a new CRM lead "${name}"${params?.company_name || params?.company ? ` at ${params.company_name || params.company}` : ""}, assigned to you.`,
-        preview: { lead_name: name, company_name: params?.company_name || params?.company, email: params?.email, phone: params?.phone, source: LEAD_SOURCES.includes(params?.source) ? params.source : "Manual Entry" },
+        preview: { lead_name: name, company_name: params?.company_name || params?.company, email: params?.email, phone: params?.phone, source: LEAD_SOURCES.includes(params?.source) ? params.source : "AI Copilot" },
       };
     },
     async execute(params, tenantId, userId) {
@@ -251,7 +251,7 @@ export const COMMAND_ACTIONS: Record<string, CommandActionDef> = {
         company_name: params?.company_name || params?.company || undefined,
         email: params?.email || undefined,
         phone: params?.phone || undefined,
-        source: LEAD_SOURCES.includes(params?.source) ? params.source : "Manual Entry",
+        source: LEAD_SOURCES.includes(params?.source) ? params.source : "AI Copilot",
         status: "New",
         owner_id: userId,
         createdBy: userId,

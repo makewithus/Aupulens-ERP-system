@@ -9,6 +9,7 @@ import AiCommandProposal from "@/models/ai/AiCommandProposal";
 import { AI_ACTION_STATUS } from "@/lib/constants/statuses";
 import { COMMAND_ACTIONS, CommandActionError, isCommandAction, executeCommandBatch } from "@/lib/ai/commandActions";
 import { executeWorkflowProposal } from "@/lib/aiRuntime/nl/workflowChatHandler";
+import { recordAiAction } from "@/lib/ai/brain/audit";
 
 function redirectForCommandAction(actionType: string, resultRef?: string | null): string | undefined {
   const id = resultRef ? encodeURIComponent(resultRef) : "";
@@ -82,10 +83,14 @@ export async function POST(_req: NextRequest, { params }: { params: Promise<{ id
     // On an operational error leave the claim confirmed: an uncertain mutation
     // must be reviewed, never automatically replayed as a fresh action.
     proposal.status = AI_ACTION_STATUS.CONFIRMED;
+    const auditScope = { tenantId: session.user.tenantId, userId: session.user.id, role: session.user.role };
     // ── Batch: run each confirmed step in order (partial progress reported) ──
     if (proposal.actionType === "batch") {
       const steps = ((proposal.params as any)?.steps || []) as { actionType: string; params: any }[];
       const outcome = await executeCommandBatch(steps, session.user.tenantId, session.user.id);
+      for (const [i, step] of outcome.results.entries()) {
+        if (step.ok) await recordAiAction({ scope: auditScope, tool: step.actionType, args: steps[i]?.params ?? {}, resultRef: step.resultRef, planId: String(proposal._id) });
+      }
       proposal.status = AI_ACTION_STATUS.EXECUTED;
       proposal.executedAt = new Date();
       await proposal.save();
@@ -114,6 +119,7 @@ export async function POST(_req: NextRequest, { params }: { params: Promise<{ id
     // gate (this route), same execution path chat used for its immediate OBSERVE runs.
     if (proposal.module === "ai-workflow") {
       const { resultRef, result } = await executeWorkflowProposal(session.user.tenantId, session.user.id, proposal.params as { workflowId: string; eventKey: string; parameters: Record<string, unknown> });
+      await recordAiAction({ scope: auditScope, tool: "run_workflow", args: { name: (proposal.params as { workflowId?: string })?.workflowId }, resultRef, planId: String(proposal._id) });
       proposal.status = AI_ACTION_STATUS.EXECUTED;
       proposal.resultRef = resultRef;
       proposal.executedAt = new Date();
@@ -127,6 +133,7 @@ export async function POST(_req: NextRequest, { params }: { params: Promise<{ id
 
     const def = COMMAND_ACTIONS[proposal.actionType];
     const { resultRef, result } = await def.execute(proposal.params, session.user.tenantId, session.user.id);
+    await recordAiAction({ scope: auditScope, tool: proposal.actionType, args: (proposal.params ?? {}) as Record<string, unknown>, summary: proposal.summary, resultRef, planId: String(proposal._id) });
 
     proposal.status = AI_ACTION_STATUS.EXECUTED;
     proposal.resultRef = resultRef;

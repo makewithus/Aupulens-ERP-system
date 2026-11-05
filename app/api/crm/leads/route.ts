@@ -1,3 +1,4 @@
+import { recordAiAction } from "@/lib/ai/brain/audit";
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import dbConnect from "@/lib/db";
@@ -102,6 +103,8 @@ export async function POST(req: NextRequest) {
     body.lead_score = calculateLeadScore(body);
 
     const lead = await CrmLead.create(body);
+    // Only the AI's prefilled form sets this source; the user reviewed and saved it.
+    if (body.source === "AI Copilot") await recordAiAction({ scope: { tenantId: session.user.tenantId, userId: session.user.id, role: session.user.role }, tool: "create_lead", args: { name: lead.lead_name }, resultRef: String(lead._id), outcome: "saved by the user from an AI-prepared form" });
 
     // Respond immediately; everything non-essential runs after (fire-and-forget
     // on the Node server). The user's form returns as soon as the row is saved.

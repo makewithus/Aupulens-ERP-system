@@ -10,6 +10,8 @@ export type ErpReply = {
   structured?: ErpStructuredResponse;
 };
 
+export const SESSION_EXPIRED_MESSAGE = "Your session has expired, so this question wasn't answered. Please sign in again.";
+
 /** No client transcript/results are accepted as authoritative ERP context. */
 // Roles whose module has its own role-gated assistant route (app/api/<role>/ai-assistant).
 const MODULE_AI_ROLES = ["sales", "finance", "hr", "inventory", "manufacturing", "crm"];
@@ -21,6 +23,7 @@ export const assistantEndpoint = (role: string) =>
 export async function runErpAssistant(input: { text: string; module: "sales" | "admin"; chatId?: string; conversationId?: string; requestId: string }): Promise<ErpReply> {
   try {
     const res = await fetch("/api/sales/ai-memory-query", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...input, authoritativeOnly: true }) });
+    if (res.status === 401) return { handled: true, message: SESSION_EXPIRED_MESSAGE };
     const body = await res.json();
     if (!res.ok) return { handled: true, message: body.message || body.error || "The record lookup is temporarily unavailable." };
     return body as ErpReply;

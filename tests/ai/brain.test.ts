@@ -3062,7 +3062,7 @@ describe("AI brain Phase 6: Manufacturing read capabilities", () => {
 
   it("looks up active work orders excluding planned and finished orders", async () => {
     const res: any = await runReadTool("manufacturing_lookup", {
-      entity: "work_order",
+      entity: "shop_floor_order",
     }, mScope);
 
     const orderNames = res.rows.map((r: any) => r.name);
@@ -3163,9 +3163,9 @@ describe("AI brain Phase 6: Manufacturing read capabilities", () => {
       });
     }
 
-    // 1. manufacturing_lookup for work_order must return exactly the 6 active stages
+    // 1. manufacturing_lookup for shop_floor_order must return exactly the 6 active stages
     const lookupRes: any = await runReadTool("manufacturing_lookup", {
-      entity: "work_order",
+      entity: "shop_floor_order",
     }, mScope);
 
     expect(lookupRes.rows).toHaveLength(6);
@@ -3274,9 +3274,9 @@ describe("AI brain Phase 6: Manufacturing read capabilities", () => {
       updatedAt: new Date(),
     });
 
-    // 1. manufacturing_lookup for work_order
+    // 1. manufacturing_lookup for shop_floor_order
     const lookupRes: any = await runReadTool("manufacturing_lookup", {
-      entity: "work_order",
+      entity: "shop_floor_order",
     }, mScope);
 
     expect(lookupRes.rows).toHaveLength(4);
@@ -3289,9 +3289,9 @@ describe("AI brain Phase 6: Manufacturing read capabilities", () => {
     expect(names).not.toContain("MO/LEGACY/DONE");
     expect(names).not.toContain("MO/MODERN/FINISHED");
 
-    // 2. Sum operation on work_order to verify no double counting in aggregation
+    // 2. Sum operation on shop_floor_order to verify no double counting in aggregation
     const sumRes: any = await runReadTool("manufacturing_lookup", {
-      entity: "work_order",
+      entity: "shop_floor_order",
       operation: "sum",
     }, mScope);
     expect(sumRes.sum).toBe(100);

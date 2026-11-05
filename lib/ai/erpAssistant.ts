@@ -14,6 +14,7 @@ import { COMMAND_ACTIONS, CommandActionError, CUSTOMER_UPDATE_FIELDS, readPath, 
 import Customer from "@/models/sales/Customer";
 import { isBrainEnabled } from "./brain/catalogue";
 import { planRequest } from "./brain/planner";
+import { recordAiAction } from "./brain/audit";
 import { confirmPlan, cancelPlan, findPendingPlan } from "./brain/executor";
 import { buildPostedJournalReport, toDateEndInTimeZone } from "@/lib/accounting/reports";
 import { businessDate, dateInTimeZone } from "@/lib/accounting/reportDate";
@@ -513,6 +514,7 @@ export async function tryErpAssistant(input: { text: string; tenantId: string; u
         throw error;
       }
       executed = true;
+      await recordAiAction({ scope, tool: "create_customer", args: { name: cust.name }, resultRef: cust.customerId, planId: String(chat.pendingCustomerProposalId) });
       message = `Saved customer "${cust.name}" (${cust.isCompany ? "Company" : "Individual"}).`;
       structured = {
         type: "customer_saved",
@@ -729,6 +731,7 @@ export async function tryErpAssistant(input: { text: string; tenantId: string; u
           throw new ErpToolError("ACTION_UNCERTAIN", `The customer update may have been applied, but it could not be fully confirmed.${reason} It will not be re-run automatically; please check the customer record.`, 409);
         }
         executed = true;
+        await recordAiAction({ scope, tool: "update_customer", args: { name: customerLabel }, resultRef: String(params?.customerId ?? ""), planId: String(proposal._id) });
         await afterExecution("customer update status", () => AiCommandProposal.updateOne({ _id: locked._id }, { $set: { status: A.EXECUTED, resultRef: outcome.resultRef, executedAt: new Date() } }), requestId);
         await afterExecution("customer update pointer clear", clearPointer, requestId);
         const result = outcome.result as { customerName: string; changes: { label: string; from?: string; to: string }[] };

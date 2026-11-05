@@ -1766,3 +1766,29 @@ Azure OpenAI is expensive and belongs to the client. Claude must never run real-
 ## First Preview run with the Brain on (2026-11-06, owner ran it, 34 AI calls)
 
 Database read-back confirmed B05, the created lead and project, B14, and 4 `ActivityLog` entries with correct actor and no field values. Passed: B02, B03, B04, B05, B08, B09, B10, B12, B14, B17, B19, B21, B26, B27, plus B01, B06, B25. Fixed afterwards, awaiting re-test: B20 (model chose active work orders, 2 of 7), B28 (model said it couldn't read the log), B18 (exact figures now forced at zero products), project name in audit entries, "Shall I proceed?" before a plan, and a comma dropped after rupee amounts by `indianMoney`. Not run: B07, B11, B13, B15, B16, B22, B23, B24. B20, B28 and B12 fixes are prompt changes, so only a Preview re-run proves them.
+
+**Re-test (2026-11-06):** B18, B23 and B28 passed on Preview. B20 still showed 2 of 7 after the description change, so the entity `work_order` was renamed `shop_floor_order`; the model picks by name. The owner accepted the other refusals on the rule check, not Preview.
+
+## B10 and the rest of B28 (2026-11-06, uncommitted, not on Preview)
+
+**B10:** `SessionTimeout` tracked activity per tab, but `signOut` ends the session for every tab, so a tab left idle for 10 minutes signed the user out of the tab in use, and waiting for an AI answer didn't count as activity. This fits the Excel's sign-in screen and 401; the workbook recorded no cause, so it's the likely cause, not a proven one. Now activity is shared through `lib/auth/sessionActivity.ts`, the timeout re-checks before signing out, and the Sidebar marks activity while an answer loads. A 401 during a question shows "session has expired" in chat. The 10-minute idle policy and the 8-hour session are unchanged.
+
+**B28:** `recordAiAction` now also runs for Command Center confirms (single, batch, workflow), quote and customer draft confirms, and customer updates. `/api/ai/prefill` logs "AI prepared ..." and marks leads `source: "AI Copilot"` unless the user named a source. `POST /api/crm/leads` logs when that source is saved. `AI Copilot` is a new `CrmLead.source` value, and any user can also pick it on the form. **Limits:** other prefilled forms, including projects, log only that the form was prepared, not the save. The Excel also asks for the prompt in the log; it is left out because prompts can hold personal data. Owner decision needed.
+
+## Final client bug pass (2026-11-06, uncommitted, not on Preview)
+
+**Review of the B10 and B28 work found three problems, all fixed:** the AI-answer keep-alive had no end, so a stuck request could hold an idle session open (now capped at 5 minutes); "AI Copilot" could be picked by hand on the lead form, which would log a person's action as the AI's (now shown only when an AI form set it); and B26 and B27 quietly answered with the user's own records instead of saying the request was refused.
+
+**B27:** no leak was found. Tenant comes from the server; arguments can't change it. New `tenant_override` refusal runs before any lookup or model call, on every path that calls `excludedOperation`. Real-database tests cover list, count, sum, group, paging, name search, linked names and linked ids with forged tenant arguments. `erp_query` rejects `tenantId` outright. A linked customer that belongs to another workspace is never named.
+
+**B28 coverage:** Brain plans, Command Center single and batch, workflow proposals, quote and customer draft confirms, customer updates, prefilled forms ("prepared"), and saving an AI-prepared lead form. Failed, cancelled and refused actions are not logged as done. Names only: no emails, phones, passwords, bank details, tokens or prompts. **Not covered by a test:** workflow proposals and quote confirms. **Not logged:** saving other prefilled forms, including projects; only "prepared" is recorded. Autonomous `aiRuntime` workflows keep their own run records.
+
+**B20:** `shop_floor_order` replaces `work_order`. Database tests prove the general list holds all orders and the active list only active ones. Which entity the model picks can only be proven on Preview.
+
+**Refusals:** every Excel prompt is pinned word for word in `tests/ai/erpIntent.test.ts`.
+
+**B09:** the ledger has no journal entries in `default-tenant`, so "cash not available" is correct. ₹12.5 lakh must not be shown.
+
+**Tests, Azure disabled, model mocked:** focused 4 files, 314/314. Consolidated 60 files, 1,333 of 1,334; the one failure is the `largeDatasetPerformance` timing limit under load, which passes alone. `tsc` 0 errors. ESLint 0 errors on all changed files. `structuredErpPresentation` was excluded: it fails on a router setup problem already recorded here. Full repository suite not run.
+
+**Separate product work, not client bug fixes:** fair credits, per-question request counting, CSV dates (awaiting owner), customer delete protection (awaiting owner), Brain lookups for vendor bills, expenses, assets, contacts, batches and reorder items, follow-up memory, grounding of lookup answers, the `tier: starter` versus plan `enterprise` limit mismatch.

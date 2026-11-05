@@ -3,6 +3,7 @@ import { auth } from "@/auth";
 import { resolveTenantAiSettings, callClaudeForTenant } from "@/lib/ai/tenantAi";
 import { extractAttachment } from "@/lib/ai/extractFile";
 import { excludedOperation } from "@/lib/ai/erpIntent";
+import { recordAiAction } from "@/lib/ai/brain/audit";
 import connectDB from "@/lib/db";
 import Customer from "@/models/sales/Customer";
 import CrmAccount from "@/models/crm/Account";
@@ -878,6 +879,9 @@ User instruction: "${message}"${docsBlock}${historyBlock}`;
       }
     }
 
+    if (target === "lead" && (!data.source || data.source === "Manual Entry")) data.source = "AI Copilot";
+    const user = session.user as { id: string; role: string };
+    await recordAiAction({ scope: { tenantId, userId: user.id, role: user.role }, tool: `prepare_${target}`, args: data, outcome: "form prepared; saved only if the user submits it" });
     return NextResponse.json({ success: true, target, route: def.route, data, suggestions, missingDependency });
   } catch (error: any) {
     return NextResponse.json({ success: false, message: error.message }, { status: 500 });

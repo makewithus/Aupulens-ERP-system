@@ -137,7 +137,7 @@ export const manufacturing: BrainModule = {
   read: {
     manufacturing_lookup: lookupTool(
       "manufacturing_lookup",
-      "List, count or total manufacturing orders and bills of materials. Entity production_order is EVERY manufacturing order, including draft and finished ones: use it whenever the user asks for manufacturing orders, MOs or work orders in general. Entity work_order is only the orders active on the shop floor right now: use it only when the user says active or in progress. Also bom and item_bom for bills of materials.",
+      "List, count or total manufacturing orders and bills of materials. Entity production_order is EVERY manufacturing order or work order, including draft and finished ones: use it by default. Entity shop_floor_order is only the orders active on the shop floor right now: use it only when the user says active or in progress. Also bom and item_bom for bills of materials.",
       {
         production_order: {
           model: ManufacturingOrder,
@@ -167,7 +167,7 @@ export const manufacturing: BrainModule = {
             responsibleId: "header.responsibleId",
           },
         },
-        work_order: {
+        shop_floor_order: {
           model: ManufacturingOrder,
           filter: {
             $and: [ACTIVE_WORK_ORDER_FILTER],

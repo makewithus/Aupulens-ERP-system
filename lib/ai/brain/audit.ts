@@ -4,15 +4,15 @@ import type { BrainScope } from "./tools";
 
 /** Args that name the record. Everything else (emails, amounts, notes) stays out of the log. */
 const NAME_ARGS = ["leadName", "lead_name", "company_name", "deal_name", "name", "projectName", "project", "title", "first_name"];
-const PAST: Record<string, string> = { create: "created", update: "updated" };
+const PAST: Record<string, string> = { create: "created", update: "updated", delete: "deleted", prepare: "prepared", run: "ran" };
 
 /**
  * Records one Brain write in the Activity Log and reads it back. It never throws: the business operation has already
  * happened, so a failed log must not turn it into a failure or invite a retry. Returns whether the entry was saved.
  * Actor and tenant come from the confirmed plan's server-side scope, never from the model.
  */
-export async function recordAiAction(input: { scope: BrainScope; tool: string; args: Record<string, unknown>; summary?: string; resultRef?: string; uncertain?: boolean; planId: string }) {
-  const { scope, tool, args, summary, resultRef, uncertain, planId } = input;
+export async function recordAiAction(input: { scope: BrainScope; tool: string; args: Record<string, unknown>; summary?: string; resultRef?: string; uncertain?: boolean; planId?: string; outcome?: string }) {
+  const { scope, tool, args, summary, resultRef, uncertain, planId, outcome } = input;
   try {
     const [verb, ...noun] = tool.split("_");
     const entity = noun.join(" ");
@@ -27,7 +27,7 @@ export async function recordAiAction(input: { scope: BrainScope; tool: string; a
       userEmail: user?.email || "unknown",
       userRole: scope.role,
       activity: uncertain ? `AI attempted to ${verb} ${label}` : `AI ${PAST[verb] ?? verb} ${label}`,
-      details: `Source: AI Brain. Outcome: ${uncertain ? "uncertain, check the record" : "verified"}. Record: ${resultRef ?? "unknown"}. Plan: ${planId}.`,
+      details: `Source: AI. Outcome: ${outcome ?? (uncertain ? "uncertain, check the record" : "verified")}.${resultRef ? ` Record: ${resultRef}.` : ""}${planId ? ` Plan: ${planId}.` : ""}`,
       ipAddress: "unknown",
       userAgent: "aupulens-ai-brain",
       timestamp: new Date(),

@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useCallback } from 'react';
 import { useSession, signOut } from 'next-auth/react';
+import { isIdle, markActivity, SESSION_ACTIVITY_KEY } from '@/lib/auth/sessionActivity';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -22,6 +23,7 @@ export function SessionTimeout() {
   const [lastActivity, setLastActivity] = useState(Date.now());
 
   const resetTimer = useCallback(() => {
+    markActivity();
     setLastActivity(Date.now());
     if (showWarning) {
       setShowWarning(false);
@@ -47,7 +49,17 @@ export function SessionTimeout() {
 
     events.forEach(event => document.addEventListener(event, handleActivity));
 
+    // Activity in another tab counts here too. Not marked again, or the tabs would keep each other alive.
+    const handleOtherTab = (event: StorageEvent) => {
+      if (event.key !== SESSION_ACTIVITY_KEY) return;
+      setLastActivity(Date.now());
+      setShowWarning(false);
+      setCountdown(COUNTDOWN_TIME);
+    };
+    window.addEventListener('storage', handleOtherTab);
+
     return () => {
+      window.removeEventListener('storage', handleOtherTab);
       events.forEach(event => document.removeEventListener(event, handleActivity));
       if (throttleTimeout) clearTimeout(throttleTimeout);
     };
@@ -57,7 +69,7 @@ export function SessionTimeout() {
     if (status !== 'authenticated') return;
 
     const checkInactivity = setInterval(() => {
-      if (Date.now() - lastActivity >= INACTIVITY_TIMEOUT && !showWarning) {
+      if (isIdle(lastActivity, INACTIVITY_TIMEOUT) && !showWarning) {
         setShowWarning(true);
       }
     }, 10000); // Check every 10 seconds
@@ -72,6 +84,12 @@ export function SessionTimeout() {
         setCountdown((prev) => prev - 1);
       }, 1000);
     } else if (showWarning && countdown === 0) {
+      // Signing out here ends every tab, so check once more that none of them is in use.
+      if (!isIdle(lastActivity, INACTIVITY_TIMEOUT)) {
+        setShowWarning(false);
+        setCountdown(COUNTDOWN_TIME);
+        return;
+      }
       const callbackUrl = typeof window === "undefined"
         ? "/auth?error=SessionExpired"
         : `/auth?error=SessionExpired&callbackUrl=${encodeURIComponent(window.location.pathname + window.location.search)}`;
@@ -81,7 +99,7 @@ export function SessionTimeout() {
     return () => {
       if (countdownInterval) clearInterval(countdownInterval);
     };
-  }, [showWarning, countdown]);
+  }, [showWarning, countdown, lastActivity]);
 
   if (!showWarning) return null;
 
