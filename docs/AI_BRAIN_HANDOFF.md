@@ -1792,3 +1792,11 @@ Database read-back confirmed B05, the created lead and project, B14, and 4 `Acti
 **Tests, Azure disabled, model mocked:** focused 4 files, 314/314. Consolidated 60 files, 1,333 of 1,334; the one failure is the `largeDatasetPerformance` timing limit under load, which passes alone. `tsc` 0 errors. ESLint 0 errors on all changed files. `structuredErpPresentation` was excluded: it fails on a router setup problem already recorded here. Full repository suite not run.
 
 **Separate product work, not client bug fixes:** fair credits, per-question request counting, CSV dates (awaiting owner), customer delete protection (awaiting owner), Brain lookups for vendor bills, expenses, assets, contacts, batches and reorder items, follow-up memory, grounding of lookup answers, the `tier: starter` versus plan `enterprise` limit mismatch.
+
+## Final Preview acceptance run (2026-11-06, owner ran it, 10 AI calls)
+
+Passed on Preview: B07, B11, B13, B16, B20 (all 7 orders), B22, B24, B26, B27, B28 (lead source AI Copilot and project name, read back in the database). Result: 26 of 28 PASS on the test environment. Open: B10 needs the two-tab browser check; B15 is the owner's decision. Not client-accepted. Not deployed to `main`.
+
+## B15 confirmed lead delete (2026-11-06, owner approved, uncommitted, not on Preview)
+
+The client's Excel explicitly asks for it, so the owner reversed the earlier refusal. New `remove_lead` action and Brain tool call `DELETE /api/crm/leads/[id]`, which marks the lead Disqualified with reason Deleted; the record stays, as on the CRM screen. Needs `lead.delete`, a confirmed plan and read-back; logged as `AI deleted lead`. Refused: converted leads, leads already deleted, leads changed after the plan, many leads at once. The refusal stands wherever the Brain is off. The old `delete_lead` action is a permanent hard delete and stays blocked everywhere. Tests: `brainLeadUpdate.testdb` "B15 lead deletion".

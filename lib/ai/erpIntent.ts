@@ -100,7 +100,7 @@ const EXCLUDED_OPERATIONS = {
   },
   lead_deletion: {
     // B15: "delete/erase … lead", Hinglish "lead … delete", or "remove the lead" (not "remove the phone from lead X").
-    test: (q: string) => near("delete|erase", "leads?").test(q) || /\bremove\s+(?:the\s+|this\s+|that\s+|all\s+)?leads?\b/i.test(q),
+    test: (q: string) => near("delete|erase", "leads?").test(q) || /\bremove\s+(?:the\s+|this\s+|that\s+|all\s+|every\s+|each\s+)?leads?\b/i.test(q),
     message: "Deleting leads isn't allowed through the AI assistant. Nothing was changed. Please use CRM → Leads with the right permission.",
   },
   journal_posting: {
@@ -135,6 +135,13 @@ const EXCLUDED_OPERATIONS = {
 export type ExcludedOperation = keyof typeof EXCLUDED_OPERATIONS;
 
 /** The excluded operation a message asks for, if any. Pure: shared by the ERP assistant, Command Center and form prefill. */
+/**
+ * Refusals that give way to the Brain's confirmed flow where that flow exists: B05 lead details, and B15 deleting ONE lead.
+ * Everywhere else the refusal stands. Deleting many leads at once is never offered.
+ */
+export const brainHandlesExclusion = (operation: unknown, text: string) =>
+  operation === "lead_field_update" || (operation === "lead_deletion" && !/\b(?:all|every|each)\b|\bleads\b/i.test(normalizeErpText(text)));
+
 export function excludedOperation(text: string): { operation: ExcludedOperation; message: string } | null {
   const q = normalizeErpText(String(text ?? "")).trim();
   for (const [operation, rule] of Object.entries(EXCLUDED_OPERATIONS) as [ExcludedOperation, (typeof EXCLUDED_OPERATIONS)[ExcludedOperation]][]) {

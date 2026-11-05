@@ -1,4 +1,4 @@
-import { LEAD_STATUSES, leadUpdateApplied } from "@/lib/ai/commandActions";
+import { LEAD_STATUSES, leadRemoved, leadUpdateApplied } from "@/lib/ai/commandActions";
 import CrmLead from "@/models/crm/Lead";
 import CrmTask from "@/models/crm/Task";
 import CrmOpportunity from "@/models/crm/Opportunity";
@@ -191,6 +191,17 @@ export const crm: BrainModule = {
           },
           additionalProperties: false,
         },
+      },
+    },
+    remove_lead: {
+      action: "remove_lead",
+      crmPermissions: ["lead.delete"], // as DELETE /api/crm/leads/[id]
+      precheck: async (args) => (args.leadId || args.leadName ? undefined : { ask: "Which lead should be deleted?" }),
+      verify: (id, _args, tenantId) => leadRemoved(id, tenantId),
+      spec: {
+        name: "remove_lead",
+        description: "Delete one CRM lead when the user asks to delete or remove it. As on the CRM screen, the lead is marked Disqualified with the reason Deleted and the record stays in CRM. One lead at a time.",
+        parameters: { type: "object", properties: { leadName: text("The lead's name"), leadId: text(`Lead id, if known. ${REF_NOTE}`) }, additionalProperties: false },
       },
     },
     create_task: {

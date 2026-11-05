@@ -6,7 +6,7 @@ import ChatHistory, { type AiModule } from "@/models/ai/ChatHistory";
 import Organization from "@/models/admin/Organization";
 import { SalesInvoice } from "@/models/sales/SalesInvoice";
 import User from "@/models/auth/User";
-import { parseErpIntent, normalizeErpText, isMultiOperation, excludedOperationMessage, type ErpIntentContext } from "./erpIntent";
+import { brainHandlesExclusion, parseErpIntent, normalizeErpText, isMultiOperation, excludedOperationMessage, type ErpIntentContext } from "./erpIntent";
 import { executeErpQuery, ErpToolError, currency, customerName, requireSalesAccess, type ErpQuery } from "./erpQuery";
 import { prepareQuoteDraft, confirmQuoteDraft, updateQuoteDraft } from "./quoteDraft";
 import { prepareCustomerDraft, updateCustomerDraft, confirmCustomerDraft, cancelCustomerDraft } from "./customerDraft";
@@ -119,8 +119,8 @@ export async function tryErpAssistant(input: { text: string; tenantId: string; u
   };
 
   let intent: any = input.toolQuery ? input.toolQuery : parseErpIntent(input.text, new Date(), erpContext);
-  // B05: the refusal stands until the real confirmed flow is available, which is only through the Brain.
-  if (intent?.type === "excluded_operation" && intent.operation === "lead_field_update" && brainSwitch && (await isBrainEnabled(input.tenantId))) intent = "brain";
+  // B05, B15: the refusal stands until the real confirmed flow is available, which is only through the Brain.
+  if (intent?.type === "excluded_operation" && brainHandlesExclusion(intent.operation, input.text) && brainSwitch && (await isBrainEnabled(input.tenantId))) intent = "brain";
   // Owner decision: no role change through the AI, whichever way it arrives (client-sent toolQuery, "yes" to an old pending proposal).
   if (intent === "role_confirm" || intent?.type === "role_change") intent = { type: "excluded_operation", operation: "role_change" };
   const isExcluded = intent?.type === "excluded_operation";

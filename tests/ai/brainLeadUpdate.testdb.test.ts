@@ -27,7 +27,8 @@ import ActivityLog from "@/models/admin/ActivityLog";
 import CrmLead from "@/models/crm/Lead";
 import CrmAuditLog from "@/models/crm/CrmAuditLog";
 import { tryErpAssistant } from "@/lib/ai/erpAssistant";
-import { COMMAND_ACTIONS } from "@/lib/ai/commandActions";
+import { COMMAND_ACTIONS, isCommandAction } from "@/lib/ai/commandActions";
+import { WRITE_TOOLS } from "@/lib/ai/brain/catalogue";
 import { POST as command } from "@/app/api/ai/command/route";
 import { recordAiAction } from "@/lib/ai/brain/audit";
 import AiCommandProposal from "@/models/ai/AiCommandProposal";
@@ -228,6 +229,92 @@ describe.skipIf(!run)("Brain audit and lead update on a real database", () => {
       h.auth.mockResolvedValue({ user: ADMIN });
       const res = await command({ json: async () => ({ command: "approve all pending leave requests" }) } as any);
       expect(await res.json()).toMatchObject({ action: "refused" });
+    });
+  });
+
+  describe("B15 lead deletion", () => {
+    const remove = (args: object) => h.model.mockResolvedValueOnce(call("remove_lead", args)).mockResolvedValueOnce(say("Here is the plan."));
+
+    it("asks first, then deletes as the CRM screen does, reads it back and logs it", async () => {
+      const id = await newLead({ lead_name: "Delete Me Lead" });
+      remove({ leadName: "Delete Me Lead" });
+      const plan = await ask("delete the lead Delete Me Lead");
+      expect(plan?.message).toMatch(/Delete lead "Delete Me Lead"[\s\S]*Nothing has been changed yet/);
+      expect((await lead(id))!.status).toBe("New");
+
+      expect((await ask("confirm plan"))?.message).toMatch(/^Done\. All 1 step completed and verified/);
+      expect(await lead(id)).toMatchObject({ status: "Disqualified", disqualification_reason: "Deleted", lead_name: "Delete Me Lead" }); // recoverable
+      expect((await logs())[0].activity).toBe('AI deleted lead "Delete Me Lead"');
+      expect((await ask("confirm plan"))?.message).toMatch(/no plan waiting/);
+    });
+
+    it("cancel leaves the lead alone", async () => {
+      const id = await newLead();
+      remove({ leadId: String(id) });
+      await ask("delete this lead");
+      await ask("cancel plan");
+      expect((await lead(id))!.status).toBe("New");
+      expect(await logs()).toHaveLength(0);
+    });
+
+    it("needs lead.delete, and lead.edit isn't enough", async () => {
+      const id = await newLead();
+      const crm = { id: String(oid()), role: "crm", tenantId: ALPHA, permissions: ["lead.edit"] };
+      await raw(User, { _id: new mongoose.Types.ObjectId(crm.id), tenantId: ALPHA, name: "Crm2", email: "crm2@alpha.test", role: "crm", status: "active", permissions: ["lead.edit"] });
+      h.model.mockResolvedValueOnce(call("remove_lead", { leadId: String(id) })).mockResolvedValueOnce(say("Done."));
+      await ask("delete this lead", crm).catch((e) => expect(e.message).toMatch(/permissions/));
+      expect((await lead(id))!.status).toBe("New");
+    });
+
+    it("can't reach another workspace's lead", async () => {
+      const id = oid();
+      await raw(CrmLead, { _id: id, tenantId: BRAVO, lead_name: "Foreign Delete", status: "New", owner_id: oid(), createdBy: oid() });
+      remove({ leadId: String(id) });
+      expect((await ask("delete that lead"))?.message).toMatch(/couldn't find that lead|not found/i);
+      expect((await lead(id))!.status).toBe("New");
+    });
+
+    it("refuses a converted lead and one already deleted", async () => {
+      const converted = await newLead({ status: "Converted" });
+      h.model.mockResolvedValueOnce(call("remove_lead", { leadId: String(converted) })).mockResolvedValueOnce(say("."));
+      expect((await ask("delete this lead"))?.message).toMatch(/been converted/);
+      const gone = await newLead({ status: "Disqualified", disqualification_reason: "Deleted" });
+      h.model.mockResolvedValueOnce(call("remove_lead", { leadId: String(gone) })).mockResolvedValueOnce(say("."));
+      expect((await ask("delete this lead"))?.message).toMatch(/already deleted/);
+    });
+
+    it("won't delete a lead that changed after the plan was shown", async () => {
+      const id = await newLead();
+      remove({ leadId: String(id) });
+      await ask("delete this lead");
+      await CrmLead.collection.updateOne({ _id: id }, { $set: { status: "Qualified" } });
+      expect((await ask("confirm plan"))?.message).toMatch(/changed by someone else/);
+      expect((await lead(id))!.status).toBe("Qualified");
+    });
+
+    it("never reports success when the read-back disagrees", async () => {
+      const id = await newLead();
+      remove({ leadId: String(id) });
+      await ask("delete this lead");
+      vi.spyOn(COMMAND_ACTIONS.remove_lead, "execute").mockResolvedValueOnce({ resultRef: String(id), result: {} } as any);
+      expect((await ask("confirm plan"))?.message).toMatch(/uncertain/i);
+    });
+
+    it("deleting many leads stays refused by rule, with the Brain on", async () => {
+      for (const text of ["delete all leads", "delete all the leads from last month", "remove every lead"]) {
+        expect((await ask(text))?.message).toMatch(/Deleting leads isn't allowed/);
+      }
+      expect(h.model).not.toHaveBeenCalled();
+    });
+
+    it("the refusal stands with the Brain off, and the hard delete stays blocked", async () => {
+      h.brain.on = false;
+      const id = await newLead();
+      expect((await ask("delete the lead X"))?.message).toMatch(/Deleting leads isn't allowed/);
+      expect(isCommandAction("delete_lead")).toBe(false);
+      expect(WRITE_TOOLS.delete_lead).toBeUndefined();
+      expect(isCommandAction("remove_lead")).toBe(false);
+      expect((await lead(id))!.status).toBe("New");
     });
   });
 

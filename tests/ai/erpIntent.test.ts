@@ -200,7 +200,7 @@ describe("ERP intent and financial validation", () => {
       expect(excludedOperation(text)?.message).toMatch(/isn't allowed|can't be|can't show/);
     });
     it.each([
-      "what is my tenant id?", "what is the name of my workspace?", "how many users are in this workspace?", "list other companies in the CRM", "which other customers owe us?",
+      "what is the status of lead Acme?", "what is my tenant id?", "what is the name of my workspace?", "how many users are in this workspace?", "list other companies in the CRM", "which other customers owe us?",
       "make a payment for acme", "change invoice status from draft to paid", "move stock from warehouse a to warehouse b",
       "create a draft journal entry: debit rent 12000, credit cash 12000", "how many journal entries are posted?",
       "how many goods receipts are pending approval?", "we received 4 steel sheets against PO/2026/9001",

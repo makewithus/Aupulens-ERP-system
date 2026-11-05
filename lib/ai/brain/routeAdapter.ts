@@ -233,6 +233,20 @@ export async function updateProjectViaRoute(id: string, body: Record<string, unk
 }
 
 /**
+ * Review status of DELETE /api/crm/leads/[id]: session plus requireRole('lead.delete'), tenant-scoped. It does not erase the
+ * record: it sets status Disqualified with reason Deleted, exactly as the CRM screen does. Takes no body.
+ */
+export async function removeLeadViaRoute(id: string, scope: { tenantId: string }) {
+  const { DELETE } = await import("@/app/api/crm/leads/[id]/route");
+  const res = await DELETE(new Request(`http://internal/api/crm/leads/${id}`, { method: "DELETE" }) as any, { params: Promise.resolve({ id }) });
+  const json: any = await res.json().catch(() => ({}));
+  if (res.status === 403) throw new ErpToolError("PERMISSION_DENIED", "Your CRM permissions don't allow deleting leads.", 403);
+  if (!res.ok || !json?.data?._id) throw routeError(res, json?.message || "The lead could not be deleted.");
+  if (String(json.data.tenantId) !== scope.tenantId) throw savedOutOfScope("The lead was changed in a different workspace; please check it.");
+  return json.data;
+}
+
+/**
  * Review status of PUT /api/crm/leads/[id]: session plus requireRole('lead.edit' | 'lead.write'), tenant-scoped find,
  * recalculates the lead score. It assigns the whole body, so it is approved ONLY with a body built from an allowlist
  * (COMMAND_ACTIONS.update_lead), which never carries status, owner or tenant.

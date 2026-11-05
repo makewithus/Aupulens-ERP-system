@@ -36,7 +36,7 @@ import { createSalesQuote } from "@/lib/sales/createQuote";
 import { createJournalEntry } from "@/lib/accounting/posting";
 import CrmAccount from "@/models/crm/Account";
 import CrmOpportunity from "@/models/crm/Opportunity";
-import { updateLeadViaRoute, createOpportunityViaRoute, createAccountViaRoute, createContactViaRoute, createSalesOrderViaRoute, createPurchaseOrderViaRoute, createGoodsReceiptViaRoute, createStockAdjustmentViaRoute, createLeaveRequestViaRoute, createProjectViaRoute, updateProjectViaRoute, createProductionOrderViaRoute, updateProductionOrderViaRoute, createAdminTaskViaRoute, updateAdminTaskViaRoute } from "@/lib/ai/brain/routeAdapter";
+import { updateLeadViaRoute, removeLeadViaRoute, createOpportunityViaRoute, createAccountViaRoute, createContactViaRoute, createSalesOrderViaRoute, createPurchaseOrderViaRoute, createGoodsReceiptViaRoute, createStockAdjustmentViaRoute, createLeaveRequestViaRoute, createProjectViaRoute, updateProjectViaRoute, createProductionOrderViaRoute, updateProductionOrderViaRoute, createAdminTaskViaRoute, updateAdminTaskViaRoute } from "@/lib/ai/brain/routeAdapter";
 import CrmContact from "@/models/crm/Contact";
 import Product from "@/models/inventory/Product";
 import PurchaseOrder from "@/models/finance/PurchaseOrder";
@@ -201,6 +201,33 @@ export const COMMAND_ACTIONS: Record<string, CommandActionDef> = {
         console.error("[ai-brain] Lead updated but audit log write failed", { leadId: plan.leadId, errorType: (auditErr as Error)?.name });
       }
       return { resultRef: plan.leadId, result: updated };
+    },
+  },
+
+  // ── CRM: delete a lead the way the CRM screen does (Brain only). Recoverable, unlike delete_lead ─
+  remove_lead: {
+    module: "crm",
+    destructive: true,
+    brainOnly: true,
+    async buildPreview(params, tenantId) {
+      await connectDB();
+      const lead = await removableLead(params, tenantId);
+      return {
+        summary: `Delete lead "${lead.lead_name}"${lead.company_name ? ` (${lead.company_name})` : ""}. As on the CRM screen, it is marked Disqualified with the reason Deleted, and the record stays in CRM.`,
+        preview: { leadName: lead.lead_name, snapshot: fieldSnapshot(lead, ["status"]) },
+      };
+    },
+    async execute(params, tenantId, userId) {
+      await connectDB();
+      const lead = await removableLead(params, tenantId);
+      assertUnchanged(params.expected, lead, `Lead "${lead.lead_name}"`);
+      const updated = await removeLeadViaRoute(String(lead._id), { tenantId });
+      try {
+        await CrmAuditLog.create({ tenantId, user_id: userId, action: "deleted", record_type: "Lead", record_id: lead._id, old_value: lead.lead_name });
+      } catch (auditErr) {
+        console.error("[ai-brain] Lead deleted but audit log write failed", { leadId: String(lead._id), errorType: (auditErr as Error)?.name });
+      }
+      return { resultRef: String(lead._id), result: updated };
     },
   },
 
@@ -2687,6 +2714,21 @@ export function chatActionManifest(): string {
  * resolve their own targets inside buildPreview/execute, so this is a no-op for them.
  * (Moved from app/api/ai/command/route.ts; the name is now regex-escaped so it matches literally.)
  */
+async function removableLead(params: any, tenantId: string) {
+  if (!params?.leadId) throw new CommandActionError("Which lead should be deleted?");
+  const lead = await CrmLead.findOne({ _id: params.leadId, tenantId });
+  if (!lead) throw new CommandActionError("Lead not found.");
+  if (lead.status === "Converted") throw new CommandActionError(`Lead "${lead.lead_name}" has been converted, so it can't be deleted.`);
+  if (lead.status === "Disqualified" && lead.disqualification_reason === "Deleted") throw new CommandActionError(`Lead "${lead.lead_name}" is already deleted.`);
+  return lead;
+}
+
+/** Read-back for a lead delete: the same state the CRM screen's delete leaves. */
+export async function leadRemoved(leadId: string, tenantId: string) {
+  const lead = await CrmLead.findOne({ _id: leadId, tenantId }).select("status disqualification_reason").lean<{ status?: string; disqualification_reason?: string }>();
+  return lead?.status === "Disqualified" && lead.disqualification_reason === "Deleted";
+}
+
 /** The lead fields the AI may change. Status has its own action; owner, score, tenant and conversion links are never editable here. */
 const LEAD_TEXT_FIELDS: Record<string, number> = { company_name: 200, location: 200, industry: 100, budget_range: 100, expected_timeline: 100, notes: 2000 };
 
@@ -2741,7 +2783,7 @@ export async function leadUpdateApplied(leadId: string, params: any, tenantId: s
 
 export async function resolveActionParams(actionType: string, actionParams: any, tenantId: string) {
   const params = { ...actionParams };
-  if ((actionType === "update_lead_status" || actionType === "update_lead" || actionType === "delete_lead") && !params.leadId && params.leadName) {
+  if ((actionType === "update_lead_status" || actionType === "update_lead" || actionType === "remove_lead" || actionType === "delete_lead") && !params.leadId && params.leadName) {
     const matches = await CrmLead.find({ tenantId, lead_name: new RegExp(escapeRegex(String(params.leadName)), "i") }).select("lead_name").limit(2).lean();
     if (matches.length === 0) throw new CommandActionError(`No lead named "${params.leadName}" found.`);
     if (matches.length > 1) throw new CommandActionError(`Multiple leads match "${params.leadName}". Please be more specific.`);
@@ -2767,7 +2809,7 @@ function assertUnchanged(expected: unknown, doc: any, label: string) {
   if (changed.length) throw new CommandActionError(`${label} was changed by someone else after this plan was shown (${changed.join(", ")}), so it was not applied. Ask again to see the current values.`);
 }
 /** Brain updates whose preview carries a snapshot of the values shown; the confirm refuses if they changed. */
-const SNAPSHOT_UPDATES = ["update_project", "update_production_order", "update_admin_task", "update_lead"];
+const SNAPSHOT_UPDATES = ["update_project", "update_production_order", "update_admin_task", "update_lead", "remove_lead"];
 
 /** Params to store on a proposal: for record updates, pin the previewed target and its shown values so execution
  * can never hit a different record (e.g. a later same-name match) or overwrite an edit made after the preview. */
@@ -2776,7 +2818,7 @@ export function bindProposalParams(actionType: string, params: Record<string, un
     const p = preview as { customerId: string; changes: { field: string; from?: string }[] };
     return { ...params, customerId: p.customerId, expected: Object.fromEntries(p.changes.map((d) => [d.field, d.from ?? null])) };
   }
-  if (actionType === "update_lead") return { ...params, leadName: preview.leadName, expected: preview.snapshot };
+  if (actionType === "update_lead" || actionType === "remove_lead") return { ...params, leadName: preview.leadName, expected: preview.snapshot };
   // create_production_order's run-once key is not stored here: the executor passes it (proposal id + step) in ctx.
   if (SNAPSHOT_UPDATES.includes(actionType) && preview?.snapshot) return { ...params, expected: preview.snapshot };
   return params;

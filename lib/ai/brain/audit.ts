@@ -4,7 +4,7 @@ import type { BrainScope } from "./tools";
 
 /** Args that name the record. Everything else (emails, amounts, notes) stays out of the log. */
 const NAME_ARGS = ["leadName", "lead_name", "company_name", "deal_name", "name", "projectName", "project", "title", "first_name"];
-const PAST: Record<string, string> = { create: "created", update: "updated", delete: "deleted", prepare: "prepared", run: "ran" };
+const PAST: Record<string, string> = { create: "created", update: "updated", delete: "deleted", remove: "deleted", prepare: "prepared", run: "ran" };
 
 /**
  * Records one Brain write in the Activity Log and reads it back. It never throws: the business operation has already

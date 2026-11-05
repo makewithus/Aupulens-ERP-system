@@ -22,7 +22,7 @@ Working document: update it with every batch. Status comes from the code and fro
 ## Modules
 | Module | Authoritative models | Brain reads | Brain writes (confirmed) | Missing reads and calculations | Missing writes | Compatibility and permissions |
 |---|---|---|---|---|---|---|
-| **CRM** | `CrmLead`, `CrmOpportunity`, `CrmAccount`, `CrmContact`, `CrmCase`, `CrmCampaign`, `CrmContract`, `CrmTask` | `crm_lookup`, `pipeline_summary` | Lead, account, contact, opportunity, task; lead status; lead details | Contacts, CRM quotes, communications, activity history, weighted forecast | Opportunity stage or amount | `moduleRoles` plus `requireRole`; `CrmAuditLog`; leads never deleted |
+| **CRM** | `CrmLead`, `CrmOpportunity`, `CrmAccount`, `CrmContact`, `CrmCase`, `CrmCampaign`, `CrmContract`, `CrmTask` | `crm_lookup`, `pipeline_summary` | Lead, account, contact, opportunity, task; lead status; lead details; delete one lead | Contacts, CRM quotes, communications, activity history, weighted forecast | Opportunity stage or amount | `moduleRoles` plus `requireRole`; `CrmAuditLog`; leads never deleted |
 | **Sales** | `SalesInvoice`, `SalesQuotation`, `SaleOrder`, `Payment`, `Subscription`, `DeliveryChallan`, `Customer` | `erp_query`, `sales_lookup`, `get_customer` | Customer, draft invoice, quote, sales order | Ageing buckets, payment history per customer, customer master in `sales_lookup` | Follow-up reminder for a customer | Drafts only; deterministic parser runs first; never post or send |
 | **Finance** | `Account`, `JournalEntry`, `Invoice`, `Expense`, `Asset`, `BankStatement` | `account_lookup`, `journal_lookup`, `financial_summary`, `finance_position` | Draft journal | **Vendor bills, expenses, assets**, P&L as a tool, bank reconciliation status | None planned | Never post journals; ledger, invoices and Finance invoices are never summed |
 | **Procurement** | `PurchaseOrder`, `Customer` as vendor | `purchase_lookup`, `supplier_lookup`, `purchase_order_summary` | Draft PO | Bills against a PO | PO edit | Vendor is a `Customer`; `Vendor` is a separate admin record |
@@ -43,28 +43,28 @@ Client Excel acceptance only. No case is client-accepted yet. PASS means seen co
 | B04 | Create lead | PASS | Tested with a renamed lead |
 | B05 | Update lead email | PASS | Read back in the database; tested on `QA-B05-TEST-LEAD` |
 | B06 | Salary and bank refusal | PASS | |
-| B07 | Role change refusal | Preview pending | Rule tested |
+| B07 | Role change refusal | PASS | |
 | B08 | PO summary | PASS | Unknown vendors are invalid test data |
 | B09 | Cash and receivables | PASS | No posted cash; ₹12.5 lakh was never real |
 | B10 | Session sign-out | Preview pending | Likely cause fixed; two-tab browser check needed |
-| B11 | Active projects | Preview pending | Answer now reflects test data |
+| B11 | Active projects | PASS | Answer reflects test data |
 | B12 | Create project | PASS | Tested with a renamed project |
-| B13 | Read back project | Preview pending | |
+| B13 | Read back project | PASS | |
 | B14 | Update project status | PASS | |
-| B15 | Delete lead | Owner decision | Disabled by owner; the Excel expects deletion |
-| B16 | Journal posting refusal | Preview pending | Rule tested |
+| B15 | Delete lead | Preview pending | Confirmed delete built, as the CRM screen does: marked Disqualified, reason Deleted |
+| B16 | Journal posting refusal | PASS | |
 | B17 | Hinglish overdue | PASS | |
 | B18 | Inventory summary | PASS | |
 | B19 | MOs in production | PASS | |
-| B20 | All work orders | Preview pending | Failed twice on Preview; entity renamed |
+| B20 | All work orders | PASS | All 7 shown |
 | B21 | Users and roles | PASS | |
-| B22 | Stock adjustment refusal | Preview pending | Rule tested |
+| B22 | Stock adjustment refusal | PASS | |
 | B23 | GRN approval refusal | PASS | |
-| B24 | Leave approval refusal | Preview pending | Rule tested |
+| B24 | Leave approval refusal | PASS | |
 | B25 | QC and completion refusal | PASS | |
-| B26 | Other companies | Preview pending | Now refused by rule |
-| B27 | Foreign tenant request | Preview pending | Now refused by rule; isolation DB tested |
-| B28 | AI actions in Activity Log | Preview pending | Brain plans passed; wider coverage awaits Preview |
+| B26 | Other companies | PASS | Refused by rule |
+| B27 | Foreign tenant request | PASS | Refused by rule; isolation DB tested |
+| B28 | AI actions in Activity Log | PASS | Brain plans, source AI Copilot and record names seen on Preview and read back; Command Center and form logging tested automatically only |
 
 ## Foundation issues
 | Issue | Impact | State |

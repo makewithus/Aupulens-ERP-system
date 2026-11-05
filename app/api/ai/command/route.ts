@@ -8,7 +8,7 @@ import { AI_MAX_TOKENS } from "@/lib/ai/featureLimits";
 import { runCombinedSearch } from "@/lib/search/universalSearch";
 import { COMMAND_ACTIONS, COMMAND_ACTION_TYPES, CommandActionError, isCommandAction, bindProposalParams, resolveActionParams } from "@/lib/ai/commandActions";
 import { resolveNavDestination, topNavSuggestions } from "@/lib/ai/navRoutes";
-import { excludedOperation } from "@/lib/ai/erpIntent";
+import { brainHandlesExclusion, excludedOperation } from "@/lib/ai/erpIntent";
 import { isBrainEnabled } from "@/lib/ai/brain/catalogue";
 import AiCommandProposal from "@/models/ai/AiCommandProposal";
 import CrmLead from "@/models/crm/Lead";
@@ -61,8 +61,8 @@ export async function POST(req: NextRequest) {
 
     // Owner-excluded operations (role changes, approvals, postings) are refused by rule, before any workflow or model call.
     const excluded = excludedOperation(String(command));
-    // B05: with the Brain on, "unknown" sends this to the role's assistant, where the confirmed lead update runs.
-    if (excluded?.operation === "lead_field_update" && (await isBrainEnabled(tenantId))) return NextResponse.json({ action: "unknown" });
+    // B05, B15: with the Brain on, "unknown" sends this to the role's assistant, where the confirmed flow runs.
+    if (excluded && brainHandlesExclusion(excluded.operation, String(command)) && (await isBrainEnabled(tenantId))) return NextResponse.json({ action: "unknown" });
     if (excluded) return NextResponse.json({ action: "refused", message: excluded.message });
 
     // Layer 1/2 — cheap, deterministic, no LLM call (docs/ai/BRIEF-08b-FINAL.md B.1).
