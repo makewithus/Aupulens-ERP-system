@@ -4,7 +4,7 @@ Working document: update it with every batch. Status comes from the code and fro
 
 **Evidence levels:** Code = implemented. Test = focused tests. DB = real disposable MongoDB. Model = real model. Preview = seen on Preview. Client = accepted by the client.
 
-**Biggest open fact:** everything below needs `AI_BRAIN_ENABLED` and the tenant's `ai_brain`. The client workspace had no `ai_brain` when last checked, so the client still gets the legacy paths unless the owner turns it on.
+**Environment:** all evidence here is from the owner's test database, workspace `default-tenant`, where the Brain is on. It says nothing about client production data, which needs its own checks before release. **Blocked:** the workspace reached its monthly AI limit on 2026-11-06.
 
 ## Shared engine (all modules)
 | Capability | State | Evidence |

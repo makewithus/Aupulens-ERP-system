@@ -1,4 +1,5 @@
 import { detectLanguage } from "@/lib/ai/language/detect";
+import { currency } from "@/lib/ai/erpQuery";
 import { summaryReply, SUMMARY_REPLY_TOOLS } from "./summaryReplies";
 
 /**
@@ -43,6 +44,9 @@ function isGrounded(reply: string, evidence: string, english: boolean) {
   const names: string[] = reply.match(/\b[A-Z][a-z]{2,}\b/g) ?? [];
   return names.every((w) => PROSE.has(w.toLowerCase()) || lower.includes(w.toLowerCase()));
 }
+
+/** Rupee amounts in Indian digit grouping, however the model wrote them: ₹112,200,000 becomes ₹11,22,00,000. */
+export const indianMoney = (reply: string) => reply.replace(/₹\s?(\d[\d,]*(?:\.\d+)?)/g, (_all, amount) => currency(Number(amount.replace(/,/g, ""))));
 
 /**
  * A turn answered only by summary tools must state only what they returned, otherwise the tools' own wording replaces

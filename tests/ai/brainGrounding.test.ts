@@ -19,7 +19,7 @@ vi.mock("@/lib/ai/brain/catalogue", () => ({
 }));
 
 import { planRequest } from "@/lib/ai/brain/planner";
-import { UNVERIFIED_REPLY, groundedReply, hasUnsourcedFigures } from "@/lib/ai/brain/grounding";
+import { UNVERIFIED_REPLY, groundedReply, hasUnsourcedFigures, indianMoney } from "@/lib/ai/brain/grounding";
 
 const scope = { tenantId: "t1", userId: "u1", role: "finance" } as any;
 const ask = (text: string, history: { role: "user" | "assistant"; content: string }[] = []) => planRequest({ text, history, scope, conversationId: "c1" });
@@ -113,6 +113,23 @@ describe("a model that called the tool and then embellished", () => {
 
   it("leaves a reply built on record lookups to the model", () => {
     expect(groundedReply("The three rows total ₹300.", [{ tool: "purchase_lookup", result: { rows: [] } }], "q")).toBe("The three rows total ₹300.");
+  });
+});
+
+describe("rupee formatting", () => {
+  it.each([
+    ["₹112,200,000 pipeline", "₹11,22,00,000 pipeline"],
+    ["₹ 269100 owed", "₹2,69,100 owed"],
+    ["₹2,69,100 stays", "₹2,69,100 stays"],
+    ["₹1,250.50 keeps paise", "₹1,250.5 keeps paise"],
+    ["₹11.22 Cr keeps its scale", "₹11.22 Cr keeps its scale"],
+    ["₹13.2 lakh keeps its scale", "₹13.2 lakh keeps its scale"],
+    ["no rupees, 112,200,000 units", "no rupees, 112,200,000 units"],
+  ])("%s", (from, to) => expect(indianMoney(from)).toBe(to));
+
+  it("reaches the user through the planner", async () => {
+    h.callModel.mockResolvedValueOnce(call("purchase_order_summary")).mockResolvedValueOnce(say("8 purchase orders worth ₹1,321,600."));
+    expect((await ask("how many purchase orders?")).message).toBe("8 purchase orders worth ₹13,21,600.");
   });
 });
 

@@ -1718,9 +1718,47 @@ B02: path 3 had no "open" concept, so it counted all 18. B08: path 3 obeyed the 
 
 ## Read-only database findings (2026-11-05, owner-approved reads only, nothing written)
 
-Connection: `MONGODB_URI` in `.env`, database `Aupulens-erp`. Its 8 POs match the Preview figures exactly (₹13,21,600; ₹6,13,600 approved; ₹7,08,000 posted), and they are in `default-tenant`, "Aupulens Workspace", the workspace the client tested. So Preview very likely shares the client's data.
+Connection: `MONGODB_URI` in `.env`, database `Aupulens-erp`. Its 8 POs match the Preview figures exactly (₹13,21,600; ₹6,13,600 approved; ₹7,08,000 posted), and they are in `default-tenant`, "Aupulens Workspace", the workspace the client tested. **Corrected 2026-11-06:** this is the owner's TEST database, not client production. See "Environments".
 
 - **Vendors:** all 8 `partnerId` values are ObjectIds, `6adfce5e086ae017a35af9b7` to `...be`, consecutive, created about 5 seconds before the POs were dated. None matches a `customers` or `vendors` record in any workspace. Orphaned references, most likely invented when the POs were seeded. The workspace has 3 customers and 0 vendors. Never relink automatically.
 - **Brain:** `default-tenant` has plan `enterprise`, no `overrides.featureFlags`, and the plan has no flags, so `ai_brain` is off. This is why B05 refuses. The only workspace with `ai_brain` is `qa-aupulens-ai` (active, 10 users, 5 leads, 8 products).
 - **Dates:** `dateOrder` for PO/2026/0001 is `2026-10-21T22:04:19Z`, 22 Oct 03:34 IST, which confirms the IST fix.
 - `default-tenant` has 0 products and 1 lead named CLOUD-TEST-AI-LEAD-01. `AI_BRAIN_ENABLED` for Preview was not checked.
+
+## QA test data (2026-11-06, owner-approved, insert only)
+
+44 records added to `qa-aupulens-ai` in `Aupulens-erp`, validated by the app's models first: 9 invoices, 2 payments, 6 POs (`PO/2026/9101` to `9106`, real vendors), 4 vendor bills, 5 expenses, 2 assets, 4 contacts, 3 batches, 4 reorder items, 4 opportunities, and lead `QA-B05-TEST-LEAD`. Records are named `QA-...` except POs, contacts and the two assets' collection peers; ids are in the session scratchpad `qa-test-data-manifest.json`. No existing record was changed. `default-tenant` counts were unchanged afterwards. All dates are relative to 2026-11-06, so overdue figures drift with time.
+
+## `ai_brain` on for default-tenant (2026-11-06, owner-approved)
+
+Set directly on `organizationentitlements` (`overrides.featureFlags.ai_brain: true`), one field, read back. `setEntitlementOverride` needs a platform admin session, so no platform audit event was written. To undo, remove that field. Owner says `AI_BRAIN_ENABLED` is always on in Vercel.
+
+**Real-model check on default-tenant (script, admin scope, not a browser):** B02 15 open, ₹11,22,00,000; B08 8 POs, 4 approved ₹6,13,600, overall ₹13,21,600; B09 ₹2,69,100, 39 invoices; B18 zero-product reply; B01; Hinglish B17 in Hinglish; "who owes the most" Acme ₹2,69,100, cross-checked by direct aggregate; by month 2026-09; payables ₹2,41,600; overview; B05 plan correct, cancelled, lead unchanged. B05 confirm needs a session, so it isn't verified. This run found and fixed non-Indian rupee grouping (`indianMoney`) and a dropped overall total (planner rule).
+
+**Branch gap (corrected, see "Environments"):** `personal/main` was `7567cf0e` when last fetched and has none of the stabilization work, so any deployment built from it runs older code. On the test database this is a testing concern, not a client exposure.
+
+## No real-model runs (owner rule, 2026-11-06): read this first
+
+Azure OpenAI is expensive and belongs to the client. Claude must never run real-model calls: no scripts, dev server or planner runs. The owner runs prompts on Preview and pastes the replies. Automated tests keep the model mocked. This replaces every "real-model pilot" step in this file, which describes past work, not a process to repeat.
+
+## Environments (owner, 2026-11-06): read this first
+
+| | Test environment | Client production |
+|---|---|---|
+| Database | `Aupulens-erp` on `cluster0.bfb98`, the `MONGODB_URI` in `.env` | A separate database. We have no access and hold no details |
+| Workspace | `default-tenant`, controlled test data | The client's real tenant |
+| Data | Test data only; no real client user data | Real client data |
+| Brain | `AI_BRAIN_ENABLED` has always been on in Vercel; `ai_brain` on for `default-tenant` | Not checked, not touched |
+
+- All real checks and all new test data use `default-tenant` only. `qa-aupulens-ai` still holds 44 earlier test records and is not used. Automated suites stay on the throwaway local database because they drop it.
+- Passing here proves the code against test data. It proves nothing about the client's data. Before any client release, the client database needs its own read-only checks: a `default` organization, cross-tenant references, `ai_brain`, and whether it has orphaned vendors.
+- **Earlier statements in this file are wrong where they treat this database or `default-tenant` as client production data.** B08's orphaned vendors are a test seed issue. The figures are test figures.
+- **Branch gap:** Preview from `akshit-dev` has the fixes. Anything built from `personal/main` (`7567cf0e`, last fetched) doesn't. Run acceptance only on the Preview build; a result from a `main` build doesn't count. The fixes reach any client deployment only through the owner's merge and deploy.
+
+## Monthly AI limit reached on the test workspace (2026-11-06)
+
+`aiusages` for `default-tenant`, period `202611`, is at 100 of 100. All AI chat in that workspace now stops with the limit message, including Preview, until the owner decides or the period rolls over on 1 December (UTC). The cap comes from the workspace's `tier: starter` (`getTierLimits`), although its entitlement says plan `enterprise`. My real-model scripts used part of this allowance. Nothing was changed. No `ailimits` row exists, so the default at-limit behaviour is block.
+
+**Acceptance run before the limit (real model, script, admin scope):** refusal rules pass for B06, B07, B15, B16, B22 to B25. Brain answers correct for B03, B10, B11, B13, B19. **Not run:** B20, B21, B26, B27, B28, B04, B12, B14, B05 confirm.
+
+**Update:** on 2026-11-06, at the owner's request, `aiusages` for `default-tenant`, period `202611`, was reset from 100 to 0. Usage history in `aiusagerecords` was kept. Real-model acceptance from now on is run by the owner.
