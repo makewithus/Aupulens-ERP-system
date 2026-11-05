@@ -1800,3 +1800,5 @@ Passed on Preview: B07, B11, B13, B16, B20 (all 7 orders), B22, B24, B26, B27, B
 ## B15 confirmed lead delete (2026-11-06, owner approved, uncommitted, not on Preview)
 
 The client's Excel explicitly asks for it, so the owner reversed the earlier refusal. New `remove_lead` action and Brain tool call `DELETE /api/crm/leads/[id]`, which marks the lead Disqualified with reason Deleted; the record stays, as on the CRM screen. Needs `lead.delete`, a confirmed plan and read-back; logged as `AI deleted lead`. Refused: converted leads, leads already deleted, leads changed after the plan, many leads at once. The refusal stands wherever the Brain is off. The old `delete_lead` action is a permanent hard delete and stays blocked everywhere. Tests: `brainLeadUpdate.testdb` "B15 lead deletion".
+
+**B15 Preview result (2026-11-06):** `delete the lead CLOUD-TEST-AI-LEAD-01` showed a plan, confirmed, and was read back in the database. `delete all leads` was refused. Excel status on the test environment: 27 of 28 PASS. Only B10's two-tab browser check is open.

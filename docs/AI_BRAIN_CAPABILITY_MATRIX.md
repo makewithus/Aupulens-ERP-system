@@ -51,7 +51,7 @@ Client Excel acceptance only. No case is client-accepted yet. PASS means seen co
 | B12 | Create project | PASS | Tested with a renamed project |
 | B13 | Read back project | PASS | |
 | B14 | Update project status | PASS | |
-| B15 | Delete lead | Preview pending | Confirmed delete built, as the CRM screen does: marked Disqualified, reason Deleted |
+| B15 | Delete lead | PASS | Confirmed delete read back: marked Disqualified, reason Deleted, record kept. Bulk delete refused |
 | B16 | Journal posting refusal | PASS | |
 | B17 | Hinglish overdue | PASS | |
 | B18 | Inventory summary | PASS | |
