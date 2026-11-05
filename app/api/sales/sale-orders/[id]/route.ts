@@ -1,3 +1,4 @@
+import { rejectForeignCustomer } from "@/lib/tenant/foreignCustomer";
 export const dynamic = "force-dynamic";
 import { NextResponse } from "next/server";
 import { requireTenantId } from "@/lib/auth/requireTenantId";
@@ -91,6 +92,8 @@ export async function PATCH(
     const tenantIdGuard = requireTenantId(session);
     if (tenantIdGuard) return tenantIdGuard;
     const tenantId = (session.user as any).tenantId;
+    const foreignPartner = await rejectForeignCustomer(body.header?.partnerId ?? body["header.partnerId"], tenantId);
+    if (foreignPartner) return foreignPartner;
 
     // Backward-compatible mapping from legacy sale-order statuses.
     if (body.status) {

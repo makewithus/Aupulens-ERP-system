@@ -1,3 +1,6 @@
+import { rejectForeignRecords } from "@/lib/tenant/foreignCustomer";
+import Customer from "@/models/sales/Customer";
+import Account from "@/models/finance/Account";
 import { NextRequest, NextResponse } from "next/server";
 import { requireTenantId } from "@/lib/auth/requireTenantId";
 import { auth } from "@/auth";
@@ -86,6 +89,8 @@ export async function POST(req: NextRequest) {
     if (tenantIdCheck) return tenantIdCheck;
     const tenantId = (session.user as any).tenantId;
     const body = await req.json();
+    const foreignRef = await rejectForeignRecords([[Account, (body.lineIds ?? []).map((l: any) => l.accountId)], [Customer, (body.lineIds ?? []).map((l: any) => l.partnerId)]], tenantId);
+    if (foreignRef) return foreignRef;
 
     if (body.lineIds && Array.isArray(body.lineIds)) {
       let totalDebit = 0;

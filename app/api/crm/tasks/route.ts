@@ -1,3 +1,9 @@
+import { rejectForeignRecords } from "@/lib/tenant/foreignCustomer";
+import CrmCase from "@/models/crm/Case";
+import CrmOpportunity from "@/models/crm/Opportunity";
+import CrmAccount from "@/models/crm/Account";
+import CrmLead from "@/models/crm/Lead";
+import User from "@/models/auth/User";
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import dbConnect from "@/lib/db";
@@ -50,6 +56,8 @@ export async function POST(req: NextRequest) {
   
   await dbConnect();
   const body = await req.json();
+  const foreignRef = await rejectForeignRecords([[User, [body.assigned_to_id]], [CrmLead, [body.linked_lead_id]], [CrmAccount, [body.linked_account_id]], [CrmOpportunity, [body.linked_opportunity_id]], [CrmCase, [body.linked_case_id]]], session.user.tenantId);
+  if (foreignRef) return foreignRef;
   body.tenantId = session.user.tenantId;
   body.createdBy = session.user.id;
   if (!body.assigned_to_id) body.assigned_to_id = session.user.id;

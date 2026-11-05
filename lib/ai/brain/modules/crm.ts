@@ -8,13 +8,38 @@ import CrmCampaign from "@/models/crm/Campaign";
 import CrmContract from "@/models/crm/Contract";
 import CrmContact from "@/models/crm/Contact";
 import { lookupTool } from "../lookup";
-import { text, REF_NOTE, exists, type BrainModule } from "../tools";
+import { text, readResult, REF_NOTE, exists, type BrainModule } from "../tools";
 import { findAccountDuplicates } from "@/lib/ai/customerDuplicates";
 import { escapeRegex } from "@/lib/ai/erpQuery";
+
+const CLOSED_STAGES = ["Closed Won", "Closed Lost"];
 
 export const crm: BrainModule = {
   module: "crm",
   read: {
+    pipeline_summary: {
+      spec: {
+        name: "pipeline_summary",
+        description: "CRM sales pipeline totals across all records: how many open opportunities, their total value, and a breakdown by stage. Open excludes Closed Won and Closed Lost. Use for any pipeline, forecast or 'how much is in play' question. Count 0 means no open deals.",
+        parameters: { type: "object", properties: {}, additionalProperties: false },
+      },
+      async run(_args, scope) {
+        const groups = await CrmOpportunity.aggregate([
+          { $match: { tenantId: scope.tenantId } },
+          { $group: { _id: "$stage", count: { $sum: 1 }, value: { $sum: { $ifNull: ["$amount", 0] } } } },
+        ]).option({ maxTimeMS: 5000 });
+        const closed = (stage: string) => groups.find((g) => g._id === stage)?.count ?? 0;
+        const stages = groups.filter((g) => !CLOSED_STAGES.includes(g._id)).map((g) => ({ stage: g._id ?? "Unknown", count: g.count, value: g.value })).sort((a, b) => b.value - a.value);
+        return readResult("pipeline_summary", [{
+          id: "pipeline_summary",
+          openCount: stages.reduce((n, s) => n + s.count, 0),
+          openValue: stages.reduce((n, s) => n + s.value, 0),
+          stages,
+          closedWonCount: closed("Closed Won"),
+          closedLostCount: closed("Closed Lost"),
+        }]);
+      },
+    },
     crm_lookup: lookupTool("crm_lookup", "List, count or total CRM leads, opportunities (deals), accounts, cases, campaigns, contracts and tasks.", {
       lead: { model: CrmLead, search: ["lead_name", "company_name", "email", "phone"], statusField: "status", dateField: "createdAt",
         fields: { name: "lead_name", company: "company_name", email: "email", phone: "phone", status: "status", score: "lead_score", source: "source", nextFollowUp: "next_followup_date" },

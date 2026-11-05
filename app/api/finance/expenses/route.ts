@@ -1,3 +1,7 @@
+import Account from "@/models/finance/Account";
+import User from "@/models/auth/User";
+import { EXPENSE_FIELDS, NEW_EXPENSE_STATUSES, pickFields } from "@/lib/api/editableFields";
+import { rejectForeignRecords } from "@/lib/tenant/foreignCustomer";
 import { NextRequest, NextResponse } from "next/server";
 import { requireTenantId } from "@/lib/auth/requireTenantId";
 import { auth } from "@/auth";
@@ -73,9 +77,16 @@ export async function POST(req: NextRequest) {
     const tenantIdGuard = requireTenantId(session);
     if (tenantIdGuard) return tenantIdGuard;
     const tenantId = (session.user as any).tenantId;
-    const body = await req.json();
+    const body = pickFields(await req.json(), EXPENSE_FIELDS);
 
     await dbConnect();
+
+    // A new expense starts the workflow; posting goes through PATCH, which creates the journal entry.
+    if (body.status && !NEW_EXPENSE_STATUSES.includes(body.status)) {
+      return NextResponse.json({ error: "A new expense must be a draft or submitted." }, { status: 400 });
+    }
+    const foreignRef = await rejectForeignRecords([[Account, [body.accountId, body.paymentAccountId]], [User, [body.employeeId, body.managerId]]], tenantId);
+    if (foreignRef) return foreignRef;
 
     const expense = new Expense({
       ...body,

@@ -1,3 +1,4 @@
+import { isReservedSubdomain } from "@/lib/tenant/reservedSubdomains";
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import connectDB from "@/lib/db";
@@ -26,7 +27,7 @@ export async function GET(req: NextRequest) {
     const existingOrg = await Organization.findOne({
           subdomain: subdomain.toLowerCase(),
         }).lean();
-    const isAvailable = !existingOrg;
+    const isAvailable = !existingOrg && !isReservedSubdomain(subdomain);
 
     let suggestions: string[] = [];
     if (!isAvailable) {

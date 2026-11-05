@@ -16,6 +16,8 @@ function isValidSubdomain(value: string): boolean {
   return /^[a-z0-9](?:[a-z0-9-]{1,61}[a-z0-9])$/.test(value);
 }
 
+import { isReservedSubdomain } from "@/lib/tenant/reservedSubdomains";
+
 export async function POST(req: NextRequest) {
   try {
     const session = await auth();
@@ -41,7 +43,7 @@ export async function POST(req: NextRequest) {
 
     const normalizedSubdomain = normalizeSubdomain(subdomain);
 
-    if (!isValidSubdomain(normalizedSubdomain)) {
+    if (!isValidSubdomain(normalizedSubdomain) || isReservedSubdomain(normalizedSubdomain)) {
       return NextResponse.json(
         { error: "Subdomain must be a valid DNS-safe slug (lowercase letters, digits, hyphens; no leading/trailing hyphen)" },
         { status: 400 }

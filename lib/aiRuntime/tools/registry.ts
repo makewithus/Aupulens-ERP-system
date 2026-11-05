@@ -209,6 +209,11 @@ export async function callTool<TResult = unknown>(
     throw new ToolNotFoundError(toolName);
   }
 
+  // The run's tenant is the only tenant. A tool never runs without one, or with arguments naming another.
+  if (!ctx.tenantId || (args.tenantId !== undefined && args.tenantId !== ctx.tenantId)) {
+    throw new ToolPermissionDeniedError(toolName, "tenant mismatch");
+  }
+
   if (autonomyRank(ctx.requestedAutonomy) > autonomyRank(tool.maxAutonomyLevel)) {
     throw new ToolAutonomyExceededError(toolName, ctx.requestedAutonomy, tool.maxAutonomyLevel);
   }

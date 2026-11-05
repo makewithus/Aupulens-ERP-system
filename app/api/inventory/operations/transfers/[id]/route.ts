@@ -108,6 +108,7 @@ export async function PATCH(
     if (sessionTenantIdGuard) return sessionTenantIdGuard;
     const sessionTenantId = (session.user as any).tenantId;
     const body = await req.json();
+    delete body.createdBy; // set once by the server
 
     await connectDB();
 

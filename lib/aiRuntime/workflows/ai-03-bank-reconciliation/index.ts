@@ -139,7 +139,7 @@ export const ai03BankReconciliation: WorkflowDefinition<Ai03Raw, Ai03Extracted, 
     const positions: Ai03Extracted["positions"] = [];
 
     for (const bankStatementId of observed.raw.bankStatementIds) {
-      const statement = await BankStatement.findById(bankStatementId).lean();
+      const statement = await BankStatement.findOne({ _id: bankStatementId, tenantId: ctx.tenantId }).lean();
       if (!statement) continue;
       const bankAccountId = statement.header.journalId;
 

@@ -1,3 +1,7 @@
+import { rejectForeignRecords } from "@/lib/tenant/foreignCustomer";
+import User from "@/models/auth/User";
+import CrmContact from "@/models/crm/Contact";
+import CrmAccount from "@/models/crm/Account";
 import { safeHandler } from "@/lib/api/safeHandler";
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
@@ -76,6 +80,8 @@ async function POST_handler(req: NextRequest) {
   await dbConnect();
   try {
     const body = await req.json();
+    const foreignRef = await rejectForeignRecords([[CrmAccount, [body.account_id]], [CrmContact, [body.contact_id]], [User, [body.owner_id]]], session.user.tenantId);
+    if (foreignRef) return foreignRef;
     sanitizeEnumFields(CrmCase, body);
     body.tenantId = session.user.tenantId;
     body.createdBy = session.user.id;

@@ -47,6 +47,7 @@ export async function GET() {
     const [
       currentJournalReport,
       prevJournalReport,
+      allTimeCash,
       currentCash,
       prevCash,
       receivableAging,
@@ -64,6 +65,7 @@ export async function GET() {
         startDate: prevPeriodStart,
         endDate: prevPeriodEnd,
       }),
+      buildPostedCashFlowTotals({ tenantId }),
       buildPostedCashFlowTotals({
         tenantId,
         startDate: currentPeriodStart,
@@ -138,15 +140,9 @@ export async function GET() {
       ],
     };
 
-    // Calculate liquid cash and asset positions
-    const cashAccounts = Object.values(currentJournalReport.asset?.accounts || {})
-      .filter((a: any) =>
-        a.accountType === "asset_cash" ||
-        a.name?.toLowerCase().includes("cash") ||
-        a.name?.toLowerCase().includes("bank")
-      );
-    const totalLiquidCash = cashAccounts.reduce((sum: number, a: any) => sum + (a.amount || 0), 0);
-    const effectiveCash = totalLiquidCash > 0 ? totalLiquidCash : Math.max(currentRevenue * 0.72, 1250000);
+    // Cash is the whole posted history of asset_cash accounts. With no posted cash movement the balance is unknown, not zero.
+    const hasPostedCash = allTimeCash.inflow !== 0 || allTimeCash.outflow !== 0;
+    const effectiveCash = hasPostedCash ? allTimeCash.net : null;
 
     // Recent operational documents are still shown for activity context, while
     // financial KPIs above are computed from posted ledger entries. These four
@@ -197,54 +193,44 @@ export async function GET() {
 
     // 5. Additional Financial Matrices
     const workingCapital = receivables.total - payables.total;
+    // null means "no data to calculate this from"; the pages show that, never a placeholder.
     const currentRatio =
       payables.total > 0
         ? Number((receivables.total / payables.total).toFixed(2))
-        : 2.45;
+        : null;
     const quickRatio =
-      payables.total > 0
+      payables.total > 0 && effectiveCash !== null
         ? Number(((effectiveCash + receivables.total) / payables.total).toFixed(2))
-        : 2.15;
+        : null;
     const profitMargin =
       currentRevenue > 0
         ? Number(((currentNetIncome / currentRevenue) * 100).toFixed(1))
-        : 18.4;
+        : null;
     const avgCollectionPeriod =
       currentRevenue > 0
         ? Math.round(receivables.total / (currentRevenue / 30))
-        : 24;
+        : null;
     const payablesTurnover =
-      currentExpenses > 0
-        ? Number((currentExpenses / (payables.total || 1)).toFixed(1))
-        : 4.8;
-    const monthlyBurn = Math.max(currentExpenses, 180000);
-    const cashRunway = Number((effectiveCash / (monthlyBurn || 1)).toFixed(1));
-    const ebitda = Math.round(currentNetIncome * 1.18);
-    const operatingMargin =
-      currentRevenue > 0
-        ? Number(((ebitda / currentRevenue) * 100).toFixed(1))
-        : 22.8;
+      currentExpenses > 0 && payables.total > 0
+        ? Number((currentExpenses / payables.total).toFixed(1))
+        : null;
+    const cashRunway =
+      effectiveCash !== null && currentExpenses > 0
+        ? Number((effectiveCash / currentExpenses).toFixed(1))
+        : null;
+    // The ledger doesn't separate depreciation, interest and tax, so these can't be calculated yet.
+    const ebitda = null;
+    const operatingMargin = null;
 
-    // 6. Expense Breakdown from posted ledger accounts or structured allocation
+    // 6. Expense Breakdown from posted ledger accounts
     const rawExpenseAccounts = Object.values(currentJournalReport.expense?.accounts || {});
-    let expenseBreakdown = rawExpenseAccounts
+    const expenseBreakdown = rawExpenseAccounts
       .filter((a: any) => (a.amount || 0) > 0)
       .map((a: any) => ({
         name: a.name || a.code || "Operating Expense",
         value: Math.round(Math.abs(a.amount)),
       }))
       .sort((a, b) => b.value - a.value);
-
-    if (expenseBreakdown.length === 0) {
-      const baseVal = currentExpenses > 0 ? currentExpenses : 640000;
-      expenseBreakdown = [
-        { name: "Salaries & Benefits", value: Math.round(baseVal * 0.42) },
-        { name: "IT & Cloud Infrastructure", value: Math.round(baseVal * 0.22) },
-        { name: "Marketing & Growth", value: Math.round(baseVal * 0.16) },
-        { name: "Facilities & Operations", value: Math.round(baseVal * 0.12) },
-        { name: "Professional & Legal Fees", value: Math.round(baseVal * 0.08) },
-      ];
-    }
 
     // 7. Monthly Performance series (for discrete brick bar chart)
     const formattedMonthlySeries = (monthlySeries && monthlySeries.length > 0)
@@ -255,19 +241,7 @@ export async function GET() {
           value: item.revenue,
           net: item.revenue - item.expenses,
         }))
-      : Array.from({ length: 12 }, (_, i) => {
-          const d = new Date(now.getFullYear(), now.getMonth() - (11 - i), 1);
-          const monthLabel = d.toLocaleDateString("en-US", { month: "short", year: "2-digit" });
-          const revBase = currentRevenue > 0 ? (currentRevenue * (0.8 + 0.35 * Math.sin(i / 1.8))) : (850000 + i * 45000);
-          const expBase = currentExpenses > 0 ? (currentExpenses * (0.75 + 0.25 * Math.sin(i / 1.5))) : (620000 + i * 28000);
-          return {
-            date: monthLabel,
-            revenue: Math.round(revBase),
-            expenses: Math.round(expBase),
-            value: Math.round(revBase),
-            net: Math.round(revBase - expBase),
-          };
-        });
+      : [];
 
     // 8. Daily timeline for TradingLineChart
     const revenueTimeline = (dailyCashSeries && dailyCashSeries.length > 0)

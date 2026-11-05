@@ -133,7 +133,7 @@ export const ai09RevenueRecognition: WorkflowDefinition<Ai09Raw, Ai09Extracted, 
     await connectDB();
 
     if (observed.raw.mode === "schedule_run") {
-      const schedule = await AiSchedule.findById(observed.raw.scheduleId).lean();
+      const schedule = await AiSchedule.findOne({ _id: observed.raw.scheduleId, tenantId: ctx.tenantId }).lean();
       if (!schedule) throw new Error(`AiSchedule ${observed.raw.scheduleId} not found`);
 
       const owned = schedule.scheduleType === AI_SCHEDULE_TYPE.DEFERRED_REVENUE && schedule.sourceRef.model === "SaleOrder";
@@ -158,7 +158,7 @@ export const ai09RevenueRecognition: WorkflowDefinition<Ai09Raw, Ai09Extracted, 
 
     const orders: OrderDivergence[] = [];
     for (const order of saleOrders) {
-      const customer = order.header?.partnerId ? await Customer.findById(order.header.partnerId).select("header.name").lean() : null;
+      const customer = order.header?.partnerId ? await Customer.findOne({ _id: order.header.partnerId, tenantId: ctx.tenantId }).select("header.name").lean() : null;
       const customerName = (customer as { header?: { name?: string } } | null)?.header?.name ?? "";
 
       const contracted = order.totals?.amountTotal ?? 0;

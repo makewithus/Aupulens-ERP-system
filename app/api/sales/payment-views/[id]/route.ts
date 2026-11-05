@@ -13,6 +13,9 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
     await connectDB();
     const { id } = await params;
     const body = await request.json();
+    if ("isSystem" in body) {
+      return NextResponse.json({ success: false, message: "A system record can't be redefined.", error: "A system record can't be redefined." }, { status: 400 });
+    }
 
     const view = await SalesView.findOneAndUpdate(
       { _id: id, tenantId: session.user.tenantId },

@@ -97,7 +97,7 @@ export const ai01DocumentIngestion: WorkflowDefinition<Ai01Raw, Ai01Extracted, A
 
   async extract(observed, ctx): Promise<Ai01Extracted> {
     await connectDB();
-    const doc = await ExtractedDocument.findById(observed.raw.extractedDocumentId).lean();
+    const doc = await ExtractedDocument.findOne({ _id: observed.raw.extractedDocumentId, tenantId: ctx.tenantId }).lean();
     if (!doc) throw new Error(`ExtractedDocument ${observed.raw.extractedDocumentId} not found`);
 
     const extraction = doc.extraction as unknown as VendorBillExtraction;

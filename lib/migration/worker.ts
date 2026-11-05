@@ -896,7 +896,7 @@ async function runMigrationChunk(batch: any, limit: number) {
         let docId: any;
         if (rec.duplicateAction === "update" && rec.duplicateTargetId) {
           docId = rec.duplicateTargetId;
-          bulkOps.push({ updateOne: { filter: { _id: docId }, update: { $set: transformData } } });
+          bulkOps.push({ updateOne: { filter: { _id: docId, tenantId: batch.tenantId }, update: { $set: transformData } } });
         } else {
           const conflict = rec.duplicateAction !== "create"
             ? handler.uniqueConflictFilter?.(canonical, batch.tenantId)
@@ -916,10 +916,10 @@ async function runMigrationChunk(batch: any, limit: number) {
 
           if (pendingTarget) {
             docId = pendingTarget.docId;
-            bulkOps.push({ updateOne: { filter: { _id: docId }, update: { $set: transformData } } });
+            bulkOps.push({ updateOne: { filter: { _id: docId, tenantId: batch.tenantId }, update: { $set: transformData } } });
           } else if (existingDoc) {
             docId = (existingDoc as any)._id;
-            bulkOps.push({ updateOne: { filter: { _id: docId }, update: { $set: transformData } } });
+            bulkOps.push({ updateOne: { filter: { _id: docId, tenantId: batch.tenantId }, update: { $set: transformData } } });
             if (conflictKey) pendingTargets.set(conflictKey, { docId, insertOpIndex: null });
           } else if (handler.createOperation) {
             docId = transformData._id || new mongoose.Types.ObjectId();

@@ -27,6 +27,9 @@ export interface MemoryFlowOutcome {
 // server-side extraction call has its own "entity: none" fallback for
 // anything that isn't really a lookup, and this whole flow always resolves
 // to {handled:false} on anything it can't confidently answer.
+/** Roles middleware admits to /api/sales. */
+export const SALES_LOOKUP_ROLES = ["sales", "admin", "master-admin"];
+
 const SALES_ENTITY_RX =
   /\b(customer|customers|client|clients|product|products|item|items|catalog(?:ue)?|invoice|invoices|bill|bills|vendor[\s-]?bills?|quote|quotes|quotation|quotations|sales?[\s-]?orders?|orders?|payment|payments|subscription|subscriptions|delivery[\s-]?challans?|challans?|expense|expenses|purchase[\s-]?orders?|POs?|deliver(?:y|ies)|receipts?|manufacturing[\s-]?orders?|production[\s-]?orders?|MOs?|batch(?:es)?|lots?|leads?|opportunit(?:y|ies)|deals?|cases?|tickets?|campaigns?|contracts?|activity[\s-]?logs?|audit[\s-]?logs?|user[\s-]?accounts?|system[\s-]?users?|admin[\s-]?tasks?|to-?dos?)\b/i;
 const LOOKUP_VERB_RX =
@@ -50,9 +53,12 @@ const STATUS_RX =
 export async function tryAiMemoryFlow(input: {
   text: string;
   history?: { role: string; content: string }[];
+  role?: string;
 }): Promise<MemoryFlowOutcome> {
   let q = input.text.trim();
   if (!q) return { handled: false };
+  // Other roles would get a 403 from middleware and an error here instead of reaching their own assistant.
+  if (input.role && !SALES_LOOKUP_ROLES.includes(input.role)) return { handled: false };
   const language = detectLanguage(q).kind;
   if (language !== "english" && language !== "none" && language !== "unsupported") {
     const translated = await runTaskFlow(q);

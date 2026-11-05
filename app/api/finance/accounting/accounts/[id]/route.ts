@@ -14,6 +14,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     const tenantId = session.user.tenantId;
     const { id } = await params;
     const body = await request.json();
+    delete body.createdBy; // set once by the server
 
     if (!body.accountCode) delete body.accountCode;
 

@@ -1,3 +1,5 @@
+import Customer from "@/models/sales/Customer";
+import { rejectForeignRecords } from "@/lib/tenant/foreignCustomer";
 import { NextRequest, NextResponse } from "next/server";
 import { requireTenantId } from "@/lib/auth/requireTenantId";
 import { auth } from "@/auth";
@@ -73,6 +75,8 @@ export async function POST(request: Request) {
     await connectDB();
     const body = await request.json();
 
+    const foreignRef = await rejectForeignRecords([[Customer, [body.header?.partnerId]]], tenantId);
+    if (foreignRef) return foreignRef;
     // Validate required fields
     if (
       !body.header?.name ||

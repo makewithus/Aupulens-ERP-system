@@ -1,3 +1,4 @@
+import { PERIOD_CLOSING_FIELDS, pickFields } from "@/lib/api/editableFields";
 import { NextRequest, NextResponse } from "next/server";
 import { requireTenantId } from "@/lib/auth/requireTenantId";
 import { auth } from "@/auth";
@@ -51,7 +52,7 @@ export async function PATCH(
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
     const { id } = await params;
-    const body = await req.json();
+    const body = pickFields(await req.json(), PERIOD_CLOSING_FIELDS);
     const userId = (session.user as any).id;
     const tenantIdGuard = requireTenantId(session);
     if (tenantIdGuard) return tenantIdGuard;

@@ -1,3 +1,9 @@
+import { rejectForeignRecords } from "@/lib/tenant/foreignCustomer";
+import User from "@/models/auth/User";
+import CrmCampaign from "@/models/crm/Campaign";
+import CrmQuote from "@/models/crm/Quote";
+import CrmOpportunity from "@/models/crm/Opportunity";
+import CrmAccount from "@/models/crm/Account";
 import { escapeRegex } from "@/lib/utils/regex";
 import { safeHandler } from "@/lib/api/safeHandler";
 import { NextRequest, NextResponse } from "next/server";
@@ -108,6 +114,8 @@ async function POST_handler(req: NextRequest) {
 
   await dbConnect();
   const body = await req.json();
+  const foreignRef = await rejectForeignRecords([[CrmAccount, [body.account_id]], [CrmOpportunity, [body.opportunity_id, body.renewal_opportunity_id]], [CrmQuote, [body.quote_id]], [CrmCampaign, [body.campaign_id]], [User, [body.owner_id]]], session.user.tenantId);
+  if (foreignRef) return foreignRef;
 
   // ── Validation ─────────────────────────────────────────────────────────────
   if (!body.account_id) {

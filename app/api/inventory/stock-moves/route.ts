@@ -1,10 +1,13 @@
+import User from "@/models/auth/User";
+import { STOCK_MOVE_FIELDS, pickFields } from "@/lib/api/editableFields";
+import { rejectForeignRecords } from "@/lib/tenant/foreignCustomer";
 import { NextRequest, NextResponse } from "next/server";
 import { requireTenantId } from "@/lib/auth/requireTenantId";
 import { auth } from "@/auth";
 import connectDB from "@/lib/db";
 import StockMove from "@/models/inventory/StockMove";
-import "@/models/inventory/Warehouse";
-import "@/models/inventory/Product";
+import Warehouse from "@/models/inventory/Warehouse";
+import Product from "@/models/inventory/Product";
 import { checkNegativeStockGuardBatch } from "@/lib/inventory/stockGuard";
 
 export async function GET(req: NextRequest) {
@@ -85,7 +88,14 @@ export async function POST(req: NextRequest) {
     const tenantIdGuard = requireTenantId(session);
     if (tenantIdGuard) return tenantIdGuard;
     const tenantId = session.user.tenantId;
-    const body = await req.json();
+    const raw = await req.json();
+    // A new move always starts at the default status; accounting and valuation come from the transitions.
+    const body = pickFields(raw, STOCK_MOVE_FIELDS);
+    delete body.moveStatus;
+    delete body.accounting;
+    if (raw.valuation?.method) body.valuation = { method: raw.valuation.method };
+    const foreignRef = await rejectForeignRecords([[Warehouse, [body.sourceLocation?.warehouseId, body.destinationLocation?.warehouseId]], [Product, (body.lines ?? []).map((l: any) => l.productId)], [User, [body.responsibleId]]], tenantId);
+    if (foreignRef) return foreignRef;
 
     await connectDB();
 

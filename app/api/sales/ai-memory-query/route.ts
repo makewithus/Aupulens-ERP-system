@@ -1,7 +1,10 @@
 import { randomUUID } from "crypto";
 import { tryErpAssistant, safeErpError } from "@/lib/ai/erpAssistant";
-import { legacyLookupOverride, asksForEmployeesNotUsers, LEGACY_UNVERIFIED } from "@/lib/ai/erpIntent";
+import { legacyLookupOverride, asksForEmployeesNotUsers } from "@/lib/ai/erpIntent";
+import { summaryReply } from "@/lib/ai/brain/summaryReplies";
 import { runReadTool } from "@/lib/ai/brain/catalogue";
+import { ErpToolError } from "@/lib/ai/erpQuery";
+import { moduleRoles } from "@/lib/ai/commandAccess";
 import { NextRequest, NextResponse } from "next/server";
 import mongoose from "mongoose";
 import { auth } from "@/auth";
@@ -100,6 +103,16 @@ function amountRangeFilter(min: number | null, max: number | null): Record<strin
 
 type MemoryEntity = "customer" | "product" | "invoice" | "quote" | "sales_order" | "payment" | "subscription" | "delivery_challan" | "vendor_bill" | "expense" | "purchase_order" | "inventory_delivery" | "inventory_receipt" | "manufacturing_order" | "batch" | "crm_lead" | "crm_opportunity" | "crm_case" | "crm_campaign" | "crm_contract" | "admin_user" | "admin_task" | "activity_log" | "none";
 
+/** The module that owns each entity. The entity comes from a model, so every lookup is checked here against the caller's role. */
+const ENTITY_MODULE: Record<Exclude<MemoryEntity, "none">, string> = {
+  customer: "sales", product: "sales", invoice: "sales", quote: "sales", sales_order: "sales", payment: "sales", subscription: "sales", delivery_challan: "sales",
+  vendor_bill: "finance", expense: "finance", purchase_order: "finance",
+  inventory_delivery: "inventory", inventory_receipt: "inventory", batch: "inventory",
+  manufacturing_order: "manufacturing",
+  crm_lead: "crm", crm_opportunity: "crm", crm_case: "crm", crm_campaign: "crm", crm_contract: "crm",
+  admin_user: "admin", admin_task: "admin", activity_log: "admin",
+};
+
 interface Extracted {
   entity: MemoryEntity;
   wantsToOpen: boolean;
@@ -142,12 +155,8 @@ export async function POST(request: NextRequest) {
     if (!session) {
       return NextResponse.json({ success: false, handled: false }, { status: 401 });
     }
-    // Read-only lookup over the same tenant-scoped data the real
-    // /api/sales/customers and /api/sales/invoices routes already serve to
-    // any authenticated tenant member (no role restriction there) — this
-    // route previously required role === "sales" | "admin", which silently
-    // 401'd every other role's global-assistant query about a customer or
-    // invoice, even though they could see the same data by visiting the page.
+    // Read-only, tenant-scoped lookup. Middleware admits sales, admin and master-admin to /api/sales;
+    // ENTITY_MODULE below limits each of those roles to the modules it may read.
     const tenantId = (session.user as any).tenantId as string | undefined;
     if (!tenantId) {
       return NextResponse.json({ success: false, handled: false }, { status: 401 });
@@ -167,12 +176,15 @@ export async function POST(request: NextRequest) {
     // Reached only when the Brain declined. These questions need authoritative sources, not this record search. Checked on the
     // Sidebar's authoritative first pass too: its later keyword gate has no HR words, so a fresh chat would otherwise never get here (B03).
     const override = legacyLookupOverride(message);
-    if (override === "finance_figures" || override === "stock_figures") return NextResponse.json({ success: true, handled: true, message: LEGACY_UNVERIFIED[override] });
     if (override === "decline") return NextResponse.json({ success: true, handled: false });
-    if (override === "hr_summary") {
-      const hr = await runReadTool("hr_summary", {}, { tenantId, userId: session.user.id, role: session.user.role }) as any;
-      const s = hr.rows[0];
-      return NextResponse.json({ success: true, handled: true, message: `HR has ${s.totalEmployees} employee${s.totalEmployees === 1 ? "" : "s"} (${s.activeEmployees} active). ${s.onLeaveToday} on leave today.` });
+    if (override) {
+      try {
+        const result = await runReadTool(override, {}, { tenantId, userId: session.user.id, role: session.user.role }) as any;
+        return NextResponse.json({ success: true, handled: true, message: summaryReply(override, result.rows[0]) });
+      } catch (e) {
+        if (e instanceof ErpToolError) return NextResponse.json({ success: true, handled: true, message: e.message }); // this role can't see these figures
+        throw e;
+      }
     }
     if (body.authoritativeOnly) return NextResponse.json({ success: true, handled: false });
 
@@ -247,6 +259,10 @@ Rules:
     }
     if (extracted.entity === "none" || (extracted.entity === "admin_user" && asksForEmployeesNotUsers(message))) {
       return NextResponse.json({ success: true, handled: false });
+    }
+    // Before any query. Middleware guards each module's own routes, but this one route reads all of them.
+    if (!moduleRoles(ENTITY_MODULE[extracted.entity]).includes(session.user.role as string)) {
+      return NextResponse.json({ success: true, handled: true, message: "Your role doesn't have access to those records." });
     }
 
     const dateFromValid = extracted.dateFrom && !isNaN(Date.parse(extracted.dateFrom)) ? extracted.dateFrom : "";
@@ -1532,14 +1548,6 @@ Rules:
     }
 
     if (extracted.entity === "activity_log") {
-      // The real /api/activity-logs route restricts to admin/master-admin —
-      // mirror that here so this lookup never surfaces org-wide activity to
-      // a role that couldn't see it by visiting the real page.
-      const role = (session.user as any).role;
-      if (!["admin", "master-admin"].includes(role)) {
-        return NextResponse.json({ success: true, handled: false });
-      }
-
       const query: any = { tenantId };
       if (extracted.nameQuery) {
         const rx = { $regex: escapeRegex(extracted.nameQuery), $options: "i" };

@@ -1,3 +1,6 @@
+import Product from "@/models/inventory/Product";
+import { DELIVERY_CHALLAN_FIELDS, pickFields } from "@/lib/api/editableFields";
+import { rejectForeignRecords } from "@/lib/tenant/foreignCustomer";
 import { NextResponse } from 'next/server';
 import { requireTenantId } from "@/lib/auth/requireTenantId";
 import { auth } from '@/auth';
@@ -36,8 +39,8 @@ export async function POST(request: Request) {
     const tenantIdGuard = requireTenantId(session);
     if (tenantIdGuard) return tenantIdGuard;
     const tenantId = (session.user as any).tenantId;
-    const body = await request.json();
-    
+    const body = pickFields(await request.json(), DELIVERY_CHALLAN_FIELDS);
+
     if (!body.dcNumber || !body.customer || !body.deliveryAddress || !body.items || body.items.length === 0) {
       return NextResponse.json(
         { error: 'DC number, customer, delivery address, and at least one item are required' },
@@ -46,10 +49,13 @@ export async function POST(request: Request) {
     }
 
     await connectDB();
+    const foreignRef = await rejectForeignRecords([[Product, body.items.map((i: any) => i.productId)]], tenantId);
+    if (foreignRef) return foreignRef;
+
     const challan = await DeliveryChallan.create({
       ...body,
       tenantId,
-      createdBy: (session.user as any).id || body.createdBy,
+      createdBy: (session.user as any).id,
     });
     
     return NextResponse.json({ challan }, { status: 201 });

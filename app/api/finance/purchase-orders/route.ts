@@ -1,10 +1,11 @@
+import { rejectForeignCustomer, rejectForeignRecords } from "@/lib/tenant/foreignCustomer";
 import { NextResponse } from "next/server";
 import { requireTenantId } from "@/lib/auth/requireTenantId";
 import { auth } from "@/auth";
 import connectDB from "@/lib/db";
 import PurchaseOrder from "@/models/finance/PurchaseOrder";
 import Customer from "@/models/sales/Customer";
-import "@/models/inventory/Product";
+import Product from "@/models/inventory/Product";
 
 export async function GET(request: Request) {
   try {
@@ -109,6 +110,10 @@ export async function POST(request: Request) {
         { status: 400 },
       );
     }
+    const foreignPartner = await rejectForeignCustomer(body.partnerId, tenantId);
+    if (foreignPartner) return foreignPartner;
+    const foreignRef = await rejectForeignRecords([[Product, (body.orderLines ?? []).map((l: any) => l.productId)]], tenantId);
+    if (foreignRef) return foreignRef;
 
     // Auto-generate name logic (e.g. PO/2026/0001) if not provided
     let name = body.name;

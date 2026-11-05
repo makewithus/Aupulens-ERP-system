@@ -1,3 +1,9 @@
+import { rejectForeignRecords } from "@/lib/tenant/foreignCustomer";
+import CrmCase from "@/models/crm/Case";
+import CrmOpportunity from "@/models/crm/Opportunity";
+import CrmAccount from "@/models/crm/Account";
+import CrmLead from "@/models/crm/Lead";
+import User from "@/models/auth/User";
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import dbConnect from "@/lib/db";
@@ -26,6 +32,9 @@ export async function PUT(req: NextRequest, props: { params: Promise<{ id: strin
   if (!task) return NextResponse.json({ success: false }, { status: 404 });
 
   const body = await req.json();
+  delete body.createdBy; // set once by the server
+  const foreignRef = await rejectForeignRecords([[User, [body.assigned_to_id]], [CrmLead, [body.linked_lead_id]], [CrmAccount, [body.linked_account_id]], [CrmOpportunity, [body.linked_opportunity_id]], [CrmCase, [body.linked_case_id]]], session.user.tenantId);
+  if (foreignRef) return foreignRef;
   const oldStatus = task.status;
   
   Object.assign(task, body);

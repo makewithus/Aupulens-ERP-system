@@ -1,3 +1,6 @@
+import Account from "@/models/finance/Account";
+import { rejectForeignRecords } from "@/lib/tenant/foreignCustomer";
+import { rejectForeignCustomer } from "@/lib/tenant/foreignCustomer";
 import { computeBillTotals } from "@/lib/accounting/billMath";
 import { NextRequest, NextResponse } from "next/server";
 import { requireTenantId } from "@/lib/auth/requireTenantId";
@@ -238,6 +241,10 @@ export async function POST(req: NextRequest) {
     await dbConnect();
 
     let partnerId = body.partnerId;
+    const foreignPartner = await rejectForeignCustomer(partnerId, tenantId);
+    if (foreignPartner) return foreignPartner;
+    const foreignRef = await rejectForeignRecords([[Account, (body.invoiceLines ?? []).map((l: any) => l.accountId)]], tenantId);
+    if (foreignRef) return foreignRef;
     if (!partnerId && (body.vendorName || body.vendorEmail)) {
       const vendorName = body.vendorName || body.vendorEmail;
       const vendorEmail = body.vendorEmail || undefined;

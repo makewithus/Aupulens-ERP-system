@@ -16,6 +16,8 @@ function isValidSubdomain(value: string): boolean {
   return /^[a-z0-9](?:[a-z0-9-]{1,61}[a-z0-9])$/.test(value);
 }
 
+import { isReservedSubdomain } from "@/lib/tenant/reservedSubdomains";
+
 export async function GET(req: NextRequest) {
   try {
     const session = await auth();
@@ -58,9 +60,9 @@ export async function POST(req: NextRequest) {
     const normalizedSubdomain = normalizeSubdomain(subdomain);
     const normalizedOwnerEmail = String(ownerEmail).trim().toLowerCase();
 
-    if (!isValidSubdomain(normalizedSubdomain)) {
+    if (!isValidSubdomain(normalizedSubdomain) || isReservedSubdomain(normalizedSubdomain)) {
       return NextResponse.json(
-        { error: "Subdomain must be a valid DNS-safe slug" },
+        { error: "Subdomain must be a valid DNS-safe slug and not a reserved name" },
         { status: 400 },
       );
     }

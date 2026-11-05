@@ -1,3 +1,4 @@
+import { rejectForeignCustomer } from "@/lib/tenant/foreignCustomer";
 export const dynamic = "force-dynamic";
 import { NextResponse } from "next/server";
 import { requireTenantId } from "@/lib/auth/requireTenantId";
@@ -170,6 +171,8 @@ export async function POST(request: Request) {
         { status: 400 },
       );
     }
+    const foreignPartner = await rejectForeignCustomer(body.header.partnerId, tenantId);
+    if (foreignPartner) return foreignPartner;
 
     const order = await SaleOrder.create({
       ...body,

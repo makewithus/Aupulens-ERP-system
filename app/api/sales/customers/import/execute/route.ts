@@ -86,7 +86,7 @@ export async function POST(request: Request) {
           continue;
         }
         if (duplicateHandling === IMPORT_DUPLICATE_HANDLING.OVERWRITE) {
-          await Customer.updateOne({ _id: existing._id }, { $set: doc });
+          await Customer.updateOne({ _id: existing._id, tenantId }, { $set: doc });
           overwritten++;
           continue;
         }

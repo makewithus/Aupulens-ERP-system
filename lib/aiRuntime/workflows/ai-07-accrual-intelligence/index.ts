@@ -157,7 +157,7 @@ export const ai07AccrualIntelligence: WorkflowDefinition<Ai07Raw, Ai07Extracted,
     await connectDB();
 
     if (observed.raw.mode === "reversal_run") {
-      const schedule = await AiSchedule.findById(observed.raw.scheduleId).lean();
+      const schedule = await AiSchedule.findOne({ _id: observed.raw.scheduleId, tenantId: ctx.tenantId }).lean();
       if (!schedule) throw new Error(`AiSchedule ${observed.raw.scheduleId} not found`);
 
       const owned = schedule.scheduleType === AI_SCHEDULE_TYPE.ACCRUAL_REVERSAL && schedule.sourceRef.model === "PurchaseOrder";
@@ -179,7 +179,7 @@ export const ai07AccrualIntelligence: WorkflowDefinition<Ai07Raw, Ai07Extracted,
     }
 
     if (observed.raw.mode === "accuracy_check") {
-      const invoice = await Invoice.findById(observed.raw.invoiceId).lean();
+      const invoice = await Invoice.findOne({ _id: observed.raw.invoiceId, tenantId: ctx.tenantId }).lean();
       if (!invoice) throw new Error(`Invoice ${observed.raw.invoiceId} not found`);
       const po = await PurchaseOrder.findOne({ tenantId: ctx.tenantId, invoiceIds: invoice._id }).lean();
       let priorAccrualAmount: number | null = null;
@@ -218,7 +218,7 @@ export const ai07AccrualIntelligence: WorkflowDefinition<Ai07Raw, Ai07Extracted,
     for (const po of purchaseOrders) {
       let vendorName = "";
       if (po.partnerId) {
-        const vendor = await Customer.findById(po.partnerId).select("header.name").lean();
+        const vendor = await Customer.findOne({ _id: po.partnerId, tenantId: ctx.tenantId }).select("header.name").lean();
         vendorName = (vendor as { header?: { name?: string } } | null)?.header?.name ?? "";
       }
       (po.orderLines ?? []).forEach((line, lineIndex) => {

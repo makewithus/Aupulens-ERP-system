@@ -1,3 +1,4 @@
+import { PROFILE_FIELDS, pickFields } from "@/lib/api/editableFields";
 import { NextResponse } from 'next/server';
 import { requireTenantId } from "@/lib/auth/requireTenantId";
 import { auth } from '@/auth';
@@ -45,20 +46,13 @@ export async function PATCH(req: Request) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
-    const updates = await req.json();
-    
-    // Remove fields that shouldn't be updated via this endpoint
-    delete updates.email;
-    delete updates.role;
-    delete updates.password;
-    delete updates._id;
-    delete updates.createdAt;
-    delete updates.updatedAt;
+    const updates = pickFields(await req.json(), PROFILE_FIELDS);
 
     await connectDB();
 
+    // By id and tenant: one email can belong to a user in several workspaces.
     const updatedUser = await User.findOneAndUpdate(
-      { email: session.user.email },
+      { _id: session.user.id, tenantId: session.user.tenantId },
       { $set: updates },
       { new: true, runValidators: true }
     ).select('-password');

@@ -11,6 +11,13 @@ export type ErpReply = {
 };
 
 /** No client transcript/results are accepted as authoritative ERP context. */
+// Roles whose module has its own role-gated assistant route (app/api/<role>/ai-assistant).
+const MODULE_AI_ROLES = ["sales", "finance", "hr", "inventory", "manufacturing", "crm"];
+
+/** The assistant route a role may use. The admin route is admin-only. */
+export const assistantEndpoint = (role: string) =>
+  role === "project" ? "/api/projects/ai-assistant" : MODULE_AI_ROLES.includes(role) ? `/api/${role}/ai-assistant` : "/api/admin/ai-assistant";
+
 export async function runErpAssistant(input: { text: string; module: "sales" | "admin"; chatId?: string; conversationId?: string; requestId: string }): Promise<ErpReply> {
   try {
     const res = await fetch("/api/sales/ai-memory-query", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...input, authoritativeOnly: true }) });

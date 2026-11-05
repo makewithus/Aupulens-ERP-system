@@ -2,7 +2,15 @@ export interface MemoryFlowOutcome {
   handled: boolean;
   message?: string;
   route?: string;
+  /** The Brain or a fixed refusal answered, not the legacy lookup: the caller shows its actions and keeps its thread. */
+  fromBrain?: boolean;
+  actions?: { label: string; value: string }[];
+  structured?: any;
+  conversationId?: string;
 }
+
+/** Roles middleware admits to /api/inventory. */
+export const INVENTORY_LOOKUP_ROLES = ["inventory", "finance", "admin", "master-admin"];
 
 // Cheap, deterministic pre-check — mirrors lib/ai/memoryFlow.ts's Sales gate.
 // Deliberately permissive: a real lookup is often phrased as a bare
@@ -38,9 +46,14 @@ const STATUS_RX =
 export async function tryAiInventoryMemoryFlow(input: {
   text: string;
   history?: { role: string; content: string }[];
+  role?: string;
+  /** Sidebar, for roles without the Sales first pass. Module screens omit it and stay on the legacy lookup. */
+  brainFirst?: { conversationId?: string; requestId: string };
 }): Promise<MemoryFlowOutcome> {
   const q = input.text.trim();
   if (!q || !INVENTORY_ENTITY_RX.test(q)) return { handled: false };
+  // Other roles would get a 403 from middleware and an error here instead of reaching their own assistant.
+  if (input.role && !INVENTORY_LOOKUP_ROLES.includes(input.role)) return { handled: false };
   // Mid-conversation, a bare entity mention with no other signal word ("and
   // returns?", "what about batches") is still very likely a real follow-up —
   // the server-side extraction resolves it against the conversation history
@@ -55,10 +68,11 @@ export async function tryAiInventoryMemoryFlow(input: {
     const res = await fetch("/api/inventory/ai-memory-query", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: q, history: input.history || [] }),
+      body: JSON.stringify({ text: q, history: input.history || [], brainFirst: Boolean(input.brainFirst), ...input.brainFirst }),
     });
     const data = await res.json().catch(() => ({}));
     if (res.ok && data.success && data.handled) {
+      if (data.fromBrain) return { handled: true, fromBrain: true, message: data.message, actions: data.actions, structured: data.structured, conversationId: data.conversationId };
       return { handled: true, message: data.message, route: data.route };
     }
     return { handled: false };

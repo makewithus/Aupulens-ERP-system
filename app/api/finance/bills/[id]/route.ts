@@ -1,3 +1,5 @@
+import { rejectForeignRecords } from "@/lib/tenant/foreignCustomer";
+import { rejectForeignCustomer } from "@/lib/tenant/foreignCustomer";
 import { computeBillTotals } from "@/lib/accounting/billMath";
 import { NextRequest, NextResponse } from "next/server";
 import { requireTenantId } from "@/lib/auth/requireTenantId";
@@ -221,6 +223,10 @@ export async function PATCH(
     const body = await req.json();
 
     await dbConnect();
+    const foreignPartner = await rejectForeignCustomer(body.partnerId, tenantId);
+    if (foreignPartner) return foreignPartner;
+    const foreignRef = await rejectForeignRecords([[Account, (body.invoiceLines ?? []).map((l: any) => l.accountId)]], tenantId);
+    if (foreignRef) return foreignRef;
 
     // Get current bill to check status change
     const currentBill = await Invoice.findOne({ _id: id, tenantId });

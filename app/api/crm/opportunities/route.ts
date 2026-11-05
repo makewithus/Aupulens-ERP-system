@@ -1,3 +1,7 @@
+import User from "@/models/auth/User";
+import CrmContact from "@/models/crm/Contact";
+import CrmAccount from "@/models/crm/Account";
+import { rejectForeignRecords } from "@/lib/tenant/foreignCustomer";
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import dbConnect from "@/lib/db";
@@ -82,6 +86,8 @@ export async function POST(req: NextRequest) {
 
     await dbConnect();
     const body = await req.json();
+    const foreignRef = await rejectForeignRecords([[CrmAccount, [body.account_id]], [CrmContact, (body.stakeholders ?? []).map((s: any) => s.contact_id)], [User, [body.owner_id]]], session.user.tenantId);
+    if (foreignRef) return foreignRef;
     // Drop any invalid/empty enum values (e.g. an AI-invented stage like
     // "Proposal / Price Quote") so schema defaults apply instead of a 500.
     sanitizeEnumFields(CrmOpportunity, body);

@@ -295,7 +295,7 @@ const payrollDefinition: ReconciliationDefinition = {
         continue;
       }
       const journalId = disbursementJournalId ?? salaryJournalId!;
-      const entry = await JournalEntry.findById(journalId).select("lineIds status").lean();
+      const entry = await JournalEntry.findOne({ _id: journalId, tenantId }).select("lineIds status").lean();
       if (entry && entry.status === DOCUMENT_STATUS.POSTED) {
         const entryTotal = round2((entry.lineIds ?? []).reduce((s: number, l: { debit?: number }) => s + (l.debit ?? 0), 0));
         rightTotal += entryTotal;

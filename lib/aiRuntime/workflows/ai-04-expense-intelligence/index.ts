@@ -81,7 +81,7 @@ export const ai04ExpenseIntelligence: WorkflowDefinition<Ai04Raw, Ai04Extracted,
 
   async extract(observed, ctx): Promise<Ai04Extracted> {
     await connectDB();
-    const expense = await Expense.findById(observed.raw.expenseId).lean();
+    const expense = await Expense.findOne({ _id: observed.raw.expenseId, tenantId: ctx.tenantId }).lean();
     if (!expense) throw new Error(`Expense ${observed.raw.expenseId} not found`);
 
     const policy = await AiExpensePolicy.findOne({ tenantId: ctx.tenantId }).lean();

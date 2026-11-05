@@ -1,3 +1,7 @@
+import Product from "@/models/inventory/Product";
+import BankAccount from "@/models/finance/BankAccount";
+import Customer from "@/models/sales/Customer";
+import { rejectForeignRecords } from "@/lib/tenant/foreignCustomer";
 import { validateQuoteInput } from "@/lib/sales/quoteValidation";
 import { NextRequest, NextResponse } from "next/server";
 import connectDB from "@/lib/db";
@@ -64,6 +68,8 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
     for (const key of ["tenantId", "createdBy", "postedSnapshot", "journalEntryIds", "sourceQuoteId", "_id"]) delete body[key];
     delete body.tenantId;
     delete body.number; // Immutable once assigned
+    const foreignRef = await rejectForeignRecords([[Customer, [body.customerId]], [BankAccount, [body.bankAccountId]], [Product, (body.lineItems ?? []).map((l: any) => l.itemId)]], tenantId);
+    if (foreignRef) return foreignRef;
 
     // Fetched once as a live document (not .lean()) since it's also used
     // below to apply the update and .save() — previously this was fetched

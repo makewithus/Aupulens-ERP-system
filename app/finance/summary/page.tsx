@@ -74,15 +74,16 @@ interface FinanceSummary {
   };
   matrices?: {
     workingCapital: number;
-    currentRatio: number;
-    quickRatio: number;
-    profitMargin: number;
-    operatingMargin: number;
-    cashRunway: number;
-    ebitda: number;
-    avgCollectionPeriod: number;
-    payablesTurnover: number;
-    effectiveCash: number;
+    // null: no data to calculate it from (shown as "No data", never as zero).
+    currentRatio: number | null;
+    quickRatio: number | null;
+    profitMargin: number | null;
+    operatingMargin: number | null;
+    cashRunway: number | null;
+    ebitda: number | null;
+    avgCollectionPeriod: number | null;
+    payablesTurnover: number | null;
+    effectiveCash: number | null;
   };
   expenseBreakdown?: Array<{ name: string; value: number }>;
   monthlyPerformance?: Array<{
@@ -228,7 +229,7 @@ export default function FinanceSummaryPage() {
         icon: Wallet,
         visual: <UsersGraph />,
         reverse: false,
-        badgeLabel: `${summary.matrices?.profitMargin || 0}% Margin`,
+        badgeLabel: summary.matrices?.profitMargin == null ? "No data" : `${summary.matrices.profitMargin}% Margin`,
       },
       {
         title: "Operating Cash Flow",
@@ -491,7 +492,7 @@ export default function FinanceSummaryPage() {
                 />
               </div>
               <div className="text-2xl font-extrabold tracking-tight mt-2 text-emerald-400">
-                {formatCompactCurrency(summary?.matrices?.workingCapital)}
+                {summary?.matrices?.workingCapital == null ? "No data" : formatCompactCurrency(summary.matrices.workingCapital)}
               </div>
               <div className="flex items-center justify-between mt-2 text-xs">
                 <span className="text-[11px] text-muted-foreground">
@@ -520,7 +521,7 @@ export default function FinanceSummaryPage() {
                 />
               </div>
               <div className="text-2xl font-extrabold tracking-tight mt-2 text-blue-400">
-                {(summary?.matrices?.currentRatio || 0).toFixed(2)}x
+                {summary?.matrices?.currentRatio == null ? "No data" : `${summary.matrices.currentRatio.toFixed(2)}x`}
               </div>
               <div className="flex items-center justify-between mt-2 text-xs">
                 <span className="text-[11px] text-muted-foreground">
@@ -532,7 +533,7 @@ export default function FinanceSummaryPage() {
                     ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/20"
                     : "bg-amber-500/10 text-amber-400 border-amber-500/20"
                 )}>
-                  {(summary?.matrices?.currentRatio || 0) >= 1.5 ? "Healthy" : "Watch"}
+                  {summary?.matrices?.currentRatio == null ? "No data" : summary.matrices.currentRatio >= 1.5 ? "Healthy" : "Watch"}
                 </span>
               </div>
             </Card>
@@ -554,11 +555,11 @@ export default function FinanceSummaryPage() {
                 />
               </div>
               <div className="text-2xl font-extrabold tracking-tight mt-2 text-purple-400">
-                {(summary?.matrices?.cashRunway || 0).toFixed(1)} Months
+                {summary?.matrices?.cashRunway == null ? "No data" : `${summary.matrices.cashRunway.toFixed(1)} Months`}
               </div>
               <div className="flex items-center justify-between mt-2 text-xs">
                 <span className="text-[11px] text-muted-foreground">
-                  Liquid: {formatCompactCurrency(summary?.matrices?.effectiveCash)}
+                  Liquid: {summary?.matrices?.effectiveCash == null ? "No data" : formatCompactCurrency(summary.matrices.effectiveCash)}
                 </span>
                 <span className="text-[10px] px-1.5 py-0.5 bg-purple-500/10 text-purple-400 border border-purple-500/20 font-semibold">
                   Run-Rate
@@ -583,11 +584,11 @@ export default function FinanceSummaryPage() {
                 />
               </div>
               <div className="text-2xl font-extrabold tracking-tight mt-2 text-amber-400">
-                {(summary?.matrices?.operatingMargin || 0).toFixed(1)}%
+                {summary?.matrices?.operatingMargin == null ? "No data" : `${summary.matrices.operatingMargin.toFixed(1)}%`}
               </div>
               <div className="flex items-center justify-between mt-2 text-xs">
                 <span className="text-[11px] text-muted-foreground">
-                  EBITDA: {formatCompactCurrency(summary?.matrices?.ebitda)}
+                  EBITDA: {summary?.matrices?.ebitda == null ? "No data" : formatCompactCurrency(summary.matrices.ebitda)}
                 </span>
                 <span className="text-[10px] px-1.5 py-0.5 bg-amber-500/10 text-amber-400 border border-amber-500/20 font-semibold">
                   Profitable

@@ -1,3 +1,7 @@
+import { rejectForeignRecords } from "@/lib/tenant/foreignCustomer";
+import User from "@/models/auth/User";
+import CrmContact from "@/models/crm/Contact";
+import CrmAccount from "@/models/crm/Account";
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import dbConnect from "@/lib/db";
@@ -31,6 +35,8 @@ export async function PUT(req: NextRequest, props: { params: Promise<{ id: strin
 
   try {
     const body = await req.json();
+    const foreignRef = await rejectForeignRecords([[CrmAccount, [body.account_id]], [CrmContact, [body.contact_id]], [User, [body.owner_id]]], session.user.tenantId);
+    if (foreignRef) return foreignRef;
     const oldStatus = crmCase.status;
     
     if (body.status === 'Closed' && crmCase.status !== 'Closed') {

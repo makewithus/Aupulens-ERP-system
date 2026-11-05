@@ -192,7 +192,7 @@ export const ai06PayablesOperations: WorkflowDefinition<Ai06Raw, Ai06Extracted, 
 
       let vendorName = "";
       if (invoice.partnerId) {
-        const vendor = await Customer.findById(invoice.partnerId).select("header.name header.displayName").lean();
+        const vendor = await Customer.findOne({ _id: invoice.partnerId, tenantId: ctx.tenantId }).select("header.name header.displayName").lean();
         vendorName = (vendor as { header?: { name?: string; displayName?: string } } | null)?.header?.displayName ?? (vendor as { header?: { name?: string } } | null)?.header?.name ?? "";
       }
 
@@ -224,7 +224,7 @@ export const ai06PayablesOperations: WorkflowDefinition<Ai06Raw, Ai06Extracted, 
     for (const bill of bills) {
       const vendorIdStr = String(bill.partnerId);
       if (!vendorNameCache.has(vendorIdStr)) {
-        const vendor = await Customer.findById(bill.partnerId).select("header.name header.displayName").lean();
+        const vendor = await Customer.findOne({ _id: bill.partnerId, tenantId: ctx.tenantId }).select("header.name header.displayName").lean();
         vendorNameCache.set(vendorIdStr, (vendor as { header?: { displayName?: string; name?: string } } | null)?.header?.displayName ?? (vendor as { header?: { name?: string } } | null)?.header?.name ?? "Vendor");
       }
       const vendorName = vendorNameCache.get(vendorIdStr)!;

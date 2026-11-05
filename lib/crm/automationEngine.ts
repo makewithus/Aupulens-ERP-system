@@ -129,7 +129,7 @@ async function executeRule(rule: any, entity: string, entityId: string, payload:
           const modelName = map[entity] || `Crm${entity}`;
           const Model = mongoose.models[modelName];
           if (Model) {
-            await Model.updateOne({ _id: entityId }, { $set: action.payload });
+            await Model.updateOne({ _id: entityId, tenantId: rule.tenantId }, { $set: action.payload });
           }
           break;
         case "create_related_record":

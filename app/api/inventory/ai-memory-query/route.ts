@@ -12,6 +12,9 @@ import InventoryOrder from "@/models/inventory/InventoryOrder";
 import InventoryItem from "@/models/inventory/InventoryItem";
 import Customer from "@/models/sales/Customer";
 import { resolveTenantAiSettings, callClaudeForTenant } from "@/lib/ai/tenantAi";
+import { tryErpAssistant } from "@/lib/ai/erpAssistant";
+import { moduleRoles } from "@/lib/ai/commandAccess";
+import { INVENTORY_LOOKUP_ROLES } from "@/lib/ai/inventoryMemoryFlow";
 import {
   PRODUCT_STATUS_VALUES,
   BATCH_STATUS_VALUES,
@@ -74,6 +77,9 @@ type MemoryEntity =
   | "alert"
   | "none";
 
+// These entities' own screen routes refuse finance, which middleware otherwise admits to /api/inventory.
+const INVENTORY_TEAM_ENTITIES: MemoryEntity[] = ["batch", "warehouse", "inventory_order", "alert"];
+
 interface Extracted {
   entity: MemoryEntity;
   wantsToOpen: boolean;
@@ -118,6 +124,14 @@ export async function POST(request: NextRequest) {
     if (!message) return NextResponse.json({ success: true, handled: false });
 
     await connectDB();
+
+    // The Brain authorizes every tool from this session's tenant and role; nothing here comes from the request. It declines
+    // (null) when the flag or the workspace's ai_brain is off, and the legacy lookup below carries on.
+    if (body.brainFirst) {
+      const role = session.user.role as string;
+      const erp = await tryErpAssistant({ text: message, tenantId, userId: session.user.id, role, module: role === "finance" ? "finance" : "inventory", conversationId: body.conversationId, requestId: body.requestId, brainOnly: true });
+      if (erp) return NextResponse.json({ success: true, fromBrain: true, ...erp });
+    }
 
     const today = new Date();
     const todayIso = today.toISOString().slice(0, 10);
@@ -192,6 +206,11 @@ Rules:
 
     if (!extracted || extracted.entity === "none") {
       return NextResponse.json({ success: true, handled: false });
+    }
+    // The entity comes from a model, so it is checked here against the caller's role, before any query.
+    const allowedRoles = INVENTORY_TEAM_ENTITIES.includes(extracted.entity) ? moduleRoles("inventory") : INVENTORY_LOOKUP_ROLES;
+    if (!allowedRoles.includes(session.user.role as string)) {
+      return NextResponse.json({ success: true, handled: true, message: "Your role doesn't have access to those records." });
     }
 
     const dateFromValid = extracted.dateFrom && !isNaN(Date.parse(extracted.dateFrom)) ? extracted.dateFrom : "";

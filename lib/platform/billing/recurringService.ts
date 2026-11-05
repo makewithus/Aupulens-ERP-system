@@ -228,7 +228,7 @@ export async function applyRazorpaySubscriptionState(
   if (!alreadyCovered) {
     const updated = await PlatformSubscription.findOneAndUpdate(
       // Optimistic guard: lose the race rather than overwrite a concurrent change.
-      current ? { _id: current._id, updatedAt: current.updatedAt } : { tenantId },
+      current ? { _id: current._id, tenantId, updatedAt: current.updatedAt } : { tenantId },
       {
         $set: {
           tenantId,

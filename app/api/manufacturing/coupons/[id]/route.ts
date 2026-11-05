@@ -33,6 +33,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   await connectDB();
   try {
     const body = await req.json();
+    delete body.createdBy; // set once by the server
     const updated = await Coupon.findOneAndUpdate(
       { _id: id, tenantId: session.user.tenantId },
       { $set: body },

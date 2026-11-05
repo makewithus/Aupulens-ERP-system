@@ -64,6 +64,14 @@ export async function PATCH(
     const body = sanitizeEmployeePayload(await req.json());
     await connectDB();
 
+    // The link decides whose login the sync below edits, so a request can't repoint it.
+    if (body.userId) {
+      const current = await Employee.findOne({ _id: id, tenantId }).select("userId").lean<{ userId?: unknown }>();
+      if (String(current?.userId ?? "") !== String(body.userId?._id ?? body.userId)) {
+        return NextResponse.json({ error: "An employee's linked user can't be changed here." }, { status: 400 });
+      }
+    }
+
     const fieldErrors = validateEmployee(body, { partial: true });
     if (Object.keys(fieldErrors).length > 0) {
       return NextResponse.json({ error: Object.values(fieldErrors)[0], fieldErrors }, { status: 400 });
@@ -146,7 +154,10 @@ export async function PATCH(
       if (body.firstName || body.lastName) {
         userUpdate.name = `${employee.firstName} ${employee.lastName}`;
       }
-      if (body.email) userUpdate.email = employee.email;
+      // An email change on an admin's login is an account takeover route, so only an admin may do it.
+      const linkedRole = (employee.userId as any)?.role;
+      const canEditLogin = !["admin", "master-admin"].includes(linkedRole) || ["admin", "master-admin"].includes(session.user.role as string);
+      if (body.email && canEditLogin) userUpdate.email = employee.email;
       if (body.phone) userUpdate.phone = employee.phone;
       if (body.designation) userUpdate.designation = employee.designation;
       if (body.employeeCode) userUpdate.employeeId = employee.employeeCode;

@@ -66,7 +66,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     };
 
     const record = existing
-      ? await EInvoice.findOneAndUpdate({ _id: existing._id }, update, { new: true })
+      ? await EInvoice.findOneAndUpdate({ _id: existing._id, tenantId }, update, { new: true })
       : await EInvoice.create(update);
 
     if (result.ok) {

@@ -1,3 +1,6 @@
+import User from "@/models/auth/User";
+import { EXPENSE_FIELDS, EXPENSE_TRANSITIONS, POSTED_EXPENSE_FIELDS, pickFields } from "@/lib/api/editableFields";
+import { rejectForeignRecords } from "@/lib/tenant/foreignCustomer";
 import { NextRequest, NextResponse } from "next/server";
 import { requireTenantId } from "@/lib/auth/requireTenantId";
 import { auth } from "@/auth";
@@ -54,7 +57,7 @@ export async function PATCH(
     if (tenantIdGuard) return tenantIdGuard;
     const tenantId = (session.user as any).tenantId;
     const { id } = await params;
-    const body = await req.json();
+    const body = pickFields(await req.json(), EXPENSE_FIELDS);
 
     await dbConnect();
 
@@ -80,6 +83,17 @@ export async function PATCH(
 
     if (!expense)
       return NextResponse.json({ error: "Expense not found" }, { status: 404 });
+
+    if (body.status && !EXPENSE_TRANSITIONS[expense.status]?.includes(body.status)) {
+      return NextResponse.json({ error: `An expense can't move from ${expense.status} to ${body.status}.` }, { status: 400 });
+    }
+    if (expense.status === DOCUMENT_STATUS.POSTED) {
+      for (const field of Object.keys(body)) {
+        if (field !== "status" && !POSTED_EXPENSE_FIELDS.includes(field as any)) delete body[field];
+      }
+    }
+    const foreignRef = await rejectForeignRecords([[Account, [body.accountId, body.paymentAccountId]], [User, [body.employeeId, body.managerId]]], tenantId);
+    if (foreignRef) return foreignRef;
 
     // If status is being updated to "posted", handle Journal Entry creation
     if (body.status === DOCUMENT_STATUS.POSTED && expense.status !== DOCUMENT_STATUS.POSTED) {

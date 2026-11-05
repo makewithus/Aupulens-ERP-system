@@ -1,5 +1,5 @@
 "use client";
-import { runErpAssistant } from "@/lib/ai/erpAssistantClient";
+import { assistantEndpoint, runErpAssistant } from "@/lib/ai/erpAssistantClient";
 import { VoiceActivity } from "@/components/ai/VoiceActivity";
 import { AiMarkdown } from "@/components/ai/AiMarkdown";
 
@@ -18,7 +18,7 @@ import { CREATE_VERB_RX, findCreateTarget } from "@/lib/ai/createTargets";
 import { runTaskFlow, shouldConsultTaskFlow } from "@/lib/ai/taskFlowClient";
 import { buildQuickReplies, stripChoiceText } from "@/lib/ai/flowPresentation";
 import { FlowQuickReplies } from "@/components/ai/FlowQuickReplies";
-import { tryAiMemoryFlow } from "@/lib/ai/memoryFlow";
+import { SALES_LOOKUP_ROLES, tryAiMemoryFlow } from "@/lib/ai/memoryFlow";
 import { historyBeforeCurrentQuestion } from "@/lib/ai/chatHistoryUtils";
 import { tryAiInventoryMemoryFlow } from "@/lib/ai/inventoryMemoryFlow";
 import { NAV_TRIGGER_RX } from "@/lib/ai/navFlow";
@@ -41,8 +41,6 @@ import {
 
 // Message shape lives in the shared store so the thread survives navigation.
 type Message = AiChatMessage;
-// Roles whose module has its own role-gated assistant route (app/api/<role>/ai-assistant).
-const MODULE_AI_ROLES = ["sales", "finance", "hr", "inventory", "manufacturing", "crm"];
 
 export function AiSidebar({ onClose }: { onClose: () => void }) {
   const router = useRouter();
@@ -281,9 +279,7 @@ export function AiSidebar({ onClose }: { onClose: () => void }) {
       // Stream the answer token-by-token (ChatGPT-style). On a gate/error the
       // server replies with JSON instead — detected via content-type.
       setAttachments([]); // consumed
-      // The admin route is admin-only; other roles use their own module's authorized assistant.
-      const role = session?.user?.role || "";
-      const endpoint = role === "project" ? "/api/projects/ai-assistant" : MODULE_AI_ROLES.includes(role) ? `/api/${role}/ai-assistant` : "/api/admin/ai-assistant";
+      const endpoint = assistantEndpoint(session?.user?.role || "");
       const response = await fetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -628,7 +624,7 @@ export function AiSidebar({ onClose }: { onClose: () => void }) {
     if (freshAttachments.length === 0) {
       const priorTurnsForMemory = messages.filter((m) => !m.isLoading && m.text).map((m) => ({ role: m.role, content: m.text }));
 
-      const memOutcome = await tryAiMemoryFlow({ text: qEnglish, history: priorTurnsForMemory });
+      const memOutcome = await tryAiMemoryFlow({ text: qEnglish, history: priorTurnsForMemory, role: session?.user?.role || "" });
       if (memOutcome.handled) {
         updatePendingAssistant({ text: memOutcome.message || "" });
         setIsLoading(false);
@@ -650,7 +646,20 @@ export function AiSidebar({ onClose }: { onClose: () => void }) {
         return;
       }
 
-      const invMemOutcome = await tryAiInventoryMemoryFlow({ text: qEnglish, history: priorTurnsForMemory });
+      const role = session?.user?.role || "";
+      // Roles with the Sales first pass already tried the Brain at the top of this handler.
+      const brainFirst = SALES_LOOKUP_ROLES.includes(role) ? undefined : { conversationId: activeConversationId, requestId: crypto.randomUUID() };
+      const invMemOutcome = await tryAiInventoryMemoryFlow({ text: qEnglish, history: priorTurnsForMemory, role, brainFirst });
+      if (invMemOutcome.fromBrain) {
+        setIsLoading(false);
+        updatePendingAssistant({
+          text: invMemOutcome.message || "",
+          structured: invMemOutcome.structured,
+          quickReplies: invMemOutcome.actions?.map((a) => ({ ...a, kind: "action" as const })),
+        });
+        if (invMemOutcome.conversationId) setConversationId(invMemOutcome.conversationId);
+        return;
+      }
       if (invMemOutcome.handled) {
         updatePendingAssistant({ text: invMemOutcome.message || "" });
         setIsLoading(false);

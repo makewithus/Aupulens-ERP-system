@@ -220,6 +220,7 @@ const noPostingIntoLockedPeriodDefinition: ControlDefinition<LockedPeriodItem> =
 // TransactionLock is a real control-design gap, not a guess.
 
 interface ClosedPeriodItem {
+  tenantId: string;
   id: string;
   label: string;
   monthEnd: Date;
@@ -238,12 +239,12 @@ const closedPeriodStillPostableDefinition: ControlDefinition<ClosedPeriodItem> =
       .select("fiscalYear month name")
       .lean();
     return closings
-      .map((c) => ({ id: String(c._id), label: c.name ?? `${c.fiscalYear}-${c.month}`, monthEnd: new Date(Date.UTC(c.fiscalYear, c.month, 0, 23, 59, 59, 999)) }))
+      .map((c) => ({ id: String(c._id), tenantId, label: c.name ?? `${c.fiscalYear}-${c.month}`, monthEnd: new Date(Date.UTC(c.fiscalYear, c.month, 0, 23, 59, 59, 999)) }))
       .filter((c) => c.monthEnd >= periodStart && c.monthEnd <= periodEnd);
   },
   test: async (item) => {
     await connectDB();
-    const locks = await TransactionLock.find({ isLocked: true, module: { $in: [TRANSACTION_LOCK_MODULE.ACCOUNTANT, TRANSACTION_LOCK_MODULE.ALL] }, lockedUpToDate: { $gte: item.monthEnd } }).lean();
+    const locks = await TransactionLock.find({ tenantId: item.tenantId, isLocked: true, module: { $in: [TRANSACTION_LOCK_MODULE.ACCOUNTANT, TRANSACTION_LOCK_MODULE.ALL] }, lockedUpToDate: { $gte: item.monthEnd } }).lean();
     const covered = locks.length > 0;
     return {
       passed: covered,
@@ -258,6 +259,7 @@ const closedPeriodStillPostableDefinition: ControlDefinition<ClosedPeriodItem> =
 // ── journal_documentation ────────────────────────────────────────────────────
 
 interface JournalDocumentationItem {
+  tenantId: string;
   id: string;
   name: string;
   amount: number;
@@ -283,6 +285,7 @@ const journalDocumentationDefinition: ControlDefinition<JournalDocumentationItem
       .filter((e) => Math.abs(e.totals?.amountTotal ?? 0) >= threshold)
       .map((e) => ({
         id: String(e._id),
+        tenantId,
         name: e.header?.name ?? "",
         amount: e.totals?.amountTotal ?? 0,
         sourceIds: (e.lineIds ?? []).map((l: { sourceId?: unknown }) => (l.sourceId ? String(l.sourceId) : null)).filter((x: string | null): x is string => Boolean(x)),
@@ -291,7 +294,7 @@ const journalDocumentationDefinition: ControlDefinition<JournalDocumentationItem
   test: async (item) => {
     if (item.sourceIds.length === 0) return { passed: false, detail: `${item.name} (${item.amount}) has no linked source document reference`, evidence: [] };
     await connectDB();
-    const doc = await ExtractedDocument.findOne({ createdRecordId: { $in: item.sourceIds } }).lean();
+    const doc = await ExtractedDocument.findOne({ tenantId: item.tenantId, createdRecordId: { $in: item.sourceIds } }).lean();
     return { passed: Boolean(doc), detail: doc ? "has a supporting document" : `${item.name} (${item.amount}) references a source but no ExtractedDocument record exists for it`, evidence: [] };
   },
   refOf: (item) => item.id,

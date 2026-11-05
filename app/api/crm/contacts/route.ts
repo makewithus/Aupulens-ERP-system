@@ -1,3 +1,5 @@
+import CrmAccount from "@/models/crm/Account";
+import { rejectForeignRecords } from "@/lib/tenant/foreignCustomer";
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import dbConnect from "@/lib/db";
@@ -77,6 +79,8 @@ export async function POST(req: NextRequest) {
   await dbConnect();
   try {
     const body = await req.json();
+    const foreignRef = await rejectForeignRecords([[CrmAccount, [body.account_id]]], session.user.tenantId);
+    if (foreignRef) return foreignRef;
     // Drop empty/invalid enum values (e.g. an unselected preferred_communication
     // "") so optional enum fields are omitted rather than 500ing.
     sanitizeEnumFields(CrmContact, body);

@@ -3,7 +3,11 @@ import PurchaseOrder from "@/models/finance/PurchaseOrder";
 import Customer from "@/models/sales/Customer";
 import Account from "@/models/finance/Account";
 import JournalEntry from "@/models/finance/JournalEntry";
-import { buildPostedJournalReport } from "@/lib/accounting/reports";
+import Invoice from "@/models/finance/Invoice";
+import { SalesInvoice } from "@/models/sales/SalesInvoice";
+import { buildAgedPartnerReport, buildPostedCashFlowTotals, buildPostedJournalReport } from "@/lib/accounting/reports";
+import { invoiceOutstandingExpression, issuedInvoiceFilter, unpaidInvoiceFilter } from "@/lib/sales/invoiceEligibility";
+import { DOCUMENT_STATUS, PAYMENT_STATE } from "@/lib/constants/statuses";
 import { customerName, escapeRegex } from "@/lib/ai/erpQuery";
 import { lookupTool } from "../lookup";
 import { text, readResult, REF_NOTE, type BrainModule } from "../tools";
@@ -235,6 +239,81 @@ export const finance: BrainModule = {
       },
       { partnerId: { model: Customer, search: ["header.name", "header.displayName", "header.companyName"] } }
     ),
+    finance_position: {
+      spec: {
+        name: "finance_position",
+        description: "The company's money position. cash: posted ledger balance of cash and bank accounts. receivables: unpaid Sales invoices, the operational record, with the overdue part. financeInvoiceReceivables: open invoices raised in Finance, a separate record set, never add it to receivables. payables: open vendor bills. ledgerReceivables and ledgerPayables: what posted journal entries show, which differ when documents aren't posted yet; state the difference. Any field that is null means NO DATA exists, not zero: say so. Use for cash, receivables, payables and 'how much do customers owe us' or 'what is our financial position' questions.",
+        parameters: { type: "object", properties: {}, additionalProperties: false },
+      },
+      async run(_args, scope) {
+        const tenantId = scope.tenantId, now = new Date();
+        const money = (n: number) => Math.round(n * 100) / 100;
+        const owed = (overdueAt?: Date) => SalesInvoice.aggregate([
+          { $match: { tenantId, ...unpaidInvoiceFilter(overdueAt) } },
+          { $group: { _id: null, total: { $sum: invoiceOutstandingExpression }, count: { $sum: 1 } } },
+        ]).option({ maxTimeMS: 5000 });
+        const live = { state: { $nin: [DOCUMENT_STATUS.DRAFT, DOCUMENT_STATUS.CANCELLED, DOCUMENT_STATUS.REJECTED] } };
+        const open = (moveType: string) => Invoice.aggregate([
+          { $match: { tenantId, moveType, ...live, paymentState: { $in: [PAYMENT_STATE.NOT_PAID, PAYMENT_STATE.PARTIAL, PAYMENT_STATE.OVERDUE] } } },
+          { $group: { _id: null, total: { $sum: { $ifNull: ["$amountResidual", 0] } }, count: { $sum: 1 } } },
+        ]).option({ maxTimeMS: 5000 });
+        const [cash, unpaid, overdue, issuedCount, financeOpen, bills, billCount, ledgerIn, ledgerOut] = await Promise.all([
+          buildPostedCashFlowTotals({ tenantId }),
+          owed(),
+          owed(now),
+          SalesInvoice.countDocuments({ tenantId, ...issuedInvoiceFilter() }).maxTimeMS(5000),
+          open("out_invoice"),
+          open("in_invoice"),
+          Invoice.countDocuments({ tenantId, moveType: "in_invoice", ...live }).maxTimeMS(5000),
+          buildAgedPartnerReport({ tenantId, type: "receivable", asOfDate: now }),
+          buildAgedPartnerReport({ tenantId, type: "payable", asOfDate: now }),
+        ]);
+        const ledger = (report: Awaited<typeof ledgerIn>) => (report.validation.postedLineCount ? report.totals.total : null);
+        return readResult("finance_position", [{
+          id: "finance_position",
+          cash: cash.inflow !== 0 || cash.outflow !== 0 ? cash.net : null,
+          receivables: issuedCount ? money(unpaid[0]?.total ?? 0) : null,
+          receivableInvoices: unpaid[0]?.count ?? 0,
+          overdueReceivables: money(overdue[0]?.total ?? 0),
+          overdueInvoices: overdue[0]?.count ?? 0,
+          financeInvoiceReceivables: financeOpen[0] ? money(financeOpen[0].total) : null,
+          financeInvoices: financeOpen[0]?.count ?? 0,
+          ledgerReceivables: ledger(ledgerIn),
+          payables: billCount ? money(bills[0]?.total ?? 0) : null,
+          payableBills: bills[0]?.count ?? 0,
+          ledgerPayables: ledger(ledgerOut),
+          asOf: now.toISOString().slice(0, 10),
+        }]);
+      },
+    },
+    purchase_order_summary: {
+      spec: {
+        name: "purchase_order_summary",
+        description: "Purchase order totals across all records: how many there are, their total value, a breakdown by status, and the top vendors using each order's linked supplier. Orders with no linked supplier are reported as unlinked, never guessed. Use for 'how many POs', 'total PO value' or 'spend by vendor' questions; use purchase_lookup for individual orders.",
+        parameters: { type: "object", properties: {}, additionalProperties: false },
+      },
+      async run(_args, scope) {
+        const tenantId = scope.tenantId;
+        const value = { $sum: { $ifNull: ["$totals.amountTotal", 0] } };
+        const [byStatus, byVendor] = await Promise.all([
+          PurchaseOrder.aggregate([{ $match: { tenantId } }, { $group: { _id: "$status", count: { $sum: 1 }, value } }]).option({ maxTimeMS: 5000 }),
+          PurchaseOrder.aggregate([{ $match: { tenantId } }, { $group: { _id: "$partnerId", count: { $sum: 1 }, value } }]).option({ maxTimeMS: 5000 }),
+        ]);
+        const partners = await Customer.find({ tenantId, _id: { $in: byVendor.map((v) => v._id).filter(Boolean) } }).select("header").maxTimeMS(5000).lean<any[]>();
+        const names = new Map(partners.map((p) => [String(p._id), customerName(p)]));
+        const linked = byVendor.filter((v) => names.has(String(v._id)));
+        const unlinked = byVendor.filter((v) => !names.has(String(v._id)));
+        return readResult("purchase_order_summary", [{
+          id: "purchase_order_summary",
+          totalCount: byStatus.reduce((n, s) => n + s.count, 0),
+          totalValue: byStatus.reduce((n, s) => n + s.value, 0),
+          statuses: byStatus.map((s) => ({ status: s._id ?? "unknown", count: s.count, value: s.value })).sort((a, b) => b.value - a.value),
+          vendors: linked.map((v) => ({ vendor: names.get(String(v._id)), count: v.count, value: v.value })).sort((a, b) => b.value - a.value).slice(0, 10),
+          unlinkedCount: unlinked.reduce((n, v) => n + v.count, 0),
+          unlinkedValue: unlinked.reduce((n, v) => n + v.value, 0),
+        }]);
+      },
+    },
     financial_summary: {
       spec: {
         name: "financial_summary",

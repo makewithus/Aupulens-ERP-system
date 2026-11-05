@@ -31,6 +31,7 @@ export async function PUT(req: NextRequest, props: RouteProps) {
 
   await dbConnect();
   const body = await req.json();
+  delete body.createdBy; // set once by the server
 
   const comm = await CrmCommunication.findOneAndUpdate(
     { _id: id, tenantId: session.user.tenantId },

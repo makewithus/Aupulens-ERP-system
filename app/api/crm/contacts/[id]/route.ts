@@ -1,3 +1,5 @@
+import CrmAccount from "@/models/crm/Account";
+import { rejectForeignRecords } from "@/lib/tenant/foreignCustomer";
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import dbConnect from "@/lib/db";
@@ -44,6 +46,8 @@ export async function PUT(req: NextRequest, props: { params: Promise<{ id: strin
 
   await dbConnect();
   const body = await req.json();
+  const foreignRef = await rejectForeignRecords([[CrmAccount, [body.account_id]]], session.user.tenantId);
+  if (foreignRef) return foreignRef;
   const contact = await CrmContact.findOneAndUpdate(
     { _id: params.id, tenantId: session.user.tenantId },
     body,

@@ -2,6 +2,7 @@
  * Legacy /api/sales/ai-memory-query with the Brain declining (tryErpAssistant returns null): B03 and B09
  * must not fall into its login-user or customer-balance search.
  */
+import { ErpToolError } from "@/lib/ai/erpQuery";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const h = vi.hoisted(() => ({ auth: vi.fn(), runReadTool: vi.fn(), callModel: vi.fn(), tryErp: vi.fn() }));
@@ -38,19 +39,26 @@ describe("ai-memory-query overrides when the Brain declines", () => {
     expect(await ask("list our employees")).toMatchObject({ handled: false });
   });
 
+  const POSITION = { cash: null, receivables: 2000, receivableInvoices: 3, overdueReceivables: 500, overdueInvoices: 1, financeInvoiceReceivables: null, financeInvoices: 0, ledgerReceivables: null, payables: null, payableBills: 0, ledgerPayables: null };
+  const INVENTORY = { productCount: 2, stockValue: 130, lowStockCount: 1, lowStockThreshold: 5, lowestProducts: [{ name: "Widget", onHand: 3 }] };
+
   it.each([
-    ["B09", "what is our cash balance and how much do customers owe us in total?", /verified cash or receivables/],
-    ["B18", "how many products do we have in inventory, what is the total stock value, and are any items low on stock?", /verified stock value/],
-  ])("%s: an honest fixed reply on the first pass: no list, no figures, no model call", async (_id, text, reply) => {
+    ["B09", "what is our cash balance and how much do customers owe us in total?", "finance_position", POSITION, /no posted cash activity[\s\S]*₹2,000 across 3 unpaid invoices[\s\S]*no vendor bills/],
+    ["B09 cash only", "what is my cash balance?", "finance_position", POSITION, /no posted cash activity/],
+    ["B18", "how many products do we have in inventory, what is the total stock value, and are any items low on stock?", "inventory_summary", INVENTORY, /2 products, total stock value ₹130, 1 low on stock[\s\S]*Widget: 3/],
+  ])("%s: real figures from the tool on the first pass, no list, no model call", async (_id, text, tool, row, reply) => {
+    h.runReadTool.mockResolvedValue({ rows: [row] });
     const body = await ask(text, { authoritativeOnly: true });
+    expect(h.runReadTool).toHaveBeenCalledWith(tool, {}, { tenantId: "t1", userId: "u1", role: "admin" });
     expect(body.handled).toBe(true);
     expect(body.message).toMatch(reply);
-    expect(body.message).not.toMatch(/₹|\d/);
     expect(h.callModel).not.toHaveBeenCalled();
   });
 
-  it("a cash-only question stays with the conversational assistant", async () => {
-    expect(await ask("what is my cash balance?", { authoritativeOnly: true })).toMatchObject({ handled: false });
+  it("a role that can't see the figures is told so, with no model answer", async () => {
+    h.runReadTool.mockRejectedValue(new ErpToolError("PERMISSION_DENIED", "Your role doesn't include finance.", 403));
+    expect(await ask("what is the total receivables?", { authoritativeOnly: true })).toMatchObject({ handled: true, message: "Your role doesn't include finance." });
+    expect(h.callModel).not.toHaveBeenCalled();
   });
 
   it("the Brain still goes first: its answer wins and the overrides never run", async () => {

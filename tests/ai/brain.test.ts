@@ -249,18 +249,18 @@ describe("AI brain read tools", () => {
 describe("AI brain module permissions", () => {
   it("offers each role only the tools of modules it may use", async () => {
     const { toolSpecsFor } = await import("@/lib/ai/brain/catalogue");
-    const all = ["create_account", "create_contact", "create_customer", "create_invoice", "create_lead", "create_opportunity", "create_quote", "create_sales_order", "create_task", "crm_lookup", "erp_query", "get_customer", "sales_lookup", "search", "update_customer", "update_lead_status"];
-    const financeTools = ["account_lookup", "create_journal_entry", "create_purchase_order", "financial_summary", "journal_lookup", "purchase_lookup", "supplier_lookup"];
+    const all = ["create_account", "create_contact", "create_customer", "create_invoice", "create_lead", "create_opportunity", "create_quote", "create_sales_order", "create_task", "crm_lookup", "erp_query", "get_customer", "pipeline_summary", "sales_lookup", "search", "update_customer", "update_lead_status"];
+    const financeTools = ["account_lookup", "create_journal_entry", "create_purchase_order", "finance_position", "financial_summary", "journal_lookup", "purchase_lookup", "purchase_order_summary", "supplier_lookup"];
     const hrTools = ["create_leave_request", "employee_lookup", "hr_lookup", "hr_summary"];
     const projectTools = ["create_project", "project_lookup", "project_summary", "update_project"];
     const manufacturingTools = ["bom_details", "create_production_order", "manufacturing_lookup", "manufacturing_summary", "production_order_details", "update_production_order"];
     const adminTools = ["admin_lookup", "create_admin_task", "update_admin_task"];
     for (const [role, expected] of [
-      ["admin", [...all, "inventory_lookup", "stock_level", ...financeTools, "create_goods_receipt", ...hrTools, ...projectTools, ...manufacturingTools, ...adminTools]],
+      ["admin", [...all, "inventory_lookup", "inventory_summary", "stock_level", ...financeTools, "create_goods_receipt", ...hrTools, ...projectTools, ...manufacturingTools, ...adminTools]],
       ["sales", all],
-      ["crm", ["create_account", "create_contact", "create_lead", "create_opportunity", "create_task", "crm_lookup", "search", "update_lead_status"]],
+      ["crm", ["create_account", "create_contact", "create_lead", "create_opportunity", "create_task", "crm_lookup", "pipeline_summary", "search", "update_lead_status"]],
       ["finance", [...financeTools, "search"]],
-      ["inventory", ["create_goods_receipt", "inventory_lookup", "search", "stock_level"]],
+      ["inventory", ["create_goods_receipt", "inventory_lookup", "inventory_summary", "search", "stock_level"]],
       ["hr", [...hrTools, "search"]],
       ["project", [...projectTools, "search"]],
       ["manufacturing", [...manufacturingTools, "search"]],
@@ -314,7 +314,7 @@ describe("AI brain Sales and CRM coverage", () => {
     h.callModel.mockResolvedValueOnce(modelText("Here is what I found."));
     // A Sales question the deterministic Sales engine would answer goes to the brain instead, which only offers CRM tools.
     expect((await crmChat("how many invoices do we have"))?.message).toBe("Here is what I found.");
-    expect((h.callModel.mock.calls[0][4].tools as { name: string }[]).map((t) => t.name).sort()).toEqual(["create_account", "create_contact", "create_lead", "create_opportunity", "create_task", "crm_lookup", "search", "update_lead_status"]);
+    expect((h.callModel.mock.calls[0][4].tools as { name: string }[]).map((t) => t.name).sort()).toEqual(["create_account", "create_contact", "create_lead", "create_opportunity", "create_task", "crm_lookup", "pipeline_summary", "search", "update_lead_status"]);
   });
 
   it("reads CRM records with links, filters by a linked record and never crosses workspaces", async () => {
@@ -1138,7 +1138,7 @@ describe("AI brain Phase 4 batch 1-2: inventory and purchasing reads", () => {
     process.env.AI_BRAIN_ENABLED = "true";
     h.callModel.mockResolvedValueOnce(modelText("You have 35 units."));
     expect((await invChat())?.message).toBe("You have 35 units.");
-    expect((h.callModel.mock.calls[0][4].tools as { name: string }[]).map((t) => t.name).sort()).toEqual(["create_goods_receipt", "inventory_lookup", "search", "stock_level"]);
+    expect((h.callModel.mock.calls[0][4].tools as { name: string }[]).map((t) => t.name).sort()).toEqual(["create_goods_receipt", "inventory_lookup", "inventory_summary", "search", "stock_level"]);
   });
 });
 
@@ -4058,13 +4058,13 @@ describe("AI brain Phase 6: Manufacturing read capabilities", () => {
   it("still says 'Nothing was changed' for a refusal raised before the write", async () => {
     h.auth.mockResolvedValue({ user: { tenantId, id: prodMgrUserId, role: "manufacturing", userRole: "production-manager" } });
     const { conv } = await proposeOrder({ product: "Precision Polycarbonate Lens", quantity: 44 });
-    await Product.updateOne({ _id: finishedLens._id }, { $set: { tenantId: otherTenant } }); // product gone from this workspace
+    await Product.collection.updateOne({ _id: finishedLens._id }, { $set: { tenantId: otherTenant } }); // product gone from this workspace; native, as the ownership guard refuses this through the model
     try {
       const msg = (await ask("confirm plan", conv, asProductionMgr))?.message ?? "";
       expect(msg).toMatch(/^Nothing was changed\. The first step failed:/);
       expect(msg).toMatch(/✗ 1\./);
     } finally {
-      await Product.updateOne({ _id: finishedLens._id }, { $set: { tenantId } });
+      await Product.collection.updateOne({ _id: finishedLens._id }, { $set: { tenantId } });
     }
     expect(await ManufacturingOrder.countDocuments({ tenantId, "header.quantity": 44 })).toBe(0);
   });

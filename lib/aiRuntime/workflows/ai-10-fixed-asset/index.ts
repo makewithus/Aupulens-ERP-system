@@ -127,7 +127,7 @@ export const ai10FixedAsset: WorkflowDefinition<Ai10Raw, Ai10Extracted, Ai10Prop
     await connectDB();
 
     if (observed.raw.mode === "schedule_init") {
-      const asset = await Asset.findById(observed.raw.assetId).lean();
+      const asset = await Asset.findOne({ _id: observed.raw.assetId, tenantId: ctx.tenantId }).lean();
       if (!asset) throw new Error(`Asset ${observed.raw.assetId} not found`);
       const existing = await AiSchedule.findOne({
         tenantId: ctx.tenantId,
@@ -145,13 +145,13 @@ export const ai10FixedAsset: WorkflowDefinition<Ai10Raw, Ai10Extracted, Ai10Prop
     }
 
     if (observed.raw.mode === "depreciation_run") {
-      const schedule = await AiSchedule.findById(observed.raw.scheduleId).lean();
+      const schedule = await AiSchedule.findOne({ _id: observed.raw.scheduleId, tenantId: ctx.tenantId }).lean();
       if (!schedule) throw new Error(`AiSchedule ${observed.raw.scheduleId} not found`);
 
       // `schedule.due` fans out to every workflow registered on this eventKey — AI-10 only
       // owns depreciation schedules on Assets; anything else no-ops rather than racing AI-08/09.
       const owned = schedule.scheduleType === AI_SCHEDULE_TYPE.DEPRECIATION && schedule.sourceRef.model === "Asset";
-      const asset = owned ? await Asset.findById(schedule.sourceRef.id).lean() : null;
+      const asset = owned ? await Asset.findOne({ _id: schedule.sourceRef.id, tenantId: ctx.tenantId }).lean() : null;
 
       const today = new Date();
       const duePeriods = owned
@@ -176,7 +176,7 @@ export const ai10FixedAsset: WorkflowDefinition<Ai10Raw, Ai10Extracted, Ai10Prop
       };
     }
 
-    const invoice = await Invoice.findById(observed.raw.invoiceId).lean();
+    const invoice = await Invoice.findOne({ _id: observed.raw.invoiceId, tenantId: ctx.tenantId }).lean();
     if (!invoice) throw new Error(`Invoice ${observed.raw.invoiceId} not found`);
     const invoiceLines = (invoice as { invoiceLines?: { name?: string; priceSubtotal?: number; accountId?: unknown }[] }).invoiceLines ?? [];
 
@@ -184,7 +184,7 @@ export const ai10FixedAsset: WorkflowDefinition<Ai10Raw, Ai10Extracted, Ai10Prop
       invoiceLines.map(async (l) => {
         let accountType: string | null = null;
         if (l.accountId) {
-          const acc = await Account.findById(l.accountId).lean();
+          const acc = await Account.findOne({ _id: l.accountId, tenantId: ctx.tenantId }).lean();
           accountType = acc?.account_type ?? null;
         }
         return { name: l.name ?? "", amount: l.priceSubtotal ?? 0, accountType };

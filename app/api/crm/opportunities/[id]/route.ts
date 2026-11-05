@@ -1,3 +1,7 @@
+import User from "@/models/auth/User";
+import CrmContact from "@/models/crm/Contact";
+import CrmAccount from "@/models/crm/Account";
+import { rejectForeignRecords } from "@/lib/tenant/foreignCustomer";
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import dbConnect from "@/lib/db";
@@ -123,6 +127,8 @@ export async function PUT(req: NextRequest, props: { params: Promise<{ id: strin
   if (!opp) return NextResponse.json({ success: false }, { status: 404 });
 
   const body = await req.json();
+  const foreignRef = await rejectForeignRecords([[CrmAccount, [body.account_id]], [CrmContact, (body.stakeholders ?? []).map((s: any) => s.contact_id)], [User, [body.owner_id]]], session.user.tenantId);
+  if (foreignRef) return foreignRef;
   const oldStage = opp.stage;
 
   if (body.stage && body.stage !== oldStage) {

@@ -68,9 +68,9 @@ interface Ai02Proposal {
   alternatives: { accountId: string; confidence: number }[];
 }
 
-async function resolveVendorName(partnerId?: mongoose.Types.ObjectId): Promise<string | undefined> {
+async function resolveVendorName(tenantId: string, partnerId?: mongoose.Types.ObjectId): Promise<string | undefined> {
   if (!partnerId) return undefined;
-  const customer = await Customer.findById(partnerId).select("header.name").lean();
+  const customer = await Customer.findOne({ _id: partnerId, tenantId }).select("header.name").lean();
   return (customer as { header?: { name?: string } } | null)?.header?.name;
 }
 
@@ -151,10 +151,10 @@ export const ai02LedgerClassification: WorkflowDefinition<Ai02Raw, Ai02Extracted
     let historyKey: { partnerId?: mongoose.Types.ObjectId; category?: string };
 
     if (recordModel === "Invoice") {
-      const invoice = await Invoice.findById(recordId).lean();
+      const invoice = await Invoice.findOne({ _id: recordId, tenantId: ctx.tenantId }).lean();
       if (!invoice) throw new Error(`Invoice ${recordId} not found`);
       const line = (invoice as { invoiceLines?: { name?: string; priceSubtotal?: number }[] }).invoiceLines?.[0];
-      const vendorName = await resolveVendorName((invoice as { partnerId?: mongoose.Types.ObjectId }).partnerId);
+      const vendorName = await resolveVendorName(ctx.tenantId, (invoice as { partnerId?: mongoose.Types.ObjectId }).partnerId);
       subject = {
         vendorName,
         description: line?.name,
@@ -164,7 +164,7 @@ export const ai02LedgerClassification: WorkflowDefinition<Ai02Raw, Ai02Extracted
       };
       historyKey = { partnerId: (invoice as { partnerId?: mongoose.Types.ObjectId }).partnerId };
     } else {
-      const expense = await Expense.findById(recordId).lean();
+      const expense = await Expense.findOne({ _id: recordId, tenantId: ctx.tenantId }).lean();
       if (!expense) throw new Error(`Expense ${recordId} not found`);
       subject = {
         description: (expense as { description?: string }).description,

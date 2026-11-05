@@ -2,7 +2,7 @@
 
 Read this and `CLAUDE.md` before any AI Brain work. Update it after every phase.
 
-Last updated: 2026-11-05, **Phase 2 B03 fresh-chat fix implemented, uncommitted; Phase 2 is not closed until Preview verifies it** (see "Phase 2 fix: B03 in a fresh chat"). **Phase 1 (restricted operations) COMPLETE**. See "Stabilization Phase 1" and "Stabilization Phase 2" at the end; they supersede older statements about role changes and stock adjustments. Branch `akshit-dev`: `ab11e1ee` (Phase 1), `f63c7c5d` (B15), `090287ca` (B06), `d3972aba` (Phase 2), `5dc241ed` (correction), pushed to `personal/akshit-dev` (Preview only). `personal/main` (client site) is still `7567cf0e`. The owner makes all commits.
+Last updated: 2026-11-05, **security checkpoint and Phase 3 built and tested on a disposable MongoDB, uncommitted, not on Preview** (see "Security closure and Phase 3"). Phase 2 closed on Preview. **Phase 1 COMPLETE**. See "Stabilization Phase 1" and "Stabilization Phase 2" at the end; they supersede older statements about role changes and stock adjustments. Branch `akshit-dev` at `4201acd3`, on Preview. `personal/main` (client site) was `7567cf0e` when last checked. The owner makes all commits.
 
 ## Objective
 ONE central Brain for the whole Aupulens ERP (Sales, CRM, Finance, Inventory, Purchasing, Manufacturing, HR, Projects, Admin, future modules). Users read, combine, create and update data across modules in natural language, including multi-step requests. The Brain acts as the logged-in user: tenant isolation, role/module permissions, existing business logic, validation, confirmation, run-once, verification and audit always apply. No raw DB access. Nothing is enabled by default: every capability is individually reviewed and registered. DELETE stays disabled unless approved per tenant; money, deletes, role and settings changes always need explicit confirmation.
@@ -64,7 +64,8 @@ ONE central Brain for the whole Aupulens ERP (Sales, CRM, Finance, Inventory, Pu
 | 6 Admin read (`admin_lookup`) and write (`create_admin_task`, `update_admin_task`) | **Done, uncommitted.** `brain.test.ts` 208/208; `commandActions`, `actionManifest`, `adminAiRouteGating` 38/38; type check 0 errors |
 | 7 Polish: conversation memory, plan card UI, autonomy settings, real-model pilot | Pending (pilot recommended now: Sales + CRM is usable) |
 | Stabilization Phase 1 (2026-11-05): restricted operations refused on every AI path; Brain stock adjustments removed; chat-started finance runtime runs draft-only; salary, compensation and bank details refused and removed from the legacy HR context | **Complete.** Commits `ab11e1ee`, `f63c7c5d`, `090287ca` (local, not pushed). See "Stabilization Phase 1" |
-| Stabilization Phase 2 (2026-11-05): parser routing (B01, B05, B09, B18), legacy-path correction (B03, B05, B09), B03 fresh-chat fix | **`d3972aba` + `5dc241ed` on Preview; B03 fix uncommitted.** Status per case: "Phase 2 fix: B03 in a fresh chat" |
+| Security closure and Phase 3 tools (2026-11-05) | **Built, uncommitted, not on Preview.** See "Security closure and Phase 3" at the end |
+| Stabilization Phase 2 (2026-11-05): parser routing, legacy-path correction, B03 fresh-chat fix | **Closed on Preview** (`4201acd3`): owner verified B01, B03, B05. B09 and B18 give a safe fallback; their figures are Phase 3 |
 
 ## What the Brain can do today
 - **Reads:**
@@ -1286,7 +1287,7 @@ All changes are in `parseErpIntent` (`lib/ai/erpIntent.ts`) with tests in `tests
 ### Phase 2 correction (2026-11-05, uncommitted)
 **Why:** Preview run 1 showed parser tests were not enough. An external (Gemini) audit, seen only as the owner's summary, said `ai-memory-query` intercepts questions meant for the Brain, and that the lead email stayed unchanged in MongoDB (its check, not repeated here).
 
-**Verified Sidebar flow (code):** admin and sales roles: `runErpAssistant` → `/api/sales/ai-memory-query` with `authoritativeOnly` → `tryErpAssistant`. If that declines: `tryAiMemoryFlow` → the same route → `tryErpAssistant` again → legacy LLM extraction → inventory flow → Command Center → conversational LLM. Other roles skip the first step, but the route still calls `tryErpAssistant` first. **So legacy cannot run ahead of the Brain; it ran because `ai_brain` was off in that workspace.** No Sidebar change was made: it would not alter these answers, and forcing the Brain on would override the owner's decision.
+**Verified Sidebar flow (code):** admin and sales roles: `runErpAssistant` → `/api/sales/ai-memory-query` with `authoritativeOnly` → `tryErpAssistant`. If that declines: `tryAiMemoryFlow` → the same route → `tryErpAssistant` again → legacy LLM extraction → inventory flow → Command Center → conversational LLM. Other roles skip the first step. **Correction (2026-11-05):** middleware admits only sales, admin and master-admin to `/api/sales`, so for other roles a message that passes the keyword gate gets a 403 from this route, and `tryAiMemoryFlow` turns that into "I couldn't complete the lookup" without reaching their module assistant. **So legacy cannot run ahead of the Brain; it ran because `ai_brain` was off in that workspace.** No Sidebar change was made: it would not alter these answers, and forcing the Brain on would override the owner's decision.
 
 | Case | Change |
 |---|---|
@@ -1338,8 +1339,337 @@ All changes are in `parseErpIntent` (`lib/ai/erpIntent.ts`) with tests in `tests
 - B09: ₹12,50,000 cash and ₹2,69,100 receivables from authoritative sources; `financial_summary` has only asset totals, and Finance's own receivables show ₹0.
 - B18: explicitly report 0 products, ₹0 stock value and 0 low-stock items. There is no inventory summary tool.
 
+## Safety and regression assessment (2026-11-05, before Phase 3)
+No application code changed. Temporary reproduction tests were deleted.
+- **State:** `HEAD` `4201acd3` equals `personal/akshit-dev`; history is linear with no rewrites; no stashes. `personal/main` `7567cf0e`. Only this handoff was modified.
+- **Tests run on `HEAD`, no database:** 10 files, 305/305 (`erpIntent`, `actionManifest`, `hrAiRouteGating`, `hrSummaryFilters`, `memoryQueryOverrides`, and the sales, admin, inventory, manufacturing and finance route tests). `tsc` 0 errors. Not re-run: `brain.test.ts` and all DB-backed tests. Since `7567cf0e` no middleware, auth, model, package, env or script file changed.
+- **Confirmed RBAC gap (reproduced with mocked models):** `/api/sales/ai-memory-query` has no role check per entity (only `activity_log`). A sales user gets vendor bills, expenses and admin user names and emails, which middleware blocks on their own routes. Same path for purchase orders, inventory, manufacturing and admin tasks (code reading). Same tenant only. Recommended fix: a map from entity to module checked with `moduleRoles`, before the branches; admin unchanged. **Fixed in "Foundation corrections".**
+- **Non-sales roles (code reading, not run):** see the correction under "Phase 2 correction". Record questions from finance, HR, CRM and inventory users get the generic lookup failure in the Sidebar and never reach their module assistant or the Brain. Blocks the whole-ERP goal. Recommended fix: run `tryAiMemoryFlow` only for roles the route admits. **Fixed in "Foundation corrections".**
+- **Finance summary:** besides the cash floor, the route invents `currentRatio` 2.45, `quickRatio` 2.15, `profitMargin` 18.4, `avgCollectionPeriod` 24, `payablesTurnover` 4.8, a `monthlyBurn` floor of 180000, a labelled expense breakdown from base 640000, and a 12-month series. Affects `/finance/summary` and `/finance/analytics`. Does not affect `/api/finance/reports/*`, exports or any AI path. `totalLiquidCash` also uses a 30-day window, so real balances are understated. Authoritative cash: `buildPostedCashFlowTotals({ tenantId })` (all dates, `asset_cash`) or `account_lookup`. **Fixed in "Foundation corrections".**
+- **Tenant isolation:** no cross-tenant read found; not proven with separate real workspaces. `aiRuntime` tools were not reviewed line by line.
+
+## Capability assessment (2026-11-05, before Phase 3)
+
+**Goal (owner, 2026-11-05):** the Brain is the intelligent assistant for the whole ERP. The client Excel is 28 acceptance tests, not the specification. Fix capabilities, not prompts. Do not extend `legacyLookupOverride` beyond what is needed for the Brain-off interim.
+
+**Main finding:** no client case has ever been verified through the Brain on real client data. The client workspace has no `ai_brain`, so B01, B03, B05 and B19 passed on the deterministic parser and legacy paths. Brain tools were exercised by real-model pilots on a local seeded database only.
+
+| Module | Data sources | ERP services | Brain tools | Missing | Excel |
+|---|---|---|---|---|---|
+| Sales | `SalesInvoice`, `Customer`, `SaleOrder`, `SalesQuotation` | `/api/sales/*`, `lib/sales/invoiceEligibility.ts` | `erp_query`, `get_customer`, `sales_lookup`; 5 writes | Answer format | B01, B17, B27 |
+| Finance | `Account`, `JournalEntry`, `Invoice` (finance) | `lib/accounting/reports.ts`, `/api/finance/summary` | `account_lookup`, `financial_summary`, `journal_lookup`; draft JE | Cash and receivables tool; two invoice collections disagree | B09, B16 |
+| Procurement | `PurchaseOrder`, `Customer` as vendor | `/api/finance/purchase-orders` | `purchase_lookup`, `supplier_lookup`; draft PO | Status breakdown and totals; vendor link in client data | B08 |
+| CRM | `CrmLead`, `CrmOpportunity`, `CrmAccount` | `/api/crm/*`, `lib/crm/*` | `crm_lookup`; 6 writes | Open-stage group; lead field update | B02, B04, B05, B15 |
+| Inventory | `Product`, `Stock`, `InventoryItem`, `StockTransfer` | `/api/inventory/summary` (logic inline) | `inventory_lookup`, `stock_level`; goods receipt | Valuation and low-stock tool; two low-stock definitions | B18, B22, B23 |
+| HR | `Employee`, `LeaveRequest`, `Department`, `Attendance` | `/api/hr/*`, `/api/hr/summary` | `hr_lookup`, `employee_lookup`, `hr_summary`; leave request | `create_employee` not registered; `onLeaveToday` on real data | B03, B06, B24 |
+| Projects | Project models | `/api/projects/*` | `project_lookup`, `project_summary`; 2 writes | Verification only | B10-B14 |
+| Manufacturing | `ManufacturingOrder`, BOM models | `/api/manufacturing/*` | 4 reads; 2 writes | Verification only | B19, B20, B25 |
+| Admin / audit | `User`, `ActivityLog`, `CrmAuditLog` | `/api/activity-logs`, `lib/logger.ts` | `admin_lookup`; 2 writes | **AI actions never reach `ActivityLog`** (they write `CrmAuditLog`; the screen reads `ActivityLog`) | B07, B21, B26, B28 |
+
+**Findings to carry forward:**
+- **₹12,50,000 is not real data.** `app/api/finance/summary/route.ts` computes `effectiveCash = totalLiquidCash > 0 ? totalLiquidCash : Math.max(currentRevenue * 0.72, 1250000)`. The client test also recorded 0 journal entries. The real ledger figure is probably ₹0, so the Excel expectation cannot be met honestly. Do not change the screen without owner approval.
+- **B08 vendors:** `partnerId` is required, yet the Excel says the POs have no supplier linked and populate returns nothing. Needs a read-only data check; never guess a name.
+- **Tenant review (code reading of AI paths):** no cross-tenant read found. `lookupTool` and every legacy lookup scope `tenantId`; `AiMemory.findById` re-checks ownership. Follow-ups: `quoteDraft` and the invoice count merge tenants `default` and `default-tenant` (risk only if both are real workspaces); `customerDraft.ts` looks up a proposal by id without tenant (id comes from the user's own chat; the record read is tenant-scoped). **Same-tenant RBAC gap, open:** known gap 4, `ai-memory-query` lets a sales user read vendor bills, expenses and admin users. No test with a second real workspace exists yet (Phase 8).
+
+**Proposed sequence (not approved yet):** (0) owner: test workspace with `ai_brain`, plus read-only checks of PO links and ledger. (1) Close the `ai-memory-query` role gap. (2) Phase 3: four shared read tools in Brain modules: `finance_position`, `pipeline_summary`, `purchase_order_summary`, `inventory_summary`; update the exact tool lists in `brain.test.ts`. (3) Real-model run of all read cases. (4) Phase 4: `update_lead`, then remove `lead_field_update`. (5) Phase 5: one `ActivityLog` write in the Brain executor and confirm route. (6) Phases 6 to 8 as planned.
+
+## Foundation corrections (2026-11-05, uncommitted, before Phase 3)
+
+**1. RBAC, `app/api/sales/ai-memory-query/route.ts`.** `ENTITY_MODULE` maps every lookup entity to its module and checks `moduleRoles` before any query. Sales can no longer read vendor bills, expenses, purchase orders, inventory, manufacturing, admin users, admin tasks or activity logs. Sales keeps its Sales and CRM lookups; admin and master-admin are unchanged. The check is role-only, not `requireCommandAccess`, so workspace module entitlements are not checked here (as before).
+
+**2. Routing, `lib/ai/memoryFlow.ts`, `lib/ai/inventoryMemoryFlow.ts`, `lib/ai/erpAssistantClient.ts`, `components/dashboard/AiSidebar.tsx`.** Each lookup flow now takes the role and skips itself when middleware would refuse it, so the message reaches the role's own assistant (`assistantEndpoint`), where Brain entitlement and RBAC still apply. No permission was added; middleware is unchanged. Callers that pass no role (the Sales and Inventory module pages) behave as before.
+
+**3. Finance, `app/api/finance/summary/route.ts`, `app/finance/summary/page.tsx`, `app/finance/analytics/page.tsx`, `components/charts/TradingLineChart.tsx`.** Cash is `buildPostedCashFlowTotals({ tenantId })` over all dates, and `null` when no cash has ever been posted. All fabricated figures, categories and series are removed; unavailable values are `null` and show "No data". `ebitda` and `operatingMargin` are always `null`: the old value was net income × 1.18 and the ledger does not separate depreciation, interest and tax. `TradingLineChart` gained opt-in `exactData`, used by Finance only, because by default it adds generated history to real data. The field names are unchanged; `matrices` values may now be `null`. `/api/finance/reports/*` was not touched. `/admin/analytics` reads only `summary.revenue`, `expenses` and `netIncome`.
+
+**Tests (run this session, all mocked or pure, no database):** 16 files, 500/500, including new `memoryQueryRbac` (17), `aiRoleRouting` (29, which reads the real `middleware.ts` source so role lists cannot drift) and `financeSummaryIntegrity` (8), plus `crmRouteAccess` and `moduleGate`. Mutation checks: removing the entity check fails 12 tests, removing the routing gate fails 6, restoring a cash floor fails 2 (all restored). `tsc --noEmit` 0 errors; ESLint 0 errors on changed files. Not run: `brain.test.ts`, DB-backed tests, browser, Preview. The pages and chart were checked by `tsc` only. Then, after the inventory fix: 17 files, 526/526 including new `inventoryMemoryQueryRbac` (25) and a B19 admin test in `memoryQueryRbac` (now 18); removing the inventory check fails 9 tests (restored). `tsc` 0 errors; ESLint 0 errors on changed files.
+
+**4. Inventory lookup, `app/api/inventory/ai-memory-query/route.ts`.** Each entity was compared with its own screen route. `batch`, `warehouse`, `inventory_order` and `alert` screens refuse finance, but this route let finance read them: fixed with a role check before any query. `product`, `receipt`, `delivery`, `return`, `stock_move` and `manufacturing_order` stay open to finance, because their screen routes have no handler role check and middleware admits finance. **Correction:** an earlier note called manufacturing orders a gap. They are not: Inventory has its own screen and API for them (`/api/inventory/operations/manufacturing`), and blocking them would have broken it. Master-admin keeps access through `moduleRoles`, though these screen routes themselves refuse it.
+
+**Narrow review of legacy AI read routes (code review, no database):** `lib/search/universalSearch.ts` (header search and Command Center): role-scoped and tenant-scoped; employee results return name and code only. `/api/crm/ai/*`, `/api/finance/ai/*`, `/api/admin/ai-studio/rag`: tenant-scoped; role comes from the middleware prefix, which matches their module. Module assistants: tenant-scoped, role from middleware, no salary or bank data after B06. `/api/ai/prefill` resolves names to ids in the caller's tenant for any signed-in role; no record data is returned beyond the id (low). `/api/finance/ai` puts unescaped user text in a regex (finance users only, tenant-scoped; low, not authorization). No cross-tenant query found in these routes.
+
+**Remaining risks:**
+- ~~Inventory and Finance lookups never reach the Brain~~: fixed for the Sidebar in "Tenant audit and Brain routing".
+- **Synthetic charts elsewhere:** `TradingLineChart` still adds generated history by default, and `DailyBrickBarChart` has a demo mode; used by the admin, HR, inventory, projects and sales dashboards. Not reviewed page by page.
+- **Finance receivables** still come from `buildAgedPartnerReport` (₹0 on the client workspace, versus ₹2,69,100 in Sales). Real discrepancy, Phase 3.
+- The Finance pages will visibly change: expect "No data" and an empty chart on the client workspace.
+- Non-sales roles now get their module assistant, which has not been tested on Preview with those logins.
+
+## Tenant audit and Brain routing (2026-11-05, uncommitted, before Phase 3)
+
+### Tenant context
+The tenant always comes from the server: session (`auth.config.ts` token, `session.user.tenantId`) for routes, `scope.tenantId` for the Brain, `event.tenantId` and `ctx.tenantId` for `aiRuntime`. All AI entry points return 401 without a tenant. Middleware also rejects a session whose tenant differs from the host; its `|| "default-tenant"` is only a comparison. Brain arguments pass through `allowlistArgs`, which drops `tenantId`. Chat `parameters` for `aiRuntime` workflows are always `{}`, in both the keyword and model paths, so chat cannot supply a record id; event ids come from records the server just created.
+
+### Fixed
+- **`default` / `default-tenant` (confirmed):** `/api/auth/org/create` let any signed-in user claim `default`, and `quoteDraft` and an invoice count in `erpAssistant` merge the two names, so the new workspace could match the client's products. Both names are now reserved there. The merge itself is kept for legacy data with tenant `default`.
+- **Cross-tenant controls (confirmed):** `closed_period_still_postable` read every tenant's `TransactionLock`, and `journal_documentation` every tenant's `ExtractedDocument`, so another company's records could pass a control. Both now filter by tenant.
+- **Central guards:** `callTool` refuses a run with no tenant or arguments naming another tenant. `requireToolAccess` refuses an empty tenant.
+
+### Scan and ratchet
+`tests/ai/tenantScopeScan.test.ts` parses all AI code and follows each filter to its definition: 733 database calls, 40 with no tenant in the filter, across 22 files. `aiRuntime` tools: 65 calls, 0 exceptions. The per-file counts may only go down, so a new unscoped query fails the test until reviewed. The remaining 40 follow an id from a record already loaded for that tenant, a run or event id the server created, a proposal already verified, or a cross-tenant job (the event sweep, `modelHealth`).
+
+**Hardening:** see the plan in "Tenant audit closure".
+
+### Brain routing
+**Cause:** the Sidebar runs `tryAiInventoryMemoryFlow` before the role's assistant, and `/api/inventory/ai-memory-query` never called the Brain, so stock questions from inventory and finance users stayed on legacy even with `ai_brain` on.
+**Fix:** the Sidebar sends `brainFirst` for roles without the Sales first pass. The route then calls `tryErpAssistant` with `brainOnly`, using only the session's tenant, user and role, and returns its reply with `fromBrain`; the Sidebar shows its actions and keeps the thread. If the Brain declines (flag or `ai_brain` off), the legacy lookup continues with its own role check. No permission added; the Brain authorizes every tool. The Inventory module page does not send `brainFirst`, so it behaves as before and stays on legacy for matching questions.
+
+### Finance UI review
+Reading only; not rendered. Empty ledger gives `[]` series (only dates with entries exist), so charts show their empty message instead of zeros. Fixed: `workingCapital` showed ₹0 when the summary failed to load; the timeline message now says "Not enough" because one point also hides the chart. Real zeros show as zero. **Left as is:** `calcChange` reports +100% when the previous period is 0; the stat cards' `UsersGraph` and `ActivePulse` are decorative animations, not data.
+
+### Tests (run this session, no database)
+9 files, 110/110, including new `tenantGuards` (10), `tenantIsolation` (5, two workspaces with in-memory collections honouring each route's real filter), `tenantScopeScan` (3), `controlTenantScope` (3), `inventoryBrainRouting` (9). `tsc --noEmit` 0 errors; ESLint 0 errors on changed files. Six guards were removed one at a time and tests failed each time (restored). The earlier 526 were not all repeated. **Not run:** anything on real MongoDB, `brain.test.ts`, `ai29ControlMonitoring`, the `aiRuntime` DB suite, browser, Preview.
+
+### Remaining tenant risks
+- No test on real MongoDB or two real workspaces. The in-memory tests prove the filters routes send, not database behaviour.
+- Owner read-only check needed: does an organization with subdomain `default` already exist in production? The reservation only stops new ones.
+- ~~Master-admin and platform paths do not reserve the names~~: fixed in "Tenant audit closure".
+- Workflow `findById` hardening above.
+
+## Tenant audit closure (2026-11-05, uncommitted)
+
+### Organization creation paths
+| Path | Who can reach it | `default` / `default-tenant` |
+|---|---|---|
+| `POST /api/auth/org/create` | Any signed-in user | Refused |
+| `POST /api/auth/register` | Public | Both map to the existing workspace; no organization is created |
+| `POST /api/master-admin/tenants` | Master admin | **Was open; now refused** |
+| `POST /api/platform/organizations` → `createOrganization` | Platform admin | **Was open; now refused** |
+| `scripts/seed-platform-demo.ts`, `scripts/qa-browser-seed.ts` | Operators, via `createOrganization` | Refused; they use `demo-*` names |
+
+The check is the shared `lib/tenant/reservedSubdomains.ts`, not a model validator: `subdomain` is required, so a validator would run whenever the existing default workspace is saved. `GET /api/master-admin/tenants/check` now reports reserved names as unavailable. No code path changes an existing subdomain. A direct database write or a new `Organization.create` would bypass it.
+
+### New finding: foreign references (fixed at the writers)
+`POST /api/finance/invoices` saved `body.partnerId` without a tenant check and `GET` populated it, returning another workspace's customer name and email; AI workflows then read it unscoped. Same in bills, purchase orders and sale orders. Needs a foreign ObjectId. `lib/tenant/foreignCustomer.ts` refuses an id that positively belongs to another workspace (unknown ids keep existing handling; the two default names count as one) on POST invoice, bill, PO, sale order and PATCH bill, PO, sale order. Invoice PATCH does not write `partnerId`.
+
+### New finding: `tenantId` in update bodies (partly fixed, owner decision needed)
+Superseded by "Tenant ownership guard" below. PO and sale order PATCH no longer strip `tenantId`; the guard rejects it explicitly.
+
+### Classification of the 40 calls
+| Class | Count | Calls |
+|---|---|---|
+| Trusted server-created | 16 | `auditTrace` 52, 61, 76, 94 (no caller); `learningStore` 40; `explain` 17; AI-01 100; AI-02 154, 167; AI-03 index 142, position 31; AI-04 84; AI-07 182; AI-08 171; AI-10 130, 179 |
+| Scoped through a verified parent | 14 | `controls` 385; `reconciliation` 298; `ownership` 21 (compares tenant after reading); AI-07 160; AI-08 140, 149; AI-09 136; AI-10 148, 154 (schedule ids pass `scheduleBelongsTo`); `customerDraft` 304, 321, 336; `ai/memory` 103, 119 (ownership check before any change) |
+| Intentionally cross-tenant | 6 | `eventBus` 86, 160, 178 (system sweep); `modelHealth` 93 (master admin only, else scoped); `tenantAi` 114 and `ai/usage` 22 (default-workspace alias) |
+| Genuine missing restriction | 4 | AI-02 73, AI-06 227, AI-09 161 (`Customer` via `partnerId`): writers now guarded, sinks in the plan below. AI-10 187 (`Account` via a user-set line `accountId`): reads only `account_type`; writer not guarded |
+| Unresolved | 0 | |
+
+**Scanner limit:** it treats a filter built from a tenant-loaded parent as scoped, so AI-06 195 and AI-07 221 (same `partnerId` pattern) were not among the 40. They are in the plan. Other user-set references may exist outside the sinks reviewed; quotes, payments and sales invoices were not audited for foreign references.
+
+### Workflow findById hardening plan (not implemented; needs an isolated database)
+Every model below has `tenantId`. `ctx.tenantId` is in scope in `extract` and `reason`; helpers need it passed. Replacement unless noted: `Model.findOne({ _id: id, tenantId: ctx.tenantId })`.
+| Site | Model | Id comes from | User-settable? | Priority |
+|---|---|---|---|---|
+| AI-02 73 `resolveVendorName` | Customer | `invoice.partnerId` | Yes, guarded at writers | 1; add a `tenantId` parameter |
+| AI-06 195, 227 | Customer | `invoice` / `bill.partnerId` | Yes, guarded | 1 |
+| AI-07 221 | Customer | `po.partnerId` | Yes, guarded | 1 |
+| AI-09 161 | Customer | `order.header.partnerId` | Yes, guarded | 1 |
+| AI-10 187 | Account | invoice line `accountId` | Yes, not guarded | 1 |
+| AI-01 100 | ExtractedDocument | `document.received` event | No | 2 |
+| AI-02 154, 167 | Invoice, Expense | `invoice.created`, `bill.created`, `expense.submitted` events | No | 2 |
+| AI-03 index 142, position 31 | BankStatement | import event or sweep | No | 2; `position.ts` already receives `tenantId` |
+| AI-04 84 | Expense | `expense.submitted` event | No | 2 |
+| AI-07 182; AI-08 171; AI-10 179 | Invoice | `bill.created` / `invoice.created` events | No | 2 |
+| AI-10 130 | Asset | `asset.created` event | No | 2 |
+| AI-07 160; AI-08 140; AI-09 136; AI-10 148 | AiSchedule | `schedule.due`, already passes `scheduleBelongsTo` | No | 3 |
+| AI-08 149; AI-10 154 | Invoice, Asset | `schedule.sourceRef.id` | No | 3 |
+
+**Risks to check first:** `tenantId` is not `required` on `Customer`, `Invoice` and `Account`, so legacy rows may lack it; the `default` alias may need `$in`; a stricter read turns a silent read into "not found", which throws in several `extract` steps.
+
+**Minimum isolated tests:** a local `aupulens_test_*` MongoDB through `QA_DISPOSABLE_MONGO_PORT` (`tests/setup/mongoSafety.ts`). For each of AI-02, AI-06, AI-07, AI-09, AI-10: seed two tenants, point a record at the other tenant's `Customer` or `Account`, run the workflow, and assert no foreign value appears in the run output; plus the same workflow with its own record, so the happy path holds. One event-payload case for AI-01, AI-03, AI-04 (foreign id gives not found). Then the existing `tests/ai/aiRuntime/ai0*` and `ai10*` files.
+
+### Tests (run this session, no database)
+6 files, 184/184: new `organizationCreation` (27) and `foreignReference` (14), plus `tenantGuards`, `tenantScopeScan`, and existing `orgCreate` and `moduleGate`. Removing each guard failed tests. A control test showed the first `register` tests passed vacuously (missing `phone`, so the route returned 400 early); they were corrected. `tsc` 0 errors, ESLint 0 errors on changed files, run before small test-only edits. **Not run:** DB-backed suites, browser, Preview.
+
+## Tenant ownership guard (2026-11-05, uncommitted)
+
+### Design
+`lib/db/tenantOwnershipGuard.ts`, installed once from `lib/db.ts`. It wraps the shared `Query.prototype.exec`, `Document.prototype.updateOne`, `Model.bulkWrite` and `Model.prototype.save`. Not a `mongoose.plugin()`: a plugin only reaches models compiled after it, and routes import models before `lib/db`, so it would silently miss some. A test covers a model compiled before installation.
+- `doc.updateOne()` is wrapped separately: Mongoose applies its update inside a pre hook, after `exec` starts, so `exec` saw an empty update. Found by a real-Mongoose test.
+- Rejects and never edits the request (`TenantOwnershipError`, `status` 400). `$set` or an implicit set passes only if equal to the filter's tenant, including the `default` alias. `$unset`, `$rename`, `$inc`, `$min` and any other operator on `tenantId` are rejected. Replacements must keep the tenant. Pipelines are checked by stage; `$replaceWith`/`$replaceRoot` are rejected.
+- Upserts: `$setOnInsert` may stamp a tenant but not contradict the filter; an upsert with no tenant in the filter or update is rejected. `create`/`insertMany` are not guarded; a scan of creates found one bad spread (CRM quote versions), fixed.
+- Models without a `tenantId` path are skipped. Runs before pre-hooks, so existing immutability hooks still run. **No bypass exists.** One documented exception: `InvoiceTemplate` rows may upsert with no tenant, because an unset tenant means a global template; it can still never change a tenant. Six writes needed `tenantId` added to their filter (see "Database verification").
+- It does not replace tenant filters: it stops a record changing owner, not a query reading the wrong workspace.
+
+**Limitations:** native `db.collection()` writes (`lib/migration/productDedupe.ts`, `scripts/migrate-backfill-bankreconciliation-tenantid.ts`) and `Model.bulkSave` (unused) are not covered. Scripts or tests that never load `lib/db.ts` are not guarded. Most routes surface the error as a 500, not a 400; it fails loudly but not cleanly. It has not run against a real database.
+
+### The 23 flagged routes
+All 23: the body reaches `$set`, the update filter includes `tenantId`, and before the guard `tenantId` could be changed. All are now covered by the guard. Fixed means an additional route change.
+| Route | Other protected fields | Result |
+|---|---|---|
+| `hr/employees` | `userId` repoints whose login is edited; admin email takeover | **Fixed** (also POST) |
+| `sales/customer-views`, `payment-views`, `quote-views`, `sales-order-views`, `subscription-views` | `isSystem` protects deletion | **Fixed** |
+| `finance/accounting/account-types` | `isSystem` protects deletion | **Fixed** |
+| `finance/accounting/accounts` | `isSystemSeeded` (the same role can delete on screen) | Guard only; low |
+| `finance/assets` | `createdBy`, depreciation fields | Guard only; low |
+| `finance/expenses` | `journalEntryId`, non-posted `status` | Guard only; **review** |
+| `finance/journal-entries` | `createdBy`; status changes pass checks | Guard only; low |
+| `finance/period-closing` | `lockedBy`, `closedBy` stamps with no status change | Guard only; **review** |
+| `inventory/operations/transfers` | Status paths are checked; `createdBy` | Guard only; low |
+| `inventory/stock-moves` | `quantity`, `valuation` when `moveStatus` is absent | Guard only; **review** |
+| `sales/delivery-challans` | `status`, customer reference (no foreign check) | Guard only; **review** |
+| `sales/customers` | `createdBy`, ledger account references | Guard only; low |
+| `crm/automations`, `crm/communications` | `createdBy` | Guard only; low |
+| `hr/departments`, `sales/payments/custom-fields` | None of note | Guard only |
+| `manufacturing/coupons`, `item-bom`, `items` | `createdBy` | Guard only; low |
+
+`createdBy` is writable on most of these: an audit-integrity gap, not a privilege gap.
+
+### Foreign-reference audit
+| Record | Reference | Before | Now |
+|---|---|---|---|
+| Sales invoice POST, PATCH | `customerId`, `bankAccountId` | Unchecked; populated on read | **Refused** |
+| Payment POST, PATCH | `customerId`, `depositToAccountId`, `tdsAccountId` | Unchecked on save; account checked only at posting | **Refused** |
+| Payment PATCH | `allocations.invoiceId` | Checked only when paid; draft could hold a foreign id, populated with number and total | **Refused** |
+| Payment POST | `allocations.invoiceId` | Already tenant-checked | Unchanged |
+| Sales quote POST, PATCH | `customerId` | Already tenant-checked (`createQuote.ts`, route) | Unchanged |
+| CRM quote POST, PUT | `account_id`, `opportunity_id`, `owner_id` | Unchecked; populated | **Refused** |
+| CRM quote version | `tenantId`, `_id` via `...body` | **Body could place the version in another workspace** | **Fixed** |
+| `sales/orders`, `sales/sales-orders` POST | Customer | Unchecked; populated | **Refused** |
+| Invoices, bills | Line `accountId` | Unchecked (AI-10 read it) | **Refused** |
+
+`lib/tenant/foreignCustomer.ts` refuses only an id that positively belongs to another workspace. **Reads:** populate is not tenant-filtered, so records saved earlier with a foreign reference still return it; that needs the production check below. **Not audited:** delivery challans, journal line accounts, product references on lines, CRM records outside quotes.
+
+### Disposable MongoDB
+Uses the existing harness: `tests/setup/disposableMongo.ts` rewrites connections to `QA_DISPOSABLE_MONGO_PORT`, and `tests/setup/mongoSafety.ts` refuses anything but a local `aupulens_test_*` database. Never point these at Production: leave `.env` out of it.
+
+| Variable | Value | Purpose |
+|---|---|---|
+| `QA_DISPOSABLE_MONGO_PORT` | `27183` | Local port; also loads the harness |
+| `QA_RUN_DB_TESTS` | `1` | Enables `*.testdb.test.ts` files gated on it |
+
+**Start (PowerShell, from the repo; about 600 MB download):**
+```powershell
+$m = "$env:TEMP\aupulens-mongo"; New-Item -ItemType Directory -Force "$m\data" | Out-Null
+Invoke-WebRequest https://fastdl.mongodb.org/windows/mongodb-windows-x86_64-7.0.14.zip -OutFile "$m\mongo.zip"
+Add-Type -A System.IO.Compression.FileSystem; $z=[IO.Compression.ZipFile]::OpenRead("$m\mongo.zip")
+$z.Entries | ? Name -eq "mongod.exe" | % { [IO.Compression.ZipFileExtensions]::ExtractToFile($_, "$m\mongod.exe", $true) }; $z.Dispose()
+$p = Start-Process "$m\mongod.exe" -ArgumentList "--dbpath `"$m\data`" --bind_ip 127.0.0.1 --port 27183 --quiet" -PassThru -WindowStyle Hidden
+```
+**Run:**
+```powershell
+$env:QA_DISPOSABLE_MONGO_PORT = "27183"; $env:QA_RUN_DB_TESTS = "1"
+npx vitest run tests/ai/tenantOwnership.testdb.test.ts tests/ai/brain.test.ts tests/ai/aiRuntime/ai29ControlMonitoring.test.ts
+```
+**Cleanup:**
+```powershell
+Stop-Process -Id $p.Id; Remove-Item -Recurse -Force "$env:TEMP\aupulens-mongo"; Remove-Item Env:QA_RUN_DB_TESTS, Env:QA_DISPOSABLE_MONGO_PORT
+```
+
+**Database naming:** `aupulens_test_<suite>_<uuid>`, unique per run and dropped in `afterAll`.
+
+**Two-workspace seed:** tenants `tenant-alpha` and `tenant-bravo`, each with an `Organization`, an admin `User`, a `Customer`, an `Account`, a `PurchaseOrder`. Build with models inside the test; never use `scripts/seed-*` or copy Production data.
+
+**Tests required:** (1) `tests/ai/tenantOwnership.testdb.test.ts`, written, skipped until enabled: refused update leaves data unchanged, own-tenant echo works, scoped update cannot match the other tenant, `save`, bulk, upsert. (2) `tests/ai/brain.test.ts` and `ai0*`/`ai10*`, to confirm the guard breaks nothing. (3) The workflow cases in "Workflow findById hardening plan". (4) One route-level test per module sending `tenantId` through real routes.
+
+### Tests before the database run (no real database)
+5 files, 107 passed, 6 skipped (the `testdb` file): `tenantOwnershipGuard` (61, real Mongoose and schemas, no connection), `massAssignmentGuards` (18), `foreignReference`, `orgCreate`. Removing guards failed tests: `exec` 15, `bulkWrite` 7, `save` 1, `doc.updateOne` 4, HR email 1, CRM version 1. Superseded by "Database verification".
+
+## Database verification (2026-11-05, uncommitted)
+
+### Setup actually used
+Official MongoDB 7.0.14 for Windows from `fastdl.mongodb.org`. SHA-256 `59aa714af531e2b68ce01fa1be9999435fb9bc2b2002439f3271470113bdf7fe` matched the published `.sha256` file. Only `mongod.exe` was extracted. Confirmed with `Get-NetTCPConnection`: listening on `127.0.0.1:27183` only. Data lived in the session scratchpad; `mongod` was stopped and removed afterwards. No Production connection, data or copy.
+
+`tests/setup/disposableMongo.ts` now installs the real guard when `QA_RUN_DB_TESTS=1`: most DB suites mock `@/lib/db`, which is where the app installs it, so they would otherwise pass without it. `tests/ai/dbHarnessSafety.testdb.test.ts` proves the wrapped functions are installed and not mocks, and that `mongoSafety`/the harness refuse Atlas, remote hosts, credentials, non-test names and an unset URI. The guard firing inside `brain.test.ts` and the migration suite is independent proof.
+
+**Windows note:** source-grep tests call `execSync` with a POSIX regex, which `cmd.exe` splits on `|`. For a real result, preload a shim (kept outside the repo) that passes `shell: "C:/Program Files/Git/bin/bash.exe"` to `execSync`, via `NODE_OPTIONS=--require`, and re-sync builtin ESM exports.
+
+### Results, all with the real guard
+| Suite | Result |
+|---|---|
+| `dbHarnessSafety`, `tenantOwnership.testdb`, `tenantRoutes.testdb`, `brain.test.ts`, `tenantOwnershipGuard` (final code) | 320/320 |
+| `tests/ai/aiRuntime`, 51 files, source-grep tests really running | 388/388 |
+| All other DB-backed files, 122 files | 1,266 passed, 26 failed, 18 skipped; after fixes 5 of the 26 pass |
+| `tests/migration/e2eWorker` alone | 38 passed, 1 failed (`/tmp` on Windows) |
+
+**Proof the tests detect the bug:** with the guard removed, the same request returned 200 and the record really moved tenant.
+
+**21 remaining failures, none from the guard** (the same 21 fail with it off, and no pending file overlaps entitlements, tiers or module gating): `tierEntitlementBridge` 7, `resolveEntitlements` 2, `inventory/orders.route` 5, `enforce`, `dashboardKpis`, `organizationList`, `organizationTabs`, `orgTier.route` 1 each (entitlement and tier expectations); `databaseSafetyGuards` 1 (expects the `mongoSafety` wording, but the harness refuses first with its own); `e2eWorker` 1 (writes to `/tmp`, missing on Windows). Not compared against a clean checkout. Investigate before relying on them.
+
+### What the database run found
+- **False rejections the guard would have caused in production, all fixed by pinning the tenant in the filter:** migration overwrite (`lib/migration/worker.ts`, 3 places: Account, Employee, Product imports), customer re-import, e-invoice regeneration, automation rules. `InvoiceTemplate` was the one legitimate exception.
+- **`app/api/profile` PATCH:** used a blocklist, so any user could set their own `permissions` (read by CRM `requireRole`), `userRole`, `status`; and it matched by email alone, though one email can exist in several workspaces. Now an allowlist, matched by id and tenant.
+- `brain.test.ts` moved a product to another tenant through the model as test setup; the guard correctly refused. The setup now uses a native write.
+
+### The four review routes
+Allowlists live in `lib/api/editableFields.ts`.
+| Route | Change |
+|---|---|
+| Expenses | Allowlist; `journalEntryId` server-only. Transitions enforced (`draft → submitted → approved → posted`, `refused`), so approval can no longer be skipped. Posted expenses keep amount and status. A new expense must be draft or submitted. Foreign accounts and users refused. |
+| Stock moves | Allowlist; `valuation` and `accounting.journalEntryId` server-only (`valuation.method` and the two account labels stay editable). After execution, quantities and locations are locked. A new move starts at the default status. Foreign warehouses, products and users refused. |
+| Period closing | Only `status` and notes; `lockedBy`, `closedBy`, other stamps, `snapshot` and `createdBy` are server-only. Transitions unchanged. |
+| Delivery challans | Allowlist on update and create; `createdBy` from the session. `customer` is a plain string, so the reference is `items.productId`, which refuses foreign products. |
+
+### Cross-tenant results on the real database
+Another workspace gets 404 on expenses, stock moves, periods and challans, and the record is unchanged. A body with another `tenantId` is refused and nothing moves. `$unset`, save and bulk attempts are refused, and a bulk write with one bad operation writes nothing. Foreign customers, accounts, warehouses and products are refused. An automation rule cannot reach another workspace's lead. A profile edit changes only that workspace's user. Same-tenant flows pass, including a real journal posting.
+
+### Audit of writes the guard does not cover
+| Path | Count | Class |
+|---|---|---|
+| Create with a session or server tenant | 313 | Safe and explicitly validated |
+| CRM `create(body)` | 8 | Safe: each sets `body.tenantId` from the session first |
+| Tenant from a loaded parent (`contract`, `quote`, `rule`, `event`) | 33 | Trusted internal |
+| Built lists (`Stock`, audit logs, seeded defaults, journal payloads, migration docs) | 35 | Trusted internal |
+| Spread from a loaded record (`crm/tasks/[id]`) | 1 | Trusted internal |
+| CRM quote version | 1 | **Was missing protection; fixed** |
+| Native `db.collection()` in `lib/migration/productDedupe.ts` | 5 | Trusted internal: tenant-filtered, repoints product ids, never touches `tenantId` |
+| `scripts/migrate-backfill-bankreconciliation-tenantid.ts` | 1 | Trusted internal: operator-run backfill, by design |
+| Migration `insertOne` and `createOperation` `$push` by parent id | 2 | Trusted internal; the `$push` filters by `_id` only and could be pinned |
+| `$merge`, `$out`, `bulkSave` | 0 | Not used |
+| Unresolved | 0 | |
+
+Counts come from a parser scan; "trusted" lists were sampled by reading, not traced line by line.
+
+### Not done (superseded by "Security closure and Phase 3")
+- Workflow `findById` hardening: the database now exists, but it was not approved in this step. Existing records with a foreign reference can still be read by those workflows.
+- No workflow-level test seeds a foreign reference: "AI-02, 06, 07, 09, 10" passed their existing suites, which are not two-workspace tests.
+- e-invoice regeneration has its filter pinned but no database test (it needs a GSP).
+- `createdBy` remains writable on most of the 15 flagged routes that were not fixed individually: an audit-integrity gap, not a privilege gap.
+
 ### Next task for a new conversation
 1. Read `CLAUDE.md` and this section. The owner makes all commits and pushes; never commit.
-2. After the owner commits and pushes, re-test on Preview **in a new chat**: B03; B05 (first prompt, "update the email", "yes"); B09 and B18 (expect the fixed "verified" reply, no list, no figures). Close Phase 2 only after that. The Preview appears to use the client's data, so avoid write tests.
-3. Owner decisions still open: whether the client workspace will ever have the Brain on (this decides whether Phase 3 fixes go in Brain tools, the legacy route, or shared services), and a test workspace with `featureFlags.ai_brain` (never the client workspace).
-4. Do not start Phase 3 until the owner approves it.
+2. Owner read-only production checks: an organization named `default`; records whose references or `tenantId` cross workspaces.
+3. Decide on the workflow `findById` hardening and the 21 unrelated failures.
+4. Then Preview, then Phase 3 with owner approval.
+
+## Security closure and Phase 3 (2026-11-05, uncommitted)
+
+### Security closed
+- **Workflow `findById`:** none left in `lib/aiRuntime/workflows`; every read carries the run's tenant. The first AI runtime run against this code passed.
+- **Foreign references, now refused on create and update:** CRM cases (account, contact, owner), tasks (assignee, lead, account, opportunity, case), contracts (account, opportunity, renewal opportunity, quote, campaign, owner), opportunities, contacts; journal line accounts and partners; product references on PO and sales invoice lines. Sales invoice `itemId` is checked against `Product` only: the schema says `ref: "Item"`, but it isn't populated anywhere.
+- **`createdBy`:** dropped from update bodies on the 11 routes that still accepted it.
+- **Reads:** existing records holding a foreign reference still need the production check below. `populate` is not tenant-filtered; workflows now are.
+
+### The 21 failing tests
+20 fail the same way on the client's live commit `7567cf0e`, so nothing since caused them. `e2eWorker` writes to `/tmp`, which resolves to a missing `D:\tmp` here (the baseline sits on `C:`): environment only. Entitlements and tiers (19 in all, including `inventory/orders.route`): read, not fixed. Expectations look out of date since the plan seeding commit `587a2bfd`; the failing direction is stricter access (fewer modules, 403), not wider. `databaseSafetyGuards`: wording only. **Owner question, not checked on real data:** a tenant bridged to the `free` plan sees only `admin`; confirm no paying workspace falls into that.
+
+### Phase 3 tools
+All read-only, in `lib/ai/brain/modules/`, gated by `requireToolAccess`.
+| Tool | Module | Source |
+|---|---|---|
+| `pipeline_summary` | crm | `CrmOpportunity` by stage; excludes Closed Won/Lost |
+| `purchase_order_summary` | finance | `PurchaseOrder` by status and vendor. Vendor = linked `Customer` in the same workspace; anything else is counted as unlinked, never named |
+| `finance_position` | finance | See below |
+| `inventory_summary` | inventory | `inventoryMetrics` (`lib/inventory/summaryMetrics.ts`), now shared with `/api/inventory/summary`, so they can't disagree |
+
+**Receivables disagreement, resolved:** three record sets exist. `SalesInvoice` is the operational record (B01 uses it). The Finance screen uses the posted ledger, so it shows ₹0 until invoices post. Finance `Invoice` (`out_invoice`) is a separate document set. `receivables` = `SalesInvoice`. `financeInvoiceReceivables` and `ledgerReceivables` are reported beside it and never added: the same sale could exist in more than one. **Payables** = open non-draft vendor bills, with `ledgerPayables` beside it.
+
+**Missing versus zero:** `null` means no data (no posted cash, no issued invoices, no bills, no ledger lines); `0` means records exist and net to zero. The planner prompt and `summaryReply` never show `null` as ₹0.
+
+**Low stock:** the dashboard's existing rule, total across stock rows at or below 5. A product with no stock row isn't counted; `InventoryItem.reorderLevel` is a second, unused definition.
+
+**Brain off:** only the existing B09 and B18 slots of `legacyLookupOverride` were filled; a one-customer balance question declines instead of showing the company total. A role that can't read the figures gets the refusal text. B02 and B08 need `ai_brain`: the override was deliberately not grown.
+
+**Not built:** date or owner filters on the summaries, so "what about last month?" needs Phase 7.
+
+### Tests actually run (real MongoDB, real guard)
+New `foreignRefs.testdb` 22/22 (15 routes both directions, AI-02/06/07/09/10 with a foreign reference plus own-record control, event ids for AI-01/03/04/10, `createdBy`). New `brainSummaries.testdb` 17/17 (figures, null versus zero, role matrix, no workspace). Regression over changed code: 24 files 588/588 (`brain.test.ts`, AI-01 to AI-04, AI-06 to AI-10, AI-22, tenant suites, 9 route test files), before the `createdBy` lines. `erpIntent`, `memoryQueryOverrides`, `tenantScopeScan`, `inventorySalesGst` pass. `tsc` and ESLint 0 errors. **Not run:** real model, browser, Preview, full suite.
+
+### Owner read-only production checks
+```js
+db.organizations.find({ subdomain: "default" }, { subdomain: 1, name: 1 })
+db.purchaseorders.aggregate([{ $lookup: { from: "customers", localField: "partnerId", foreignField: "_id", as: "c" } }, { $unwind: "$c" }, { $match: { $expr: { $ne: ["$tenantId", "$c.tenantId"] } } }, { $count: "crossTenant" }])
+```
+Repeat the second for `invoices` (`partnerId`) and `salesinvoices` (`customerId`).
+
+### Next task
+Owner: commit and deploy to Preview. Then a real-model run of B02, B08, B09, B18 on a test workspace with `ai_brain`, then Phase 4 `update_lead` (remove `lead_field_update`), `ActivityLog` in the executor (B28).

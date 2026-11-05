@@ -18,6 +18,8 @@ export interface LineDataPoint {
 
 export interface TradingLineChartProps {
   data?: any[];
+  /** Draw only the points given. By default a short series is extended with generated history. */
+  exactData?: boolean;
   valueKey?: string;
   dateKey?: string;
   xAxisKey?: string;
@@ -120,6 +122,13 @@ export function generateZeroHistoricalData(days = 90): LineDataPoint[] {
     });
   }
   return result;
+}
+
+function exactPoint(d: any, valueKey: string, dateKey: string): LineDataPoint {
+  const raw = d[dateKey];
+  const date = raw instanceof Date ? raw.toISOString().split("T")[0] : String(raw).split("T")[0];
+  const value = Number(d[valueKey]) || 0;
+  return { ...d, date, value, open: value, high: value, low: value, close: value, label: d.label ?? date };
 }
 
 export function expandSparseToDailyTimeline(
@@ -279,6 +288,7 @@ const PRESET_DAYS = [
 
 export function TradingLineChart({
   data: propData,
+  exactData = false,
   valueKey = "value",
   dateKey = "date",
   xAxisKey,
@@ -301,8 +311,9 @@ export function TradingLineChart({
 
   const effectiveDateKey = xAxisKey || dateKey;
   const fullDataset: LineDataPoint[] = useMemo(() => {
+    if (exactData) return (propData || []).map((d) => exactPoint(d, valueKey, effectiveDateKey));
     return expandSparseToDailyTimeline(propData || [], valueKey, effectiveDateKey);
-  }, [propData, effectiveDateKey, valueKey]);
+  }, [propData, exactData, effectiveDateKey, valueKey]);
 
   // View window: [startIndex, endIndex]
   const [viewRange, setViewRange] = useState<[number, number]>(() => {

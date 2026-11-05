@@ -51,6 +51,8 @@ export class OrganizationCreateError extends Error {
   }
 }
 
+import { isReservedSubdomain } from "@/lib/tenant/reservedSubdomains";
+
 function isValidTenantSlug(value: string): boolean {
   return /^[a-z0-9](?:[a-z0-9-]{1,61}[a-z0-9])$/.test(value);
 }
@@ -70,8 +72,8 @@ export async function createOrganization(
   await connectDB();
 
   const subdomain = input.subdomain.trim().toLowerCase();
-  if (!isValidTenantSlug(subdomain)) {
-    throw new OrganizationCreateError("Subdomain must be a valid DNS-safe slug.", 400);
+  if (!isValidTenantSlug(subdomain) || isReservedSubdomain(subdomain)) {
+    throw new OrganizationCreateError("Subdomain must be a valid DNS-safe slug and not a reserved name.", 400);
   }
   if (await Organization.findOne({ subdomain })) {
     throw new OrganizationCreateError("This subdomain is already in use.", 409);

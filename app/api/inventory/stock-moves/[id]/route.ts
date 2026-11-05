@@ -1,11 +1,14 @@
+import User from "@/models/auth/User";
+import { STOCK_MOVE_CLOSED_STATUSES, STOCK_MOVE_FIELDS, STOCK_MOVE_LOCKED_FIELDS, pickFields } from "@/lib/api/editableFields";
+import { rejectForeignRecords } from "@/lib/tenant/foreignCustomer";
 import { NextRequest, NextResponse } from "next/server";
 import { requireTenantId } from "@/lib/auth/requireTenantId";
 import { auth } from "@/auth";
 import connectDB from "@/lib/db";
 import StockMove from "@/models/inventory/StockMove";
 import Stock from "@/models/inventory/Stock";
-import "@/models/inventory/Warehouse";
-import "@/models/inventory/Product";
+import Warehouse from "@/models/inventory/Warehouse";
+import Product from "@/models/inventory/Product";
 import { postStockMoveAccounting } from "@/lib/accounting/inventory";
 import {
   STOCK_MOVE_STATUS,
@@ -67,7 +70,8 @@ export async function PATCH(
     const sessionTenantIdGuard = requireTenantId(session);
     if (sessionTenantIdGuard) return sessionTenantIdGuard;
     const sessionTenantId = (session.user as any).tenantId;
-    const body = await req.json();
+    const raw = await req.json();
+    const body = pickFields(raw, STOCK_MOVE_FIELDS);
     await connectDB();
 
     const existing = await StockMove.findOne({ _id: id, tenantId: sessionTenantId }).lean();
@@ -77,6 +81,17 @@ export async function PATCH(
         { status: 404 },
       );
     }
+
+    const closed = STOCK_MOVE_CLOSED_STATUSES.includes((existing as any).moveStatus);
+    if (closed) for (const field of STOCK_MOVE_LOCKED_FIELDS) delete body[field];
+    // The method is the only editable part of valuation; the transitions below compute the rest.
+    if (raw.valuation?.method && !raw.moveStatus && !closed) body["valuation.method"] = raw.valuation.method;
+    // Only the accounting transition may touch accounting, and it takes just the two account labels.
+    body.accounting = pickFields(raw.accounting ?? {}, ["debitAccount", "creditAccount"]);
+    if (body.moveStatus !== STOCK_MOVE_STATUS.ACCOUNTING_CREATED) delete body.accounting;
+
+    const foreignRef = await rejectForeignRecords([[Warehouse, [body.sourceLocation?.warehouseId, body.destinationLocation?.warehouseId]], [Product, (body.lines ?? []).map((l: any) => l.productId)], [User, [body.responsibleId]]], sessionTenantId);
+    if (foreignRef) return foreignRef;
 
     // ── Move status transition validation ──
     if (body.moveStatus) {

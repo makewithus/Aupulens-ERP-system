@@ -1,3 +1,6 @@
+import Account from "@/models/finance/Account";
+import Customer from "@/models/sales/Customer";
+import { rejectForeignRecords } from "@/lib/tenant/foreignCustomer";
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import connectDB from "@/lib/db";
@@ -67,6 +70,8 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
     const { id } = await params;
     const body = await request.json();
 
+    const foreignRef = await rejectForeignRecords([[Customer, [body.customerId]], [Account, [body.depositToAccountId, body.tdsAccountId]], [SalesInvoice, (body.allocations ?? []).map((a: any) => a.invoiceId)]], tenantId);
+    if (foreignRef) return foreignRef;
     const payment = await Payment.findOne({ _id: id, tenantId });
     if (!payment) {
       return NextResponse.json({ success: false, message: "Payment not found" }, { status: 404 });

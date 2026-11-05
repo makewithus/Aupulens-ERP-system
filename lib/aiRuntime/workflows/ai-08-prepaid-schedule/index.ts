@@ -137,7 +137,7 @@ export const ai08PrepaidSchedule: WorkflowDefinition<Ai08Raw, Ai08Extracted, Ai0
     await connectDB();
 
     if (observed.raw.mode === "execute") {
-      const schedule = await AiSchedule.findById(observed.raw.scheduleId).lean();
+      const schedule = await AiSchedule.findOne({ _id: observed.raw.scheduleId, tenantId: ctx.tenantId }).lean();
       if (!schedule) throw new Error(`AiSchedule ${observed.raw.scheduleId} not found`);
 
       // `schedule.due` fans out to every workflow registered on this eventKey (AI-08/AI-09/AI-10
@@ -146,7 +146,7 @@ export const ai08PrepaidSchedule: WorkflowDefinition<Ai08Raw, Ai08Extracted, Ai0
       const owned = schedule.sourceRef.model === "Invoice";
       let sourceInvoiceState: string | null = null;
       if (owned) {
-        const src = await Invoice.findById(schedule.sourceRef.id).lean();
+        const src = await Invoice.findOne({ _id: schedule.sourceRef.id, tenantId: ctx.tenantId }).lean();
         sourceInvoiceState = src?.state ?? null;
       }
 
@@ -168,7 +168,7 @@ export const ai08PrepaidSchedule: WorkflowDefinition<Ai08Raw, Ai08Extracted, Ai0
       };
     }
 
-    const invoice = await Invoice.findById(observed.raw.recordId).lean();
+    const invoice = await Invoice.findOne({ _id: observed.raw.recordId, tenantId: ctx.tenantId }).lean();
     if (!invoice) throw new Error(`Invoice ${observed.raw.recordId} not found`);
     const line = (invoice as { invoiceLines?: { name?: string; priceSubtotal?: number; accountId?: unknown }[] }).invoiceLines?.[0];
     const isBill = (invoice as { moveType?: string }).moveType === "in_invoice";

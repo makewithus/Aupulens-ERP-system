@@ -1,3 +1,5 @@
+import Customer from "@/models/sales/Customer";
+import { rejectForeignRecords } from "@/lib/tenant/foreignCustomer";
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import connectDB from "@/lib/db";
@@ -127,6 +129,8 @@ export async function POST(request: NextRequest) {
     const tenantId = session.user.tenantId;
     const body = await request.json();
 
+    const foreignRef = await rejectForeignRecords([[Customer, [body.customerId]]], tenantId);
+    if (foreignRef) return foreignRef;
     if (!body.customerId) {
       return NextResponse.json({ success: false, message: "Customer is required" }, { status: 400 });
     }

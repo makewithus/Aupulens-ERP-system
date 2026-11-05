@@ -1,3 +1,7 @@
+import Product from "@/models/inventory/Product";
+import BankAccount from "@/models/finance/BankAccount";
+import Customer from "@/models/sales/Customer";
+import { rejectForeignRecords } from "@/lib/tenant/foreignCustomer";
 import { validateQuoteInput } from "@/lib/sales/quoteValidation";
 import { NextRequest, NextResponse } from "next/server";
 import connectDB from "@/lib/db";
@@ -150,6 +154,8 @@ export async function POST(request: NextRequest) {
     const tenantId = session.user.tenantId;
     const body = await request.json();
     for (const key of ["tenantId", "createdBy", "postedSnapshot", "journalEntryIds", "sourceQuoteId", "_id"]) delete body[key];
+    const foreignRef = await rejectForeignRecords([[Customer, [body.customerId]], [BankAccount, [body.bankAccountId]], [Product, (body.lineItems ?? []).map((l: any) => l.itemId)]], tenantId);
+    if (foreignRef) return foreignRef;
     const isDraft = body.status === SALES_INVOICE_STATUS.DRAFT;
 
     if (!isDraft) {

@@ -7,6 +7,7 @@ import StockMove from "@/models/inventory/StockMove";
 import { getOnHandQuantity } from "@/lib/inventory/stockGuard";
 import { escapeRegex } from "@/lib/ai/erpQuery";
 import { DOCUMENT_STATUS } from "@/lib/constants/statuses";
+import { inventoryMetrics, LOW_STOCK_THRESHOLD } from "@/lib/inventory/summaryMetrics";
 import { lookupTool, type EntitySpec } from "../lookup";
 import { text, boolean, readResult, REF_NOTE, type BrainModule } from "../tools";
 
@@ -70,6 +71,23 @@ export const inventory: BrainModule = {
     },
   },
   read: {
+    inventory_summary: {
+      spec: {
+        name: "inventory_summary",
+        description: "Inventory totals, the same figures as the Inventory dashboard: product count, total stock value (on-hand quantity × standard price), how many products are low on stock, and the lowest ones by name. Low means a stock record at or below lowStockThreshold; a product with no stock record at all is not counted. Use for valuation and 'what is running low' questions.",
+        parameters: { type: "object", properties: {}, additionalProperties: false },
+      },
+      async run(_args, scope) {
+        const { productCount, totalValue, lowStockCount, lowestStock } = await inventoryMetrics(scope.tenantId);
+        const named = await Product.find({ tenantId: scope.tenantId, _id: { $in: lowestStock.map((l) => l._id) } }).select("header.name tab_general_information.default_code").maxTimeMS(5000).lean<any[]>();
+        const byId = new Map(named.map((p) => [String(p._id), p]));
+        const lowestProducts = lowestStock.flatMap((l) => {
+          const p = byId.get(String(l._id));
+          return p ? [{ name: p.header?.name, code: p.tab_general_information?.default_code, onHand: l.quantity }] : [];
+        });
+        return readResult("inventory_summary", [{ id: "inventory_summary", productCount, stockValue: totalValue, lowStockCount, lowStockThreshold: LOW_STOCK_THRESHOLD, lowestProducts }]);
+      },
+    },
     inventory_lookup: lookupTool("inventory_lookup", "List or count products, warehouses, inventory items (with reorder levels), goods receipts, deliveries, internal transfers and stock moves.", {
       product: { model: Product, search: ["header.name", "tab_general_information.default_code"], statusField: "status", dateField: "createdAt",
         fields: { name: "header.name", code: "tab_general_information.default_code", salePrice: "tab_general_information.list_price", cost: "tab_general_information.standard_price", canBePurchased: "header.purchase_ok", status: "status" } },

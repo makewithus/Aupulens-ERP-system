@@ -2,8 +2,7 @@ import { NextResponse } from "next/server";
 import { requireTenantId } from "@/lib/auth/requireTenantId";
 import { auth } from "@/auth";
 import connectDB from "@/lib/db";
-import Product from "@/models/inventory/Product";
-import Stock from "@/models/inventory/Stock";
+import { inventoryMetrics } from "@/lib/inventory/summaryMetrics";
 import StockTransfer from "@/models/inventory/StockTransfer";
 import ManufacturingOrder from "@/models/manufacturing/ManufacturingOrder";
 import { DOCUMENT_STATUS } from "@/lib/constants/statuses";
@@ -25,51 +24,9 @@ export async function GET() {
 
     // These 6 reads are independent of each other, so run them concurrently
     // instead of as a sequential waterfall.
-    const [currentItems, valueAgg, receiptsToProcess, deliveriesToProcess, manufacturingToProcess, lowStockAgg] =
+    const [metrics, receiptsToProcess, deliveriesToProcess, manufacturingToProcess] =
       await Promise.all([
-        // 1. Total Items (Products)
-        Product.countDocuments({ tenantId }),
-
-        // 2. Total Value (Stock * Cost)
-        Stock.aggregate([
-          { $match: { tenantId } },
-          {
-            $group: {
-              _id: "$product",
-              quantity: { $sum: "$quantity" },
-            },
-          },
-          {
-            $lookup: {
-              from: "products",
-              localField: "_id",
-              foreignField: "_id",
-              as: "productDoc",
-            },
-          },
-          { $unwind: "$productDoc" },
-          {
-            $project: {
-              value: {
-                $multiply: [
-                  "$quantity",
-                  {
-                    $ifNull: [
-                      "$productDoc.tab_general_information.standard_price",
-                      0,
-                    ],
-                  },
-                ],
-              },
-            },
-          },
-          {
-            $group: {
-              _id: null,
-              totalValue: { $sum: "$value" },
-            },
-          },
-        ]),
+        inventoryMetrics(tenantId),
 
         // 3. Operational Counts
         StockTransfer.countDocuments({
@@ -88,22 +45,8 @@ export async function GET() {
           tenantId,
           status: { $nin: [DOCUMENT_STATUS.CLOSED, DOCUMENT_STATUS.CANCELLED] },
         }),
-
-        // 4. Low Stock (Items with quantity <= 5)
-        Stock.aggregate([
-          { $match: { tenantId } },
-          {
-            $group: {
-              _id: "$product",
-              quantity: { $sum: "$quantity" },
-            },
-          },
-          { $match: { quantity: { $lte: 5 } } },
-          { $count: "count" },
-        ]),
       ]);
-    const totalValue = valueAgg[0]?.totalValue || 0;
-    const lowStockCount = lowStockAgg[0]?.count || 0;
+    const { productCount: currentItems, totalValue, lowStockCount } = metrics;
 
     const summary = {
       totalItems: {

@@ -28,7 +28,7 @@ function roundCurrency(value: number): number {
 }
 
 export async function computeBankPosition(tenantId: string, bankStatementId: string): Promise<BankPosition | null> {
-  const statement = await BankStatement.findById(bankStatementId).lean();
+  const statement = await BankStatement.findOne({ _id: bankStatementId, tenantId }).lean();
   if (!statement) return null;
 
   const bankAccountId = statement.header.journalId;

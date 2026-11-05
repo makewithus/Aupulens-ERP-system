@@ -1,5 +1,9 @@
 import mongoose from 'mongoose';
 import dns from 'dns';
+import { installTenantOwnershipGuard } from './db/tenantOwnershipGuard';
+
+// Before any query can run; see the file for why this isn't a mongoose.plugin().
+installTenantOwnershipGuard(mongoose);
 
 // Fix for Windows environments where Node c-ares defaults to 127.0.0.1 without a local DNS daemon,
 // which causes mongodb+srv:// SRV queries to fail with querySrv ECONNREFUSED in node:internal/dns/promises.

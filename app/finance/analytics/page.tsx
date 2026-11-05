@@ -141,8 +141,12 @@ export default function FinanceAnalyticsPage() {
             )}
           >
             <CardContent className="p-0">
+              {(data?.revenueTimeline?.length ?? 0) < 2 ? (
+                <div className="text-center py-24 text-xs text-muted-foreground">Not enough posted cash activity to chart yet</div>
+              ) : (
               <TradingLineChart
-                title="CONSOLIDATED FINANCIAL RUN-RATE & CASH VELOCITY (2-YEAR TIMELINE)"
+                exactData
+                title="CONSOLIDATED FINANCIAL RUN-RATE & CASH VELOCITY"
                 metricLabel="Financial Inflow"
                 currencyPrefix="₹"
                 colorTheme="emerald"
@@ -152,6 +156,7 @@ export default function FinanceAnalyticsPage() {
                 valueKey="value"
                 dateKey="date"
               />
+              )}
             </CardContent>
           </Card>
         </div>
@@ -185,6 +190,9 @@ export default function FinanceAnalyticsPage() {
                 </div>
               </CardHeader>
               <CardContent className="p-4 flex-1">
+                {!data?.monthlyPerformance?.length ? (
+                  <div className="text-center py-24 text-xs text-muted-foreground">No posted revenue or expenses to chart yet</div>
+                ) : (
                 <DailyBrickBarChart
                   metricLabel="Monthly Net Revenue"
                   valueKey="value"
@@ -196,6 +204,7 @@ export default function FinanceAnalyticsPage() {
                   yAxisFormatter={(v) => `₹${(v / 1000).toFixed(0)}k`}
                   tooltipValueFormatter={(v) => formatCurrency(v)}
                 />
+                )}
               </CardContent>
             </Card>
           </div>

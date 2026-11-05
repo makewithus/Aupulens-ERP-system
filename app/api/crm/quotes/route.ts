@@ -1,3 +1,4 @@
+import { rejectForeignRecords } from "@/lib/tenant/foreignCustomer";
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import dbConnect from "@/lib/db";
@@ -120,6 +121,8 @@ export async function POST(req: NextRequest) {
     User.init();
 
     const body = await req.json();
+    const foreignRef = await rejectForeignRecords([[CrmAccount, [body.account_id]], [CrmOpportunity, [body.opportunity_id]], [User, [body.owner_id]]], session.user.tenantId);
+    if (foreignRef) return foreignRef;
 
     // Generate unique quote number if not provided
     const quote_number =

@@ -1,6 +1,7 @@
 /** Opt-in QA harness. Never loads application credentials or contacts a shared listener. */
 import mongoose from "mongoose";
 import { randomUUID } from "node:crypto";
+import { installTenantOwnershipGuard } from "../../lib/db/tenantOwnershipGuard";
 const port = process.env.QA_DISPOSABLE_MONGO_PORT;
 if (port) {
   if (!/^\d{4,5}$/.test(port) || Number(port) < 1024 || Number(port) > 65535 || port === "27017") throw new Error("Unsafe disposable Mongo port");
@@ -17,3 +18,6 @@ if (port) {
   }) as typeof mongoose.connect;
   process.env.MONGODB_URI = `mongodb://127.0.0.1:${port}/aupulens_test_qa_${randomUUID().replaceAll("-", "").slice(0, 16)}`;
 }
+
+// Most DB suites mock @/lib/db, which is where the app installs the guard. Install the real one here so those suites run under it.
+if (process.env.QA_RUN_DB_TESTS === "1") installTenantOwnershipGuard(mongoose);

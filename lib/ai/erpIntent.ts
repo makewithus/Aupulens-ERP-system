@@ -135,22 +135,17 @@ export function excludedOperation(text: string): { operation: ExcludedOperation;
   return null;
 }
 
-// Until Phase 3 adds verified figures: without the Brain, say so instead of showing a list or letting the model repeat a ₹0 summary (B09, B18).
-export const LEGACY_UNVERIFIED = {
-  finance_figures: "I can't give verified cash or receivables figures in this chat yet, so I won't show an estimate.",
-  stock_figures: "I can't give a verified stock value or low-stock count in this chat yet, so I won't show an estimate.",
-};
-
 /**
  * Questions the legacy record lookup (reached only with the Brain off) must not answer from its own search:
  * headcount and leave come from HR, never login users (B03); company cash and total receivables aren't a customer's opening balance (B09).
  */
-export function legacyLookupOverride(text: string): "hr_summary" | "decline" | keyof typeof LEGACY_UNVERIFIED | null {
+export function legacyLookupOverride(text: string): "hr_summary" | "finance_position" | "inventory_summary" | "decline" | null {
   const q = normalizeErpText(text);
   if (/\b(?:how many|number of|count of|total)\s+(?:\w+\s+)?(?:employees?|staff)\b|\bheadcount\b|\bon leave\b/i.test(q) && !/\b(?:users?|logins?)\b/i.test(q)) return "hr_summary";
-  if (/\b(?:how much|total)\b/i.test(q) && /\b(?:owes?|receivables?|baaki|bakaya)\b/i.test(q) && !/\binvoices?\b/i.test(q)) return "finance_figures";
-  if (/\b(?:stock|inventory) value\b|\bvalue of (?:the |our )?(?:stock|inventory)\b/i.test(q)) return "stock_figures";
-  if (/\b(?:cash (?:balance|position|in hand)|bank balance)\b/i.test(q)) return "decline";
+  if (/\b(?:how much|total)\b/i.test(q) && /\b(?:owes?|receivables?|baaki|bakaya)\b/i.test(q) && !/\binvoices?\b/i.test(q)) return /\bcustomer\s+(?!owes?\b)[a-z0-9]/i.test(q) ? "decline" : "finance_position"; // one customer's balance is not the company total
+  if (/\b(?:stock|inventory) (?:value|valuation)\b|\bvalue of (?:the |our )?(?:stock|inventory)\b/i.test(q)) return "inventory_summary";
+  if (/\bcash (?:balance|position|in hand)\b/i.test(q)) return "finance_position";
+  if (/\bbank balance\b/i.test(q)) return "decline";
   return null;
 }
 

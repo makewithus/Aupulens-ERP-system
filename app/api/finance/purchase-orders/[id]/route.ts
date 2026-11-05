@@ -1,3 +1,5 @@
+import Product from "@/models/inventory/Product";
+import { rejectForeignCustomer, rejectForeignRecords } from "@/lib/tenant/foreignCustomer";
 import { NextRequest, NextResponse } from "next/server";
 import { requireTenantId } from "@/lib/auth/requireTenantId";
 import { auth } from "@/auth";
@@ -56,6 +58,10 @@ export async function PATCH(
     const tenantId = (session.user as any).tenantId;
     const body = await req.json();
     await connectDB();
+    const foreignPartner = await rejectForeignCustomer(body.partnerId, tenantId);
+    if (foreignPartner) return foreignPartner;
+    const foreignRef = await rejectForeignRecords([[Product, (body.orderLines ?? []).map((l: any) => l.productId)]], tenantId);
+    if (foreignRef) return foreignRef;
 
     const existing = await PurchaseOrder.findOne({ _id: id, tenantId });
     if (!existing) {

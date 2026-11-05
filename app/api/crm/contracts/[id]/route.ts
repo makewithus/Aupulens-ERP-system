@@ -1,3 +1,9 @@
+import { rejectForeignRecords } from "@/lib/tenant/foreignCustomer";
+import User from "@/models/auth/User";
+import CrmCampaign from "@/models/crm/Campaign";
+import CrmQuote from "@/models/crm/Quote";
+import CrmOpportunity from "@/models/crm/Opportunity";
+import CrmAccount from "@/models/crm/Account";
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import dbConnect from "@/lib/db";
@@ -51,6 +57,8 @@ export async function PUT(req: NextRequest, props: RouteProps) {
     return NextResponse.json({ success: false, message: "Contract not found" }, { status: 404 });
 
   const body = await req.json();
+  const foreignRef = await rejectForeignRecords([[CrmAccount, [body.account_id]], [CrmOpportunity, [body.opportunity_id, body.renewal_opportunity_id]], [CrmQuote, [body.quote_id]], [CrmCampaign, [body.campaign_id]], [User, [body.owner_id]]], session.user.tenantId);
+  if (foreignRef) return foreignRef;
 
   // ── Validation ────────────────────────────────────────────────────────────
   if (contract.status === "Cancelled") {

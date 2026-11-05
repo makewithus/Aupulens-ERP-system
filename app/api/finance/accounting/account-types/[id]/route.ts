@@ -14,6 +14,9 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     const tenantId = session.user.tenantId;
     const { id } = await params;
     const body = await request.json();
+    if ("isSystem" in body) {
+      return NextResponse.json({ success: false, message: "A system record can't be redefined.", error: "A system record can't be redefined." }, { status: 400 });
+    }
 
     const accountType = await AccountType.findOneAndUpdate(
       { _id: id, tenantId },

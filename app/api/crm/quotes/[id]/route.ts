@@ -1,3 +1,7 @@
+import User from "@/models/auth/User";
+import CrmOpportunity from "@/models/crm/Opportunity";
+import CrmAccount from "@/models/crm/Account";
+import { rejectForeignRecords } from "@/lib/tenant/foreignCustomer";
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import dbConnect from "@/lib/db";
@@ -69,6 +73,8 @@ export async function PUT(req: NextRequest, props: RouteProps) {
     return NextResponse.json({ success: false, message: "Quote not found" }, { status: 404 });
 
   const body = await req.json();
+  const foreignRef = await rejectForeignRecords([[CrmAccount, [body.account_id]], [CrmOpportunity, [body.opportunity_id]], [User, [body.owner_id]]], session.user.tenantId);
+  if (foreignRef) return foreignRef;
 
   // Locked quote → create a new version instead of editing
   const LOCKED_STATUSES = ["Approved", "Sent", "Accepted"];
@@ -76,7 +82,6 @@ export async function PUT(req: NextRequest, props: RouteProps) {
     // Create a new version
     const newQuote = new CrmQuote({
       ...quote.toObject(),
-      _id: undefined,
       __v: undefined,
       status: "Draft",
       version: quote.version + 1,
@@ -87,6 +92,9 @@ export async function PUT(req: NextRequest, props: RouteProps) {
       approved_by_id: undefined,
       createdBy: session.user.id,
       ...body,
+      // After the body: a version stays in this workspace and is always a new record.
+      _id: undefined,
+      tenantId: session.user.tenantId,
     });
     await newQuote.save();
 

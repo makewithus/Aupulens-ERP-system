@@ -197,7 +197,9 @@ export async function POST(req: NextRequest) {
 
     // ── User ↔ Employee Sync ──
     // Check if a User with the same email already exists in this tenant
-    let linkedUserId = body.userId || null;
+    // Only the email match below or a new account may link a user; a request can't choose one.
+    if (body.userId) return NextResponse.json({ error: "An employee's linked user can't be set here." }, { status: 400 });
+    let linkedUserId = null;
     const existingUser = await User.findOne({
       email: body.email.toLowerCase(),
       tenantId,

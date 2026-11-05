@@ -1,3 +1,6 @@
+import Product from "@/models/inventory/Product";
+import { DELIVERY_CHALLAN_FIELDS, pickFields } from "@/lib/api/editableFields";
+import { rejectForeignRecords } from "@/lib/tenant/foreignCustomer";
 import { NextResponse } from "next/server";
 import { requireTenantId } from "@/lib/auth/requireTenantId";
 import { auth } from "@/auth";
@@ -55,12 +58,15 @@ export async function PATCH(
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const body = await request.json();
+    const body = pickFields(await request.json(), DELIVERY_CHALLAN_FIELDS);
     const tenantIdGuard = requireTenantId(session);
     if (tenantIdGuard) return tenantIdGuard;
     const tenantId = (session.user as any).tenantId;
     const { id } = await params;
     await connectDB();
+
+    const foreignRef = await rejectForeignRecords([[Product, (body.items ?? []).map((i: any) => i.productId)]], tenantId);
+    if (foreignRef) return foreignRef;
 
     const challan = await DeliveryChallan.findOneAndUpdate(
       { _id: id, tenantId },
