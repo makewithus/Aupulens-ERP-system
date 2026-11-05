@@ -9,6 +9,7 @@ import { ErpToolError } from "@/lib/ai/erpQuery";
 import { resolveTenantAiSettings, callClaudeForTenant } from "@/lib/ai/tenantAi";
 import type { ChatTurn } from "@/lib/ai/claude";
 import { READ_TOOLS, WRITE_TOOLS, toolSpecsFor, runReadTool, requireToolAccess, allowlistArgs, type BrainScope } from "./catalogue";
+import { UNVERIFIED_REPLY, groundedReply, hasUnsourcedFigures } from "./grounding";
 
 export const MAX_PLAN_STEPS = 6;
 /** Model rounds per request: lookups, dependent proposals, then a final reply. */
@@ -19,6 +20,8 @@ const ID_FIELDS: Record<string, any> = { customerId: Customer, leadId: CrmLead, 
 
 const SYSTEM_PROMPT = `You are the action planner for Aupulens ERP. Use ONLY the provided tools.
 READING
+- ERP facts come only from tools. Before stating any figure, record, name, status or date, call a tool in this turn. If no tool covers it or a tool fails, say the data isn't available; never answer from general knowledge or estimate.
+- Report only what tools returned. Never add vendors, statuses, categories, dates or amounts that aren't in the results.
 - For totals and "how much / how many overall" questions use the summary tools when offered (pipeline_summary, purchase_order_summary, finance_position, inventory_summary, hr_summary): they calculate from all records, while lookups return only 10 rows. A null figure means no data exists: say that, never 0.
 - For specific records use the module lookups (erp_query, sales_lookup, crm_lookup, get_customer). "search" is only a keyword fallback and may not cover every record type.
 - Results list records with an "id". A field ending in "Id" (customerId, accountId, leadId…) links to another record. To get records related to one you found, call the lookup with linkedTo {field, id}. To filter by a related customer's or account's NAME, use linkedTo {field, name}; "name" alone only matches the record's own fields.
@@ -50,9 +53,12 @@ export async function planRequest(input: { text: string; history: ChatTurn[]; sc
   // Everything the model has done so far, fed back each round so chained lookups and dependent steps keep context.
   const work: { tool: string; args: unknown; result: unknown }[] = [];
   const writes: { name: string; args: Record<string, unknown> }[] = [];
+  let toolRequired = false;
   for (let round = 0; round < MAX_ROUNDS; round++) {
     const result = await callClaudeForTenant(scope.tenantId, tier, aiSettings, prompt, {
-      systemPrompt: SYSTEM_PROMPT, history, tools, maxTokens: 900, userId: scope.userId, subscriptionBlocked,
+      systemPrompt: SYSTEM_PROMPT, history, maxTokens: 900, userId: scope.userId, subscriptionBlocked,
+      // Forced lookups only: a clarifying question ("apply 18% GST?") must never turn into a proposed write.
+      ...(toolRequired ? { tools: tools.filter((t) => READ_TOOLS[t.name]), toolChoice: "required" as const } : { tools }),
     });
     if (!("text" in result)) return { kind: "reply", message: result.error };
     lastText = result.text;
@@ -64,8 +70,15 @@ export async function planRequest(input: { text: string; history: ChatTurn[]; sc
     // The model is done: a plan if it proposed writes (only now, so dependent steps proposed in later rounds are included), else its answer.
     if (!calls.length) {
       if (writes.length) return buildPlan(writes, scope, input.conversationId);
-      return { kind: "reply", message: result.text || "Could you say a little more about what you need?" };
+      // Figures with no tool behind them are a guess: make the model look them up once, then refuse rather than guess again.
+      if (!work.length && hasUnsourcedFigures(result.text, [input.text, ...history.map((t) => t.content)])) {
+        if (toolRequired) return { kind: "reply", message: UNVERIFIED_REPLY };
+        toolRequired = true;
+        continue;
+      }
+      return { kind: "reply", message: groundedReply(result.text, work, input.text) || "Could you say a little more about what you need?" };
     }
+    toolRequired = false;
 
     for (const call of calls) {
       if (WRITE_TOOLS[call.name]) {
@@ -88,7 +101,7 @@ export async function planRequest(input: { text: string; history: ChatTurn[]; sc
     prompt = withWork(input.text, work);
   }
   if (writes.length) return buildPlan(writes, scope, input.conversationId);
-  return { kind: "reply", message: lastText || "I couldn't complete that lookup. Please try rephrasing." };
+  return { kind: "reply", message: groundedReply(lastText, work, input.text) || "I couldn't complete that lookup. Please try rephrasing." };
 }
 
 const WORK_CHARS = 16000;

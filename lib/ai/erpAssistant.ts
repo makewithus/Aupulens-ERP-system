@@ -7,7 +7,7 @@ import Organization from "@/models/admin/Organization";
 import { SalesInvoice } from "@/models/sales/SalesInvoice";
 import User from "@/models/auth/User";
 import { parseErpIntent, normalizeErpText, isMultiOperation, excludedOperationMessage, type ErpIntentContext } from "./erpIntent";
-import { executeErpQuery, ErpToolError, currency, customerName, requireSalesAccess } from "./erpQuery";
+import { executeErpQuery, ErpToolError, currency, customerName, requireSalesAccess, type ErpQuery } from "./erpQuery";
 import { prepareQuoteDraft, confirmQuoteDraft, updateQuoteDraft } from "./quoteDraft";
 import { prepareCustomerDraft, updateCustomerDraft, confirmCustomerDraft, cancelCustomerDraft } from "./customerDraft";
 import { COMMAND_ACTIONS, CommandActionError, CUSTOMER_UPDATE_FIELDS, readPath, bindProposalParams } from "./commandActions";
@@ -46,6 +46,11 @@ async function getCachedOrg(tenantId: string) {
 /** Query bounds are instants; label them by the IST calendar day, not the server's local zone or the UTC date. */
 const istDate = (iso: string) => formatSalesDate(dateInTimeZone(new Date(iso), "Asia/Kolkata"));
 
+const ENTITY_PLURAL: Record<ErpQuery["entity"], string> = { invoice: "invoices", customer: "customers", quote: "quotes", sales_order: "sales orders", product: "inventory products" };
+/** Nothing narrowed the search, so an empty result means none exist, not that a record is missing. */
+const isUnfiltered = (q: ErpQuery) => !(q.identifier || q.name || q.customer || q.status || q.dateFrom || q.dateTo || q.amountMin !== undefined || q.amountMax !== undefined);
+const noneRecorded = (q: ErpQuery) => `No ${ENTITY_PLURAL[q.entity]} are recorded in this workspace yet.`;
+
 export function formatErpResult(result: Awaited<ReturnType<typeof executeErpQuery>>) {
   const { query: q, rows, count, total } = result;
   if (q.operation === "count") {
@@ -62,7 +67,7 @@ export function formatErpResult(result: Awaited<ReturnType<typeof executeErpQuer
     const lakhNote = isIssued && total >= 100000 ? ` (about ₹${lakhStr} lakh by invoice date, drafts excluded — not ₹99 lakh)` : "";
     return `${prefix}: ${currency(total)} across ${count} records.${lakhNote}${fromStr ? ` Period: ${fromStr} to ${toStr}.` : ""}${q.operation === "group" ? "\n" + rows.map((r: any) => `${r._id}: ${currency(r.total)} (${r.count})`).join("\n") : ""}`;
   }
-  if (!count) return q.identifier ? `${q.identifier} was not found in your accessible records.` : "No matching records were found in your accessible records.";
+  if (!count) return q.identifier ? `${q.identifier} was not found in your accessible records.` : isUnfiltered(q) ? noneRecorded(q) : "No matching records were found in your accessible records.";
   const lines = rows.map((r: any) => {
     if (q.entity === "customer") return customerName(r);
     if (q.entity === "product") return `${r.header.name} — ${currency(r.tab_general_information.list_price)}`;
@@ -798,6 +803,8 @@ export async function tryErpAssistant(input: { text: string; tenantId: string; u
           notes: isIssuedRevenue ? `About ₹${lakhStr} lakh by invoice date, drafts and cancellations excluded — not ₹99 lakh` : undefined,
           groups: result.query.operation === "group" ? result.rows.map((r: any) => ({ name: String(r._id), amount: r.total, formattedAmount: currency(r.total), count: r.count })) : undefined,
         };
+      } else if (!result.count && isUnfiltered(result.query)) {
+        // None exist yet: a plain statement, not the "check the identifier" card.
       } else if (!result.count) {
         structured = {
           type: "not_found",

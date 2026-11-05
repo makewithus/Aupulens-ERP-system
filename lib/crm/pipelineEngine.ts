@@ -8,6 +8,8 @@ import CrmOpportunity from "@/models/crm/Opportunity";
 
 const CLOSED_WON = "Closed Won";
 const CLOSED_LOST = "Closed Lost";
+/** Open pipeline is every stage except these. */
+export const CLOSED_OPPORTUNITY_STAGES = [CLOSED_WON, CLOSED_LOST];
 
 function monthKey(d: Date): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;

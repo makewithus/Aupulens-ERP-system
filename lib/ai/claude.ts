@@ -77,6 +77,8 @@ export const CLAUDE_DEFAULT_MODEL = process.env.AZURE_OPENAI_CHAT_DEPLOYMENT ?? 
 export const CLAUDE_DEFAULT_MAX_TOKENS = 1024;
 
 export interface ClaudeCallOptions {
+  /** Tool-calling only: "required" makes the model call a tool instead of answering from memory. Default "auto". */
+  toolChoice?: "auto" | "required";
   /** Azure OpenAI chat deployment name. Defaults to AZURE_OPENAI_CHAT_DEPLOYMENT. */
   model?: string;
   /** Maximum tokens in the response. Defaults to 1024. */
@@ -279,7 +281,7 @@ export async function callClaudeWithToolsAndUsage(
       { role: "user" as const, content: newUserMessage },
     ],
     tools: tools.map((t) => ({ type: "function" as const, function: { name: t.name, description: t.description, parameters: t.parameters } })),
-    tool_choice: "auto",
+    tool_choice: opts.toolChoice ?? "auto",
   });
   const message = response.choices[0]?.message;
   const toolCalls = (message?.tool_calls ?? []).flatMap((call: any) => {

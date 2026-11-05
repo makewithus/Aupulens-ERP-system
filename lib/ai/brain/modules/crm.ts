@@ -11,8 +11,7 @@ import { lookupTool } from "../lookup";
 import { text, readResult, REF_NOTE, exists, type BrainModule } from "../tools";
 import { findAccountDuplicates } from "@/lib/ai/customerDuplicates";
 import { escapeRegex } from "@/lib/ai/erpQuery";
-
-const CLOSED_STAGES = ["Closed Won", "Closed Lost"];
+import { CLOSED_OPPORTUNITY_STAGES } from "@/lib/crm/pipelineEngine";
 
 export const crm: BrainModule = {
   module: "crm",
@@ -29,7 +28,7 @@ export const crm: BrainModule = {
           { $group: { _id: "$stage", count: { $sum: 1 }, value: { $sum: { $ifNull: ["$amount", 0] } } } },
         ]).option({ maxTimeMS: 5000 });
         const closed = (stage: string) => groups.find((g) => g._id === stage)?.count ?? 0;
-        const stages = groups.filter((g) => !CLOSED_STAGES.includes(g._id)).map((g) => ({ stage: g._id ?? "Unknown", count: g.count, value: g.value })).sort((a, b) => b.value - a.value);
+        const stages = groups.filter((g) => !CLOSED_OPPORTUNITY_STAGES.includes(g._id)).map((g) => ({ stage: g._id ?? "Unknown", count: g.count, value: g.value })).sort((a, b) => b.value - a.value);
         return readResult("pipeline_summary", [{
           id: "pipeline_summary",
           openCount: stages.reduce((n, s) => n + s.count, 0),
@@ -40,11 +39,11 @@ export const crm: BrainModule = {
         }]);
       },
     },
-    crm_lookup: lookupTool("crm_lookup", "List, count or total CRM leads, opportunities (deals), accounts, cases, campaigns, contracts and tasks.", {
+    crm_lookup: lookupTool("crm_lookup", "List, count or total CRM leads, opportunities (deals), accounts, cases, campaigns, contracts and tasks. For opportunities, status open means every stage except Closed Won and Closed Lost.", {
       lead: { model: CrmLead, search: ["lead_name", "company_name", "email", "phone"], statusField: "status", dateField: "createdAt",
         fields: { name: "lead_name", company: "company_name", email: "email", phone: "phone", status: "status", score: "lead_score", source: "source", nextFollowUp: "next_followup_date" },
         links: { campaignId: "campaign_id", accountId: "converted_account_id", opportunityId: "converted_opportunity_id" } },
-      opportunity: { model: CrmOpportunity, search: ["deal_name"], statusField: "stage", dateField: "expected_close_date", amountField: "amount", sort: { expected_close_date: -1 },
+      opportunity: { model: CrmOpportunity, search: ["deal_name"], statusField: "stage", statusGroups: { open: { $nin: CLOSED_OPPORTUNITY_STAGES } }, dateField: "expected_close_date", amountField: "amount", sort: { expected_close_date: -1 },
         fields: { name: "deal_name", stage: "stage", amount: "amount", probability: "probability", expectedClose: "expected_close_date", priority: "priority", nextAction: "next_action" },
         links: { accountId: "account_id", leadId: "lead_id", campaignId: "campaign_id" } },
       account: { model: CrmAccount, search: ["company_name", "industry"], statusField: "status", dateField: "createdAt",

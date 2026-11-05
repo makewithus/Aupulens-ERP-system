@@ -1136,7 +1136,7 @@ describe("AI brain Phase 4 batch 1-2: inventory and purchasing reads", () => {
     expect(await invChat()).toBeNull();
     expect(h.callModel).not.toHaveBeenCalled();
     process.env.AI_BRAIN_ENABLED = "true";
-    h.callModel.mockResolvedValueOnce(modelText("You have 35 units."));
+    h.callModel.mockResolvedValueOnce(modelCalls({ name: "stock_level", args: { product: "Widget" } })).mockResolvedValueOnce(modelText("You have 35 units."));
     expect((await invChat())?.message).toBe("You have 35 units.");
     expect((h.callModel.mock.calls[0][4].tools as { name: string }[]).map((t) => t.name).sort()).toEqual(["create_goods_receipt", "inventory_lookup", "inventory_summary", "search", "stock_level"]);
   });
@@ -2451,7 +2451,7 @@ describe("AI brain Phase 6: Projects read capabilities", () => {
   });
 
   it("lets Project users reach the Brain from the Projects chat only while it is on", async () => {
-    h.callModel.mockResolvedValueOnce(modelText("Found 4 active capital projects with 62% average progress."));
+    h.callModel.mockResolvedValueOnce(modelCalls({ name: "project_summary", args: {} })).mockResolvedValueOnce(modelText("Found 4 active capital projects with 62% average progress."));
     const res = await ask("Show project progress summary", randomUUID(), asProject);
     expect(res?.message).toBe("Found 4 active capital projects with 62% average progress.");
   });

@@ -237,6 +237,10 @@ describe("QA scenarios against disposable Mongo fixtures (not production baselin
     const emptyRes = await executeErpQuery({ ...base, tenantId: emptyTenant }, { entity: "invoice", operation: "search", status: "issued", sort: "amount_desc", limit: 1 });
     expect(emptyRes.rows).toHaveLength(0);
     expect(formatErpResult(emptyRes)).toContain("No matching records were found");
+    // "Show me the inventory" on a workspace with no products: nothing is missing, none exist.
+    const query = parseErpIntent("Show me the inventory");
+    expect(query).toMatchObject({ entity: "product" });
+    expect(formatErpResult(await executeErpQuery({ ...base, tenantId: emptyTenant }, query))).toBe("No inventory products are recorded in this workspace yet.");
   });
   it("stale memory cannot override authoritative ERP queries and memory opt-out suppresses recall", async () => {
     const AiMemoryPreference = (await import("@/models/ai/AiMemoryPreference")).default;

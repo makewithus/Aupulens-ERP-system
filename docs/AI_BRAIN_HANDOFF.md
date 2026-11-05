@@ -1673,3 +1673,21 @@ Repeat the second for `invoices` (`partnerId`) and `salesinvoices` (`customerId`
 
 ### Next task
 Owner: commit and deploy to Preview. Then a real-model run of B02, B08, B09, B18 on a test workspace with `ai_brain`, then Phase 4 `update_lead` (remove `lead_field_update`), `ActivityLog` in the executor (B28).
+
+## Answer paths and grounding (2026-11-05, uncommitted, not on Preview)
+
+**Root cause of B02 and B08 on Preview:** the tools existed, but only one of several answer paths could reach them, and nothing forced that path to use them.
+| Path | Runs when | Has summary tools | Grounded |
+|---|---|---|---|
+| 1. Deterministic `parseErpIntent` / `executeErpQuery` | Sales and Admin, first | No | Yes, 5 entities only |
+| 2. Brain planner | `AI_BRAIN_ENABLED` and tenant `ai_brain` | Yes | **Was not:** `tool_choice: "auto"` and any text reply was accepted |
+| 3. Legacy `ai-memory-query` | Brain declined | Only the override slots | Real records, but it lists a filtered set and can't total |
+| 4. Module assistant LLM | Everything else; finance, HR and other roles skip path 3 | No | **No:** summarised context, and the Admin and Finance contexts carry no purchase orders |
+
+B02: path 3 had no "open" concept, so it counted all 18. B08: path 3 obeyed the question's status and showed 4 of 8; the fabricated answer needs a path with no tool behind it, path 2 or 4. **Not established from here:** whether the Preview workspace has the Brain on. Check `AI_BRAIN_ENABLED` and `ai_brain` before reading any Preview result.
+
+**Changed:** path 2: `lib/ai/brain/grounding.ts`, `toolChoice`, planner prompt. Path 3: `SUMMARY_TOOL` plus extraction field `asksForTotals`, and open as a real filter on lists. Path 4: a no-invention rule in `AI_ASSISTANT_GUIDANCE`, which is an instruction only. Shared: `statusGroups` in `lookup.ts`, `CLOSED_OPPORTUNITY_STAGES`. Empty unfiltered search now says none are recorded instead of "Record Not Found".
+
+**Known limits:** path 4 stays ungrounded in code, so a finance-role user with the Brain off can still get a model answer. Lookup turns are not checked. `asksForTotals` comes from the model. A strict grounding check can replace a good reply with the plain tool wording; that is deliberate, since the fallback is always correct. The planner's round-0 check adds one model call only when a reply states an unsourced figure.
+
+**Not done from the 2026-11-05 request:** the full module capability matrix and the stage plan.

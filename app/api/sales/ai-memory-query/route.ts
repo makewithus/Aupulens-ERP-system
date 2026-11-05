@@ -2,6 +2,7 @@ import { randomUUID } from "crypto";
 import { tryErpAssistant, safeErpError } from "@/lib/ai/erpAssistant";
 import { legacyLookupOverride, asksForEmployeesNotUsers } from "@/lib/ai/erpIntent";
 import { summaryReply } from "@/lib/ai/brain/summaryReplies";
+import { CLOSED_OPPORTUNITY_STAGES } from "@/lib/crm/pipelineEngine";
 import { runReadTool } from "@/lib/ai/brain/catalogue";
 import { ErpToolError } from "@/lib/ai/erpQuery";
 import { moduleRoles } from "@/lib/ai/commandAccess";
@@ -113,9 +114,13 @@ const ENTITY_MODULE: Record<Exclude<MemoryEntity, "none">, string> = {
   admin_user: "admin", admin_task: "admin", activity_log: "admin",
 };
 
+/** Record types with an authoritative totals tool: a question about the whole set is answered there, never from a filtered list. */
+const SUMMARY_TOOL: Partial<Record<MemoryEntity, string>> = { crm_opportunity: "pipeline_summary", purchase_order: "purchase_order_summary" };
+
 interface Extracted {
   entity: MemoryEntity;
   wantsToOpen: boolean;
+  asksForTotals: boolean;
   nameQuery: string;
   dateFrom: string;
   dateTo: string;
@@ -175,17 +180,19 @@ export async function POST(request: NextRequest) {
 
     // Reached only when the Brain declined. These questions need authoritative sources, not this record search. Checked on the
     // Sidebar's authoritative first pass too: its later keyword gate has no HR words, so a fresh chat would otherwise never get here (B03).
-    const override = legacyLookupOverride(message);
-    if (override === "decline") return NextResponse.json({ success: true, handled: false });
-    if (override) {
+    const summaryResponse = async (tool: string, optional = false) => {
       try {
-        const result = await runReadTool(override, {}, { tenantId, userId: session.user.id, role: session.user.role }) as any;
-        return NextResponse.json({ success: true, handled: true, message: summaryReply(override, result.rows[0]) });
+        const result = await runReadTool(tool, {}, { tenantId, userId: session.user.id, role: session.user.role }) as any;
+        return NextResponse.json({ success: true, handled: true, message: summaryReply(tool, result.rows[0]) });
       } catch (e) {
+        if (e instanceof ErpToolError && optional) return null; // the record search below keeps answering as before
         if (e instanceof ErpToolError) return NextResponse.json({ success: true, handled: true, message: e.message }); // this role can't see these figures
         throw e;
       }
-    }
+    };
+    const override = legacyLookupOverride(message);
+    if (override === "decline") return NextResponse.json({ success: true, handled: false });
+    if (override) return await summaryResponse(override);
     if (body.authoritativeOnly) return NextResponse.json({ success: true, handled: false });
 
     const today = new Date();
@@ -208,7 +215,7 @@ export async function POST(request: NextRequest) {
 ${historySection}User question: "${message}"
 
 Return ONLY JSON (no markdown, no prose) in this exact shape:
-{"entity": "customer" | "product" | "invoice" | "quote" | "sales_order" | "payment" | "subscription" | "delivery_challan" | "vendor_bill" | "expense" | "purchase_order" | "inventory_delivery" | "inventory_receipt" | "manufacturing_order" | "batch" | "crm_lead" | "crm_opportunity" | "crm_case" | "crm_campaign" | "crm_contract" | "admin_user" | "admin_task" | "activity_log" | "none", "wantsToOpen": false, "nameQuery": "", "dateFrom": "", "dateTo": "", "status": "", "amountMin": null, "amountMax": null}
+{"entity": "customer" | "product" | "invoice" | "quote" | "sales_order" | "payment" | "subscription" | "delivery_challan" | "vendor_bill" | "expense" | "purchase_order" | "inventory_delivery" | "inventory_receipt" | "manufacturing_order" | "batch" | "crm_lead" | "crm_opportunity" | "crm_case" | "crm_campaign" | "crm_contract" | "admin_user" | "admin_task" | "activity_log" | "none", "wantsToOpen": false, "asksForTotals": false, "nameQuery": "", "dateFrom": "", "dateTo": "", "status": "", "amountMin": null, "amountMax": null}
 
 Rules:
 - "entity": "customer" for a customer/client, INCLUDING questions about a customer's own receivables/balance/amount-owed (that's a property of the customer record, not a document search). "product" for a product/item/SKU/catalog entry — ONLY when the question explicitly names the "sales" module (e.g. "in the sales module", "sales catalog", "sales product") or is clearly about the sales-facing catalog/pricing (list price, "can be sold", pricelists) rather than warehouse stock levels. A plain, module-unspecified product/stock question ("does this product exist", "show me all products") is Inventory's to answer, not this route's — use "none" for those so the caller's own Inventory lookup handles them; picking "product" here for an unspecified-module question would wrongly short-circuit that. "invoice" for a customer-facing sales invoice (money owed TO us BY a customer). "vendor_bill" for a vendor/supplier bill (money WE owe TO a vendor) — pick this over "invoice" whenever the question mentions a vendor/supplier, or says "bill" without customer context. "quote" for a quote/quotation/estimate. "sales_order" for a sales order/order. "payment" for a customer payment/receipt. "subscription" for a subscription/recurring plan. "delivery_challan" for a delivery challan/DC/delivery note. "expense" for an employee/business expense claim. "purchase_order" for a purchase order/PO placed with a vendor. "inventory_delivery" for a warehouse/stock delivery, outgoing shipment, or dispatch to a customer (a physical stock movement out, NOT a sales invoice). "inventory_receipt" for an incoming warehouse receipt/goods receipt from a vendor (a physical stock movement in, NOT a vendor bill). "manufacturing_order" for a manufacturing/production order/MO/work order. "batch" for an inventory batch/lot record. "crm_lead" for a CRM lead/prospect. "crm_opportunity" for a CRM deal/opportunity/pipeline item. "crm_case" for a CRM support case/ticket. "crm_campaign" for a CRM marketing campaign. "crm_contract" for a CRM customer contract/agreement (NOT a purchase/manufacturing order). "admin_user" for a system user/account/login. "admin_task" for an internal admin to-do/task assignment. "activity_log" for a system activity/audit log entry. "none" if the question isn't actually asking to look up or list a record (a how-to question, or unrelated) — when "none", leave every other field at its empty/null/false default.
@@ -216,6 +223,8 @@ Rules:
 - "nameQuery": a customer/vendor/company/account name mentioned, or a document number mentioned (invoice/quote/order/payment/DC/bill/PO/MO/batch/case/contract number). For "expense", this can also be a description/category keyword. For "batch", this can also be an item code. For "crm_lead"/"crm_opportunity", this can be a lead/deal name or company name. For "admin_user", this can be a user's name or email. For "activity_log", this can be the acting user's name or the activity text. Empty string if none mentioned.
 - "dateFrom"/"dateTo": resolve ANY date-range phrasing to real YYYY-MM-DD dates using today (${todayIso}) as the anchor. An explicit date WITH a year (e.g. "15 Aug 2026", "since 15 August 2026", "after 15/08/2026") is absolute — use that exact date, even if it's in the future relative to your training data; today's date above is the only source of truth for "now"/"future". "X till now"/"X to date"/"since X" → dateFrom = X, dateTo empty (an open-ended range needs no upper bound). "first week of August" → the 1st to the 7th of the nearest August not in the future. "last three months" → 3 months before today to today. "this month" → the 1st of the current month to today. "in August" with no year → the nearest August that is not in the future. If there is NO date phrasing at all, leave both empty strings.
 - "status": only when the user clearly names a status. Map their words to the closest ONE of these, depending on entity — product: draft, published. invoice: draft, saved, partially_paid, paid, overdue, cancelled, unpaid. quote: draft, sent, accepted, rejected, invoiced. sales_order: draft, pending_approval, approved, confirmed, on_hold, void, closed. payment: draft, paid, void. subscription: draft, trial, active, non_renewing, unpaid, dunning, cancelled, expired. delivery_challan: pending, issued, delivered. vendor_bill: draft, pending_approval, approved, posted, closed, rejected, cancelled, paid, overdue, unpaid. expense: draft, pending_approval, approved, posted, closed, rejected, cancelled. purchase_order: draft, pending_approval, approved, posted, closed, rejected, cancelled. inventory_delivery / inventory_receipt: draft, pending_approval, approved, posted, closed, rejected, cancelled. manufacturing_order: demand_forecast, production_order, material_reserved, material_issued, in_production, qc_pending, qc_passed, qc_failed, rework, finished, cancelled. batch: active, quarantine, expired, released. crm_lead: New, Attempting Contact, Connected, Qualified, Nurture, Disqualified, Converted. crm_opportunity (this maps to the "stage", not a status): Prospecting, Discovery, Requirement Gathering, Solution Fit, Proposal Sent, Negotiation, Approval, Closed Won, Closed Lost. crm_case: New, Open, In Progress, Waiting on Customer, Waiting on Internal Team, Resolved, Closed, Reopened. crm_campaign: Draft, Planned, Active, Paused, Completed, Archived. crm_contract: Draft, Active, Renewal Due, Expiring, Expired, Terminated, Cancelled (use the closest match). admin_user: active, inactive. admin_task: todo, in_progress, review, done. Empty string if no status named.
+- "asksForTotals": true when the user wants how many, how much, a total value, a summary or a breakdown of a record type as a whole, even if they also mention one status ("how many are approved and what is the total value?"). false when they want to see specific records.
+- For crm_opportunity, status "open" means every stage except Closed Won and Closed Lost.
 - "amountMin"/"amountMax" (invoice, quote, sales_order, payment, subscription, vendor_bill, expense, purchase_order, and customer — a plain rupee number, no currency symbol or commas; NOT applicable to any other entity, none of which have a comparable single amount field exposed here): "above/over/more than/at least X" → amountMin = X. "below/under/less than X" → amountMax = X. "between X and Y" → amountMin = X, amountMax = Y. "at most X" → amountMax = X. If no amount phrasing at all, leave both null. For "customer", this filters by the customer's own receivables/balance — a question about a CUSTOMER's outstanding balance/receivables (e.g. "customers with receivables above 10000", "clients who owe more than 5000") is entity "customer" with amountMin/amountMax set, NOT entity "invoice" — only pick "invoice" when the question is actually about invoice documents themselves (e.g. "invoices above 10000").
 - A follow-up such as "greater than 10000?" after invoices above 20000 last month means invoice, amountMin 10000, amountMax null, SAME previous month date range, and wantsToOpen true. Keep unchanged filters and execute the lookup even if the previous result was empty.
 - USE THE RECENT CONVERSATION ABOVE (if any) to resolve a follow-up that doesn't fully stand on its own — e.g. "and quotes?" after a question about invoices means entity: "quote" with the SAME name/date/status/amount scope the invoice question used; "now show me all of them" after a filtered lookup means the SAME entity with wantsToOpen true and every filter cleared. But the CURRENT question's own explicit words always override anything from history: if the current question names its OWN date range, status, or amount, use that instead of carrying the old one forward, and if the current question says "all time"/"all of them"/"any status"/similarly explicit language that CLEARS a filter, leave that field empty — do NOT keep a filter from an earlier turn once the user has said something that supersedes it. A current question that is already a complete, self-contained request (names its own entity and everything it needs) should be extracted from ITS OWN wording alone — ignore history for anything it doesn't otherwise need.
@@ -242,6 +251,7 @@ Rules:
         extracted = {
           entity: parsed.entity,
           wantsToOpen: Boolean(parsed.wantsToOpen),
+          asksForTotals: parsed.asksForTotals === true,
           nameQuery: String(parsed.nameQuery || "").trim(),
           dateFrom: String(parsed.dateFrom || "").trim(),
           dateTo: String(parsed.dateTo || "").trim(),
@@ -267,6 +277,14 @@ Rules:
 
     const dateFromValid = extracted.dateFrom && !isNaN(Date.parse(extracted.dateFrom)) ? extracted.dateFrom : "";
     const dateToValid = extracted.dateTo && !isNaN(Date.parse(extracted.dateTo)) ? extracted.dateTo : "";
+
+    const totalsTool = SUMMARY_TOOL[extracted.entity];
+    // A named stage ("closed won") is one the pipeline excludes or doesn't total: the stage search answers it exactly.
+    const namedStage = extracted.entity === "crm_opportunity" && extracted.status && extracted.status !== "open";
+    if (totalsTool && extracted.asksForTotals && !namedStage && !extracted.nameQuery && !dateFromValid && !dateToValid && extracted.amountMin == null && extracted.amountMax == null) {
+      const totals = await summaryResponse(totalsTool, true);
+      if (totals) return totals;
+    }
 
     // Deterministic safety net: a request scoped by a date range, status, or
     // amount range with no single specific name/number is definitionally
@@ -1262,8 +1280,11 @@ Rules:
       if (oppDateRange) query.expected_close_date = oppDateRange;
       const STAGE_VALUES = ["Prospecting", "Discovery", "Requirement Gathering", "Solution Fit", "Proposal Sent", "Negotiation", "Approval", "Closed Won", "Closed Lost"];
       const matchedStage = matchStatus(extracted.status, STAGE_VALUES);
+      const openOnly = extracted.status === "open";
       if (matchedStage) {
         query.stage = matchedStage;
+      } else if (openOnly) {
+        query.stage = { $nin: CLOSED_OPPORTUNITY_STAGES };
       }
 
       const [total, opportunities] = await Promise.all([
@@ -1283,7 +1304,7 @@ Rules:
       const forWhom = matchedAccountName ? ` for **${matchedAccountName}**` : extracted.nameQuery ? ` matching "${extracted.nameQuery}"` : "";
       let message2: string;
       if (total === 0) {
-        message2 = `No — I couldn't find any opportunities${forWhom}${rangeLabel ? ` ${rangeLabel}` : ""}.`;
+        message2 = `No — I couldn't find any ${openOnly ? "open " : ""}opportunities${forWhom}${rangeLabel ? ` ${rangeLabel}` : ""}.`;
       } else {
         const lines = opportunities.slice(0, 10).map((o: any) => {
           const acctName = o.account_id?.company_name || "Unknown account";
@@ -1291,7 +1312,7 @@ Rules:
         });
         const more = total > 10 ? `\n\n…and ${total - 10} more.` : "";
         const openNote = route ? "\n\nOpening the filtered list for you now." : "";
-        message2 = `Yes — found **${total}** opportunit${total === 1 ? "y" : "ies"}${forWhom}${rangeLabel ? ` ${rangeLabel}` : ""}:\n\n${lines.join("\n")}${more}${openNote}`;
+        message2 = `Yes — found **${total}** ${openOnly ? "open " : ""}opportunit${total === 1 ? "y" : "ies"}${forWhom}${rangeLabel ? ` ${rangeLabel}` : ""}:\n\n${lines.join("\n")}${more}${openNote}`;
       }
 
       return NextResponse.json({ success: true, handled: true, message: message2, route });

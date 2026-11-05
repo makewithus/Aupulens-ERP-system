@@ -137,6 +137,20 @@ describe.skipIf(!run)("summary tools on a real database", () => {
     else await expect(call).rejects.toThrow();
   });
 
+  it("crm_lookup understands open as a business grouping, and counts agree with pipeline_summary", async () => {
+    const open = (await runReadTool("crm_lookup", { entity: "opportunity", operation: "count", status: "open" }, { tenantId: ALPHA, userId: "u1", role: "admin" } as any)) as any;
+    expect(open.total).toBe((await read("pipeline_summary")).openCount);
+    const exact = (await runReadTool("crm_lookup", { entity: "opportunity", operation: "count", status: "negotiation" }, { tenantId: ALPHA, userId: "u1", role: "admin" } as any)) as any;
+    expect(exact.total).toBe(2);
+  });
+
+  it("purchase_lookup's open grouping leaves out finished orders only", async () => {
+    await raw(PurchaseOrder, { tenantId: ALPHA, name: "P6", status: "cancelled", totals: { amountTotal: 1 } });
+    const open = (await runReadTool("purchase_lookup", { entity: "purchase_order", operation: "count", status: "open" }, { tenantId: ALPHA, userId: "u1", role: "admin" } as any)) as any;
+    expect(open.total).toBe(4);
+    await PurchaseOrder.collection.deleteOne({ tenantId: ALPHA, name: "P6" });
+  });
+
   it("refuses a call without a workspace", async () => {
     await expect(read("finance_position", "")).rejects.toThrow(/Workspace/);
   });

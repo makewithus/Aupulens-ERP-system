@@ -61,6 +61,44 @@ describe("ai-memory-query overrides when the Brain declines", () => {
     expect(h.callModel).not.toHaveBeenCalled();
   });
 
+  describe("whole-set questions use the authoritative totals tool", () => {
+    const pipeline = { openCount: 15, openValue: 112200000, closedWonCount: 3, closedLostCount: 0, stages: [{ stage: "Negotiation", count: 15, value: 112200000 }] };
+    const orders = { totalCount: 8, totalValue: 1321600, statuses: [{ status: "posted", count: 4, value: 708000 }, { status: "approved", count: 4, value: 613600 }], vendors: [], unlinkedCount: 8, unlinkedValue: 1321600 };
+    const extracted = (o: object) => h.callModel.mockResolvedValue({ text: JSON.stringify(o) });
+
+    it("B02: open count and pipeline value, Closed Won excluded", async () => {
+      extracted({ entity: "crm_opportunity", asksForTotals: true, status: "open" });
+      h.runReadTool.mockResolvedValue({ rows: [pipeline] });
+      const body = await ask("how many open opportunities do we have in CRM and what is the total pipeline value?");
+      expect(h.runReadTool).toHaveBeenCalledWith("pipeline_summary", {}, { tenantId: "t1", userId: "u1", role: "admin" });
+      expect(body.message).toMatch(/15 open opportunities, pipeline value ₹11,22,00,000[\s\S]*Excludes 3 Closed Won/);
+    });
+
+    it("B08: a status in the question doesn't shrink the answer to that status", async () => {
+      extracted({ entity: "purchase_order", asksForTotals: true, status: "approved" });
+      h.runReadTool.mockResolvedValue({ rows: [orders] });
+      const body = await ask("how many purchase orders do we have, how many are approved and what is their total value?");
+      expect(h.runReadTool).toHaveBeenCalledWith("purchase_order_summary", {}, { tenantId: "t1", userId: "u1", role: "admin" });
+      expect(body.message).toMatch(/8 purchase orders, total ₹13,21,600[\s\S]*posted: 4, ₹7,08,000[\s\S]*approved: 4, ₹6,13,600[\s\S]*8 purchase orders \(₹13,21,600\) have no linked vendor/);
+      expect(body.message).not.toMatch(/Unknown/);
+    });
+
+    it("a tool failure is an error, never a model answer", async () => {
+      extracted({ entity: "purchase_order", asksForTotals: true });
+      h.runReadTool.mockRejectedValue(new Error("down"));
+      const res = await POST({ json: async () => ({ text: "how many purchase orders do we have?" }) } as any);
+      expect(res.status).toBe(500);
+      expect(h.callModel).toHaveBeenCalledTimes(1); // the extraction only
+    });
+
+    it("zero products says nothing is recorded, never healthy or ₹0", async () => {
+      h.runReadTool.mockResolvedValue({ rows: [{ productCount: 0, stockValue: 0, lowStockCount: 0, lowStockThreshold: 5, lowestProducts: [] }] });
+      const body = await ask("what is the total stock value?", { authoritativeOnly: true });
+      expect(body.message).toMatch(/No inventory products are recorded/);
+      expect(body.message).not.toMatch(/₹|healthy/i);
+    });
+  });
+
   it("the Brain still goes first: its answer wins and the overrides never run", async () => {
     h.tryErp.mockResolvedValue({ handled: true, message: "From the Brain" });
     expect(await ask("how many employees do we have?")).toMatchObject({ message: "From the Brain" });

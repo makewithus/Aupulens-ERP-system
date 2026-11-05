@@ -108,7 +108,7 @@ export const finance: BrainModule = {
   },
   read: {
     purchase_lookup: lookupTool("purchase_lookup", "List, count or total purchase orders. Each order's lines show ordered (productQty) and received (receivedQty) quantities, so pending receipts are lines where received < ordered.", {
-      purchase_order: { model: PurchaseOrder, search: ["name"], statusField: "status", dateField: "dateOrder", amountField: "totals.amountTotal", sort: { dateOrder: -1 },
+      purchase_order: { model: PurchaseOrder, search: ["name"], statusField: "status", statusGroups: { open: { $nin: ["closed", "cancelled", "rejected"] } }, dateField: "dateOrder", amountField: "totals.amountTotal", sort: { dateOrder: -1 },
         fields: { number: "name", date: "dateOrder", total: "totals.amountTotal", status: "status", lines: "orderLines" }, links: { supplierId: "partnerId" } },
     }, { supplierId: { model: Customer, search: ["header.name", "header.displayName", "header.companyName"] } }),
     supplier_lookup: {
@@ -289,7 +289,7 @@ export const finance: BrainModule = {
     purchase_order_summary: {
       spec: {
         name: "purchase_order_summary",
-        description: "Purchase order totals across all records: how many there are, their total value, a breakdown by status, and the top vendors using each order's linked supplier. Orders with no linked supplier are reported as unlinked, never guessed. Use for 'how many POs', 'total PO value' or 'spend by vendor' questions; use purchase_lookup for individual orders.",
+        description: "Purchase order totals across all records: how many there are, their total value, a breakdown by status, and the top vendors using each order's linked supplier. A status not listed has zero orders. Orders with no linked supplier are reported as unlinked, never guessed. Use for 'how many POs', 'total PO value' or 'spend by vendor' questions; use purchase_lookup for individual orders.",
         parameters: { type: "object", properties: {}, additionalProperties: false },
       },
       async run(_args, scope) {

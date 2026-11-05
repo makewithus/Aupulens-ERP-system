@@ -12,6 +12,8 @@ export interface EntitySpec {
   search: string[];
   /** Status/stage field; its valid values come from the schema enum. */
   statusField?: string;
+  /** Business groupings of statuses a user can ask for by name, e.g. open = every stage except the closed ones. */
+  statusGroups?: Record<string, Record<string, unknown>>;
   dateField?: string;
   amountField?: string;
   /** Approved output fields: output key → document path. */
@@ -70,8 +72,9 @@ export function lookupTool(name: string, description: string, entities: Record<s
       if (args.status) {
         const allowed: string[] = spec.statusField ? ((spec.model.schema.path(spec.statusField) as any)?.enumValues ?? []) : [];
         const match = allowed.find((s) => s.toLowerCase() === String(args.status).toLowerCase());
-        if (!match) return { error: allowed.length ? `Status must be one of: ${allowed.join(", ")}.` : "This record type can't be filtered by status." };
-        query[spec.statusField!] = match;
+        const group = spec.statusGroups?.[String(args.status).toLowerCase()];
+        if (!match && !group) return { error: allowed.length ? `Status must be one of: ${[...allowed, ...Object.keys(spec.statusGroups ?? {})].join(", ")}.` : "This record type can't be filtered by status." };
+        query[spec.statusField!] = match ?? group;
       }
       if (spec.dateField && (args.dateFrom || args.dateTo)) {
         const range: Record<string, Date> = {};

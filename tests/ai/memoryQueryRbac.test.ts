@@ -14,13 +14,17 @@ const h = vi.hoisted(() => {
       aggregate: async () => { read(); return [{ sum: 1000 }]; },
     },
   });
-  return { auth: vi.fn(), model: vi.fn(), read, restricted };
+  return { auth: vi.fn(), model: vi.fn(), read, restricted, chain, runReadTool: vi.fn(), oppFilter: vi.fn() };
 });
 
 vi.mock("@/auth", () => ({ auth: h.auth }));
 vi.mock("@/lib/db", () => ({ default: async () => {} }));
 vi.mock("@/lib/ai/erpAssistant", () => ({ tryErpAssistant: async () => null, safeErpError: () => ({ status: 500, body: {} }) }));
-vi.mock("@/lib/ai/brain/catalogue", () => ({ runReadTool: vi.fn() }));
+vi.mock("@/lib/ai/brain/catalogue", () => ({ runReadTool: h.runReadTool }));
+vi.mock("@/models/crm/Opportunity", () => ({ default: {
+  countDocuments: async (f: unknown) => { h.oppFilter(f); return 15; },
+  find: () => h.chain([{ deal_name: "Big Deal", stage: "Negotiation", expected_close_date: new Date() }]),
+} }));
 vi.mock("@/lib/ai/tenantAi", () => ({ resolveTenantAiSettings: async () => ({ tier: "x", aiSettings: {} }), callClaudeForTenant: h.model }));
 vi.mock("@/models/finance/Invoice", () => h.restricted([{ name: "BILL-1", invoiceDate: new Date(), amountTotal: 5000, status: "posted" }]));
 vi.mock("@/models/finance/Expense", () => h.restricted([{ description: "Taxi", total: 700, expenseDate: new Date(), status: "approved" }]));
@@ -30,6 +34,7 @@ vi.mock("@/models/crm/Lead", () => h.restricted([{ lead_name: "Lead One", status
 vi.mock("@/models/manufacturing/ManufacturingOrder", () => h.restricted([{ header: { name: "WH/MO/2026-005" }, quantity: 30, status: "in_production" }]));
 
 import { POST } from "@/app/api/sales/ai-memory-query/route";
+import { ErpToolError } from "@/lib/ai/erpQuery";
 
 const lookup = async (role: string, entity: string) => {
   h.auth.mockResolvedValue({ user: { id: "u", role, tenantId: "t" } });
@@ -38,6 +43,51 @@ const lookup = async (role: string, entity: string) => {
 };
 
 beforeEach(() => vi.clearAllMocks());
+
+describe("record search versus the totals tools", () => {
+  const ask = async (role: string, extracted: object) => {
+    h.auth.mockResolvedValue({ user: { id: "u", role, tenantId: "t" } });
+    h.model.mockResolvedValue({ text: JSON.stringify(extracted) });
+    return (await POST({ json: async () => ({ text: "question" }) } as any)).json();
+  };
+
+  it("a request to see records stays a list", async () => {
+    expect((await ask("admin", { entity: "purchase_order", status: "approved", wantsToOpen: true })).message).toMatch(/PO-1/);
+    expect(h.runReadTool).not.toHaveBeenCalled();
+  });
+
+  it("a dated total stays with the record search, which applies the dates", async () => {
+    expect((await ask("admin", { entity: "purchase_order", asksForTotals: true, dateFrom: "2026-01-01" })).message).toMatch(/PO-1/);
+    expect(h.runReadTool).not.toHaveBeenCalled();
+  });
+
+  it("a role refused the record type never reaches its totals tool", async () => {
+    expect((await ask("sales", { entity: "purchase_order", asksForTotals: true })).message).toMatch(/doesn't have access/);
+    expect(h.runReadTool).not.toHaveBeenCalled();
+  });
+
+  it("listing open opportunities excludes the closed stages", async () => {
+    const body = await ask("admin", { entity: "crm_opportunity", status: "open", wantsToOpen: true });
+    expect(h.oppFilter.mock.calls[0][0]).toMatchObject({ stage: { $nin: ["Closed Won", "Closed Lost"] } });
+    expect(body.message).toMatch(/found \*\*15\*\* open opportunities/);
+  });
+
+  it("a total for a named stage stays with the stage search", async () => {
+    await ask("admin", { entity: "crm_opportunity", status: "Closed Won", asksForTotals: true });
+    expect(h.runReadTool).not.toHaveBeenCalled();
+    expect(h.oppFilter.mock.calls[0][0]).toMatchObject({ stage: "Closed Won" });
+  });
+
+  it("if the totals tool declines, the record search answers exactly as before", async () => {
+    h.runReadTool.mockRejectedValueOnce(new ErpToolError("PERMISSION_DENIED", "This module is not enabled.", 403));
+    expect((await ask("admin", { entity: "purchase_order", asksForTotals: true })).message).toMatch(/PO-1/);
+  });
+
+  it("a real stage is still filtered exactly", async () => {
+    await ask("admin", { entity: "crm_opportunity", status: "Negotiation", wantsToOpen: true });
+    expect(h.oppFilter.mock.calls[0][0]).toMatchObject({ stage: "Negotiation" });
+  });
+});
 
 describe("ai-memory-query entity permissions", () => {
   it.each([

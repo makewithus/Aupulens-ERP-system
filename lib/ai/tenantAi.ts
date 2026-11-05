@@ -183,6 +183,7 @@ export async function callClaudeForTenant(
     toolCalls?: number;
     /** AI brain only: offer these tools; the result then carries the requested tool calls. Omitted → unchanged behaviour. */
     tools?: AiToolSpec[];
+    toolChoice?: "auto" | "required";
   } = {}
 ): Promise<TenantAiResult> {
   // (a0) Subscription status gating
@@ -282,6 +283,7 @@ export async function callClaudeForTenant(
     systemPrompt: restOpts.systemPrompt,  // always caller-controlled
     imageDataUrl: restOpts.imageDataUrl,  // vision attachment, caller-controlled
     imageDataUrls: restOpts.imageDataUrls,  // multiple vision attachments
+    toolChoice:   restOpts.toolChoice,    // AI brain only
   };
 
   const requestId = idempotencyKey || randomUUID();
