@@ -33,7 +33,7 @@ vi.mock("@/models/hr/Payroll", () => ({
   ]) }) }) }) },
 }));
 vi.mock("@/models/hr/Attendance", () => ({ default: {} }));
-vi.mock("@/models/hr/LeaveRequest", () => ({ default: { find: () => ({ lean: () => Promise.resolve([]) }) } }));
+vi.mock("@/models/hr/LeaveRequest", () => ({ default: { find: () => ({ lean: () => Promise.resolve([]) }), distinct: () => Promise.resolve(["e1"]) } }));
 vi.mock("@/models/hr/Department", () => ({ default: { find: () => ({ lean: () => Promise.resolve([]) }) } }));
 
 vi.mock("@/lib/ai/tenantAi", () => ({
@@ -124,6 +124,7 @@ describe("hr/ai-assistant — tenant AI gating", () => {
     await POST(makeRequest({ message: "how many employees?" }));
     const prompt = mockCallClaudeForTenant.mock.calls[0][3];
     expect(prompt).toContain("PR-1");
+    expect(prompt).toMatch(/employeesOnLeaveToday"?:\s*1/); // the HR role's chat gets today's leave too (B03)
     for (const secret of ["87654", "76543", "99887766", "HDFC0001"]) expect(prompt).not.toContain(secret);
 
     mockCallClaudeForTenant.mockRejectedValueOnce(new Error("provider down"));

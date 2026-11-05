@@ -2,7 +2,7 @@
 
 Read this and `CLAUDE.md` before any AI Brain work. Update it after every phase.
 
-Last updated: 2026-11-05, **stabilization Phase 2 correction implemented, uncommitted** (see "Phase 2 correction"); Phase 2 is committed and on Preview but **not verified with the Brain on**; **Phase 1 (restricted operations) COMPLETE**. See "Stabilization Phase 1" and "Stabilization Phase 2" at the end; they supersede older statements about role changes and stock adjustments. Branch `akshit-dev`: `ab11e1ee` (Phase 1), `f63c7c5d` (B15), `090287ca` (B06), `d3972aba` (Phase 2), pushed to `personal/akshit-dev` (Preview only). `personal/main` (client site) is still `7567cf0e`. The owner makes all commits.
+Last updated: 2026-11-05, **Phase 2 B03 fresh-chat fix implemented, uncommitted; Phase 2 is not closed until Preview verifies it** (see "Phase 2 fix: B03 in a fresh chat"). **Phase 1 (restricted operations) COMPLETE**. See "Stabilization Phase 1" and "Stabilization Phase 2" at the end; they supersede older statements about role changes and stock adjustments. Branch `akshit-dev`: `ab11e1ee` (Phase 1), `f63c7c5d` (B15), `090287ca` (B06), `d3972aba` (Phase 2), `5dc241ed` (correction), pushed to `personal/akshit-dev` (Preview only). `personal/main` (client site) is still `7567cf0e`. The owner makes all commits.
 
 ## Objective
 ONE central Brain for the whole Aupulens ERP (Sales, CRM, Finance, Inventory, Purchasing, Manufacturing, HR, Projects, Admin, future modules). Users read, combine, create and update data across modules in natural language, including multi-step requests. The Brain acts as the logged-in user: tenant isolation, role/module permissions, existing business logic, validation, confirmation, run-once, verification and audit always apply. No raw DB access. Nothing is enabled by default: every capability is individually reviewed and registered. DELETE stays disabled unless approved per tenant; money, deletes, role and settings changes always need explicit confirmation.
@@ -64,7 +64,7 @@ ONE central Brain for the whole Aupulens ERP (Sales, CRM, Finance, Inventory, Pu
 | 6 Admin read (`admin_lookup`) and write (`create_admin_task`, `update_admin_task`) | **Done, uncommitted.** `brain.test.ts` 208/208; `commandActions`, `actionManifest`, `adminAiRouteGating` 38/38; type check 0 errors |
 | 7 Polish: conversation memory, plan card UI, autonomy settings, real-model pilot | Pending (pilot recommended now: Sales + CRM is usable) |
 | Stabilization Phase 1 (2026-11-05): restricted operations refused on every AI path; Brain stock adjustments removed; chat-started finance runtime runs draft-only; salary, compensation and bank details refused and removed from the legacy HR context | **Complete.** Commits `ab11e1ee`, `f63c7c5d`, `090287ca` (local, not pushed). See "Stabilization Phase 1" |
-| Stabilization Phase 2 (2026-11-05): parser routing (B01, B05, B09, B18) and legacy-path correction (B03, B05, B09) | **`d3972aba` on Preview; correction uncommitted.** B01 and B19 confirmed; the rest not verified with the Brain on. See "Phase 2 correction" |
+| Stabilization Phase 2 (2026-11-05): parser routing (B01, B05, B09, B18), legacy-path correction (B03, B05, B09), B03 fresh-chat fix | **`d3972aba` + `5dc241ed` on Preview; B03 fix uncommitted.** Status per case: "Phase 2 fix: B03 in a fresh chat" |
 
 ## What the Brain can do today
 - **Reads:**
@@ -1311,6 +1311,27 @@ All changes are in `parseErpIntent` (`lib/ai/erpIntent.ts`) with tests in `tests
 - `onLeaveToday` uses IST, like the other AI date helpers, not the tenant time zone, and assumes date-only leave dates (as `POST /api/hr/leave` stores them).
 - Tenants with the Brain off have no Brain: B02 and B18 stay as they are on legacy, and B09 has no figures until Phase 3.
 
+### Phase 2 fix: B03 in a fresh chat (2026-11-05, uncommitted)
+**Symptom:** on Preview, B03 replied that employee and leave details are unavailable and sent the user to HR.
+
+**Root cause (proved with the real functions):** the HR override sat after `authoritativeOnly` in `ai-memory-query`, so the Sidebar's first pass never reached it. Its second pass, `tryAiMemoryFlow`, has a client keyword gate (`SALES_ENTITY_RX`) with "users" but no employee, staff or leave words. In a fresh chat it made 0 requests; with an earlier record turn in history it made 1, which is why Preview run 1 reached the legacy route. The message then fell through to the conversational admin model, which has no HR data. `hr_summary`, its registration and role checks were not the problem; the code was unreachable. Preview was running the correction: the B05 refusal text exists only in it. Brain entitlement on that workspace was not read (no database access); the legacy replies indicate it is off.
+
+**Fix:** `legacyLookupOverride` now runs before the `authoritativeOnly` return, so every admin and sales message gets it on the first pass, with no model call. `/api/hr/ai-assistant` (the HR role's chat) now gets `employeesOnLeaveToday` in its data. No Sidebar or gate change was needed. A role without HR access gets the existing permission denial, not login users.
+
+**B09 and B18:** when the Brain declines, the combined finance question and stock-value questions now get a fixed reply (`LEGACY_UNVERIFIED`) with no figures, instead of a list or a model reply that could repeat Finance's ₹0 summary. A cash-only question still goes to the conversational assistant as before. With the Brain on, these reach the Brain and this code does not run.
+
+| Case | Required | Code | Focused tests | Preview | Client acceptance |
+|---|---|---|---|---|---|
+| B01 | 39 invoices, ₹2,69,100 | Done, unchanged | Pass (routing) | **Verified by owner** on `5dc241ed` | Not yet |
+| B03 | 0 employees, 0 on leave | Done, uncommitted | Pass (mocked; no real database) | **Not yet** | Not yet |
+| B05 | No false success; update is Phase 4 | Done, unchanged | Pass | First prompt verified by owner; follow-ups not yet | Not yet; the real update is Phase 4 |
+| B09 | No misleading figures | Done, uncommitted | Pass | **Not yet** | **Open**: figures are Phase 3 |
+| B18 | No misleading response | Done, uncommitted | Pass | **Not yet** | **Open**: figures are Phase 3 |
+
+**Tests (run this session, all mocked or pure, no database):** `erpIntent`, `hrAiRouteGating`, `memoryQueryOverrides`, `hrSummaryFilters`: 251/251. Mutation check: moving the override back behind `authoritativeOnly` fails 4 `memoryQueryOverrides` tests (restored). `tsc --noEmit` 0 errors; ESLint 0 errors on the 6 changed files. Earlier evidence reused for unchanged code: sales, admin, inventory and finance route tests (part of 286/286 on the previous change).
+
+**Limits:** first-pass override replies are not saved to chat history by the server. Hinglish headcount ("kitne employees") does not match the HR rule. `onLeaveToday` has never run against real data. If the HR module is off for the workspace, the reply is a permission message, not figures.
+
 ### Phase 3 findings (recorded, not implemented)
 - B02: open-stage filter, 15 open and ₹11.22 Cr pipeline.
 - B08: all 8 POs (approved and posted), ₹13,21,600 total, ₹6,13,600 approved, vendor names.
@@ -1319,6 +1340,6 @@ All changes are in `parseErpIntent` (`lib/ai/erpIntent.ts`) with tests in `tests
 
 ### Next task for a new conversation
 1. Read `CLAUDE.md` and this section. The owner makes all commits and pushes; never commit.
-2. After the owner commits and pushes, re-test on Preview: B03; B05 (first prompt, "update the email", "yes"). B09 should show no ₹0 customer list but stays **open**. The Preview appears to use the client's data, so avoid write tests.
+2. After the owner commits and pushes, re-test on Preview **in a new chat**: B03; B05 (first prompt, "update the email", "yes"); B09 and B18 (expect the fixed "verified" reply, no list, no figures). Close Phase 2 only after that. The Preview appears to use the client's data, so avoid write tests.
 3. Owner decisions still open: whether the client workspace will ever have the Brain on (this decides whether Phase 3 fixes go in Brain tools, the legacy route, or shared services), and a test workspace with `featureFlags.ai_brain` (never the client workspace).
 4. Do not start Phase 3 until the owner approves it.

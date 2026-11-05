@@ -1,6 +1,6 @@
 import { randomUUID } from "crypto";
 import { tryErpAssistant, safeErpError } from "@/lib/ai/erpAssistant";
-import { legacyLookupOverride, asksForEmployeesNotUsers } from "@/lib/ai/erpIntent";
+import { legacyLookupOverride, asksForEmployeesNotUsers, LEGACY_UNVERIFIED } from "@/lib/ai/erpIntent";
 import { runReadTool } from "@/lib/ai/brain/catalogue";
 import { NextRequest, NextResponse } from "next/server";
 import mongoose from "mongoose";
@@ -162,17 +162,19 @@ export async function POST(request: NextRequest) {
       requestId: typeof body.requestId === "string" && body.requestId.length <= 100 ? body.requestId : requestId,
       toolQuery: body.toolQuery });
     if (erp) return NextResponse.json({ success: true, ...erp }, { headers: { "Cache-Control": "private, no-store" } });
-    if (body.authoritativeOnly) return NextResponse.json({ success: true, handled: false });
     await connectDB();
 
-    // Reached only when the Brain declined. These questions need authoritative sources, not this record search.
+    // Reached only when the Brain declined. These questions need authoritative sources, not this record search. Checked on the
+    // Sidebar's authoritative first pass too: its later keyword gate has no HR words, so a fresh chat would otherwise never get here (B03).
     const override = legacyLookupOverride(message);
+    if (override === "finance_figures" || override === "stock_figures") return NextResponse.json({ success: true, handled: true, message: LEGACY_UNVERIFIED[override] });
     if (override === "decline") return NextResponse.json({ success: true, handled: false });
     if (override === "hr_summary") {
       const hr = await runReadTool("hr_summary", {}, { tenantId, userId: session.user.id, role: session.user.role }) as any;
       const s = hr.rows[0];
       return NextResponse.json({ success: true, handled: true, message: `HR has ${s.totalEmployees} employee${s.totalEmployees === 1 ? "" : "s"} (${s.activeEmployees} active). ${s.onLeaveToday} on leave today.` });
     }
+    if (body.authoritativeOnly) return NextResponse.json({ success: true, handled: false });
 
     const today = new Date();
     const todayIso = today.toISOString().slice(0, 10);

@@ -12,6 +12,7 @@ import Department from "@/models/hr/Department";
 import { type ChatTurn } from "@/lib/ai/claude";
 import { resolveTenantAiSettings, callClaudeForTenant } from "@/lib/ai/tenantAi";
 import { safeContextJson } from "@/lib/ai/sanitizeContext";
+import { onLeaveTodayFilter } from "@/lib/ai/brain/modules/hr";
 import { excludedOperation } from "@/lib/ai/erpIntent";
 import { AI_ASSISTANT_GUIDANCE } from '@/lib/ai/assistantGuidance';
 import { guardWriteClaim, unsupportedWriteFollowUp } from '@/lib/ai/erpIntent';
@@ -113,12 +114,13 @@ export async function POST(request: NextRequest) {
 }
 
 async function fetchHRData(tenantId: string) {
-  const [employees, departments, pendingLeaves, recentPayroll] =
+  const [employees, departments, pendingLeaves, recentPayroll, onLeaveToday] =
     await Promise.all([
       Employee.find({ tenantId }).lean(),
       Department.find({ tenantId }).lean(),
       LeaveRequest.find({ tenantId, status: "pending" }).lean(),
       Payroll.find({ tenantId }).sort({ createdAt: -1 }).limit(3).lean(),
+      LeaveRequest.distinct("employeeId", onLeaveTodayFilter(tenantId)),
     ]);
 
   const activeEmployees = employees.filter(
@@ -131,6 +133,7 @@ async function fetchHRData(tenantId: string) {
       activeEmployees: activeEmployees.length,
       departments: departments.length,
       pendingLeaves: pendingLeaves.length,
+      employeesOnLeaveToday: onLeaveToday.length,
     },
     recentPayroll: recentPayroll.map((p: any) => ({
       code: p.payrollCode,
