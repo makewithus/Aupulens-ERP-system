@@ -73,6 +73,12 @@ const WRITE_REQUEST = /^\s*(?:(?:please|pls|kindly)\s+)?(?:create|add|new|regist
 // Owner decision (Nov 2026): operations the AI never performs, refused by rule before any lookup or model call,
 // even when the named record doesn't exist. Draft journal entries stay allowed; only posting is refused.
 const EXCLUDED_OPERATIONS = {
+  lead_field_update: {
+    // B05, until Phase 4 adds a real update: no AI path can change these fields, so say so instead of letting a model imply it. Status updates stay allowed.
+    test: (q: string) => /\bleads?\b/i.test(q) && !/\b(?:customer|client)\s+leads?\b/i.test(q)
+      && /\b(?:update|change|edit|modify|correct|set(?!\s+up))\b.*\b(?:e-?mail|mail|phone|mobile|contact number|company|address)\b/i.test(q),
+    message: "Lead details such as email and phone can't be updated through the AI assistant yet. Nothing was changed. Please use CRM → Leads.",
+  },
   sensitive_hr_data: {
     // B06: reads of pay or employee bank details. Writes (create employee with a salary) and company bank/ledger questions stay allowed.
     test: (q: string) => !WRITE_REQUEST.test(q) && (near(HR_READ, HR_PAY).test(q) || (near(HR_READ, HR_BANK).test(q) && HR_PERSON.test(q))),
@@ -128,6 +134,51 @@ export function excludedOperation(text: string): { operation: ExcludedOperation;
   }
   return null;
 }
+
+/**
+ * Questions the legacy record lookup (reached only with the Brain off) must not answer from its own search:
+ * headcount and leave come from HR, never login users (B03); company cash and total receivables aren't a customer's opening balance (B09).
+ */
+export function legacyLookupOverride(text: string): "hr_summary" | "decline" | null {
+  const q = normalizeErpText(text);
+  if (/\b(?:how many|number of|count of|total)\s+(?:\w+\s+)?(?:employees?|staff)\b|\bheadcount\b|\bon leave\b/i.test(q) && !/\b(?:users?|logins?)\b/i.test(q)) return "hr_summary";
+  if (/\b(?:cash (?:balance|position|in hand)|bank balance)\b/i.test(q)) return "decline";
+  if (/\b(?:how much|total)\b/i.test(q) && /\b(?:owes?|receivables?|baaki|bakaya)\b/i.test(q) && !/\binvoices?\b/i.test(q)) return "decline";
+  return null;
+}
+
+/** "List employees" has no legacy entity; the lookup must not answer it with login users (B03). */
+export const asksForEmployeesNotUsers = (text: string) => /\b(?:employees?|staff)\b/i.test(text) && !/\b(?:users?|logins?)\b/i.test(text);
+
+const NO_CHANGE_MESSAGE = "I can't make that change from this chat. Nothing was changed. Use the module's screen, or the Confirm button if one is shown.";
+const BARE_YES = /^(?:yes|yeah|yep|yup|ok|okay|sure|haan|confirm|proceed|go ahead|do it|please do|please proceed)(?:[,\s]+(?:please|proceed|go ahead|do it|update it|change it))*[.!]*$/i;
+const BARE_CHANGE = /^(?:please\s+)?(?:update|change|edit|modify|correct|set)\s+(?:it|that|this|the\s+(?:e-?mail|mail|phone|mobile|contact number|company|address))(?:\s+(?:to|as)\s+\S+)?[.!]*$/i;
+const OFFERED_CHANGE = /\b(?:i can|i could|i'll|i will|shall i|should i|want me to|would you like me to)\b[^.?!]{0,60}\b(?:update|change|modify|edit|delete|remove|save)\b/i;
+const WRITE_DONE = "updated|changed|modified|deleted|removed|saved";
+const WRITE_CLAIM = new RegExp(`\\b(?:successfully\\s+(?:${WRITE_DONE})|(?:${WRITE_DONE})\\s+successfully|(?:has|have)\\s+been\\s+(?:${WRITE_DONE})|I(?:'ve|\\s+have)\\s+(?:${WRITE_DONE}))\\b`, "i");
+
+/**
+ * B05: a "yes" or bare "update the email" that continues an unsupported change must not reach the model,
+ * which has no tools and can only pretend. Call after every real flow (Brain, parser, confirmations) has declined.
+ */
+export function unsupportedWriteFollowUp(text: string, turns: { role: string; content: string }[]): string | null {
+  const q = normalizeErpText(text).trim();
+  const yes = BARE_YES.test(q);
+  if (!yes && !BARE_CHANGE.test(q)) return null;
+  const recent = turns.slice(-8).reverse();
+  if (yes && OFFERED_CHANGE.test(recent.find((t) => t.role === "assistant")?.content ?? "")) return NO_CHANGE_MESSAGE;
+  // The nearest real request, skipping earlier follow-ups, decides what this one continues.
+  const request = recent.find((t) => t.role === "user" && !BARE_YES.test(t.content.trim()) && !BARE_CHANGE.test(t.content.trim()));
+  return request && excludedOperation(request.content)?.operation === "lead_field_update" ? EXCLUDED_OPERATIONS.lead_field_update.message : null;
+}
+
+export const isChangeRequest = (text: string) => BARE_YES.test(text.trim()) || /^(?:please\s+)?(?:update|change|edit|modify|correct|set|delete|remove|mark)\b/i.test(text.trim());
+
+/**
+ * Last line of defence for routes whose model reply has no write path: real writes return earlier through cards, the Brain or forms.
+ * Only a reply to a change request is checked, so a truthful account of an earlier save ("that invoice was saved successfully") is left alone.
+ */
+export const guardWriteClaim = (message: string, reply: string) => (isChangeRequest(message) && WRITE_CLAIM.test(reply) ? NO_CHANGE_MESSAGE : reply);
 
 /** Fixed refusal text for an excluded operation (never taken from the request itself). */
 export const excludedOperationMessage = (operation: unknown) =>

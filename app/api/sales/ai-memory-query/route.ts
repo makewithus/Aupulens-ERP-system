@@ -1,5 +1,7 @@
 import { randomUUID } from "crypto";
 import { tryErpAssistant, safeErpError } from "@/lib/ai/erpAssistant";
+import { legacyLookupOverride, asksForEmployeesNotUsers } from "@/lib/ai/erpIntent";
+import { runReadTool } from "@/lib/ai/brain/catalogue";
 import { NextRequest, NextResponse } from "next/server";
 import mongoose from "mongoose";
 import { auth } from "@/auth";
@@ -163,6 +165,15 @@ export async function POST(request: NextRequest) {
     if (body.authoritativeOnly) return NextResponse.json({ success: true, handled: false });
     await connectDB();
 
+    // Reached only when the Brain declined. These questions need authoritative sources, not this record search.
+    const override = legacyLookupOverride(message);
+    if (override === "decline") return NextResponse.json({ success: true, handled: false });
+    if (override === "hr_summary") {
+      const hr = await runReadTool("hr_summary", {}, { tenantId, userId: session.user.id, role: session.user.role }) as any;
+      const s = hr.rows[0];
+      return NextResponse.json({ success: true, handled: true, message: `HR has ${s.totalEmployees} employee${s.totalEmployees === 1 ? "" : "s"} (${s.activeEmployees} active). ${s.onLeaveToday} on leave today.` });
+    }
+
     const today = new Date();
     const todayIso = today.toISOString().slice(0, 10);
 
@@ -232,7 +243,7 @@ Rules:
     if (!extracted) {
       return NextResponse.json({ success: false, handled: false }, { status: 502 });
     }
-    if (extracted.entity === "none") {
+    if (extracted.entity === "none" || (extracted.entity === "admin_user" && asksForEmployeesNotUsers(message))) {
       return NextResponse.json({ success: true, handled: false });
     }
 

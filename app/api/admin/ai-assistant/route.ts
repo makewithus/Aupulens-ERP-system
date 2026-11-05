@@ -16,6 +16,7 @@ import { type ChatTurn } from "@/lib/ai/claude";
 import { resolveTenantAiSettings, callClaudeForTenant, callClaudeForTenantStream } from "@/lib/ai/tenantAi";
 import { safeContextJson } from "@/lib/ai/sanitizeContext";
 import { AI_ASSISTANT_GUIDANCE } from '@/lib/ai/assistantGuidance';
+import { guardWriteClaim, isChangeRequest, unsupportedWriteFollowUp } from '@/lib/ai/erpIntent';
 import { AI_ACTION_GUIDANCE } from '@/lib/ai/actionGuidance';
 import { extractAttachment } from "@/lib/ai/extractFile";
 import { extractContent, validateDocument } from "@/lib/docIntel/textExtract";
@@ -86,6 +87,12 @@ export async function POST(request: NextRequest) {
       if (erp) {
         if (body.stream) return new Response(erp.message, { headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", "x-conversation-id": erp.conversationId } });
         return NextResponse.json(erp);
+      }
+      const blocked = unsupportedWriteFollowUp(message, priorTurns);
+      if (blocked) {
+        await saveCompletedExchange({ tenantId, userId, module: "admin", conversationId, message, response: blocked, requestId });
+        if (body.stream) return new Response(blocked, { headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", "x-conversation-id": conversationId } });
+        return NextResponse.json({ response: blocked, conversationId });
       }
     } else {
       await clearErpSubject({ tenantId, userId, module: "admin", conversationId });
@@ -227,12 +234,18 @@ export async function POST(request: NextRequest) {
 
       const encoder = new TextEncoder();
       let full = "";
+      // A reply to a change request is checked whole, so an unbacked "updated" is never shown.
+      const holdReply = isChangeRequest(message);
       const readable = new ReadableStream({
         async start(controller) {
           try {
             for await (const delta of streamRes.stream) {
               full += delta;
-              controller.enqueue(encoder.encode(delta));
+              if (!holdReply) controller.enqueue(encoder.encode(delta));
+            }
+            if (holdReply) {
+              full = guardWriteClaim(message, full);
+              controller.enqueue(encoder.encode(full));
             }
             await saveCompletedExchange({ tenantId, userId, module: "admin", conversationId, message, response: full, requestId });
           } catch {
@@ -272,7 +285,7 @@ export async function POST(request: NextRequest) {
         { status: 403 }
       );
     }
-    const response = genResult.text;
+    const response = guardWriteClaim(message, genResult.text);
 
     await saveCompletedExchange({ tenantId, userId, conversationId, module: "admin", message, response, requestId });
 

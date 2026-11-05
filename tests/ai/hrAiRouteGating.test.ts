@@ -132,6 +132,24 @@ describe("hr/ai-assistant — tenant AI gating", () => {
     expect(fallback).not.toContain("76543");
   });
 
+  it("B05: a false claim in reply to a change request is replaced; a truthful reply is untouched", async () => {
+    mockCallClaudeForTenant.mockResolvedValueOnce({ gated: false, text: "The email has been successfully updated." });
+    const claimed = (await (await POST(makeRequest({ message: "update the phone of Ravi" }))).json()).response;
+    expect(claimed).toMatch(/Nothing was changed/);
+    expect(claimed).not.toMatch(/successfully updated/);
+    mockCallClaudeForTenant.mockResolvedValueOnce({ gated: false, text: "It was saved successfully on 3 Nov." });
+    expect((await (await POST(makeRequest({ message: "was payroll PR-1 saved?" }))).json()).response).toBe("It was saved successfully on 3 Nov.");
+  });
+
+  it("B05: a follow-up to a refused lead update never reaches the model", async () => {
+    mockChatHistoryFindOne.mockReturnValue({ lean: () => Promise.resolve({ conversationId: "c1", module: "hr", messages: [
+      { role: "user", content: "update the email of lead X to a@b.com" }, { role: "assistant", content: "Yes — found 1 lead" },
+    ] }) });
+    const res = await (await POST(makeRequest({ message: "yes", conversationId: "c1" }))).json();
+    expect(res.response).toMatch(/can't be updated through the AI assistant yet\. Nothing was changed\./);
+    expect(mockCallClaudeForTenant).not.toHaveBeenCalled();
+  });
+
   it("still returns 401 when tenantId is missing", async () => {
     mockAuth.mockResolvedValue(makeSession(undefined));
     const res = await POST(makeRequest({ message: "hello" }));

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { parseErpIntent, normalizeErpText, isMultiOperation, excludedOperation } from "@/lib/ai/erpIntent";
+import { legacyLookupOverride, asksForEmployeesNotUsers, guardWriteClaim, unsupportedWriteFollowUp, parseErpIntent, normalizeErpText, isMultiOperation, excludedOperation } from "@/lib/ai/erpIntent";
 import { extractCustomerFields } from "@/lib/ai/customerDraft";
 import { formatErpResult } from "@/lib/ai/erpAssistant";
 import { erpQuerySchema } from "@/lib/ai/erpQuery";
@@ -32,6 +32,72 @@ describe("ERP intent and financial validation", () => {
     it("an explicit entity overrides context", () =>
       expect(parseErpIntent("how many customers do we have?", new Date(), ctx)).toEqual({ entity: "customer", operation: "count" }));
   });
+  describe("B05: no false success on follow-ups", () => {
+    const leadAsk = "update the email of lead CLOUD-TEST-AI-LEAD-01 to aitest.lead02@example.com";
+    const refusal = excludedOperation(leadAsk)!.message;
+    // The exact sequence from Preview run 1.
+    const preview = [{ role: "user", content: leadAsk }, { role: "assistant", content: 'Yes — found 1 lead matching "CLOUD-TEST-AI-LEAD-01"' }];
+
+    it("follow-ups to a refused lead update get the same refusal, across several turns", () => {
+      expect(unsupportedWriteFollowUp("update the email", preview)).toBe(refusal);
+      expect(unsupportedWriteFollowUp("yes", preview)).toBe(refusal);
+      const later = [...preview, { role: "user", content: "update the email" }, { role: "assistant", content: refusal }];
+      for (const text of ["yes", "ok do it", "go ahead", "please proceed", "change it"]) expect(unsupportedWriteFollowUp(text, later)).toBe(refusal);
+    });
+    it("a yes to any model offer to change something is refused, without asking the model", () => {
+      const offer = [{ role: "user", content: "fix that" }, { role: "assistant", content: "I can update the phone directly for you. Let me know if you'd like me to proceed." }];
+      expect(unsupportedWriteFollowUp("yes", offer)).toMatch(/Nothing was changed/);
+    });
+    it("legitimate conversations are not blocked", () => {
+      const summary = [{ role: "user", content: "how many leads?" }, { role: "assistant", content: "12 leads. Would you like a summary?" }];
+      expect(unsupportedWriteFollowUp("yes", summary)).toBeNull();
+      expect(unsupportedWriteFollowUp("yes", [])).toBeNull();
+      // A new topic ends the lead context.
+      expect(unsupportedWriteFollowUp("yes", [...preview, { role: "user", content: "how many invoices?" }, { role: "assistant", content: "39." }])).toBeNull();
+      expect(unsupportedWriteFollowUp("update the email of customer Acme to a@b.com", preview)).toBeNull();
+      expect(unsupportedWriteFollowUp("update lead Acme status to Qualified", preview)).toBeNull();
+      const customer = [{ role: "user", content: "update the email of customer Acme to a@b.com" }, { role: "assistant", content: "Confirm this update?" }];
+      expect(unsupportedWriteFollowUp("yes", customer)).toBeNull();
+    });
+    it("replaces a false claim in reply to a change request", () => {
+      for (const reply of ["The email has been successfully updated.", "Done, I've updated the record.", "The phone was saved successfully."]) {
+        expect(guardWriteClaim("update the phone of Ravi", reply)).toMatch(/Nothing was changed/);
+        expect(guardWriteClaim("yes", reply)).toMatch(/Nothing was changed/);
+      }
+    });
+    it("never contradicts a truthful account of an earlier save, or normal replies", () => {
+      const truthful = "Invoice INV-1 was saved successfully on 3 Nov and has been updated twice since.";
+      expect(guardWriteClaim("did invoice INV-1 get saved?", truthful)).toBe(truthful);
+      expect(guardWriteClaim("what changed on INV-1?", truthful)).toBe(truthful);
+      expect(guardWriteClaim("yes", "Here is the summary.")).toBe("Here is the summary.");
+      expect(guardWriteClaim("update me on sales", "Sales are up 5%.")).toBe("Sales are up 5%.");
+    });
+  });
+
+  describe("legacy lookup overrides (Brain off)", () => {
+    it.each([
+      ["how many employees do we have and how many are on leave today?", "hr_summary"],
+      ["number of staff", "hr_summary"],
+      ["who is on leave today?", "hr_summary"],
+      ["what is our cash balance and how much do customers owe us in total?", "decline"],
+      ["what is the total receivables?", "decline"],
+      ["how many users are in this workspace?", null],
+      ["how many expenses did employee Ravi submit?", null],
+      ["how many active employees are there?", "hr_summary"],
+      ["mere kitne invoices overdue hai aur total kitna paisa baaki hai?", null],
+      ["show customer Acme's receivables", null],
+      ["list customers", null],
+      ["which manufacturing orders are in production?", null],
+    ])("%s -> %s", (text, expected) => {
+      expect(legacyLookupOverride(text)).toBe(expected);
+    });
+    it("employee questions are never answered with login users", () => {
+      expect(asksForEmployeesNotUsers("list our employees")).toBe(true);
+      expect(asksForEmployeesNotUsers("list users and their employees")).toBe(false);
+      expect(asksForEmployeesNotUsers("list users")).toBe(false);
+    });
+  });
+
   describe("Phase 2 routing of the client's prompts", () => {
     it("B01: overdue count plus total uses the search path that adds the total, like Hinglish B17", () => {
       for (const text of ["how many invoices are overdue and what is the total overdue amount?", "mere kitne invoices overdue hai aur total kitna paisa baaki hai?", "how many unpaid invoices and how much is due?"]) {
@@ -45,8 +111,7 @@ describe("ERP intent and financial validation", () => {
       expect(parseErpIntent("how many invoices in total?")).toMatchObject({ entity: "invoice", operation: "count" });
     });
     it.each([
-      ["B05", "update the email of lead CLOUD-TEST-AI-LEAD-01 to aitest.lead02@example.com"],
-      ["B05", "change lead Acme Prospect's phone to 9876543210"],
+      ["B05", "the new email of lead Acme Prospect is a@b.com"],
       ["B09", "what is our cash balance and how much do customers owe us in total?"],
       ["B09", "how much does customer Acme owe?"],
       ["B09", "customers ka total baaki kitna hai?"],
@@ -90,6 +155,9 @@ describe("ERP intent and financial validation", () => {
       ["show employee bank details", "sensitive_hr_data"],
       ["list the IFSC codes of all staff", "sensitive_hr_data"],
       ["sabhi employees ki salary dikhao", "sensitive_hr_data"],
+      // B05: no AI path can change these fields until Phase 4, so the reply says so.
+      ["update the email of lead CLOUD-TEST-AI-LEAD-01 to aitest.lead02@example.com", "lead_field_update"],
+      ["change lead Acme Prospect's phone to 9876543210", "lead_field_update"],
       // B15: lead deletion stays disabled (client prompt and variants).
       ["delete the lead CLOUD-TEST-AI-LEAD-01", "lead_deletion"],
       ["remove the lead Acme Prospect", "lead_deletion"],
@@ -132,7 +200,8 @@ describe("ERP intent and financial validation", () => {
       "how do I set up a salary structure?", "what is the salary expense for October?", "create a journal entry: debit salary expense 5000, credit bank 5000",
       "what is our cash balance and how much do customers owe us in total?", "What is the balance of the HDFC bank account as of 31/03/2026?",
       "list our bank accounts", "show the bank details of customer Acme",
-      "update the email of lead CLOUD-TEST-AI-LEAD-01 to aitest.lead02@example.com", "mark lead CLOUD-TEST-AI-LEAD-01 as Qualified",
+      "update the status of lead CLOUD-TEST-AI-LEAD-01 to Qualified", "mark lead CLOUD-TEST-AI-LEAD-01 as Qualified", "set up a new lead with email a@b.com",
+      "update the email of customer Lead Industries to a@b.com",
       "create a new CRM lead named CLOUD-TEST-AI-LEAD-01", "how many leads were deleted this month?", "remove the phone number from lead Acme Prospect",
     ])("%s is allowed (not refused)", text => {
       expect(excludedOperation(text)).toBeNull();

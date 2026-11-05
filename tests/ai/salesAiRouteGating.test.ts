@@ -53,9 +53,11 @@ vi.mock("@/models/sales/SalesInvoice", () => ({ SalesInvoice: { aggregate: (...a
 vi.mock("@/models/sales/SalesQuotation", () => ({ default: {} }));
 vi.mock("@/models/sales/DeliveryChallan", () => ({ default: {} }));
 
+const mockStream = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/ai/tenantAi", () => ({
   resolveTenantAiSettings: mockResolveTenantAiSettings,
   callClaudeForTenant: mockCallClaudeForTenant,
+  callClaudeForTenantStream: mockStream,
 }));
 
 vi.mock("@/models/admin/Organization", () => ({
@@ -155,5 +157,23 @@ describe("sales/ai-assistant — tenant AI gating", () => {
     mockAuth.mockResolvedValue(makeSession(undefined));
     const res = await POST(makeRequest({ message: "hello" }));
     expect(res.status).toBe(401);
+  });
+
+  describe("B05: streamed replies", () => {
+    const streamed = (...deltas: string[]) => mockStream.mockResolvedValueOnce({ stream: (async function* () { yield* deltas; })() });
+
+    it("a false claim to a change request is never sent, not even in part", async () => {
+      streamed("The phone ", "has been successfully updated.");
+      const text = await (await POST(makeRequest({ message: "update the phone of Ravi", stream: true }))).text();
+      expect(text).toMatch(/Nothing was changed/);
+      expect(text).not.toMatch(/successfully updated/);
+    });
+
+    it("a normal question still streams unchanged, and a change request without a claim is kept", async () => {
+      streamed("Sales ", "are up.");
+      expect(await (await POST(makeRequest({ message: "how are sales?", stream: true }))).text()).toBe("Sales are up.");
+      streamed("Which ", "customer?");
+      expect(await (await POST(makeRequest({ message: "update the phone", stream: true }))).text()).toBe("Which customer?");
+    });
   });
 });

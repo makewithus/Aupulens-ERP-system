@@ -14,6 +14,7 @@ import { resolveTenantAiSettings, callClaudeForTenant } from "@/lib/ai/tenantAi"
 import { safeContextJson } from "@/lib/ai/sanitizeContext";
 import { excludedOperation } from "@/lib/ai/erpIntent";
 import { AI_ASSISTANT_GUIDANCE } from '@/lib/ai/assistantGuidance';
+import { guardWriteClaim, unsupportedWriteFollowUp } from '@/lib/ai/erpIntent';
 import { processChatAttachments, attachmentsPromptBlock } from '@/lib/ai/chatAttachments';
 import { isMongoStorageLimitError, MONGO_STORAGE_LIMIT_MESSAGE } from "@/lib/db/mongoStorageError";
 
@@ -73,6 +74,12 @@ export async function POST(request: NextRequest) {
       if (erp) return NextResponse.json({ response: erp.message, conversationId: erp.conversationId, actions: erp.actions });
     }
 
+    const blocked = unsupportedWriteFollowUp(message, priorTurns);
+    if (blocked) {
+      await saveCompletedExchange({ tenantId, userId, conversationId, module: "hr", message, response: blocked, requestId });
+      return NextResponse.json({ response: blocked, conversationId });
+    }
+
     const data = await fetchHRData(tenantId);
     const { tier, aiSettings } = await resolveTenantAiSettings(tenantId);
     const genResult = await generateResponse(message, data, priorTurns, tenantId, tier, aiSettings, imageDataUrls, docTexts, requestId, userId);
@@ -90,7 +97,7 @@ export async function POST(request: NextRequest) {
         { status: 403 }
       );
     }
-    const response = genResult.text;
+    const response = guardWriteClaim(message, genResult.text);
 
     await saveCompletedExchange({ tenantId, userId, conversationId, module: "hr", message, response, requestId });
 

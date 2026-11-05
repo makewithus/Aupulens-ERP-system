@@ -6,6 +6,16 @@ import LeaveRequest from "@/models/hr/LeaveRequest";
 import { lookupTool } from "../lookup";
 import { text, readResult, REF_NOTE, type BrainModule } from "../tools";
 import { escapeRegex } from "@/lib/ai/erpQuery";
+import { todayIST } from "@/lib/ai/taskFlow/dates";
+
+/**
+ * Approved leave overlapping today, as the HR Leave screen overlaps ranges. Leave dates are stored as UTC midnight of the
+ * calendar date, so today is matched by calendar date. shortcut: today is IST like the other AI date helpers, not the tenant's time zone.
+ */
+export const onLeaveTodayFilter = (tenantId: string, now = new Date()) => {
+  const today = todayIST(now);
+  return { tenantId, status: "approved", startDate: { $lte: new Date(`${today}T23:59:59.999Z`) }, endDate: { $gte: new Date(`${today}T00:00:00.000Z`) } };
+};
 
 export const hr: BrainModule = {
   module: "hr",
@@ -220,7 +230,7 @@ export const hr: BrainModule = {
     hr_summary: {
       spec: {
         name: "hr_summary",
-        description: "Get real-time HR and workforce overview for this workspace: total employees, active count, onboarding count, department count, and pending leave requests.",
+        description: "Get real-time HR and workforce overview for this workspace: total employees, active count, onboarding count, department count, pending leave requests, and employees on approved leave today. These are HR employees, not login users.",
         parameters: {
           type: "object",
           properties: {},
@@ -234,12 +244,14 @@ export const hr: BrainModule = {
           onboardingEmployees,
           totalDepartments,
           pendingLeaves,
+          onLeaveToday,
         ] = await Promise.all([
           Employee.countDocuments({ tenantId: scope.tenantId }),
           Employee.countDocuments({ tenantId: scope.tenantId, lifecycleStatus: "active" }),
           Employee.countDocuments({ tenantId: scope.tenantId, lifecycleStatus: { $in: ["candidate", "onboarding"] } }),
           Department.countDocuments({ tenantId: scope.tenantId, isActive: true }),
           LeaveRequest.countDocuments({ tenantId: scope.tenantId, status: "pending" }),
+          LeaveRequest.distinct("employeeId", onLeaveTodayFilter(scope.tenantId)),
         ]);
 
         const row = {
@@ -249,6 +261,7 @@ export const hr: BrainModule = {
           onboardingEmployees,
           activeDepartments: totalDepartments,
           pendingLeaveRequests: pendingLeaves,
+          onLeaveToday: onLeaveToday.length,
         };
 
         return readResult("hr_summary", [row]);

@@ -2,7 +2,7 @@
 
 Read this and `CLAUDE.md` before any AI Brain work. Update it after every phase.
 
-Last updated: 2026-11-05, **stabilization Phase 2 (intent routing) implemented, not yet verified on Preview**; **Phase 1 (restricted operations) COMPLETE**. See "Stabilization Phase 1" and "Stabilization Phase 2" at the end; they supersede older statements about role changes and stock adjustments. Branch `akshit-dev`: `ab11e1ee` (Phase 1), `f63c7c5d` (B15), `090287ca` (B06), all local, not pushed; the Phase 2 change is **uncommitted** on top. Remotes `personal/akshit-dev` and `personal/main` were at `7567cf0e` when last checked (2026-11-05).
+Last updated: 2026-11-05, **stabilization Phase 2 correction implemented, uncommitted** (see "Phase 2 correction"); Phase 2 is committed and on Preview but **not verified with the Brain on**; **Phase 1 (restricted operations) COMPLETE**. See "Stabilization Phase 1" and "Stabilization Phase 2" at the end; they supersede older statements about role changes and stock adjustments. Branch `akshit-dev`: `ab11e1ee` (Phase 1), `f63c7c5d` (B15), `090287ca` (B06), `d3972aba` (Phase 2), pushed to `personal/akshit-dev` (Preview only). `personal/main` (client site) is still `7567cf0e`. The owner makes all commits.
 
 ## Objective
 ONE central Brain for the whole Aupulens ERP (Sales, CRM, Finance, Inventory, Purchasing, Manufacturing, HR, Projects, Admin, future modules). Users read, combine, create and update data across modules in natural language, including multi-step requests. The Brain acts as the logged-in user: tenant isolation, role/module permissions, existing business logic, validation, confirmation, run-once, verification and audit always apply. No raw DB access. Nothing is enabled by default: every capability is individually reviewed and registered. DELETE stays disabled unless approved per tenant; money, deletes, role and settings changes always need explicit confirmation.
@@ -64,7 +64,7 @@ ONE central Brain for the whole Aupulens ERP (Sales, CRM, Finance, Inventory, Pu
 | 6 Admin read (`admin_lookup`) and write (`create_admin_task`, `update_admin_task`) | **Done, uncommitted.** `brain.test.ts` 208/208; `commandActions`, `actionManifest`, `adminAiRouteGating` 38/38; type check 0 errors |
 | 7 Polish: conversation memory, plan card UI, autonomy settings, real-model pilot | Pending (pilot recommended now: Sales + CRM is usable) |
 | Stabilization Phase 1 (2026-11-05): restricted operations refused on every AI path; Brain stock adjustments removed; chat-started finance runtime runs draft-only; salary, compensation and bank details refused and removed from the legacy HR context | **Complete.** Commits `ab11e1ee`, `f63c7c5d`, `090287ca` (local, not pushed). See "Stabilization Phase 1" |
-| Stabilization Phase 2 (2026-11-05): parser routing for B01, B05, B09, B18 | **Implemented, uncommitted.** Focused tests pass; Preview and real-model checks still needed. See "Stabilization Phase 2" |
+| Stabilization Phase 2 (2026-11-05): parser routing (B01, B05, B09, B18) and legacy-path correction (B03, B05, B09) | **`d3972aba` on Preview; correction uncommitted.** B01 and B19 confirmed; the rest not verified with the Brain on. See "Phase 2 correction" |
 
 ## What the Brain can do today
 - **Reads:**
@@ -1267,7 +1267,58 @@ All changes are in `parseErpIntent` (`lib/ai/erpIntent.ts`) with tests in `tests
 - B02, B08, B19: the Brain's answers (their filters and totals may be Phase 3).
 - B05: what the sidebar actually does (see limits above); no record may change.
 
+### Preview run 1 (2026-11-05, owner ran the prompts; replies reviewed from the pasted transcript)
+- **Build:** Preview `d3972aba` (the B01 reply is only possible on this build). **The Brain did not run:** "Yes — found …", "Found N customers" and "Opening the filtered list" come from the legacy `/api/sales/ai-memory-query` lookup, reached only when `tryErpAssistant` returns null. The Brain needs both `AI_BRAIN_ENABLED` and the tenant `featureFlags.ai_brain`.
+- **Data:** the same records as the client workspace (same users, INV-OD invoices, CLOUD-TEST-AI-LEAD-01), so Preview appears to share the production database. Inferred from the replies, not checked in Vercel.
+| Case | Client result | Preview run 1 | Status |
+|---|---|---|---|
+| B01 | Partial | 39 invoices, ₹2,69,100 | **Fixed** (matches the Excel) |
+| B19 | Fail | WH/MO/2026-005 qty 30, WH/MO/2026-004 qty 25 | **Fixed** (matches the Excel; legacy lookup, routing fix `7567cf0e`) |
+| B02 | Partial | 18 including Closed Won, no pipeline value | Unchanged |
+| B03 | Fail | 6 login users, leave not answered | Unchanged |
+| B05 | Fail | Lookup only, then a **false success claim** (below) | Unchanged, plus new defect |
+| B08 | Partial | Only the 4 approved, ₹6,13,600; "Unknown vendor" | Unchanged |
+| B09 | Fail | Customer list with "receivables ₹0" (opening balance); no cash | Unchanged; ₹0 is misleading |
+| B18 | Partial | "No products found."; stock value and low stock not stated | Unchanged in substance; the count is now only implied |
+
+**New critical defect (not in the client report):** after "update the email" and "yes", the chat said "The email for the lead CLOUD-TEST-AI-LEAD-01 has been successfully updated". No lead email write exists in the Command Center, the Brain, `/api/admin/ai-assistant` or `ai-memory-query`, and no confirmation card appeared, so this is almost certainly model text with nothing saved. The owner must confirm in CRM → Leads. The legacy prompts do not forbid claiming a change.
+
+### Phase 2 correction (2026-11-05, uncommitted)
+**Why:** Preview run 1 showed parser tests were not enough. An external (Gemini) audit, seen only as the owner's summary, said `ai-memory-query` intercepts questions meant for the Brain, and that the lead email stayed unchanged in MongoDB (its check, not repeated here).
+
+**Verified Sidebar flow (code):** admin and sales roles: `runErpAssistant` → `/api/sales/ai-memory-query` with `authoritativeOnly` → `tryErpAssistant`. If that declines: `tryAiMemoryFlow` → the same route → `tryErpAssistant` again → legacy LLM extraction → inventory flow → Command Center → conversational LLM. Other roles skip the first step, but the route still calls `tryErpAssistant` first. **So legacy cannot run ahead of the Brain; it ran because `ai_brain` was off in that workspace.** No Sidebar change was made: it would not alter these answers, and forcing the Brain on would override the owner's decision.
+
+| Case | Change |
+|---|---|
+| B03 | `lib/ai/erpIntent.ts` `legacyLookupOverride`: headcount and leave questions in `ai-memory-query` use `runReadTool("hr_summary")` (role check and audit included), not login users. `hr_summary` gained `onLeaveToday` (distinct employees on approved leave today, by IST calendar date; `onLeaveTodayFilter` in `lib/ai/brain/modules/hr.ts`), which the Brain also gets. If the extraction still picks `admin_user` for an employee question, the route declines (`asksForEmployeesNotUsers`). |
+| B09 | **Still open, not fixed.** Company cash and total-receivables questions make `ai-memory-query` decline, so the misleading ₹0 customer list is gone. The ₹12,50,000 cash and ₹2,69,100 receivables are **not** returned or verified; that is Phase 3. |
+| B05 | New exclusion `lead_field_update`: a fixed "can't be updated … yet. Nothing was changed." on every path that uses `excludedOperation`. Status updates and customer updates are unaffected. Remove it when Phase 4 ships a real action. |
+| B05 (false claims) | Prevented before the model where possible. `unsupportedWriteFollowUp` (`erpIntent.ts`) runs in the `admin`, `sales`, `crm`, `finance`, `hr` and `inventory` assistants after every real flow has declined: a "yes" or bare "update the email" that continues a refused lead update, or a "yes" to a model offer to change something, gets a fixed reply with no model call. `guardWriteClaim` then replaces (not appends to) a model reply that claims a write, **only when the message was a change request**, so a truthful account of an earlier save is left alone. `admin` and `sales` hold the stream for change requests, so the claim is never shown. The earlier `correctWriteClaim` was removed: it could have contradicted a truthful reply. Plus the `NEVER CLAIM A CHANGE` prompt rule. |
+
+**Legacy impact:** only those questions change, and only when the Brain declines; other lookups keep their behaviour. A pure parser sweep confirmed the Brain-on path changes only for the new `lead_field_update` prompts.
+
+**Tests (run this session, after the final change; all mocked or pure, no database):** `erpIntent`, `hrAiRouteGating`, `hrSummaryFilters`, `memoryQueryOverrides`, `salesAiRouteGating`, `adminAiRouteGating`, `inventoryAiRouteGating`, `financeAiRoute`: 286/286. `tsc --noEmit` 0 errors; ESLint 0 errors on changed files. Before/after parser sweep over 11,712 test strings (run before the final follow-up change, which does not alter `parseErpIntent` results): 2 outcomes changed, both the intended B05 prompts. That sweep also caught two over-matches in `legacyLookupOverride` (an expense question, Hinglish B17); both fixed and pinned by tests.
+
+**B03 verification (code review plus mocked models, NOT a real database):** Same `Employee` and `LeaveRequest` models and the same counts as `/api/hr/summary`. Every query filters `tenantId`. `runReadTool` applies `requireCommandAccess("hr")`: hr, admin and master-admin only. Zeros are reported as numbers. Reviewed bug fixed: the first `onLeaveToday` used server midnight, so for 5½ hours after IST midnight it reported the wrong day, and it could count a person twice. `hrSummaryFilters` pins the IST boundaries, multi-day leave, tenant filter, approved-only and the role gate. **No real database test was run:** this machine has no `mongod`, MongoDB service or memory server, Docker is stopped, and the owner ruled out a download. The existing `brain.test.ts` hr_summary test (previous-session evidence) does not cover `onLeaveToday`.
+
+**Not run:** `brain.test.ts`, DB-backed files, full suite, browser, Preview, real model.
+
+**Limits:**
+- `guardWriteClaim` is a phrase check. A claim worded differently ("all done") in reply to a change request passes it, so `unsupportedWriteFollowUp` and the prompt rule are the main defences. A change request worded as a question, or with a verb outside the list, is not checked.
+- Not covered: the `manufacturing` assistant (it has real writes and its own confirmation flow, so neither guard is applied; prompt rule only), the admin attachment reply, and `/api/ai/command` (it has no conversation history; it can only propose real confirmation cards, not claim success).
+- `lead_field_update` is a phrase rule ("update … email … lead"); a follow-up is matched by its nearest real request in the last 8 turns, so a new topic ends it.
+- "Show Engineering headcount" gets the company-wide HR figure (labelled as such); department scope is not handled.
+- `onLeaveToday` uses IST, like the other AI date helpers, not the tenant time zone, and assumes date-only leave dates (as `POST /api/hr/leave` stores them).
+- Tenants with the Brain off have no Brain: B02 and B18 stay as they are on legacy, and B09 has no figures until Phase 3.
+
+### Phase 3 findings (recorded, not implemented)
+- B02: open-stage filter, 15 open and ₹11.22 Cr pipeline.
+- B08: all 8 POs (approved and posted), ₹13,21,600 total, ₹6,13,600 approved, vendor names.
+- B09: ₹12,50,000 cash and ₹2,69,100 receivables from authoritative sources; `financial_summary` has only asset totals, and Finance's own receivables show ₹0.
+- B18: explicitly report 0 products, ₹0 stock value and 0 low-stock items. There is no inventory summary tool.
+
 ### Next task for a new conversation
-1. Read `CLAUDE.md` and this section.
-2. Commit the Phase 2 change only with owner approval. Push `akshit-dev` to `personal` only with owner approval, then run the Preview list above.
-3. Do not start Phase 3 until the owner approves it. Use the Preview results to decide what Phase 3 must fix.
+1. Read `CLAUDE.md` and this section. The owner makes all commits and pushes; never commit.
+2. After the owner commits and pushes, re-test on Preview: B03; B05 (first prompt, "update the email", "yes"). B09 should show no ₹0 customer list but stays **open**. The Preview appears to use the client's data, so avoid write tests.
+3. Owner decisions still open: whether the client workspace will ever have the Brain on (this decides whether Phase 3 fixes go in Brain tools, the legacy route, or shared services), and a test workspace with `featureFlags.ai_brain` (never the client workspace).
+4. Do not start Phase 3 until the owner approves it.
