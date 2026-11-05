@@ -12,6 +12,7 @@ import Department from "@/models/hr/Department";
 import { type ChatTurn } from "@/lib/ai/claude";
 import { resolveTenantAiSettings, callClaudeForTenant } from "@/lib/ai/tenantAi";
 import { safeContextJson } from "@/lib/ai/sanitizeContext";
+import { excludedOperation } from "@/lib/ai/erpIntent";
 import { AI_ASSISTANT_GUIDANCE } from '@/lib/ai/assistantGuidance';
 import { processChatAttachments, attachmentsPromptBlock } from '@/lib/ai/chatAttachments';
 import { isMongoStorageLimitError, MONGO_STORAGE_LIMIT_MESSAGE } from "@/lib/db/mongoStorageError";
@@ -52,6 +53,13 @@ export async function POST(request: NextRequest) {
     conversationId = conversationContext.conversationId;
     const completedRetry = await getCompletedExchange({ tenantId, userId, module: "hr", conversationId, requestId });
     if (completedRetry) return NextResponse.json({ response: completedRetry, conversationId });
+
+    // Refused here, not only via the Brain below: this route must refuse with the Brain flag off too (B06).
+    const excluded = excludedOperation(message);
+    if (excluded) {
+      await saveCompletedExchange({ tenantId, userId, conversationId, module: "hr", message, response: excluded.message, requestId });
+      return NextResponse.json({ response: excluded.message, conversationId });
+    }
 
     // AI brain (feature-flagged): not called at all while the brain is off, so this route behaves exactly as before.
     if (process.env.AI_BRAIN_ENABLED === "true" && !imageDataUrls.length && !docTexts.length) {
@@ -110,24 +118,17 @@ async function fetchHRData(tenantId: string) {
     (e) => e.lifecycleStatus === "active",
   );
 
-  const totalSalaryBill = activeEmployees.reduce(
-    (sum, e: any) => sum + (e.salary?.grossSalary || 0),
-    0,
-  );
-
   return {
     summary: {
       totalEmployees: employees.length,
       activeEmployees: activeEmployees.length,
       departments: departments.length,
       pendingLeaves: pendingLeaves.length,
-      totalMonthlySalaryBill: totalSalaryBill,
     },
     recentPayroll: recentPayroll.map((p: any) => ({
       code: p.payrollCode,
       period: `${p.payrollPeriod?.month}/${p.payrollPeriod?.year}`,
       status: p.status,
-      totalNet: p.totals?.totalNet || 0,
     })),
     lifecycleBreakdown: employees.reduce(
       (acc: Record<string, number>, e: any) => {
@@ -164,7 +165,7 @@ ${safeContextJson(data, { maxArray: 6 })}${attachmentsPromptBlock(imageDataUrls,
 
 Instructions:
 1. Answer using the provided data only. Do not invent numbers.
-2. Format salary values with ₹ (Indian ERP).
+2. Salary, compensation, payroll amounts and bank details are excluded from the AI: if asked, say you can't show them, with no directions to find them.
 3. Use bullet points for clarity. Be concise but complete.
 4. If data is missing or insufficient, say so clearly.`;
 
@@ -202,10 +203,10 @@ function generateSimpleResponse(message: string, data: any): string {
   const lower = message.toLowerCase();
 
   if (lower.includes("payroll") || lower.includes("salary")) {
-    let response = `Payroll Summary:\n\n• Monthly Salary Bill: ₹${(data.summary.totalMonthlySalaryBill || 0).toLocaleString()}\n• Active Employees: ${data.summary.activeEmployees}`;
+    let response = `Payroll Summary:\n\n• Active Employees: ${data.summary.activeEmployees}`;
     if (data.recentPayroll.length > 0) {
       response += `\n\nRecent Payrolls:\n${data.recentPayroll
-        .map((p: any) => `• ${p.code} (${p.period}) — Status: ${p.status}, Net: ₹${(p.totalNet || 0).toLocaleString()}`)
+        .map((p: any) => `• ${p.code} (${p.period}) — Status: ${p.status}`)
         .join("\n")}`;
     }
     return response;

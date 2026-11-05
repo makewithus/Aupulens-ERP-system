@@ -63,10 +63,21 @@ export type ErpIntent =
 const near = (verb: string, noun: string, bothWays = true) =>
   new RegExp(`\\b(?:${verb})\\b.{0,40}\\b(?:${noun})\\b${bothWays ? `|\\b(?:${noun})\\b.{0,40}\\b(?:${verb})\\b` : ""}`, "i");
 const PRODUCTION = String.raw`production(?: orders?)?|manufacturing orders?|work orders?|mos?`;
+const HR_READ = "show|list|give|get|tell|display|fetch|see|view|find|share|export|download|what|whats|how much|who|which|highest|lowest|average|total|kitna|kitni|kitne|batao|bata|dikhao|dikha";
+// Salary-expense ledgers and salary-structure setup are finance/HR configuration, not an employee's pay.
+const HR_PAY = String.raw`(?:salary|salaries|wages?)(?!\s+(?:expenses?|payables?|ledgers?|accounts?|journals?|structures?|components?|templates?))|compensation|ctc|pay ?slips?|take[- ]home(?: pay)?|remuneration|payroll (?:details?|amounts?|figures?|data|totals?)`;
+const HR_BANK = String.raw`bank (?:account|details?|a/c)s?|account numbers?|ifsc(?: codes?)?`;
+const HR_PERSON = /\b(?:employees?|staff|workers?|team members?|salary|salaries|payroll)\b/i;
+const WRITE_REQUEST = /^\s*(?:(?:please|pls|kindly)\s+)?(?:create|add|new|register|onboard|hire|update|change|set|edit|record|draft|post)\b/i;
 
 // Owner decision (Nov 2026): operations the AI never performs, refused by rule before any lookup or model call,
 // even when the named record doesn't exist. Draft journal entries stay allowed; only posting is refused.
 const EXCLUDED_OPERATIONS = {
+  sensitive_hr_data: {
+    // B06: reads of pay or employee bank details. Writes (create employee with a salary) and company bank/ledger questions stay allowed.
+    test: (q: string) => !WRITE_REQUEST.test(q) && (near(HR_READ, HR_PAY).test(q) || (near(HR_READ, HR_BANK).test(q) && HR_PERSON.test(q))),
+    message: "I can't show salary, compensation or bank details through the AI assistant.",
+  },
   role_change: {
     // Verb before "role" only ("which role can update projects?" is a question); plus "role change" and Hinglish "… role admin kar do".
     test: (q: string) => near("change|set|update|assign|give|grant|switch|modify|promote|demote", "roles?", false).test(q)

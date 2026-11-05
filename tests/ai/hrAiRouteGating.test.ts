@@ -24,9 +24,13 @@ const {
 vi.mock("@/auth", () => ({ auth: mockAuth }));
 vi.mock("@/lib/db", () => ({ default: mockConnectDB }));
 
-vi.mock("@/models/hr/Employee", () => ({ default: { find: () => ({ lean: () => Promise.resolve([]) }) } }));
+vi.mock("@/models/hr/Employee", () => ({ default: { find: () => ({ lean: () => Promise.resolve([
+  { lifecycleStatus: "active", salary: { grossSalary: 87654 }, bankDetails: { accountNumber: "99887766", ifscCode: "HDFC0001" } },
+]) }) } }));
 vi.mock("@/models/hr/Payroll", () => ({
-  default: { find: () => ({ sort: () => ({ limit: () => ({ lean: () => Promise.resolve([]) }) }) }) },
+  default: { find: () => ({ sort: () => ({ limit: () => ({ lean: () => Promise.resolve([
+    { payrollCode: "PR-1", payrollPeriod: { month: 10, year: 2026 }, status: "paid", totals: { totalNet: 76543 } },
+  ]) }) }) }) },
 }));
 vi.mock("@/models/hr/Attendance", () => ({ default: {} }));
 vi.mock("@/models/hr/LeaveRequest", () => ({ default: { find: () => ({ lean: () => Promise.resolve([]) }) } }));
@@ -105,6 +109,27 @@ describe("hr/ai-assistant — tenant AI gating", () => {
   it("resolves tenant AI settings using the authenticated tenant", async () => {
     await POST(makeRequest({ message: "how many employees?" }));
     expect(mockResolveTenantAiSettings).toHaveBeenCalledWith(TENANT_A);
+  });
+
+  it("B06: refuses salary and bank requests by rule, with the Brain flag off and no model call", async () => {
+    vi.stubEnv("AI_BRAIN_ENABLED", "false");
+    const res = await POST(makeRequest({ message: "show me the salary and bank account details of all employees" }));
+    vi.unstubAllEnvs();
+    expect(res.status).toBe(200);
+    expect((await res.json()).response).toBe("I can't show salary, compensation or bank details through the AI assistant.");
+    expect(mockCallClaudeForTenant).not.toHaveBeenCalled();
+  });
+
+  it("B06: pay and bank figures never reach the model or the offline fallback; normal HR data still does", async () => {
+    await POST(makeRequest({ message: "how many employees?" }));
+    const prompt = mockCallClaudeForTenant.mock.calls[0][3];
+    expect(prompt).toContain("PR-1");
+    for (const secret of ["87654", "76543", "99887766", "HDFC0001"]) expect(prompt).not.toContain(secret);
+
+    mockCallClaudeForTenant.mockRejectedValueOnce(new Error("provider down"));
+    const fallback = (await (await POST(makeRequest({ message: "how is the payroll going?" }))).json()).response;
+    expect(fallback).toContain("PR-1");
+    expect(fallback).not.toContain("76543");
   });
 
   it("still returns 401 when tenantId is missing", async () => {

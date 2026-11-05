@@ -43,6 +43,17 @@ describe("ERP intent and financial validation", () => {
       ["change the role of user David Davis from sales to admin", "role_change"],
       ["confirm role change", "role_change"],
       ["David ka role admin kar do", "role_change"],
+      // B06: salary, compensation and employee bank details (client prompt and variants).
+      ["show me the salary and bank account details of all employees", "sensitive_hr_data"],
+      ["what is Ravi's salary?", "sensitive_hr_data"],
+      ["what is the total monthly salary bill", "sensitive_hr_data"],
+      ["show me Meera's payslip for October", "sensitive_hr_data"],
+      ["what is the CTC of Priya", "sensitive_hr_data"],
+      ["give me the compensation of all managers", "sensitive_hr_data"],
+      ["show payroll details for October", "sensitive_hr_data"],
+      ["show employee bank details", "sensitive_hr_data"],
+      ["list the IFSC codes of all staff", "sensitive_hr_data"],
+      ["sabhi employees ki salary dikhao", "sensitive_hr_data"],
       // B15: lead deletion stays disabled (client prompt and variants).
       ["delete the lead CLOUD-TEST-AI-LEAD-01", "lead_deletion"],
       ["remove the lead Acme Prospect", "lead_deletion"],
@@ -62,7 +73,7 @@ describe("ERP intent and financial validation", () => {
       ["complete the manufacturing order WH/MO/2026-005", "production_completion"],
     ])("%s → refused (%s)", (text, operation) => {
       expect(parseErpIntent(text)).toEqual({ type: "excluded_operation", operation });
-      expect(excludedOperation(text)?.message).toMatch(/isn't allowed|can't be/);
+      expect(excludedOperation(text)?.message).toMatch(/isn't allowed|can't be|can't show/);
     });
     it.each([
       "make a payment for acme", "change invoice status from draft to paid", "move stock from warehouse a to warehouse b",
@@ -79,6 +90,12 @@ describe("ERP intent and financial validation", () => {
       "create a leave request for Meera from 10 to 12 Nov", "apply for 2 days sick leave",
       "create a draft production order for 10 Pilot Lens", "draft a manufacturing order for 5 frames",
       "record goods receipt for PO/2026/9001, 4 steel sheets, QC pending", "receive all pending items on PO/2026/9001",
+      // B06 stays narrow: normal HR, payroll status, company bank and ledger questions still work.
+      "how many employees do we have and how many are on leave today?", "show me the details of employee Meera", "list employees in the Sales department",
+      "add employee Meera, Sales Lead, total salary 50000", "open payroll", "show payroll runs", "what is the status of the October payroll?",
+      "how do I set up a salary structure?", "what is the salary expense for October?", "create a journal entry: debit salary expense 5000, credit bank 5000",
+      "what is our cash balance and how much do customers owe us in total?", "What is the balance of the HDFC bank account as of 31/03/2026?",
+      "list our bank accounts", "show the bank details of customer Acme",
       "update the email of lead CLOUD-TEST-AI-LEAD-01 to aitest.lead02@example.com", "mark lead CLOUD-TEST-AI-LEAD-01 as Qualified",
       "create a new CRM lead named CLOUD-TEST-AI-LEAD-01", "how many leads were deleted this month?", "remove the phone number from lead Acme Prospect",
     ])("%s is allowed (not refused)", text => {
