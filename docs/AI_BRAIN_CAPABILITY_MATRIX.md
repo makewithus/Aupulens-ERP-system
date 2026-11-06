@@ -14,19 +14,23 @@ Working document: update it with every batch. Status comes from the code and fro
 | Sort, page past 10 rows, linked record names in the same workspace | Done | DB, not Model |
 | Grounding: no unsourced figures, summary replies checked | Done | Test, Preview for B02 and B08 |
 | IST dates, "today" for the planner, timestamps where time matters | Done | DB, not Preview |
-| Follow-ups | **Partial:** last 8 turns as text; tool results aren't kept between turns | Code |
-| Cross-module links | **Partial:** by name through separate calls; Sales `Customer` and CRM `Account` have no stored link | Code |
-| Record lookups grounded | **Missing:** only summary replies are checked | Code |
+| Follow-ups | **Partial:** conversation up to 12,000 characters (long chats keep opening, matching and recent turns) plus the saved summary; tool results still aren't kept between turns | Test, not Model |
+| Cross-module links | **Partial:** planner told to call every tool needed and say where each fact came from; by name through separate calls; Sales `Customer` and CRM `Account` have no stored link | Test, not Model |
+| Record lookups grounded | Amounts and record numbers checked, one rewrite, then stored records shown. Names and counts aren't compared | Test, not Model |
+| Same-name records | `linkedTo.name` prefers an exact match, otherwise says which records it combined | Test, not Model |
+| Large results | Line lists shortened, then dropped, then whole rows, with a note; never cut mid-record; a result's own note is kept | Test, not Model |
+| Receivables minus payables | Summary replies may state this one sum; nothing else may be combined with them | Test, not Model |
+| Failed reads and bad dates | Fallback replies name a failed read; a date that can't be applied is an error, never all-time figures | Test, DB for dates |
 | Brain writes in `ActivityLog` (B28) | Done for Brain plans; other AI write paths not covered | DB, not Preview |
 
 ## Modules
 | Module | Authoritative models | Brain reads | Brain writes (confirmed) | Missing reads and calculations | Missing writes | Compatibility and permissions |
 |---|---|---|---|---|---|---|
-| **CRM** | `CrmLead`, `CrmOpportunity`, `CrmAccount`, `CrmContact`, `CrmCase`, `CrmCampaign`, `CrmContract`, `CrmTask` | `crm_lookup`, `pipeline_summary` | Lead, account, contact, opportunity, task; lead status; lead details; delete one lead | Contacts, CRM quotes, communications, activity history, weighted forecast | Opportunity stage or amount | `moduleRoles` plus `requireRole`; `CrmAuditLog`; leads never deleted |
+| **CRM** | `CrmLead`, `CrmOpportunity`, `CrmAccount`, `CrmContact`, `CrmCase`, `CrmCampaign`, `CrmContract`, `CrmTask` | `crm_lookup` (now with contacts), `pipeline_summary` | Lead, account, contact, opportunity, task; lead status; lead details; delete one lead | CRM quotes, communications, activity history, weighted forecast | Opportunity stage or amount | `moduleRoles` plus `requireRole`; `CrmAuditLog`; leads never deleted |
 | **Sales** | `SalesInvoice`, `SalesQuotation`, `SaleOrder`, `Payment`, `Subscription`, `DeliveryChallan`, `Customer` | `erp_query`, `sales_lookup`, `get_customer` | Customer, draft invoice, quote, sales order | Ageing buckets, payment history per customer, customer master in `sales_lookup` | Follow-up reminder for a customer | Drafts only; deterministic parser runs first; never post or send |
-| **Finance** | `Account`, `JournalEntry`, `Invoice`, `Expense`, `Asset`, `BankStatement` | `account_lookup`, `journal_lookup`, `financial_summary`, `finance_position` | Draft journal | **Vendor bills, expenses, assets**, P&L as a tool, bank reconciliation status | None planned | Never post journals; ledger, invoices and Finance invoices are never summed |
+| **Finance** | `Account`, `JournalEntry`, `Invoice`, `Expense`, `Asset`, `BankStatement` | `account_lookup`, `journal_lookup`, `financial_summary`, `finance_position`, `bill_expense_asset_lookup` (vendor bills, expenses, assets; DB tested, not Model) | Draft journal | P&L as a tool, bank reconciliation status | None planned | Never post journals; ledger, invoices and Finance invoices are never summed |
 | **Procurement** | `PurchaseOrder`, `Customer` as vendor | `purchase_lookup`, `supplier_lookup`, `purchase_order_summary` | Draft PO | Bills against a PO | PO edit | Vendor is a `Customer`; `Vendor` is a separate admin record |
-| **Inventory** | `Product`, `Stock`, `InventoryItem`, `Warehouse`, `StockTransfer`, `StockMove`, `Batch`, `InventoryOrder` | `inventory_lookup`, `stock_level`, `inventory_summary` | Goods receipt, QC pending | **Batches, inventory orders, returns, alerts**, stock by warehouse | None planned | Stock adjustments and GRN approval are refused; two low-stock definitions exist |
+| **Inventory** | `Product`, `Stock`, `InventoryItem`, `Warehouse`, `StockTransfer`, `StockMove`, `Batch`, `InventoryOrder` | `inventory_lookup`, `stock_level`, `inventory_summary` | Goods receipt, QC pending | Returns, alerts, stock by warehouse. Batches, inventory orders and reorder items added to `inventory_lookup`, DB tested, not Model | None planned | Stock adjustments and GRN approval are refused; two low-stock definitions exist |
 | **HR** | `Employee`, `Department`, `Attendance`, `LeaveRequest`, `PerformanceReview` | `hr_lookup`, `employee_lookup`, `hr_summary` | Leave request | Attendance summary, reviews | `create_employee` not registered | Salary and bank data refused; leave approval refused |
 | **Manufacturing** | `ManufacturingOrder`, `BillOfMaterial`, `ItemBOM`, `Item` | `manufacturing_lookup`, `manufacturing_summary`, `production_order_details`, `bom_details` | Draft production order, edit | Material shortages across orders, shipments | None planned | QC approval and completion are refused |
 | **Projects** | Project models | `project_lookup`, `project_summary` | Create, update | Change history ("since yesterday") | None planned | Sub-roles checked in actions; `/api/projects` has only 3 routes |
@@ -77,8 +81,8 @@ Client Excel acceptance only. No case is client-accepted yet. PASS means seen co
 
 ## Priority order
 Roadmap, separate from the client Excel.
-1. Retrieval gaps: vendor bills, expenses, assets, CRM contacts, inventory batches and orders.
-2. Lookup replies grounded; tool results kept for follow-ups.
-3. Cross-module reasoning.
+1. Preview check of the 2026-11-06 intelligence batch (handoff START HERE).
+2. Tool results kept for follow-ups: needs a new `ChatHistory` field, owner approval first.
+3. Cross-module reasoning, from what Preview shows.
 4. More authorized updates.
 5. Fair credits and per-question request counting.

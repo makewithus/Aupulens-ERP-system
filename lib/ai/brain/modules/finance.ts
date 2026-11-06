@@ -4,14 +4,24 @@ import Customer from "@/models/sales/Customer";
 import Account from "@/models/finance/Account";
 import JournalEntry from "@/models/finance/JournalEntry";
 import Invoice from "@/models/finance/Invoice";
+import Expense from "@/models/finance/Expense";
+import Asset from "@/models/finance/Asset";
+import User from "@/models/auth/User";
 import { SalesInvoice } from "@/models/sales/SalesInvoice";
 import { buildAgedPartnerReport, buildPostedCashFlowTotals, buildPostedJournalReport } from "@/lib/accounting/reports";
 import { invoiceOutstandingExpression, issuedInvoiceFilter, unpaidInvoiceFilter } from "@/lib/sales/invoiceEligibility";
 import { DOCUMENT_STATUS, PAYMENT_STATE } from "@/lib/constants/statuses";
-import { businessDate } from "@/lib/accounting/reportDate";
+import { BUSINESS_TIMEZONE, businessDate, businessDayRange, isValidDateOnly } from "@/lib/accounting/reportDate";
 import { customerName, escapeRegex } from "@/lib/ai/erpQuery";
 import { lookupTool } from "../lookup";
 import { text, readResult, REF_NOTE, type BrainModule } from "../tools";
+
+/** Payables as `finance_position` counts them, so a bill list and the headline figure agree. */
+const openBills = () => ({
+  state: { $nin: [DOCUMENT_STATUS.DRAFT, DOCUMENT_STATUS.CANCELLED, DOCUMENT_STATUS.REJECTED] },
+  paymentState: { $in: [PAYMENT_STATE.NOT_PAID, PAYMENT_STATE.PARTIAL, PAYMENT_STATE.OVERDUE] },
+});
+const billBalance = { $ifNull: ["$amountResidual", 0] };
 
 /**
  * Finance & Purchasing reads and writes, gated like /api/finance/* (finance, admin).
@@ -108,6 +118,25 @@ export const finance: BrainModule = {
     },
   },
   read: {
+    bill_expense_asset_lookup: lookupTool("bill_expense_asset_lookup", "List, count, total or break down vendor bills (money we owe suppliers), expense claims and fixed assets. For vendor_bill, status open, unpaid or overdue totals the outstanding balance, matching the payables figure in finance_position; group by supplierId for who we owe most. Totals cover every status unless a status is given, so filter out drafts and rejected records when the question is about real spend. Assets show purchase value, not depreciated book value.", {
+      vendor_bill: { model: Invoice, filter: { moveType: "in_invoice" }, search: ["name", "migrationOriginalBillNumber"], statusField: "state",
+        statusGroups: {
+          open: { filter: openBills, amount: billBalance },
+          unpaid: { filter: openBills, amount: billBalance },
+          overdue: { filter: (now) => ({ ...openBills(), dueDate: { $lt: now } }), amount: billBalance },
+          paid: { filter: () => ({ paymentState: PAYMENT_STATE.PAID }) },
+        },
+        dateField: "invoiceDate", amountField: "amountTotal", sort: { invoiceDate: -1 },
+        fields: { number: "name", date: "invoiceDate", dueDate: "dueDate", total: "amountTotal", outstanding: "amountResidual", status: "state", paymentStatus: "paymentState" }, links: { supplierId: "partnerId" } },
+      expense: { model: Expense, search: ["description", "category"], statusField: "status", dateField: "expenseDate", amountField: "total", sort: { expenseDate: -1 },
+        fields: { description: "description", category: "category", total: "total", tax: "taxAmount", paidBy: "paidBy", date: "expenseDate", status: "status" }, links: { employeeId: "employeeId", accountId: "accountId" } },
+      asset: { model: Asset, search: ["name"], statusField: "status", dateField: "purchaseDate", amountField: "originalValue", sort: { purchaseDate: -1 },
+        fields: { name: "name", purchaseDate: "purchaseDate", purchaseValue: "originalValue", salvageValue: "salvageValue", method: "method", years: "durationYears", status: "status" } },
+    }, {
+      supplierId: { model: Customer, search: ["header.name", "header.displayName", "header.companyName"] },
+      employeeId: { model: User, search: ["name"] },
+      accountId: { model: Account, search: ["name", "accountName", "code"] },
+    }),
     purchase_lookup: lookupTool("purchase_lookup", "List, count or total purchase orders. Each order's lines show ordered (productQty) and received (receivedQty) quantities, so pending receipts are lines where received < ordered.", {
       purchase_order: { model: PurchaseOrder, search: ["name"], statusField: "status", statusGroups: { open: { filter: () => ({ status: { $nin: ["closed", "cancelled", "rejected"] } }) } }, dateField: "dateOrder", amountField: "totals.amountTotal", sort: { dateOrder: -1 },
         fields: { number: "name", date: "dateOrder", total: "totals.amountTotal", status: "status", lines: "orderLines" }, links: { supplierId: "partnerId" } },
@@ -283,7 +312,7 @@ export const finance: BrainModule = {
           payables: billCount ? money(bills[0]?.total ?? 0) : null,
           payableBills: bills[0]?.count ?? 0,
           ledgerPayables: ledger(ledgerOut),
-          asOf: now.toISOString().slice(0, 10),
+          asOf: businessDate(now),
         }]);
       },
     },
@@ -318,7 +347,7 @@ export const finance: BrainModule = {
     financial_summary: {
       spec: {
         name: "financial_summary",
-        description: "Get posted general ledger health and totals: total debits, total credits, whether the ledger is in balance, number of posted entries, and category totals (assets, liabilities, equity, income, expense).",
+        description: "Get posted general ledger health and totals: total debits, total credits, whether the ledger is in balance, number of posted entries, and category totals (assets, liabilities, equity, income, expense). Null totals mean nothing is posted for the period: say there is no data, not zero.",
         parameters: {
           type: "object",
           properties: {
@@ -329,25 +358,30 @@ export const finance: BrainModule = {
         },
       },
       async run(args, scope) {
-        const startDate = args.dateFrom ? new Date(String(args.dateFrom)) : undefined;
-        const endDate = args.dateTo ? new Date(String(args.dateTo)) : undefined;
+        const day = (value: unknown) => (typeof value === "string" && isValidDateOnly(value) ? value : "");
+        if ([args.dateFrom, args.dateTo].some((d) => d && !day(d))) return { error: "Dates must be real days in YYYY-MM-DD form." };
+        const dateTo = day(args.dateTo);
         const report = await buildPostedJournalReport({
           tenantId: scope.tenantId,
-          startDate: startDate && !Number.isNaN(startDate.getTime()) ? startDate : undefined,
-          endDate: endDate && !Number.isNaN(endDate.getTime()) ? endDate : undefined,
+          startDate: businessDayRange(day(args.dateFrom), "")?.$gte,
+          endDate: dateTo ? new Date(`${dateTo}T00:00:00.000Z`) : undefined,
+          endDateTimeZone: BUSINESS_TIMEZONE,
         });
+        const postedEntries = report.activity.postedEntryCount;
+        const posted = <T,>(value: T) => (postedEntries ? value : null); // nothing posted is no data, not a zero total
+        const money = (n: number) => posted(Math.round(n * 100) / 100);
         const row = {
           id: "financial_summary",
-          debitTotal: report.totals.debit,
-          creditTotal: report.totals.credit,
-          balanced: report.totals.balanced,
-          postedEntries: report.activity.postedEntryCount,
+          debitTotal: posted(report.totals.debit),
+          creditTotal: posted(report.totals.credit),
+          balanced: posted(report.totals.balanced),
+          postedEntries,
           latestPostedDate: businessDate(report.activity.latestPostedDate),
-          assetTotal: Math.round(report.asset.total * 100) / 100,
-          liabilityTotal: Math.round(report.liability.total * 100) / 100,
-          equityTotal: Math.round(report.equity.total * 100) / 100,
-          incomeTotal: Math.round(report.income.total * 100) / 100,
-          expenseTotal: Math.round(report.expense.total * 100) / 100,
+          assetTotal: money(report.asset.total),
+          liabilityTotal: money(report.liability.total),
+          equityTotal: money(report.equity.total),
+          incomeTotal: money(report.income.total),
+          expenseTotal: money(report.expense.total),
         };
         return readResult("financial_summary", [row]);
       },

@@ -505,6 +505,8 @@ export function parseErpIntent(text: string, now = new Date(), context?: ErpInte
   // B09 / B18: finance and stock-value questions only name a customer or product; a record list can't answer them, so the Brain does.
   if (entity === "customer" && /\b(?:cash|bank balance|receivables?|payables?|owes?|baaki|bakaya)\b/i.test(q)) return null;
   if (entity === "product" && /\b(?:stock|inventory) value\b|\bvalue of (?:the |our )?(?:stock|inventory)\b/i.test(q)) return null;
+  // Inventory orders and batches are their own records on inventory_lookup, not product searches.
+  if (entity === "product" && /\binventory orders?\b|\bbatch(?:es)?\b/i.test(q)) return null;
 
   const query: Partial<ErpQuery> = { entity, operation: /\b(?:how many|count|number of)\b/i.test(q) ? "count" : "search" };
   if (entity === "invoice") {

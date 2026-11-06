@@ -39,7 +39,7 @@ export const crm: BrainModule = {
         }]);
       },
     },
-    crm_lookup: lookupTool("crm_lookup", "List, count or total CRM leads, opportunities (deals), accounts, cases, campaigns, contracts and tasks. For opportunities, status open means every stage except Closed Won and Closed Lost.", {
+    crm_lookup: lookupTool("crm_lookup", "List, count or total CRM leads, opportunities (deals), accounts, contacts (people at an account), cases, campaigns, contracts and tasks. For opportunities, status open means every stage except Closed Won and Closed Lost.", {
       lead: { model: CrmLead, search: ["lead_name", "company_name", "email", "phone"], statusField: "status", dateField: "createdAt",
         fields: { name: "lead_name", company: "company_name", email: "email", phone: "phone", status: "status", score: "lead_score", source: "source", nextFollowUp: "next_followup_date" },
         links: { campaignId: "campaign_id", accountId: "converted_account_id", opportunityId: "converted_opportunity_id" } },
@@ -48,6 +48,8 @@ export const crm: BrainModule = {
         links: { accountId: "account_id", leadId: "lead_id", campaignId: "campaign_id" } },
       account: { model: CrmAccount, search: ["company_name", "industry"], statusField: "status", dateField: "createdAt",
         fields: { name: "company_name", type: "type", industry: "industry", status: "status", segment: "segment", health: "account_health_score" } },
+      contact: { model: CrmContact, search: ["first_name", "last_name", "email", "designation", "department"], dateField: "createdAt",
+        fields: { firstName: "first_name", lastName: "last_name", designation: "designation", department: "department", email: "email", mobile: "mobile", buyingRole: "role_in_buying", primary: "is_primary", decisionMaker: "is_decision_maker" }, links: { accountId: "account_id" } },
       case: { model: CrmCase, search: ["case_number", "title"], statusField: "status", dateField: "createdAt",
         fields: { number: "case_number", title: "title", severity: "severity", status: "status", slaBreached: "sla_breached" }, links: { accountId: "account_id" } },
       campaign: { model: CrmCampaign, search: ["campaign_name", "campaign_code"], statusField: "status", dateField: "start_date", amountField: "budget",

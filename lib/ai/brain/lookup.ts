@@ -1,7 +1,7 @@
 import mongoose from "mongoose";
 import { escapeRegex } from "@/lib/ai/erpQuery";
 import { BUSINESS_TIMEZONE, businessDate, businessDayRange, businessTimestamp, isValidDateOnly } from "@/lib/accounting/reportDate";
-import { text, readResult, type ReadRow, type ReadTool } from "./tools";
+import { text, readResult, type ReadResult, type ReadRow, type ReadTool } from "./tools";
 
 /**
  * Generic, tenant-scoped record lookup that module files configure per record type. It only reads: the model,
@@ -86,6 +86,9 @@ export function lookupTool(name: string, description: string, entities: Record<s
       const query: Record<string, unknown> = { ...spec.filter, tenantId: scope.tenantId }; // always scoped to the user's own workspace
       const rxOf = (s: unknown) => ({ $regex: escapeRegex(String(s).slice(0, 100)), $options: "i" });
       let statusGroup: StatusGroup | undefined;
+      let ambiguity: string | undefined;
+      /** Every answer that combines several same-named records has to say so, or the total reads as one record's. */
+      const noted = <T extends { note?: string }>(result: T) => (ambiguity ? { ...result, note: [ambiguity, result.note].filter(Boolean).join(" ") } : result);
       if (args.name) {
         // The whole phrase in one field (as before), or, for several words, every word in some searched field, so a
         // full name like "Meera Shah" matches records that keep first and last names apart.
@@ -102,10 +105,12 @@ export function lookupTool(name: string, description: string, entities: Record<s
         if (match) query[spec.statusField!] = match;
         else Object.assign(query, statusGroup!.filter(new Date()));
       }
-      if (spec.dateField && (args.dateFrom || args.dateTo)) {
+      if (args.dateFrom || args.dateTo) {
+        // A date that can't be applied must not quietly turn a period's figures into all-time figures.
+        if (!spec.dateField) return { error: `${args.entity} records can't be filtered by date.` };
         const dateOnly = (s: unknown) => (typeof s === "string" && isValidDateOnly(s) ? s : "");
-        const range = businessDayRange(dateOnly(args.dateFrom), dateOnly(args.dateTo));
-        if (range) query[spec.dateField] = range;
+        if ([args.dateFrom, args.dateTo].some((d) => d && !dateOnly(d))) return { error: "Dates must be real days in YYYY-MM-DD form." };
+        query[spec.dateField] = businessDayRange(dateOnly(args.dateFrom), dateOnly(args.dateTo));
       }
       if (args.linkedTo?.field) {
         const path = spec.links?.[args.linkedTo.field];
@@ -117,9 +122,15 @@ export function lookupTool(name: string, description: string, entities: Record<s
           const target = targets[args.linkedTo.field];
           if (!target || !args.linkedTo.name) return { error: `Give linkedTo.id (from an earlier lookup)${target ? " or linkedTo.name" : ""}.` };
           // Resolved inside the user's own workspace only.
-          const ids = await target.model.find({ tenantId: scope.tenantId, $or: target.search.map((f) => ({ [f]: rxOf(args.linkedTo.name) })) }).select("_id").limit(25).maxTimeMS(5000).lean();
-          if (!ids.length) return { error: `No ${args.linkedTo.field.replace(/Id$/, "")} matching "${String(args.linkedTo.name).slice(0, 100)}" was found.` };
-          query[path] = { $in: ids.map((d: any) => d._id) };
+          const asked = String(args.linkedTo.name).slice(0, 100);
+          const matches: any[] = await target.model.find({ tenantId: scope.tenantId, $or: target.search.map((f) => ({ [f]: rxOf(asked) })) }).select(target.search.join(" ")).limit(25).maxTimeMS(5000).lean();
+          if (!matches.length) return { error: `No ${args.linkedTo.field.replace(/Id$/, "")} matching "${asked}" was found.` };
+          // The exact name means that record, not everything containing it.
+          const exact = matches.filter((d) => target.search.some((f) => String(get(d, f) ?? "").trim().toLowerCase() === asked.trim().toLowerCase()));
+          const chosen = exact.length ? exact : matches;
+          const label = (d: any) => String(target.search.map((f) => get(d, f)).find(Boolean) ?? "Unnamed");
+          if (chosen.length > 1) ambiguity = `"${asked}" matched ${chosen.length === 25 ? "at least 25" : chosen.length} different records (${chosen.slice(0, 5).map(label).join(", ")}); this result combines them.`;
+          query[path] = { $in: chosen.map((d) => d._id) };
         }
       }
 
@@ -127,7 +138,7 @@ export function lookupTool(name: string, description: string, entities: Record<s
       if (args.operation === "sum") {
         if (!amount) return { error: `${args.entity} records have no amount to total.` };
         const [agg] = await spec.model.aggregate([{ $match: query }, { $group: { _id: null, sum: { $sum: amount }, total: { $sum: 1 } } }]).option({ maxTimeMS: 5000 });
-        return readResult(args.entity, [], agg?.total ?? 0, { sum: agg?.sum ?? 0 });
+        return noted(readResult(args.entity, [], agg?.total ?? 0, { sum: agg?.sum ?? 0 }));
       }
       if (args.operation === "group") {
         const by = String(args.groupBy ?? "");
@@ -146,10 +157,10 @@ export function lookupTool(name: string, description: string, entities: Record<s
           count: g.count,
           ...(amount ? { amount: Math.round(g.amount * 100) / 100 } : {}),
         }));
-        return { entity: args.entity, total: groups.length, rows, truncated: groups.length > shown.length, ...(amount ? { sum: Math.round(groups.reduce((n: number, g: any) => n + g.amount, 0) * 100) / 100 } : {}) };
+        return noted<ReadResult>({ entity: args.entity, total: groups.length, rows, truncated: groups.length > shown.length, ...(amount ? { sum: Math.round(groups.reduce((n: number, g: any) => n + g.amount, 0) * 100) / 100 } : {}) });
       }
       const total = await spec.model.countDocuments(query).maxTimeMS(5000);
-      if (args.operation === "count") return readResult(args.entity, [], total);
+      if (args.operation === "count") return noted(readResult(args.entity, [], total));
       const paths = [...Object.values(spec.fields), ...Object.values(spec.links ?? {})];
       const offset = Number.isInteger(args.offset) && args.offset > 0 ? args.offset : 0;
       const sort = SORTS.includes(args.sortBy) ? sortFor(spec, args.sortBy) : spec.sort ?? { createdAt: -1 };
@@ -172,7 +183,7 @@ export function lookupTool(name: string, description: string, entities: Record<s
       const result = readResult(args.entity, rows, total);
       if (offset) result.truncated = offset + rows.length < total;
       if (!total && args.name && spec.links) result.note = `No ${args.entity} matched "${String(args.name).slice(0, 100)}" in its own fields (${spec.search.join(", ")}). To filter by a related record's name, use linkedTo {field, name}.`;
-      return result;
+      return noted(result);
     },
   };
 }

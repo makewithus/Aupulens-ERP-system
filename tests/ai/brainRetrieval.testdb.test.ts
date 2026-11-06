@@ -15,6 +15,15 @@ import JournalEntry from "@/models/finance/JournalEntry";
 import CrmOpportunity from "@/models/crm/Opportunity";
 import CrmAccount from "@/models/crm/Account";
 import ManufacturingOrder from "@/models/manufacturing/ManufacturingOrder";
+import Invoice from "@/models/finance/Invoice";
+import Expense from "@/models/finance/Expense";
+import Asset from "@/models/finance/Asset";
+import Account from "@/models/finance/Account";
+import User from "@/models/auth/User";
+import CrmContact from "@/models/crm/Contact";
+import Batch from "@/models/inventory/Batch";
+import InventoryOrder from "@/models/inventory/InventoryOrder";
+import InventoryItem from "@/models/inventory/InventoryItem";
 import { runReadTool, allowlistArgs, READ_TOOLS } from "@/lib/ai/brain/catalogue";
 
 const run = process.env.QA_RUN_DB_TESTS === "1";
@@ -204,6 +213,139 @@ describe.skipIf(!run)("shared lookup engine on a real database", () => {
       expect(entities).toContain("production_order");
       expect(entities).not.toContain("work_order");
       expect(READ_TOOLS.manufacturing_lookup.spec.description).toMatch(/production_order is EVERY manufacturing order or work order/);
+    });
+  });
+
+  describe("records added to the lookups", () => {
+    const employee = oid(), expenseAccount = oid(), nimbus = oid(), foreignAccount = oid();
+    const bill = (name: string, partnerId: unknown, state: string, paymentState: string, amountTotal: number, amountResidual: number, dueDate: Date, over: object = {}) =>
+      raw(Invoice, { tenantId: ALPHA, name, moveType: "in_invoice", partnerId, state, paymentState, amountTotal, amountResidual, dueDate, invoiceDate: past, ...over });
+
+    beforeAll(async () => {
+      await raw(Customer, { tenantId: ALPHA, header: { name: "Acme Traders" } });
+      await raw(Customer, { tenantId: ALPHA, header: { name: "Orbit North" } });
+      await raw(Customer, { tenantId: ALPHA, header: { name: "Orbit South" } });
+      await bill("BILL-1", acme, "posted", "not_paid", 400, 250, past); // overdue
+      await bill("BILL-2", zenith, "posted", "partial", 300, 100, future);
+      await bill("BILL-3", acme, "draft", "not_paid", 8888, 8888, past); // a draft isn't a liability
+      await bill("BILL-4", zenith, "posted", "paid", 500, 0, past);
+      await bill("OUT-1", acme, "posted", "not_paid", 40, 40, past, { moveType: "out_invoice" }); // a customer invoice, not a bill
+      await bill("BILL-F", foreign, "posted", "not_paid", 999999, 999999, past, { tenantId: BRAVO });
+
+      await raw(User, { _id: employee, tenantId: ALPHA, name: "Meera Shah", email: "m@alpha.test" });
+      await raw(Account, { _id: expenseAccount, tenantId: ALPHA, name: "Travel", code: "6100" });
+      const expense = (description: string, total: number, status: string, expenseDate: string, tenantId = ALPHA) =>
+        raw(Expense, { tenantId, description, category: "Travel", total, taxAmount: 0, paidBy: "employee", employeeId: employee, accountId: expenseAccount, expenseDate: new Date(expenseDate), status, notes: "PRIVATE-NOTE" });
+      await expense("Flight", 700, "approved", "2026-03-31T18:30:00.000Z"); // 1 April in IST
+      await expense("Hotel", 300, "draft", "2026-03-31T18:29:00.000Z"); // still 31 March in IST
+      await expense("Foreign", 999999, "approved", "2026-04-02T00:00:00.000Z", BRAVO);
+      await raw(Asset, { tenantId: ALPHA, name: "Lathe", purchaseDate: past, originalValue: 5000, salvageValue: 100, method: "linear", durationYears: 5, status: "posted" });
+      await raw(Asset, { tenantId: BRAVO, name: "Foreign Lathe", purchaseDate: past, originalValue: 999999, salvageValue: 0, method: "linear", durationYears: 5, status: "posted" });
+
+      await raw(CrmAccount, { _id: nimbus, tenantId: ALPHA, company_name: "Nimbus Works" });
+      await raw(CrmAccount, { _id: foreignAccount, tenantId: BRAVO, company_name: "Bravo Works" });
+      await raw(CrmContact, { tenantId: ALPHA, first_name: "Asha", last_name: "Rao", email: "asha@nimbus.test", designation: "CFO", account_id: nimbus, is_decision_maker: true, is_primary: true });
+      await raw(CrmContact, { tenantId: BRAVO, first_name: "Asha", last_name: "Foreign", email: "asha@bravo.test", account_id: foreignAccount });
+
+      const batch = (batchNumber: string, expiryDate: string, tenantId = ALPHA) => raw(Batch, { tenantId, batchNumber, lotNumber: `L-${batchNumber}`, itemCode: "I1", itemName: "Resin", quantity: 5, manufactureDate: past, expiryDate: new Date(expiryDate), warehouse: "Main", status: "active" });
+      await batch("BT-1", "2026-12-15T00:00:00.000Z");
+      await batch("BT-2", "2027-06-01T00:00:00.000Z");
+      await batch("BT-F", "2026-12-15T00:00:00.000Z", BRAVO);
+      const order = (orderNumber: string, totalAmount: number, status: string, tenantId = ALPHA) => raw(InventoryOrder, { tenantId, orderNumber, customerName: "Rao Stores", orderDate: past, expectedDeliveryDate: future, items: [{ itemCode: "I1", itemName: "Resin", quantity: 2 }], totalAmount, status, warehouse: "Main", customerEmail: "PRIVATE@x.test" });
+      await order("IO-1", 1200, "approved");
+      await order("IO-2", 800, "draft");
+      await order("IO-F", 999999, "approved", BRAVO);
+      const item = (name: string, quantity: number, reorderLevel: number, tenantId = ALPHA) => raw(InventoryItem, { tenantId, name, itemCode: name, category: "Raw", quantity, unit: "kg", reorderLevel, warehouse: "Main", status: "in-stock" });
+      await item("Low", 2, 5);
+      await item("AtLevel", 5, 5);
+      await item("Plenty", 50, 5);
+      await item("ForeignLow", 1, 5, BRAVO);
+    }, 60_000);
+
+    it("open vendor bills total the outstanding balance and equal finance_position payables", async () => {
+      const open = await read("bill_expense_asset_lookup", { entity: "vendor_bill", operation: "sum", status: "open" });
+      expect([open.total, open.sum]).toEqual([2, 350]);
+      const position = (await read("finance_position", {})).rows[0];
+      expect(position).toMatchObject({ payables: 350, payableBills: 2 });
+    });
+
+    it("overdue bills go by due date, and customer invoices are never bills", async () => {
+      const overdue = await read("bill_expense_asset_lookup", { entity: "vendor_bill", status: "overdue" });
+      expect(overdue.rows.map((b: any) => b.number)).toEqual(["BILL-1"]);
+      const all = await read("bill_expense_asset_lookup", { entity: "vendor_bill", operation: "count" });
+      expect(all.total).toBe(4);
+    });
+
+    it("ranks who we owe from balances, and names suppliers inside the workspace only", async () => {
+      const r = await read("bill_expense_asset_lookup", { entity: "vendor_bill", operation: "group", groupBy: "supplierId", status: "open" });
+      expect(r.rows.map((g: any) => [g.group, g.amount])).toEqual([["Acme", 250], ["Zenith", 100]]);
+      expect(JSON.stringify(r)).not.toContain("Secret");
+    });
+
+    it("an exact supplier name means that supplier, a partial one says what it combined", async () => {
+      const exact = await read("bill_expense_asset_lookup", { entity: "vendor_bill", operation: "sum", status: "open", linkedTo: { field: "supplierId", name: "acme" } });
+      expect([exact.sum, exact.note]).toEqual([250, undefined]);
+      const partial = await read("bill_expense_asset_lookup", { entity: "vendor_bill", operation: "sum", status: "open", linkedTo: { field: "supplierId", name: "Orbit" } });
+      expect(partial.total).toBe(0);
+      expect(partial.note).toMatch(/matched 2 different records \(Orbit North, Orbit South\)/);
+    });
+
+    it("a linked name or id from another workspace finds nothing", async () => {
+      expect((await read("bill_expense_asset_lookup", { entity: "vendor_bill", linkedTo: { field: "supplierId", name: "Bravo Secret" } })).error).toMatch(/No supplier/);
+      expect((await read("bill_expense_asset_lookup", { entity: "vendor_bill", linkedTo: { field: "supplierId", id: String(foreign) } })).total).toBe(0);
+    });
+
+    it("expenses use India days, and leave out notes", async () => {
+      const april = await read("bill_expense_asset_lookup", { entity: "expense", operation: "sum", dateFrom: "2026-04-01", dateTo: "2026-04-30" });
+      expect([april.total, april.sum]).toEqual([1, 700]);
+      const list = await read("bill_expense_asset_lookup", { entity: "expense", linkedTo: { field: "employeeId", name: "Meera Shah" } });
+      expect(list.total).toBe(2);
+      expect(JSON.stringify(list)).not.toContain("PRIVATE-NOTE");
+    });
+
+    it("assets show purchase value in this workspace only", async () => {
+      expect(await read("bill_expense_asset_lookup", { entity: "asset", operation: "sum" })).toMatchObject({ total: 1, sum: 5000 });
+    });
+
+    it("contacts are found by full name and by account, in this workspace only", async () => {
+      const byName = await read("crm_lookup", { entity: "contact", name: "Asha Rao" });
+      expect(byName.rows.map((c: any) => [c.email, c.designation, c.decisionMaker])).toEqual([["asha@nimbus.test", "CFO", true]]);
+      expect((await read("crm_lookup", { entity: "contact", linkedTo: { field: "accountId", name: "Nimbus Works" } })).total).toBe(1);
+      expect((await read("crm_lookup", { entity: "contact", operation: "count" })).total).toBe(1);
+    });
+
+    it("batches filter by expiry, in this workspace only", async () => {
+      const r = await read("inventory_lookup", { entity: "batch", dateFrom: "2026-12-01", dateTo: "2026-12-31" });
+      expect(r.rows.map((b: any) => b.number)).toEqual(["BT-1"]);
+    });
+
+    it("inventory orders total by status and leave out customer email", async () => {
+      expect(await read("inventory_lookup", { entity: "inventory_order", operation: "sum", status: "approved" })).toMatchObject({ total: 1, sum: 1200 });
+      expect(JSON.stringify(await read("inventory_lookup", { entity: "inventory_order" }))).not.toContain("PRIVATE");
+    });
+
+    it("reorder compares each item with its own level, at or below it", async () => {
+      const r = await read("inventory_lookup", { entity: "item", status: "reorder" });
+      expect(r.rows.map((i: any) => i.name).sort()).toEqual(["AtLevel", "Low"]);
+    });
+
+    it("roles outside the module are refused the new reads", async () => {
+      await expect(read("bill_expense_asset_lookup", { entity: "expense" }, ALPHA, "hr")).rejects.toThrow(/role/i);
+      await expect(read("bill_expense_asset_lookup", { entity: "vendor_bill" }, ALPHA, "sales")).rejects.toThrow(/role/i);
+      await expect(read("inventory_lookup", { entity: "batch" }, ALPHA, "hr")).rejects.toThrow(/role/i);
+      await expect(read("crm_lookup", { entity: "contact" }, ALPHA, "finance")).rejects.toThrow(/role/i);
+    });
+
+    it("a bad date is an error, not all-time figures", async () => {
+      expect((await read("bill_expense_asset_lookup", { entity: "expense", operation: "sum", dateFrom: "April 2026" })).error).toMatch(/YYYY-MM-DD/);
+    });
+
+    it("financial_summary has real figures for a posted period and no data for an empty one", async () => {
+      const withEntries = (await read("financial_summary", {})).rows[0];
+      expect(withEntries.postedEntries).toBe(1);
+      expect(withEntries.debitTotal).toBe(0); // one posted entry whose lines carry no account: a real zero, not missing data
+      const empty = (await read("financial_summary", { dateFrom: "2020-01-01", dateTo: "2020-01-31" })).rows[0];
+      expect(empty).toMatchObject({ postedEntries: 0, debitTotal: null, incomeTotal: null, expenseTotal: null, balanced: null });
     });
   });
 

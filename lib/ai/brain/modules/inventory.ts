@@ -4,6 +4,8 @@ import Warehouse from "@/models/inventory/Warehouse";
 import InventoryItem from "@/models/inventory/InventoryItem";
 import StockTransfer from "@/models/inventory/StockTransfer";
 import StockMove from "@/models/inventory/StockMove";
+import Batch from "@/models/inventory/Batch";
+import InventoryOrder from "@/models/inventory/InventoryOrder";
 import { getOnHandQuantity } from "@/lib/inventory/stockGuard";
 import { escapeRegex } from "@/lib/ai/erpQuery";
 import { DOCUMENT_STATUS } from "@/lib/constants/statuses";
@@ -88,13 +90,17 @@ export const inventory: BrainModule = {
         return readResult("inventory_summary", [{ id: "inventory_summary", productCount, stockValue: totalValue, lowStockCount, lowStockThreshold: LOW_STOCK_THRESHOLD, lowestProducts }]);
       },
     },
-    inventory_lookup: lookupTool("inventory_lookup", "List or count products, warehouses, inventory items (with reorder levels), goods receipts, deliveries, internal transfers and stock moves.", {
+    inventory_lookup: lookupTool("inventory_lookup", "List or count products, warehouses, inventory items (with reorder levels), goods receipts, deliveries, internal transfers, stock moves, batches and inventory orders. For items, status reorder means quantity at or below the reorder level. Date filters on batches use the expiry date.", {
       product: { model: Product, search: ["header.name", "tab_general_information.default_code"], statusField: "status", dateField: "createdAt",
         fields: { name: "header.name", code: "tab_general_information.default_code", salePrice: "tab_general_information.list_price", cost: "tab_general_information.standard_price", canBePurchased: "header.purchase_ok", status: "status" } },
       warehouse: { model: Warehouse, search: ["name", "warehouseCode", "location"], statusField: "status", dateField: "createdAt",
         fields: { name: "name", code: "warehouseCode", location: "location", type: "type", capacity: "capacity", utilization: "currentUtilization", manager: "manager" } },
-      item: { model: InventoryItem, search: ["name", "itemCode", "category"], statusField: "status", dateField: "lastRestocked",
+      item: { model: InventoryItem, search: ["name", "itemCode", "category"], statusField: "status", statusGroups: { reorder: { filter: () => ({ $expr: { $lte: ["$quantity", "$reorderLevel"] } }) } }, dateField: "lastRestocked",
         fields: { name: "name", code: "itemCode", category: "category", quantity: "quantity", unit: "unit", reorderLevel: "reorderLevel", warehouse: "warehouse", status: "status" } },
+      batch: { model: Batch, search: ["batchNumber", "lotNumber", "itemCode", "itemName", "supplier"], statusField: "status", dateField: "expiryDate",
+        fields: { number: "batchNumber", lot: "lotNumber", itemCode: "itemCode", item: "itemName", quantity: "quantity", manufactured: "manufactureDate", expiry: "expiryDate", warehouse: "warehouse", status: "status", supplier: "supplier" } },
+      inventory_order: { model: InventoryOrder, search: ["orderNumber", "customerName", "trackingNumber"], statusField: "status", dateField: "orderDate", amountField: "totalAmount", sort: { orderDate: -1 },
+        fields: { number: "orderNumber", customer: "customerName", date: "orderDate", expectedDelivery: "expectedDeliveryDate", total: "totalAmount", status: "status", warehouse: "warehouse", tracking: "trackingNumber", items: "items" } },
       receipt: transfer("incoming"),
       delivery: transfer("outgoing"),
       internal_transfer: transfer("internal"),

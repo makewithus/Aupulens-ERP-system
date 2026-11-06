@@ -34,10 +34,10 @@ export function hasUnsourcedFigures(reply: string, sources: string[]) {
 }
 
 // Words that start sentences or name the record type. Anything else capitalised must come from the tool's output.
-const PROSE = new Set("you your yours we our the this that these those there here have has are is was were and but for with from by of in on at to as it its all any no not none some total overall currently current across only out which most orders order purchase value values status statuses breakdown summary vendor vendors supplier suppliers amount amounts count open opportunities opportunity deals deal pipeline stage stages cash receivables payables customers customer invoices invoice inventory stock products product low unlinked ledger posted".split(" "));
+const PROSE = new Set("you your yours we our the this that these those there here have has are is was were and but for with from by of in on at to as it its all any no not none some total overall currently current across only out which most orders order purchase value values status statuses breakdown summary vendor vendors supplier suppliers amount amounts count open opportunities opportunity deals deal pipeline stage stages cash receivables payables customers customer invoices invoice inventory stock products product low unlinked ledger posted net difference position minus".split(" "));
 
-function isGrounded(reply: string, evidence: string, english: boolean) {
-  const known = allOf(evidence);
+function isGrounded(reply: string, evidence: string, english: boolean, derived: number[] = []) {
+  const known = [...allOf(evidence), ...derived];
   if (allOf(reply).some((n) => !near(n, known))) return false;
   if (!english) return true; // capitals mean names only in English ("Aapke paas…"); figures are still checked above
   const lower = evidence.toLowerCase();
@@ -48,19 +48,85 @@ function isGrounded(reply: string, evidence: string, english: boolean) {
 /** Rupee amounts in Indian digit grouping, however the model wrote them: ₹112,200,000 becomes ₹11,22,00,000. */
 export const indianMoney = (reply: string) => reply.replace(/₹\s?(\d+(?:,\d+)*(?:\.\d+)?)/g, (_all, amount) => currency(Number(amount.replace(/,/g, ""))));
 
+type Work = { tool: string; result: unknown }[];
+type Result = { entity?: string; total?: number; sum?: number; note?: string; rows?: Record<string, unknown>[] };
+const readsOf = (work: Work) => work.filter((w) => !(w.result as { proposedStep?: number })?.proposedStep);
+const isNumber = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+
+/** Reported beside receivables and payables, never added to them: a reply may state these, but not derive anything from them. */
+const REPORTED_APART = new Set(["financeInvoiceReceivables", "ledgerReceivables", "ledgerPayables"]);
+
+/** Money the model may fairly work out itself: a column's total, the average a sum covers, and the sum or difference of two headline figures. */
+function derivedMoney(reads: Work) {
+  const headline: number[] = [];
+  const averages: number[] = [];
+  for (const { result } of reads) {
+    const { rows = [], sum, total } = (result ?? {}) as Result;
+    if (isNumber(sum)) headline.push(sum);
+    if (isNumber(sum) && total) averages.push(sum / total);
+    const columns = new Map<string, number>();
+    for (const row of rows) for (const [key, value] of Object.entries(row)) if (isNumber(value) && !REPORTED_APART.has(key)) columns.set(key, (columns.get(key) ?? 0) + value);
+    headline.push(...columns.values());
+  }
+  return [...headline, ...averages, ...headline.flatMap((a, i) => headline.slice(i + 1).flatMap((b) => [a + b, a - b, b - a]))];
+}
+
+/** INV-0042, PO/2026/0001, QUO-000001: a document number is a record, so it must come from somewhere. */
+const RECORD_NUMBER = /\b(?!(?:JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC|FY)\b)[A-Z]{2,5}[-/]\d[\w/-]*/g;
+
 /**
- * A turn answered only by summary tools must state only what they returned, otherwise the tools' own wording replaces
- * the reply. Turns using record lookups pass through: there the model may legitimately total or compare rows.
- * shortcut: lookup turns aren't checked, extend once lookups carry totals the reply can be compared with.
+ * Does a lookup turn's reply state only amounts and record numbers that the results, the user or the conversation
+ * supplied, or that follow directly from them? Summary-only turns have their own, stricter check in groundedReply.
+ * shortcut: names and counts aren't compared because prose and derived counts ("3 of them overdue") read like facts, extend if Preview shows invented names.
  */
-export function groundedReply(reply: string, work: { tool: string; result: unknown }[], question: string) {
-  const reads = work.filter((w) => !(w.result as { proposedStep?: number })?.proposedStep);
-  if (!reads.length || !reads.every((r) => SUMMARY_REPLY_TOOLS.has(r.tool))) return reply;
+export function lookupReplyGrounded(reply: string, work: Work, sources: string[]) {
+  const reads = readsOf(work);
+  if (!reads.length || reads.every((r) => SUMMARY_REPLY_TOOLS.has(r.tool))) return true;
+  const text = [...sources, JSON.stringify(reads.map((r) => r.result))].join(" ");
+  const lower = text.toLowerCase();
+  if ([...reply.matchAll(RECORD_NUMBER)].some(([number]) => !lower.includes(number.toLowerCase()))) return false;
+  const known = allOf(text);
+  const unknown = figures(reply).money.filter((n) => !near(n, known));
+  if (!unknown.length) return true;
+  // Tighter than `near`: with this many combinations a wide margin would let almost any figure through.
+  const derived = derivedMoney(reads);
+  return unknown.every((n) => derived.some((d) => Math.abs(d - n) <= Math.max(1, Math.abs(d) * 0.0005)));
+}
+
+/** Receivables minus payables, the one sum a summary turn may state. Cash, ledger and Finance invoice figures stay out: they are never combined with these. */
+function netPosition(reads: Work) {
+  const row = (reads.findLast((r) => r.tool === "finance_position")?.result as Result | undefined)?.rows?.[0];
+  return isNumber(row?.receivables) && isNumber(row?.payables) ? [Math.abs(row.receivables - row.payables)] : [];
+}
+
+/** A fallback built from the reads that worked has to say which ones didn't. A tool that worked on a later try doesn't count. */
+function failureNote(reads: Work) {
+  const latest = new Map(reads.map((r) => [r.tool, r.result as { error?: string }]));
+  const failed = [...latest].filter(([, result]) => result?.error).map(([tool]) => tool.replaceAll("_", " "));
+  return failed.length ? `\n\nI couldn't read ${failed.join(", ")}, so that part is missing.` : "";
+}
+
+/** The records as stored, for when the model's wording can't be trusted. Link ids are left out: users see names. */
+function recordsReply(reads: Work) {
+  const parts = reads.flatMap(({ result }) => {
+    const { entity, total, sum, rows = [], note } = (result ?? {}) as Result;
+    if (!entity) return [];
+    const lines = rows.map((row) => `- ${Object.entries(row).filter(([k, v]) => k !== "id" && !k.endsWith("Id") && (typeof v === "string" || isNumber(v))).map(([k, v]) => `${k}: ${v}`).join(", ")}`);
+    return [[`${entity.replaceAll("_", " ")}: ${total ?? rows.length} record(s)${total !== 0 && isNumber(sum) ? `, total ${currency(sum)}` : ""}`, ...(note ? [note] : []), ...lines].join("\n")];
+  });
+  return parts.length ? `I couldn't confirm my summary against your records, so here is what they show:\n\n${parts.join("\n\n")}${failureNote(reads)}` : UNVERIFIED_REPLY;
+}
+
+/** A turn answered only by summary tools must state only what they returned, otherwise the tools' own wording replaces the reply. A lookup turn that fails lookupReplyGrounded shows the records themselves. */
+export function groundedReply(reply: string, work: Work, question: string, sources: string[] = [question]) {
+  const reads = readsOf(work);
+  if (!reads.length) return reply;
+  if (!reads.every((r) => SUMMARY_REPLY_TOOLS.has(r.tool))) return lookupReplyGrounded(reply, work, sources) ? reply : recordsReply(reads);
   // B18: with nothing in stock the figures must be stated exactly, so the model's wording can't drop one or imply health.
   const stock = reads.length === 1 && reads[0].tool === "inventory_summary" ? (reads[0].result as { rows?: Record<string, unknown>[] })?.rows?.[0] : undefined;
   if (stock && !stock.productCount) return summaryReply("inventory_summary", stock);
-  if (isGrounded(reply, `${question} ${JSON.stringify(reads.map((r) => r.result))}`, detectLanguage(question).kind === "english")) return reply;
+  if (isGrounded(reply, `${question} ${JSON.stringify(reads.map((r) => r.result))}`, detectLanguage(question).kind === "english", netPosition(reads))) return reply;
   const latest = new Map(reads.map((r) => [r.tool, (r.result as { rows?: Record<string, unknown>[] })?.rows?.[0]]));
   const replies = [...latest].flatMap(([tool, row]) => (row ? [summaryReply(tool, row)] : []));
-  return replies.length ? replies.join("\n\n") : UNVERIFIED_REPLY;
+  return replies.length ? `${replies.join("\n\n")}${failureNote(reads)}` : UNVERIFIED_REPLY;
 }

@@ -129,6 +129,8 @@ describe("ERP intent and financial validation", () => {
       ["B03", "how many employees do we have and how many are on leave today?"],
       ["B08", "how many purchase orders do we have, how many are approved and what is their total value?"],
       ["B19", "which manufacturing orders are in production right now and what quantity is each?"],
+      ["inventory orders", "show pending inventory orders"],
+      ["batches", "show batches for item Widget"],
     ])("%s reaches the Brain: %s", (_id, text) => {
       expect(parseErpIntent(text)).toBeNull();
     });
