@@ -32,6 +32,8 @@ export interface StatusGroup {
   filter: (now: Date) => Record<string, unknown>;
   /** What "amount" means inside this group when it isn't amountField, e.g. the outstanding balance of unpaid invoices. */
   amount?: unknown;
+  /** How to say this group in plain words. When set, an empty result says whether any such records exist at all. */
+  label?: string;
 }
 
 /** Records a link key points at, so `linkedTo {field, name}` can be resolved by name. Same module as the tool. */
@@ -87,8 +89,9 @@ export function lookupTool(name: string, description: string, entities: Record<s
       const rxOf = (s: unknown) => ({ $regex: escapeRegex(String(s).slice(0, 100)), $options: "i" });
       let statusGroup: StatusGroup | undefined;
       let ambiguity: string | undefined;
+      let emptyNote: string | undefined;
       /** Every answer that combines several same-named records has to say so, or the total reads as one record's. */
-      const noted = <T extends { note?: string }>(result: T) => (ambiguity ? { ...result, note: [ambiguity, result.note].filter(Boolean).join(" ") } : result);
+      const noted = <T extends { note?: string }>(result: T) => (ambiguity || emptyNote ? { ...result, note: [ambiguity, emptyNote, result.note].filter(Boolean).join(" ") } : result);
       if (args.name) {
         // The whole phrase in one field (as before), or, for several words, every word in some searched field, so a
         // full name like "Meera Shah" matches records that keep first and last names apart.
@@ -134,6 +137,11 @@ export function lookupTool(name: string, description: string, entities: Record<s
         }
       }
 
+      if (statusGroup?.label && !(await spec.model.countDocuments(query).maxTimeMS(5000))) {
+        const all = await spec.model.countDocuments({ ...spec.filter, tenantId: scope.tenantId }).maxTimeMS(5000);
+        const kind = String(args.entity).replaceAll("_", " ");
+        emptyNote = `${all ? `None of the ${all} ${kind} records are ${statusGroup.label}.` : `No ${kind} records exist in this workspace, so none are ${statusGroup.label}.`} Tell the user this in those words.`;
+      }
       const amount = statusGroup?.amount ?? (spec.amountField ? `$${spec.amountField}` : null);
       if (args.operation === "sum") {
         if (!amount) return { error: `${args.entity} records have no amount to total.` };
@@ -157,7 +165,7 @@ export function lookupTool(name: string, description: string, entities: Record<s
           count: g.count,
           ...(amount ? { amount: Math.round(g.amount * 100) / 100 } : {}),
         }));
-        return noted<ReadResult>({ entity: args.entity, total: groups.length, rows, truncated: groups.length > shown.length, ...(amount ? { sum: Math.round(groups.reduce((n: number, g: any) => n + g.amount, 0) * 100) / 100 } : {}) });
+        return noted<ReadResult>({ entity: args.entity, total: groups.reduce((n: number, g: any) => n + g.count, 0), rows, truncated: groups.length > shown.length, ...(amount ? { sum: Math.round(groups.reduce((n: number, g: any) => n + g.amount, 0) * 100) / 100 } : {}) });
       }
       const total = await spec.model.countDocuments(query).maxTimeMS(5000);
       if (args.operation === "count") return noted(readResult(args.entity, [], total));

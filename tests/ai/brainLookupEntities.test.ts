@@ -18,6 +18,8 @@ import Expense from "@/models/finance/Expense";
 import Asset from "@/models/finance/Asset";
 import Customer from "@/models/sales/Customer";
 import InventoryItem from "@/models/inventory/InventoryItem";
+import Product from "@/models/inventory/Product";
+import * as metrics from "@/lib/inventory/summaryMetrics";
 import Batch from "@/models/inventory/Batch";
 import InventoryOrder from "@/models/inventory/InventoryOrder";
 import CrmContact from "@/models/crm/Contact";
@@ -200,6 +202,73 @@ describe("financial_summary dates", () => {
     const [row] = (await READ_TOOLS.financial_summary.run({}, scope) as any).rows;
     expect(row.expenseTotal).toBe(0);
     expect(row.balanced).toBe(true);
+  });
+});
+
+describe("pending inventory orders", () => {
+  const stock = inventory.read!.inventory_lookup;
+  /** `pending` of the workspace's orders await approval, out of `all`. */
+  const orders = (pending: number, all: number, filters: any[] = []) => {
+    vi.spyOn(InventoryOrder, "countDocuments").mockImplementation(((f: any) => { filters.push(f); return { maxTimeMS: async () => (f.status ? pending : all) }; }) as any);
+    vi.spyOn(InventoryOrder, "find").mockImplementation(chain([]) as any);
+  };
+
+  it("means awaiting approval only, in this workspace, and says when no orders exist at all", async () => {
+    const filters: any[] = [];
+    orders(0, 0, filters);
+    const r = await run(stock, { entity: "inventory_order", status: "pending" });
+    expect(filters[0]).toMatchObject({ tenantId: "tenant-a", status: "pending_approval" });
+    expect(filters[1]).toEqual({ tenantId: "tenant-a" });
+    expect(r.total).toBe(0);
+    expect(r.note).toMatch(/No inventory order records exist/);
+    expect(r.note).toMatch(/none are awaiting approval/);
+    expect(r.note).not.toContain("pending_approval");
+  });
+
+  it("says none await approval when orders exist in other statuses", async () => {
+    orders(0, 3);
+    expect((await run(stock, { entity: "inventory_order", status: "pending" })).note).toMatch(/None of the 3 inventory order records are awaiting approval/);
+  });
+
+  it("adds no note when some are awaiting approval", async () => {
+    orders(2, 5);
+    const r = await run(stock, { entity: "inventory_order", status: "pending" });
+    expect(r.total).toBe(2);
+    expect(r.note).toBeUndefined();
+  });
+
+  it("treats the stored status the same way, and leaves other statuses exact", async () => {
+    const filters: any[] = [];
+    orders(0, 0, filters);
+    expect((await run(stock, { entity: "inventory_order", status: "pending_approval" })).note).toMatch(/none are awaiting approval/);
+    filters.length = 0;
+    const approved = await run(stock, { entity: "inventory_order", status: "approved" });
+    expect(filters[0].status).toBe("approved");
+    expect(approved.note).toBeUndefined();
+  });
+});
+
+describe("inventory_summary", () => {
+  it("counts inventory items in this workspace beside the unchanged product figures", async () => {
+    vi.spyOn(metrics, "inventoryMetrics").mockResolvedValue({ productCount: 0, totalValue: 0, lowStockCount: 0, lowestStock: [] } as any);
+    vi.spyOn(Product, "find").mockImplementation(chain([]) as any);
+    let filter: any;
+    stubCount(InventoryItem, 20, (f) => (filter = f));
+    const [row] = (await run(inventory.read!.inventory_summary, {})).rows;
+    expect(filter).toEqual({ tenantId: "tenant-a" });
+    expect(row).toMatchObject({ productCount: 0, inventoryItemCount: 20, stockValue: 0, lowStockCount: 0 });
+  });
+});
+
+describe("a group", () => {
+  it("reports how many records it covers, not how many groups", async () => {
+    stubAggregate(Invoice, [{ _id: "in_production", count: 2, amount: 55 }, { _id: "draft", count: 2, amount: 30 }, { _id: "done", count: 2, amount: 25 }, { _id: "qc_passed", count: 1, amount: 20 }]);
+    const tool = lookupTool("t", "d", { doc: { model: Invoice, search: ["name"], statusField: "state", amountField: "amountTotal", fields: { number: "name" } } });
+    const r = await tool.run({ entity: "doc", operation: "group", groupBy: "status" }, scope) as any;
+    expect(r.total).toBe(7);
+    expect(r.rows).toHaveLength(4);
+    expect(r.sum).toBe(130);
+    expect(r.truncated).toBe(false);
   });
 });
 

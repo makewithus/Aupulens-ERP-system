@@ -401,6 +401,16 @@ describe("conversation memory", () => {
 });
 
 describe("B18 with nothing in stock", () => {
+  it("says inventory items exist when there are no product records, and keeps the product figures as they were", async () => {
+    h.runReadTool.mockResolvedValue({ rows: [{ productCount: 0, inventoryItemCount: 20, stockValue: 0, lowStockCount: 0, lowStockThreshold: 5, lowestProducts: [] }] });
+    h.callModel.mockResolvedValueOnce(call("inventory_summary")).mockResolvedValueOnce(say("You have no inventory."));
+    const { message } = await ask("what is our current inventory position?");
+    expect(message).toContain("Products: 0\nInventory items: 20\nStock value: ₹0\nLow-stock products: 0");
+    expect(message).toContain("no product records exist");
+    expect(message).toMatch(/Inventory items are kept as a separate list/);
+    expect(message).not.toContain("no inventory products are recorded");
+  });
+
   it("states the exact figures whatever the model wrote", async () => {
     h.runReadTool.mockResolvedValue({ rows: [{ productCount: 0, stockValue: 0, lowStockCount: 0, lowStockThreshold: 5, lowestProducts: [] }] });
     h.callModel.mockResolvedValueOnce(call("inventory_summary")).mockResolvedValueOnce(say("No products are recorded. Total stock value: ₹0. Low stock items: None."));

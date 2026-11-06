@@ -19,6 +19,9 @@ const transfer = (operationType: string): EntitySpec => ({
   links: { partnerId: "header.partnerId" },
 });
 
+/** "Pending" inventory orders are the ones awaiting approval, nothing wider: drafts, approved and posted orders aren't. */
+const awaitingApproval = { filter: () => ({ status: DOCUMENT_STATUS.PENDING_APPROVAL }), label: "awaiting approval" };
+
 /** Inventory reads and writes. Gated like /api/inventory (inventory, admin, master-admin). */
 export const inventory: BrainModule = {
   module: "inventory",
@@ -76,21 +79,22 @@ export const inventory: BrainModule = {
     inventory_summary: {
       spec: {
         name: "inventory_summary",
-        description: "Inventory totals, the same figures as the Inventory dashboard: product count, total stock value (on-hand quantity × standard price), how many products are low on stock, and the lowest ones by name. Low means a stock record at or below lowStockThreshold; a product with no stock record at all is not counted. productCount 0 means nothing is recorded yet: report the three zeros and say stock health can't be assessed. Never call stock healthy. Use for valuation and 'what is running low' questions.",
+        description: "Inventory totals, the same figures as the Inventory dashboard: product count, total stock value (on-hand quantity × standard price), how many products are low on stock, and the lowest ones by name. Low means a stock record at or below lowStockThreshold; a product with no stock record at all is not counted. productCount 0 means nothing is recorded yet: report the three zeros and say stock health can't be assessed. Never call stock healthy. Use for valuation and 'what is running low' questions. inventoryItemCount is the separate inventory item list, which the product figures do not include: never say no inventory exists while it is above zero.",
         parameters: { type: "object", properties: {}, additionalProperties: false },
       },
       async run(_args, scope) {
         const { productCount, totalValue, lowStockCount, lowestStock } = await inventoryMetrics(scope.tenantId);
+        const inventoryItemCount = await InventoryItem.countDocuments({ tenantId: scope.tenantId }).maxTimeMS(5000);
         const named = await Product.find({ tenantId: scope.tenantId, _id: { $in: lowestStock.map((l) => l._id) } }).select("header.name tab_general_information.default_code").maxTimeMS(5000).lean<any[]>();
         const byId = new Map(named.map((p) => [String(p._id), p]));
         const lowestProducts = lowestStock.flatMap((l) => {
           const p = byId.get(String(l._id));
           return p ? [{ name: p.header?.name, code: p.tab_general_information?.default_code, onHand: l.quantity }] : [];
         });
-        return readResult("inventory_summary", [{ id: "inventory_summary", productCount, stockValue: totalValue, lowStockCount, lowStockThreshold: LOW_STOCK_THRESHOLD, lowestProducts }]);
+        return readResult("inventory_summary", [{ id: "inventory_summary", productCount, inventoryItemCount, stockValue: totalValue, lowStockCount, lowStockThreshold: LOW_STOCK_THRESHOLD, lowestProducts }]);
       },
     },
-    inventory_lookup: lookupTool("inventory_lookup", "List or count products, warehouses, inventory items (with reorder levels), goods receipts, deliveries, internal transfers, stock moves, batches and inventory orders. For items, status reorder means quantity at or below the reorder level. Date filters on batches use the expiry date.", {
+    inventory_lookup: lookupTool("inventory_lookup", "List or count products, warehouses, inventory items (with reorder levels), goods receipts, deliveries, internal transfers, stock moves, batches and inventory orders. For items, status reorder means quantity at or below the reorder level. For inventory orders, status pending means awaiting approval. Date filters on batches use the expiry date.", {
       product: { model: Product, search: ["header.name", "tab_general_information.default_code"], statusField: "status", dateField: "createdAt",
         fields: { name: "header.name", code: "tab_general_information.default_code", salePrice: "tab_general_information.list_price", cost: "tab_general_information.standard_price", canBePurchased: "header.purchase_ok", status: "status" } },
       warehouse: { model: Warehouse, search: ["name", "warehouseCode", "location"], statusField: "status", dateField: "createdAt",
@@ -99,7 +103,7 @@ export const inventory: BrainModule = {
         fields: { name: "name", code: "itemCode", category: "category", quantity: "quantity", unit: "unit", reorderLevel: "reorderLevel", warehouse: "warehouse", status: "status" } },
       batch: { model: Batch, search: ["batchNumber", "lotNumber", "itemCode", "itemName", "supplier"], statusField: "status", dateField: "expiryDate",
         fields: { number: "batchNumber", lot: "lotNumber", itemCode: "itemCode", item: "itemName", quantity: "quantity", manufactured: "manufactureDate", expiry: "expiryDate", warehouse: "warehouse", status: "status", supplier: "supplier" } },
-      inventory_order: { model: InventoryOrder, search: ["orderNumber", "customerName", "trackingNumber"], statusField: "status", dateField: "orderDate", amountField: "totalAmount", sort: { orderDate: -1 },
+      inventory_order: { model: InventoryOrder, search: ["orderNumber", "customerName", "trackingNumber"], statusField: "status", statusGroups: { pending: awaitingApproval, pending_approval: awaitingApproval }, dateField: "orderDate", amountField: "totalAmount", sort: { orderDate: -1 },
         fields: { number: "orderNumber", customer: "customerName", date: "orderDate", expectedDelivery: "expectedDeliveryDate", total: "totalAmount", status: "status", warehouse: "warehouse", tracking: "trackingNumber", items: "items" } },
       receipt: transfer("incoming"),
       delivery: transfer("outgoing"),
