@@ -1,8 +1,51 @@
 # AI Brain handoff
 
-Read this and `CLAUDE.md` before any AI Brain work. Update it after every phase.
+Read this section first, then `CLAUDE.md`. The rest of this file is history in date order: where it disagrees with this section, this section wins. Update this section at the end of every batch.
 
-Last updated: 2026-11-05, **security checkpoint and Phase 3 built and tested on a disposable MongoDB, uncommitted, not on Preview** (see "Security closure and Phase 3"). Phase 2 closed on Preview. **Phase 1 COMPLETE**. See "Stabilization Phase 1" and "Stabilization Phase 2" at the end; they supersede older statements about role changes and stock adjustments. Branch `akshit-dev` at `4201acd3`, on Preview. `personal/main` (client site) was `7567cf0e` when last checked. The owner makes all commits.
+## START HERE: current state (updated 2026-11-06)
+
+**Where we are:** the client Excel stands at 27 of 28 PASS on Preview in the test environment. Only B10's browser check is open. Nothing has reached `main`, Production or the client.
+
+**Rules that must not be broken:**
+- **Never call the real AI model.** No scripts, dev server, planner runs or live checks, not even one question. Azure OpenAI is expensive and belongs to the client. Give the owner exact prompts; the owner runs them on Preview and pastes the replies. Automated tests keep the model mocked. When running a wide test set, also set `AZURE_OPENAI_API_KEY=disabled-for-tests` and `AZURE_OPENAI_ENDPOINT=http://127.0.0.1:9`.
+- **Never commit, push, merge or deploy.** The owner does all Git and Vercel work. Give the files and a commit message. Push target for work is `personal akshit-dev`.
+- **Use only `default-tenant`** in the test database for real checks and new test data. Don't use `qa-aupulens-ai`. Never change or delete existing records without being asked.
+- **Don't change flags, limits or Vercel settings** unless the owner asks. Don't reset usage limits.
+- Don't run the full test suite without asking. Run focused tests. If a test is unrelated, report it once and move on.
+- The owner prefers short, plain answers: what changed, what's next, what they must do.
+
+**Environments:**
+| | Test | Client production |
+|---|---|---|
+| Database | `Aupulens-erp` on `cluster0.bfb98.mongodb.net`, the `MONGODB_URI` in `.env` | Separate. No access, no details |
+| Workspace | `default-tenant`, "Aupulens Workspace", test data only | Client's real tenant |
+| Code | Preview from `akshit-dev` has everything. Production on `aupulens-erp-test.vercel.app` builds from `main`, which was still old `7567cf0` | Unknown |
+| Brain | `AI_BRAIN_ENABLED` always on in Vercel. `ai_brain` on for `default-tenant` | Not checked |
+
+Only Preview results count as acceptance. A build from `main` runs older code. Reads of the test database with a small Node script are allowed for checking results; use the public DNS fix from `lib/db.ts`, print no credentials, and use `find`, `aggregate` and `countDocuments` only.
+
+**AI allowance:** `default-tenant` has 100 calls a month, set by `tier: starter` although the plan says `enterprise`. 52 used in November 2026 after a reset to 0. It stops all AI chat in that workspace when reached. A question uses 2 to 4 calls; refusals by rule use none.
+
+**Client Excel (`docs/AI_BRAIN_CAPABILITY_MATRIX.md` has the full table):**
+- PASS on Preview: B01 to B09, B11 to B28.
+- Open: B10. Likely cause fixed: each tab tracked activity alone, but sign-out ends every tab. Needs the owner's two-tab browser check, plus a check that genuine idle logout still works.
+- For B04, B05 and B12 the test used renamed records.
+- To explain to the client: B09 can't show ₹12.5 lakh, which was never real. B08's unknown vendors are invalid test data: the 8 POs point at ids that exist in neither `customers` nor `vendors`. B15's delete marks the lead Disqualified, reason Deleted, as the CRM screen does; the record stays.
+
+**Next steps, in order:**
+1. Owner runs the B10 two-tab check.
+2. Owner decides whether to run one full test suite before merging. Recommended: no AI cost, about 15 minutes, Azure blocked. 21 failures predate this work: 19 entitlement and tier, 1 `databaseSafetyGuards` wording, 1 `e2eWorker` `/tmp` on Windows. Only new failures matter. `largeDatasetPerformance` can fail on timing under load and passes alone. `structuredErpPresentation` fails on a router setup problem.
+3. Owner merges `akshit-dev` to `main`. Rollback is available in Vercel. If the client's real system deploys from `main`, stop first: their database needs read-only checks for `ai_brain`, a `default` organization, cross-workspace references and vendor links.
+4. Client acceptance.
+5. ERP Brain roadmap, below.
+
+**Waiting on the owner:** CSV dates in 4 exports (planned, not approved). Customer delete protection (investigation only, not approved). Storing prompts in the Activity Log (not approved, currently left out).
+
+**Roadmap after the client bugs (not client bug fixes):** Brain lookups for vendor bills, expenses, assets, CRM contacts, batches and reorder items, all through `lookupTool`; follow-up memory, since only the last 8 turns of text are kept; grounding of lookup answers; cross-module reasoning; more authorized updates; fair credits; fixing the tier and plan limit mismatch; logging saves from prefilled forms other than leads.
+
+**Known limits:** the model picks tools by name, so description changes alone may not work (B20 needed a rename). Grounding covers summary answers only. Workflow and quote-confirm logging have no automated test. The disposable MongoDB for tests may not be running; see "Disposable MongoDB".
+
+---
 
 ## Objective
 ONE central Brain for the whole Aupulens ERP (Sales, CRM, Finance, Inventory, Purchasing, Manufacturing, HR, Projects, Admin, future modules). Users read, combine, create and update data across modules in natural language, including multi-step requests. The Brain acts as the logged-in user: tenant isolation, role/module permissions, existing business logic, validation, confirmation, run-once, verification and audit always apply. No raw DB access. Nothing is enabled by default: every capability is individually reviewed and registered. DELETE stays disabled unless approved per tenant; money, deletes, role and settings changes always need explicit confirmation.

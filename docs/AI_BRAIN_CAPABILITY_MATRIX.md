@@ -4,7 +4,7 @@ Working document: update it with every batch. Status comes from the code and fro
 
 **Evidence levels:** Code = implemented. Test = focused tests. DB = real disposable MongoDB. Model = real model. Preview = seen on Preview. Client = accepted by the client.
 
-**Environment:** all evidence here is from the owner's test database, workspace `default-tenant`, where the Brain is on. It says nothing about client production data, which needs its own checks before release. **Blocked:** the workspace reached its monthly AI limit on 2026-11-06.
+**Environment:** all evidence here is from the owner's test database, workspace `default-tenant`, where the Brain is on. It says nothing about client production data, which needs its own checks before release. **Current state and next steps:** the START HERE section of `docs/AI_BRAIN_HANDOFF.md`.
 
 ## Shared engine (all modules)
 | Capability | State | Evidence |
