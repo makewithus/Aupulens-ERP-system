@@ -15,6 +15,8 @@ export interface EntitySpec {
   statusField?: string;
   /** Business groupings a user can ask for by name, e.g. open = every stage except the closed ones. */
   statusGroups?: Record<string, StatusGroup>;
+  /** The status a sum or a breakdown means when none is given, e.g. expenses total what was really spent. A breakdown by status still shows them all. */
+  totalsStatus?: string;
   dateField?: string;
   amountField?: string;
   /** Output keys whose time of day matters. Every other date field is a business date. */
@@ -34,6 +36,8 @@ export interface StatusGroup {
   amount?: unknown;
   /** How to say this group in plain words. When set, an empty result says whether any such records exist at all. */
   label?: string;
+  /** A sentence every answer from this group must carry, so a figure can't reach the user without saying what it covers. */
+  disclosure?: string;
 }
 
 /** Records a link key points at, so `linkedTo {field, name}` can be resolved by name. Same module as the tool. */
@@ -91,7 +95,11 @@ export function lookupTool(name: string, description: string, entities: Record<s
       let ambiguity: string | undefined;
       let emptyNote: string | undefined;
       /** Every answer that combines several same-named records has to say so, or the total reads as one record's. */
-      const noted = <T extends { note?: string }>(result: T) => (ambiguity || emptyNote ? { ...result, note: [ambiguity, emptyNote, result.note].filter(Boolean).join(" ") } : result);
+      const noted = <T extends { note?: string }>(result: T) => ({
+        ...result,
+        ...(ambiguity || emptyNote ? { note: [ambiguity, emptyNote, result.note].filter(Boolean).join(" ") } : {}),
+        ...(statusGroup?.disclosure ? { disclosure: statusGroup.disclosure } : {}),
+      });
       if (args.name) {
         // The whole phrase in one field (as before), or, for several words, every word in some searched field, so a
         // full name like "Meera Shah" matches records that keep first and last names apart.
@@ -99,11 +107,13 @@ export function lookupTool(name: string, description: string, entities: Record<s
         const phrase = spec.search.map((f) => ({ [f]: rxOf(args.name) }));
         query.$or = words.length > 1 ? [...phrase, { $and: words.map((w) => ({ $or: spec.search.map((f) => ({ [f]: rxOf(w) })) })) }] : phrase;
       }
-      if (args.status) {
+      const totals = args.operation === "sum" || (args.operation === "group" && args.groupBy !== "status");
+      const status = args.status || (totals ? spec.totalsStatus : undefined);
+      if (status) {
         const allowed: string[] = spec.statusField ? ((spec.model.schema.path(spec.statusField) as any)?.enumValues ?? []) : [];
         // A named grouping wins over a stored status of the same name: invoices are overdue by due date, whatever their status says.
-        statusGroup = spec.statusGroups?.[String(args.status).toLowerCase()];
-        const match = statusGroup ? undefined : allowed.find((s) => s.toLowerCase() === String(args.status).toLowerCase());
+        statusGroup = spec.statusGroups?.[String(status).toLowerCase()];
+        const match = statusGroup ? undefined : allowed.find((s) => s.toLowerCase() === String(status).toLowerCase());
         if (!match && !statusGroup) return { error: allowed.length ? `Status must be one of: ${[...allowed, ...Object.keys(spec.statusGroups ?? {})].join(", ")}.` : "This record type can't be filtered by status." };
         if (match) query[spec.statusField!] = match;
         else Object.assign(query, statusGroup!.filter(new Date()));

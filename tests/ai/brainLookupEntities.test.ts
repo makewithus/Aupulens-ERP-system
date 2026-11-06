@@ -213,38 +213,114 @@ describe("pending inventory orders", () => {
     vi.spyOn(InventoryOrder, "find").mockImplementation(chain([]) as any);
   };
 
-  it("means awaiting approval only, in this workspace, and says when no orders exist at all", async () => {
+  it("reads the orders collection the Orders screen uses", () => expect(InventoryOrder.collection.name).toBe("orders"));
+
+  it.each(["pending", "pending_approval", "Pending"])("%s covers both stored spellings, in this workspace", async (status) => {
+    const filters: any[] = [];
+    orders(1, 109, filters);
+    const r = await run(stock, { entity: "inventory_order", status });
+    expect(r.error).toBeUndefined();
+    expect(filters[0]).toMatchObject({ tenantId: "tenant-a", status: { $in: ["pending", "pending_approval"] } });
+  });
+
+  it.each(["processing", "fulfilled", "shipped", "delivered", "Shipped"])("%s filters on the status the screen shows", async (status) => {
+    const filters: any[] = [];
+    orders(2, 109, filters);
+    const r = await run(stock, { entity: "inventory_order", status });
+    expect(r.error).toBeUndefined();
+    expect(filters[0]).toMatchObject({ tenantId: "tenant-a", status: status.toLowerCase() });
+    expect(r.total).toBe(2);
+  });
+
+  it("says when no orders exist at all", async () => {
     const filters: any[] = [];
     orders(0, 0, filters);
     const r = await run(stock, { entity: "inventory_order", status: "pending" });
-    expect(filters[0]).toMatchObject({ tenantId: "tenant-a", status: "pending_approval" });
     expect(filters[1]).toEqual({ tenantId: "tenant-a" });
     expect(r.total).toBe(0);
-    expect(r.note).toMatch(/No inventory order records exist/);
-    expect(r.note).toMatch(/none are awaiting approval/);
+    expect(r.note).toMatch(/No inventory order records exist in this workspace, so none are pending/);
     expect(r.note).not.toContain("pending_approval");
   });
 
-  it("says none await approval when orders exist in other statuses", async () => {
+  it("says none are pending when orders exist in other statuses", async () => {
     orders(0, 3);
-    expect((await run(stock, { entity: "inventory_order", status: "pending" })).note).toMatch(/None of the 3 inventory order records are awaiting approval/);
+    expect((await run(stock, { entity: "inventory_order", status: "pending" })).note).toMatch(/None of the 3 inventory order records are pending/);
   });
 
-  it("adds no note when some are awaiting approval", async () => {
+  it("adds no note when some are pending", async () => {
     orders(2, 5);
     const r = await run(stock, { entity: "inventory_order", status: "pending" });
     expect(r.total).toBe(2);
     expect(r.note).toBeUndefined();
   });
 
-  it("treats the stored status the same way, and leaves other statuses exact", async () => {
+  it("leaves the other statuses exact", async () => {
     const filters: any[] = [];
-    orders(0, 0, filters);
-    expect((await run(stock, { entity: "inventory_order", status: "pending_approval" })).note).toMatch(/none are awaiting approval/);
-    filters.length = 0;
-    const approved = await run(stock, { entity: "inventory_order", status: "approved" });
+    orders(1, 5, filters);
+    expect((await run(stock, { entity: "inventory_order", status: "approved" })).note).toBeUndefined();
     expect(filters[0].status).toBe("approved");
-    expect(approved.note).toBeUndefined();
+  });
+});
+
+describe("expense spending", () => {
+  const SPENT = { $in: ["approved", "posted"] };
+  const sumOf = async (args: object) => {
+    let match: any;
+    stubAggregate(Expense, [{ _id: null, sum: 18500, total: 1 }], (p) => (match = p[0].$match));
+    return { result: await run(bills, { entity: "expense", operation: "sum", ...args }), match: () => match };
+  };
+
+  it("counts approved and posted only when no status is asked for, and says so", async () => {
+    const { result, match } = await sumOf({});
+    expect(match()).toMatchObject({ tenantId: "tenant-a", status: SPENT });
+    for (const left of ["draft", "rejected", "cancelled"]) expect(match().status.$in).not.toContain(left);
+    expect(result.sum).toBe(18500);
+    expect(result.disclosure).toBe("This counts approved and posted expenses only; draft, rejected and cancelled expenses are left out.");
+  });
+
+  it("keeps the India-day boundaries of a period", async () => {
+    const { match } = await sumOf({ dateFrom: "2026-11-01", dateTo: "2026-11-30" });
+    expect(match().status).toEqual(SPENT);
+    expect(match().expenseDate.$gte.toISOString()).toBe("2026-10-31T18:30:00.000Z");
+    expect(match().expenseDate.$lte.toISOString()).toBe("2026-11-30T18:29:59.999Z");
+  });
+
+  it("applies to a breakdown by month or person", async () => {
+    let match: any;
+    stubAggregate(Expense, [], (p) => (match = p[0].$match));
+    const r = await run(bills, { entity: "expense", operation: "group", groupBy: "month" });
+    expect(match.status).toEqual(SPENT);
+    expect(r.disclosure).toMatch(/approved and posted/);
+  });
+
+  it("a breakdown by status still shows every status", async () => {
+    let match: any;
+    stubAggregate(Expense, [], (p) => (match = p[0].$match));
+    const r = await run(bills, { entity: "expense", operation: "group", groupBy: "status" });
+    expect(match.status).toBeUndefined();
+    expect(r.disclosure).toBeUndefined();
+  });
+
+  it.each(["draft", "rejected", "cancelled"])("a question about %s expenses still gets exactly those", async (status) => {
+    const { result, match } = await sumOf({ status });
+    expect(match().status).toBe(status);
+    expect(result.disclosure).toBeUndefined();
+  });
+
+  it("a plain list still shows every status", async () => {
+    let filter: any;
+    stubCount(Expense, 3, (f) => (filter = f));
+    vi.spyOn(Expense, "find").mockImplementation(chain([]) as any);
+    await run(bills, { entity: "expense" });
+    expect(filter.status).toBeUndefined();
+  });
+
+  it("doesn't change how vendor bills or assets total", async () => {
+    let match: any;
+    stubAggregate(Asset, [{ _id: null, sum: 5000, total: 1 }], (p) => (match = p[0].$match));
+    const r = await run(bills, { entity: "asset", operation: "sum" });
+    expect(match.status).toBeUndefined();
+    expect(r.disclosure).toBeUndefined();
   });
 });
 

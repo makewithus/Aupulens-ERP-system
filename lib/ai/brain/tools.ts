@@ -37,7 +37,7 @@ export interface WriteTool {
  * approved fields, and any field ending in `Id` (customerId, productId…) links to a record in another tool.
  */
 export type ReadRow = { id: string } & Record<string, unknown>;
-export interface ReadResult { entity: string; total: number; rows: ReadRow[]; truncated: boolean; sum?: number; note?: string }
+export interface ReadResult { entity: string; total: number; rows: ReadRow[]; truncated: boolean; sum?: number; note?: string; disclosure?: string }
 
 export const MAX_READ_ROWS = 10;
 export const readResult = (entity: string, rows: ReadRow[], total = rows.length, extra: { sum?: number } = {}): ReadResult => ({

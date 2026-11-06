@@ -345,6 +345,28 @@ describe("a read that failed", () => {
   });
 });
 
+describe("a result that must say what it covers", () => {
+  const COVERS = "This counts approved and posted expenses only; draft, rejected and cancelled expenses are left out.";
+  const spending = async (...replies: string[]) => {
+    h.runReadTool.mockResolvedValue({ entity: "expense", total: 2, rows: [], truncated: false, sum: 18500, disclosure: COVERS });
+    h.callModel.mockResolvedValueOnce(call("purchase_lookup"));
+    for (const r of replies) h.callModel.mockResolvedValueOnce(say(r));
+    return (await ask("what did we spend this month?")).message;
+  };
+
+  it("adds it when the model leaves it out", async () => expect(await spending("We spent ₹18,500.")).toBe(`We spent ₹18,500.\n\n${COVERS}`));
+
+  it("doesn't repeat it when the model already said it", async () => expect(await spending(`We spent ₹18,500. ${COVERS}`)).toBe(`We spent ₹18,500. ${COVERS}`));
+
+  it("is kept when the stored records replace the model's wording", async () => expect(await spending("We spent ₹99,999.", "We spent ₹88,888.")).toContain(COVERS));
+
+  it("adds nothing to a result without one", async () => {
+    h.runReadTool.mockResolvedValue({ entity: "purchase_order", total: 1, rows: [], truncated: false, sum: 100 });
+    h.callModel.mockResolvedValueOnce(call("purchase_lookup")).mockResolvedValueOnce(say("One order of ₹100."));
+    expect((await ask("orders?")).message).toBe("One order of ₹100.");
+  });
+});
+
 describe("stored records shown as the fallback", () => {
   const fallback = async (result: object) => {
     h.runReadTool.mockResolvedValue(result);
@@ -435,6 +457,15 @@ describe("rupee formatting", () => {
     ["₹11.22 Cr keeps its scale", "₹11.22 Cr keeps its scale"],
     ["₹13.2 lakh keeps its scale", "₹13.2 lakh keeps its scale"],
     ["no rupees, 112,200,000 units", "no rupees, 112,200,000 units"],
+    ["₹-107,500 net", "-₹1,07,500 net"],
+    ["₹ -107,500 net", "-₹1,07,500 net"],
+    ["₹−107,500 with a true minus", "-₹1,07,500 with a true minus"],
+    ["₹-1,07,500 grouped already", "-₹1,07,500 grouped already"],
+    ["-₹1,07,500 stays", "-₹1,07,500 stays"],
+    ["₹-1,250.50 keeps paise", "-₹1,250.5 keeps paise"],
+    ["₹-11.22 Cr keeps its scale", "-₹11.22 Cr keeps its scale"],
+    ["₹100-₹200 is a range", "₹100-₹200 is a range"],
+    ["₹5,000 - ₹2,000 is a sum", "₹5,000 - ₹2,000 is a sum"],
   ])("%s", (from, to) => expect(indianMoney(from)).toBe(to));
 
   it("reaches the user through the planner", async () => {

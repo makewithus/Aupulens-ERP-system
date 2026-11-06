@@ -23,6 +23,12 @@ const openBills = () => ({
 });
 const billBalance = { $ifNull: ["$amountResidual", 0] };
 
+/** What was really spent. The tool applies this itself: on Preview the model totalled rejected and draft claims despite being told not to. */
+const spentExpenses = {
+  filter: () => ({ status: { $in: [DOCUMENT_STATUS.APPROVED, DOCUMENT_STATUS.POSTED] } }),
+  disclosure: "This counts approved and posted expenses only; draft, rejected and cancelled expenses are left out.",
+};
+
 /**
  * Finance & Purchasing reads and writes, gated like /api/finance/* (finance, admin).
  */
@@ -118,7 +124,7 @@ export const finance: BrainModule = {
     },
   },
   read: {
-    bill_expense_asset_lookup: lookupTool("bill_expense_asset_lookup", "List, count, total or break down vendor bills (money we owe suppliers), expense claims and fixed assets. For vendor_bill, status open, unpaid or overdue totals the outstanding balance, matching the payables figure in finance_position; group by supplierId for who we owe most. Totals cover every status unless a status is given, so filter out drafts and rejected records when the question is about real spend. Assets show purchase value, not depreciated book value.", {
+    bill_expense_asset_lookup: lookupTool("bill_expense_asset_lookup", "List, count, total or break down vendor bills (money we owe suppliers), expense claims and fixed assets. For vendor_bill, status open, unpaid or overdue totals the outstanding balance, matching the payables figure in finance_position; group by supplierId for who we owe most. Expense totals and breakdowns count approved and posted expenses unless a status is given, so that is what we spent. Vendor bill and asset totals cover every status unless a status is given, so filter out drafts and rejected records when the question is about real spend. Assets show purchase value, not depreciated book value.", {
       vendor_bill: { model: Invoice, filter: { moveType: "in_invoice" }, search: ["name", "migrationOriginalBillNumber"], statusField: "state",
         statusGroups: {
           open: { filter: openBills, amount: billBalance },
@@ -128,7 +134,7 @@ export const finance: BrainModule = {
         },
         dateField: "invoiceDate", amountField: "amountTotal", sort: { invoiceDate: -1 },
         fields: { number: "name", date: "invoiceDate", dueDate: "dueDate", total: "amountTotal", outstanding: "amountResidual", status: "state", paymentStatus: "paymentState" }, links: { supplierId: "partnerId" } },
-      expense: { model: Expense, search: ["description", "category"], statusField: "status", dateField: "expenseDate", amountField: "total", sort: { expenseDate: -1 },
+      expense: { model: Expense, search: ["description", "category"], statusField: "status", statusGroups: { spent: spentExpenses }, totalsStatus: "spent", dateField: "expenseDate", amountField: "total", sort: { expenseDate: -1 },
         fields: { description: "description", category: "category", total: "total", tax: "taxAmount", paidBy: "paidBy", date: "expenseDate", status: "status" }, links: { employeeId: "employeeId", accountId: "accountId" } },
       asset: { model: Asset, search: ["name"], statusField: "status", dateField: "purchaseDate", amountField: "originalValue", sort: { purchaseDate: -1 },
         fields: { name: "name", purchaseDate: "purchaseDate", purchaseValue: "originalValue", salvageValue: "salvageValue", method: "method", years: "durationYears", status: "status" } },

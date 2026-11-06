@@ -45,11 +45,11 @@ function isGrounded(reply: string, evidence: string, english: boolean, derived: 
   return names.every((w) => PROSE.has(w.toLowerCase()) || lower.includes(w.toLowerCase()));
 }
 
-/** Rupee amounts in Indian digit grouping, however the model wrote them: ₹112,200,000 becomes ₹11,22,00,000. */
-export const indianMoney = (reply: string) => reply.replace(/₹\s?(\d+(?:,\d+)*(?:\.\d+)?)/g, (_all, amount) => currency(Number(amount.replace(/,/g, ""))));
+/** Rupee amounts in Indian digit grouping, however the model wrote them: ₹112,200,000 becomes ₹11,22,00,000, and ₹-107,500 becomes -₹1,07,500. */
+export const indianMoney = (reply: string) => reply.replace(/₹\s?([-−]\s?)?(\d+(?:,\d+)*(?:\.\d+)?)/g, (_all, minus, amount) => `${minus ? "-" : ""}${currency(Number(amount.replace(/,/g, "")))}`);
 
 type Work = { tool: string; result: unknown }[];
-type Result = { entity?: string; total?: number; sum?: number; note?: string; rows?: Record<string, unknown>[] };
+type Result = { entity?: string; total?: number; sum?: number; note?: string; disclosure?: string; rows?: Record<string, unknown>[] };
 const readsOf = (work: Work) => work.filter((w) => !(w.result as { proposedStep?: number })?.proposedStep);
 const isNumber = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 
@@ -106,6 +106,12 @@ function failureNote(reads: Work) {
   return failed.length ? `\n\nI couldn't read ${failed.join(", ")}, so that part is missing.` : "";
 }
 
+/** Adds what a result says must accompany it, unless the reply already has it word for word. */
+function withDisclosures(reply: string, reads: Work) {
+  const missing = [...new Set(reads.flatMap((r) => (r.result as Result | undefined)?.disclosure ?? []))].filter((d) => !reply.includes(d));
+  return missing.length ? `${reply}\n\n${missing.join("\n")}` : reply;
+}
+
 /** The records as stored, for when the model's wording can't be trusted. Link ids are left out: users see names. */
 function recordsReply(reads: Work) {
   const parts = reads.flatMap(({ result }) => {
@@ -121,7 +127,7 @@ function recordsReply(reads: Work) {
 export function groundedReply(reply: string, work: Work, question: string, sources: string[] = [question]) {
   const reads = readsOf(work);
   if (!reads.length) return reply;
-  if (!reads.every((r) => SUMMARY_REPLY_TOOLS.has(r.tool))) return lookupReplyGrounded(reply, work, sources) ? reply : recordsReply(reads);
+  if (!reads.every((r) => SUMMARY_REPLY_TOOLS.has(r.tool))) return withDisclosures(lookupReplyGrounded(reply, work, sources) ? reply : recordsReply(reads), reads);
   // B18: with nothing in stock the figures must be stated exactly, so the model's wording can't drop one or imply health.
   const stock = reads.length === 1 && reads[0].tool === "inventory_summary" ? (reads[0].result as { rows?: Record<string, unknown>[] })?.rows?.[0] : undefined;
   if (stock && !stock.productCount) return summaryReply("inventory_summary", stock);

@@ -19,8 +19,10 @@ const transfer = (operationType: string): EntitySpec => ({
   links: { partnerId: "header.partnerId" },
 });
 
-/** "Pending" inventory orders are the ones awaiting approval, nothing wider: drafts, approved and posted orders aren't. */
-const awaitingApproval = { filter: () => ({ status: DOCUMENT_STATUS.PENDING_APPROVAL }), label: "awaiting approval" };
+/** Stored inventory orders use the Orders screen's statuses, which aren't in the schema enum, so each is named or the lookup would refuse it. */
+const screenStatus = (status: string) => ({ filter: () => ({ status }), label: status });
+const pendingOrders = { filter: () => ({ status: { $in: ["pending", DOCUMENT_STATUS.PENDING_APPROVAL] } }), label: "pending" };
+const ORDER_STATUSES = { pending: pendingOrders, pending_approval: pendingOrders, processing: screenStatus("processing"), fulfilled: screenStatus("fulfilled"), shipped: screenStatus("shipped"), delivered: screenStatus("delivered") };
 
 /** Inventory reads and writes. Gated like /api/inventory (inventory, admin, master-admin). */
 export const inventory: BrainModule = {
@@ -94,7 +96,7 @@ export const inventory: BrainModule = {
         return readResult("inventory_summary", [{ id: "inventory_summary", productCount, inventoryItemCount, stockValue: totalValue, lowStockCount, lowStockThreshold: LOW_STOCK_THRESHOLD, lowestProducts }]);
       },
     },
-    inventory_lookup: lookupTool("inventory_lookup", "List or count products, warehouses, inventory items (with reorder levels), goods receipts, deliveries, internal transfers, stock moves, batches and inventory orders. For items, status reorder means quantity at or below the reorder level. For inventory orders, status pending means awaiting approval. Date filters on batches use the expiry date.", {
+    inventory_lookup: lookupTool("inventory_lookup", "List or count products, warehouses, inventory items (with reorder levels), goods receipts, deliveries, internal transfers, stock moves, batches and inventory orders. For items, status reorder means quantity at or below the reorder level. Inventory orders can be filtered by pending (which includes awaiting approval), processing, fulfilled, shipped or delivered. Date filters on batches use the expiry date.", {
       product: { model: Product, search: ["header.name", "tab_general_information.default_code"], statusField: "status", dateField: "createdAt",
         fields: { name: "header.name", code: "tab_general_information.default_code", salePrice: "tab_general_information.list_price", cost: "tab_general_information.standard_price", canBePurchased: "header.purchase_ok", status: "status" } },
       warehouse: { model: Warehouse, search: ["name", "warehouseCode", "location"], statusField: "status", dateField: "createdAt",
@@ -103,7 +105,7 @@ export const inventory: BrainModule = {
         fields: { name: "name", code: "itemCode", category: "category", quantity: "quantity", unit: "unit", reorderLevel: "reorderLevel", warehouse: "warehouse", status: "status" } },
       batch: { model: Batch, search: ["batchNumber", "lotNumber", "itemCode", "itemName", "supplier"], statusField: "status", dateField: "expiryDate",
         fields: { number: "batchNumber", lot: "lotNumber", itemCode: "itemCode", item: "itemName", quantity: "quantity", manufactured: "manufactureDate", expiry: "expiryDate", warehouse: "warehouse", status: "status", supplier: "supplier" } },
-      inventory_order: { model: InventoryOrder, search: ["orderNumber", "customerName", "trackingNumber"], statusField: "status", statusGroups: { pending: awaitingApproval, pending_approval: awaitingApproval }, dateField: "orderDate", amountField: "totalAmount", sort: { orderDate: -1 },
+      inventory_order: { model: InventoryOrder, search: ["orderNumber", "customerName", "trackingNumber"], statusField: "status", statusGroups: ORDER_STATUSES, dateField: "orderDate", amountField: "totalAmount", sort: { orderDate: -1 },
         fields: { number: "orderNumber", customer: "customerName", date: "orderDate", expectedDelivery: "expectedDeliveryDate", total: "totalAmount", status: "status", warehouse: "warehouse", tracking: "trackingNumber", items: "items" } },
       receipt: transfer("incoming"),
       delivery: transfer("outgoing"),
