@@ -61,6 +61,14 @@ export default function ChartsDemoPage() {
         isDark ? "bg-[#0A0A0A] text-[#F2F2F2]" : "bg-[#f8fafc] text-[#0f172a]"
       )}
     >
+      {/* Persistent demo-data notice (D-08): this page shows generated sample values, never business records. */}
+      <div
+        role="note"
+        className="sticky top-0 z-50 -mx-4 md:-mx-8 -mt-4 md:-mt-8 mb-6 px-4 py-2 text-center text-xs font-semibold uppercase tracking-wider bg-amber-400 text-black border-b border-amber-600"
+      >
+        Demo Data — sample values for chart demonstration only, not your business records
+      </div>
+
       {/* Top Banner Header */}
       <header className="max-w-7xl mx-auto mb-8 border-b border-[#272727]/60 pb-6 flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
         <div>
@@ -136,6 +144,7 @@ export default function ChartsDemoPage() {
           )}>
             <CardContent className="p-0">
               <TradingLineChart
+                exactData={false}
                 title="CONSOLIDATED REVENUE & CASHFLOW (2-YEAR TIMELINE)"
                 metricLabel="Net Revenue"
                 currencyPrefix="₹"

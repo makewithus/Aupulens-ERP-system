@@ -4,6 +4,14 @@ import JournalEntry from "@/models/finance/JournalEntry";
 import { VOUCHER_TYPE } from "@/lib/constants/statuses";
 import { ensureChartOfAccounts } from "@/lib/accounting/coa-seeder";
 import { createPostedJournalEntry } from "@/lib/accounting/posting";
+import { assertTransactionNotLocked } from "@/lib/accounting/transactionLock";
+
+/** D-10 (owner-approved 2026-11-09): the lock category of a stock move's journal follows its journal type. */
+export function stockMoveLockModule(moveType: string | undefined): "sales" | "purchases" | "accountant" {
+  if (moveType === "outgoing") return "sales";
+  if (moveType === "adjustment") return "accountant";
+  return "purchases"; // incoming receipts (journal type "purchase")
+}
 
 export type InventoryAccountRole = "inventory" | "grni" | "cogs" | "equity";
 
@@ -140,6 +148,10 @@ export async function postStockMoveAccounting({
       creditAccount: inventoryAccount.name,
     };
   }
+
+  // C-20 / D-10 (owner, 2026-11-09): receipts follow the Purchases lock, deliveries Sales, adjustments Accountant, checked
+  // on the date this journal gets (the move's effective date). Internal moves returned above and post no journal.
+  await assertTransactionNotLocked(tenantId, stockMoveLockModule(move.moveType), move.effectiveDate || new Date());
 
   const lineIds = [
     {

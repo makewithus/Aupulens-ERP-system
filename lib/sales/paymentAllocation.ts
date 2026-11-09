@@ -4,7 +4,8 @@ import Payment from "@/models/sales/Payment";
 import { resolveInvoiceStatus } from "@/lib/sales/invoiceStatus";
 import { generatePaymentNumber } from "@/lib/sales/paymentNumbering";
 import { postCustomerPaymentJournal } from "@/lib/accounting/payments";
-import { PAYMENT_STATUS, PAYMENT_TYPE, SALES_INVOICE_STATUS } from "@/lib/constants/statuses";
+import { PAYMENT_STATUS, PAYMENT_TYPE, SALES_INVOICE_STATUS, TRANSACTION_LOCK_MODULE } from "@/lib/constants/statuses";
+import { assertTransactionNotLocked } from "@/lib/accounting/transactionLock";
 import { advanceSaleOrderOnInvoicePaid } from "@/lib/sales/q2cSync";
 
 // The core relational behavior of the Payments module: applying a payment's
@@ -180,6 +181,9 @@ export async function settleInvoiceShortfallWithSystemPayment(params: {
 }): Promise<{ paymentId: mongoose.Types.ObjectId; journalEntryIds: mongoose.Types.ObjectId[] }> {
   const { tenantId, customerId, invoice, amount, createdBy, paymentDate = new Date() } = params;
   const rounded = Math.round(amount * 100) / 100;
+
+  // C-20: refuse before a payment number is taken or a payment is created, so a locked period leaves nothing behind.
+  await assertTransactionNotLocked(tenantId, TRANSACTION_LOCK_MODULE.SALES, paymentDate);
 
   const { number: paymentNumber } = await generatePaymentNumber(tenantId);
   const payment = await Payment.create({

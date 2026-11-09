@@ -9,6 +9,18 @@ import JournalEntry from "@/models/finance/JournalEntry";
 import Account from "@/models/finance/Account";
 import { VOUCHER_TYPE, DOCUMENT_STATUS } from "@/lib/constants/statuses";
 import { createPostedJournalEntry } from "@/lib/accounting/posting";
+import { assertTransactionNotLocked, TransactionLockError } from "@/lib/accounting/transactionLock";
+
+/** 403 when today's journal date is in a locked Accountant (or all) period; null when posting may proceed. */
+async function payrollLockRefusal(tenantId: string) {
+  try {
+    await assertTransactionNotLocked(tenantId, "accountant", new Date());
+    return null;
+  } catch (lockError) {
+    if (lockError instanceof TransactionLockError) return NextResponse.json({ error: lockError.message }, { status: 403 });
+    throw lockError;
+  }
+}
 
 export async function GET(
   req: NextRequest,
@@ -287,6 +299,10 @@ export async function PATCH(
 
       // ── APPROVED ──
       if (body.status === "approved") {
+        // C-20 / D-10: the salary accrual journal below is dated today and follows the Accountant lock. Checked before
+        // any account or journal is written; on refusal the payroll keeps its current status.
+        const refused = await payrollLockRefusal(tenantId);
+        if (refused) return refused;
         payroll.approvedAt = new Date();
         payroll.approvedBy = session.user.id as any;
 
@@ -369,6 +385,9 @@ export async function PATCH(
 
       // ── DISBURSED ──
       if (body.status === "disbursed") {
+        // C-20 / D-10: the disbursement journal below is dated today and follows the Accountant lock.
+        const refused = await payrollLockRefusal(tenantId);
+        if (refused) return refused;
         payroll.disbursedAt = new Date();
         payroll.disbursedBy = session.user.id as any;
         payroll.disbursementRef = body.disbursementRef || "";

@@ -76,6 +76,18 @@ export async function PATCH(
       );
     }
 
+    // C-22: received and billed quantities come only from goods receipts and matched bills.
+    for (const key of Object.keys(body)) if (/(receivedQty|billedQty)$/.test(key)) delete body[key];
+    if (Array.isArray(body.orderLines)) {
+      body.orderLines = body.orderLines.map((line: any) => {
+        const productId = String(line.productId?._id ?? line.productId);
+        const prior =
+          existing.orderLines.find((l: any) => line._id && String(l._id) === String(line._id)) ??
+          existing.orderLines.find((l) => String(l.productId) === productId);
+        return { ...line, receivedQty: prior?.receivedQty ?? 0, billedQty: prior?.billedQty ?? 0 };
+      });
+    }
+
     // Recalculate totals if orderLines change
     if (body.orderLines) {
       const amountUntaxed = body.orderLines.reduce((sum: number, line: any) => {

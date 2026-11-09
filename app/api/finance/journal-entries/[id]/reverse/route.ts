@@ -3,7 +3,8 @@ import { requireTenantId } from "@/lib/auth/requireTenantId";
 import { auth } from "@/auth";
 import dbConnect from "@/lib/db";
 import JournalEntry from "@/models/finance/JournalEntry";
-import { DOCUMENT_STATUS, VOUCHER_STATUS } from "@/lib/constants/statuses";
+import { DOCUMENT_STATUS, VOUCHER_STATUS, TRANSACTION_LOCK_MODULE } from "@/lib/constants/statuses";
+import { assertTransactionNotLocked, TransactionLockError } from "@/lib/accounting/transactionLock";
 import { createPostedJournalEntry } from "@/lib/accounting/posting";
 import mongoose from "mongoose";
 
@@ -46,6 +47,19 @@ export async function POST(
       );
     }
 
+    // C-20: the reversal is a new journal entry dated today (the original is not edited), so the Accountant lock is
+    // checked on the reversal date, as the journal-entry routes do. Reversing an entry from a closed period into an open
+    // one stays possible: that is the correction the bills route points users to.
+    const reversalDate = new Date();
+    try {
+      await assertTransactionNotLocked(tenantId, TRANSACTION_LOCK_MODULE.ACCOUNTANT, reversalDate);
+    } catch (lockError) {
+      if (lockError instanceof TransactionLockError) {
+        return NextResponse.json({ error: lockError.message }, { status: 403 });
+      }
+      throw lockError;
+    }
+
     // 3. Swap debit and credit on lines
     const reversedLines = (originalEntry.lineIds || []).map((line: any) => {
       const lineObj = typeof line.toObject === "function" ? line.toObject() : { ...line };
@@ -64,7 +78,7 @@ export async function POST(
     const reversalEntry = await createPostedJournalEntry({
       tenantId,
       header: {
-        date: new Date(),
+        date: reversalDate,
         ref: `REV-${reversalRef}`,
         journalType: originalEntry.header.journalType,
       },

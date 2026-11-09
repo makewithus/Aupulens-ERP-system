@@ -3,7 +3,7 @@
 import React, { useEffect, useRef, useState, useMemo, useCallback } from "react";
 import { Loader2, Calendar } from "lucide-react";
 import { useThemeStore } from "@/store/themeStore";
-import { TradingLineChart, LineDataPoint, generate730HistoricalData } from "@/components/charts/TradingLineChart";
+import { TradingLineChart, LineDataPoint } from "@/components/charts/TradingLineChart";
 import { cn } from "@/lib/utils";
 
 interface MonthlyPipelinePoint {
@@ -106,53 +106,8 @@ export function PipelineTrendChart() {
       });
   }, []);
 
-  // Generate 730 rich daily points if backend data is empty or sparse
-  const fullDailyDataset: DailyPipelinePoint[] = useMemo(() => {
-    if (dailyData.length >= 30) {
-      return dailyData;
-    }
-
-    // Synthesize 730 continuous daily points with realistic stage distribution
-    const totalDays = 730;
-    const now = new Date();
-    const result: DailyPipelinePoint[] = [];
-
-    // Base value calibrated around ~₹25L to ₹4.5Cr daily pipeline creation
-    let baseVal = 1850000;
-    for (let i = totalDays - 1; i >= 0; i--) {
-      const d = new Date(now.getTime() - i * 86400000);
-      const dayStr = d.toISOString().split("T")[0];
-      const isWeekend = d.getDay() === 0 || d.getDay() === 6;
-
-      // Realistic business cycles and growth
-      const secularGrowth = ((totalDays - i) / totalDays) * 1200000;
-      const seasonalWave = Math.sin((i / 45) * Math.PI) * 450000;
-      const weekendDip = isWeekend ? 0.35 : 1.0;
-      const dailyNoise = ((i * 37) % 650000) - 200000;
-
-      const totalVal = Math.max(
-        150000,
-        Math.round((baseVal + secularGrowth + seasonalWave + dailyNoise) * weekendDip)
-      );
-
-      // Distribute totalVal across stages
-      const stageMap: Record<string, number> = {};
-      const weights = [0.22, 0.18, 0.15, 0.14, 0.12, 0.09, 0.06, 0.04];
-      DEMO_STAGES.forEach((st, sIdx) => {
-        stageMap[st] = Math.round(totalVal * weights[sIdx]);
-      });
-
-      result.push({
-        date: dayStr,
-        value: totalVal,
-        weightedValue: Math.round(totalVal * 0.45),
-        count: Math.max(1, Math.round(totalVal / 250000)),
-        byStage: stageMap,
-      });
-    }
-
-    return result;
-  }, [dailyData]);
+  // Only the real daily points from /api/crm/reports/pipeline-trend; an empty or short history stays as it is.
+  const fullDailyDataset: DailyPipelinePoint[] = dailyData;
 
   // Sync initial range for "By Stage" mode
   useEffect(() => {
@@ -640,6 +595,10 @@ export function PipelineTrendChart() {
             showMA={true}
             isDark={isDark}
           />
+        </div>
+      ) : fullDailyDataset.length === 0 ? (
+        <div role="status" className="flex items-center justify-center min-h-[460px] text-sm text-muted-foreground">
+          No pipeline history recorded yet.
         </div>
       ) : (
         /* ── By Stage Mode: Multi-Stage Stacked Area ── */

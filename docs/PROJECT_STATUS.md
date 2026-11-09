@@ -1,0 +1,453 @@
+# Aupulens ERP: Project Status (canonical)
+
+**Last updated:** 2026-11-10 (P1-05b) · **Branch:** `akshit-dev` @ `109c7aee` (same commit as `personal/main`), plus uncommitted P1-01B working-tree changes · `origin/main` (makewithus) is separate and not merged.
+This is the **canonical ERP status document**. Read it at the start of every conversation (see `CLAUDE.md`), update it after every execution, and keep it short: evidence belongs in the linked documents. AI Brain detail: `docs/AI_BRAIN_STATUS.md`. Audit evidence for C-xx and R-xx: `docs/CLAUDE_INDEPENDENT_AUDIT.md`.
+
+## 1. Programme tracker
+| Phase | Description | Status |
+|---|---|---|
+| 0 | Baseline and architecture verification | **Completed** (owner accepted, 2026-11-09) |
+| 1 | Core ERP stabilization | **In progress (stabilization only):** P1-01B (Preview pending); P1-02 inventory fixed; P1-04 and P1-04b period locks complete (C-20); P1-05 procurement fixed (C-12..16, C-22; DB-verified); P1-03A awaiting D-03 |
+| 2 | Regression testing and reliability | Not started (D-01 resolved: mocked tests or a verified local disposable database) |
+| 2A | Zoho/Odoo benchmarking (read-only, parallel) | Not started |
+| 3 | Charts and analytics | Not started (depends on Phase 1 task P1-01) |
+| 4 | AI baseline | Not started |
+| 5 | AI multi-flow | Not started |
+| 6 | Advanced capabilities, production readiness | Not started |
+
+## 2. Baseline (verified 2026-11-09)
+- **Repository:** the application code is unchanged since the audit (`git diff` touches docs only). The working tree holds untracked audit and status documents, plus a 5-line note added to `docs/AI_BRAIN_HANDOFF.md`. `CLAUDE.md` is git-ignored (`.gitignore:55`), so it exists only locally; whether to track it is the owner's call.
+- **Architecture:** `docs/AUPULENS_TECHNICAL_BASELINE.md` (stack, 8 licensed modules, domains, request path).
+- **Testing environment:** `CLAUDE.md` "Testing environment".
+- **Module status (Static unless noted):**
+
+| Module | State |
+|---|---|
+| Finance / GL | Double-entry core works. Period lock partly wired. Legacy `/api/accounting` unsafe. PO tax is a flat 18% |
+| Procurement | PO → receipt → bill → payment flows exist. 3-way match exists but is weak. Supplier master split between Customer and Vendor |
+| Sales | Quote-to-cash, GST posting, payments, subscriptions. No credit limits. SO "shipped" changes stock outside the ledger |
+| Inventory | Stock ledger plus `InventoryItem`. Sign conflict. Valuation uses the unit cost entered on each line |
+| Manufacturing | BOM and MO exist. No stock guard or accounting on issue and finish. 0 test files |
+| CRM, HR, Projects | Implemented. Not audited in depth |
+| AI Brain | 50 tools, confirmed writes. See `AI_BRAIN_STATUS.md` |
+| AI Runtime | Separate system; off unless a tenant enables a workflow. Own docs in `docs/ai/`. Not audited against this baseline |
+| Background jobs | 14 cron and scheduler routes. **Nothing schedules them on Vercel** (`vercel.json` is `{}` on the free plan) |
+| Electron | Static export build (no API routes). Working state unverified |
+| PWA / offline | Not implemented |
+
+## 3. Issue register
+Classes: Confirmed · Suspected · Static-code finding · Runtime verified · Fixed and verified · Fixed but verification pending · Not reproducible · Deferred · Blocked · Requires owner decision.
+Statuses: Not started · Investigating · Awaiting approval · In progress · Implemented · Verification pending · Verified · Blocked · Deferred.
+All findings were re-checked against the current code on 2026-11-09 (Phase 0).
+
+| ID | P | Issue | Class | Status | Task |
+|---|---|---|---|---|---|
+| C-01..06 | P0 | Charts showed generated history (details §9). P1-01B fix: shared chart draws exact data by default; generators are demo-only; Campaign ROI reads `roi-trend`; pipeline synthesis removed; empty states replace seeded and zero-filled data on `DraggableVisualization` and admin analytics | Fixed but verification pending (mocked tests, type check, lint pass; no browser check yet) | Verification pending (owner Preview) | P1-01B |
+| C-31 | P2 | **New:** `roi-trend` builds dates with server-local `Date`. Vercel runs in UTC, so this disagrees with the IST rule (`lib/accounting/reportDate.ts`) | Static-code finding | Not started | with P1-01B or later |
+| C-32 | P2 | **New:** delivery challan numbers are generated client-side as `DC-<year>-<random 0–999>`, so duplicates are likely (`app/sales/delivery-challans/page.tsx:168`). Inventory alerts build PO references the same way (`app/inventory/alerts/page.tsx:145`) | Suspected (server may override; not traced) | Not started | separate task |
+| C-33 | P3 | **New:** visualization panels on inventory orders and batch pages are mounted but can never open, and their data is never set | Static-code finding | Not started | cleanup |
+| C-34 | P0 | **New (P1-02):** `GET /api/inventory/stock/levels` read `Stock` with no tenant filter, using product ids from the request, so it could read another workspace's stock quantities (callers: the MO and stock transfer popups). **Fixed:** tenant filter; invalid ids no longer throw | Fixed and verified at DB level (cross-tenant case tested) | Verified (DB) | P1-02 |
+| C-35 | P3 | **New (P1-02):** `tests/ai/aiRuntime/ai11InventoryCogs.test.ts` source-grep test fails on Windows only: `execSync` runs `cmd.exe`, which treats the `\|` in the quoted pattern as a pipe. A test-harness problem, not product code; the same grep in bash finds no writes | Confirmed (environment) | Not started | test infra |
+| C-36 | P3 | **New (P1-04b):** payroll approval creates a "Salary Payable" account with code `2200` when none matches `/salary.*payable/`. The legacy chart seeder already uses `2200` for GRNI, so this fails ("Payroll accounting failed"). Workspaces that also ran the feature seeder (signup does) have "Net Salary Payable" and never reach this fallback | Static-code finding, reproduced on the disposable DB with the legacy chart only | Not started | separate small fix |
+| C-07 | P0 | Stock sign conflict: outgoing transfers and MO material issue raised on-hand; reservations counted as stock. **Fixed (P1-02):** every on-hand reader uses `lib/inventory/stockQuantity.ts` (`in` +, `out` −, adjustment signed, reservations excluded), with no data migration | Fixed and verified at DB level (disposable local MongoDB); Preview check pending | Verification pending (owner Preview) | P1-02 |
+| C-08 | P1 | Transfer availability aggregate matched string ids against ObjectIds and ignored adjustments. **Fixed (P1-02):** ids cast, shared rule | Fixed (unit and source-scan tests; this route isn't exercised on the DB) | Verification pending | P1-02 |
+| C-17..19 | P0 | `/api/accounting/*`: no role or module gate on 8 handlers; PATCH lets the client skip approval, mass-assigns the body and posts with GST folded and today's date; POST creates posted or paid invoices from the raw body; referenced ids aren't tenant-checked (possible cross-tenant read through `populate`); full invoice list exposed to every role. Matrix: `docs/accounting/LEGACY_ACCOUNTING_API_SECURITY.md` | Static-code finding (re-verified with callers, P1-03A) | Awaiting approval (D-03) | P1-03B |
+| C-20 | P0 | Period lock missing on posting paths. **Fixed:** P1-04 (sales invoices, customer payments, mark-fully-paid, invoice and bill payments, expenses, reversals) plus D-10 (stock receipts → purchases, deliveries → sales, adjustments → accountant; payroll accrual and payment → accountant; depreciation → accountant). No partial writes on refusal. Mapping: `docs/accounting/PERIOD_LOCK_ENFORCEMENT.md` | Fixed and verified at DB level (26 lock tests plus regression) | Verification pending (owner Preview) | P1-04, P1-04b |
+| C-11 | P1 | PO tax is a flat 18% | Static-code finding | Requires owner decision (tax policy; **not changed** in P1-05 by instruction) | — |
+| C-12 | P1 | PO numbering fails after delete (count-based numbering in 12 routes). **Fixed for POs (P1-05):** the next free number after `count + 1` is used. Verified by automated tests (F1: intermediate deleted gap skipped; F2: tail deleted sequence reused). The other 11 count-based routes are unchanged | Fixed and verified at DB/mock test level (POs only) | Verification pending (owner Preview) | P1-05 |
+| C-13 | P1 | `billedQty` added on every bill save. **Fixed:** recomputed from matched, non-cancelled bills on each match and after a bill delete. Verified by automated tests (E1: idempotency, E2: cancelled bill exclusion) | Fixed and verified at DB/mock test level | Verification pending (owner Preview) | P1-05 |
+| C-14 | P1 | 2-way and 3-way checks not cumulative. **Fixed:** quantities other matched bills already billed on the PO count against it; a product split across lines is checked as one total. Verified by automated tests (C1: multiple bills, C2: split lines) | Fixed and verified at DB/mock test level | Verification pending (owner Preview) | P1-05 |
+| C-15 | P1 | Client-supplied `poMatchStatus` trusted. **Fixed:** for bills with a PO reference, the bills PATCH gate uses `evaluatePOMatch` (server) and ignores the request's status; POST stores `pending` until the server match runs. Verified by automated tests (B1: manipulated client match rejected, B2: clean 2-way match approved) | Fixed and verified at DB/mock test level | Verification pending (owner Preview) | P1-05 |
+| C-16 | P1 | Non-PO bills got stuck in pending approval: `runPOMatching` reset their status to `pending` after "Match PO & Send Approval", so "Approve" was always refused. **Fixed:** no reset; the user's marking is kept (existing workflow, D-11) | Confirmed statically; fixed and verified at DB level | Verification pending (owner Preview) | P1-05 |
+| C-22 | P2 | PO PATCH could edit `receivedQty`/`billedQty`. **Fixed:** PATCH keeps the stored values (by line id, then product) and drops dotted-path keys; POST starts them at 0. Verified by automated tests (D1: PATCH strips values, D2: POST enforces 0) | Fixed and verified at DB/mock test level | Verification pending (owner Preview) | P1-05 |
+| C-09 | P1 | SO ship changes `InventoryItem` by name; no ledger row, no COGS | Static-code finding | Requires owner decision (costing) | P1-06 |
+| C-10 | P1 | MO issue and finish have no guard and no accounting | Static-code finding | Requires owner decision (WIP policy) | P1-07 |
+| C-21 | P2 | Bill post, journal and payment are not atomic. Concurrency race on simultaneous approvals also verified (H1: two concurrent evaluations both pass cumulative match without lock) | Suspected (concurrency race verified) | Not started | P1-08 |
+| C-23 | P2 | Document Intelligence creates "Unknown Vendor" customers | Static-code finding | Not started | P1-09 |
+| C-24 | P2 | Signup token uses `Math.random`, travels in the URL, stored in plain text | Static-code finding | Not started | P1-09 |
+| C-25 | P2 | Legacy draft invoices all named "Draft" under a unique `{tenantId, name}` index. `/finance/bills` "Generate invoice from bill" sends no name, so a second draft collides | Static-code finding (P1-03A; still needs runtime proof) | Awaiting approval (D-03d) | P1-03B |
+| C-26 | P3 | Comments disagree with the code (Stock, catalogue). Stock comment fixed in P1-02; catalogue comment still open | Confirmed | Partly done | with the related fix |
+| C-27 | P3 | No PWA or offline layer | Confirmed | Deferred (Phase 6) | — |
+| C-28 | P3 | **New:** `cron/crm/sla-check` accepts `Bearer undefined` if `CRON_SECRET` is unset (all other cron routes check that it is set). Set locally; Vercel not checked | Static-code finding | Not started | P1-09 |
+| C-29 | P1 | **New:** no scheduler for the 14 cron routes on the free Vercel plan, so subscription billing, reminders, SLA, AI Runtime sweep and retention don't run unless called externally | Confirmed (config); runtime effect unverified | Requires owner decision | — |
+| C-30 | P2 | **New:** the Electron production build is a static export with no API routes or middleware, so a packaged app likely has no working backend | Suspected (needs runtime) | Not started | Phase 6 |
+| C-37 | P2 | `POST /api/finance/bills` accepts any initial `state` except `posted`, so a bill can be created directly as `approved` (confirmed by Gemini QA, `p105ProcurementQAAudit` G1). **Investigated (P1-05b):** no screen, AI path or integration in the repo creates a non-draft bill through this route (bills screen: draft; payables page: no `state`; Document Intelligence and migration write the model directly). Proposed fix: refuse any non-draft `state` on POST with 400, like `posted` today | Confirmed | Awaiting approval (D-12) | P1-05b |
+| C-38 | P2 | Bills PATCH refused a same-state request (`draft -> draft`): "Update Draft" on an existing bill and "Mark Discrepancy" on a bill without a PO returned 400 (confirmed by Gemini QA). **Fixed (P1-05b):** a requested state equal to the current one is dropped, so the PATCH behaves like one without a state; real transitions are validated as before | Fixed and verified at DB level (real screen payload) | Verification pending (owner Preview) | P1-05b |
+| C-39 | P2 | **New (P1-05b, confirmed by Gemini QA H1):** two bills on the same PO evaluated at the same moment can both match, because neither sees the other as matched yet (no transaction or lock). Plan: §8 P1-05b detail | Confirmed (mocked) | Awaiting approval (D-13) | P1-05c |
+| R-12 | P1 | AI Runtime execute-level tools not reviewed against this baseline | — | Not started | Phase 4 |
+| Mass assignment | P1 | About 60 routes apply the raw request body (tenant change is blocked; other server-owned fields are not) | Static-code finding | Not started | P1-09 |
+
+## 4. Decision register
+| ID | Decision | Current instruction / state |
+|---|---|---|
+| D-01 | Database testing | **RESOLVED 2026-11-09:** the owner's database (Atlas, `default-tenant`) is off-limits. Mocked tests first; otherwise an isolated, disposable local database Claude creates and verifies. Never bypass `mongoSafety.ts` |
+| D-02 | Campaign ROI endpoint | **APPROVED 2026-11-09: `/api/crm/reports/roi-trend`.** Implemented in P1-01B; `roi` and its 3 consumers unchanged |
+| D-03 | Accounting permissions | **Matrix delivered (P1-03A, `docs/accounting/LEGACY_ACCOUNTING_API_SECURITY.md`); awaiting approval.** Sub-decisions: **D-03a** may sales and manufacturing keep inline GL-account creation (recommended: yes, with a field allow-list); **D-03b** retire the unused PATCH and from-order routes, and restrict GET list, GET by id and DELETE to finance (recommended); **D-03c** role lists for `accounts` GET/POST (no module gate; workspaces without finance use it); **D-03d** unique placeholder names for legacy drafts (C-25). No authorization change until approved |
+| D-04 | Inventory costing and COGS | Investigate current logic; policy changes need approval |
+| D-05 | Background-job scheduling | Audit all 14 jobs; approval before infrastructure changes |
+| D-06 | `CLAUDE.md` in Git | **RESOLVED:** keep it local; don't change `.gitignore` or Git tracking |
+| D-07 | **Pending owner approval (excluded from P1-01B):** add `requirePermission("campaign.analytics")` to `GET /api/crm/reports/roi-trend` to match `roi` and `campaigns`, which both require it | RBAC change, so it needs approval. Today any CRM-role user with a session can read the ROI trend |
+| D-08 | `/charts-demo` labelling | **APPROVED 2026-11-09: persistent "Demo Data" label; page kept.** Implemented in P1-01B |
+| D-09 | **New (P1-02):** review corrected stock figures | On-hand now drops where transfers, MO issues or reservations had inflated it. If anyone entered manual counts to compensate for the inflated figures, those adjustments now over-correct. Recommended: compare `/inventory/stock` with physical counts on Preview, then decide whether any compensating adjustment needs reversing. A data decision for the owner; Claude makes no data changes |
+| D-10 | Lock category for payroll, depreciation and stock accounting | **APPROVED 2026-11-09: option (b).** Implemented in P1-04b |
+| D-12 | **New (P1-05b):** C-37, bills created directly as approved | Recommended: `POST /api/finance/bills` returns 400 for any `state` other than `draft` (or none). Alternative: silently force `draft`. Approval-workflow change, so it needs the owner |
+| D-13 | **New (P1-05b):** C-39, concurrent matching on one PO | Recommended: run the match and the bill/PO writes in one MongoDB transaction that also updates the PO document, so two concurrent matches on one PO write-conflict and the retry sees the first. Needs approval (transaction behaviour in a posting path) |
+| D-11 | **Recorded, not a change (P1-05):** bills without a PO reference | Kept the existing workflow: the user's "Match PO & Send Approval" marking counts as the match for a bill with no PO (approval is still a separate human step). Alternatives: let non-PO bills skip the PO gate, or forbid approving them. Owner may revisit |
+
+## 5. Phase 1 task list (proposed order)
+P1-01 charts (C-01..06) → P1-03 accounting API (C-17..19, C-25) → P1-04 period locks (C-20) → P1-02 stock signs (C-07/08, with a separate reconciliation proposal) → P1-05 procurement (C-11..16, C-22) → P1-06 sales ship (C-09) → P1-07 manufacturing (C-10) → P1-08 transactions (C-21) → P1-09 security leftovers (C-23, C-24, C-28, mass assignment).
+
+## 6. Pending verification
+- Runtime: C-08, C-12, C-16, C-25, C-29, C-30.
+- AI Brain regression after `79cd3994`/`109c7aee` (depends on D-01).
+- Full suite (depends on D-01).
+- B10 two-tab check (owner).
+- HSN rows loaded per tenant.
+
+## 7. Next recommended task
+**Stabilization only.** Next: **C-28**: make `cron/crm/sla-check` refuse requests when `CRON_SECRET` is unset, like the other cron routes. It's small, unblocked and security-relevant. Then C-36, then C-21 (bill post/payment atomicity, which pairs naturally with D-13).
+
+**Waiting on the owner:** D-12 (C-37), D-13 (C-39). **Blocked on decisions:** P1-03B and C-19 (D-03); C-09/C-10 (D-04 costing/WIP); C-29 (D-05); C-11 PO tax (tax policy).
+
+**Owner checks waiting (Preview):**
+- P1-01B charts and P1-02 stock figures (D-09).
+- P1-04/P1-04b: try posting into a locked period.
+- P1-05: on a PO bill, "Match PO & Send Approval" with too much quantity is now refused with the reason; a bill without a PO can be sent and then approved; a PO created after deleting a draft gets a free number.
+- P1-05b: "Update Draft" on an existing bill saves; "Mark Discrepancy" on a draft bill without a PO saves.
+
+## 8. Execution history
+| Date | Phase / task | Objective | Files changed | Tests | Result |
+|---|---|---|---|---|---|
+| up to 2026-11-07 | AI Brain phases 1–6, stabilization, client bugs, intelligence batch | See `AI_BRAIN_STATUS.md` §9 | commits through `109c7aee` | per handoff | — |
+| 2026-11-09 | Audit | Independent static audit and Gemini reconciliation | docs only | none | 27 findings (C-01..27) |
+| 2026-11-09 | Docs | Documentation and handoff system | `CLAUDE.md`, this file, `AI_BRAIN_STATUS.md`, handoff note | none | Done |
+| 2026-11-09 | **Phase 0 / P0-BASELINE** | Baseline and architecture verification (read-only) | `CLAUDE.md` (testing environment, runtime facts, programme rules; rule 7 and client order revised), this file (restructured) | none (static only; no DB or AI calls) | See entry below |
+| 2026-11-09 | **Phase 1 / P1-01A** | Read-only investigation of analytics C-01..06 | `CLAUDE.md` (D-01 database rule, autonomy policy), this file, handoff note | none (read-only; no DB, no AI) | Findings and plan in §9 |
+| 2026-11-09 | **Phase 1 / P1-01B** | Remove fabricated production analytics (C-01..06) | 6 code files + 1 new test (detail below); `CLAUDE.md`; this file | new test 15/15; `tsc --noEmit` 0 errors; eslint clean; `next build` exit 0 | Fixed but verification pending. **Owner review: provisionally positive (2026-11-09); keep the changes; Preview check outstanding** |
+| 2026-11-09 | **Phase 1 / P1-03A** | Read-only security investigation of legacy `/api/accounting/*` (8 handlers) | New `docs/accounting/LEGACY_ACCOUNTING_API_SECURITY.md`; `CLAUDE.md`; this file | none (read-only; no DB, no AI) | Matrix delivered; D-03a..d awaiting owner |
+| 2026-11-09 | **Phase 1 / P1-02** | Inventory on-hand correctness (C-07, C-08) and the levels tenant leak (C-34) | 1 new lib, 7 code files, 2 new tests (detail below) | 8 files / 343 tests on a verified disposable DB: 342 passed, 1 failed (C-35, Windows harness, pre-existing); `tsc` 0 errors; eslint clean | Fixed; DB-verified; Preview pending |
+| 2026-11-09 | **Phase 1 / P1-04** | Period-lock enforcement on posting paths (C-20) | 3 libs + 6 routes changed; 1 new test; new `docs/accounting/PERIOD_LOCK_ENFORCEMENT.md` | new DB test 16/16; regression 20 files / 208 passed, 0 failed, 0 skipped; `tsc` 0; eslint clean | 4 of 7 path groups done; D-10 for the rest |
+| 2026-11-10 | **Phase 1 / P1-05b** | Gemini QA follow-up: fix C-38; investigate C-37 and the concurrent-match race (C-39) | `app/api/finance/bills/[id]/route.ts` (1 line); tests: `procurementMatching.testdb` (+3), Gemini's `p105ProcurementQAAudit` A1/A2 flipped to the fixed behaviour | Gemini file 15/15 (mocked); `procurementMatching.testdb` 12/12 on a verified disposable DB; eslint clean | C-38 fixed (Preview pending); C-37 and C-39 await D-12 and D-13 |
+| 2026-11-09 | **Phase 1 / P1-05** | Procurement integrity (C-12..16, C-22); C-11 left unchanged | `lib/accounting/matching.ts`, bills `route.ts` + `[id]/route.ts`, purchase-orders `route.ts` + `[id]/route.ts`; tests: `matching.test.ts` (+4), new `tests/finance/procurementMatching.testdb.test.ts` (9) | 8 files / 129 passed, 0 failed, 0 skipped on a verified disposable DB; `tsc` 0; eslint clean | Fixed; DB-verified; Preview pending |
+| 2026-11-09 | **Phase 1 / P1-04b (D-10)** | Period locks on stock accounting, payroll and depreciation (owner option b) | `lib/accounting/inventory.ts` (+`stockMoveLockModule`), `app/api/inventory/stock-moves/[id]`, `app/api/hr/payroll/[id]`, `app/api/finance/assets/compute`; +10 tests | lock file 26/26; regression `payrollStages`, `tenantRoutes.testdb`, `qa/inventorySalesGst` 3 files / 44 passed; `tsc` 0; eslint clean | C-20 closed (Preview pending) |
+| 2026-11-09 | **QA-P1-05-AUDIT** | Automated QA verification of P1-05 fixes and C-37/C-38/Concurrency findings | 1 new test file: `tests/finance/p105ProcurementQAAudit.test.ts` (15 tests); this file; `CLAUDE.md` | 15/15 passed; no app source modifications | Verified: C-13, C-14, C-15, C-22 working. Confirmed bug: C-38. Confirmed finding: C-37. Confirmed race: concurrency |
+
+### 2026-11-10: Phase 1 / P1-05b (detail)
+1. **Input:** Gemini's mocked QA file `tests/finance/p105ProcurementQAAudit.test.ts` (15/15) confirmed C-38, C-37 and the concurrent-match race (now C-39).
+2. **C-38 fix:** in `PATCH /api/finance/bills/[id]`, `if (body.state === currentBill.state) delete body.state;` runs just before transition validation.
+   - **Callers checked:** `isValidTransition` is also used by the legacy `/api/accounting/invoices/[id]` and the stock transfers route. Both are unchanged; the shared validator is untouched.
+   - **Why it's safe:** a PATCH without `state` was always accepted, so this adds no capability. The posted-amount guard, the PO gate on real transitions and invalid transitions (for example `approved -> draft`, `pending_approval -> draft`) all behave as before.
+   - **Effect:**
+     - "Update Draft" (the screen sends the whole populated bill with `state: draft`) now saves.
+     - "Mark Discrepancy" on a draft bill without a PO saves.
+     - On a PO bill, the server match still overwrites the discrepancy marking (existing P1-05 behaviour).
+3. **C-37 investigation (no change):** callers of `POST /api/finance/bills`:
+   - `/finance/bills` create: `state` is `draft` (new form and AI prefill). "Post to GL" only PATCHes existing approved bills.
+   - `/finance/payables` "Add bill": no `state` (it sends `status: 'pending'`, which isn't a bill field). Note: it sends no `partnerId`, only the vendor name and email, which the route resolves.
+   - `scripts/hsn-gst-browser-acceptance.js`: no `state`.
+   - Not through the route: Document Intelligence (`lib/docIntel/billCreate.ts`, model, `draft`) and migration (`lib/migration/importer.ts`, model, `posted` historical bills).
+   - The AI Brain and AI Runtime have no bill-creation tool.
+   - **Conclusion:** nothing legitimate in the repo creates approved or pending bills through this route. The minimal fix is a 400 for any non-draft `state` on POST, next to the existing `posted` refusal (D-12).
+   - **Possible regression:** an external client outside this repo that creates approved bills. None is known.
+4. **Concurrency investigation (C-39, no change):**
+   - **Existing mechanisms:**
+     - Transactions are used in only 2 places: `crm/leads/[id]/convert` and `lib/sales/quoteInvoice.ts`. The second runs one only when `supportsMongoTransactions()` sees a replica set or sharded cluster (Atlas yes; the standalone local test `mongod` no) and otherwise continues without.
+     - Atomic conditional updates are used as claim locks (the AI executor's `params.executing`).
+     - No model sets `optimisticConcurrency`.
+   - **Where the race is:** `evaluatePOMatch` reads the other matched bills, and the bill is marked `matched` later (by `runPOMatching` after the PATCH). Two evaluations in that window each miss the other.
+   - **Proposed minimal fix (D-13):**
+     - Add an optional `session` to `evaluatePOMatch`, `billedOnPO` and `runPOMatching`.
+     - In the bills PATCH, when a PO bill moves to `pending_approval`, `approved` or `posted`, run evaluate, the bill update (`state` plus `poMatchStatus`) and the PO `billedQty` write in one `session.withTransaction`, reusing the `quoteInvoice` detection.
+     - Because both transactions write the same PO document, one gets a write conflict, and `withTransaction` retries it; the retry sees the first bill as matched and refuses.
+     - Without a replica set it falls back to today's behaviour (documented limit).
+     - No schema change.
+   - **Alternative:** a PO lease field claimed with an atomic `findOneAndUpdate`. It works without transactions but is a schema change.
+   - **Impact on workflows:**
+     - Approval of a PO bill gets one extra transaction round trip.
+     - A losing concurrent request gets the normal "PO matching is required…" 400.
+     - Payment and posting order are unchanged.
+     - It doesn't fix C-21 (journal and payment atomicity), but uses the same mechanism.
+   - **Tests needed:** a DB test with two concurrent PATCHes. This needs a single-node replica set (`mongod --replSet` plus `rs.initiate()`) on the disposable database.
+5. **Tests:**
+   - Gemini's file after flipping A1/A2 (they asserted the bug): **15/15 passed** (mocked).
+   - `tests/finance/procurementMatching.testdb.test.ts`, re-run because its route tests go through the changed PATCH path: **12/12 passed** (9 existing + 3 new C-38 tests: the real screen payload, Mark Discrepancy, and transitions and the PO gate still enforced). Disposable `mongod` on `127.0.0.1:27183` (bindIp checked in the log), stopped and deleted afterwards.
+   - eslint clean on 3 files.
+6. **Skipped:**
+   - The other 7 files of the 129-test P1-05 set: their paths don't send a same-state `state`.
+   - `tsc`: no types changed.
+   - The full suite and `next build`.
+
+### 2026-11-09: Phase 1 / P1-05 (detail)
+1. **Handover reconciliation:** the 2026-11-09 handover asked to finish D-10 first. It was already done (P1-04b): the code has the checks in `postStockMoveAccounting`, payroll approve/disburse and `assets/compute`. The AI Runtime `post_journal` was already accountant-locked, and `postStockMoveAccounting` has one caller. Nothing was redone or re-run. The handover's procurement IDs differ from this register (its C-12 = our C-13, C-13 = C-14, C-14 = C-15, C-15 = C-22, C-22 = C-12); same scope, and this register's IDs are used.
+2. **Root causes:**
+   - `runPOMatching` added the bill's quantity to `billedQty` on every run, and it runs after every bill PATCH (C-13).
+   - It compared each bill line on its own against PO and received quantities (C-14).
+   - The approval gate read `body.poMatchStatus` (C-15).
+   - It reset bills without a PO to `pending`, after the UI had marked them matched (C-16).
+   - The PO PATCH applied `$set: body` to lines (C-22).
+   - PO numbers came from `count + 1` (C-12).
+3. **Fix:**
+   - `lib/accounting/matching.ts`:
+     - new `evaluatePOMatch` (no writes; cumulative over other matched, non-cancelled bills, per product);
+     - `runPOMatching` uses it and recomputes `billedQty` for every PO line;
+     - no status reset without a PO;
+     - new `recomputePOBilledQty` (called after a bill delete).
+   - Bills `[id]` PATCH: for bills with a PO reference, the request's `poMatchStatus` is dropped, the gate uses `evaluatePOMatch` on the edited lines and match type, and a refusal names the discrepancy. Bills without a PO keep the existing client-marking blocks.
+   - Bills POST: a PO bill starts `pending` until the server match runs.
+   - PO PATCH and POST: received and billed quantities can't come from the client.
+   - PO POST: skips numbers already taken.
+4. **Not changed:**
+   - C-11 (flat 18%).
+   - Receipt matching (`matchStockMoveToPO`/`matchStockTransferToPO`): an executed move or posted transfer can't be re-executed (`isValidStockMoveTransition`, `DOCUMENT_STATUS_TRANSITIONS`), so `receivedQty` isn't double-counted (static).
+   - The other 11 count-based numbering routes.
+   - Schemas, permissions, API shapes, and the default 2-way match type.
+5. **Tests:**
+   - Mocked `tests/accounting/matching.test.ts`: 7/7 (3 existing, 4 new).
+   - DB run, `QA_DISPOSABLE_MONGO_PORT=27183 QA_RUN_DB_TESTS=1 MONGODB_URI=mongodb://127.0.0.1:27183/aupulens_test_unit`, Azure blocked:
+     - new `procurementMatching.testdb` (9);
+     - `matching`;
+     - `ai06PayablesOperations` (imports matching);
+     - `periodLockPostingPaths.testdb`, `tenantRoutes.testdb`, `foreignReference`, `foreignRefs.testdb` and `qa/inventorySalesGst` (all call the bill or PO routes).
+     - **Result: 8 files, 129 passed, 0 failed, 0 skipped.**
+   - `tsc --noEmit` 0 errors; eslint clean on 7 files.
+   - Isolation: `mongod` 8.2.6 on `127.0.0.1:27183` (bindIp checked in its log). It was stopped and its data folder deleted. The owner's Atlas database was not touched.
+6. **Not run:** full suite and `next build` (no new routes or exports; the change is limited to procurement).
+7. **Behaviour change (intended):**
+   - Over-billed PO bills can't reach approval, even if the client says "matched".
+   - A second bill for an already fully billed quantity is a mismatch.
+   - Stored `billedQty` values that were inflated are corrected the next time a bill on that PO is matched; no data migration.
+8. **Remaining risks:**
+   - Two bills on the same PO approved at the same instant could both match (no transaction; C-21 class).
+   - Bills matched by the old, client-trusted path still count towards the cumulative check.
+   - New C-37 and C-38.
+
+### 2026-11-09: QA Automation Audit of P1-05 Procurement Fixes (detail)
+1. **Objective:** Rigorous automated regression testing of P1-05 procurement fixes and associated findings (Tasks A through H) via mock/route tests without modifying application source code or touching Atlas/production DBs.
+2. **Results Summary:**
+   - **Task A (C-38): Confirmed Bug.** Bills `PATCH /api/finance/bills/[id]` rejects same-state transitions (`draft -> draft`) with HTTP 400 `"Invalid state transition from draft to draft"`. Tested in A1 (ordinary save on draft bill), A2 (mark discrepancy on draft non-PO bill), and A3 (mark discrepancy on pending_approval non-PO bill). Root cause: lines 274-279 validate transitions against `DOCUMENT_STATUS_TRANSITIONS['draft'] = ['pending_approval', 'cancelled']`, which omits `'draft'`.
+   - **Task B (C-15): Confirmed Working.** Server recalculates PO matching independently via `evaluatePOMatch`. Manipulated client payloads (`poMatchStatus: "matched"`) are discarded for bills referencing a PO and mismatches return HTTP 400 (B1). Clean matches transition smoothly to `pending_approval` (B2).
+   - **Task C (C-14): Confirmed Working.** Multi-bill and multi-line cumulative checks verified. Over-billing is rejected when prior bills already consumed PO quantities (C1), or when multiple bill lines on the same bill sum to exceed PO quantity (C2).
+   - **Task D (C-22): Confirmed Working.** Line quantity tampering prevented. D1 verified that PATCH strips `receivedQty` and `billedQty` from line updates and dotted paths, preserving database values. D2 verified that POST enforces `receivedQty: 0, billedQty: 0` on new POs.
+   - **Task E (C-13): Confirmed Working.** Idempotent `billedQty` calculation verified. Repeated bill matching does not double count (E1). Cancelled bills are excluded from `recomputePOBilledQty` (E2).
+   - **Task F (C-12): Verified Sequencing Behavior.** Intermediate deleted PO gaps are not reused; sequence advances past existing records (F1). Tail deleted PO sequence reuses the deleted sequence number when count decreases and `exists` returns false (F2).
+   - **Task G (C-37): Confirmed Vulnerability.** `POST /api/finance/bills` allows direct creation of bills in `approved` status (G1 returns HTTP 200 with `state: "approved"`). Route checks `body.state === 'posted'` but does not reject `body.state === 'approved'`, bypassing approval gates.
+   - **Task H: Confirmed Concurrency Race Condition.** In the absence of transactional locking, two simultaneous approval requests against the same PO both evaluate against the current state and both pass, resulting in cumulative over-billing exceeding PO quantities (H1).
+3. **Test Suite:** `tests/finance/p105ProcurementQAAudit.test.ts` (15 tests, 15 passed, 0 failed). No application code modified.
+
+### 2026-11-09: Phase 1 / P1-04 (detail)
+1. **Objective:** apply the existing period lock to posting paths that skipped it, using existing categories only. No new rules.
+2. **Mapping:** see `docs/accounting/PERIOD_LOCK_ENFORCEMENT.md`.
+   - **sales:** sales invoices, customer payments, mark-fully-paid.
+   - **sales or purchases, by document:** invoice and bill payments, on the payment date.
+   - **purchases:** expenses (expense date and posting date).
+   - **accountant:** reversals (reversal date).
+3. **Files:**
+   - `lib/accounting/transactionLock.ts` (+`lockModuleForMoveType`)
+   - `lib/accounting/salesInvoicePosting.ts` (+ optional `previousInvoiceDate`)
+   - `lib/accounting/payments.ts` (both posting functions)
+   - `lib/sales/paymentAllocation.ts`
+   - `app/api/sales/invoices/[id]/route.ts`
+   - `app/api/sales/payments/[id]/route.ts`
+   - `app/api/finance/invoices/[id]/route.ts`
+   - `app/api/finance/bills/[id]/route.ts`
+   - `app/api/finance/expenses/[id]/route.ts`
+   - `app/api/finance/journal-entries/[id]/reverse/route.ts` (the reversal date is computed once; same value as before)
+4. **Partial-write analysis:** two routes write before posting.
+   - `PATCH /api/sales/payments/[id]` reverses invoice allocations before posting.
+   - `PATCH /api/finance/bills/[id]` may post the bill journal before the payment.
+
+   Both now check up front. Mark-fully-paid checks before creating a payment. All other callers already roll back on a posting error.
+5. **Tests:**
+   - New `tests/accounting/periodLockPostingPaths.testdb.test.ts`: **16/16 passed.**
+   - Regression checkpoint (shared posting functions changed): 6 accounting and lock suites, 11 sales suites, `qa/inventorySalesGst`, `ai/foreignReference`, `ai/tenantRoutes.testdb`. **20 files, 208 passed, 0 failed, 0 skipped.**
+   - Type check 0 errors; eslint clean on 11 files.
+   - Ran on the disposable local `mongod` (`127.0.0.1:27183`, verified from its log), stopped and deleted afterwards.
+6. **Not run:** the full suite (changes are limited to accounting and sales posting); `next build` (no new exports or routes).
+7. **Not done:** stock accounting, payroll and depreciation (D-10); the legacy `/api/accounting/invoices/[id]` posting, which belongs to D-03 (recommended for retirement).
+8. **Behaviour change (intended):** in a locked period, these postings are now refused:
+   - sales invoices, edits and cancellations;
+   - customer payments and voids;
+   - invoice and bill payments;
+   - expense posting;
+   - reversals.
+
+   Open periods behave as before.
+9. **Not verified:** owner Preview, and real lock settings per tenant.
+
+### 2026-11-09: Phase 1 / P1-02 (detail)
+1. **Objective:** one correct on-hand figure everywhere, whichever sign convention a writer used. Stabilization only; no new behaviour.
+2. **Root cause:** 5 writers and 6 readers of `Stock`.
+   - Writers: stock moves store `out` negative; transfers and manufacturing store `out` positive; manual counts store signed adjustments; migration stores positive `in`.
+   - Readers disagreed: a raw sum (which also counted reservations as stock), a type-aware sum, and a transfer check that ignored adjustments and matched string ids against ObjectIds.
+3. **Fix:** new `lib/inventory/stockQuantity.ts` (`effectiveQuantity`, `EFFECTIVE_QUANTITY`, `NOT_RESERVED`, `productObjectIds`), used by:
+   - `lib/inventory/stockGuard.ts` (both guards and `getOnHandQuantity`; this also feeds the AI `stock_level`, BOM shortages and the stock adjustment checks);
+   - `lib/inventory/summaryMetrics.ts` (dashboard and AI `inventory_summary`);
+   - `app/api/inventory/stock/route.ts` GET;
+   - `app/api/inventory/stock/levels/route.ts` (now also tenant-scoped, C-34);
+   - `app/api/inventory/operations/transfers/[id]/route.ts` availability (C-08);
+   - `lib/aiRuntime/inventory/detect.ts` (negative-stock and count-variance detectors).
+   - Plus a comment correction in `models/inventory/Stock.ts`.
+4. **Not changed:**
+   - Writers, schemas, API response shapes, costing, the stock guard rules, and data. Historical rows of either convention are now read correctly, so no migration is needed.
+   - MO issue still has no stock guard or journal (C-10, separate).
+   - SO shipping still uses `InventoryItem` (C-09, separate).
+5. **Tests:**
+   - New `tests/inventory/stockQuantity.test.ts` (14, mocked).
+   - New `tests/inventory/stockOnHand.testdb.test.ts` (5, real DB): mixed-convention ledger nets to 0 (the old sum gave 19); the guards block; metrics agree; the stock GET is correct; levels doesn't leak another tenant's 77 units.
+   - Re-run because they exercise the changed readers: `ai11InventoryCogs`, `brainSummaries.testdb`, `brain.test.ts`, `inventoryMemoryQueryRbac`, `brainLookupEntities`, plus `dbHarnessSafety`.
+   - **Result: 8 files, 343 tests, 342 passed, 1 failed, 0 skipped.** The failure is C-35, a Windows `cmd.exe` quoting problem in a source-grep test, unrelated to the change.
+   - Command: `QA_DISPOSABLE_MONGO_PORT=27183 QA_RUN_DB_TESTS=1 MONGODB_URI=mongodb://127.0.0.1:27183/aupulens_test_unit`, Azure blocked.
+6. **Database isolation (verified before running):**
+   - A cached `mongod` 8.2.6 was started with `--bind_ip 127.0.0.1 --port 27183` and a data folder in the session scratchpad.
+   - `disposableMongo.ts` rewrites every connection to `127.0.0.1:27183/aupulens_test_*` and refuses anything else, and nothing loads `.env`.
+   - The database was stopped and its data deleted afterwards. The owner's Atlas database was never touched.
+7. **Not run, and why:**
+   - Full suite: not justified for a change limited to inventory readers.
+   - `next build`: no new exports, routes or bundles; `tsc` covers it.
+   - P1-01B chart tests: their code is unchanged.
+8. **Not verified:**
+   - Transfer availability on a real database (the route's helper isn't exported; covered by a unit test and a source scan).
+   - Real tenant data on Preview.
+9. **Regression risk: medium for displayed figures.** On-hand drops wherever transfers, MO issues or reservations had inflated it. This is intended, but users will see different numbers (D-09). The negative-stock guard may now refuse movements it used to allow, because it now sees the true lower quantity. That is also intended.
+10. **Backward compatibility:** API shapes are unchanged; `stock/levels` returns 0 for ids it can't read, as before.
+
+### 2026-11-09: Phase 1 / P1-01B (detail)
+1. **Objective:** production charts show only real records; honest empty states; Campaign ROI on `roi-trend` (D-02); demo label (D-08).
+2. **Inspected:** every `TradingLineChart`, `DailyBrickBarChart` and `DraggableVisualization` consumer (9 + 7 + 7 call sites); the `roi`, `roi-trend` and `campaigns` routes and the 3 `roi` consumers; `lib/crm/campaignROITrend.ts`; the chart draw routine (empty, single-point and negative-value handling).
+3. **Files changed:**
+   - `components/charts/TradingLineChart.tsx`:
+     - `exactData` defaults to `true`; new `emptyMessage` prop with an overlay; the canvas is cleared when empty.
+     - The y-axis goes below 0 only for real negative values; non-negative data is unchanged.
+     - Extracted pure helpers `toChartPoints` and `periodStatsOf`, behaviour unchanged.
+   - `components/crm/CampaignROIChart.tsx`:
+     - The generator and fake initial state are removed; it fetches `ROI_TREND_ENDPOINT` = `/api/crm/reports/roi-trend`.
+     - The `RoiTrendPoint` type is imported from the API module (type only).
+     - Loading, error and empty states; `roiPointsWithBudget` starts the series at the first budgeted day; current ROI shows "—" with no budget.
+   - `components/crm/PipelineTrendChart.tsx`: the 730-day synthesis and the unused generator import are removed; "By stage" mode has an empty state.
+   - `components/finance/DraggableVisualization.tsx`: no `seedDemonstration`; "No data to display yet." for empty data (covers the 4 manufacturing pages and the finance panels).
+   - `app/admin/analytics/page.tsx`: no 30 zero days; an empty array plus an empty state in bar mode; unused import removed.
+   - `app/charts-demo/page.tsx`: sticky "Demo Data" banner; the demo line chart opts in with `exactData={false}`.
+   - New `tests/charts/analyticsIntegrity.test.ts`.
+4. **Not changed:**
+   - No API, route, schema or permission change. `roi` and its consumers are untouched. D-07 is still pending.
+   - C-31, C-32 and C-33 are kept separate and not fixed.
+5. **Tests:**
+   - `npx vitest run tests/charts/analyticsIntegrity.test.ts`, with `MONGODB_URI=mongodb://127.0.0.1:27183/aupulens_test_unit` (never connected) and Azure blocked: **1 file, 15 passed, 0 failed, 0 skipped.**
+   - Before the fix, every forbidden pattern the scan checks was present at `HEAD`; checked read-only with `git show HEAD:<file>`.
+   - No existing tests cover these components. The only search hit, `tests/platform/platformPhase4Routes.test.ts`, is an unrelated billing API, so no broader suite was relevant.
+6. **Type check, lint and build:**
+   - `npx tsc --noEmit -p tsconfig.json`: exit 0, no errors.
+   - `npx eslint` on the 7 changed files: exit 0.
+   - `next build` into a temporary `.next/p101b-build`, with `MONGODB_URI` pointed at the dead local port `127.0.0.1:9`, Azure blocked and telemetry off: compiled successfully, **exit 0**. All affected routes built, and the log shows no database connection attempts. The temporary build folder was then deleted; the existing `.next` build is untouched.
+7. **Database:** none used. The owner's Atlas database and `default-tenant` were never touched.
+8. **Not verified:** visual and interactive behaviour in a browser (no browser here). Real-data appearance on Preview. Whether "1Y" and "ALL" presets now cover less history (expected, since only real history is shown).
+9. **Regression risk: low.** Frontend only. Every `TradingLineChart` consumer now gets exact data; `/finance/analytics` already did. Charts may look shorter or emptier where data is sparse, which is intended.
+10. **Backward compatibility:**
+    - Props are unchanged apart from the new optional `emptyMessage` and the `exactData` default.
+    - API contracts are unchanged.
+    - The exported generator functions are kept.
+11. **Build side effect, undone:** `next build` appended `.next/p101b-build/types/**/*.ts` to `tsconfig.json` `include`. I removed it by editing the file. `tsconfig.json` is now byte-identical to `HEAD`. Git may still list it as `M` only because the committed file has CRLF line endings under `core.autocrlf=true`; `git diff` shows no content change. Lesson for future builds: pass a `distDir` under `.next/` and revert the `tsconfig.json` include afterwards, or avoid `next build` when type check and lint are enough.
+
+### 2026-11-09: Phase 0 / P0-BASELINE (detail)
+1. **Objective:** verify the current state before any fix.
+2. **Inspected:** git state; the P0/P1 code locations behind C-01..C-24; `.env` (host and database name only, credentials redacted) and `.env.qa-credentials.local` (key names only); `.gitignore`; `tests/setup/mongoSafety.ts`, `disposableMongo.ts`; all test files (DB connection and cleanup scan); `app/api/cron/**`, `app/api/platform/**` scheduler routes, `vercel.json`, `docs/admin/CRON_INCIDENT.md`; `electron/main.js`, `next.config`, `package.json` scripts; `docs/ai/` (presence).
+3. **Findings:**
+   - Every C-01..C-24 marker is still present (Static-code finding, re-checked).
+   - New: C-28, C-29, C-30.
+   - The testing environment conflicts with your rules (D-01).
+4. **Classification:** as in the issue register.
+5. **Files changed:** `CLAUDE.md` and `docs/PROJECT_STATUS.md`. Documentation only.
+6. **Implementation:** none; no application code changed.
+7. **Tests run:** none.
+8. **Not run, and why:** DB-backed suites are blocked by D-01; mocked suites weren't needed because no code changed.
+9. **Regression risk:** none (documentation only).
+10. **Backward compatibility:** unaffected.
+11. **Outstanding:** D-01..D-06.
+12. **Next:** P1-01 once approved.
+
+## 9. P1-01A: analytics investigation (2026-11-09, read-only)
+
+**Classification:** every item is a Static-code finding, re-checked at `109c7aee` with consumers traced. Nothing was run.
+
+### Findings by severity
+| Sev | ID | Where | Current behaviour | Expected |
+|---|---|---|---|---|
+| P0 | C-01 | `components/crm/CampaignROIChart.tsx`: `generate730RoiData` (l.16-39), initial state (l.46), fetch `/api/crm/reports/campaign-roi` (l.49) | The route doesn't exist (404), so the chart **always** shows 730 invented days of ROI | Real ROI trend from `roi-trend`; honest empty state |
+| P0 | C-02 | `components/crm/PipelineTrendChart.tsx` `fullDailyDataset` (l.110-155) | Under 30 real days → a fully invented 2-year pipeline (₹18.5L/day base); "By stage" mode uses the same data | Real days only; empty state |
+| P0 | C-03 | `components/finance/DraggableVisualization.tsx` l.198 → `DailyBrickBarChart` `generate365DailyData` (l.225-227) | An empty data array → 365 invented days of ₹ values | Empty state |
+| P0 | C-04 | `components/charts/TradingLineChart.tsx` `expandSparseToDailyTimeline` l.164-193; the 50,000 fallback at l.171 | Any series of 28+ points gets invented history prepended up to 730 days; a first value of 0 becomes a 50,000 baseline | Draw only real points |
+| P0 | C-05 | same, l.197-276 | 2–27 points are interpolated with noise, and the **real dates are replaced** by dates counted back from today; 1 point becomes a fully invented series | Real points at their real dates |
+| P1 | C-06 | same, `periodStats` l.372-379 | Avg/Peak include invented points | Computed over real points only (follows from C-04/05) |
+
+### D-02 evidence: Campaign ROI endpoint
+- `GET /api/crm/reports/roi` (`lib/crm/roiEngine.ts`): a snapshot per campaign (`?campaign_id`) or for all campaigns, not a time series. It has **3 existing callers** (`app/crm/campaigns/dashboard/page.tsx`, `app/crm/campaigns/page.tsx` POST recompute, `app/crm/campaigns/[id]/page.tsx`). Not suitable for the chart, and those callers must not change.
+- `GET /api/crm/reports/roi-trend` (`lib/crm/campaignROITrend.ts` `computeROITrend`) returns `{ points: [{ date, cumulativeBudget, cumulativeRevenue, roiPercentage }], latestRoiPercentage }`, one point per day for `days` (30–730, default 365). That is **exactly** the `RoiTrendPoint` shape `CampaignROIChart` declares and reads (`d.data.points`). There are **no other callers and no tests.** Its file comment says it was written "so the CRM Reports chart can plot a real trend line".
+- **Recommendation:** `roi-trend`. Notes:
+  - It lacks the `campaign.analytics` permission check that the sibling routes have (D-07).
+  - It uses server-local dates (C-31).
+  - It returns 0% when the cumulative budget is 0, which the chart must show as "no campaign budget yet", not as 0% ROI.
+
+### Affected components and classification
+| Component / screen | Class | Problem today |
+|---|---|---|
+| `/crm/reports` → Campaign (`CampaignROIChart`) | Production | C-01 always; plus C-04 once it is wired, because the line chart pads 365 real points |
+| `/crm/reports` → Pipeline (`PipelineTrendChart`) | Production | C-02 under 30 days; C-04 padding otherwise |
+| `/crm/reports` → Revenue (`RevenueTrendChart`) | Production | C-04: about 365 cumulative points, first value usually 0 → 50,000 baseline |
+| `/inventory/analytics` (`TradingLineChart`, `orderTrendsData`, 90 points) | Production | C-04 |
+| `/admin/analytics` (`TradingLineChart` + `DailyBrickBarChart`, `dailySeedData`) | Production | C-04/C-05. When empty it feeds 30 zero days, which hits the 28+ path → invented history |
+| `/manufacturing/air-freight`, `/customs-clearance`, `/freight-providers`, `/reports` (`ManufacturingVisualization` → `DraggableVisualization`) | Production | C-03 when the page has no records (reports even shows "No data yet" and then draws invented bars). Reports "shipments" uses the line chart with non-date `name` keys → C-05 |
+| `/finance/receivables`, `/finance/payables` (`DraggableVisualization`) | Production, **latent** | Always 3 categories, so C-03 can't trigger today |
+| `/inventory/orders`, `/inventory/batch` (`DraggableVisualization`) | **Unreachable** | Never opened, data never set (C-33) |
+| `/finance/analytics` | Production, **correct** | Already passes `exactData`; `DailyBrickBarChart` without seeding |
+| `/hr/reports`, `/inventory/dashboard`, `/projects/dashboard`, `/inventory/analytics` bar charts (`DailyBrickBarChart`) | Production, no fabrication | When empty, they draw zero-value days (`generateZeroDailyData`): misleading "0", not invented values. P2, Phase 3 empty states |
+| `/charts-demo` | Demo-only but **reachable by any logged-in user and unlabelled** | Intended generated data (D-08) |
+| `components/admin/Analytics.tsx`, `ModuleRegistrationsChart`, `IntegrationPipelinesChart`, `DataFlowTopologyChart` | Unused (no importers) | none at runtime |
+| `FinanceVisualization` | Demo-only (only `/charts-demo`) | — |
+
+**Generators:**
+- `generate730HistoricalData`, `expandSparseToDailyTimeline`, `generateZeroHistoricalData` (`TradingLineChart.tsx`)
+- `generate365DailyData`, `generateZeroDailyData` (`DailyBrickBarChart.tsx`)
+- `generate730RoiData` (`CampaignROIChart.tsx`)
+- the inline synthesis in `PipelineTrendChart.tsx`
+
+The other `Math.random` uses are not chart data (IDs, animation particles; C-32 numbering is logged separately).
+
+### Downstream consumers and contracts
+- `TradingLineChart` (aliased `ERPLineChart`): 9 mounted call sites. Default `exactData = false`. Flipping the default changes every caller, so `/charts-demo` must then opt in explicitly.
+- `DailyBrickBarChart`: `seedDemonstration` is passed only by `DraggableVisualization` (and the demo and unused files).
+- No API, schema or permission is touched by the plan. The `roi-trend` contract is consumed as-is.
+- No existing tests cover any of these components.
+
+### Smallest safe implementation (P1-01B, proposed)
+1. **`TradingLineChart`:** default `exactData = true`. Show a "No data for this period" state when there are no real points (today it draws a blank canvas). Keep the generator functions exported for the demo. `/charts-demo` passes `exactData={false}` explicitly and gets a visible "Demo data" label (D-08 option A).
+2. **`CampaignROIChart`:**
+   - Remove the generated initial state.
+   - Fetch `/api/crm/reports/roi-trend`.
+   - Show loading and error states.
+   - Show an empty state when every point has `cumulativeBudget === 0`.
+3. **`PipelineTrendChart`:** remove the synthesis. Use the real `dailyPoints`; show an empty state when there are none. The stage-name fallback (`DEMO_STAGES`) stays as labels only.
+4. **`DraggableVisualization`:** stop passing `seedDemonstration`; show an empty state when `data` is empty.
+5. **`/admin/analytics`:** pass `[]` instead of 30 zero days when there is no data, and rely on the new empty state.
+6. **No change** to `RevenueTrendChart`, `/inventory/analytics` or manufacturing pages beyond what the default flip fixes.
+
+### Mocked regression tests (proposed)
+- **(a) Unit tests:** `exactPoint` and the exact path keep dates and values unchanged for sparse, zero-first and single-point series. Stats are computed over real points only.
+- **(b) Source-scan test:** no file outside `app/charts-demo`, `components/charts` and the unused list calls `generate730HistoricalData`, `generate365DailyData`, `generate730RoiData` or `expandSparseToDailyTimeline`, passes `seedDemonstration`, or passes `exactData={false}`. This follows the repo's existing source-scan tests, such as `tenantScopeScan`.
+- **(c) Source-scan test:** `CampaignROIChart` calls an existing route under `app/api`.
+- Plus type check and lint on the changed files.
+
+### Regression risks
+- **Charts get shorter.** They now show real history only, so "ALL" or "1Y" may cover less than before. That is intended, but users will see it; disabling presets longer than the data is Phase 3.
+- **`/charts-demo`** changes appearance unless it opts in (handled).
+- **Pipeline "By stage"** mode must handle an empty dataset.
+- **Campaign ROI:**
+  - Lightly used tenants will now see an empty state instead of a populated chart.
+  - Any CRM-role user can read `roi-trend` until D-07 is decided. That is no wider than today's 404, but narrower than the sibling routes.
+- **Stats on cumulative series** ("Avg" of cumulative revenue or ROI%) remain semantically odd. That is P3, Phase 3.
+
+### Approval requirements
+- **Needed:** D-02 (confirm `roi-trend`). D-07 (permission on `roi-trend`) is optional, since P1-01B doesn't need it. D-08 (whether label-only is enough for `/charts-demo`).
+- **Not needed:** the rest of the plan is within the owner's autonomy grant (frontend correctness, removing fabricated data).
+
+### Recommended sequence
+P1-01B steps 1 → 4 → 2 → 3 → 5, then the tests, then type check and lint, then the owner's Preview check of `/crm/reports` (all three), `/inventory/analytics`, `/admin/analytics` and `/manufacturing/reports`.

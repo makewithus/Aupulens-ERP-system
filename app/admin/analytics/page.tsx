@@ -25,7 +25,7 @@ import {
   Tooltip,
   ResponsiveContainer,
 } from 'recharts';
-import { DailyBrickBarChart, generateZeroDailyData } from '@/components/charts/DailyBrickBarChart';
+import { DailyBrickBarChart } from '@/components/charts/DailyBrickBarChart';
 import { TradingLineChart } from '@/components/charts/TradingLineChart';
 
 type Tab = 'overview' | 'finance' | 'sales' | 'inventory' | 'manufacturing';
@@ -262,8 +262,9 @@ export default function AdminAnalytics() {
 
   const dailySeedData = useMemo(() => {
     const chartPoints = getChartData();
+    // No records: an empty series (honest empty state), never 30 invented zero days.
     if (!chartPoints || chartPoints.length === 0) {
-      return generateZeroDailyData(30);
+      return [];
     }
     return chartPoints.map((p) => ({
       date: p.time,
@@ -586,7 +587,11 @@ export default function AdminAnalytics() {
 
           {/* Chart */}
           <div className="mt-6 bg-background rounded-none" style={{ height: '440px' }}>
-            {chartMode === 'bar' ? (
+            {chartMode === 'bar' && dailySeedData.length === 0 ? (
+              <div role="status" className="flex h-full items-center justify-center text-sm text-muted-foreground">
+                No data for this period yet.
+              </div>
+            ) : chartMode === 'bar' ? (
               <DailyBrickBarChart
                 data={dailySeedData}
                 metricLabel={metrics.labels[0]}

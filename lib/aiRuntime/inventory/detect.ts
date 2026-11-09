@@ -6,12 +6,13 @@ import StockMove from "@/models/inventory/StockMove";
 import Batch from "@/models/inventory/Batch";
 import Invoice from "@/models/finance/Invoice";
 import AiInventoryCount from "@/models/ai/AiInventoryCount";
+import { effectiveQuantity, EFFECTIVE_QUANTITY, NOT_RESERVED } from "@/lib/inventory/stockQuantity";
 
 /**
  * AI-11's real detectors (docs/ai/BRIEF-08a-BATCH-G.md, AI-11 algorithm). Every computation here
  * reads `Product`/`Stock`/`StockMove`/`Batch` directly — never posts, never adjusts. Confirmed via
- * research (not assumed): `Stock` is a signed ledger (`getOnHandQuantity` sums `quantity`
- * directly), `Stock.reference` matches the originating `StockMove.reference`, and no
+ * research (not assumed): `Stock` rows are read through `lib/inventory/stockQuantity.ts` (writers disagree on
+ * the sign of `out` rows, C-07; reservations are not stock), `Stock.reference` matches the originating `StockMove.reference`, and no
  * weighted-average/FIFO computation exists anywhere else in this codebase — the WAC calculation
  * below is new, real, deterministic logic, not a wrapper over an existing one (there isn't one).
  */
@@ -46,7 +47,7 @@ export async function detectNegativeStock(tenantId: string): Promise<NegativeSto
     let wentNegativeAt = -1;
     const sequence: NegativeStockFinding["causingSequence"] = [];
     for (let i = 0; i < entries.length; i++) {
-      running += entries[i].quantity;
+      running += effectiveQuantity(entries[i]);
       sequence.push({ stockId: String(entries[i]._id), reference: entries[i].reference, type: entries[i].type, quantity: entries[i].quantity, runningBalance: round2(running), date: new Date((entries[i] as unknown as StockLeanWithTimestamps).createdAt) });
       if (running < -0.0001 && wentNegativeAt === -1) wentNegativeAt = i;
     }
@@ -160,8 +161,8 @@ export async function detectCountVariances(tenantId: string): Promise<CountVaria
     seenProducts.add(productId);
 
     const rows = await Stock.aggregate([
-      { $match: { tenantId, product: new mongoose.Types.ObjectId(productId) } },
-      { $group: { _id: null, total: { $sum: "$quantity" } } },
+      { $match: { tenantId, product: new mongoose.Types.ObjectId(productId), ...NOT_RESERVED } },
+      { $group: { _id: null, total: { $sum: EFFECTIVE_QUANTITY } } },
     ]);
     const systemQty = rows[0]?.total ?? 0;
     const variance = round2(count.countedQty - systemQty);

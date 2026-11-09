@@ -14,6 +14,14 @@ export class TransactionLockError extends Error {
  * of any transaction in a locked module. Callers must have already called
  * connectDB() — this helper does not manage its own DB connection.
  */
+/**
+ * Lock category of an Invoice-model document, as the finance routes already apply it: customer invoices (`out_invoice`)
+ * are Sales, vendor bills (`in_invoice`) are Purchases (app/api/finance/invoices, app/api/finance/bills).
+ */
+export function lockModuleForMoveType(moveType: string | undefined): "sales" | "purchases" {
+  return moveType === "in_invoice" ? TRANSACTION_LOCK_MODULE.PURCHASES : TRANSACTION_LOCK_MODULE.SALES;
+}
+
 export async function assertTransactionNotLocked(
   tenantId: string,
   module: Exclude<TransactionLockModule, "all">,

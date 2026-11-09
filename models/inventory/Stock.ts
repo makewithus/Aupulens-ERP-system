@@ -36,10 +36,11 @@ const StockSchema: Schema<IStock> = new Schema(
 );
 
 StockSchema.index({ product: 1, tenantId: 1 });
-// On-hand-quantity lookups (stockGuard.getOnHandQuantity, the transfer
-// availableStock check) filter {tenantId, product, type, isReserved} — the
-// index above only covers {product,tenantId}, so type/isReserved filtering
-// fell back to scanning every ledger row for that product/tenant.
+// On-hand-quantity lookups (stockGuard, /api/inventory/stock, stock/levels, the
+// transfer availability check, summaryMetrics) filter {tenantId, product,
+// isReserved} and read each row through lib/inventory/stockQuantity.ts:
+// `type` decides the direction of in/out rows (writers disagree on the sign of
+// `out`), adjustments keep their sign, reservations are not stock (C-07).
 StockSchema.index({ tenantId: 1, product: 1, type: 1, isReserved: 1 });
 StockSchema.index(
   { tenantId: 1, migrationSourceKey: 1 },

@@ -72,6 +72,86 @@ export function computeLineVariances(
   });
 }
 
+/** Billed quantity per product across invoice lines (a product may appear on several lines). */
+function qtyByProduct(lines: Pick<IInvoiceLine, "productId" | "quantity">[], into = new Map<string, number>()) {
+  for (const line of lines) {
+    const key = String(line.productId);
+    into.set(key, (into.get(key) ?? 0) + (Number(line.quantity) || 0));
+  }
+  return into;
+}
+
+/** What matched, non-cancelled bills on this PO have billed, per product. Optionally excludes one bill. */
+async function billedOnPO(tenantId: string, poRef: string, excludeInvoiceId?: unknown) {
+  const filter: Record<string, unknown> = { tenantId, moveType: "in_invoice", poReference: poRef, poMatchStatus: "matched", state: { $ne: "cancelled" } };
+  if (excludeInvoiceId) filter._id = { $ne: excludeInvoiceId };
+  const bills = await Invoice.find(filter).select("invoiceLines").lean();
+  return qtyByProduct(bills.flatMap((b: any) => b.invoiceLines ?? []));
+}
+
+export interface MatchableBill {
+  _id: unknown;
+  invoiceLines: IInvoiceLine[];
+  poMatchType?: "2_way" | "3_way";
+}
+
+/**
+ * Decides match/mismatch for a bill against its PO without writing anything (C-15: the bills
+ * route uses this so the approval gate never trusts a client-supplied status). Quantity checks are
+ * cumulative (C-14): what other matched bills already billed on the PO counts against it.
+ */
+export async function evaluatePOMatch(bill: MatchableBill, poRef: string, tenantId: string) {
+  const po = await PurchaseOrder.findOne({ name: poRef, tenantId });
+  if (!po) {
+    return { po: null, isMatch: false, discrepancies: [`Purchase Order with reference "${poRef}" was not found.`], otherBilled: new Map<string, number>() };
+  }
+  const otherBilled = await billedOnPO(tenantId, poRef, bill._id);
+  const discrepancies: string[] = [];
+  const poLineFor = (productId: unknown) => po.orderLines.find((line) => String(line.productId) === String(productId));
+
+  for (const invLine of bill.invoiceLines) {
+    const poLine = poLineFor(invLine.productId);
+    if (!poLine) {
+      discrepancies.push(`Product ID ${invLine.productId} (${invLine.name}) not found in PO lines.`);
+      continue;
+    }
+    if (invLine.priceUnit > poLine.priceUnit) {
+      discrepancies.push(
+        `Price mismatch for "${invLine.name}": Billed price (${invLine.priceUnit}) exceeds PO price (${poLine.priceUnit}).`
+      );
+    }
+  }
+
+  for (const [productId, qty] of qtyByProduct(bill.invoiceLines)) {
+    const poLine = poLineFor(productId);
+    if (!poLine) continue;
+    const name = bill.invoiceLines.find((l) => String(l.productId) === productId)?.name;
+    const already = otherBilled.get(productId) ?? 0;
+    const billed = `Billed quantity (${qty})${already ? ` plus ${already} already billed on other bills` : ""}`;
+    if (already + qty > poLine.productQty) {
+      discrepancies.push(`Quantity mismatch for "${name}": ${billed} exceeds PO quantity (${poLine.productQty}).`);
+    }
+    if (bill.poMatchType === "3_way" && already + qty > (poLine.receivedQty || 0)) {
+      discrepancies.push(
+        `3-Way Matching failure for "${name}": ${billed} exceeds received quantity (${poLine.receivedQty || 0}) from Goods Receipts.`
+      );
+    }
+  }
+
+  return { po, isMatch: discrepancies.length === 0, discrepancies, otherBilled };
+}
+
+/** C-13: billedQty is derived from matched bills, so recomputing is idempotent. Used after a bill is deleted. */
+export async function recomputePOBilledQty(poRef: string | undefined, tenantId: string) {
+  const ref = poRef?.trim();
+  if (!ref) return;
+  const po = await PurchaseOrder.findOne({ name: ref, tenantId });
+  if (!po) return;
+  const billed = await billedOnPO(tenantId, ref);
+  for (const line of po.orderLines) line.billedQty = billed.get(String(line.productId)) ?? 0;
+  await po.save();
+}
+
 export async function runPOMatching(invoiceId: string, tenantId: string) {
   const invoice = await Invoice.findOne({ _id: invoiceId, tenantId });
   if (!invoice) {
@@ -83,19 +163,16 @@ export async function runPOMatching(invoiceId: string, tenantId: string) {
     return;
   }
 
+  // C-16: with no PO there is nothing to compare. Keep the status the user set on the bill
+  // (it used to be reset to "pending" here, which then blocked approval forever).
   const poRef = invoice.poReference?.trim();
-  if (!poRef) {
-    invoice.poMatchStatus = "pending";
-    await invoice.save();
-    return;
-  }
+  if (!poRef) return;
 
-  // Find the Purchase Order
-  const po = await PurchaseOrder.findOne({ name: poRef, tenantId });
+  const { po, isMatch, discrepancies, otherBilled } = await evaluatePOMatch(invoice, poRef, tenantId);
   if (!po) {
     invoice.poMatchStatus = "mismatch";
     invoice.manualReviewRequired = true;
-    invoice.discrepancyNotes = `Purchase Order with reference "${poRef}" was not found.`;
+    invoice.discrepancyNotes = discrepancies[0];
     await invoice.save();
     return;
   }
@@ -106,60 +183,11 @@ export async function runPOMatching(invoiceId: string, tenantId: string) {
     po.invoiceIds.push(invoice._id as mongoose.Types.ObjectId);
   }
 
-  let isMatch = true;
-  const discrepancies: string[] = [];
+  // C-13: recompute billedQty from all matched bills instead of adding on every run.
+  const billed = isMatch && invoice.state !== "cancelled" ? qtyByProduct(invoice.invoiceLines, new Map(otherBilled)) : otherBilled;
+  for (const line of po.orderLines) line.billedQty = billed.get(String(line.productId)) ?? 0;
 
-  // Match line items
-  for (const invLine of invoice.invoiceLines) {
-    // Find matching line in PO by productId
-    const poLine = po.orderLines.find(
-      (line) => line.productId.toString() === invLine.productId.toString()
-    );
-
-    if (!poLine) {
-      isMatch = false;
-      discrepancies.push(`Product ID ${invLine.productId} (${invLine.name}) not found in PO lines.`);
-      continue;
-    }
-
-    // 1. Price Matching (Checking for price discrepancies)
-    if (invLine.priceUnit > poLine.priceUnit) {
-      isMatch = false;
-      discrepancies.push(
-        `Price mismatch for "${invLine.name}": Billed price (${invLine.priceUnit}) exceeds PO price (${poLine.priceUnit}).`
-      );
-    }
-
-    // 2. Quantity Matching (2-Way)
-    if (invLine.quantity > poLine.productQty) {
-      isMatch = false;
-      discrepancies.push(
-        `Quantity mismatch for "${invLine.name}": Billed quantity (${invLine.quantity}) exceeds PO quantity (${poLine.productQty}).`
-      );
-    }
-
-    // 3. Goods Receipt matching (3-Way)
-    if (invoice.poMatchType === "3_way") {
-      // Billed quantity cannot exceed received quantity from stock moves
-      if (invLine.quantity > poLine.receivedQty) {
-        isMatch = false;
-        discrepancies.push(
-          `3-Way Matching failure for "${invLine.name}": Billed quantity (${invLine.quantity}) exceeds received quantity (${poLine.receivedQty}) from Goods Receipts.`
-        );
-      }
-    }
-  }
-
-  // Update PO line billed quantities if matched
   if (isMatch) {
-    for (const invLine of invoice.invoiceLines) {
-      const poLine = po.orderLines.find(
-        (line) => line.productId.toString() === invLine.productId.toString()
-      );
-      if (poLine) {
-        poLine.billedQty = (poLine.billedQty || 0) + invLine.quantity;
-      }
-    }
     invoice.poMatchStatus = "matched";
     invoice.manualReviewRequired = false;
     invoice.discrepancyNotes = "";

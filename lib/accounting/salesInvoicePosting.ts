@@ -5,7 +5,8 @@ import type { ISalesInvoice } from "@/models/sales/SalesInvoice";
 import { ensureChartOfAccounts } from "@/lib/accounting/coa-seeder";
 import { createPostedJournalEntry } from "@/lib/accounting/posting";
 import { validateJournalLinesForPosting } from "@/lib/accounting/journal-validation";
-import { VOUCHER_TYPE } from "@/lib/constants/statuses";
+import { VOUCHER_TYPE, TRANSACTION_LOCK_MODULE } from "@/lib/constants/statuses";
+import { assertTransactionNotLocked } from "@/lib/accounting/transactionLock";
 
 const RECEIVABLE_CODE = "1200";
 const REVENUE_CODE = "4100";
@@ -90,12 +91,15 @@ export async function postSalesInvoiceJournal({
   createdBy,
   current,
   idempotencyKey,
+  previousInvoiceDate,
 }: {
   invoice: ISalesInvoice & { _id: mongoose.Types.ObjectId };
   tenantId: string;
   createdBy: string;
   current: SalesInvoiceSnapshot;
   idempotencyKey?: string;
+  /** The invoice date before this edit, when an edit may have moved it: a locked original period stays locked (C-20). */
+  previousInvoiceDate?: Date | null;
 }): Promise<mongoose.Types.ObjectId | null> {
   const previous: SalesInvoiceSnapshot = invoice.postedSnapshot || ZERO_SNAPSHOT;
 
@@ -129,6 +133,11 @@ export async function postSalesInvoiceJournal({
   ) {
     return null; // idempotent no-op — nothing changed since the last post
   }
+
+  // C-20: a posting, reclass or reversal dated in a locked Sales period is refused before anything is written. Every
+  // caller already rolls back on a posting error (POST deletes the new invoice, PATCH never saves, quote conversion aborts).
+  await assertTransactionNotLocked(tenantId, TRANSACTION_LOCK_MODULE.SALES, invoice.invoiceDate || new Date());
+  if (previousInvoiceDate) await assertTransactionNotLocked(tenantId, TRANSACTION_LOCK_MODULE.SALES, previousInvoiceDate);
 
   await ensureChartOfAccounts(tenantId, createdBy);
 

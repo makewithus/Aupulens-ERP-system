@@ -4,6 +4,12 @@ Read this section first, then `CLAUDE.md`. The rest of this file is history in d
 
 ## START HERE: current state (updated 2026-11-06)
 
+> **Note 2026-11-09:** current Brain status, open issues and the next task now live in `docs/AI_BRAIN_STATUS.md`; the overall ERP state is in `docs/PROJECT_STATUS.md`. This section remains the source for environments and owner rules. Superseded below, kept for history:
+> - "count records (uncommitted)" and "Fixed (uncommitted, mocked tests only)" are committed as `79cd3994` and `109c7aee`.
+> - `personal/main` is now at `109c7aee`. "Nothing has reached `main`" refers to `origin/main`.
+> - "Architecture (as built)" says "up to 3 read rounds"; the code has `MAX_ROUNDS = 6`.
+> - **SUPERSEDED 2026-11-09 (owner decision D-01):** every rule below that allows using `default-tenant` or the `.env` database (test data, read-only Node scripts, real checks) no longer applies. That database is off-limits to Claude. Use mocked tests or a verified isolated local database (`CLAUDE.md` rule 7). The owner may still run Preview checks themselves.
+
 **Where we are:** the client Excel stands at 27 of 28 PASS on Preview in the test environment. Only B10's browser check is open. Nothing has reached `main`, Production or the client.
 
 **Rules that must not be broken:**

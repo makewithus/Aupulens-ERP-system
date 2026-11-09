@@ -18,8 +18,13 @@ export interface LineDataPoint {
 
 export interface TradingLineChartProps {
   data?: any[];
-  /** Draw only the points given. By default a short series is extended with generated history. */
+  /**
+   * Default true: draw only the points given, at their own dates and values. `false` pads the series with generated
+   * history and is allowed only on the demo page (`app/charts-demo`); tests/charts/analyticsIntegrity.test.ts enforces it.
+   */
   exactData?: boolean;
+  /** Shown when there are no data points. */
+  emptyMessage?: string;
   valueKey?: string;
   dateKey?: string;
   xAxisKey?: string;
@@ -122,6 +127,20 @@ export function generateZeroHistoricalData(days = 90): LineDataPoint[] {
     });
   }
   return result;
+}
+
+/** The points the chart draws: exact = the given records only (own dates and values, zeros kept); otherwise demo padding. */
+export function toChartPoints(raw: any[] | undefined, exact: boolean, valueKey: string, dateKey: string): LineDataPoint[] {
+  if (exact) return (raw || []).map((d) => exactPoint(d, valueKey, dateKey));
+  return expandSparseToDailyTimeline(raw || [], valueKey, dateKey);
+}
+
+/** Total, average and peak of the points in view (the top stats bar). */
+export function periodStatsOf(points: { value: number }[]): { total: number; avg: number; peak: number } {
+  if (points.length === 0) return { total: 0, avg: 0, peak: 0 };
+  const values = points.map((d) => d.value);
+  const total = values.reduce((acc, v) => acc + v, 0);
+  return { total, avg: Math.round(total / values.length), peak: Math.max(...values) };
 }
 
 function exactPoint(d: any, valueKey: string, dateKey: string): LineDataPoint {
@@ -288,7 +307,8 @@ const PRESET_DAYS = [
 
 export function TradingLineChart({
   data: propData,
-  exactData = false,
+  exactData = true,
+  emptyMessage = "No data for this period yet",
   valueKey = "value",
   dateKey = "date",
   xAxisKey,
@@ -310,10 +330,10 @@ export function TradingLineChart({
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
   const effectiveDateKey = xAxisKey || dateKey;
-  const fullDataset: LineDataPoint[] = useMemo(() => {
-    if (exactData) return (propData || []).map((d) => exactPoint(d, valueKey, effectiveDateKey));
-    return expandSparseToDailyTimeline(propData || [], valueKey, effectiveDateKey);
-  }, [propData, exactData, effectiveDateKey, valueKey]);
+  const fullDataset: LineDataPoint[] = useMemo(
+    () => toChartPoints(propData, exactData, valueKey, effectiveDateKey),
+    [propData, exactData, effectiveDateKey, valueKey],
+  );
 
   // View window: [startIndex, endIndex]
   const [viewRange, setViewRange] = useState<[number, number]>(() => {
@@ -369,14 +389,7 @@ export function TradingLineChart({
   }, [activePoint, visibleData, activeIndexInVisible]);
 
   // Summary stats for the visible period
-  const periodStats = useMemo(() => {
-    if (visibleData.length === 0) return { total: 0, avg: 0, peak: 0 };
-    const values = visibleData.map((d) => d.value);
-    const total = values.reduce((acc, v) => acc + v, 0);
-    const avg = Math.round(total / values.length);
-    const peak = Math.max(...values);
-    return { total, avg, peak };
-  }, [visibleData]);
+  const periodStats = useMemo(() => periodStatsOf(visibleData), [visibleData]);
 
   const handleSelectPreset = (preset: typeof PRESET_DAYS[0]) => {
     setActivePreset(preset.label);
@@ -567,7 +580,12 @@ export function TradingLineChart({
     (currentHoverIdx: number | null) => {
       const canvas = canvasRef.current;
       const container = containerRef.current;
-      if (!canvas || !container || visibleData.length === 0) return;
+      if (!canvas || !container) return;
+      if (visibleData.length === 0) {
+        // Don't leave an earlier series drawn under the empty-state message.
+        canvas.getContext("2d")?.clearRect(0, 0, canvas.width, canvas.height);
+        return;
+      }
 
       const ctx = canvas.getContext("2d");
       if (!ctx) return;
@@ -606,7 +624,8 @@ export function TradingLineChart({
       if (maxVal === -Infinity) maxVal = 100;
 
       const valPadding = (maxVal - minVal) * 0.12 || maxVal * 0.1 || 10;
-      const yMin = Math.max(0, minVal - valPadding);
+      // Floor at 0 for non-negative data (unchanged); real negative values (e.g. ROI below 0) stay on the chart.
+      const yMin = minVal >= 0 ? Math.max(0, minVal - valPadding) : minVal - valPadding;
       const yMax = maxVal + valPadding;
       const yRange = yMax - yMin || 1;
 
@@ -1224,6 +1243,18 @@ export function TradingLineChart({
           style={{ touchAction: "none", overscrollBehavior: "contain" }}
           title="Mouse wheel to zoom in/out • Click and drag to pan • Double-click to reset"
         />
+
+        {fullDataset.length === 0 && (
+          <div
+            role="status"
+            className={cn(
+              "absolute inset-0 z-20 flex items-center justify-center px-4 text-center text-xs font-mono",
+              isDark ? "text-muted-foreground" : "text-slate-500"
+            )}
+          >
+            {emptyMessage}
+          </div>
+        )}
 
         {/* Floating Tooltip */}
         {hoveredIdx !== null && visibleData[hoveredIdx] && mouseCoords && (

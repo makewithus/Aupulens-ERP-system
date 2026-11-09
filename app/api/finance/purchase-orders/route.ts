@@ -126,12 +126,16 @@ export async function POST(request: Request) {
           $gte: new Date(date.getFullYear(), 0, 1),
         },
       });
-      const sequence = (count + 1).toString().padStart(4, "0");
-      name = `PO/${year}/${sequence}`;
+      const nameFor = (seq: number) => `PO/${year}/${seq.toString().padStart(4, "0")}`;
+      let seq = count + 1;
+      // C-12: deleted POs leave gaps, so count + 1 may already be taken. Skip to the next free number.
+      while (await PurchaseOrder.exists({ tenantId, name: nameFor(seq) })) seq++;
+      name = nameFor(seq);
     }
 
     // Calculate totals if not provided or to ensure accuracy
-    const orderLines = body.orderLines || [];
+    // C-22: a new PO has received and billed nothing yet; those come from receipts and matched bills.
+    const orderLines = (body.orderLines || []).map((line: any) => ({ ...line, receivedQty: 0, billedQty: 0 }));
     const amountUntaxed = orderLines.reduce((sum: number, line: any) => {
       const lineQty = Number(line.productQty) || 0;
       const linePrice = Number(line.priceUnit) || 0;

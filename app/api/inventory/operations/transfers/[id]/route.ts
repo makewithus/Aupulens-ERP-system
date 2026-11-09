@@ -4,6 +4,7 @@ import { auth } from "@/auth";
 import connectDB from "@/lib/db";
 import StockTransfer from "@/models/inventory/StockTransfer";
 import Stock from "@/models/inventory/Stock";
+import { EFFECTIVE_QUANTITY, NOT_RESERVED, productObjectIds } from "@/lib/inventory/stockQuantity";
 import {
   DOCUMENT_STATUS,
   isValidTransition,
@@ -34,25 +35,16 @@ async function availableStockBatch(
   productIds: string[],
   tenantId: string,
 ): Promise<Map<string, number>> {
+  // C-08: ids must be ObjectIds (aggregate pipelines aren't cast). On-hand uses the shared ledger rule (C-07), which also
+  // counts manual adjustments. Reservation rows stay excluded, as before.
   const results = await Stock.aggregate([
-    {
-      $match: {
-        product: { $in: productIds },
-        tenantId,
-        type: { $in: ["in", "out"] },
-        isReserved: false,
-      },
-    },
-    { $group: { _id: { product: "$product", type: "$type" }, total: { $sum: "$quantity" } } },
+    { $match: { product: { $in: productObjectIds(productIds) }, tenantId, ...NOT_RESERVED } },
+    { $group: { _id: "$product", total: { $sum: EFFECTIVE_QUANTITY } } },
   ]);
 
   const map = new Map<string, number>();
   for (const id of productIds) map.set(id, 0);
-  for (const r of results) {
-    const productId = String(r._id.product);
-    const current = map.get(productId) ?? 0;
-    map.set(productId, r._id.type === "in" ? current + r.total : current - r.total);
-  }
+  for (const r of results) map.set(String(r._id), r.total);
   return map;
 }
 

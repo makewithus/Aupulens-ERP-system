@@ -7,6 +7,7 @@ import Stock from "@/models/inventory/Stock";
 import Product from "@/models/inventory/Product"; // Ensure Product model is registered
 import Warehouse from "@/models/inventory/Warehouse";
 import { checkNegativeStockGuard } from "@/lib/inventory/stockGuard";
+import { EFFECTIVE_QUANTITY, NOT_RESERVED } from "@/lib/inventory/stockQuantity";
 
 export async function GET(req: Request) {
   try {
@@ -22,11 +23,11 @@ export async function GET(req: Request) {
 
     // Aggregate stock by product
     const stockLevels = await Stock.aggregate([
-      { $match: { tenantId } },
+      { $match: { tenantId, ...NOT_RESERVED } },
       {
         $group: {
           _id: "$product",
-          totalQuantity: { $sum: "$quantity" },
+          totalQuantity: { $sum: EFFECTIVE_QUANTITY },
         },
       },
     ]);

@@ -7,7 +7,8 @@ import { auth } from "@/auth";
 import dbConnect from "@/lib/db";
 import Expense from "@/models/finance/Expense";
 import Account from "@/models/finance/Account";
-import { DOCUMENT_STATUS, VOUCHER_TYPE } from "@/lib/constants/statuses";
+import { DOCUMENT_STATUS, VOUCHER_TYPE, TRANSACTION_LOCK_MODULE } from "@/lib/constants/statuses";
+import { assertTransactionNotLocked, TransactionLockError } from "@/lib/accounting/transactionLock";
 import { ensureChartOfAccounts } from "@/lib/accounting/coa-seeder";
 import { createPostedJournalEntry } from "@/lib/accounting/posting";
 
@@ -97,6 +98,18 @@ export async function PATCH(
 
     // If status is being updated to "posted", handle Journal Entry creation
     if (body.status === DOCUMENT_STATUS.POSTED && expense.status !== DOCUMENT_STATUS.POSTED) {
+      // C-20: Purchases locks "expenses dated on/before the lock date": check the expense's own date (as edited in this
+      // request) and the posting date its journal entry gets below, before anything is written.
+      try {
+        await assertTransactionNotLocked(tenantId, TRANSACTION_LOCK_MODULE.PURCHASES, body.expenseDate || expense.expenseDate);
+        await assertTransactionNotLocked(tenantId, TRANSACTION_LOCK_MODULE.PURCHASES, new Date());
+      } catch (lockError) {
+        if (lockError instanceof TransactionLockError) {
+          return NextResponse.json({ error: lockError.message }, { status: 403 });
+        }
+        throw lockError;
+      }
+
       await ensureChartOfAccounts(tenantId, session.user.id);
 
       // 1. Find suitable credit account

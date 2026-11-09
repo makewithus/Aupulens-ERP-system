@@ -12,7 +12,8 @@ import {
   reverseAllocationsOnInvoices,
 } from "@/lib/sales/paymentAllocation";
 import { postCustomerPaymentJournal, type CustomerPaymentSnapshot } from "@/lib/accounting/payments";
-import { PAYMENT_STATUS, SALES_INVOICE_STATUS } from "@/lib/constants/statuses";
+import { PAYMENT_STATUS, SALES_INVOICE_STATUS, TRANSACTION_LOCK_MODULE } from "@/lib/constants/statuses";
+import { assertTransactionNotLocked, TransactionLockError } from "@/lib/accounting/transactionLock";
 import "@/models/sales/Customer";
 import { SalesInvoice } from "@/models/sales/SalesInvoice";
 import JournalEntry from "@/models/finance/JournalEntry";
@@ -77,7 +78,23 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
       return NextResponse.json({ success: false, message: "Payment not found" }, { status: 404 });
     }
 
+    // C-20: this route writes to invoices (reversing allocations) before posting, so a locked Sales period must be
+    // refused here, before any write. A posted payment's own date is locked too; a draft-only edit never posts.
+    const lockRefusal = async (dates: (Date | undefined | null)[]) => {
+      try {
+        for (const date of dates) if (date) await assertTransactionNotLocked(tenantId, TRANSACTION_LOCK_MODULE.SALES, date);
+        return null;
+      } catch (lockError) {
+        if (lockError instanceof TransactionLockError) return NextResponse.json({ success: false, message: lockError.message }, { status: 403 });
+        throw lockError;
+      }
+    };
+
     if (body.action === "void") {
+      if (payment.status === PAYMENT_STATUS.PAID) {
+        const refused = await lockRefusal([payment.paymentDate]);
+        if (refused) return refused;
+      }
       if (payment.status === PAYMENT_STATUS.PAID) await reverseAllocationsOnInvoices(tenantId, String(payment._id));
       payment.status = PAYMENT_STATUS.VOID;
       try {
@@ -112,6 +129,14 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
     }
 
     const wantsPaid = body.status === PAYMENT_STATUS.PAID;
+    {
+      const newPaymentDate = body.paymentDate ? new Date(body.paymentDate) : payment.paymentDate;
+      const refused = await lockRefusal([
+        payment.status === PAYMENT_STATUS.PAID ? payment.paymentDate : null, // reclass or reversal of what was posted
+        wantsPaid ? newPaymentDate : null, // what will be posted
+      ]);
+      if (refused) return refused;
+    }
     let targetInvoices: { _id: any; number: string; status: string }[] = [];
     if (wantsPaid && allocations.length) {
       // Same guard as the create route: a draft/cancelled invoice's status

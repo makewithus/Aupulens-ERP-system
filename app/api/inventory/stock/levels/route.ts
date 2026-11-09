@@ -3,6 +3,7 @@ import { requireTenantId } from "@/lib/auth/requireTenantId";
 import { auth } from "@/auth";
 import connectDB from "@/lib/db";
 import Stock from "@/models/inventory/Stock";
+import { effectiveQuantity, NOT_RESERVED, productObjectIds } from "@/lib/inventory/stockQuantity";
 
 export async function GET(req: NextRequest) {
   try {
@@ -33,19 +34,17 @@ export async function GET(req: NextRequest) {
     const levels: Record<string, number> = {};
     for (const productId of productIds) levels[productId] = 0;
 
+    // Scoped to this workspace (C-34): product ids come from the request, so never read another tenant's ledger rows.
     const stockMovements = await Stock.find({
-      product: { $in: productIds },
-      isReserved: { $ne: true }, // Exclude reserved stock
+      tenantId,
+      product: { $in: productObjectIds(productIds) },
+      ...NOT_RESERVED,
     }).lean();
 
     for (const movement of stockMovements) {
       const productId = String(movement.product);
       if (!(productId in levels)) continue;
-      if (movement.type === "in" || movement.type === "adjustment") {
-        levels[productId] += movement.quantity;
-      } else if (movement.type === "out") {
-        levels[productId] -= movement.quantity;
-      }
+      levels[productId] += effectiveQuantity(movement);
     }
 
     return NextResponse.json({ levels });

@@ -1,6 +1,7 @@
 import mongoose from "mongoose";
 import Stock from "@/models/inventory/Stock";
 import Product from "@/models/inventory/Product";
+import { EFFECTIVE_QUANTITY, NOT_RESERVED, productObjectIds } from "@/lib/inventory/stockQuantity";
 
 /**
  * Returns the current aggregated on-hand quantity for a product within a
@@ -10,8 +11,8 @@ import Product from "@/models/inventory/Product";
  */
 export async function getOnHandQuantity(tenantId: string, productId: string): Promise<number> {
   const result = await Stock.aggregate([
-    { $match: { tenantId, product: new mongoose.Types.ObjectId(productId) } },
-    { $group: { _id: null, total: { $sum: "$quantity" } } },
+    { $match: { tenantId, product: new mongoose.Types.ObjectId(productId), ...NOT_RESERVED } },
+    { $group: { _id: null, total: { $sum: EFFECTIVE_QUANTITY } } },
   ]);
   return result[0]?.total ?? 0;
 }
@@ -73,10 +74,11 @@ export async function checkNegativeStockGuardBatch(
       {
         $match: {
           tenantId,
-          product: { $in: relevantIds.map((id) => new mongoose.Types.ObjectId(id)) },
+          product: { $in: productObjectIds(relevantIds) },
+          ...NOT_RESERVED,
         },
       },
-      { $group: { _id: "$product", total: { $sum: "$quantity" } } },
+      { $group: { _id: "$product", total: { $sum: EFFECTIVE_QUANTITY } } },
     ]),
   ]);
 

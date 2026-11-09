@@ -11,7 +11,7 @@ import {
   type DocumentStatus,
   type PaymentState,
 } from '@/lib/constants/statuses';
-import { assertTransactionNotLocked, TransactionLockError } from '@/lib/accounting/transactionLock';
+import { assertTransactionNotLocked, TransactionLockError, lockModuleForMoveType } from '@/lib/accounting/transactionLock';
 
 export async function PATCH(
   req: Request,
@@ -55,6 +55,18 @@ export async function PATCH(
       | undefined;
     const wantsPaymentPosting =
       paymentState === PAYMENT_STATE.PAID || body.paymentAmount !== undefined;
+
+    // C-20: the payment journal is dated by the payment date, not the invoice date checked above.
+    if (wantsPaymentPosting) {
+      try {
+        await assertTransactionNotLocked(tenantId, lockModuleForMoveType(invoice.moveType), body.paidDate ? new Date(body.paidDate) : new Date());
+      } catch (lockError) {
+        if (lockError instanceof TransactionLockError) {
+          return NextResponse.json({ error: lockError.message }, { status: 403 });
+        }
+        throw lockError;
+      }
+    }
 
     if (body.state) invoice.state = body.state as DocumentStatus;
     if (body.dueDate) invoice.dueDate = new Date(body.dueDate);

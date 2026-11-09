@@ -8,6 +8,7 @@ import { DOCUMENT_STATUS, VOUCHER_TYPE } from "@/lib/constants/statuses";
 import { createPostedJournalEntry } from "@/lib/accounting/posting";
 import { escapeRegex } from "@/lib/utils/regex";
 import { computeMonthlyDepreciation } from "@/lib/accounting/depreciation";
+import { assertTransactionNotLocked, TransactionLockError } from "@/lib/accounting/transactionLock";
 
 export async function POST(req: NextRequest) {
   try {
@@ -34,6 +35,16 @@ export async function POST(req: NextRequest) {
     // AI-10 (docs/ai/BRIEF-03-BATCH-B.md) can reuse the identical formula instead of
     // reimplementing it. Behaviour here is unchanged.
     const monthlyDepreciation = computeMonthlyDepreciation(asset);
+
+    // C-20 / D-10: the depreciation journal below is dated today and follows the Accountant lock; refused before writing.
+    try {
+      await assertTransactionNotLocked(tenantId, "accountant", new Date());
+    } catch (lockError) {
+      if (lockError instanceof TransactionLockError) {
+        return NextResponse.json({ error: lockError.message }, { status: 403 });
+      }
+      throw lockError;
+    }
 
     // Create a Journal Entry for this month's depreciation
     const baseName = `DEP/${asset.name}/${new Date().toISOString().slice(0, 7)}`;

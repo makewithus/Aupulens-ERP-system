@@ -10,6 +10,7 @@ import Stock from "@/models/inventory/Stock";
 import Warehouse from "@/models/inventory/Warehouse";
 import Product from "@/models/inventory/Product";
 import { postStockMoveAccounting } from "@/lib/accounting/inventory";
+import { TransactionLockError } from "@/lib/accounting/transactionLock";
 import {
   STOCK_MOVE_STATUS,
   isValidStockMoveTransition,
@@ -288,6 +289,10 @@ export async function PATCH(
 
     return NextResponse.json({ item: move });
   } catch (error: any) {
+    // C-20: a locked period refuses the accounting step before anything is saved (same 403 as the finance lock checks).
+    if (error instanceof TransactionLockError) {
+      return NextResponse.json({ error: error.message }, { status: 403 });
+    }
     console.error("Error updating stock move:", error);
     return NextResponse.json(
       { error: error.message || "Internal server error" },

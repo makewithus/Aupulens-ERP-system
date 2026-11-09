@@ -351,7 +351,8 @@ export async function POST(req: NextRequest) {
       state: body.state || DOCUMENT_STATUS.DRAFT,
       paymentState: body.paymentState || PAYMENT_STATE.NOT_PAID,
       poMatchType: body.poMatchType || "2_way",
-      poMatchStatus: body.poMatchStatus || "pending",
+      // C-15: PO bills are matched by the server below; only bills without a PO keep the user's marking.
+      poMatchStatus: (!String(body.poReference ?? "").trim() && body.poMatchStatus) || "pending",
       taxMismatchStatus,
       manualReviewRequired: body.manualReviewRequired || taxMismatchStatus === "mismatch",
       discrepancyNotes: body.discrepancyNotes || (taxMismatchStatus === "mismatch" ? "Supplier bill tax details differ from product master." : undefined),

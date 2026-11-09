@@ -184,10 +184,15 @@ export function DraggableVisualization({
 
       {/* Content */}
       <div className={cn("flex-1 p-4 overflow-auto flex flex-col justify-center", isDark ? "bg-[#0A0A0A]" : "bg-white")} style={{ minHeight: '320px' }}>
-        {chartType === 'bar' ? (
+        {!data || data.length === 0 ? (
+          // Honest empty state: never draw generated or zero-filled bars in place of missing records.
+          <div role="status" className="w-full min-h-[300px] flex items-center justify-center text-sm text-muted-foreground">
+            No data to display yet.
+          </div>
+        ) : chartType === 'bar' ? (
           <div className="w-full h-full min-h-[300px]">
             <DailyBrickBarChart
-              data={data && data.length > 0 ? (data as any) : undefined}
+              data={data as any}
               dateKey={xAxisKey}
               valueKey={dataKeys[0]?.key || 'value'}
               metricLabel={dataKeys[0]?.name || 'Amount'}
@@ -195,14 +200,13 @@ export function DraggableVisualization({
               isDark={isDark}
               yAxisFormatter={(v) => '₹' + v.toLocaleString('en-IN')}
               tooltipValueFormatter={(v) => '₹' + v.toLocaleString('en-IN')}
-              seedDemonstration={!data || data.length === 0}
               height="100%"
             />
           </div>
         ) : (
           <div className="w-full h-full min-h-[320px]">
             <TradingLineChart
-              data={data && data.length > 0 ? data : undefined}
+              data={data}
               valueKey={dataKeys[0]?.key || 'value'}
               dateKey={xAxisKey}
               metricLabel={dataKeys[0]?.name || 'Amount'}

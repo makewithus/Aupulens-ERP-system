@@ -154,6 +154,7 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
       status,
     };
 
+    const previousInvoiceDate = invoice.invoiceDate; // the period this invoice was posted in, before any date edit (C-20)
     Object.assign(invoice, update);
 
     // Reconcile the GL to this invoice's new state — a no-op if nothing
@@ -181,7 +182,7 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
         });
       }
 
-      await postSalesInvoiceJournal({ invoice, tenantId, createdBy: session.user.id, current: nextSnapshot });
+      await postSalesInvoiceJournal({ invoice, tenantId, createdBy: session.user.id, current: nextSnapshot, previousInvoiceDate });
       await invoice.save();
       if (invoice.status === SALES_INVOICE_STATUS.PAID) {
         await advanceSaleOrderOnInvoicePaid(tenantId, invoice._id);

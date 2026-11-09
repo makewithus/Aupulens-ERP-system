@@ -239,6 +239,11 @@ export async function PATCH(
       if (body.invoiceDate) {
         await assertTransactionNotLocked(tenantId, "purchases", body.invoiceDate);
       }
+      // C-20: a payment posted below is dated by its payment date. Checked here, before the bill itself may be posted,
+      // so a locked payment period can't leave a posted bill journal behind. Mirrors `wantsPaymentPosting` below.
+      if (body.paymentState === PAYMENT_STATE.PAID || body.status === "paid" || body.paymentAmount !== undefined) {
+        await assertTransactionNotLocked(tenantId, "purchases", body.paidDate ? new Date(body.paidDate) : new Date());
+      }
     } catch (lockError) {
       if (lockError instanceof TransactionLockError) {
         return NextResponse.json({ error: lockError.message }, { status: 403 });
@@ -279,15 +284,35 @@ export async function PATCH(
       Object.assign(body, computed); Object.assign(currentBill, computed);
     }
     if (currentBill.state === DOCUMENT_STATUS.POSTED && body.state && body.state !== DOCUMENT_STATUS.POSTED) return NextResponse.json({ error: "Reverse the posted bill with an adjustment journal before changing its state." }, { status: 400 });
-    if (body.poMatchStatus === "mismatch") {
-      body.manualReviewRequired = true;
-      body.state = DOCUMENT_STATUS.DRAFT;
-    }
+    // C-15: a bill that references a PO gets its match status from the server, never from the request.
+    // Bills without a PO keep the user's own match/discrepancy marking (C-16), as before.
+    const poReference = String(body.poReference ?? currentBill.poReference ?? "").trim();
+    let poMatchStatus = body.poMatchStatus ?? currentBill.poMatchStatus;
+    let poMatchNotes = "";
+    if (poReference) {
+      delete body.poMatchStatus;
+      poMatchStatus = currentBill.poMatchStatus;
+      if (currentBill.state !== DOCUMENT_STATUS.POSTED) {
+        const { evaluatePOMatch } = await import("@/lib/accounting/matching");
+        const match = await evaluatePOMatch(
+          { _id: currentBill._id, invoiceLines: currentBill.invoiceLines, poMatchType: body.poMatchType ?? currentBill.poMatchType },
+          poReference,
+          tenantId,
+        );
+        poMatchStatus = match.isMatch ? "matched" : "mismatch";
+        poMatchNotes = match.discrepancies.join(" ");
+      }
+    } else {
+      if (body.poMatchStatus === "mismatch") {
+        body.manualReviewRequired = true;
+        body.state = DOCUMENT_STATUS.DRAFT;
+      }
 
-    if (body.poMatchStatus === "matched") {
-      body.manualReviewRequired = false;
-      if (!body.state && currentBill.state === DOCUMENT_STATUS.DRAFT) {
-        body.state = DOCUMENT_STATUS.PENDING_APPROVAL;
+      if (body.poMatchStatus === "matched") {
+        body.manualReviewRequired = false;
+        if (!body.state && currentBill.state === DOCUMENT_STATUS.DRAFT) {
+          body.state = DOCUMENT_STATUS.PENDING_APPROVAL;
+        }
       }
     }
 
@@ -303,6 +328,10 @@ export async function PATCH(
       body.paidDate = new Date();
     }
 
+    // C-38: "Save" resends the current state (and Mark Discrepancy sets draft on a draft). That is no
+    // transition, so treat it like a PATCH without a state; real transitions are still validated below.
+    if (body.state === currentBill.state) delete body.state;
+
     const targetState = (body.state ?? currentBill.state) as DocumentStatus;
     if (body.state && !isValidTransition(currentBill.state as DocumentStatus, targetState)) {
       return NextResponse.json(
@@ -317,11 +346,11 @@ export async function PATCH(
       (body.state === DOCUMENT_STATUS.PENDING_APPROVAL ||
         body.state === DOCUMENT_STATUS.APPROVED ||
         body.state === DOCUMENT_STATUS.POSTED) &&
-      (body.poMatchStatus ?? currentBill.poMatchStatus) !== "matched"
+      poMatchStatus !== "matched"
     ) {
       return NextResponse.json(
         {
-          error: "PO matching is required before AP invoice approval and posting.",
+          error: `PO matching is required before AP invoice approval and posting.${poMatchNotes ? ` ${poMatchNotes}` : ""}`,
         },
         { status: 400 },
       );
@@ -442,6 +471,15 @@ export async function DELETE(
 
     if (!bill) {
       return NextResponse.json({ error: "Bill not found" }, { status: 404 });
+    }
+
+    if (bill.poReference) {
+      try {
+        const { recomputePOBilledQty } = await import("@/lib/accounting/matching");
+        await recomputePOBilledQty(bill.poReference, tenantId);
+      } catch (matchError) {
+        console.error("PO billed quantity refresh failed on bill delete:", matchError);
+      }
     }
 
     return NextResponse.json({ success: true });

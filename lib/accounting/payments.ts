@@ -12,6 +12,7 @@ import {
 import { ensureChartOfAccounts } from "@/lib/accounting/coa-seeder";
 import { createPostedJournalEntry } from "@/lib/accounting/posting";
 import { validateJournalLinesForPosting } from "@/lib/accounting/journal-validation";
+import { assertTransactionNotLocked, lockModuleForMoveType } from "@/lib/accounting/transactionLock";
 
 type InvoiceDocument = InstanceType<typeof Invoice>;
 
@@ -182,6 +183,10 @@ export async function postInvoicePayment({
       paymentState: PAYMENT_STATE.PAID,
     };
   }
+
+  // C-20: the payment journal is dated `paymentDate`; refuse it in a locked Sales (invoice) or Purchases (bill) period
+  // before anything changes. The finance routes also check this up front, before posting the document itself.
+  await assertTransactionNotLocked(tenantId, lockModuleForMoveType(invoice.moveType), paymentDate);
 
   const requestedAmount =
     amount === undefined ? currentResidual : roundCurrency(Number(amount) || 0);
@@ -427,6 +432,10 @@ export async function postCustomerPaymentJournal({
   ) {
     return null; // idempotent no-op — nothing changed since the last post
   }
+
+  // C-20: customer payments are "sales receipts" (Sales lock). Refused before anything is written; every caller deletes
+  // the new payment or skips saving on a posting error. Edits and voids also check the original date in their route.
+  await assertTransactionNotLocked(tenantId, "sales", payment.paymentDate || new Date());
 
   await ensureChartOfAccounts(tenantId, createdBy);
 

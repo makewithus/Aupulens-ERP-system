@@ -5,68 +5,44 @@ import { Loader2 } from "lucide-react";
 import { useThemeStore } from "@/store/themeStore";
 import { TradingLineChart, LineDataPoint } from "@/components/charts/TradingLineChart";
 import { cn } from "@/lib/utils";
+// Type only (erased at build): ties this chart to the response contract of GET /api/crm/reports/roi-trend.
+import type { RoiTrendPoint } from "@/lib/crm/campaignROITrend";
 
-interface RoiTrendPoint {
-  date: string;
-  cumulativeBudget: number;
-  cumulativeRevenue: number;
-  roiPercentage: number;
-}
+/** Source of the ROI trend (owner decision D-02). `/api/crm/reports/roi` is the per-campaign snapshot and stays as it is. */
+export const ROI_TREND_ENDPOINT = "/api/crm/reports/roi-trend";
 
-function generate730RoiData(): RoiTrendPoint[] {
-  const points: RoiTrendPoint[] = [];
-  let budget = 450000;
-  let revenue = 720000;
-  const now = new Date();
-  const totalDays = 730;
-
-  for (let i = totalDays - 1; i >= 0; i--) {
-    const d = new Date(now.getTime() - i * 86400000);
-    const dateStr = d.toISOString().split("T")[0];
-    const dailyBudget = Math.round(2500 + 1200 * Math.sin(i / 18) + ((i * 31) % 800));
-    const dailyRev = Math.round(5800 + 3400 * Math.sin(i / 14) + ((i * 73) % 1800));
-    budget += dailyBudget;
-    revenue += dailyRev;
-    const roiPercentage = ((revenue - budget) / budget) * 100;
-    points.push({
-      date: dateStr,
-      cumulativeBudget: budget,
-      cumulativeRevenue: revenue,
-      roiPercentage: Number(roiPercentage.toFixed(1)),
-    });
-  }
-  return points;
+/**
+ * Days before any campaign budget exists have no ROI (the API reports 0 there), so the series starts at the first day
+ * with a budget. Real points keep their own dates and values; nothing is generated.
+ */
+export function roiPointsWithBudget(points: RoiTrendPoint[]): RoiTrendPoint[] {
+  const first = points.findIndex((p) => p.cumulativeBudget > 0);
+  return first < 0 ? [] : points.slice(first);
 }
 
 export function CampaignROIChart() {
   const theme = useThemeStore((state) => state.theme);
   const isDark = theme !== "light";
 
-  const [loading, setLoading] = useState(false);
-  const [allPoints, setAllPoints] = useState<RoiTrendPoint[]>(() => generate730RoiData());
+  const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
+  const [allPoints, setAllPoints] = useState<RoiTrendPoint[]>([]);
 
   useEffect(() => {
-    fetch("/api/crm/reports/campaign-roi")
+    fetch(ROI_TREND_ENDPOINT)
       .then((res) => res.json())
       .then((d) => {
-        if (d.success && Array.isArray(d.data?.points) && d.data.points.length > 0) {
-          setAllPoints(d.data.points);
-        }
-        setLoading(false);
+        if (d.success && Array.isArray(d.data?.points)) setAllPoints(roiPointsWithBudget(d.data.points));
+        else setFailed(true);
       })
-      .catch(() => {
-        setLoading(false);
-      });
+      .catch(() => setFailed(true))
+      .finally(() => setLoading(false));
   }, []);
 
   const chartData: LineDataPoint[] = useMemo(() => {
     return allPoints.map((p) => ({
       date: p.date,
       value: p.roiPercentage,
-      open: Math.round(p.roiPercentage * 0.98),
-      high: Math.round(p.roiPercentage * 1.02),
-      low: Math.round(p.roiPercentage * 0.97),
-      close: p.roiPercentage,
       label: new Date(p.date + "T00:00:00").toLocaleDateString("en-US", {
         month: "short",
         day: "numeric",
@@ -75,7 +51,7 @@ export function CampaignROIChart() {
   }, [allPoints]);
 
   const latestPoint = allPoints[allPoints.length - 1];
-  const latestRoi = latestPoint ? latestPoint.roiPercentage : 0;
+  const latestRoi = latestPoint ? latestPoint.roiPercentage : null;
 
   return (
     <div
@@ -105,8 +81,8 @@ export function CampaignROIChart() {
             <span className="text-[10px] text-[#757575] uppercase tracking-wider block">
               Current ROI
             </span>
-            <span className={cn("text-base font-bold", latestRoi >= 0 ? (isDark ? "text-[#8AE06C]" : "text-[#16A34A]") : "text-[#F56868]")}>
-              {latestRoi.toFixed(1)}%
+            <span className={cn("text-base font-bold", latestRoi === null ? "text-[#757575]" : latestRoi >= 0 ? (isDark ? "text-[#8AE06C]" : "text-[#16A34A]") : "text-[#F56868]")}>
+              {latestRoi === null ? "—" : `${latestRoi.toFixed(1)}%`}
             </span>
           </div>
         </div>
@@ -118,9 +94,14 @@ export function CampaignROIChart() {
             <Loader2 className="h-4 w-4 animate-spin text-[#8AE06C]" />
             Loading ROI trend…
           </div>
+        ) : failed ? (
+          <div role="alert" className="flex items-center justify-center min-h-[420px] text-sm text-[#F56868]">
+            Couldn&apos;t load the ROI trend. Please try again later.
+          </div>
         ) : (
           <TradingLineChart
             data={chartData}
+            emptyMessage="No campaign budget recorded yet, so there is no ROI to show"
             valueKey="value"
             dateKey="date"
             metricLabel="ROI Percentage"
