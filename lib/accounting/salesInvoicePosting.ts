@@ -3,7 +3,7 @@ import JournalEntry from "@/models/finance/JournalEntry";
 import Account from "@/models/finance/Account";
 import type { ISalesInvoice } from "@/models/sales/SalesInvoice";
 import { ensureChartOfAccounts } from "@/lib/accounting/coa-seeder";
-import { createPostedJournalEntry } from "@/lib/accounting/posting";
+import { createPostedJournalEntry, type PostingTx } from "@/lib/accounting/posting";
 import { validateJournalLinesForPosting } from "@/lib/accounting/journal-validation";
 import { VOUCHER_TYPE, TRANSACTION_LOCK_MODULE } from "@/lib/constants/statuses";
 import { assertTransactionNotLocked } from "@/lib/accounting/transactionLock";
@@ -92,6 +92,7 @@ export async function postSalesInvoiceJournal({
   current,
   idempotencyKey,
   previousInvoiceDate,
+  tx = null,
 }: {
   invoice: ISalesInvoice & { _id: mongoose.Types.ObjectId };
   tenantId: string;
@@ -100,11 +101,13 @@ export async function postSalesInvoiceJournal({
   idempotencyKey?: string;
   /** The invoice date before this edit, when an edit may have moved it: a locked original period stays locked (C-20). */
   previousInvoiceDate?: Date | null;
+  /** C-40: when given, the journal (and the idempotency lookup) join this transaction. */
+  tx?: PostingTx | null;
 }): Promise<mongoose.Types.ObjectId | null> {
   const previous: SalesInvoiceSnapshot = invoice.postedSnapshot || ZERO_SNAPSHOT;
 
   if (idempotencyKey) {
-    const existing = await JournalEntry.findOne({ tenantId, "header.name": idempotencyKey });
+    const existing = await JournalEntry.findOne({ tenantId, "header.name": idempotencyKey }).session(tx?.session ?? null);
     if (existing) {
       invoice.postedSnapshot = current;
       invoice.journalEntryIds = [existing._id as mongoose.Types.ObjectId];
@@ -201,7 +204,7 @@ export async function postSalesInvoiceJournal({
     voucherType: VOUCHER_TYPE.SALES,
     lineIds: lines,
     createdBy,
-  });
+  }, tx);
 
   invoice.postedSnapshot = current;
   invoice.journalEntryIds = [...(invoice.journalEntryIds || []), journalEntry._id as mongoose.Types.ObjectId];

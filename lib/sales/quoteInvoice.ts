@@ -7,6 +7,7 @@ import { generateInvoiceNumber } from "@/lib/sales/invoiceNumbering";
 import { QUOTE_STATUS, SALES_INVOICE_STATUS } from "@/lib/constants/statuses";
 import { computeInvoiceTotals } from "@/lib/sales/invoiceMath";
 import { postSalesInvoiceJournal } from "@/lib/accounting/salesInvoicePosting";
+import type { PostingTx } from "@/lib/accounting/posting";
 
 export class QuoteInvoiceError extends Error {
   constructor(
@@ -66,6 +67,8 @@ export async function convertQuoteToInvoice(params: {
   let dbSession: mongoose.ClientSession | null = null;
   let isTransactionActive = false;
   let newlyCreatedInvoiceId: mongoose.Types.ObjectId | null = null;
+  let invoice: any = null;
+  const afterCommit: PostingTx["afterCommit"] = [];
 
   try {
     if (supportsMongoTransactions()) {
@@ -79,13 +82,12 @@ export async function convertQuoteToInvoice(params: {
       }
     }
 
-    const [org, customer] = await Promise.all([
-      Organization.findOne({ subdomain: tenantId }).session(dbSession || null).lean(),
-      Customer.findOne({ _id: quote.customerId, tenantId }).session(dbSession || null).lean(),
-    ]);
+    // C-40: one transaction session can't run operations in parallel ("transaction number ... does not match").
+    const org = await Organization.findOne({ subdomain: tenantId }).session(dbSession || null).lean();
+    const customer = await Customer.findOne({ _id: quote.customerId, tenantId }).session(dbSession || null).lean();
     const sellerState = org?.settings?.state;
     const placeOfSupply = (quote as any).placeOfSupply || (customer as any)?.address_tab?.state_name;
-    let invoice = await SalesInvoice.findOne({ tenantId, sourceQuoteId: quote._id }).session(dbSession || null);
+    invoice = await SalesInvoice.findOne({ tenantId, sourceQuoteId: quote._id }).session(dbSession || null);
     const number = invoice?.number || (await generateInvoiceNumber(tenantId)).number;
 
     const tdsRate = quote.taxes?.mode === "tds" ? quote.taxes.rate : 0;
@@ -155,6 +157,8 @@ export async function convertQuoteToInvoice(params: {
         tenantId,
         createdBy: userId,
         idempotencyKey: `Q2C/${quote._id}`,
+        // C-40: the journal commits or rolls back with the invoice and quote; its event waits for the commit.
+        tx: isTransactionActive && dbSession ? { session: dbSession, afterCommit } : null,
         current: {
           taxableAmount: totals.taxableAmount,
           totalTax: totals.totalTax,
@@ -178,6 +182,7 @@ export async function convertQuoteToInvoice(params: {
     if (isTransactionActive && dbSession) {
       await dbSession.commitTransaction();
       isTransactionActive = false;
+      for (const effect of afterCommit) await effect();
     }
 
     return invoice;
@@ -202,7 +207,10 @@ export async function convertQuoteToInvoice(params: {
     throw err;
   } finally {
     if (dbSession) {
-      dbSession.endSession();
+      // Documents saved with the session keep a reference to it; callers save them again later (pipeline sync).
+      invoice?.$session(null);
+      quote.$session?.(null);
+      await dbSession.endSession();
     }
   }
 }
