@@ -79,7 +79,6 @@ function AlertsPageInner() {
     selectedWarehouse: () => setSelectedWarehouse(searchParams.get('warehouse') || 'all'),
     selectedStatus: () => setSelectedStatus(searchParams.get('status') || 'all'),
   });
-  const [restockingId, setRestockingId] = useState<string | null>(null);
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
@@ -138,24 +137,12 @@ function AlertsPageInner() {
   const uniqueWarehouses = warehouseOptions;
   const filteredAlerts = alerts;
 
-  const handleRestock = async (item: any) => {
-    setRestockingId(item._id);
-    await new Promise((resolve) => setTimeout(resolve, 1500));
-    try {
-      const orderRef = `PO-${new Date().getFullYear()}-${Math.floor(10000 + Math.random() * 90000)}`;
-      toast.success(
-        <div>
-          <p className="font-bold text-sm">Purchase Order Generated</p>
-          <p className="text-xs">Created order {orderRef} for {item.reorderQuantity} {item.unit || 'units'} of {item.name}.</p>
-        </div>,
-        { duration: 4000 }
-      );
-      setAlerts((prev) => prev.filter((a) => a._id !== item._id));
-    } catch {
-      toast.error('Restocking request failed');
-    } finally {
-      setRestockingId(null);
-    }
+  // C-42: no purchase order is created from here, so say so instead of claiming one was generated.
+  const handleRestock = (item: any) => {
+    toast.info(
+      `No purchase order was created. To restock ${item.reorderQuantity} ${item.unit || 'units'} of ${item.name}, create a purchase order in Purchase Orders.`,
+      { duration: 6000 },
+    );
   };
 
 
@@ -488,21 +475,11 @@ function AlertsPageInner() {
                             <Button
                               size="sm"
                               variant="ghost"
-                              disabled={restockingId !== null}
                               onClick={() => handleRestock(item)}
                               className="h-8 rounded-none hover:bg-white/5 text-primary hover:text-primary font-mono text-[11px] uppercase tracking-wider inline-flex items-center gap-1.5 px-3 border border-border/20 hover:border-border/40 cursor-pointer"
                             >
-                              {restockingId === item._id ? (
-                                <>
-                                  <RefreshCw className="h-3 w-3 animate-spin" />
-                                  Restocking...
-                                </>
-                              ) : (
-                                <>
-                                  <Truck className="h-3.5 w-3.5 mr-1" />
-                                  Restock
-                                </>
-                              )}
+                              <Truck className="h-3.5 w-3.5 mr-1" />
+                              Restock
                             </Button>
                           </TableCell>
                         </TableRow>
