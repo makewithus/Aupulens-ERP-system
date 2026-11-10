@@ -24,6 +24,7 @@ import Customer from "@/models/sales/Customer";
 import { DOCUMENT_STATUS } from "@/lib/constants/statuses";
 import type { VendorBillExtraction } from "@/lib/docIntel/extractionSchemas";
 import { safeEmitEvent } from "@/lib/aiRuntime/runtime/safeEmit";
+import { escapeRegex } from "@/lib/utils/regex";
 
 interface Ctx {
   tenantId: string;
@@ -37,15 +38,17 @@ async function resolvePartnerId(ext: VendorBillExtraction, ctx: Ctx): Promise<mo
     if (byGst) return byGst._id as mongoose.Types.ObjectId;
   }
   const name = ext.vendorName?.trim();
+  // C-23: never invent an "Unknown Vendor" partner; the confirm route asks for the vendor instead.
+  if (!name && !gstin) throw new Error("The document has no vendor name or GSTIN. Enter the vendor before confirming.");
   if (name) {
-    const byName = await Customer.findOne({ tenantId: ctx.tenantId, "header.name": name });
+    const byName = await Customer.findOne({ tenantId: ctx.tenantId, "header.name": { $regex: `^${escapeRegex(name)}$`, $options: "i" } });
     if (byName) return byName._id as mongoose.Types.ObjectId;
   }
   // Create a minimal partner (marked as a company) for this vendor.
   const created = await Customer.create({
     tenantId: ctx.tenantId,
     createdBy: new mongoose.Types.ObjectId(ctx.userId),
-    header: { name: name || "Unknown Vendor", displayName: name || "Unknown Vendor", is_company: true },
+    header: { name: name || gstin, displayName: name || gstin, is_company: true },
     gstin: gstin || undefined,
   });
   return created._id as mongoose.Types.ObjectId;

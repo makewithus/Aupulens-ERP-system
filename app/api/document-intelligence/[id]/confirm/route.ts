@@ -23,16 +23,32 @@ export async function POST(_req: NextRequest, props: { params: Promise<{ id: str
   }
 
   const extraction = coerceVendorBill(doc.extraction as Record<string, unknown>);
-  if (!extraction.vendorName && !extraction.totalAmount) {
-    return NextResponse.json({ success: false, message: "Need at least a vendor name or total to create a bill." }, { status: 422 });
+  if (!extraction.vendorName && !extraction.vendorGstin) {
+    return NextResponse.json({ success: false, message: "Enter the vendor name or GSTIN before confirming." }, { status: 422 });
   }
 
-  const result = await createDraftBill(extraction, { tenantId: session.user.tenantId, userId: session.user.id });
+  // C-43: claim the document atomically (unchanged since it was read and validated) before creating the bill,
+  // so simultaneous confirms create one bill; the losers get the same 409 as a later double-click.
+  const claimed = await ExtractedDocument.updateOne(
+    { _id: doc._id, tenantId: session.user.tenantId, status: doc.status, updatedAt: doc.updatedAt },
+    { $set: { status: DOC_INTEL_STATUS.CONFIRMED } },
+  );
+  if (claimed.modifiedCount !== 1) {
+    return NextResponse.json({ success: false, message: "This document is being confirmed or was changed. Reload it." }, { status: 409 });
+  }
 
-  doc.status = DOC_INTEL_STATUS.CONFIRMED;
-  doc.createdRecordModel = "Invoice";
-  doc.createdRecordId = result.invoiceId;
-  await doc.save();
+  let result;
+  try {
+    result = await createDraftBill(extraction, { tenantId: session.user.tenantId, userId: session.user.id });
+  } catch (error) {
+    await ExtractedDocument.updateOne({ _id: doc._id, tenantId: session.user.tenantId }, { $set: { status: doc.status } });
+    throw error;
+  }
+
+  await ExtractedDocument.updateOne(
+    { _id: doc._id, tenantId: session.user.tenantId },
+    { $set: { createdRecordModel: "Invoice", createdRecordId: result.invoiceId } },
+  );
 
   return NextResponse.json({
     success: true,
