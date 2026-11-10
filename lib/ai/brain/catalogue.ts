@@ -20,8 +20,9 @@ import { admin } from "./modules/admin";
 
 /**
  * The AI brain's capability catalogue: the ONLY tools the model is offered. Each ERP module registers its reviewed
- * read and write tools in its own file under ./modules and is listed here; nothing else is reachable. Deletes, role
- * changes, journals, payments… are absent until a module file adds them after review.
+ * read and write tools in its own file under ./modules and is listed here; nothing else is reachable. Hard deletes,
+ * role changes, posting journals and payments are absent until a module file adds them after review (finance registers
+ * `create_journal_entry`, which only saves a DRAFT journal).
  */
 export type { BrainScope, WriteTool };
 
