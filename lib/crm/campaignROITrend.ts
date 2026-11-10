@@ -8,6 +8,7 @@
 import dbConnect from "@/lib/db";
 import CrmCampaign from "@/models/crm/Campaign";
 import CrmContract from "@/models/crm/Contract";
+import { businessDate } from "@/lib/accounting/reportDate";
 
 const REALIZED_CONTRACT_STATUSES = ["Active", "Renewal Due", "Expiring", "Renewed"];
 
@@ -26,10 +27,9 @@ export interface RoiTrendResult {
 export async function computeROITrend(tenantId: string, days = 365): Promise<RoiTrendResult> {
   await dbConnect();
 
-  const now = new Date();
-  const since = new Date(now);
-  since.setDate(since.getDate() - (days - 1));
-  since.setHours(0, 0, 0, 0);
+  // Days are IST business days (C-31): the server runs in UTC on Vercel.
+  const DAY_MS = 86_400_000;
+  const firstDayMs = Date.parse(`${businessDate(new Date())}T00:00:00Z`) - (days - 1) * DAY_MS;
 
   const [campaigns, contracts] = await Promise.all([
     CrmCampaign.find({ tenantId }).select("budget start_date").lean(),
@@ -42,14 +42,14 @@ export async function computeROITrend(tenantId: string, days = 365): Promise<Roi
 
   // Sort once, then walk forward with running totals instead of re-filtering
   // the full array for every day (O(n log n + days) instead of O(days * n)).
-  const budgetEvents = campaigns
-    .filter((c: any) => c.start_date)
-    .map((c: any) => ({ date: new Date(c.start_date).getTime(), amount: c.budget || 0 }))
-    .sort((a, b) => a.date - b.date);
-  const revenueEvents = contracts
-    .filter((c: any) => c.start_date)
-    .map((c: any) => ({ date: new Date(c.start_date).getTime(), amount: c.contract_value || 0 }))
-    .sort((a, b) => a.date - b.date);
+  // YYYY-MM-DD strings compare in date order.
+  const toEvents = (rows: any[], amountOf: (r: any) => number) =>
+    rows
+      .map((r) => ({ day: businessDate(r.start_date), amount: amountOf(r) || 0 }))
+      .filter((e): e is { day: string; amount: number } => e.day !== null)
+      .sort((a, b) => a.day.localeCompare(b.day));
+  const budgetEvents = toEvents(campaigns, (c) => c.budget);
+  const revenueEvents = toEvents(contracts, (c) => c.contract_value);
 
   const points: RoiTrendPoint[] = [];
   let cumulativeBudget = 0;
@@ -58,22 +58,21 @@ export async function computeROITrend(tenantId: string, days = 365): Promise<Roi
   let revenueIdx = 0;
 
   for (let i = 0; i < days; i++) {
-    const day = new Date(since);
-    day.setDate(day.getDate() + i);
-    const dayEndMs = new Date(day.getFullYear(), day.getMonth(), day.getDate(), 23, 59, 59, 999).getTime();
+    // Calendar arithmetic on a date-only value at UTC midnight, not a time-zone conversion.
+    const day = new Date(firstDayMs + i * DAY_MS).toISOString().slice(0, 10);
 
-    while (budgetIdx < budgetEvents.length && budgetEvents[budgetIdx].date <= dayEndMs) {
+    while (budgetIdx < budgetEvents.length && budgetEvents[budgetIdx].day <= day) {
       cumulativeBudget += budgetEvents[budgetIdx].amount;
       budgetIdx++;
     }
-    while (revenueIdx < revenueEvents.length && revenueEvents[revenueIdx].date <= dayEndMs) {
+    while (revenueIdx < revenueEvents.length && revenueEvents[revenueIdx].day <= day) {
       cumulativeRevenue += revenueEvents[revenueIdx].amount;
       revenueIdx++;
     }
 
     const roiPercentage = cumulativeBudget > 0 ? ((cumulativeRevenue - cumulativeBudget) / cumulativeBudget) * 100 : 0;
     points.push({
-      date: `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, "0")}-${String(day.getDate()).padStart(2, "0")}`,
+      date: day,
       cumulativeBudget,
       cumulativeRevenue,
       roiPercentage,
