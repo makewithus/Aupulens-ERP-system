@@ -43,6 +43,12 @@ export type JournalPostingInput = {
   createdBy?: string | mongoose.Types.ObjectId;
 };
 
+/** C-21: an open transaction. Writes join `session`; post-commit side effects (events) queue in `afterCommit`. */
+export type PostingTx = {
+  session: mongoose.ClientSession;
+  afterCommit: Array<() => Promise<void>>;
+};
+
 function roundCurrency(value: number) {
   return Number(value.toFixed(2));
 }
@@ -93,10 +99,12 @@ export async function nextJournalEntryName({
   tenantId,
   voucherType,
   journalType,
+  session = null,
 }: {
   tenantId: string;
   voucherType?: VoucherType;
   journalType: JournalType;
+  session?: mongoose.ClientSession | null;
 }) {
   const prefix = voucherType
     ? VOUCHER_TYPE_PREFIX[voucherType]
@@ -109,14 +117,14 @@ export async function nextJournalEntryName({
     countFilter["header.journalType"] = journalType;
   }
 
-  const count = await JournalEntry.countDocuments(countFilter);
+  const count = await JournalEntry.countDocuments(countFilter).session(session);
   return `${prefix}/${new Date().getFullYear()}/${String(count + 1).padStart(
     4,
     "0",
   )}`;
 }
 
-export async function buildJournalEntryPayload(input: JournalPostingInput) {
+export async function buildJournalEntryPayload(input: JournalPostingInput, session: mongoose.ClientSession | null = null) {
   const voucherStatus = input.voucherStatus || VOUCHER_STATUS.DRAFT;
   const status =
     voucherStatus === VOUCHER_STATUS.POSTED
@@ -137,6 +145,7 @@ export async function buildJournalEntryPayload(input: JournalPostingInput) {
       tenantId: input.tenantId,
       voucherType: input.voucherType,
       journalType: input.header.journalType,
+      session,
     }));
   const inferredTotals = inferTotals(lineIds);
 
@@ -174,14 +183,20 @@ export async function buildJournalEntryPayload(input: JournalPostingInput) {
 
 export async function createJournalEntry(
   input: JournalPostingInput,
+  tx: PostingTx | null = null,
 ) {
-  const payload = await buildJournalEntryPayload(input);
-  const entry = await JournalEntry.create(payload);
+  const payload = await buildJournalEntryPayload(input, tx?.session ?? null);
+  const entry = tx
+    ? (await JournalEntry.create([payload], { session: tx.session }))[0]
+    : await JournalEntry.create(payload);
 
   if (payload.voucherStatus === VOUCHER_STATUS.POSTED) {
     // Additive (docs/ai/BRIEF-02-BATCH-A.md B.2) — see lib/aiRuntime/runtime/safeEmit.ts
     // for why this can never throw or break an existing caller of this function.
-    await safeEmitEvent(input.tenantId, "journal.posted", { journalEntryId: String(entry._id) });
+    const emit = () => safeEmitEvent(input.tenantId, "journal.posted", { journalEntryId: String(entry._id) });
+    // C-21: inside a transaction, emit only after commit so an aborted attempt never announces a journal.
+    if (tx) tx.afterCommit.push(emit);
+    else await emit();
   }
 
   return entry;
@@ -191,11 +206,12 @@ export async function createPostedJournalEntry(
   input: Omit<JournalPostingInput, "status" | "voucherStatus"> & {
     voucherType: VoucherType;
   },
+  tx: PostingTx | null = null,
 ) {
   return createJournalEntry({
     ...input,
     status: DOCUMENT_STATUS.POSTED,
     voucherStatus: VOUCHER_STATUS.POSTED,
     approvalRequired: false,
-  });
+  }, tx);
 }

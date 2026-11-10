@@ -20,7 +20,8 @@ import {
 import { validateJournalLinesForPosting } from "@/lib/accounting/journal-validation";
 import { ensureChartOfAccounts } from "@/lib/accounting/coa-seeder";
 import { postInvoicePayment } from "@/lib/accounting/payments";
-import { createPostedJournalEntry } from "@/lib/accounting/posting";
+import { createPostedJournalEntry, type PostingTx } from "@/lib/accounting/posting";
+import { FinancialTransactionError, reloadUnchanged, runFinancialTransaction } from "@/lib/accounting/financialTransaction";
 import { assertTransactionNotLocked, TransactionLockError } from "@/lib/accounting/transactionLock";
 import { comparePurchaseLineTax } from "@/lib/tax/purchaseTaxCompare";
 
@@ -32,6 +33,7 @@ async function ensureBillPostingJournal(
   currentBill: any,
   tenantId: string,
   createdByUserId: string,
+  tx: PostingTx | null = null,
 ) {
   if (!currentBill.invoiceLines?.length) {
     throw new Error("At least one bill line is required before posting.");
@@ -130,7 +132,7 @@ async function ensureBillPostingJournal(
   const existingEntry = await JournalEntry.findOne({
     "header.ref": currentBill.name,
     tenantId,
-  });
+  }).session(tx?.session ?? null);
 
   if (existingEntry) {
     if (existingEntry.status === DOCUMENT_STATUS.POSTED) {
@@ -169,7 +171,7 @@ async function ensureBillPostingJournal(
       amountTotal: currentBill.amountTotal,
     },
     createdBy: createdByUserId,
-  });
+  }, tx);
 
   currentBill.journalId = journalEntry._id;
   return journalEntry;
@@ -356,67 +358,86 @@ export async function PATCH(
       );
     }
 
-    if (body.state === DOCUMENT_STATUS.POSTED && currentBill.state !== DOCUMENT_STATUS.POSTED) {
-      if (currentBill.state !== DOCUMENT_STATUS.APPROVED) {
-        return NextResponse.json(
-          {
-            error:
-              "Bill must be approved before posting to ledger.",
-          },
-          { status: 400 },
-        );
-      }
-
-      await ensureBillPostingJournal(currentBill, tenantId, session.user.id);
-      currentBill.state = DOCUMENT_STATUS.POSTED;
-      await currentBill.save();
-      body.state = DOCUMENT_STATUS.POSTED;
-    }
-
-    const wantsPaymentPosting =
-      body.paymentState === PAYMENT_STATE.PAID || body.paymentAmount !== undefined;
-
-    if (wantsPaymentPosting) {
-      if (currentBill.state !== DOCUMENT_STATUS.POSTED) {
+    // C-21 (D-14): posting, payment and the bill update run as one transaction (see lib/accounting/financialTransaction.ts).
+    const postPayAndUpdate = async (currentBill: any, body: any, tx: PostingTx | null): Promise<{ bill?: any; response?: NextResponse }> => {
+      if (body.state === DOCUMENT_STATUS.POSTED && currentBill.state !== DOCUMENT_STATUS.POSTED) {
         if (currentBill.state !== DOCUMENT_STATUS.APPROVED) {
-          return NextResponse.json(
+          return { response: NextResponse.json(
             {
               error:
-                "Bill must be approved and posted before payment execution.",
+                "Bill must be approved before posting to ledger.",
             },
             { status: 400 },
-          );
+          ) };
         }
 
-        await ensureBillPostingJournal(currentBill, tenantId, session.user.id);
+        await ensureBillPostingJournal(currentBill, tenantId, session.user.id, tx);
         currentBill.state = DOCUMENT_STATUS.POSTED;
+        await currentBill.save();
+        body.state = DOCUMENT_STATUS.POSTED;
       }
 
-      await postInvoicePayment({
-        invoice: currentBill,
-        tenantId,
-        createdBy: session.user.id,
-        amount:
-          body.paymentAmount !== undefined
-            ? Number(body.paymentAmount)
-            : undefined,
-        paymentDate: body.paidDate ? new Date(body.paidDate) : new Date(),
-        paymentAccountId: body.paymentAccountId,
-        reference: body.reference,
-      });
+      const wantsPaymentPosting =
+        body.paymentState === PAYMENT_STATE.PAID || body.paymentAmount !== undefined;
 
-      body.state = currentBill.state;
-      body.amountResidual = currentBill.amountResidual;
-      body.paymentState = currentBill.paymentState;
-      if (currentBill.paidDate) body.paidDate = currentBill.paidDate;
-      await currentBill.save();
-    }
+      if (wantsPaymentPosting) {
+        if (currentBill.state !== DOCUMENT_STATUS.POSTED) {
+          if (currentBill.state !== DOCUMENT_STATUS.APPROVED) {
+            return { response: NextResponse.json(
+              {
+                error:
+                  "Bill must be approved and posted before payment execution.",
+              },
+              { status: 400 },
+            ) };
+          }
 
-    const bill = await Invoice.findOneAndUpdate(
-      { _id: id, tenantId },
-      { $set: body },
-      { new: true },
-    );
+          await ensureBillPostingJournal(currentBill, tenantId, session.user.id, tx);
+          currentBill.state = DOCUMENT_STATUS.POSTED;
+        }
+
+        await postInvoicePayment({
+          invoice: currentBill,
+          tenantId,
+          createdBy: session.user.id,
+          amount:
+            body.paymentAmount !== undefined
+              ? Number(body.paymentAmount)
+              : undefined,
+          paymentDate: body.paidDate ? new Date(body.paidDate) : new Date(),
+          paymentAccountId: body.paymentAccountId,
+          reference: body.reference,
+          tx,
+        });
+
+        body.state = currentBill.state;
+        body.amountResidual = currentBill.amountResidual;
+        body.paymentState = currentBill.paymentState;
+        if (currentBill.paidDate) body.paidDate = currentBill.paidDate;
+        await currentBill.save();
+      }
+
+      const bill = await Invoice.findOneAndUpdate(
+        { _id: id, tenantId },
+        { $set: body },
+        { new: true, session: tx?.session ?? null },
+      );
+      return { bill };
+    };
+
+    const wantsPosting = body.state === DOCUMENT_STATUS.POSTED && currentBill.state !== DOCUMENT_STATUS.POSTED;
+    const wantsPayment = body.paymentState === PAYMENT_STATE.PAID || body.paymentAmount !== undefined;
+    const outcome = wantsPosting || wantsPayment
+      ? await runFinancialTransaction(async (tx) => {
+          if (!tx) return postPayAndUpdate(currentBill, body, null);
+          // Fresh copies per attempt: a retried attempt must not see the aborted attempt's in-memory changes.
+          const fresh: any = await reloadUnchanged(Invoice, { _id: id, tenantId }, currentBill, tx);
+          if (fresh.state !== DOCUMENT_STATUS.POSTED) for (const key of financialFields) if (key in body) fresh[key] = body[key];
+          return postPayAndUpdate(fresh, { ...body }, tx);
+        })
+      : await postPayAndUpdate(currentBill, body, null);
+    if (outcome.response) return outcome.response;
+    const bill = outcome.bill;
 
     if (bill) {
       try {
@@ -434,6 +455,7 @@ export async function PATCH(
 
     return NextResponse.json({ success: true, item: finalBill || bill });
   } catch (error: any) {
+    if (error instanceof FinancialTransactionError) return NextResponse.json({ error: error.message }, { status: error.status });
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
 }

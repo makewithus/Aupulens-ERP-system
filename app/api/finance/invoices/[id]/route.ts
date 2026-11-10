@@ -12,6 +12,7 @@ import {
   type PaymentState,
 } from '@/lib/constants/statuses';
 import { assertTransactionNotLocked, TransactionLockError, lockModuleForMoveType } from '@/lib/accounting/transactionLock';
+import { FinancialTransactionError, reloadUnchanged, runFinancialTransaction } from '@/lib/accounting/financialTransaction';
 
 export async function PATCH(
   req: Request,
@@ -31,7 +32,7 @@ export async function PATCH(
     if (tenantIdCheck) return tenantIdCheck;
     const tenantId = (session.user as any).tenantId;
 
-    const invoice = await Invoice.findOne({ _id: id, tenantId });
+    let invoice = await Invoice.findOne({ _id: id, tenantId });
 
     if (!invoice) {
       return NextResponse.json({ error: 'Invoice not found' }, { status: 404 });
@@ -68,32 +69,44 @@ export async function PATCH(
       }
     }
 
-    if (body.state) invoice.state = body.state as DocumentStatus;
-    if (body.dueDate) invoice.dueDate = new Date(body.dueDate);
-    if (body.invoiceDate) invoice.invoiceDate = new Date(body.invoiceDate);
+    const applyHeader = (doc: typeof invoice) => {
+      if (body.state) doc.state = body.state as DocumentStatus;
+      if (body.dueDate) doc.dueDate = new Date(body.dueDate);
+      if (body.invoiceDate) doc.invoiceDate = new Date(body.invoiceDate);
+    };
 
     if (wantsPaymentPosting) {
-      await postInvoicePayment({
-        invoice,
-        tenantId,
-        createdBy: session.user.id,
-        amount:
-          body.paymentAmount !== undefined
-            ? Number(body.paymentAmount)
-            : undefined,
-        paymentDate: body.paidDate ? new Date(body.paidDate) : new Date(),
-        paymentAccountId: body.paymentAccountId,
-        reference: body.reference,
+      // C-21 (D-14): payment journal and invoice balance commit together (lib/accounting/financialTransaction.ts).
+      const validated = invoice;
+      invoice = await runFinancialTransaction(async (tx) => {
+        const doc = tx ? await reloadUnchanged(Invoice, { _id: id, tenantId }, validated, tx) : validated;
+        applyHeader(doc);
+        await postInvoicePayment({
+          invoice: doc,
+          tenantId,
+          createdBy: session.user.id,
+          amount:
+            body.paymentAmount !== undefined
+              ? Number(body.paymentAmount)
+              : undefined,
+          paymentDate: body.paidDate ? new Date(body.paidDate) : new Date(),
+          paymentAccountId: body.paymentAccountId,
+          reference: body.reference,
+          tx,
+        });
+        await doc.save();
+        return doc;
       });
+      invoice.$session(null); // that session has ended; populate below runs without it
     } else {
+      applyHeader(invoice);
       if (paymentState) invoice.paymentState = paymentState;
       if (body.paidDate) invoice.paidDate = new Date(body.paidDate);
       if (body.amountResidual !== undefined) {
         invoice.amountResidual = Number(body.amountResidual);
       }
+      await invoice.save();
     }
-
-    await invoice.save();
     await invoice.populate("partnerId", "header.name contact_details.email");
 
     await logActivity({
@@ -104,6 +117,7 @@ export async function PATCH(
 
     return NextResponse.json({ invoice });
   } catch (error: any) {
+    if (error instanceof FinancialTransactionError) return NextResponse.json({ error: error.message }, { status: error.status });
     console.error('Error updating invoice:', error);
     return NextResponse.json(
       { error: error.message || 'Internal server error' },

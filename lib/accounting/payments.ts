@@ -10,7 +10,7 @@ import {
   type PaymentState,
 } from "@/lib/constants/statuses";
 import { ensureChartOfAccounts } from "@/lib/accounting/coa-seeder";
-import { createPostedJournalEntry } from "@/lib/accounting/posting";
+import { createPostedJournalEntry, type PostingTx } from "@/lib/accounting/posting";
 import { validateJournalLinesForPosting } from "@/lib/accounting/journal-validation";
 import { assertTransactionNotLocked, lockModuleForMoveType } from "@/lib/accounting/transactionLock";
 
@@ -150,6 +150,7 @@ export async function postInvoicePayment({
   paymentDate = new Date(),
   paymentAccountId,
   reference,
+  tx = null,
 }: {
   invoice: InvoiceDocument;
   tenantId: string;
@@ -158,6 +159,8 @@ export async function postInvoicePayment({
   paymentDate?: Date;
   paymentAccountId?: string;
   reference?: string;
+  /** C-21: when given, the payment journal joins this transaction (the caller saves `invoice` in it too). */
+  tx?: PostingTx | null;
 }): Promise<PaymentPostingResult> {
   if (invoice.state !== DOCUMENT_STATUS.POSTED) {
     throw new Error("Invoice or bill must be posted before payment.");
@@ -272,7 +275,7 @@ export async function postInvoicePayment({
       amountTotal: amountApplied,
     },
     createdBy,
-  });
+  }, tx);
 
   invoice.amountResidual = residual;
   invoice.paymentState = paymentState;
