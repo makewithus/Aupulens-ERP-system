@@ -6,8 +6,10 @@ import CrmAuditLog from "@/models/crm/CrmAuditLog";
 import { sendCaseNotification } from "@/lib/crm/caseNotifications";
 
 export async function GET(req: NextRequest) {
+  // C-28: an unset secret must refuse, never match "Bearer undefined".
+  const cronSecret = process.env.CRON_SECRET;
   const authHeader = req.headers.get('authorization');
-  if (authHeader !== `Bearer ${process.env.CRON_SECRET}`) {
+  if (!cronSecret || authHeader !== `Bearer ${cronSecret}`) {
     return new NextResponse('Unauthorized', { status: 401 });
   }
 
