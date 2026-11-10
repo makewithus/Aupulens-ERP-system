@@ -118,13 +118,13 @@ export function DeliveryChallanPopupContent({
         {activeTab === "details" && (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="space-y-2">
-              <Label>DC Number *</Label>
+              <Label>DC Number</Label>
               <Input
                 value={formData.dcNumber}
                 onChange={(e) =>
                   setFormData({ ...formData, dcNumber: e.target.value })
                 }
-                placeholder="DC-2024-001"
+                placeholder="Assigned automatically"
               />
             </div>
             <div className="space-y-2">

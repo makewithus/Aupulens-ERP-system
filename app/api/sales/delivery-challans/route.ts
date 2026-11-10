@@ -6,6 +6,8 @@ import { requireTenantId } from "@/lib/auth/requireTenantId";
 import { auth } from '@/auth';
 import connectDB from '@/lib/db';
 import DeliveryChallan from '@/models/sales/DeliveryChallan';
+import { getNextSequence } from "@/lib/sales/invoiceNumbering";
+import { businessDate } from "@/lib/accounting/reportDate";
 
 export async function GET() {
   try {
@@ -41,9 +43,9 @@ export async function POST(request: Request) {
     const tenantId = (session.user as any).tenantId;
     const body = pickFields(await request.json(), DELIVERY_CHALLAN_FIELDS);
 
-    if (!body.dcNumber || !body.customer || !body.deliveryAddress || !body.items || body.items.length === 0) {
+    if (!body.customer || !body.deliveryAddress || !body.items || body.items.length === 0) {
       return NextResponse.json(
-        { error: 'DC number, customer, delivery address, and at least one item are required' },
+        { error: 'Customer, delivery address, and at least one item are required' },
         { status: 400 }
       );
     }
@@ -51,6 +53,15 @@ export async function POST(request: Request) {
     await connectDB();
     const foreignRef = await rejectForeignRecords([[Product, body.items.map((i: any) => i.productId)]], tenantId);
     if (foreignRef) return foreignRef;
+
+    // C-32: number assigned by the server when the user leaves it blank. The counter is atomic; the loop skips
+    // numbers already used (typed by hand, or from the old client-side random scheme).
+    if (!String(body.dcNumber ?? '').trim()) {
+      const prefix = `DC-${businessDate(new Date())!.slice(0, 4)}-`;
+      do {
+        body.dcNumber = `${prefix}${String(await getNextSequence(tenantId, prefix)).padStart(4, '0')}`;
+      } while (await DeliveryChallan.exists({ tenantId, dcNumber: body.dcNumber }));
+    }
 
     const challan = await DeliveryChallan.create({
       ...body,

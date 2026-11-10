@@ -165,7 +165,7 @@ function DeliveryChallansPageInner() {
     setIsViewOnly(false);
     setActiveTab("details");
     setFormData({
-      dcNumber: `DC-${new Date().getFullYear()}-${Math.floor(Math.random() * 1000)}`,
+      dcNumber: "", // C-32: blank means the server assigns the next number
       customer: "",
       customerEmail: "",
       items: [{ description: "", quantity: 1, unit: "pcs" }],
@@ -224,8 +224,8 @@ function DeliveryChallansPageInner() {
   };
 
   const handleSubmit = async () => {
-    if (!formData.dcNumber || !formData.customer) {
-      toast.error("Please fill required fields (DC Number, Customer)");
+    if ((currentId && !formData.dcNumber) || !formData.customer) {
+      toast.error(currentId ? "Please fill required fields (DC Number, Customer)" : "Please fill required fields (Customer)");
       return;
     }
     setIsSubmitting(true);
