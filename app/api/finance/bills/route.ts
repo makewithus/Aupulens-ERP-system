@@ -331,7 +331,10 @@ export async function POST(req: NextRequest) {
       throw lockError;
     }
 
-    if (body.state === DOCUMENT_STATUS.POSTED) return NextResponse.json({ error: "Create and approve the bill before posting it." }, { status: 400 });
+    // C-37 (D-12): bills start as drafts; approval and posting go through PATCH, where the PO gate and transitions run.
+    if (body.state && body.state !== DOCUMENT_STATUS.DRAFT) {
+      return NextResponse.json({ error: "New bills are created as drafts. Send the draft for approval, then approve and post it." }, { status: 400 });
+    }
     const bill = await Invoice.create({
       ...body,
       name,

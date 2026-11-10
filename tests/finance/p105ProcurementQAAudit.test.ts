@@ -555,36 +555,41 @@ describe("P1-05 Procurement Automated QA Audit (Mocked Route & Engine Verificati
   // TASK G: C-37 — Direct approved bill creation
   // =========================================================================
   describe("Task G: C-37 — Direct approved bill creation", () => {
-    it("G1: POST /api/finance/bills allows direct creation of an approved bill (bypasses approval gate)", async () => {
+    // Fixed by C-37 (D-12): this test asserted the bug; it now asserts the refusal.
+    it.each(["approved", "pending_approval", "posted", "paid"])("G1: POST /api/finance/bills refuses creating a bill as %s (400, nothing created)", async (state) => {
       const { POST } = await import("@/app/api/finance/bills/route");
-
       vi.mocked(Invoice.countDocuments).mockResolvedValue(0);
-      const createdBill = {
-        _id: "newBill123",
-        state: "approved",
-      };
-      vi.mocked(Invoice.create).mockImplementation(async (payload: any) => ({
-        ...payload,
-        _id: "newBill123",
-      }));
-      vi.mocked(Invoice.findOne).mockImplementation((() => createQueryMock(createdBill)) as any);
+      vi.mocked(Invoice.create).mockClear();
 
       const req = makeRequest("http://localhost/api/finance/bills", {
         method: "POST",
         body: JSON.stringify({
           partnerId: "partner1",
-          state: "approved", // User creates bill directly as approved
+          state,
           invoiceLines: [{ productId: "p1", name: "Widget", quantity: 2, priceUnit: 100 }],
         }),
       });
 
       const res = await POST(req);
-      const json = await res.json();
+      expect(res.status).toBe(400);
+      expect(Invoice.create).not.toHaveBeenCalled();
+    });
 
-      // Verified finding: route checks if (body.state === 'posted') return 400, but does NOT check state === 'approved'
-      // Bill is successfully created directly with state: 'approved', returning HTTP 200
-      expect(res.status).toBe(200);
-      expect(json.item.state).toBe("approved");
+    it("G2: a draft (explicit or omitted state) is still created", async () => {
+      const { POST } = await import("@/app/api/finance/bills/route");
+      vi.mocked(Invoice.countDocuments).mockResolvedValue(0);
+      vi.mocked(Invoice.create).mockImplementation(async (payload: any) => ({ ...payload, _id: "newBill123" }));
+      vi.mocked(Invoice.findOne).mockImplementation((() => createQueryMock({ _id: "newBill123", state: "draft" })) as any);
+
+      for (const body of [{ state: "draft" }, {}]) {
+        vi.mocked(Invoice.create).mockClear();
+        const res = await POST(makeRequest("http://localhost/api/finance/bills", {
+          method: "POST",
+          body: JSON.stringify({ partnerId: "partner1", ...body, invoiceLines: [{ productId: "p1", name: "Widget", quantity: 2, priceUnit: 100 }] }),
+        }));
+        expect(res.status).toBe(200);
+        expect(vi.mocked(Invoice.create).mock.calls[0][0]).toMatchObject({ state: "draft" });
+      }
     });
   });
 
