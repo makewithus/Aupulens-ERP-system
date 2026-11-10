@@ -6,13 +6,13 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const h = vi.hoisted(() => {
   const nothing = () => ({ select: () => ({ lean: async () => null }), lean: async () => null, then: (r: (v: null) => void) => r(null) });
-  return { auth: vi.fn(), create: vi.fn(async (d: any) => ({ _id: "org1", ...d })), nothing, capability: vi.fn() };
+  return { auth: vi.fn(), create: vi.fn(async (d: any) => ({ _id: "org1", save: async () => {}, ...d })), nothing, capability: vi.fn() };
 });
 
 vi.mock("@/auth", () => ({ auth: h.auth }));
 vi.mock("@/lib/db", () => ({ default: async () => {} }));
-vi.mock("@/models/admin/Organization", () => ({ default: { findOne: () => h.nothing(), create: h.create } }));
-vi.mock("@/models/auth/User", () => ({ default: { findOne: () => h.nothing(), findById: () => ({ lean: async () => ({ _id: "u", name: "Caller", email: "c@x.test", password: "hash", role: "admin" }) }), countDocuments: async () => 0, create: vi.fn(async (d: any) => ({ _id: "u1", ...d })) } }));
+vi.mock("@/models/admin/Organization", () => ({ default: { findOne: () => h.nothing(), exists: async () => null, create: h.create } }));
+vi.mock("@/models/auth/User", () => ({ default: { findOne: () => h.nothing(), exists: async () => null, findById: () => ({ lean: async () => ({ _id: "u", name: "Caller", email: "c@x.test", password: "hash", role: "admin" }) }), countDocuments: async () => 0, create: vi.fn(async (d: any) => ({ _id: "u1", ...d })) } }));
 vi.mock("@/lib/platform/auth/adminRbac", async (actual) => ({ ...(await actual<any>()), requireCapability: h.capability }));
 
 import { isReservedSubdomain } from "@/lib/tenant/reservedSubdomains";
@@ -57,8 +57,8 @@ describe("organization creation paths", () => {
     expect(h.create).not.toHaveBeenCalled();
   });
 
-  it.each(["default", "default-tenant", "DEFAULT"])("public /api/auth/register maps %j to the existing workspace and creates no organization", async (subdomain) => {
-    await register(json({ name: "New", email: "n@x.test", phone: "9999999999", password: "password123", subdomain }));
+  it.each([...RESERVED, ""])("public /api/auth/register refuses %j (C-41: no joining the shared workspace)", async (subdomain) => {
+    expect((await register(json({ name: "New", email: "n@x.test", phone: "9999999999", password: "password123", subdomain }))).status).toBe(400);
     expect(h.create).not.toHaveBeenCalled();
   });
 

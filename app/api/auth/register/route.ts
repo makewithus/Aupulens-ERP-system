@@ -7,13 +7,13 @@ import Organization from "@/models/admin/Organization";
 import { ENTITY_STATUS, SUBSCRIPTION_EVENT_TYPE } from "@/lib/constants/statuses";
 import { appendSubscriptionEvent } from "@/lib/billing/appendSubscriptionEvent";
 import { getCountryInfo } from "@/lib/constants/countries";
+import { isReservedSubdomain } from "@/lib/tenant/reservedSubdomains";
 
-const DEFAULT_TENANT_ID = "default-tenant";
-
-function normalizeTenantId(value?: string | null): string {
-  const normalized = (value || DEFAULT_TENANT_ID).trim().toLowerCase();
-  return normalized === "default" ? DEFAULT_TENANT_ID : normalized;
-}
+const subdomainTaken = () =>
+  NextResponse.json(
+    { error: "This workspace subdomain is already taken. To join an existing workspace, ask its administrator for an invitation." },
+    { status: 409 },
+  );
 
 function isValidTenantSlug(value: string): boolean {
   return /^[a-z0-9](?:[a-z0-9-]{1,61}[a-z0-9])$/.test(value);
@@ -61,105 +61,96 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    // C-41: public signup only ever creates a NEW workspace and its first admin.
+    // Joining an existing workspace goes through invitations (/api/auth/org/invite + accept).
     const headerTenantId = req.headers.get("x-tenant-id");
-    const tenantId = normalizeTenantId(
-      subdomain || bodyTenantId || headerTenantId,
-    );
+    const tenantId = String(subdomain || bodyTenantId || headerTenantId || "").trim().toLowerCase();
     const normalizedEmail = email.toLowerCase().trim();
 
-    if (tenantId !== DEFAULT_TENANT_ID && !isValidTenantSlug(tenantId)) {
+    if (!tenantId || isReservedSubdomain(tenantId) || !isValidTenantSlug(tenantId)) {
       return NextResponse.json(
-        { error: "Tenant subdomain must be a valid DNS-safe slug" },
+        { error: "Choose a workspace subdomain: lowercase letters, digits and hyphens, not a reserved name" },
         { status: 400 },
       );
     }
 
     await connectDB();
 
-    // Check if user already exists within the selected tenant.
-    const existingUser = await User.findOne({
-      email: normalizedEmail,
-      tenantId,
-    });
-    if (existingUser) {
-      return NextResponse.json(
-        { error: "User with this email already exists in this organization" },
-        { status: 409 },
-      );
-    }
-
-    const tenantUserCount = await User.countDocuments({ tenantId });
-    // Default to true to allow registration of test accounts/users in prod/dev unless explicitly set to "false"
-    const allowPublicRegistration =
-      process.env.ALLOW_PUBLIC_REGISTRATION !== "false";
-
-    if (tenantUserCount > 0 && !allowPublicRegistration) {
-      return NextResponse.json(
-        {
-          error:
-            "Public registration is disabled for this organization. Ask an administrator to create your user account.",
-        },
-        { status: 403 },
-      );
+    // Users without an Organization document still own the tenant id.
+    if (
+      (await Organization.exists({ subdomain: tenantId })) ||
+      (await User.exists({ tenantId }))
+    ) {
+      return subdomainTaken();
     }
 
     // Hash password
     const hashedPassword = await bcrypt.hash(password, 12);
 
-    let organization = null;
-    if (tenantId !== DEFAULT_TENANT_ID) {
-      organization = await Organization.findOne({ subdomain: tenantId });
-
-      if (!organization) {
-        const temporaryOwnerUserId = new Types.ObjectId();
-        const countryInfo = getCountryInfo(country || "India");
-        organization = await Organization.create({
-          name: companyName || `${name}'s Organization`,
-          subdomain: tenantId,
-          ownerUserId: temporaryOwnerUserId,
-          settings: {
-            themeColor: "#3b82f6",
-            timezone: countryInfo.timezone,
-            currency: countryInfo.currencyCode,
-            country: country || "India",
-            state: state || "",
-            industry: industry || "",
-            isGstRegistered: !!isGstRegistered,
-            enabledModules: enabledModules || [],
-          },
-        });
-
-        // Real billing-history event (Phase 3) — org.tier uses the schema
-        // default ("starter") at this point, no real payment has occurred
-        // yet (no payment gateway wired in — see lib/sales/paymentGateway.ts).
-        await appendSubscriptionEvent({
-          tenantId: organization.subdomain,
-          type: SUBSCRIPTION_EVENT_TYPE.CREATED,
-          tier: organization.tier,
-        });
-      }
+    const temporaryOwnerUserId = new Types.ObjectId();
+    const countryInfo = getCountryInfo(country || "India");
+    let organization;
+    try {
+      // The unique subdomain index decides concurrent signups for the same name, before any user exists.
+      organization = await Organization.create({
+        name: companyName || `${name}'s Organization`,
+        subdomain: tenantId,
+        ownerUserId: temporaryOwnerUserId,
+        settings: {
+          themeColor: "#3b82f6",
+          timezone: countryInfo.timezone,
+          currency: countryInfo.currencyCode,
+          country: country || "India",
+          state: state || "",
+          industry: industry || "",
+          isGstRegistered: !!isGstRegistered,
+          enabledModules: enabledModules || [],
+        },
+      });
+    } catch (error: unknown) {
+      if ((error as { code?: number }).code === 11000) return subdomainTaken();
+      throw error;
     }
 
     const tempToken = `autologin_${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}`;
     const tempTokenExpiry = new Date(Date.now() + 5 * 60 * 1000); // 5 minutes validity
 
-    // Create user
-    const user = await User.create({
-      name: String(name).trim(),
-      email: normalizedEmail,
-      phone: String(phone).trim(),
-      password: hashedPassword,
-      role: "admin",
-      status: ENTITY_STATUS.ACTIVE,
-      dateOfJoining: new Date(),
-      tenantId,
-      tempToken,
-      tempTokenExpiry,
-    });
-
-    if (organization && String(organization.ownerUserId) !== String(user._id)) {
+    let user;
+    try {
+      user = await User.create({
+        name: String(name).trim(),
+        email: normalizedEmail,
+        phone: String(phone).trim(),
+        password: hashedPassword,
+        role: "admin",
+        status: ENTITY_STATUS.ACTIVE,
+        dateOfJoining: new Date(),
+        tenantId,
+        tempToken,
+        tempTokenExpiry,
+      });
       organization.ownerUserId = user._id as Types.ObjectId;
       await organization.save();
+    } catch (error) {
+      // Nobody may reclaim a user-less workspace (C-41), so don't leave one behind.
+      if (user) await User.deleteOne({ _id: user._id });
+      await Organization.deleteOne({ _id: organization._id });
+      throw error;
+    }
+
+    // Real billing-history event (Phase 3) — org.tier uses the schema
+    // default ("starter") at this point, no real payment has occurred
+    // yet (no payment gateway wired in — see lib/sales/paymentGateway.ts).
+    // Best-effort: the "created" event is display history only (billing history, platform views); the
+    // workspace already exists, so failing the signup here would only make a retry hit 409.
+    try {
+      await appendSubscriptionEvent({
+        tenantId: organization.subdomain,
+        type: SUBSCRIPTION_EVENT_TYPE.CREATED,
+        tier: organization.tier,
+      });
+    } catch (eventError) {
+      console.error("Failed to record the signup subscription event:", eventError);
     }
 
     // Seed default hierarchical Chart of Accounts for this tenant
