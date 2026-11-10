@@ -1,7 +1,7 @@
 # Legacy `/api/accounting/*`: Security Matrix (P1-03A)
 
 **Date:** 2026-11-09 · **Code at:** `akshit-dev` @ `109c7aee` (plus the uncommitted P1-01B chart changes, which don't touch these routes) · **Type:** read-only investigation; nothing changed.
-**Status:** D-03 is pending. **No authorization change may be made until the owner approves this matrix.**
+**Status (2026-11-11):** D-03a-d directions **approved** by the owner; the implementation spec in §6 awaits the owner's final review. Not implemented. Code unchanged since 2026-09-26 (`git log -- app/api/accounting`).
 Related findings: C-17, C-18, C-19, C-20, C-25 (`docs/CLAUDE_INDEPENDENT_AUDIT.md`, `docs/PROJECT_STATUS.md`).
 
 ## 1. How these routes are protected today (verified)
@@ -59,3 +59,23 @@ Roles: `admin` and `master-admin` are implied wherever a role list is given.
 - Runtime behaviour: everything above is from reading code.
 - Whether any production tenant has legacy invoices created through E4 or E8 (would need a data read, which is off-limits).
 - Whether drafts named "Draft" already exist, which would make C-25 fail now.
+
+## 6. Implementation spec (2026-11-11, callers re-verified; awaiting final owner review)
+**Callers re-checked 2026-11-11 (grep of app, components, lib, store, hooks, scripts, electron):**
+- `accounts` GET: 13 sites on sales, finance, inventory and manufacturing screens. Middleware restricts those screens to: `/sales` sales; `/finance` finance; `/inventory` inventory + finance; `/manufacturing` manufacturing (admin and master-admin everywhere).
+- `accounts` POST: sales products page and product popup, customer popup, manufacturing products, finance popups. **Inventory never POSTs.**
+- `invoices` POST: only `/finance/bills` "Generate invoice from bill" (`app/finance/bills/page.tsx` `handleGenerateInvoiceFromBill` / `handleSaveInvoice`, edited in `InvoicePopupContent`). Payload: `moveType: out_invoice, partnerId, invoiceDate, dueDate, invoiceLines[productId, name, quantity, priceUnit, priceSubtotal, accountId], state: draft, currencyId, amountUntaxed, amountTax, amountTotal, sourceDocument`, and optionally `receivableAccountId`.
+- No caller: invoices GET, `[id]` GET/PATCH/DELETE, `from-order`. Only `tests/accounting/legacy-accounts.route.test.ts` imports these handlers (accounts GET). AI-14 and a comment in `lib/accounting/reports.ts` mention the `[id]` PATCH as a source of journal `sourceId`; they only read that field.
+- Nothing in the code depends on an Invoice named `"Draft"`.
+
+| Endpoint | Change |
+|---|---|
+| `accounts` GET | Roles finance, sales, inventory, manufacturing, admin, master-admin; others 403. No module gate. Seeding unchanged |
+| `accounts` POST (D-03a, D-03c) | Roles finance, sales, manufacturing, admin, master-admin. Allow-list `code, name, account_type, reconcile, description, parentId` (accept `parent_id` as an alias). Validate `account_type` against `GROUP_MAPPING`; `parentId` must belong to the tenant |
+| `invoices` POST (D-03b) | finance, admin, master-admin. Allow-list the payload above. Force `state: draft`, `paymentState: not_paid`, `amountResidual = amountTotal`, `moveType: out_invoice`. `rejectForeignCustomer` + `rejectForeignRecords` (accounts, products). `assertTransactionNotLocked(tenantId, "sales", invoiceDate)` |
+| `invoices` GET, `[id]` GET, `[id]` DELETE | finance, admin, master-admin. DELETE also checks the period lock on the invoice date |
+| `[id]` PATCH, `from-order` POST | Retired: 410 with a pointer to `/api/finance/invoices/[id]` and `/api/sales/quotes/[id]/convert-to-invoice` |
+| D-03d (C-25) | A draft without a name gets `DRAFT-<new ObjectId hex>` |
+
+**Compatibility risk:** hr, project, crm and `user` roles calling these routes directly get 403 (no screen of theirs does). **Tests planned:** one mocked route test per endpoint (roles, allow-list, forced fields, foreign ids, 410), each failing on today's code; plus `legacy-accounts.route.test.ts`.
+

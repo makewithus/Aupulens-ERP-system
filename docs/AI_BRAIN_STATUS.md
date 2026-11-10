@@ -138,6 +138,8 @@ Summary only; the detail and test counts are in `docs/AI_BRAIN_HANDOFF.md`.
 | 2026-11-06/07 | Intelligence batch (`f02d7a8b`), group-count and order-status fixes (`79cd3994`), totals-status defaults and disclosures (`109c7aee`) | planner, grounding, lookup, modules | Test, DB (before the last two commits), Preview partly | NEEDS VERIFICATION (AB-01, AB-09) |
 | 2026-11-09 | Independent static audit of the Brain (50 tools; MS-01..05; ACC-08) | docs | Static | COMPLETED (audit only) |
 | 2026-11-09 | This status file created | docs | n/a | COMPLETED |
+| 2026-11-11 | C-26: catalogue header comment corrected (`create_journal_entry` is registered and drafts only; no hard-delete, role, journal-posting or payment tools) | `lib/ai/brain/catalogue.ts` (comment only), commit `e67c494e` | n/a | COMPLETED |
+| 2026-11-11 | ERP fixes that touch AI paths: C-23 (`lib/docIntel/billCreate.ts`, used by AI Runtime `draft_bill`/AI-01: no invented vendors; AI-01 falls back to propose-only on error) and C-43 (atomic Document Intelligence confirm), commit `99d8664f`. AI-01 tests 9/9 on a disposable replica set. Brain mocked regression (`brain.test.ts`, `destructiveRefusal`, `planEntitlements`) still not re-run since `109c7aee`; planned in the Phase 1 consolidated regression | see `docs/PROJECT_STATUS.md` | DB (AI-01) | NEEDS VERIFICATION (Brain suite) |
 | 2026-11-09 | ERP fix P1-02 (stock ledger reading) corrects Brain stock answers; Brain suites partly re-run | `lib/inventory/*` (not Brain code) | DB (disposable) | NEEDS VERIFICATION (Preview) |
 
 ## 10. Next recommended task
