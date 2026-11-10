@@ -308,9 +308,26 @@ describe.skipIf(!run)("period locks on posting paths (C-20)", () => {
       expect(await jeCount()).toBe(0);
     });
 
+    it("C-36: on the legacy chart only, approve and disburse create one Salary Payable without colliding with GRNI 2200", async () => {
+      const payables = { tenantId: T, name: { $regex: /salary.*payable/i } };
+      await Account.deleteMany(payables);
+      expect(await Account.findOne({ tenantId: T, code: "2200" })).not.toBeNull(); // seeded GRNI
+      const p = await payroll("reviewed");
+      const approved = await patch(p._id, "approved");
+      expect(approved.status).toBe(200);
+      const created = await Account.find(payables).lean();
+      expect(created).toHaveLength(1);
+      expect((created[0] as any).code).toBe("Payroll-005");
+      const disbursed = await patch(p._id, "disbursed");
+      expect(disbursed.status).toBe(200);
+      expect(await Account.countDocuments(payables)).toBe(1); // disbursement reuses it
+      expect(await jeCount()).toBe(2);
+      expect(((await Account.findOne({ tenantId: T, code: "2200" }).lean()) as any).name).toMatch(/GRNI/);
+      await Account.deleteMany(payables);
+    });
+
     it("approval still posts when only Sales is locked", async () => {
-      // Real workspaces also run the feature chart seeder, which creates "Net Salary Payable". Without it, the route's
-      // fallback creates code 2200, which collides with the seeded GRNI account (pre-existing, logged as C-36).
+      // Real workspaces also run the feature chart seeder, which creates "Net Salary Payable"; this case uses that account.
       await Account.create({ tenantId: T, code: "Payroll-005", name: "Net Salary Payable", account_type: "liability_current", internal_group: "liability", createdBy: USER });
       await lock("sales", TOMORROW());
       const p = await payroll("reviewed");

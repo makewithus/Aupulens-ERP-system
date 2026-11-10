@@ -332,7 +332,7 @@ export async function PATCH(
           if (!salaryPayableAccount) {
             salaryPayableAccount = await Account.create({
               tenantId,
-              code: "2200",
+              code: "Payroll-005", // C-36: legacy chart uses 2200 for GRNI; this is the feature chart's Net Salary Payable code
               name: "Salary Payable",
               account_type: "liability_current",
               internal_group: "liability",
@@ -406,7 +406,7 @@ export async function PATCH(
           if (!salaryPayableAccount) {
             salaryPayableAccount = await Account.create({
               tenantId,
-              code: "2200",
+              code: "Payroll-005", // C-36: legacy chart uses 2200 for GRNI; this is the feature chart's Net Salary Payable code
               name: "Salary Payable",
               account_type: "liability_current",
               internal_group: "liability",
