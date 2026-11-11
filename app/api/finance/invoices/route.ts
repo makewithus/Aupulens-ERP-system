@@ -1,4 +1,5 @@
 import Account from "@/models/finance/Account";
+import Product from "@/models/inventory/Product";
 import { rejectForeignRecords } from "@/lib/tenant/foreignCustomer";
 import { rejectForeignCustomer } from "@/lib/tenant/foreignCustomer";
 import { NextResponse } from "next/server";
@@ -137,7 +138,11 @@ export async function POST(req: Request) {
     let partnerId = body.partnerId;
     const foreignPartner = await rejectForeignCustomer(partnerId, tenantId);
     if (foreignPartner) return foreignPartner;
-    const foreignRef = await rejectForeignRecords([[Account, (body.invoiceLines ?? []).map((l: any) => l.accountId)]], tenantId);
+    const lines: any[] = body.invoiceLines ?? [];
+    const foreignRef = await rejectForeignRecords([
+      [Account, [...lines.map((l) => l.accountId), body.receivableAccountId]],
+      [Product, lines.map((l) => l.productId)],
+    ], tenantId);
     if (foreignRef) return foreignRef;
     if (!partnerId && (body.customerName || body.customerEmail)) {
       const customerName = body.customerName || body.customerEmail;
@@ -202,7 +207,8 @@ export async function POST(req: Request) {
       partnerId,
       invoiceDate: body.invoiceDate ? new Date(body.invoiceDate) : new Date(),
       dueDate: new Date(body.dueDate),
-      state: body.state || DOCUMENT_STATUS.DRAFT,
+      // MA-4: a new invoice is an unpaid draft; state, residual and payment state are never taken from the client.
+      state: DOCUMENT_STATUS.DRAFT,
       moveType: "out_invoice",
       invoiceLines,
       currencyId: body.currencyId || "INR",
@@ -212,11 +218,8 @@ export async function POST(req: Request) {
       amountUntaxed,
       amountTax,
       amountTotal,
-      amountResidual:
-        body.amountResidual !== undefined
-          ? Number(body.amountResidual)
-          : amountTotal,
-      paymentState: body.paymentState || PAYMENT_STATE.NOT_PAID,
+      amountResidual: amountTotal,
+      paymentState: PAYMENT_STATE.NOT_PAID,
       tenantId,
       createdBy: session.user.id,
     });

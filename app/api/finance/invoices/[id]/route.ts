@@ -10,6 +10,7 @@ import {
   PAYMENT_STATE,
   type DocumentStatus,
   type PaymentState,
+  isValidTransition,
 } from '@/lib/constants/statuses';
 import { assertTransactionNotLocked, TransactionLockError, lockModuleForMoveType } from '@/lib/accounting/transactionLock';
 import { FinancialTransactionError, reloadUnchanged, runFinancialTransaction } from '@/lib/accounting/financialTransaction';
@@ -39,9 +40,9 @@ export async function PATCH(
     }
 
     try {
-      await assertTransactionNotLocked(tenantId, 'sales', invoice.invoiceDate);
+      await assertTransactionNotLocked(tenantId, lockModuleForMoveType(invoice.moveType), invoice.invoiceDate);
       if (body.invoiceDate) {
-        await assertTransactionNotLocked(tenantId, 'sales', body.invoiceDate);
+        await assertTransactionNotLocked(tenantId, lockModuleForMoveType(invoice.moveType), body.invoiceDate);
       }
     } catch (lockError) {
       if (lockError instanceof TransactionLockError) {
@@ -57,6 +58,24 @@ export async function PATCH(
     const wantsPaymentPosting =
       paymentState === PAYMENT_STATE.PAID || body.paymentAmount !== undefined;
 
+    // MA-4: vendor bills are edited, approved and posted through /api/finance/bills/[id] (PO gate, residual on
+    // posting). Here a bill only takes a payment, which needs a posted bill and runs the same payment service.
+    const isVendorBill = invoice.moveType === 'in_invoice';
+    if (isVendorBill && !wantsPaymentPosting) {
+      return NextResponse.json({ error: 'Edit vendor bills through /api/finance/bills/[id].' }, { status: 400 });
+    }
+    // MA-4: state changes follow the document workflow. This route has no posting path, so it never sets `posted`.
+    const requestedState = body.state && body.state !== invoice.state ? (body.state as DocumentStatus) : undefined;
+    if (requestedState && isVendorBill) {
+      return NextResponse.json({ error: "Change a vendor bill's state through /api/finance/bills/[id]." }, { status: 400 });
+    }
+    if (requestedState === DOCUMENT_STATUS.POSTED) {
+      return NextResponse.json({ error: 'Invoices cannot be posted through this route.' }, { status: 400 });
+    }
+    if (requestedState && !isValidTransition(invoice.state as DocumentStatus, requestedState)) {
+      return NextResponse.json({ error: `Invalid state transition from ${invoice.state} to ${requestedState}` }, { status: 400 });
+    }
+
     // C-20: the payment journal is dated by the payment date, not the invoice date checked above.
     if (wantsPaymentPosting) {
       try {
@@ -70,7 +89,8 @@ export async function PATCH(
     }
 
     const applyHeader = (doc: typeof invoice) => {
-      if (body.state) doc.state = body.state as DocumentStatus;
+      if (isVendorBill) return;
+      if (requestedState) doc.state = requestedState;
       if (body.dueDate) doc.dueDate = new Date(body.dueDate);
       if (body.invoiceDate) doc.invoiceDate = new Date(body.invoiceDate);
     };
@@ -99,12 +119,8 @@ export async function PATCH(
       });
       invoice.$session(null); // that session has ended; populate below runs without it
     } else {
+      // MA-4: amountResidual, paymentState and paidDate change only through the payment branch above.
       applyHeader(invoice);
-      if (paymentState) invoice.paymentState = paymentState;
-      if (body.paidDate) invoice.paidDate = new Date(body.paidDate);
-      if (body.amountResidual !== undefined) {
-        invoice.amountResidual = Number(body.amountResidual);
-      }
       await invoice.save();
     }
     await invoice.populate("partnerId", "header.name contact_details.email");
@@ -147,6 +163,11 @@ export async function DELETE(
 
     if (!invoice) {
       return NextResponse.json({ error: 'Invoice not found' }, { status: 404 });
+    }
+
+    if (invoice.moveType === 'in_invoice') {
+      // MA-4: the bills route also refreshes the PO's billed quantities on delete.
+      return NextResponse.json({ error: 'Delete vendor bills through /api/finance/bills/[id].' }, { status: 400 });
     }
 
     if (invoice.state !== DOCUMENT_STATUS.DRAFT) {
