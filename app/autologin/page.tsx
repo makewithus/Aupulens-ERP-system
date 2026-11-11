@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, Suspense } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useRouter } from "next/navigation";
 import { signIn } from "next-auth/react";
 import { useTenantStore } from "@/store/useTenantStore";
 import { useAuthStore } from "@/store/authStore";
@@ -10,14 +10,22 @@ import { toast } from "sonner";
 
 function AutoLoginContent() {
   const router = useRouter();
-  const searchParams = useSearchParams();
   const { tenantId } = useTenantStore();
   const { checkSession } = useAuthStore();
   const autologinAttempted = useRef(false);
+  // C-24: the token arrives in the URL fragment. Read it once (the effect reruns while the tenant loads)
+  // and remove it from the address bar and history straight away.
+  const credentials = useRef<{ autologin: string | null; email: string | null } | null>(null);
 
   useEffect(() => {
-    const autologin = searchParams.get("autologin");
-    const email = searchParams.get("email");
+    if (!credentials.current) {
+      const fragment = new URLSearchParams(window.location.hash.slice(1));
+      credentials.current = { autologin: fragment.get("autologin"), email: fragment.get("email") };
+      if (window.location.hash) {
+        window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
+      }
+    }
+    const { autologin, email } = credentials.current;
 
     if (!autologin || !email) {
       router.push("/auth");
@@ -76,7 +84,7 @@ function AutoLoginContent() {
       };
 
       performAutoLogin();
-  }, [searchParams, tenantId, router, checkSession]);
+  }, [tenantId, router, checkSession]);
 
   return (
     <div className="min-h-screen flex flex-col items-center justify-center bg-background py-10 space-y-4">

@@ -8,6 +8,7 @@ import { ENTITY_STATUS, SUBSCRIPTION_EVENT_TYPE } from "@/lib/constants/statuses
 import { appendSubscriptionEvent } from "@/lib/billing/appendSubscriptionEvent";
 import { getCountryInfo } from "@/lib/constants/countries";
 import { isReservedSubdomain } from "@/lib/tenant/reservedSubdomains";
+import { createSignupToken } from "@/lib/auth/signupToken";
 
 const subdomainTaken = () =>
   NextResponse.json(
@@ -112,8 +113,7 @@ export async function POST(req: NextRequest) {
       throw error;
     }
 
-    const tempToken = `autologin_${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}`;
-    const tempTokenExpiry = new Date(Date.now() + 5 * 60 * 1000); // 5 minutes validity
+    const signupToken = createSignupToken(); // C-24: only the hash is stored
 
     let user;
     try {
@@ -126,8 +126,8 @@ export async function POST(req: NextRequest) {
         status: ENTITY_STATUS.ACTIVE,
         dateOfJoining: new Date(),
         tenantId,
-        tempToken,
-        tempTokenExpiry,
+        tempToken: signupToken.tokenHash,
+        tempTokenExpiry: signupToken.expiry,
       });
       organization.ownerUserId = user._id as Types.ObjectId;
       await organization.save();
@@ -167,7 +167,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(
       {
         message: "Admin account created successfully",
-        tempToken,
+        tempToken: signupToken.token,
         user: {
           id: String(user._id),
           name: user.name,

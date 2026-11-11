@@ -11,6 +11,7 @@ import Organization from "@/models/admin/Organization";
 import { ORGANIZATION_STATUS } from "@/lib/constants/statuses";
 import { authConfig } from "./auth.config";
 import { resolveOAuthSignIn } from "@/lib/auth/oauthSignIn";
+import { consumeSignupToken } from "@/lib/auth/signupToken";
 
 declare module "next-auth" {
   interface Session {
@@ -158,15 +159,9 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
 
           if (
             user.tempToken &&
-            user.tempTokenExpiry &&
-            new Date(user.tempTokenExpiry) > new Date() &&
-            inputPassword === user.tempToken
+            (await consumeSignupToken(user._id, user.tenantId, inputPassword))
           ) {
             isPasswordValid = true;
-            // Consume the temporary token
-            user.tempToken = undefined;
-            user.tempTokenExpiry = undefined;
-            await user.save();
           } else {
             isPasswordValid = await bcrypt.compare(
               inputPassword,

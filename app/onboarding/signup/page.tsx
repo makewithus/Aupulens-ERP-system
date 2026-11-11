@@ -139,7 +139,8 @@ export default function SignUpPage() {
         const cleanHost = hostname.replace(/^www\./, "");
         const isVercelDefaultDomain = hostname.endsWith(".vercel.app");
 
-        const queryParams = `?autologin=${data.tempToken}&email=${encodeURIComponent(form.email)}&session_active=true`;
+        // C-24: token and email ride in the fragment, which is never sent to a server or kept in logs.
+        const queryParams = `?session_active=true#autologin=${encodeURIComponent(data.tempToken)}&email=${encodeURIComponent(form.email)}`;
         let redirectUrl = "";
 
         if (isVercelDefaultDomain) {
