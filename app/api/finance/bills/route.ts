@@ -347,12 +347,10 @@ export async function POST(req: NextRequest) {
       amountUntaxed,
       amountTax,
       amountTotal,
-      amountResidual:
-        body.amountResidual !== undefined
-          ? Number(body.amountResidual)
-          : amountTotal,
+      amountResidual: amountTotal, // MA-3: a new bill is unpaid; residual and payment state are never taken from the client
       state: body.state || DOCUMENT_STATUS.DRAFT,
-      paymentState: body.paymentState || PAYMENT_STATE.NOT_PAID,
+      paymentState: PAYMENT_STATE.NOT_PAID,
+      paidDate: undefined,
       poMatchType: body.poMatchType || "2_way",
       // C-15: PO bills are matched by the server below; only bills without a PO keep the user's marking.
       poMatchStatus: (!String(body.poReference ?? "").trim() && body.poMatchStatus) || "pending",

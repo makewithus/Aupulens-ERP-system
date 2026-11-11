@@ -9,6 +9,7 @@ import Invoice from "@/models/finance/Invoice";
 import Product from "@/models/inventory/Product";
 import JournalEntry from "@/models/finance/JournalEntry";
 import Account from "@/models/finance/Account";
+import PurchaseOrder from "@/models/finance/PurchaseOrder";
 import {
   DOCUMENT_STATUS,
   PAYMENT_STATE,
@@ -253,7 +254,8 @@ export async function PATCH(
       throw lockError;
     }
 
-    for (const key of ["_id", "tenantId", "createdBy", "journalId", "createdAt"]) delete body[key];
+    // MA-2: the residual and the move type are server-owned (the form echoes them back; never trusted).
+    for (const key of ["_id", "tenantId", "createdBy", "journalId", "createdAt", "amountResidual", "moveType"]) delete body[key];
     const financialFields = ["invoiceLines", "amountUntaxed", "amountTax", "amountTotal", "gstInputEligible", "supplierState", "placeOfSupply", "partnerId"];
     if (currentBill.state === DOCUMENT_STATUS.POSTED && financialFields.some((key) => key in body && JSON.stringify(body[key]) !== JSON.stringify((currentBill as any)[key]))) {
       return NextResponse.json({ error: "Posted bill amounts and GST cannot be edited. Use a reversal or adjustment journal." }, { status: 400 });
@@ -285,6 +287,8 @@ export async function PATCH(
       const computed = computeBillTotals(body.invoiceLines);
       Object.assign(body, computed); Object.assign(currentBill, computed);
     }
+    // MA-2: a bill can only be paid once posted, so before that nothing is paid and the balance is the full total.
+    if (currentBill.state !== DOCUMENT_STATUS.POSTED) body.amountResidual = Number(currentBill.amountTotal) || 0;
     if (currentBill.state === DOCUMENT_STATUS.POSTED && body.state && body.state !== DOCUMENT_STATUS.POSTED) return NextResponse.json({ error: "Reverse the posted bill with an adjustment journal before changing its state." }, { status: 400 });
     // C-15: a bill that references a PO gets its match status from the server, never from the request.
     // Bills without a PO keep the user's own match/discrepancy marking (C-16), as before.
@@ -330,6 +334,15 @@ export async function PATCH(
       body.paidDate = new Date();
     }
 
+    // MA-2: payment state is server-owned. A client may only schedule a payment (not_paid -> in_payment) or request
+    // one (paid / paymentAmount: the payment branch below posts a real payment); any other value keeps the stored
+    // one. paidDate is only the requested payment's date; the payment itself sets the stored paidDate.
+    const storedPaymentState = currentBill.paymentState || PAYMENT_STATE.NOT_PAID;
+    const schedulesPayment = body.paymentState === PAYMENT_STATE.IN_PAYMENT && storedPaymentState === PAYMENT_STATE.NOT_PAID;
+    const requestsPaid = body.paymentState === PAYMENT_STATE.PAID && storedPaymentState !== PAYMENT_STATE.PAID;
+    if (!schedulesPayment && !requestsPaid) delete body.paymentState;
+    if (!requestsPaid && body.paymentAmount === undefined) delete body.paidDate;
+
     // C-38: "Save" resends the current state (and Mark Discrepancy sets draft on a draft). That is no
     // transition, so treat it like a PATCH without a state; real transitions are still validated below.
     if (body.state === currentBill.state) delete body.state;
@@ -373,6 +386,8 @@ export async function PATCH(
 
         await ensureBillPostingJournal(currentBill, tenantId, session.user.id, tx);
         currentBill.state = DOCUMENT_STATUS.POSTED;
+        // C-44: posting puts the full total in payables and nothing can be paid before posting, so the balance is the total.
+        currentBill.amountResidual = Number(currentBill.amountTotal) || 0;
         await currentBill.save();
         body.state = DOCUMENT_STATUS.POSTED;
       }
@@ -394,6 +409,7 @@ export async function PATCH(
 
           await ensureBillPostingJournal(currentBill, tenantId, session.user.id, tx);
           currentBill.state = DOCUMENT_STATUS.POSTED;
+          currentBill.amountResidual = Number(currentBill.amountTotal) || 0; // C-44, as above
         }
 
         await postInvoicePayment({
@@ -414,6 +430,7 @@ export async function PATCH(
         body.amountResidual = currentBill.amountResidual;
         body.paymentState = currentBill.paymentState;
         if (currentBill.paidDate) body.paidDate = currentBill.paidDate;
+        else delete body.paidDate; // MA-2: a partial payment doesn't make the bill paid
         await currentBill.save();
       }
 
@@ -427,19 +444,43 @@ export async function PATCH(
 
     const wantsPosting = body.state === DOCUMENT_STATUS.POSTED && currentBill.state !== DOCUMENT_STATUS.POSTED;
     const wantsPayment = body.paymentState === PAYMENT_STATE.PAID || body.paymentAmount !== undefined;
-    const outcome = wantsPosting || wantsPayment
+    // C-39 (D-13): a PO bill entering approval is re-checked, saved and matched in one transaction that first writes
+    // the PO, so concurrent approvals on one PO write-conflict and the retried one sees the other bill as matched.
+    const matchOnApproval = Boolean(poReference) && currentBill.state !== DOCUMENT_STATUS.POSTED &&
+      (body.state === DOCUMENT_STATUS.PENDING_APPROVAL || body.state === DOCUMENT_STATUS.APPROVED || body.state === DOCUMENT_STATUS.POSTED);
+    let matchedInTransaction = false;
+    const outcome = wantsPosting || wantsPayment || matchOnApproval
       ? await runFinancialTransaction(async (tx) => {
+          matchedInTransaction = false;
           if (!tx) return postPayAndUpdate(currentBill, body, null);
+          const { evaluatePOMatch, runPOMatching } = await import("@/lib/accounting/matching");
+          if (matchOnApproval) await PurchaseOrder.updateOne({ name: poReference, tenantId }, { $set: { updatedAt: new Date() } }, { session: tx.session });
           // Fresh copies per attempt: a retried attempt must not see the aborted attempt's in-memory changes.
           const fresh: any = await reloadUnchanged(Invoice, { _id: id, tenantId }, currentBill, tx);
           if (fresh.state !== DOCUMENT_STATUS.POSTED) for (const key of financialFields) if (key in body) fresh[key] = body[key];
-          return postPayAndUpdate(fresh, { ...body }, tx);
+          if (matchOnApproval) {
+            const match = await evaluatePOMatch(
+              { _id: fresh._id, invoiceLines: fresh.invoiceLines, poMatchType: body.poMatchType ?? fresh.poMatchType },
+              poReference,
+              tenantId,
+              tx.session,
+            );
+            if (!match.isMatch) {
+              throw new FinancialTransactionError(`PO matching is required before AP invoice approval and posting. ${match.discrepancies.join(" ")}`.trim(), 400);
+            }
+          }
+          const result = await postPayAndUpdate(fresh, { ...body }, tx);
+          if (matchOnApproval && result.bill) {
+            await runPOMatching(id, tenantId, tx.session);
+            matchedInTransaction = true;
+          }
+          return result;
         })
       : await postPayAndUpdate(currentBill, body, null);
     if (outcome.response) return outcome.response;
     const bill = outcome.bill;
 
-    if (bill) {
+    if (bill && !matchedInTransaction) {
       try {
         const { runPOMatching } = await import("@/lib/accounting/matching");
         await runPOMatching(String(bill._id), tenantId);

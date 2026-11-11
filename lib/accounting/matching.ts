@@ -2,7 +2,7 @@ import PurchaseOrder, { type IPurchaseOrderLine } from "@/models/finance/Purchas
 import Invoice, { type IInvoiceLine } from "@/models/finance/Invoice";
 import StockMove from "@/models/inventory/StockMove";
 import StockTransfer from "@/models/inventory/StockTransfer";
-import mongoose from "mongoose";
+import mongoose, { type ClientSession } from "mongoose";
 
 /**
  * AI-06 (docs/ai/BRIEF-05-BATCH-D.md) — a pure, additive extension of this file's existing
@@ -82,10 +82,10 @@ function qtyByProduct(lines: Pick<IInvoiceLine, "productId" | "quantity">[], int
 }
 
 /** What matched, non-cancelled bills on this PO have billed, per product. Optionally excludes one bill. */
-async function billedOnPO(tenantId: string, poRef: string, excludeInvoiceId?: unknown) {
+async function billedOnPO(tenantId: string, poRef: string, excludeInvoiceId?: unknown, session: ClientSession | null = null) {
   const filter: Record<string, unknown> = { tenantId, moveType: "in_invoice", poReference: poRef, poMatchStatus: "matched", state: { $ne: "cancelled" } };
   if (excludeInvoiceId) filter._id = { $ne: excludeInvoiceId };
-  const bills = await Invoice.find(filter).select("invoiceLines").lean();
+  const bills = await Invoice.find(filter, null, { session }).select("invoiceLines").lean();
   return qtyByProduct(bills.flatMap((b: any) => b.invoiceLines ?? []));
 }
 
@@ -99,13 +99,14 @@ export interface MatchableBill {
  * Decides match/mismatch for a bill against its PO without writing anything (C-15: the bills
  * route uses this so the approval gate never trusts a client-supplied status). Quantity checks are
  * cumulative (C-14): what other matched bills already billed on the PO counts against it.
+ * `session` (C-39): evaluate inside the caller's transaction.
  */
-export async function evaluatePOMatch(bill: MatchableBill, poRef: string, tenantId: string) {
-  const po = await PurchaseOrder.findOne({ name: poRef, tenantId });
+export async function evaluatePOMatch(bill: MatchableBill, poRef: string, tenantId: string, session: ClientSession | null = null) {
+  const po = await PurchaseOrder.findOne({ name: poRef, tenantId }, null, { session });
   if (!po) {
     return { po: null, isMatch: false, discrepancies: [`Purchase Order with reference "${poRef}" was not found.`], otherBilled: new Map<string, number>() };
   }
-  const otherBilled = await billedOnPO(tenantId, poRef, bill._id);
+  const otherBilled = await billedOnPO(tenantId, poRef, bill._id, session);
   const discrepancies: string[] = [];
   const poLineFor = (productId: unknown) => po.orderLines.find((line) => String(line.productId) === String(productId));
 
@@ -152,8 +153,9 @@ export async function recomputePOBilledQty(poRef: string | undefined, tenantId: 
   await po.save();
 }
 
-export async function runPOMatching(invoiceId: string, tenantId: string) {
-  const invoice = await Invoice.findOne({ _id: invoiceId, tenantId });
+/** `session` (C-39): read and write the bill and PO inside the caller's transaction (documents loaded with it save with it). */
+export async function runPOMatching(invoiceId: string, tenantId: string, session: ClientSession | null = null) {
+  const invoice = await Invoice.findOne({ _id: invoiceId, tenantId }, null, { session });
   if (!invoice) {
     throw new Error("Invoice not found");
   }
@@ -168,7 +170,7 @@ export async function runPOMatching(invoiceId: string, tenantId: string) {
   const poRef = invoice.poReference?.trim();
   if (!poRef) return;
 
-  const { po, isMatch, discrepancies, otherBilled } = await evaluatePOMatch(invoice, poRef, tenantId);
+  const { po, isMatch, discrepancies, otherBilled } = await evaluatePOMatch(invoice, poRef, tenantId, session);
   if (!po) {
     invoice.poMatchStatus = "mismatch";
     invoice.manualReviewRequired = true;
