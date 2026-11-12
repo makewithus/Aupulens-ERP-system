@@ -9,6 +9,8 @@ import { getEmailService } from "@/lib/email/sendEmail";
 
 /** Shared by regular quote API and confirmed AI drafts. Identity fields are server-owned. */
 export async function createSalesQuote(tenantId: string, userId: string, body: any, sourceAiProposalId?: string) {
+  // MA-6: only invoicing (lib/sales/quoteInvoice.ts) marks a quote invoiced.
+  if (body?.status === QUOTE_STATUS.INVOICED) throw new ErpToolError("INVALID_INPUT", "A quotation can't be created as invoiced. Convert it to an invoice instead.");
   const issues = validateQuoteInput(body);
   if (issues.length) throw new ErpToolError("BUSINESS_RULE", issues.join(" "));
   const customer: any = await Customer.findOne({ tenantId, _id: body.customerId });

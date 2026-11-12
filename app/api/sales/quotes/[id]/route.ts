@@ -52,6 +52,14 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
     ).lean();
     if (!existing) return NextResponse.json({ success: false, message: "Quote not found" }, { status: 404 });
 
+    // MA-6: only invoicing (lib/sales/quoteInvoice.ts) marks a quote invoiced; an invoiced quote may resend its own status.
+    if (body.status === "invoiced" && existing.status !== "invoiced") {
+      return NextResponse.json(
+        { success: false, message: "A quotation becomes invoiced only by converting it to an invoice.", code: "INVALID_STATUS" },
+        { status: 400 },
+      );
+    }
+
     if (existing.status === "invoiced") {
       const financialKeys = ["lineItems", "itemLevelDiscountPercent", "extraDiscount", "extraDiscountMode", "taxes", "adjustment", "customerId", "totalAmount", "taxableAmount"];
       const hasFinancialEdit = financialKeys.some(k => k in body);
