@@ -5,6 +5,8 @@ import connectDB from "@/lib/db";
 import StockTransfer from "@/models/inventory/StockTransfer";
 import Customer from "@/models/sales/Customer";
 import Product from "@/models/inventory/Product"; // Ensure model registration
+import { DOCUMENT_STATUS } from "@/lib/constants/statuses";
+import { dropFields, STOCK_TRANSFER_SERVER_FIELDS } from "@/lib/api/editableFields";
 
 export async function GET(req: NextRequest) {
   try {
@@ -114,8 +116,10 @@ export async function POST(req: NextRequest) {
       body.header.name = `${prefix}${String(count + 1).padStart(5, "0")}`;
     }
 
+    // MA-8: a transfer starts as a draft; GRN, stock and finance steps happen through the PATCH status transitions.
     const transfer = await StockTransfer.create({
-      ...body,
+      ...dropFields(body, STOCK_TRANSFER_SERVER_FIELDS),
+      status: DOCUMENT_STATUS.DRAFT,
       tenantId,
       chatter: [
         {

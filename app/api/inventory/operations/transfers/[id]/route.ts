@@ -10,6 +10,7 @@ import {
   isValidTransition,
   type DocumentStatus,
 } from "@/lib/constants/statuses";
+import { dropFields, STOCK_TRANSFER_SERVER_FIELDS } from "@/lib/api/editableFields";
 
 /* ------------------------------------------------------------------ */
 /*  helpers                                                           */
@@ -212,7 +213,15 @@ export async function PATCH(
     }
 
     /* ── General field update (no status change) ─────────────────── */
-    if (!body.status) {
+    // C-45: the receipt/delivery/return forms save the whole record, including its unchanged status (as C-38 on bills).
+    // That is an ordinary edit, not a transition.
+    if (!body.status || body.status === existing.status) {
+      // MA-8: an empty/null status must not be written past the transition rules, and the GRN, hand-off and
+      // backorder fields are set only by the status transitions below.
+      delete body.status;
+      dropFields(body, STOCK_TRANSFER_SERVER_FIELDS);
+      // QC, pick and pack change only through their gated sub-updates above (the forms show them read-only).
+      dropFields(body, ["qcStatus", "pickStatus", "packStatus"]);
       // Process chatter authorIds if included
       if (body.chatter && Array.isArray(body.chatter)) {
         body.chatter = body.chatter.map((msg: any) => {
