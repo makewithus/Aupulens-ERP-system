@@ -1,7 +1,7 @@
 # Legacy `/api/accounting/*`: Security Matrix (P1-03A)
 
 **Date:** 2026-11-09 · **Code at:** `akshit-dev` @ `109c7aee` (plus the uncommitted P1-01B chart changes, which don't touch these routes) · **Type:** read-only investigation; nothing changed.
-**Status (2026-11-12):** §6 spec **approved** by the owner with D1–D3 (§7). D-03a-c **implemented** (commit 1, uncommitted, DB-verified, Preview pending); D-03d/C-25 approved, implementation follows as commit 2. SUPERSEDED (2026-11-12): "spec awaits the owner's final review. Not implemented."
+**Status (2026-11-12):** §6 spec **approved** by the owner with D1–D3 (§7). D-03a-c **implemented and committed** (`82f94d73`, DB-verified, Preview pending); D-03d/C-25 implemented 2026-11-12 (uncommitted, DB-verified). SUPERSEDED (2026-11-12): "spec awaits the owner's final review. Not implemented."
 Related findings: C-17, C-18, C-19, C-20, C-25 (`docs/CLAUDE_INDEPENDENT_AUDIT.md`, `docs/PROJECT_STATUS.md`).
 
 ## 1. How these routes are protected today (verified)
@@ -80,16 +80,16 @@ Roles: `admin` and `master-admin` are implied wherever a role list is given.
 **Compatibility risk:** hr, project, crm and `user` roles calling these routes directly get 403 (no screen of theirs does). **Tests planned:** one mocked route test per endpoint (roles, allow-list, forced fields, foreign ids, 410), each failing on today's code; plus `legacy-accounts.route.test.ts`.
 
 
-## 7. Implementation (2026-11-12, commit 1 of 2; uncommitted)
+## 7. Implementation (2026-11-12: D-03 committed `82f94d73`; C-25 uncommitted)
 Owner approval 2026-11-12: §6, plus **D1** inventory may POST accounts, **D2** legacy DELETE refuses vendor bills, **D3** GETs never populate another workspace's partner, master-admin in every list (tenant still from the session only), and a strict parent check that keeps the reserved-tenant aliases.
 
 | Endpoint | Implemented |
 |---|---|
 | `accounts` GET, POST | Roles finance, sales, inventory, manufacturing, admin, master-admin (else 403). POST saves only `code, name, account_type, reconcile, description, parentId` (`parent_id` alias); `account_type` must be a `GROUP_MAPPING` key (own property, string), else 400; a parent must be a valid id of an account in `ownTenantIds(tenantId)` (`lib/tenant/foreignCustomer.ts`, the same alias rule as `isForeignRecord`), else 400 |
 | `invoices` GET, `[id]` GET | finance, admin, master-admin. `populate({ path: "partnerId", match: { tenantId: { $in: ownTenantIds } } })`: a foreign partner shows as `null` |
-| `invoices` POST | finance, admin, master-admin. Header and line allow-list (the bills page payload). Forced `out_invoice`, `draft`, `not_paid`, residual = total. `rejectForeignCustomer`, `rejectForeignRecords` (line accounts, `receivableAccountId`, products). Sales lock on the invoice date (today when none is sent, the schema default). Name unchanged until commit 2 (C-25) |
+| `invoices` POST | finance, admin, master-admin. Header and line allow-list (the bills page payload). Forced `out_invoice`, `draft`, `not_paid`, residual = total. `rejectForeignCustomer`, `rejectForeignRecords` (line accounts, `receivableAccountId`, products). Sales lock on the invoice date (today when none is sent, the schema default). Name `DRAFT-<own _id>`, client `name` ignored (C-25; the same on `/api/finance/invoices` POST, which also ignores `invoiceNumber`) |
 | `[id]` DELETE | finance, admin, master-admin. Vendor bill → 400 pointing to `/api/finance/bills/[id]`; draft only; lock on `lockModuleForMoveType` + invoice date |
 | `[id]` PATCH, `from-order` POST | 410 with pointers. The PATCH posting helpers (no exports, no references outside the file) were removed |
 
 **Test:** `tests/accounting/legacyAccountingSecurity.testdb.test.ts` (13; standalone DB is enough) and `legacy-accounts.route.test.ts` (now sends a finance session).
-**Known, out of scope:** invoice totals still come from the client (drafts with no posting path, as MA-4); the "Generate invoice from bill" draft has no screen that lists or posts it; the `Invoice` schema default name is still `"Draft"`.
+**Known, out of scope:** invoice totals still come from the client (drafts with no posting path, as MA-4); the "Generate invoice from bill" draft has no screen that lists or posts it; the `Invoice` schema default name is still `"Draft"` (only a create path that sets no name would hit it). C-25 test: `tests/accounting/draftNaming.testdb.test.ts`.

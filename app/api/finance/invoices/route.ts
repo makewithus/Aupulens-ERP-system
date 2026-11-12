@@ -3,6 +3,7 @@ import Product from "@/models/inventory/Product";
 import { rejectForeignRecords } from "@/lib/tenant/foreignCustomer";
 import { rejectForeignCustomer } from "@/lib/tenant/foreignCustomer";
 import { NextResponse } from "next/server";
+import { Types } from "mongoose";
 import { requireTenantId } from "@/lib/auth/requireTenantId";
 import { auth } from "@/auth";
 import connectDB from "@/lib/db";
@@ -202,8 +203,11 @@ export async function POST(req: Request) {
       throw lockError;
     }
 
+    // C-25: {tenantId, name} is unique, so a draft is named after its own id; client names and numbers are ignored.
+    const _id = new Types.ObjectId();
     const invoice = await Invoice.create({
-      name: body.name || body.invoiceNumber || "Draft",
+      _id,
+      name: `DRAFT-${_id}`,
       partnerId,
       invoiceDate: body.invoiceDate ? new Date(body.invoiceDate) : new Date(),
       dueDate: new Date(body.dueDate),

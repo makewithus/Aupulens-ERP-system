@@ -1,5 +1,6 @@
 export const dynamic = "force-dynamic";
 import { NextRequest, NextResponse } from "next/server";
+import { Types } from "mongoose";
 import { requireTenantId } from "@/lib/auth/requireTenantId";
 import { auth } from "@/auth";
 import connectDB from "@/lib/db";
@@ -98,7 +99,10 @@ export async function POST(req: NextRequest) {
     }
 
     const amountTotal = Number(body.amountTotal) || 0;
+    // C-25: {tenantId, name} is unique, so a draft is named after its own id; client names and numbers are ignored.
+    const _id = new Types.ObjectId();
     const newInvoice = new Invoice({
+      _id,
       partnerId: body.partnerId,
       invoiceDate,
       dueDate: body.dueDate,
@@ -111,7 +115,7 @@ export async function POST(req: NextRequest) {
       receivableAccountId: body.receivableAccountId,
       tenantId,
       createdBy: session.user.id,
-      name: body.name || "Draft",
+      name: `DRAFT-${_id}`,
       moveType: "out_invoice",
       state: DOCUMENT_STATUS.DRAFT,
       amountResidual: amountTotal,
