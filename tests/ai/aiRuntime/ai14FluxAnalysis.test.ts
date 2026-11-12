@@ -172,7 +172,7 @@ describe("AI-14 — Flux analysis", () => {
     });
 
     // The GL entry itself, dated in February (matches the bill), with sourceId set the same way
-    // the real posting route sets it (app/api/accounting/invoices/[id]/route.ts).
+    // the real posting route sets it (app/api/finance/bills/[id]/route.ts).
     await JournalEntry.create({
       tenantId: TENANT,
       header: { name: `JE-${Date.now()}`, date: new Date("2026-02-05"), journalType: "purchase" },

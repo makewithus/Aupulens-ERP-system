@@ -4,7 +4,14 @@ import { requireTenantId } from "@/lib/auth/requireTenantId";
 import { auth } from "@/auth";
 import connectDB from "@/lib/db";
 import Invoice from "@/models/finance/Invoice";
+import Account from "@/models/finance/Account";
+import Product from "@/models/inventory/Product";
 import { DOCUMENT_STATUS, PAYMENT_STATE } from "@/lib/constants/statuses";
+import { ownTenantIds, rejectForeignCustomer, rejectForeignRecords } from "@/lib/tenant/foreignCustomer";
+import { assertTransactionNotLocked, TransactionLockError } from "@/lib/accounting/transactionLock";
+
+// D-03b: no middleware role gate covers /api/accounting, so the handlers restrict themselves to finance.
+const ROLES = ["finance", "admin", "master-admin"];
 
 export async function GET(req: NextRequest) {
   try {
@@ -12,15 +19,19 @@ export async function GET(req: NextRequest) {
     if (!session) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
+    if (!ROLES.includes(session.user.role as string)) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
 
     await connectDB();
     const tenantIdGuard = requireTenantId(session);
     if (tenantIdGuard) return tenantIdGuard;
     const tenantId = session.user.tenantId;
 
+    // D3: an older record may hold another workspace's partner id; never populate it.
     const invoices = await Invoice.find({ tenantId })
-      .populate("partnerId")
-      .sort({ createdAt: -1 })  
+      .populate({ path: "partnerId", match: { tenantId: { $in: ownTenantIds(tenantId) } } })
+      .sort({ createdAt: -1 })
       .lean();
 
     return NextResponse.json({ items: invoices });
@@ -39,6 +50,9 @@ export async function POST(req: NextRequest) {
     if (!session) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
+    if (!ROLES.includes(session.user.role as string)) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
 
     const body = await req.json();
 
@@ -54,20 +68,54 @@ export async function POST(req: NextRequest) {
     if (tenantIdGuard) return tenantIdGuard;
     const tenantId = session.user.tenantId;
 
-    // Generate Name if Draft (or logic?)
-    // Default name is "Draft" in schema.
+    // D-03b: only the fields the bills page's "Generate invoice from bill" sends; accounting state is server-owned.
+    const invoiceLines = (Array.isArray(body.invoiceLines) ? body.invoiceLines : []).map((line: any) => ({
+      productId: line?.productId,
+      name: line?.name,
+      quantity: line?.quantity,
+      priceUnit: line?.priceUnit,
+      priceSubtotal: line?.priceSubtotal,
+      accountId: line?.accountId,
+    }));
 
+    const foreignPartner = await rejectForeignCustomer(body.partnerId, tenantId);
+    if (foreignPartner) return foreignPartner;
+    const foreignRef = await rejectForeignRecords([
+      [Account, [...invoiceLines.map((l: any) => l.accountId), body.receivableAccountId]],
+      [Product, invoiceLines.map((l: any) => l.productId)],
+    ], tenantId);
+    if (foreignRef) return foreignRef;
+
+    const invoiceDate = body.invoiceDate || new Date(); // the schema default, so the lock sees the date that is saved
+
+    try {
+      await assertTransactionNotLocked(tenantId, "sales", invoiceDate);
+    } catch (lockError) {
+      if (lockError instanceof TransactionLockError) {
+        return NextResponse.json({ error: lockError.message }, { status: 403 });
+      }
+      throw lockError;
+    }
+
+    const amountTotal = Number(body.amountTotal) || 0;
     const newInvoice = new Invoice({
-      ...body,
+      partnerId: body.partnerId,
+      invoiceDate,
+      dueDate: body.dueDate,
+      invoiceLines,
+      currencyId: body.currencyId,
+      amountUntaxed: body.amountUntaxed,
+      amountTax: body.amountTax,
+      amountTotal,
+      sourceDocument: body.sourceDocument,
+      receivableAccountId: body.receivableAccountId,
       tenantId,
       createdBy: session.user.id,
       name: body.name || "Draft",
-      state: body.state || DOCUMENT_STATUS.DRAFT,
-      amountResidual:
-        body.amountResidual !== undefined
-          ? Number(body.amountResidual)
-          : Number(body.amountTotal) || 0,
-      paymentState: body.paymentState || PAYMENT_STATE.NOT_PAID,
+      moveType: "out_invoice",
+      state: DOCUMENT_STATUS.DRAFT,
+      amountResidual: amountTotal,
+      paymentState: PAYMENT_STATE.NOT_PAID,
     });
 
     await newInvoice.save();

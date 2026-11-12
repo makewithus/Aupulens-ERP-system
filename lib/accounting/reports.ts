@@ -176,7 +176,7 @@ export interface AccountTransactionLine {
   label: string;
   signedAmount: number;
   /** The document this line was posted from, when the posting path set one (e.g. a vendor bill
-   *  posting sets `sourceId` to its own Invoice _id — app/api/accounting/invoices/[id]/route.ts).
+   *  posting sets `sourceId` to its own Invoice _id — app/api/finance/bills/[id]/route.ts).
    *  Additive (docs/ai/BRIEF-06-BATCH-E.md Part 0.4) — lets a caller trace a line back to a
    *  source document (AI-14 uses it to ask AI-28's evaluateCutoff() whether a driver is a real
    *  timing difference) without a second query. `null` when the line has no such link. */

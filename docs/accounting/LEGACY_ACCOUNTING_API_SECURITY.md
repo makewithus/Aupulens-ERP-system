@@ -1,7 +1,7 @@
 # Legacy `/api/accounting/*`: Security Matrix (P1-03A)
 
 **Date:** 2026-11-09 · **Code at:** `akshit-dev` @ `109c7aee` (plus the uncommitted P1-01B chart changes, which don't touch these routes) · **Type:** read-only investigation; nothing changed.
-**Status (2026-11-11):** D-03a-d directions **approved** by the owner; the implementation spec in §6 awaits the owner's final review. Not implemented. Code unchanged since 2026-09-26 (`git log -- app/api/accounting`).
+**Status (2026-11-12):** §6 spec **approved** by the owner with D1–D3 (§7). D-03a-c **implemented** (commit 1, uncommitted, DB-verified, Preview pending); D-03d/C-25 approved, implementation follows as commit 2. SUPERSEDED (2026-11-12): "spec awaits the owner's final review. Not implemented."
 Related findings: C-17, C-18, C-19, C-20, C-25 (`docs/CLAUDE_INDEPENDENT_AUDIT.md`, `docs/PROJECT_STATUS.md`).
 
 ## 1. How these routes are protected today (verified)
@@ -63,7 +63,7 @@ Roles: `admin` and `master-admin` are implied wherever a role list is given.
 ## 6. Implementation spec (2026-11-11, callers re-verified; awaiting final owner review)
 **Callers re-checked 2026-11-11 (grep of app, components, lib, store, hooks, scripts, electron):**
 - `accounts` GET: 13 sites on sales, finance, inventory and manufacturing screens. Middleware restricts those screens to: `/sales` sales; `/finance` finance; `/inventory` inventory + finance; `/manufacturing` manufacturing (admin and master-admin everywhere).
-- `accounts` POST: sales products page and product popup, customer popup, manufacturing products, finance popups. **Inventory never POSTs.**
+- `accounts` POST: sales products page and product popup, customer popup, manufacturing products, finance popups. SUPERSEDED (2026-11-12, re-check): "Inventory never POSTs" was wrong. `/inventory/operations/deliveries` and `/receipts` render `CustomerPopupContent` with no accounts and no create handler, so its own inline "add account" POSTs as an inventory user (D1).
 - `invoices` POST: only `/finance/bills` "Generate invoice from bill" (`app/finance/bills/page.tsx` `handleGenerateInvoiceFromBill` / `handleSaveInvoice`, edited in `InvoicePopupContent`). Payload: `moveType: out_invoice, partnerId, invoiceDate, dueDate, invoiceLines[productId, name, quantity, priceUnit, priceSubtotal, accountId], state: draft, currencyId, amountUntaxed, amountTax, amountTotal, sourceDocument`, and optionally `receivableAccountId`.
 - No caller: invoices GET, `[id]` GET/PATCH/DELETE, `from-order`. Only `tests/accounting/legacy-accounts.route.test.ts` imports these handlers (accounts GET). AI-14 and a comment in `lib/accounting/reports.ts` mention the `[id]` PATCH as a source of journal `sourceId`; they only read that field.
 - Nothing in the code depends on an Invoice named `"Draft"`.
@@ -79,3 +79,17 @@ Roles: `admin` and `master-admin` are implied wherever a role list is given.
 
 **Compatibility risk:** hr, project, crm and `user` roles calling these routes directly get 403 (no screen of theirs does). **Tests planned:** one mocked route test per endpoint (roles, allow-list, forced fields, foreign ids, 410), each failing on today's code; plus `legacy-accounts.route.test.ts`.
 
+
+## 7. Implementation (2026-11-12, commit 1 of 2; uncommitted)
+Owner approval 2026-11-12: §6, plus **D1** inventory may POST accounts, **D2** legacy DELETE refuses vendor bills, **D3** GETs never populate another workspace's partner, master-admin in every list (tenant still from the session only), and a strict parent check that keeps the reserved-tenant aliases.
+
+| Endpoint | Implemented |
+|---|---|
+| `accounts` GET, POST | Roles finance, sales, inventory, manufacturing, admin, master-admin (else 403). POST saves only `code, name, account_type, reconcile, description, parentId` (`parent_id` alias); `account_type` must be a `GROUP_MAPPING` key (own property, string), else 400; a parent must be a valid id of an account in `ownTenantIds(tenantId)` (`lib/tenant/foreignCustomer.ts`, the same alias rule as `isForeignRecord`), else 400 |
+| `invoices` GET, `[id]` GET | finance, admin, master-admin. `populate({ path: "partnerId", match: { tenantId: { $in: ownTenantIds } } })`: a foreign partner shows as `null` |
+| `invoices` POST | finance, admin, master-admin. Header and line allow-list (the bills page payload). Forced `out_invoice`, `draft`, `not_paid`, residual = total. `rejectForeignCustomer`, `rejectForeignRecords` (line accounts, `receivableAccountId`, products). Sales lock on the invoice date (today when none is sent, the schema default). Name unchanged until commit 2 (C-25) |
+| `[id]` DELETE | finance, admin, master-admin. Vendor bill → 400 pointing to `/api/finance/bills/[id]`; draft only; lock on `lockModuleForMoveType` + invoice date |
+| `[id]` PATCH, `from-order` POST | 410 with pointers. The PATCH posting helpers (no exports, no references outside the file) were removed |
+
+**Test:** `tests/accounting/legacyAccountingSecurity.testdb.test.ts` (13; standalone DB is enough) and `legacy-accounts.route.test.ts` (now sends a finance session).
+**Known, out of scope:** invoice totals still come from the client (drafts with no posting path, as MA-4); the "Generate invoice from bill" draft has no screen that lists or posts it; the `Invoice` schema default name is still `"Draft"`.

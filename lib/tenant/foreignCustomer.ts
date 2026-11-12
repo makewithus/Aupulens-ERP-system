@@ -5,6 +5,9 @@ import Customer from "@/models/sales/Customer";
 
 const DEFAULT_ALIASES = ["default", "default-tenant"];
 
+/** The tenant ids a workspace's own records may carry: the reserved aliases are one workspace. */
+export const ownTenantIds = (tenantId: string) => (DEFAULT_ALIASES.includes(tenantId) ? DEFAULT_ALIASES : [tenantId]);
+
 /**
  * True only when the id is a customer or vendor that positively belongs to another workspace. Screens then populate
  * that reference and AI workflows read it, so saving one would expose the other workspace's record. An unknown id is not
@@ -14,8 +17,7 @@ export async function isForeignRecord(model: { exists: (filter: any) => any }, r
   const id = (reference as { _id?: unknown } | null)?._id ?? reference; // screens send populated references back
   if (!id || !mongoose.isValidObjectId(id)) return false;
   await connectDB();
-  const own = DEFAULT_ALIASES.includes(tenantId) ? DEFAULT_ALIASES : [tenantId];
-  return Boolean(await model.exists({ _id: id, tenantId: { $nin: own } }));
+  return Boolean(await model.exists({ _id: id, tenantId: { $nin: ownTenantIds(tenantId) } }));
 }
 
 export const isForeignCustomer = (id: unknown, tenantId: string) => isForeignRecord(Customer, id, tenantId);

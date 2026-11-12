@@ -12,6 +12,8 @@ import AccountType from "@/models/finance/AccountType";
 import { mockSession } from "./_helpers/routeTestUtils";
 
 const URL = "http://localhost/api/accounting/accounts";
+// D-03c: the route now requires one of its screen roles.
+const financeSession = (tenantId: string) => ({ user: { ...mockSession(tenantId).user, role: "finance" } }) as any;
 
 let GET: typeof import("@/app/api/accounting/accounts/route").GET;
 
@@ -41,7 +43,7 @@ describe("legacy accounts route - ?type=bank filter (Issue #8)", () => {
   });
 
   it("excludes the isSystemSeeded placeholder bank/cash account", async () => {
-    vi.mocked(auth).mockResolvedValue(mockSession("route-t1"));
+    vi.mocked(auth).mockResolvedValue(financeSession("route-t1"));
     const userId = new mongoose.Types.ObjectId();
 
     await Account.create({
@@ -60,7 +62,7 @@ describe("legacy accounts route - ?type=bank filter (Issue #8)", () => {
   });
 
   it("excludes the isLocked default 'Undeposited Funds' / 'Petty Cash' catalog rows", async () => {
-    vi.mocked(auth).mockResolvedValue(mockSession("route-t2"));
+    vi.mocked(auth).mockResolvedValue(financeSession("route-t2"));
     const userId = new mongoose.Types.ObjectId();
     const bankType = await AccountType.create({ tenantId: "route-t2", name: "Cash", segment: "Cash and cash equivalents", createdBy: userId });
 
@@ -78,7 +80,7 @@ describe("legacy accounts route - ?type=bank filter (Issue #8)", () => {
   });
 
   it("still returns a real, user-created bank account", async () => {
-    vi.mocked(auth).mockResolvedValue(mockSession("route-t3"));
+    vi.mocked(auth).mockResolvedValue(financeSession("route-t3"));
     const userId = new mongoose.Types.ObjectId();
     const bankType = await AccountType.create({ tenantId: "route-t3", name: "Bank", segment: "Cash and cash equivalents", createdBy: userId });
 
@@ -106,7 +108,7 @@ describe("legacy accounts route - ?type=bank filter (Issue #8)", () => {
   });
 
   it("does not filter by bank/cash type when ?type is omitted", async () => {
-    vi.mocked(auth).mockResolvedValue(mockSession("route-t4"));
+    vi.mocked(auth).mockResolvedValue(financeSession("route-t4"));
     const userId = new mongoose.Types.ObjectId();
     await Account.create({
       tenantId: "route-t4",

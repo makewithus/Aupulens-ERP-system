@@ -1,9 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
+import mongoose from "mongoose";
 import { requireTenantId } from "@/lib/auth/requireTenantId";
 import { auth } from "@/auth";
 import connectDB from "@/lib/db";
 import Account from "@/models/finance/Account";
 import AccountType from "@/models/finance/AccountType";
+import { ownTenantIds } from "@/lib/tenant/foreignCustomer";
+
+// D-03c: this route has no middleware role gate. Roles whose screens read the chart (finance, sales, inventory,
+// manufacturing) and add accounts inline (inventory too, from the delivery/receipt customer popup).
+const ROLES = ["finance", "sales", "inventory", "manufacturing", "admin", "master-admin"];
+const forbidden = () => NextResponse.json({ error: "Forbidden" }, { status: 403 });
 
 // Account-type names (new Chart-of-Accounts-feature catalog) that represent
 // a bank/cash ledger — used to filter "Deposit To" / bank-account pickers
@@ -41,6 +48,7 @@ export async function GET(request: NextRequest) {
     if (!session) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
+    if (!ROLES.includes(session.user.role as string)) return forbidden();
 
     await connectDB();
     const tenantIdGuard = requireTenantId(session);
@@ -110,25 +118,45 @@ export async function POST(request: Request) {
     if (!session) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
-
+    if (!ROLES.includes(session.user.role as string)) return forbidden();
 
     const tenantIdGuard = requireTenantId(session);
     if (tenantIdGuard) return tenantIdGuard;
     const tenantId = (session.user as any).tenantId;
     await connectDB();
     const body = await request.json();
+    // D-03a: only these fields are client-owned; lock, seeding, balance and status flags stay server-side.
+    const { code, name, account_type, reconcile, description } = body;
 
-    if (!body.code || !body.name || !body.account_type) {
+    if (!code || !name || !account_type) {
       return NextResponse.json(
         { error: "Code, Name, and Account Type are required" },
         { status: 400 },
       );
     }
+    if (typeof account_type !== "string" || !Object.hasOwn(GROUP_MAPPING, account_type)) {
+      return NextResponse.json({ error: "Invalid account type" }, { status: 400 });
+    }
 
-    const internal_group = GROUP_MAPPING[body.account_type];
+    const internal_group = GROUP_MAPPING[account_type];
+
+    // The inline pickers send `parent_id`; the schema field is `parentId`. A parent must be this workspace's account.
+    const parentRef = body.parentId ?? body.parent_id;
+    if (
+      parentRef &&
+      (!mongoose.isValidObjectId(parentRef) ||
+        !(await Account.exists({ _id: parentRef, tenantId: { $in: ownTenantIds(tenantId) } })))
+    ) {
+      return NextResponse.json({ error: "Parent account not found" }, { status: 400 });
+    }
 
     const account = await Account.create({
-      ...body,
+      code,
+      name,
+      account_type,
+      reconcile,
+      description,
+      parentId: parentRef || null,
       internal_group,
       tenantId,
       createdBy: session.user.id,
