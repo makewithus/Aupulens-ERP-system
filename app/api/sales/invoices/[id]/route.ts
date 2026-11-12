@@ -16,8 +16,8 @@ import { SALES_INVOICE_STATUS } from "@/lib/constants/statuses";
 import { postSalesInvoiceJournal, type SalesInvoiceSnapshot } from "@/lib/accounting/salesInvoicePosting";
 import { settleInvoiceShortfallWithSystemPayment } from "@/lib/sales/paymentAllocation";
 import { advanceSaleOrderOnInvoicePaid } from "@/lib/sales/q2cSync";
-import Payment from "@/models/sales/Payment";
-import JournalEntry from "@/models/finance/JournalEntry";
+import { FinancialTransactionError, runFinancialTransaction } from "@/lib/accounting/financialTransaction";
+import { applyNewSplitPayments, depositAccountError, paidTotal, parseNewPayments, retryOnDuplicateJournalName } from "@/lib/sales/invoiceSplitPayments";
 import { validateInvoiceTaxRequirements } from "@/lib/tax/invoiceValidation";
 
 const ZERO_SNAPSHOT: SalesInvoiceSnapshot = { taxableAmount: 0, totalTax: 0, tcsAmount: 0, tdsAmount: 0 };
@@ -68,12 +68,17 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
     for (const key of ["tenantId", "createdBy", "postedSnapshot", "journalEntryIds", "sourceQuoteId", "_id"]) delete body[key];
     delete body.tenantId;
     delete body.number; // Immutable once assigned
+    // MA-1: stored payment rows are server-owned (the form used to send them back without their `paymentId`, which
+    // detached real Payments). New payments arrive only as `newPayments`.
+    const parsedPayments = parseNewPayments(body.newPayments);
+    delete body.payments;
+    delete body.newPayments;
+    if ("error" in parsedPayments) return NextResponse.json({ success: false, message: parsedPayments.error }, { status: 400 });
+    const newPayments = parsedPayments.rows;
     const foreignRef = await rejectForeignRecords([[Customer, [body.customerId]], [BankAccount, [body.bankAccountId]], [Product, (body.lineItems ?? []).map((l: any) => l.itemId)]], tenantId);
     if (foreignRef) return foreignRef;
 
-    // Fetched once as a live document (not .lean()) since it's also used
-    // below to apply the update and .save() — previously this was fetched
-    // twice (once .lean() just for the merge, once live for the write).
+    // Read for validation; the write below re-reads it inside the transaction.
     const invoice = await (SalesInvoice as any).findOne({ _id: id, tenantId });
     if (!invoice) {
       return NextResponse.json({ success: false, message: "Invoice not found" }, { status: 404 });
@@ -82,6 +87,22 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
 
     const merged = { ...existing, ...body };
     const isDraft = merged.status === SALES_INVOICE_STATUS.DRAFT;
+    const requestedStatus = merged.status || SALES_INVOICE_STATUS.SAVED;
+    const leavesIssued = requestedStatus === SALES_INVOICE_STATUS.DRAFT || requestedStatus === SALES_INVOICE_STATUS.CANCELLED;
+    const rollbackRefusal = (stored: any) =>
+      leavesIssued && stored.status !== SALES_INVOICE_STATUS.DRAFT && stored.status !== SALES_INVOICE_STATUS.CANCELLED && (stored.payments || []).length > 0
+        ? "This invoice has recorded payments, so it can't be moved back to draft or cancelled. Void its payments in Payments first."
+        : null;
+    // D-16.5: reversing the sale would leave its receipts posted against a receivable that no longer exists.
+    const refusedRollback = rollbackRefusal(existing);
+    if (refusedRollback) return NextResponse.json({ success: false, message: refusedRollback }, { status: 409 });
+    if (newPayments.length) {
+      if (leavesIssued) {
+        return NextResponse.json({ success: false, message: "Payments can't be recorded on a draft or cancelled invoice. Save the invoice first." }, { status: 400 });
+      }
+      const depositError = await depositAccountError(tenantId, newPayments);
+      if (depositError) return NextResponse.json({ success: false, message: depositError }, { status: 400 });
+    }
 
     if (!isDraft) {
       if (!merged.customerId) {
@@ -115,9 +136,9 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
     });
 
     const status = resolveInvoiceStatus({
-      requestedStatus: merged.status || SALES_INVOICE_STATUS.SAVED,
+      requestedStatus,
       totalAmount: totals.totalAmount,
-      payments: merged.payments || [],
+      payments: existing.payments || [],
       markedFullyPaid: merged.markedFullyPaid,
       dueDate: merged.dueDate,
     });
@@ -154,9 +175,6 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
       status,
     };
 
-    const previousInvoiceDate = invoice.invoiceDate; // the period this invoice was posted in, before any date edit (C-20)
-    Object.assign(invoice, update);
-
     // Reconcile the GL to this invoice's new state — a no-op if nothing
     // revenue-relevant changed, a reclass if amounts changed, or a full
     // reversal if the invoice moved back to draft/cancelled. See the POST
@@ -164,38 +182,52 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
     const nextSnapshot: SalesInvoiceSnapshot = REVENUE_RECOGNIZED_STATUSES.has(status as any)
       ? { taxableAmount: totals.taxableAmount, totalTax: totals.totalTax, tcsAmount: totals.tcsAmount, tdsAmount: totals.tdsAmount, cgst: totals.cgst, sgst: totals.sgst, igst: totals.igst, roundOffAmount: totals.roundOffAmount }
       : ZERO_SNAPSHOT;
-    // Same "Mark as fully paid" GL-blind fix as the POST route — see
-    // lib/sales/paymentAllocation.ts's settleInvoiceShortfallWithSystemPayment
-    // for why this exists.
-    let systemPayment: { paymentId: any; journalEntryIds: any[] } | null = null;
-    try {
-      const paidSum = (invoice.payments || []).reduce((s: number, p: any) => s + (Number(p.amount) || 0), 0);
-      const shortfall = Math.round((totals.totalAmount - paidSum) * 100) / 100;
-      if (invoice.markedFullyPaid && status === SALES_INVOICE_STATUS.PAID && shortfall > 0.005) {
-        systemPayment = await settleInvoiceShortfallWithSystemPayment({
-          tenantId,
-          customerId: String(invoice.customerId),
-          invoice,
-          amount: shortfall,
-          createdBy: session.user.id,
-          paymentDate: invoice.invoiceDate,
-        });
-      }
 
-      await postSalesInvoiceJournal({ invoice, tenantId, createdBy: session.user.id, current: nextSnapshot, previousInvoiceDate });
-      await invoice.save();
-      if (invoice.status === SALES_INVOICE_STATUS.PAID) {
-        await advanceSaleOrderOnInvoicePaid(tenantId, invoice._id);
-      }
+    // MA-1: the invoice edit, its journal reconciliation, new payments (each a real Payment + receipt journal) and the
+    // "Mark as fully paid" shortfall payment commit together, on the invoice as stored at that moment.
+    let saved: any;
+    try {
+      saved = await retryOnDuplicateJournalName(() =>
+        runFinancialTransaction(async (tx) => {
+          const doc = await (SalesInvoice as any).findOne({ _id: id, tenantId }).session(tx?.session ?? null);
+          if (!doc) throw new FinancialTransactionError("Invoice not found", 404);
+          const refused = rollbackRefusal(doc.toObject());
+          if (refused) throw new FinancialTransactionError(refused, 409);
+
+          const previousInvoiceDate = doc.invoiceDate; // the period this invoice was posted in, before any date edit (C-20)
+          Object.assign(doc, update);
+          await postSalesInvoiceJournal({ invoice: doc, tenantId, createdBy: session.user.id, current: nextSnapshot, previousInvoiceDate, tx });
+          await applyNewSplitPayments({ tenantId, invoice: doc, rows: newPayments, createdBy: session.user.id, tx });
+
+          // Same "Mark as fully paid" GL-blind fix as the POST route: a real payment for the remainder only.
+          const shortfall = Math.round((totals.totalAmount - paidTotal(doc.payments)) * 100) / 100;
+          if (doc.markedFullyPaid && !leavesIssued && shortfall > 0.005) {
+            await settleInvoiceShortfallWithSystemPayment({
+              tenantId,
+              customerId: String(doc.customerId),
+              invoice: doc,
+              amount: shortfall,
+              createdBy: session.user.id,
+              paymentDate: doc.invoiceDate,
+              tx,
+            });
+          }
+
+          doc.status = resolveInvoiceStatus({ requestedStatus, totalAmount: totals.totalAmount, payments: doc.payments, markedFullyPaid: doc.markedFullyPaid, dueDate: doc.dueDate });
+          await doc.save(tx ? { session: tx.session } : {});
+          return doc;
+        }),
+      );
     } catch (postingError: any) {
-      if (systemPayment) {
-        await JournalEntry.deleteMany({ _id: { $in: systemPayment.journalEntryIds }, tenantId });
-        await Payment.deleteOne({ _id: systemPayment.paymentId });
-      }
-      return NextResponse.json({ success: false, message: postingError.message }, { status: 400 });
+      const status = postingError instanceof FinancialTransactionError ? postingError.status : 400;
+      return NextResponse.json({ success: false, message: postingError.message }, { status });
+    }
+    saved.$session(null); // that session has ended
+    if (saved.status === SALES_INVOICE_STATUS.PAID) {
+      await advanceSaleOrderOnInvoicePaid(tenantId, saved._id);
     }
 
-    return NextResponse.json({ success: true, data: invoice });
+    return NextResponse.json({ success: true, data: saved });
   } catch (error: any) {
     console.error("Sales Invoice PATCH error:", error);
     return NextResponse.json({ success: false, message: error.message }, { status: 500 });

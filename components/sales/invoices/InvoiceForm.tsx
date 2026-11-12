@@ -62,11 +62,14 @@ interface AdditionalChargeState {
 }
 
 interface PaymentState {
-  id: string;
+  id: string; // a new row's id is its clientRowId (idempotency key, MA-1); keep it across failed saves
   notes: string;
   amount: number;
   date: string;
   mode: string;
+  depositToAccountId?: string;
+  saved?: boolean; // stored on the invoice: read-only here, voided only in Payments
+  paymentId?: string; // absent on historical rows recorded before MA-1 ("unlinked")
 }
 
 const emptyLine = (): LineItemState => ({
@@ -132,6 +135,7 @@ export function InvoiceForm({ mode, invoiceId, initialInvoice }: { mode: "create
   const [bankAccounts, setBankAccounts] = useState<any[]>([]);
   const [bankAccountId, setBankAccountId] = useState("");
   const [payments, setPayments] = useState<PaymentState[]>([]);
+  const [depositAccounts, setDepositAccounts] = useState<any[]>([]);
   const [markedFullyPaid, setMarkedFullyPaid] = useState(false);
   const [signatures, setSignatures] = useState<{ _id: string; name: string; imageUrl: string }[]>([]);
   const [signatureId, setSignatureId] = useState("");
@@ -219,6 +223,14 @@ export function InvoiceForm({ mode, invoiceId, initialInvoice }: { mode: "create
       .finally(() => setReferenceDataLoading(false));
   }, []);
 
+  // Deposit To choices for new payments: the workspace's bank and cash accounts (same list as Record Payment).
+  useEffect(() => {
+    cachedFetch("/api/accounting/accounts?type=bank")
+      .then((r) => r.json())
+      .then((json) => setDepositAccounts(json.items || []))
+      .catch(() => setDepositAccounts([]));
+  }, []);
+
   useEffect(() => {
     cachedFetch("/api/sales/company-info")
       .then((r) => r.json())
@@ -275,7 +287,7 @@ export function InvoiceForm({ mode, invoiceId, initialInvoice }: { mode: "create
     setExtraDiscountMode(inv.extraDiscountMode || "amount");
     setRoundOff(!!inv.roundOff);
     setBankAccountId(inv.bankAccountId?._id || inv.bankAccountId || "");
-    setPayments((inv.payments || []).map((p: any) => ({ id: crypto.randomUUID(), notes: p.notes || "", amount: p.amount, date: new Date(p.date).toISOString().slice(0, 10), mode: p.mode })));
+    setPayments((inv.payments || []).map((p: any) => ({ id: String(p._id || crypto.randomUUID()), notes: p.notes || "", amount: p.amount, date: new Date(p.date).toISOString().slice(0, 10), mode: p.mode, saved: true, paymentId: p.paymentId ? String(p.paymentId) : undefined })));
     setMarkedFullyPaid(!!inv.markedFullyPaid);
     setSignatureId(inv.signatureId || "");
     setTdsEnabled(!!inv.taxes?.tds);
@@ -341,6 +353,11 @@ export function InvoiceForm({ mode, invoiceId, initialInvoice }: { mode: "create
       tcsRate: tcsEnabled ? tcsRate : 0,
     });
   }, [lineItems, itemLevelDiscountPercent, additionalCharges, extraDiscount, extraDiscountMode, roundOff, orgState, placeOfSupply, tdsEnabled, tdsRate, tcsEnabled, tcsRate]);
+
+  // Saved rows (including historical unlinked ones) count as paid, exactly as the server counts them.
+  const sumPayments = (rows: PaymentState[]) => Math.round(rows.reduce((sum, p) => sum + (Number(p.amount) || 0), 0) * 100) / 100;
+  const outstandingBeforeNew = Math.round((totals.totalAmount - sumPayments(payments.filter((p) => p.saved))) * 100) / 100;
+  const newPaymentTotal = sumPayments(payments.filter((p) => !p.saved));
 
   const totalQty = lineItems.reduce((acc, l) => acc + (Number(l.qty) || 0), 0);
 
@@ -478,7 +495,10 @@ export function InvoiceForm({ mode, invoiceId, initialInvoice }: { mode: "create
     attachments,
     coupons: appliedCoupons,
     bankAccountId: bankAccountId || undefined,
-    payments: payments.map(({ id, ...rest }) => rest),
+    // MA-1: saved rows are server-owned and never sent; each new row becomes a real Payment on the server.
+    newPayments: payments
+      .filter((p) => !p.saved)
+      .map((p) => ({ clientRowId: p.id, amount: Number(p.amount) || 0, date: p.date, mode: p.mode, notes: p.notes || undefined, depositToAccountId: p.depositToAccountId })),
     markedFullyPaid,
     signatureId: signatureId || undefined,
     taxes: { tds: tdsEnabled ? tdsRate : 0, tcs: tcsEnabled ? tcsRate : 0 },
@@ -487,6 +507,15 @@ export function InvoiceForm({ mode, invoiceId, initialInvoice }: { mode: "create
   });
 
   const handleSave = async (status: string, thenPrint = false) => {
+    const newRows = payments.filter((p) => !p.saved);
+    if (newRows.length) {
+      if (status === "draft") return toast.error("Payments can't be recorded on a draft. Save the invoice instead.");
+      if (newRows.some((p) => !(Number(p.amount) > 0))) return toast.error("Each payment needs an amount greater than 0");
+      if (newRows.some((p) => !p.depositToAccountId)) return toast.error("Choose a Deposit To account for each payment");
+      if (newPaymentTotal - outstandingBeforeNew > 0.005) {
+        return toast.error(`Payments exceed the ₹${Math.max(0, outstandingBeforeNew).toFixed(2)} outstanding. Record an advance in Payments instead.`);
+      }
+    }
     if (status !== "draft") {
       if (!selectedCustomerId) return toast.error("Please select a customer");
       const namedLines = lineItems.filter((l) => l.name.trim());
@@ -938,11 +967,28 @@ export function InvoiceForm({ mode, invoiceId, initialInvoice }: { mode: "create
                   <label className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground/60">Add payment</label>
                   <Button variant="link" size="sm" onClick={addPayment} className="h-auto p-0 text-xs text-primary">+ Split Payment</Button>
                 </div>
-                {payments.map((p) => (
-                  <div key={p.id} className="grid grid-cols-4 gap-2 items-center">
+                {payments.filter((p) => p.saved).map((p) => (
+                  // Recorded payments are read-only here; a payment is removed by voiding it in Payments.
+                  <div key={p.id} className="flex items-center justify-between gap-2 text-sm border border-border/40 px-3 py-2">
+                    <span className="tabular-nums">₹ {Number(p.amount).toFixed(2)} · {p.date} · {p.mode}{p.notes ? ` · ${p.notes}` : ""}</span>
+                    {p.paymentId ? (
+                      <a href={`/sales/payments/${p.paymentId}`} className="text-xs text-primary underline-offset-2 hover:underline">View payment</a>
+                    ) : (
+                      <span className="text-xs text-muted-foreground" title="Recorded before receipts were linked; it has no payment record or receipt journal.">Unlinked: no receipt record</span>
+                    )}
+                  </div>
+                ))}
+                {payments.filter((p) => !p.saved).map((p) => (
+                  <div key={p.id} className="grid grid-cols-5 gap-2 items-center">
                     <Input placeholder="Notes" value={p.notes} onChange={(e) => updatePayment(p.id, { notes: e.target.value })} className="h-9 rounded-none border-border/40 text-sm col-span-1" />
                     <Input placeholder="Amount" type="number" value={p.amount} onChange={(e) => updatePayment(p.id, { amount: Number(e.target.value) })} className="h-9 rounded-none border-border/40 text-sm" />
                     <DateField value={p.date} onChange={(v) => updatePayment(p.id, { date: v })} />
+                    <Select value={p.depositToAccountId || ""} onValueChange={(v) => updatePayment(p.id, { depositToAccountId: v })}>
+                      <SelectTrigger className="h-9 rounded-none border-border/40 text-sm"><SelectValue placeholder="Deposit To" /></SelectTrigger>
+                      <SelectContent className="rounded-none">
+                        {depositAccounts.map((a) => <SelectItem key={a._id} value={a._id}>{a.code ? `${a.code} · ` : ""}{a.name || a.accountName}</SelectItem>)}
+                      </SelectContent>
+                    </Select>
                     <div className="flex items-center gap-1">
                       <Select value={p.mode} onValueChange={(v) => updatePayment(p.id, { mode: v })}>
                         <SelectTrigger className="h-9 rounded-none border-border/40 text-sm"><SelectValue /></SelectTrigger>
@@ -956,6 +1002,10 @@ export function InvoiceForm({ mode, invoiceId, initialInvoice }: { mode: "create
                     </div>
                   </div>
                 ))}
+                <p className="text-xs text-muted-foreground tabular-nums">
+                  Outstanding ₹ {Math.max(0, outstandingBeforeNew - newPaymentTotal).toFixed(2)}
+                  {newPaymentTotal - outstandingBeforeNew > 0.005 ? " · new payments exceed the outstanding amount" : ""}
+                </p>
                 <label className="flex items-center gap-2 pt-2 text-sm font-medium text-muted-foreground">
                   <Checkbox checked={markedFullyPaid} onCheckedChange={(c) => setMarkedFullyPaid(!!c)} /> Mark as fully paid
                 </label>

@@ -15,8 +15,8 @@ import Organization from "@/models/admin/Organization";
 import { postSalesInvoiceJournal } from "@/lib/accounting/salesInvoicePosting";
 import { settleInvoiceShortfallWithSystemPayment } from "@/lib/sales/paymentAllocation";
 import { advanceSaleOrderOnInvoicePaid } from "@/lib/sales/q2cSync";
-import Payment from "@/models/sales/Payment";
-import JournalEntry from "@/models/finance/JournalEntry";
+import { FinancialTransactionError, runFinancialTransaction } from "@/lib/accounting/financialTransaction";
+import { applyNewSplitPayments, depositAccountError, paidTotal, parseNewPayments, retryOnDuplicateJournalName } from "@/lib/sales/invoiceSplitPayments";
 import "@/models/sales/Customer"; // side-effect import: registers "Customer" for .populate("customerId") below (a bound `import X from` here gets tree-shaken by Next's bundler since X is otherwise unused)
 import { validateInvoiceTaxRequirements } from "@/lib/tax/invoiceValidation";
 
@@ -154,9 +154,24 @@ export async function POST(request: NextRequest) {
     const tenantId = session.user.tenantId;
     const body = await request.json();
     for (const key of ["tenantId", "createdBy", "postedSnapshot", "journalEntryIds", "sourceQuoteId", "_id"]) delete body[key];
+    // MA-1: payment rows are server-owned. A new invoice starts with none; payments entered on the form arrive as
+    // `newPayments` and each becomes a real Payment with its receipt journal.
+    const parsedPayments = parseNewPayments(body.newPayments);
+    delete body.payments;
+    delete body.newPayments;
+    if ("error" in parsedPayments) return NextResponse.json({ success: false, message: parsedPayments.error }, { status: 400 });
+    const newPayments = parsedPayments.rows;
     const foreignRef = await rejectForeignRecords([[Customer, [body.customerId]], [BankAccount, [body.bankAccountId]], [Product, (body.lineItems ?? []).map((l: any) => l.itemId)]], tenantId);
     if (foreignRef) return foreignRef;
     const isDraft = body.status === SALES_INVOICE_STATUS.DRAFT;
+    const requestedStatus = body.status || SALES_INVOICE_STATUS.SAVED;
+    if (newPayments.length) {
+      if (requestedStatus === SALES_INVOICE_STATUS.DRAFT || requestedStatus === SALES_INVOICE_STATUS.CANCELLED) {
+        return NextResponse.json({ success: false, message: "Payments can't be recorded on a draft or cancelled invoice. Save the invoice first." }, { status: 400 });
+      }
+      const depositError = await depositAccountError(tenantId, newPayments);
+      if (depositError) return NextResponse.json({ success: false, message: depositError }, { status: 400 });
+    }
 
     if (!isDraft) {
       if (!body.customerId) {
@@ -196,9 +211,9 @@ export async function POST(request: NextRequest) {
     }
 
     const status = resolveInvoiceStatus({
-      requestedStatus: body.status || SALES_INVOICE_STATUS.SAVED,
+      requestedStatus,
       totalAmount: totals.totalAmount,
-      payments: body.payments || [],
+      payments: [],
       markedFullyPaid: body.markedFullyPaid,
       dueDate: body.dueDate,
     });
@@ -222,7 +237,7 @@ export async function POST(request: NextRequest) {
       };
     });
 
-    const newInvoice = new SalesInvoice({
+    const invoiceFields = {
       ...body,
       tenantId,
       number,
@@ -237,57 +252,60 @@ export async function POST(request: NextRequest) {
       },
       status,
       createdBy: session.user.id,
-    });
+    };
 
-    await newInvoice.save();
+    if (!REVENUE_RECOGNIZED_STATUSES.has(status as any)) {
+      // Draft or cancelled: no ledger impact and no payments (refused above).
+      const newInvoice = new SalesInvoice(invoiceFields);
+      await newInvoice.save();
+      return NextResponse.json({ success: true, data: newInvoice }, { status: 201 });
+    }
 
-    // Post revenue/receivable/tax to the General Ledger as soon as the
-    // invoice is a real, issued document (not draft) — previously nothing
-    // in the Sales module ever posted a journal entry for a sale at all, so
-    // Profit & Loss and the Balance Sheet never reflected sales revenue
-    // regardless of payment status. Roll back the invoice itself if posting
-    // fails (missing Chart of Accounts entry etc.) rather than leaving a
-    // "real" invoice with no GL impact.
-    if (REVENUE_RECOGNIZED_STATUSES.has(newInvoice.status as any)) {
-      // If "Mark as fully paid" is what pushed this invoice to PAID without
-      // enough real payments to cover it, auto-record a real payment for the
-      // shortfall so Accounts Receivable actually gets relieved — this used
-      // to just flip invoice.status with zero GL impact, permanently
-      // overstating AR (and stranding any of the customer's separate
-      // Customer Advances balance the user may have meant to apply here).
-      let systemPayment: { paymentId: any; journalEntryIds: any[] } | null = null;
-      try {
-        const paidSum = (newInvoice.payments || []).reduce((s: number, p: any) => s + (Number(p.amount) || 0), 0);
-        const shortfall = Math.round((totals.totalAmount - paidSum) * 100) / 100;
-        if (newInvoice.markedFullyPaid && shortfall > 0.005) {
-          systemPayment = await settleInvoiceShortfallWithSystemPayment({
+    // An issued invoice posts revenue/receivable/tax to the General Ledger. MA-1: the invoice, its journal, the
+    // payments entered on the form (each a real Payment + receipt journal) and the "Mark as fully paid" shortfall
+    // payment are written in one transaction, so a failure anywhere leaves nothing behind.
+    let newInvoice: any;
+    try {
+      newInvoice = await retryOnDuplicateJournalName(() =>
+        runFinancialTransaction(async (tx) => {
+          const doc = new SalesInvoice(invoiceFields);
+          await postSalesInvoiceJournal({
+            invoice: doc,
             tenantId,
-            customerId: String(newInvoice.customerId),
-            invoice: newInvoice,
-            amount: shortfall,
             createdBy: session.user.id,
-            paymentDate: newInvoice.invoiceDate,
+            current: { taxableAmount: totals.taxableAmount, totalTax: totals.totalTax, tcsAmount: totals.tcsAmount, tdsAmount: totals.tdsAmount, cgst: totals.cgst, sgst: totals.sgst, igst: totals.igst, roundOffAmount: totals.roundOffAmount },
+            tx,
           });
-        }
+          await applyNewSplitPayments({ tenantId, invoice: doc, rows: newPayments, createdBy: session.user.id, tx });
 
-        await postSalesInvoiceJournal({
-          invoice: newInvoice,
-          tenantId,
-          createdBy: session.user.id,
-          current: { taxableAmount: totals.taxableAmount, totalTax: totals.totalTax, tcsAmount: totals.tcsAmount, tdsAmount: totals.tdsAmount, cgst: totals.cgst, sgst: totals.sgst, igst: totals.igst, roundOffAmount: totals.roundOffAmount },
-        });
-        await newInvoice.save();
-        if (newInvoice.status === SALES_INVOICE_STATUS.PAID) {
-          await advanceSaleOrderOnInvoicePaid(tenantId, newInvoice._id);
-        }
-      } catch (postingError: any) {
-        if (systemPayment) {
-          await JournalEntry.deleteMany({ _id: { $in: systemPayment.journalEntryIds }, tenantId });
-          await Payment.deleteOne({ _id: systemPayment.paymentId });
-        }
-        await (SalesInvoice as any).deleteOne({ _id: newInvoice._id });
-        return NextResponse.json({ success: false, message: postingError.message }, { status: 400 });
-      }
+          // "Mark as fully paid" without enough real payments: a real payment for the remainder relieves Accounts
+          // Receivable (it used to only flip the status, overstating AR).
+          const shortfall = Math.round((totals.totalAmount - paidTotal(doc.payments)) * 100) / 100;
+          if (doc.markedFullyPaid && shortfall > 0.005) {
+            await settleInvoiceShortfallWithSystemPayment({
+              tenantId,
+              customerId: String(doc.customerId),
+              invoice: doc,
+              amount: shortfall,
+              createdBy: session.user.id,
+              paymentDate: doc.invoiceDate,
+              tx,
+            });
+          }
+
+          doc.status = resolveInvoiceStatus({ requestedStatus, totalAmount: totals.totalAmount, payments: doc.payments, markedFullyPaid: doc.markedFullyPaid, dueDate: doc.dueDate }) as typeof doc.status;
+          await doc.save(tx ? { session: tx.session } : {});
+          return doc;
+        }),
+      );
+    } catch (postingError: any) {
+      if (postingError?.code === 11000) throw postingError; // invoice number taken: handled below (409)
+      const status = postingError instanceof FinancialTransactionError ? postingError.status : 400;
+      return NextResponse.json({ success: false, message: postingError.message }, { status });
+    }
+    newInvoice.$session(null); // that session has ended
+    if (newInvoice.status === SALES_INVOICE_STATUS.PAID) {
+      await advanceSaleOrderOnInvoicePaid(tenantId, newInvoice._id);
     }
 
     return NextResponse.json({ success: true, data: newInvoice }, { status: 201 });

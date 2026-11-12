@@ -413,12 +413,18 @@ export async function postCustomerPaymentJournal({
   createdBy,
   current,
   invoiceNumbers = [],
+  tx = null,
+  journalName,
 }: {
   payment: IPayment;
   tenantId: string;
   createdBy: string;
   current: CustomerPaymentSnapshot;
   invoiceNumbers?: string[];
+  /** MA-1: when given, the receipt journal joins this transaction (events after commit). */
+  tx?: PostingTx | null;
+  /** MA-1: a fixed journal name, used as an idempotency key (journal names are unique per tenant). */
+  journalName?: string;
 }): Promise<mongoose.Types.ObjectId | null> {
   const previous: CustomerPaymentSnapshot = payment.postedSnapshot || ZERO_PAYMENT_SNAPSHOT;
 
@@ -454,14 +460,18 @@ export async function postCustomerPaymentJournal({
   // so running them concurrently instead of sequentially still cuts this
   // from ~6 round-trips to ~1 round-trip's worth of wall-clock time on the
   // hot path of every payment posting.
-  const [customer, depositAccount, bankChargesAccount, tdsAccount, receivableAccount, advancesAccount] = await Promise.all([
-    Customer.findOne({ _id: payment.customerId, tenantId }).select("header.name header.displayName").lean(),
-    resolveDepositAccountForPosting(tenantId, payment.depositToAccountId),
-    needsBankCharges ? resolveAccountByCode(tenantId, BANK_CHARGES_CODE, "Bank Charges") : null,
-    needsTds ? resolveTdsReceiptAccount(tenantId, payment.tdsAccountId) : null,
-    resolveReceivableAccountForPosting(tenantId),
-    needsAdvances ? resolveAccountByCode(tenantId, CUSTOMER_ADVANCES_CODE, "Customer Advances") : null,
-  ]);
+  const lookups = [
+    () => Customer.findOne({ _id: payment.customerId, tenantId }).select("header.name header.displayName").lean(),
+    () => resolveDepositAccountForPosting(tenantId, payment.depositToAccountId),
+    () => (needsBankCharges ? resolveAccountByCode(tenantId, BANK_CHARGES_CODE, "Bank Charges") : null),
+    () => (needsTds ? resolveTdsReceiptAccount(tenantId, payment.tdsAccountId) : null),
+    () => resolveReceivableAccountForPosting(tenantId),
+    () => (needsAdvances ? resolveAccountByCode(tenantId, CUSTOMER_ADVANCES_CODE, "Customer Advances") : null),
+  ] as const;
+  // MA-1 (C-40 rule): while a transaction is open, run nothing concurrently.
+  const [customer, depositAccount, bankChargesAccount, tdsAccount, receivableAccount, advancesAccount] = tx
+    ? ([await lookups[0](), await lookups[1](), await lookups[2](), await lookups[3](), await lookups[4](), await lookups[5]()] as const)
+    : await Promise.all([lookups[0](), lookups[1](), lookups[2](), lookups[3](), lookups[4](), lookups[5]()]);
 
   const customerName = (customer as any)?.header?.displayName || (customer as any)?.header?.name || "Customer";
   const narration = `Payment ${payment.paymentNumber} from ${customerName}${
@@ -493,17 +503,21 @@ export async function postCustomerPaymentJournal({
     throw new Error(validationError);
   }
 
-  const journalEntry = await createPostedJournalEntry({
-    tenantId,
-    header: {
-      date: payment.paymentDate,
-      ref: payment.paymentNumber,
-      journalType: "bank",
+  const journalEntry = await createPostedJournalEntry(
+    {
+      tenantId,
+      header: {
+        ...(journalName ? { name: journalName } : {}),
+        date: payment.paymentDate,
+        ref: payment.paymentNumber,
+        journalType: "bank",
+      },
+      voucherType: VOUCHER_TYPE.RECEIPT,
+      lineIds: lines,
+      createdBy,
     },
-    voucherType: VOUCHER_TYPE.RECEIPT,
-    lineIds: lines,
-    createdBy,
-  });
+    tx,
+  );
 
   payment.postedSnapshot = current as IPaymentPostedSnapshot;
   payment.journalEntryIds = [...(payment.journalEntryIds || []), journalEntry._id as mongoose.Types.ObjectId];

@@ -4,6 +4,7 @@ import Payment from "@/models/sales/Payment";
 import { resolveInvoiceStatus } from "@/lib/sales/invoiceStatus";
 import { generatePaymentNumber } from "@/lib/sales/paymentNumbering";
 import { postCustomerPaymentJournal } from "@/lib/accounting/payments";
+import type { PostingTx } from "@/lib/accounting/posting";
 import { PAYMENT_STATUS, PAYMENT_TYPE, SALES_INVOICE_STATUS, TRANSACTION_LOCK_MODULE } from "@/lib/constants/statuses";
 import { assertTransactionNotLocked } from "@/lib/accounting/transactionLock";
 import { advanceSaleOrderOnInvoicePaid } from "@/lib/sales/q2cSync";
@@ -178,29 +179,62 @@ export async function settleInvoiceShortfallWithSystemPayment(params: {
   amount: number;
   createdBy: string;
   paymentDate?: Date;
+  tx?: PostingTx | null;
 }): Promise<{ paymentId: mongoose.Types.ObjectId; journalEntryIds: mongoose.Types.ObjectId[] }> {
-  const { tenantId, customerId, invoice, amount, createdBy, paymentDate = new Date() } = params;
+  const { invoice } = params;
+  // No Deposit To: posts to the tenant's default cash account (POS and "Mark as fully paid", owner decision D-16.2).
+  return recordInvoicePayment({
+    ...params,
+    mode: "Marked as Fully Paid",
+    paymentNotes: `Auto-recorded because invoice ${invoice.number} was marked fully paid without a matching payment.`,
+    entryNotes: "Auto-recorded (invoice marked fully paid)",
+  });
+}
+
+/**
+ * MA-1: records one real, fully allocated customer Payment against `invoice` — Payment, receipt journal
+ * (Dr deposit, Cr receivable) and the invoice's `payments[]` row tagged with `paymentId` — in `tx` when given.
+ * The caller saves the invoice and recomputes its status. The payment number comes from the shared counter,
+ * which never joins the transaction (an aborted attempt leaves a gap; owner decision D-16.4).
+ */
+export async function recordInvoicePayment(params: {
+  tenantId: string;
+  customerId: string;
+  invoice: any;
+  amount: number;
+  createdBy: string;
+  paymentDate?: Date;
+  mode: string;
+  depositToAccountId?: string;
+  paymentNotes?: string;
+  entryNotes?: string;
+  journalName?: string;
+  tx?: PostingTx | null;
+}): Promise<{ paymentId: mongoose.Types.ObjectId; journalEntryIds: mongoose.Types.ObjectId[] }> {
+  const { tenantId, customerId, invoice, amount, createdBy, paymentDate = new Date(), mode, depositToAccountId, journalName, tx = null } = params;
   const rounded = Math.round(amount * 100) / 100;
 
   // C-20: refuse before a payment number is taken or a payment is created, so a locked period leaves nothing behind.
   await assertTransactionNotLocked(tenantId, TRANSACTION_LOCK_MODULE.SALES, paymentDate);
 
   const { number: paymentNumber } = await generatePaymentNumber(tenantId);
-  const payment = await Payment.create({
+  const fields = {
     tenantId,
     customerId,
     paymentNumber,
     paymentDate,
     amountReceived: rounded,
     bankCharges: 0,
-    mode: "Marked as Fully Paid",
+    mode,
+    ...(depositToAccountId ? { depositToAccountId } : {}),
     allocations: [{ invoiceId: invoice._id, amount: rounded }],
     unusedAmount: 0,
     status: PAYMENT_STATUS.PAID,
     paymentType: PAYMENT_TYPE.INVOICE_PAYMENT,
-    notes: `Auto-recorded because invoice ${invoice.number} was marked fully paid without a matching payment.`,
+    notes: params.paymentNotes ?? `Recorded on invoice ${invoice.number}.`,
     createdBy,
-  });
+  };
+  const payment = tx ? (await Payment.create([fields], { session: tx.session }))[0] : await Payment.create(fields);
 
   await postCustomerPaymentJournal({
     payment,
@@ -208,14 +242,16 @@ export async function settleInvoiceShortfallWithSystemPayment(params: {
     createdBy,
     current: { allocatedTotal: rounded, unusedAmount: 0, bankCharges: 0, tdsAmount: 0 },
     invoiceNumbers: [invoice.number],
+    tx,
+    journalName,
   });
-  await payment.save();
+  await payment.save(tx ? { session: tx.session } : {});
 
   invoice.payments.push({
     amount: rounded,
     date: paymentDate,
-    mode: "Marked as Fully Paid",
-    notes: `Auto-recorded (invoice marked fully paid)`,
+    mode,
+    notes: params.entryNotes ?? `Payment ${paymentNumber}`,
     paymentId: payment._id,
   });
 
