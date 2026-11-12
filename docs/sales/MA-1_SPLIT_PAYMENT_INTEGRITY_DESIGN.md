@@ -1,7 +1,7 @@
 # MA-1: Split Payment Integrity, verified design
 
 **Date:** 2026-11-12 · **Code at:** `akshit-dev` @ `7a6adce7` plus the uncommitted MA-5..MA-8 / C-45 batch (which doesn't touch these files) · **Type:** read-only investigation (code reading only; nothing run, no database, no Git).
-**Status (2026-11-12):** design verified; decisions **D-16** (`docs/PROJECT_STATUS.md` §4). **Implemented 2026-11-12, uncommitted; DB-verified on a disposable replica set; Preview pending** (§14). SUPERSEDED: "Implementation pending: not started, not tested."
+**Status (2026-11-12):** design verified; decisions **D-16** (`docs/PROJECT_STATUS.md` §4). **Implemented 2026-11-12 and committed (`706d194c`); DB-verified on a disposable replica set; Preview pending** (§14). SUPERSEDED: "Implementation pending: not started, not tested."
 
 Evidence labels: **[C]** confirmed from source · **[I]** inferred, not proven · **[U]** unknown (needs data or runtime evidence).
 
@@ -137,7 +137,7 @@ Today nothing in these flows runs in a transaction.
 - **Accepted:** payment-number gaps; journal names shown as keys; last-writer-wins header edits; the GL/invoice gap from historical rows until reconciled.
 - **Not established [U]:** whether production data has unlinked or detached rows and how many (needs a data read, off-limits); whether the `failCommand` harness works with the invoice routes; how the ledger UI displays long journal names; `advanceSaleOrderOnInvoicePaid` downstream effects beyond its single update.
 
-## 14. Implementation (2026-11-12, uncommitted)
+## 14. Implementation (2026-11-12, committed `706d194c`)
 **Files:**
 - `lib/accounting/payments.ts`: `postCustomerPaymentJournal` takes optional `tx` (passed to `createPostedJournalEntry`) and `journalName`; its six account/customer lookups run one by one when `tx` is given, otherwise in parallel as before. All existing callers pass neither, so they behave as before.
 - `lib/sales/paymentAllocation.ts`: new `recordInvoicePayment` (lock check → number → Payment → receipt journal → save → tagged row, all in `tx` when given); `settleInvoiceShortfallWithSystemPayment` delegates to it with the same mode, notes and cash fallback, and accepts `tx`.
