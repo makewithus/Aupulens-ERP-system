@@ -30,3 +30,22 @@ export const PERIOD_CLOSING_FIELDS = ["status", "notes", "accrualsNotes", "recon
 export const PROFILE_FIELDS = ["name", "phone", "department", "designation", "profilePic"] as const;
 
 export const DELIVERY_CHALLAN_FIELDS = ["dcNumber", "customer", "customerEmail", "items", "deliveryAddress", "vehicleNumber", "driverName", "deliveryDate", "status", "notes"] as const;
+
+/**
+ * For routes that still apply most of the body: removes server-owned fields, including dotted paths into them
+ * ("approvalDetails.approvedBy"), which `$set` would otherwise write. The screens echo these fields back unchanged, so
+ * dropping them keeps the stored values.
+ */
+export const dropFields = <T extends Record<string, any>>(body: T, fields: readonly string[]): T => {
+  for (const key of Object.keys(body ?? {})) {
+    if (fields.some((field) => key === field || key.startsWith(`${field}.`))) delete body[key];
+  }
+  return body;
+};
+
+/** MA-7: approval and validation stamps, set only by the journal-entry transitions and quick-post. */
+export const JOURNAL_AUDIT_FIELDS = ["approvalDetails", "ledgerUpdatedAt", "validatedAt", "validatedBy"] as const;
+/** MA-8: set only by the stock-transfer status transitions (GRN, finance hand-off, backorder, inventory check). */
+export const STOCK_TRANSFER_SERVER_FIELDS = ["grnNumber", "grnDate", "financeNotified", "inventoryChecked", "backorderCreated"] as const;
+/** MA-5: invoice links, the conversion lock and revenue recognition are written only by the Q2C engine and invoicing. */
+export const SALE_ORDER_SERVER_FIELDS = ["invoiceIds", "salesInvoiceIds", "invoiceConversionStartedAt", "revenueRecognition"] as const;

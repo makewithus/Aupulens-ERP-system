@@ -18,6 +18,7 @@ import {
 } from "@/lib/accounting/journal-validation";
 import { applySemanticRulesAndClassify } from "@/lib/accounting/smart-rules";
 import { assertTransactionNotLocked, TransactionLockError } from "@/lib/accounting/transactionLock";
+import { dropFields, JOURNAL_AUDIT_FIELDS } from "@/lib/api/editableFields";
 
 export async function GET(
   req: NextRequest,
@@ -130,6 +131,9 @@ export async function PATCH(
         { status: 400 },
       );
     }
+
+    // MA-7: approval and validation stamps are set only by the transitions and quick-post below.
+    dropFields(body, JOURNAL_AUDIT_FIELDS);
 
     const quickPostRequested =
       body.status === DOCUMENT_STATUS.POSTED &&

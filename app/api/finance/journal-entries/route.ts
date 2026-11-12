@@ -14,6 +14,7 @@ import {
 import { createJournalEntry } from "@/lib/accounting/posting";
 import { applySemanticRulesAndClassify } from "@/lib/accounting/smart-rules";
 import { assertTransactionNotLocked, TransactionLockError } from "@/lib/accounting/transactionLock";
+import { dropFields, JOURNAL_AUDIT_FIELDS } from "@/lib/api/editableFields";
 
 export async function GET(req: NextRequest) {
   try {
@@ -88,7 +89,8 @@ export async function POST(req: NextRequest) {
     const tenantIdCheck = requireTenantId(session);
     if (tenantIdCheck) return tenantIdCheck;
     const tenantId = (session.user as any).tenantId;
-    const body = await req.json();
+    // MA-7: approval and validation stamps come from the server (createJournalEntry stamps a posted entry).
+    const body = dropFields(await req.json(), JOURNAL_AUDIT_FIELDS);
     const foreignRef = await rejectForeignRecords([[Account, (body.lineIds ?? []).map((l: any) => l.accountId)], [Customer, (body.lineIds ?? []).map((l: any) => l.partnerId)]], tenantId);
     if (foreignRef) return foreignRef;
 
