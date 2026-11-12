@@ -7,8 +7,9 @@ import connectDB from "@/lib/db";
 import SaleOrder from "@/models/sales/SaleOrder";
 import "@/models/sales/Customer";
 import "@/models/inventory/Product";
-import { DOCUMENT_STATUS } from "@/lib/constants/statuses";
+import { DOCUMENT_STATUS, isValidTransition, type DocumentStatus } from "@/lib/constants/statuses";
 import { transitionDeal, DealError } from "@/lib/sales/pipelineDeals";
+import { dropFields, SALE_ORDER_SERVER_FIELDS } from "@/lib/api/editableFields";
 
 // Map client legacy status to DB DocumentStatus
 function toDbStatus(status: string): string {
@@ -95,9 +96,26 @@ export async function PATCH(
     const foreignPartner = await rejectForeignCustomer(body.header?.partnerId ?? body["header.partnerId"], tenantId);
     if (foreignPartner) return foreignPartner;
 
+    // MA-5: invoice links, the conversion lock and revenue recognition belong to the Q2C engine and invoicing.
+    dropFields(body, SALE_ORDER_SERVER_FIELDS);
+
     // Backward-compatible mapping from legacy sale-order statuses.
     if (body.status) {
       body.status = toDbStatus(body.status);
+      // MA-5: checked before the Q2C transition below, so a refused status moves nothing. Resending the current
+      // status is no change (as C-38 on bills).
+      const current = await SaleOrder.findOne({ _id: id, tenantId }, "status").lean();
+      if (!current) {
+        return NextResponse.json({ error: "Order not found or access denied" }, { status: 404 });
+      }
+      if (body.status === current.status) {
+        delete body.status;
+      } else if (!isValidTransition(current.status as DocumentStatus, body.status as DocumentStatus)) {
+        return NextResponse.json(
+          { error: `Invalid status transition from ${toClientStatus(current.status)} to ${toClientStatus(body.status)}` },
+          { status: 400 },
+        );
+      }
     }
 
     // Check if confirming to sale order.
