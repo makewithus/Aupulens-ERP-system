@@ -1,13 +1,13 @@
 # Aupulens ERP: Project Status (canonical)
 
-**Last updated:** 2026-11-12 · **Branch:** `akshit-dev` @ `706d194c` (MA-1; after `ea8779a7` docs, `1f5be8f1` MA-5, `9398d70f` MA-6, `993feffd` MA-8/C-45, `7847707c` MA-7, `7a6adce7` C-25, `82f94d73` D-03, `0d0b580a` MA-4, `5e9ed578` C-39/MA-2/MA-3/C-44 and `b291bffd` C-24). Phase 1 code is committed: `11f50cb6` (P1-01B, P1-02, P1-04/04b, P1-05, P1-05b) and the commits `a31fb144`..`706d194c` (§7 commit map). Nothing is pushed or deployed by Claude; Preview has verified none of it · `origin/main` (makewithus) is separate and not merged.
-This is the **canonical ERP status document**. Read it at the start of every conversation (see `CLAUDE.md`), update it after every execution, and keep it short: evidence belongs in the linked documents. AI Brain detail: `docs/AI_BRAIN_STATUS.md`. Audit evidence for C-xx and R-xx: `docs/CLAUDE_INDEPENDENT_AUDIT.md`.
+**Last updated:** 2026-11-13 · **Branch:** `akshit-dev` @ `a156dcb7` · **Verification Status:** Sequential Backend QA Active (Module 7 Completed & Verified — PASS WITH DOCUMENTED LIMITATIONS; Ready for GPT-6 Review; Module 8 Paused Pending Approval).
+This is the **canonical ERP status document**. Read it at the start of every conversation (see `CLAUDE.md`), update it after every execution, and keep it short: evidence belongs in the linked documents. Canonical QA Register: `docs/PHASE_1_ERP_VERIFICATION_REGISTER.md`. Transaction Verification Evidence: `docs/PHASE_1_TRANSACTION_VERIFICATION.md`. AI Brain detail: `docs/AI_BRAIN_STATUS.md`. Audit evidence for C-xx and R-xx: `docs/CLAUDE_INDEPENDENT_AUDIT.md`.
 
 ## 1. Programme tracker
 | Phase | Description | Status |
 |---|---|---|
 | 0 | Baseline and architecture verification | **Completed** (owner accepted, 2026-11-09) |
-| 1 | Core ERP stabilization | **In progress (implementation first, owner 2026-11-11).** Implemented, locally verified and committed: P1-01B, P1-02, P1-04/04b, P1-05/05b, C-21 (P1-08), C-40, C-36, C-28, C-41, C-31, C-26, C-23, C-43, C-32, C-37, C-42. C-24 committed (`b291bffd`, DB-verified). C-39, MA-2, MA-3, C-44 committed (`5e9ed578`). MA-4 committed (`0d0b580a`). D-03 (P1-03B) committed (`82f94d73`). C-25 committed (`7a6adce7`). MA-7 committed (`7847707c`), MA-8/C-45 committed (`993feffd`), MA-6 committed (`9398d70f`), MA-5 committed (`1f5be8f1`). MA-1 committed (`706d194c`, D-16), DB-verified. Deferred beyond Phase 1: C-09, C-10, C-11, C-29, F2. **Not implementation-complete; no Preview verification yet** (§7) |
+| 1 | Core ERP stabilization & Sequential Backend QA | **In progress.** Modules 0 to 7 verified: Module 0 (PASS); Module 1 (PASS, SEC-01/02 resolved); Module 2 (PASS); Module 3 (PASS); Module 4 (PASS); Module 5 (ACCEPTED: PASS WITH DOCUMENTED LIMITATIONS); Module 6 (PROVISIONALLY ACCEPTED: PASS WITH DOCUMENTED LIMITATIONS); Module 7 (VERIFIED: PASS WITH DOCUMENTED LIMITATIONS). Module 8 (Inventory & Stock Transfers) pending authorization. Preview & manual UI verification deferred to owner after backend stabilization (§7) |
 | 2 | Regression testing and reliability | Not started (D-01 resolved: mocked tests or a verified local disposable database) |
 | 2A | Zoho/Odoo benchmarking (read-only, parallel) | Not started |
 | 3 | Charts and analytics | Not started (depends on Phase 1 task P1-01) |

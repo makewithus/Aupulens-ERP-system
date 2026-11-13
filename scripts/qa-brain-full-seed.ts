@@ -38,6 +38,7 @@ try {
   // Ignored in restricted environments
 }
 
+import { assertScriptTarget } from "./safety";
 import connectDB from "../lib/db";
 import Organization from "../models/admin/Organization";
 import OrganizationEntitlement from "../models/platform/OrganizationEntitlement";
@@ -153,6 +154,7 @@ export async function runQaSeed(isDryRun: boolean) {
   // -------------------------------------------------------------
   // 2. DATABASE & CLUSTER SAFETY: Connection, Database & Atlas Host Allowlist
   // -------------------------------------------------------------
+  assertScriptTarget({ devOnly: true });
   await connectDB();
   const db = mongoose.connection.db;
   if (!db) throw new Error("Could not acquire active database handle.");

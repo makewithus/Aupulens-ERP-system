@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { requireTenantId } from '@/lib/auth/requireTenantId';
 import { auth } from '@/auth';
 import connectDB from '@/lib/db';
 import User from '@/models/auth/User';
@@ -19,8 +20,11 @@ export async function PATCH(
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
+    const tenantIdGuard = requireTenantId(session);
+    if (tenantIdGuard) return tenantIdGuard;
+    const tenantId = (session.user as any).tenantId;
+
     const { id } = await params;
-    const tenantId = (session.user as any).tenantId || 'default-tenant';
     const updateData = await req.json();
 
     await connectDB();
@@ -168,8 +172,11 @@ export async function DELETE(
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
+    const tenantIdGuard = requireTenantId(session);
+    if (tenantIdGuard) return tenantIdGuard;
+    const tenantId = (session.user as any).tenantId;
+
     const { id } = await params;
-    const tenantId = (session.user as any).tenantId || 'default-tenant';
 
     await connectDB();
 

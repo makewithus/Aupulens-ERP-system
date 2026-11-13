@@ -20,6 +20,7 @@ import dns from "dns";
 import fs from "fs";
 import path from "path";
 import mongoose from "mongoose";
+import { assertScriptTarget } from "./safety";
 import connectDB from "../lib/db";
 
 // Ensure DNS resolution for Atlas SRV
@@ -59,6 +60,7 @@ async function enrichQaData() {
   console.log("================================================================");
 
   // Safety checks
+  assertScriptTarget({ devOnly: true });
   await connectDB();
   const db = mongoose.connection.db;
   if (!db) throw new Error("Could not acquire database handle.");
