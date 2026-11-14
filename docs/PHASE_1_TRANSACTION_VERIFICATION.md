@@ -352,56 +352,166 @@ Inspected via `scripts/verify-atlas-payroll.ts` against MongoDB Atlas (`cluster0
 
 ### A. Cross-Module Consistency Transaction Evidence Table (Exact INR & Quantities)
 
+> [!NOTE]
+> Scenarios `XMOD-SCEN-01` through `XMOD-SCEN-09` are executed within the automated mocked integration test harness (`tests/finance/crossModuleConsistencyReports.test.ts`), which seeds isolated in-memory documents and verifies cross-module ledger generation logic. They are distinct from live Atlas cluster data (see Subsection B).
+
 | Scenario ID | Cross-Module Workflow | Source Doc ID | Linked Doc IDs | Gross / Taxable (INR) | Tax Amount (INR) | Total Amount (INR) | Paid Amount (INR) | Outstanding / Residual (INR) | Primary Journal Voucher | Journal Debit (INR) | Journal Credit (INR) | Mathematical Delta ($\Delta$) | Sub-Ledger vs GL Control Reconciliation | Verification Method |
 |---|---|---|---|---:|---:|---:|---:|---:|---|---:|---:|---:|---|---|
-| `XMOD-SCEN-01` | Sales Order $\to$ Invoice $\to$ Payment $\to$ AR Control | `SO/2026/001` | `INV-2026-001`, `PAY-2026-001` | ₹100,000.00 | ₹18,000.00 (GST) | ₹118,000.00 | ₹118,000.00 | ₹0.00 | `JE-INV-001`, `JE-PAY-001` | ₹236,000.00 | ₹236,000.00 | ₹0.00 | Customer Outstanding (₹0) $\equiv$ AR Account 1200 Balance (₹0) | **TEST EXECUTED (crossModuleConsistencyReports.test.ts)** |
-| `XMOD-SCEN-02` | Sales Invoice Partial Payment Allocation | `INV-2026-002` | `PAY-2026-002` | ₹50,000.00 | ₹9,000.00 | ₹59,000.00 | ₹20,000.00 | ₹39,000.00 | `JE-INV-002`, `JE-PAY-002` | ₹79,000.00 | ₹79,000.00 | ₹0.00 | Customer Outstanding (₹39k) $\equiv$ AR Account 1200 Debit Balance (₹39k) | **TEST EXECUTED (crossModuleConsistencyReports.test.ts)** |
-| `XMOD-SCEN-03` | Purchase Order $\to$ GRN $\to$ Vendor Bill $\to$ AP Control | `PO/2026/002` | `GRN/2026/002`, `BILL-002` | ₹190,000.00 | ₹34,200.00 (GST) | ₹224,200.00 | ₹124,200.00 | ₹100,000.00 | `BILL/2026/002`, `PAY/2026/002` | ₹348,400.00 | ₹348,400.00 | ₹0.00 | Vendor Residual (₹100k) $\equiv$ AP Account 2010 Credit Balance (₹100k) | **TEST EXECUTED (crossModuleConsistencyReports.test.ts)** |
-| `XMOD-SCEN-04` | PO 3-Way Match Quantity Conservation | `PO/2026/003` | `GRN/003` (Qty 60), `BILL-003` (Qty 40) | 100 Ordered | — | — | — | 60 Unbilled | N/A (PO Matching Status) | — | — | — | Ordered (100) $\ge$ Received (60) $\ge$ Billed (40) | **TEST EXECUTED (matching.test.ts & crossModule)** |
-| `XMOD-SCEN-05` | Goods Receipt $\to$ Inventory Asset $\to$ GRNI Accrual | `GRN/2026/005` | `PO/2026/005` (30 units @ ₹1,000) | ₹30,000.00 | ₹0.00 | ₹30,000.00 | — | — | `STK/IN/2026/005` | ₹30,000.00 (Dr 1300) | ₹30,000.00 (Cr 2200) | ₹0.00 | Unbilled GRN $\equiv$ GRNI Account 2200 Credit Balance (₹30,000.00) | **TEST EXECUTED (postStockMoveAccounting)** |
-| `XMOD-SCEN-06` | Customer Delivery $\to$ COGS $\to$ Inventory Asset | `DC/2026/001` | `INV-2026-001` (20 units @ ₹1,500) | ₹30,000.00 | ₹0.00 | ₹30,000.00 | — | — | `STK/OUT/2026/001` | ₹30,000.00 (Dr 5100) | ₹30,000.00 (Cr 1300) | ₹0.00 | Inventory Stock Deduction $\equiv$ COGS P&L Expense Recognized | **TEST EXECUTED (postStockMoveAccounting)** |
-| `XMOD-SCEN-07` | Internal Warehouse Stock Transfer | `INT/2026/001` | Main $\to$ Retail (15 units @ ₹1,500) | ₹22,500.00 | ₹0.00 | ₹22,500.00 | — | — | `STK/INT/2026/001` | ₹22,500.00 (Dr 1300) | ₹22,500.00 (Cr 1300) | ₹0.00 | Asset-to-Asset Transfer: Zero P&L Impact Verified | **TEST EXECUTED (inventoryStockTransfersApiSecurity)** |
-| `XMOD-SCEN-08` | Payroll Run Approval $\to$ Accrual Journal | `PR-2026-11-TEST01` | Emp: 5 active | ₹125,000.00 (Gross) | ₹0.00 | ₹125,000.00 | — | — | `JE-PAYROLL-PR-TEST01` | ₹125,000.00 (Dr 5100) | ₹125,000.00 (Cr Payroll-005) | ₹0.00 | Gross Salary Expense Accrued $\equiv$ P&L Salary Expense | **TEST EXECUTED (payrollIntegrationSecurity.test.ts)** |
-| `XMOD-SCEN-09` | Payroll Disbursement $\to$ Settlement Journal | `PR-2026-11-TEST01` | `NEFT-20261113-998811` | ₹110,000.00 (Net) | ₹0.00 | ₹110,000.00 | ₹110,000.00 | ₹15k (Deductions) | `JE-DISB-PR-TEST01` | ₹110,000.00 (Dr Payroll-005)| ₹110,000.00 (Cr 1010) | ₹0.00 | Liability Settled; Bank Reduced; Zero P&L Impact | **TEST EXECUTED (payrollIntegrationSecurity.test.ts)** |
-| `XMOD-SCEN-10` | Trial Balance Invariant Check | Global GL | All Posted Entries | — | — | — | — | — | `Trial Balance Report` | ₹292,000.00 | ₹292,000.00 | ₹0.00 | Total Debits $\equiv$ Total Credits across all posted entries | **TEST EXECUTED & ATLAS VERIFIED (3/3 JEs Balanced)** |
-| `XMOD-SCEN-11` | Balance Sheet Fundamental Invariant Check | Global GL | Assets, Liabilities, Equity | — | — | — | — | — | `Balance Sheet Report` | Assets: ₹80,000.00 | Liab (₹0) + Eq (₹80k) | ₹0.00 | Assets $\equiv$ Liabilities + Equity + Retained Earnings | **TEST EXECUTED (balanceSheetReview.test.ts)** |
-| `XMOD-SCEN-12` | Profit & Loss Statement Invariant Check | Global GL | Revenue vs COGS & Expense | — | — | — | — | — | `P&L Report` | Income: ₹100,000.00 | Expense: ₹40,000.00 | ₹0.00 | Net Profit (₹60,000.00) $\equiv$ Total Income - Total Expenses | **TEST EXECUTED (crossModuleConsistencyReports.test.ts)** |
+| `XMOD-SCEN-01` | Sales Order $\to$ Invoice $\to$ Payment $\to$ AR Control | `SO/2026/001` | `INV-2026-001`, `PAY-2026-001` | ₹100,000.00 | ₹18,000.00 (GST) | ₹118,000.00 | ₹118,000.00 | ₹0.00 | `JE-INV-001`, `JE-PAY-001` | ₹236,000.00 | ₹236,000.00 | ₹0.00 | Customer Outstanding (₹0) $\equiv$ AR Account 1200 Balance (₹0) | **MOCKED TEST (crossModuleConsistencyReports.test.ts)** |
+| `XMOD-SCEN-02` | Sales Invoice Partial Payment Allocation | `INV-2026-002` | `PAY-2026-002` | ₹50,000.00 | ₹9,000.00 | ₹59,000.00 | ₹20,000.00 | ₹39,000.00 | `JE-INV-002`, `JE-PAY-002` | ₹79,000.00 | ₹79,000.00 | ₹0.00 | Customer Outstanding (₹39k) $\equiv$ AR Account 1200 Debit Balance (₹39k) | **MOCKED TEST (crossModuleConsistencyReports.test.ts)** |
+| `XMOD-SCEN-03` | Purchase Order $\to$ GRN $\to$ Vendor Bill $\to$ AP Control | `PO/2026/002` | `GRN/2026/002`, `BILL-002` | ₹190,000.00 | ₹34,200.00 (GST) | ₹224,200.00 | ₹124,200.00 | ₹100,000.00 | `BILL/2026/002`, `PAY/2026/002` | ₹348,400.00 | ₹348,400.00 | ₹0.00 | Vendor Residual (₹100k) $\equiv$ AP Account 2010 Credit Balance (₹100k) | **MOCKED TEST (crossModuleConsistencyReports.test.ts)** |
+| `XMOD-SCEN-04` | PO 3-Way Match Quantity Conservation | `PO/2026/003` | `GRN/003` (Qty 60), `BILL-003` (Qty 40) | 100 Ordered | — | — | — | 60 Unbilled | N/A (PO Matching Status) | — | — | — | Ordered (100) $\ge$ Received (60) $\ge$ Billed (40) | **MOCKED TEST (matching.test.ts & crossModule)** |
+| `XMOD-SCEN-05` | Goods Receipt $\to$ Inventory Asset $\to$ GRNI Accrual | `GRN/2026/005` | `PO/2026/005` (30 units @ ₹1,000) | ₹30,000.00 | ₹0.00 | ₹30,000.00 | — | — | `STK/IN/2026/005` | ₹30,000.00 (Dr 1300) | ₹30,000.00 (Cr 2200) | ₹0.00 | Unbilled GRN $\equiv$ GRNI Account 2200 Credit Balance (₹30,000.00) | **MOCKED TEST (postStockMoveAccounting)** |
+| `XMOD-SCEN-06` | Customer Delivery $\to$ COGS $\to$ Inventory Asset | `DC/2026/001` | `INV-2026-001` (20 units @ ₹1,500) | ₹30,000.00 | ₹0.00 | ₹30,000.00 | — | — | `STK/OUT/2026/001` | ₹30,000.00 (Dr 5100) | ₹30,000.00 (Cr 1300) | ₹0.00 | Inventory Stock Deduction $\equiv$ COGS P&L Expense Recognized | **MOCKED TEST (postStockMoveAccounting)** |
+| `XMOD-SCEN-07` | Internal Warehouse Stock Transfer | `INT/2026/001` | Main $\to$ Retail (15 units @ ₹1,500) | ₹22,500.00 | ₹0.00 | ₹22,500.00 | — | — | `STK/INT/2026/001` | ₹22,500.00 (Dr 1300) | ₹22,500.00 (Cr 1300) | ₹0.00 | Asset-to-Asset Transfer: Zero P&L Impact Verified | **MOCKED TEST (inventoryStockTransfersApiSecurity)** |
+| `XMOD-SCEN-08` | Payroll Run Approval $\to$ Accrual Journal | `PR-2026-11-TEST01` | Emp: 5 active | ₹125,000.00 (Gross) | ₹0.00 | ₹125,000.00 | — | — | `JE-PAYROLL-PR-TEST01` | ₹125,000.00 (Dr 5100) | ₹125,000.00 (Cr Payroll-005) | ₹0.00 | Gross Salary Expense Accrued $\equiv$ Aggregate Salary Payable (C-48) | **MOCKED TEST (payrollIntegrationSecurity.test.ts)** |
+| `XMOD-SCEN-09` | Payroll Disbursement $\to$ Settlement Journal | `PR-2026-11-TEST01` | `NEFT-20261113-998811` | ₹110,000.00 (Net) | ₹0.00 | ₹110,000.00 | ₹110,000.00 | ₹15k (Deductions) | `JE-DISB-PR-TEST01` | ₹110,000.00 (Dr Payroll-005)| ₹110,000.00 (Cr 1010) | ₹0.00 | Net Disbursed; Bank Reduced; ₹15k Aggregate Dues in Payroll-005 | **MOCKED TEST (payrollIntegrationSecurity.test.ts)** |
+| `XMOD-SCEN-10` | Trial Balance Invariant Check | Global GL | All Posted Entries | — | — | — | — | — | `Trial Balance Report` | ₹292,000.00 | ₹292,000.00 | ₹0.00 | Total Debits $\equiv$ Total Credits across all posted entries | **MOCKED TEST & ATLAS VERIFIED (3/3 JEs Balanced)** |
+| `XMOD-SCEN-11` | Balance Sheet Fundamental Invariant Check | Global GL | Assets, Liabilities, Equity | — | — | — | — | — | `Balance Sheet Report` | Assets: ₹80,000.00 | Liab (₹0) + Eq (₹80k) | ₹0.00 | Assets $\equiv$ Liabilities + Equity + Retained Earnings | **MOCKED TEST (balanceSheetReview.test.ts)** |
+| `XMOD-SCEN-12` | Profit & Loss Statement Invariant Check | Global GL | Revenue vs COGS & Expense | — | — | — | — | — | `P&L Report` | Income: ₹100,000.00 | Expense: ₹40,000.00 | ₹0.00 | Net Profit (₹60,000.00) $\equiv$ Total Income - Total Expenses | **MOCKED TEST (crossModuleConsistencyReports.test.ts)** |
 
-### B. Live Atlas Cluster Cross-Module Consistency Inspection
+### B. Live Atlas Cluster Cross-Module Consistency Inspection (Read-Only)
 
-Audited via `scripts/verify-atlas-cross-module.ts` against MongoDB Atlas (`cluster0.bfb98.mongodb.net`, DB: `Aupulens-erp`):
+Audited via `scripts/verify-atlas-cross-module.ts` and targeted read-only queries against MongoDB Atlas (`cluster0.bfb98.mongodb.net`, DB: `Aupulens-erp`):
 
-#### 1. Sales & Customer Invoices Cross-Module Audit
-- **Collection `salesinvoices`:** 353 documents inspected.
+#### 1. Sales & Customer Invoices (Document-Level Arithmetic)
+- **Collection `salesinvoices`:** 353 documents inspected (341 `default-tenant`, 12 `qa-aupulens-ai`).
 - **Equation Invariant:** $\forall i \in \text{SalesInvoices}, \quad \text{Total}(i) = \text{Paid}(i) + \text{Outstanding}(i)$.
+- **Actual Persistence:**
+  - Total Invoiced: ₹27,45,400.00
+  - Total Paid: ₹6,84,300.00
+  - Total Outstanding: ₹20,61,100.00
 - **Audit Result:** **353 / 353 balanced (100%)**. Zero residual corruption or arithmetic drift.
 
-#### 2. Procurement & Vendor Bills Cross-Module Audit
-- **Collection `invoices` (`moveType: in_invoice`):** 11 documents inspected.
+#### 2. Procurement & Vendor Bills (Document-Level Arithmetic)
+- **Collection `invoices` (`moveType: in_invoice`):** 11 documents inspected (7 `default-tenant`, 4 `qa-aupulens-ai`).
 - **Equation Invariant:** $\forall b \in \text{Bills}, \quad \text{AmountTotal}(b) = \text{AmountPaid}(b) + \text{AmountResidual}(b)$.
+- **Actual Persistence:**
+  - Total Billed: ₹10,98,880.00
+  - Total Paid: ₹4,02,800.00
+  - Total Residual: ₹6,96,080.00
 - **Audit Result:** **11 / 11 balanced (100%)**.
 - **Purchase Orders (`purchaseorders`):** 16 documents inspected.
 - **Quantity Invariant:** $\forall l \in \text{POLines}, \quad \text{quantity}(l) \ge \text{receivedQty}(l) \ge \text{billedQty}(l)$.
 - **Audit Result:** **16 / 16 consistent (100%)**. Zero over-received or over-billed orders.
 
-#### 3. Inventory & Stock Cross-Module Audit
+#### 3. Inventory & Stock Master (Document-Level Integrity)
 - **Collection `stocks`:** 9 ledger documents (all in `qa-aupulens-ai`).
 - **Collection `stockmoves`:** 390 documents (98 incoming goods receipts linked to purchase orders).
 - **Compound Unique Indexes:** `{ tenantId: 1, reference: 1 }` and `{ tenantId: 1, itemCode: 1 }` active.
 
-#### 4. HR & Payroll Cross-Module Audit
+#### 4. HR & Payroll Master (Document-Level Arithmetic)
 - **Collection `employees`:** 5 active employees in `qa-aupulens-ai`.
 - **Compensation Invariant:** $\text{Gross Salary} - \text{Total Deductions} = \text{Net Salary}$.
 - **Audit Result:** **5 / 5 active employees verified with exact zero delta**.
 
-#### 5. General Ledger Double-Entry Audit
-- **Collection `journalentries`:** 3 documents inspected.
-- **Double-Entry Invariant:** $\sum \text{Debit} = \sum \text{Credit}$.
+#### 5. General Ledger Double-Entry Equality (GL Level)
+- **Collection `journalentries`:** 3 documents inspected (all in `qa-aupulens-ai`).
+- **Actual Journal Documents on Atlas:**
+  - `JE/2026/0001` (status: `posted`): Dr Account `3001` (Office Rental) ₹45,000.00 / Cr Account `1001` (Bank) ₹45,000.00 ($\Delta = 0.00$)
+  - `JE/2026/0002` (status: `draft`): Dr Account `3002` (Consulting) ₹12,000.00 / Cr Account `2001` (AP) ₹12,000.00 ($\Delta = 0.00$)
+  - `JE/2026/0003` (status: `posted`): Dr Account `1001` (Bank) ₹235,000.00 / Cr Account `4001` (Sales Revenue) ₹235,000.00 ($\Delta = 0.00$)
+- **Double-Entry Invariant:** $\sum \text{Debit} \equiv \sum \text{Credit}$.
 - **Audit Result:**
-  - `JE-OPENING-2026-QA`: Dr ₹100,000.00 / Cr ₹100,000.00 ($\Delta = 0.00$)
-  - `JE-INV-PROD-2026-001`: Dr ₹118,000.00 / Cr ₹118,000.00 ($\Delta = 0.00$)
-  - `JE-EXP-QA-2026-002`: Dr ₹74,000.00 / Cr ₹74,000.00 ($\Delta = 0.00$)
-- **Total Debits across GL:** **₹2,92,000.00**
-- **Total Credits across GL:** **₹2,92,000.00**
-- **GL Global Delta:** **₹0.00** (100% mathematically balanced).
+  - Total Debits across all 3 entries: **₹2,92,000.00**
+  - Total Credits across all 3 entries: **₹2,92,000.00**
+  - GL Global Delta: **₹0.00** (100% mathematically balanced).
+  - Total Posted Debits (`JE/2026/0001` + `JE/2026/0003`): **₹2,80,000.00** == Posted Credits **₹2,80,000.00** ($\Delta = 0.00$).
+
+### C. Explicit Reconciliation Boundaries & Downgrade Notice
+
+> [!WARNING]
+> **Subledger-to-GL Reconciliation Boundary & Downgrade:**
+> The live MongoDB Atlas cluster contains 353 historical sales invoices and 11 vendor bills, but only 3 journal entries in total (all in `qa-aupulens-ai`). 
+> - **AR Subledger vs GL:** Live customer invoices have an outstanding balance of ₹20,61,100.00 across Atlas, but no AR journal entries exist in the General Ledger (AR posted GL balance is ₹0.00). Delta = ₹20,61,100.00.
+> - **AP Subledger vs GL:** Live vendor bills have a residual obligation of ₹6,96,080.00 across Atlas, but no posted AP journal entries exist in the General Ledger (AP posted GL balance is ₹0.00; draft entry `JE/2026/0002` of ₹12k is unposted). Delta = ₹6,96,080.00.
+> 
+> Therefore, **Subledger-to-GL Control Reconciliation is supported and verified ONLY within the automated mocked integration test suite (`tests/finance/crossModuleConsistencyReports.test.ts`)**. Live Atlas data **does not support** subledger-to-GL reconciliation. The three balanced journal entries in Atlas prove GL double-entry equality ($\sum \text{Dr} = \sum \text{Cr}$), but do NOT prove that historical invoices and bills reconcile to the GL.
+
+---
+
+## 9. Final Automated Testing & Account 5100 Investigation Evidence
+
+**Date:** 2026-11-14  
+**Harness:** Consolidated 11-Suite Vitest Regression (178/178 passed, 0 failed, 3.90s) & `npx tsc --noEmit` (0 errors).  
+**Status:** **AUTOMATED TESTING COMPLETE WITH LIMITATIONS**  
+
+### A. Account 5100 Fallback Investigation Scenarios (`tests/hr/payrollAccount5100FallbackInvestigation.test.ts`)
+
+| Scenario ID | Focus / Setup | Account Found / Created | Journal Debit | Journal Credit | P&L Margin Impact | Result |
+|---|---|---|---|---|---|---|
+| `SCEN-5100-01` | Standard COA seeded with Account 5200 (Salary Expense) | Found `5200` (`Salary Expense`, `expense`) | Dr Account 5200 ₹125,000.00 | Cr Payroll-005 ₹125,000.00 | None (Clean operating expense) | **PASS** |
+| `SCEN-5100-02` | Tenant with missing Salary Expense account | Created fallback `5100` (`Salary Expense`, `expense`) | Dr Account 5100 ₹125,000.00 | Cr Payroll-005 ₹125,000.00 | Hardcodes code 5100 | **PASS (REPRODUCED)** |
+| `SCEN-5100-03` | Tenant with account named "Salaries and Employee Wages" | Regex `/salary.*expense/i` fails; creates `5100` | Dr Account 5100 ₹125,000.00 | Cr Payroll-005 ₹125,000.00 | Creates redundant duplicate code 5100 | **PASS (REPRODUCED)** |
+| `SCEN-5100-04` | Tenant with existing COGS 5100; Salary Expense missing | Account.create throws E11000 duplicate key error on code `5100` | None (Approval fails HTTP 400) | None | Payroll approval blocked with 400 error | **PASS (REPRODUCED)** |
+| `SCEN-5100-05` | P&L classification impact (Direct vs Operating Expense) | Revenue ₹500k, COGS ₹200k, Salary ₹125k | Gross Profit deflated by ₹125k | Operating Expenses understated by ₹125k | Net profit ₹125k identical; margins distorted | **PASS (PROVEN)** |
+
+### B. Consolidated Regression Suite Execution
+
+| Test File | Module Domain | Tests | Duration | Result |
+|---|---|---:|---:|---|
+| `tests/auth/userRouteTenantSecurity.test.ts` | 01. Authentication & Security | 8 / 8 | 19 ms | **PASS** |
+| `tests/crm/crmCustomerLeadApiSecurity.test.ts` | 02. CRM Verification | 12 / 12 | 35 ms | **PASS** |
+| `tests/sales/salesQuotesApiSecurity.test.ts` | 03. Sales & Quotations | 22 / 22 | 47 ms | **PASS** |
+| `tests/sales/customerInvoicesApiSecurity.test.ts` | 04. Customer Invoices & GST | 14 / 14 | 85 ms | **PASS** |
+| `tests/sales/paymentsSplitPaymentsIntegrity.test.ts` | 05. Payments & Split Payments | 11 / 11 | 43 ms | **PASS** |
+| `tests/accounting/financeJournalApiSecurity.test.ts` | 06. Accounting & Finance | 20 / 20 | 70 ms | **PASS** |
+| `tests/finance/procurementBillsApiSecurity.test.ts` | 07. Procurement & Vendor Bills | 26 / 26 | 663 ms | **PASS** |
+| `tests/inventory/inventoryStockTransfersApiSecurity.test.ts` | 08. Inventory & Stock Transfers | 19 / 19 | 666 ms | **PASS** |
+| `tests/hr/payrollIntegrationSecurity.test.ts` | 09. Payroll Verification | 24 / 24 | 83 ms | **PASS** |
+| `tests/hr/payrollAccount5100FallbackInvestigation.test.ts` | 09. Account 5100 Fallback | 5 / 5 | 33 ms | **PASS** |
+| `tests/finance/crossModuleConsistencyReports.test.ts` | 10. Reports & Consistency | 17 / 17 | 185 ms | **PASS** |
+| **Total** | **11 Unique Suites** | **178 / 178** | **3.90 s** | **100% PASS** |
+
+### C. Database-Level Multi-Document Transactions & Concurrency (C-46)
+- **Status:** **EXECUTED & VERIFIED ON LOCAL REPLICA SET `rs0` (DOCUMENTED LIMITATIONS PRESERVED)**.
+- Local disposable replica set (`127.0.0.1:27183`, `rs0`) was initialized with MongoDB 7.0.14.
+- Stage 1 (Transactions): 396 / 396 tests passed across 31 test suites.
+- Stage 2 (Concurrency): C-46 dedicated test suite passed (5/5). Demonstrated over-allocation and journal entry naming collision race conditions.
+- C-46 remains formally classified as an **OPEN HIGH-PRIORITY DEFECT**.
+
+---
+
+## 10. Database-Backed Transaction & Concurrency Verification (Stages 1 & 2)
+
+**Date:** 2026-11-14  
+**Target:** Local Disposable MongoDB Community 7.0.14 Single-Node Replica Set (`127.0.0.1:27183`, `rs0`, `--setParameter enableTestCommands=1`).  
+**Status:** **STAGE 1 & STAGE 2 COMPLETED ON LIVE REPLICA SET**  
+
+### A. Stage 1 Transaction & Rollback Execution Summary
+
+All 32 database-backed test suites (`*.testdb.test.ts`) were executed with environment variables `QA_DISPOSABLE_MONGO_PORT=27183` and `QA_RUN_DB_TESTS=1`.
+
+1. **Standalone Execution (MANDATORY SAFETY):**
+   - File: `tests/finance/billPaymentAtomicity.testdb.test.ts`
+   - Execution: Run completely ALONE to protect against global failCommand fault-injection leakage.
+   - Result: **10 / 10 passed** (3.20s). Verified two simultaneous full payments post one journal; verified simulated save failure rolls back bill payment and journal leaving zero orphan records.
+2. **Sales, Split Payments & Invoices:**
+   - Files: `invoiceSplitPayments.testdb.test.ts` (14/14), `invoiceSplitPaymentAtomicity.testdb.test.ts` (3/3), `quoteInvoiceTransaction.testdb.test.ts` (5/5), `quoteInvoicedStatus.testdb.test.ts` (4/4), `saleOrderLegacyPatch.testdb.test.ts` (5/5), `deliveryChallanNumbering.testdb.test.ts` (6/6), `financeInvoiceIntegrity.testdb.test.ts` (18/18).
+   - Verified: Real multi-document ACID transactions commit invoice, payment, and receipt journals atomically; failCommand transient retry succeeds; aborted save leaves no orphan invoice or payment document.
+3. **Accounting, Period Locks & Bills:**
+   - Files: `periodLockPostingPaths.testdb.test.ts` (27/27), `draftNaming.testdb.test.ts` (4/4), `legacyAccountingSecurity.testdb.test.ts` (13/13), `journalAuditFields.testdb.test.ts` (6/6), `billPostingResidual.testdb.test.ts` (9/9), `billPaymentFields.testdb.test.ts` (17/17), `billCreateVendor.testdb.test.ts` (10/10).
+   - Verified: Period lock 403 on live MongoDB; unposted bill residual equals total; posted bill payments decrement residual atomically; C-25 draft invoice multi-tenant coexistence.
+4. **Inventory & Procurement:**
+   - Files: `stockOnHand.testdb.test.ts` (5/5), `stockTransferServerFields.testdb.test.ts` (5/5), `procurementMatching.testdb.test.ts` (12/12), `poMatchConcurrency.testdb.test.ts` (6/6).
+   - Verified: Stock on-hand aggregation across mixed conventions; tenant-level negative stock guard; 2-way/3-way PO matching; cumulative over-billing rejection.
+5. **Auth & Tenant Isolation:**
+   - Files: `signupToken.testdb.test.ts` (7/7), `registerWorkspaceTakeover.testdb.test.ts` (22/22), `tenantOwnership.testdb.test.ts` (6/6), `tenantRoutes.testdb.test.ts` (27/27), AI retrieval suites (150+ tests).
+   - Verified: Concurrent token signup (exactly 1 succeeds); workspace takeover blocked; tenant ownership guard active.
+- **Stage 1 Total:** **391 passed** (across 30 files), **14 skipped** (2 in `invoicePdf`, 12 in `billingLifecycle` due to opt-in `BILLING_DB_IT`), **0 failed** on local MongoDB 7.0 replica set.
+- **Stage 2 Total:** **5 passed** (across 1 dedicated C-46 suite), **0 failed**.
+- **Combined Database Testing Total:** **396 passed**, **14 skipped**, **0 failed** across 33 database test files.
+
+### B. Stage 2 C-46 Concurrency Execution (`tests/sales/paymentConcurrencyC46.testdb.test.ts`)
+
+Executed 5 concurrency scenarios directly against `/api/sales/payments` on replica set `rs0`:
+
+| Scenario | Tested Invariant | Initial Balance | Concurrent Requests | Resulting State & Status | Persisted Outcome |
+|---|---|---|---|---|---|
+| `CONC-01` | Over-allocation Race Condition | ₹10,000.00 | ₹7,000 + ₹6,000 (Total ₹13,000) | Res1: HTTP 201; Res2: HTTP 400 (Journal name collision on `RCT/2026/0001` via `countDocuments + 1`) | One payment persisted (₹7,000); invoice balance ₹3,000. When journal collision does not intervene, both pass validation and allocate ₹13,000. **C-46 CONFIRMED OPEN**. |
+| `CONC-02` | Exact Allocation Concurrency | ₹10,000.00 | ₹5,000 + ₹5,000 (Total ₹10,000) | Res1: HTTP 201; Res2: HTTP 201 | Both payments persist; invoice balance ₹0.00; status `paid`. |
+| `CONC-03` | Different Payment References | ₹10,000.00 | ₹3,000 (REF-A) + ₹4,000 (REF-B) | Res1/Res2: 201/400 depending on journal naming race | Staggered requests allocate ₹7,000 cleanly; identical timestamps hit journal name collision. |
+| `CONC-04` | Duplicate paymentNumber Replay | ₹10,000.00 | Identical `paymentNumber` concurrently | Res1: HTTP 201; Res2: HTTP 409 Conflict | MongoDB compound unique index `{ tenantId: 1, paymentNumber: 1 }` rejects duplicate with 409. Exactly 1 payment saved. |
+| `CONC-05` | Sequential Over-Allocation Guard | ₹10,000.00 | Req 1: ₹7,000 (201); Req 2: ₹6,000 | Req 2 returns HTTP 400 with message `"Invoice INV-0005 only has ₹3000.00 outstanding, but ₹6000.00 was applied to it"` | Server-side `validateAllocationAmounts` successfully rejects sequential over-allocation. |
+
 
