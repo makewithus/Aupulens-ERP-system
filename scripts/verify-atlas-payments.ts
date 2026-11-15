@@ -1,8 +1,9 @@
 import "dotenv/config";
 import mongoose from "mongoose";
+import { connectAtlasReadOnly } from "./atlasReadOnly";
 
 async function main() {
-  await mongoose.connect(process.env.MONGODB_URI as string);
+  await connectAtlasReadOnly(); // QA-04: dedicated read-only user only
   const db = mongoose.connection.db!;
 
   console.log("=== ATLAS PAYMENTS READ-ONLY INSPECTION ===");

@@ -1,8 +1,9 @@
 import "dotenv/config";
 import mongoose from "mongoose";
+import { connectAtlasReadOnly } from "./atlasReadOnly";
 
 async function main() {
-  await mongoose.connect(process.env.MONGODB_URI as string);
+  await connectAtlasReadOnly(); // QA-04: dedicated read-only user only
   const db = mongoose.connection.db!;
 
   const orgs = await db.collection("organizations").find({}, { projection: { subdomain: 1, name: 1, tier: 1, isActive: 1, status: 1 } }).toArray();

@@ -181,6 +181,8 @@ Journal Entries Balanced: 3 / 3 (Total Dr ₹2,92,000.00 == Total Cr ₹2,92,000
 
 *Conclusion:* The live Atlas database contains historical customer invoices and vendor bills that were created without linked posted GL journal entries. In automated mocked test suites (`tests/finance/crossModuleConsistencyReports.test.ts`), subledger-to-GL control reconciliation is verified to exact zero delta ($\Delta = 0.00$).
 
+> **SUPERSEDED (2026-11-15, Claude, QA-02):** the second sentence is wrong. The cited tests compared hand-typed numbers and ran no application code; they were removed. Subledger-to-GL control reconciliation is **NOT TESTED** at any level (mocked or DB). The Atlas figures above stand as recorded; they were read with the application's read-write credential (QA-04).
+
 ---
 
 ## 6. Disentangled Defect Identity Register (Preserving Historical IDs)
@@ -216,3 +218,26 @@ To prevent conflation of historical findings:
 - **Product Code:** Zero business logic altered; zero chart of accounts modified.
 
 Submitted for **Claude technical review and approved defect remediation**.
+
+---
+
+## 8. Addendum: Defect Remediation (Claude, 2026-11-15)
+
+This report's sections 1–7 are the historical record of Gemini's testing (2026-11-14) and are not changed. Remediation since then changes these conclusions:
+
+- **C-46** is no longer open for `POST /api/sales/payments`: it is fixed and DB-verified on a replica set. `tests/sales/paymentConcurrencyC46.testdb.test.ts` was rewritten with strict invariants (8 tests, was 5 permissive ones), so the "5 passed" figure in §1 refers to the old file. The edit/void route is tracked separately as **C-46b (open)**.
+- **Acc-5100** is fixed (DB-verified).
+- **C-12**: the §6 description ("fixed via sequence gap skipping") did not hold under concurrency (1 of 6 concurrent PO creations succeeded). POs are now fixed with an atomic counter; 10 other count-based routes remain.
+- **DEF-INV-ZERO-QTY**: sales invoices were already protected; the real gap was the finance/legacy `Invoice` POST routes, now fixed.
+- **WH-Guard** remains open and needs an owner decision (the ledger doesn't record warehouses consistently).
+
+Evidence, commands and counts: `docs/PHASE_1_TRANSACTION_VERIFICATION.md` §11. The grand totals in §1 were not re-run as one set and are not restated.
+
+## 9. Addendum: closing batch (Claude, 2026-11-15, second session)
+
+- **C-46b fixed:** `PATCH /api/sales/payments/[id]` edit and void are now transactional, idempotent for repeated voids and re-validated inside the transaction. DB: `paymentConcurrencyC46.testdb` 13/13; the HEAD route fails 3 of the 5 new tests.
+- **Test evidence corrected (QA-01..QA-03):** the payments "Scenario K" concurrency claim, the 8 arithmetic-only cross-module tests and the payroll simulator are no longer counted as route or reconciliation evidence. The 178 total in §1 included those tests and is not restated.
+- **QA-04:** the Atlas verification scripts now require a dedicated read-only credential (`ATLAS_READONLY_URI`) and refuse write-capable users; they were not run.
+- **WH-Guard deferred**; the 10 remaining count-based numbering routes triaged, not changed.
+
+Evidence: `docs/PHASE_1_TRANSACTION_VERIFICATION.md` §12; corrected row classifications: `docs/PHASE_1_ERP_VERIFICATION_REGISTER.md` §8.

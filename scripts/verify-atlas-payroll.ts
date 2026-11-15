@@ -2,10 +2,11 @@ import "dotenv/config";
 import dns from "node:dns";
 dns.setServers(["8.8.8.8", "1.1.1.1"]);
 import mongoose from "mongoose";
+import { connectAtlasReadOnly } from "./atlasReadOnly";
 
 async function main() {
-  console.log("Connecting read-only to MongoDB Atlas via process.env.MONGODB_URI...");
-  await mongoose.connect(process.env.MONGODB_URI as string);
+  console.log("Connecting to MongoDB Atlas with the read-only ATLAS_READONLY_URI user...");
+  await connectAtlasReadOnly(); // QA-04: dedicated read-only user only
   const db = mongoose.connection.db!;
   console.log("Connected successfully to DB:", db.databaseName);
 

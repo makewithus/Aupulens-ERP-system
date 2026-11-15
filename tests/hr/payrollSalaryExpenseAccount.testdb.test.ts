@@ -1,0 +1,135 @@
+/**
+ * Acc-5100: payroll approval picks the real Salary Expense account on the seeded charts, never account 5100 (COGS on
+ * the legacy chart), and refuses with nothing written when the account is missing or ambiguous.
+ * Disposable local MongoDB only; skipped unless QA_RUN_DB_TESTS=1.
+ */
+import { describe, it, expect, vi, beforeAll, afterAll } from "vitest";
+import mongoose from "mongoose";
+
+vi.mock("@/auth", () => ({ auth: vi.fn() }));
+vi.mock("@/lib/aiRuntime/runtime/safeEmit", () => ({ safeEmitEvent: vi.fn() }));
+
+import { auth } from "@/auth";
+import connectDB from "@/lib/db";
+import Account from "@/models/finance/Account";
+import JournalEntry from "@/models/finance/JournalEntry";
+import Payroll from "@/models/hr/Payroll";
+import { ensureChartOfAccounts } from "@/lib/accounting/coa-seeder";
+import { seedNewChartOfAccounts } from "@/lib/accounting/coa-feature-seeder";
+import { makeRequest } from "../accounting/_helpers/routeTestUtils";
+
+const run = process.env.QA_RUN_DB_TESTS === "1";
+const USER = new mongoose.Types.ObjectId().toString();
+let n = 0;
+
+async function workspace(charts: { legacy?: boolean; feature?: boolean }) {
+  const tenantId = `tenant-payroll-5100-${++n}`;
+  if (charts.legacy) await ensureChartOfAccounts(tenantId, USER);
+  if (charts.feature) await seedNewChartOfAccounts(tenantId, USER);
+  vi.mocked(auth).mockResolvedValue({ user: { id: USER, tenantId, role: "admin" } } as any);
+  return tenantId;
+}
+
+async function approve(tenantId: string) {
+  const p = await Payroll.create({
+    tenantId, payrollCode: `PAY-${new mongoose.Types.ObjectId()}`, status: "reviewed",
+    payrollPeriod: { month: 5, year: 2026, startDate: new Date("2026-05-01"), endDate: new Date("2026-05-31") },
+    totals: { totalGross: 50000, totalNet: 45000 },
+  });
+  const { PATCH } = await import("@/app/api/hr/payroll/[id]/route");
+  const res = await PATCH(
+    makeRequest(`http://localhost/api/hr/payroll/${p._id}`, { method: "PATCH", body: JSON.stringify({ status: "approved" }) }),
+    { params: Promise.resolve({ id: String(p._id) }) },
+  );
+  return { res, json: await res.json(), payrollId: p._id };
+}
+
+/** The accrual journal's debit and credit accounts. */
+async function accrual(tenantId: string) {
+  const je: any = await JournalEntry.findOne({ tenantId, "header.ref": /^PAY-/ }).lean();
+  const dr = je.lineIds.find((l: any) => l.debit > 0);
+  const cr = je.lineIds.find((l: any) => l.credit > 0);
+  return {
+    debit: (await Account.findById(dr.accountId).lean()) as any,
+    credit: (await Account.findById(cr.accountId).lean()) as any,
+    amounts: [dr.debit, cr.credit],
+  };
+}
+
+async function expectRefusedWithNothingWritten(tenantId: string, message: RegExp) {
+  const accountsBefore = await Account.countDocuments({ tenantId });
+  const { res, json, payrollId } = await approve(tenantId);
+  expect(res.status).toBe(400);
+  expect(json.error).toMatch(message);
+  expect(((await Payroll.findById(payrollId).lean()) as any).status).toBe("reviewed");
+  expect(await JournalEntry.countDocuments({ tenantId })).toBe(0);
+  expect(await Account.countDocuments({ tenantId })).toBe(accountsBefore);
+}
+
+describe.skipIf(!run)("payroll Salary Expense account selection (Acc-5100)", () => {
+  beforeAll(async () => {
+    await connectDB();
+    expect(mongoose.connection.name).toMatch(/^aupulens_test_/);
+    await Promise.all([Account.init(), JournalEntry.init(), Payroll.init()]);
+  }, 60_000);
+
+  afterAll(async () => {
+    expect(mongoose.connection.name).toMatch(/^aupulens_test_/);
+    await mongoose.connection.dropDatabase();
+  });
+
+  it("legacy chart: debits Salary Expense 5200, credits a liability, never touches COGS 5100", async () => {
+    const t = await workspace({ legacy: true });
+    const cogs: any = await Account.findOne({ tenantId: t, code: "5100" }).lean();
+    expect(cogs.name).toMatch(/Cost of Goods Sold/);
+    const { res } = await approve(t);
+    expect(res.status).toBe(200);
+    const { debit, credit, amounts } = await accrual(t);
+    expect(debit.code).toBe("5200");
+    expect(debit.account_type).toBe("expense");
+    expect(credit.internal_group).toBe("liability");
+    expect(amounts).toEqual([50000, 50000]);
+    expect(await Account.countDocuments({ tenantId: t, code: "5100" })).toBe(1);
+  });
+
+  it("feature chart only: debits 'Salaries and Employee Wages' and creates no 5100", async () => {
+    const t = await workspace({ feature: true });
+    const { res } = await approve(t);
+    expect(res.status).toBe(200);
+    const { debit, credit } = await accrual(t);
+    expect(debit.name).toBe("Salaries and Employee Wages");
+    expect(credit.name).toBe("Net Salary Payable");
+    expect(await Account.countDocuments({ tenantId: t, code: "5100" })).toBe(0);
+  });
+
+  it("both charts (a normal signup workspace): keeps the existing choice, Salary Expense 5200", async () => {
+    const t = await workspace({ legacy: true, feature: true });
+    const { res } = await approve(t);
+    expect(res.status).toBe(200);
+    expect((await accrual(t)).debit.code).toBe("5200");
+  });
+
+  it("missing Salary Expense: refused with a clear error, nothing written", async () => {
+    const t = await workspace({ legacy: true });
+    await Account.deleteOne({ tenantId: t, code: "5200" });
+    await expectRefusedWithNothingWritten(t, /Payroll accounting failed: no Salary Expense account found/);
+  });
+
+  it("ambiguous Salary Expense accounts: refused with a clear error, nothing written", async () => {
+    const t = await workspace({ legacy: true });
+    await Account.create({ tenantId: t, code: "5210", name: "Salary Expense - Admin", account_type: "expense", internal_group: "expense", createdBy: USER });
+    await expectRefusedWithNothingWritten(t, /more than one Salary Expense account matches/);
+  });
+
+  it("an account 5100 named 'Salary Expense' (old fallback) is never selected", async () => {
+    const t = await workspace({});
+    await Account.create({ tenantId: t, code: "5100", name: "Salary Expense", account_type: "expense", internal_group: "expense", createdBy: USER });
+    await Account.create({ tenantId: t, code: "Payroll-005", name: "Net Salary Payable", account_type: "liability_current", internal_group: "liability", createdBy: USER });
+    await expectRefusedWithNothingWritten(t, /no Salary Expense account found/);
+
+    await seedNewChartOfAccounts(t, USER);
+    const { res } = await approve(t);
+    expect(res.status).toBe(200);
+    expect((await accrual(t)).debit.name).toBe("Salaries and Employee Wages");
+  });
+});

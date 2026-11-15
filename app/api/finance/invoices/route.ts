@@ -179,6 +179,12 @@ export async function POST(req: Request) {
       );
     }
 
+    // DEF-INV-ZERO-QTY: a given quantity must be positive (an omitted one keeps the schema default of 1).
+    const badQuantity = (l: any) => l?.quantity != null && l.quantity !== "" && !(Number(l.quantity) > 0);
+    if ([].concat(body.invoiceLines ?? [], body.items ?? []).some(badQuantity)) {
+      return NextResponse.json({ error: "Quantity must be greater than zero" }, { status: 400 });
+    }
+
     const invoiceLines = body.invoiceLines?.length
       ? body.invoiceLines
       : (body.items || []).map((item: any) => ({

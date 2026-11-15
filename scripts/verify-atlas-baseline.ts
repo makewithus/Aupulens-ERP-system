@@ -1,12 +1,15 @@
 import "dotenv/config";
 import mongoose from "mongoose";
+import { connectAtlasReadOnly, pickReadOnlyUri } from "./atlasReadOnly";
 
 async function main() {
-  const uri = process.env.MONGODB_URI;
-  if (!uri) {
-    console.error("MONGODB_URI not found");
+  // QA-04: only the dedicated read-only credential; never the application's MONGODB_URI.
+  const picked = pickReadOnlyUri(process.env);
+  if ("error" in picked) {
+    console.error(picked.error);
     process.exit(1);
   }
+  const uri = picked.uri;
 
   // Parse URI safely without exposing user/pass
   const uriObj = new URL(uri.replace("mongodb+srv://", "https://").replace("mongodb://", "http://"));
@@ -19,7 +22,7 @@ async function main() {
   console.log(`ALLOW_LIVE_PAYMENTS: ${process.env.ALLOW_LIVE_PAYMENTS}`);
   console.log(`ADMIN_TENANT: ${process.env.ADMIN_TENANT}`);
 
-  await mongoose.connect(uri);
+  await connectAtlasReadOnly();
   const db = mongoose.connection.db!;
 
   const collections = (await db.listCollections().toArray()).map((c) => c.name).sort();

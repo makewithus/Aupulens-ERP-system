@@ -110,7 +110,7 @@ vi.mock("@/lib/sales/q2cSync", () => ({
 import { POST as postPayments } from "@/app/api/sales/payments/route";
 import { PATCH as patchPaymentById } from "@/app/api/sales/payments/[id]/route";
 
-describe("Module 5: Payments and Split-Payment Integrity (Scenarios A through K)", () => {
+describe("Module 5: Payments and Split-Payment Integrity (Scenarios A through K; mocked, no concurrency proof)", () => {
   const tenantId = "tenant-gamma";
   const user = { id: "user-gamma-1", tenantId, role: "finance" };
   const customerId = "654321654321654321654321";
@@ -144,6 +144,14 @@ describe("Module 5: Payments and Split-Payment Integrity (Scenarios A through K)
   it("Scenario A: Full payment using one method (₹11,800)", async () => {
     mockAuth.mockResolvedValueOnce({ user });
     const invoice = createMockInvoice();
+    mockSalesInvoiceFind.mockReturnValueOnce({
+      select: vi.fn().mockReturnValue({
+        lean: vi.fn().mockResolvedValueOnce([
+          { _id: invoice._id, number: invoice.number, status: invoice.status, totalAmount: 11800, payments: [] },
+        ]),
+      }),
+    });
+    // C-46: the route loads the invoices again inside the payment transaction.
     mockSalesInvoiceFind.mockReturnValueOnce({
       select: vi.fn().mockReturnValue({
         lean: vi.fn().mockResolvedValueOnce([
@@ -453,6 +461,14 @@ describe("Module 5: Payments and Split-Payment Integrity (Scenarios A through K)
         ]),
       }),
     });
+    // C-46: the route loads the invoices again inside the payment transaction.
+    mockSalesInvoiceFind.mockReturnValueOnce({
+      select: vi.fn().mockReturnValue({
+        lean: vi.fn().mockResolvedValueOnce([
+          { _id: invoice._id, number: invoice.number, status: "saved", totalAmount: 11800, payments: [] },
+        ]),
+      }),
+    });
 
     const createdPayment = new MockPaymentModel({
       _id: "pay-rollback-test",
@@ -491,42 +507,30 @@ describe("Module 5: Payments and Split-Payment Integrity (Scenarios A through K)
     });
     expect(mockPaymentDeleteOne).toHaveBeenCalledWith({
       _id: "pay-rollback-test",
+      tenantId,
     });
   });
 
-  // --- SCENARIO K: Concurrent payment attempts & overshooting guard ---
-  it("Scenario K: Concurrency balance protection prevents over-allocation under concurrent requests", async () => {
+  // --- SCENARIO K: second allocation above the remaining balance (validation only) ---
+  // QA-01 (2026-11-15): this used to be titled "Concurrency balance protection ... under concurrent requests", but it
+  // never called the payment route: it ran validateAllocationAmounts on an in-memory object with no await between
+  // check and push, so it could not fail and proved nothing about concurrency (the real race existed: C-46).
+  // Concurrency, rollback and persisted-state proof for payments is tests/sales/paymentConcurrencyC46.testdb.test.ts
+  // (real routes, replica set). What this test still checks: the allocation validator refuses ₹5,500 against ₹4,800.
+  it("Scenario K: allocation validator refuses a second payment above the remaining balance (no concurrency claim)", () => {
     const sharedInvoiceDoc = {
       _id: "654321654321654321654301",
       number: "INV-11800",
       totalAmount: 11800,
       payments: [] as { amount: number }[],
     };
-
-    // Simulated concurrent request processor with atomic balance checks
-    async function processPaymentRequest(requestedAmount: number) {
+    const apply = (requestedAmount: number) => {
       validateAllocationAmounts([{ invoiceId: sharedInvoiceDoc._id, amount: requestedAmount }], [sharedInvoiceDoc]);
       sharedInvoiceDoc.payments.push({ amount: requestedAmount });
-      return { success: true, paid: requestedAmount };
-    }
+    };
 
-    // Launch Request 1 (₹7,000) and Request 2 (₹5,500) concurrently via Promise.allSettled
-    const [res1, res2] = await Promise.allSettled([
-      processPaymentRequest(7000),
-      processPaymentRequest(5500),
-    ]);
-
-    // Request 1 succeeded
-    expect(res1.status).toBe("fulfilled");
-    if (res1.status === "fulfilled") {
-      expect(res1.value.paid).toBe(7000);
-    }
-
-    // Request 2 was rejected due to balance overrun
-    expect(res2.status).toBe("rejected");
-    if (res2.status === "rejected") {
-      expect(res2.reason.message).toMatch(/Invoice INV-11800 only has ₹4800\.00 outstanding, but ₹5500\.00 was applied/);
-    }
+    apply(7000);
+    expect(() => apply(5500)).toThrow(/Invoice INV-11800 only has ₹4800\.00 outstanding, but ₹5500\.00 was applied/);
 
     // Final balance is strictly preserved at ₹4,800.00 outstanding (₹7,000.00 paid)
     const totalPaid = sharedInvoiceDoc.payments.reduce((sum, p) => sum + p.amount, 0);

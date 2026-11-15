@@ -38,6 +38,19 @@ export async function getNextSequence(tenantId: string, prefix: string): Promise
   return counter!.seq;
 }
 
+/**
+ * Atomically reserves the next number of any counter `key`, never below `floor + 1`. Seeding a new counter from the
+ * existing count (C-12 POs, C-46 journals) keeps the current numbering; afterwards numbers are never reused.
+ */
+export async function getNextSequenceAtLeast(tenantId: string, key: string, floor: number): Promise<number> {
+  const counter = await Counter.findOneAndUpdate(
+    { tenantId, key },
+    [{ $set: { seq: { $add: [{ $max: [{ $ifNull: ["$seq", 0] }, floor] }, 1] } } }],
+    { upsert: true, new: true },
+  );
+  return counter!.seq;
+}
+
 export async function generateInvoiceNumber(
   tenantId: string,
   prefix?: string,

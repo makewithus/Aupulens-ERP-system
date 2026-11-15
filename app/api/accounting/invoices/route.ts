@@ -79,6 +79,11 @@ export async function POST(req: NextRequest) {
       accountId: line?.accountId,
     }));
 
+    // DEF-INV-ZERO-QTY: a given quantity must be positive (an omitted one keeps the schema default of 1).
+    if (invoiceLines.some((l: any) => l.quantity != null && l.quantity !== "" && !(Number(l.quantity) > 0))) {
+      return NextResponse.json({ error: "Quantity must be greater than zero" }, { status: 400 });
+    }
+
     const foreignPartner = await rejectForeignCustomer(body.partnerId, tenantId);
     if (foreignPartner) return foreignPartner;
     const foreignRef = await rejectForeignRecords([

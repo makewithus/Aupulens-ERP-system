@@ -19,6 +19,17 @@ vi.mock("@/models/finance/Invoice", () => ({
   },
 }));
 
+// C-12: PO numbers come from an atomic counter seeded with the count; same semantics, in memory.
+const poCounters = vi.hoisted(() => new Map<string, number>());
+vi.mock("@/lib/sales/invoiceNumbering", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/sales/invoiceNumbering")>()),
+  getNextSequenceAtLeast: async (tenantId: string, key: string, floor: number) => {
+    const next = Math.max(poCounters.get(`${tenantId}:${key}`) ?? 0, floor) + 1;
+    poCounters.set(`${tenantId}:${key}`, next);
+    return next;
+  },
+}));
+
 vi.mock("@/models/finance/PurchaseOrder", () => ({
   default: {
     findOne: vi.fn(),
@@ -495,6 +506,7 @@ describe("P1-05 Procurement Automated QA Audit (Mocked Route & Engine Verificati
   describe("Task F: C-12 — PO numbering", () => {
     it("F1: When an intermediate PO is deleted, the gap is NOT reused (next free sequence is selected)", async () => {
       const { POST } = await import("@/app/api/finance/purchase-orders/route");
+      poCounters.clear(); // a workspace whose POs were numbered by the old count-based code
 
       // Total count in year is 2 (e.g. PO/2026/0001 and PO/2026/0003 exist, PO/2026/0002 was deleted)
       vi.mocked(PurchaseOrder.countDocuments).mockResolvedValue(2);
@@ -523,8 +535,10 @@ describe("P1-05 Procurement Automated QA Audit (Mocked Route & Engine Verificati
       expect(json.order.name).toBe(`PO/${new Date().getFullYear()}/0004`);
     });
 
-    it("F2: When the latest/tail PO is deleted, the sequence reuses that deleted number", async () => {
+    it("F2: When the latest/tail PO is deleted, its number is NOT reused (C-12, 2026-11-15)", async () => {
       const { POST } = await import("@/app/api/finance/purchase-orders/route");
+      poCounters.clear();
+      poCounters.set(`${T}:po:${new Date().getFullYear()}`, 3); // 0001..0003 issued by the counter
 
       // 3 POs were created (0001, 0002, 0003). 0003 is deleted.
       // count is 2.
@@ -545,9 +559,9 @@ describe("P1-05 Procurement Automated QA Audit (Mocked Route & Engine Verificati
       const res = await POST(req);
       const json = await res.json();
 
-      // seq = count + 1 = 3. Since 0003 was deleted and does not exist in DB, it reuses PO/2026/0003!
+      // The counter already issued 0003; the deleted number is not handed out again.
       expect(res.status).toBe(201);
-      expect(json.order.name).toBe(`PO/${new Date().getFullYear()}/0003`);
+      expect(json.order.name).toBe(`PO/${new Date().getFullYear()}/0004`);
     });
   });
 

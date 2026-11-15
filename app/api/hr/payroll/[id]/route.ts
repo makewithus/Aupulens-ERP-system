@@ -11,6 +11,28 @@ import { VOUCHER_TYPE, DOCUMENT_STATUS } from "@/lib/constants/statuses";
 import { createPostedJournalEntry } from "@/lib/accounting/posting";
 import { assertTransactionNotLocked, TransactionLockError } from "@/lib/accounting/transactionLock";
 
+// Acc-5100: payroll never creates or guesses its expense account (the old fallback created code 5100, which is COGS on
+// the legacy chart). The existing match comes first (legacy "Salary Expense" 5200), then the feature chart's account.
+const SALARY_EXPENSE_NAMES = [/salary.*expense/i, /^salaries and employee wages$/i];
+
+async function findSalaryExpenseAccount(tenantId: string) {
+  for (const pattern of SALARY_EXPENSE_NAMES) {
+    const matches = ((await Account.find({ tenantId, name: { $regex: pattern } }).lean()) as any[]).filter(
+      (a) =>
+        a.code !== "5100" &&
+        a.account_type !== "expense_direct_cost" &&
+        a.internal_group !== "liability" &&
+        !/payable/i.test(a.name) &&
+        a.isActive !== false,
+    );
+    if (matches.length === 1) return matches[0];
+    if (matches.length > 1) {
+      throw new Error(`more than one Salary Expense account matches (${matches.map((a) => a.name).join(", ")}). Keep one, or rename the others.`);
+    }
+  }
+  throw new Error('no Salary Expense account found. Add an expense account named "Salary Expense".');
+}
+
 /** 403 when today's journal date is in a locked Accountant (or all) period; null when posting may proceed. */
 async function payrollLockRefusal(tenantId: string) {
   try {
@@ -308,27 +330,12 @@ export async function PATCH(
 
         // ── ACCOUNTING: Dr Salary Expense, Cr Salary Payable ──
         try {
-          let salaryExpenseAccount = await Account.findOne({
-            tenantId,
-            name: { $regex: /salary.*expense/i },
-          });
+          const salaryExpenseAccount = await findSalaryExpenseAccount(tenantId);
           let salaryPayableAccount = await Account.findOne({
             tenantId,
             name: { $regex: /salary.*payable/i },
           });
 
-          if (!salaryExpenseAccount) {
-            salaryExpenseAccount = await Account.create({
-              tenantId,
-              code: "5100",
-              name: "Salary Expense",
-              account_type: "expense",
-              internal_group: "expense",
-              reconcile: false,
-              tax_ids: [],
-              createdBy: session.user.id,
-            });
-          }
           if (!salaryPayableAccount) {
             salaryPayableAccount = await Account.create({
               tenantId,

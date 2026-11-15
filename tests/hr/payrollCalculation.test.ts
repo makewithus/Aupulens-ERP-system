@@ -67,8 +67,13 @@ describe("Employee Master Validation & Salary Data Integrity", () => {
   });
 });
 
-describe("Payroll Mathematical & Compensation Formulation", () => {
-  // Pure mathematical simulator replicating app/api/hr/payroll/[id]/route.ts
+// QA-03 (2026-11-15): everything below tests computeEmployeePay, a COPY of the payroll formula written inside this
+// test. It does not call app/api/hr/payroll/[id]/route.ts, so it cannot detect a change or bug in the route; it is
+// a specification check of the intended maths only (classification: arithmetic simulator, NOT route verification).
+// The real compute route is exercised by tests/hr/payrollStages.test.ts (proration, no-attendance, no negative net)
+// and the approve/disburse journals by tests/hr/payrollSalaryExpenseAccount.testdb.test.ts.
+describe("Payroll maths simulator (copy of the route formula; NOT route verification)", () => {
+  // Simulator copied from app/api/hr/payroll/[id]/route.ts (compute stage); keep in step by hand.
   function computeEmployeePay(params: {
     salary: {
       basic: number;
@@ -264,58 +269,8 @@ describe("Payroll Mathematical & Compensation Formulation", () => {
     expect(res.netSalary).toBe(0);
   });
 
-  describe("Payroll Double-Entry GL Ledger Balance & Deduction Clearing Mechanics", () => {
-    it("Accrual journal balances Dr Expense = Cr Payable = Gross; Settlement balances Dr Payable = Cr Bank = Net", () => {
-      const gross = 125000;
-      const deductions = 15000; // PF + ESI + PT + TDS
-      const net = gross - deductions; // 110000
-
-      // 1. Accrual Journal (Stage: Approved)
-      const accrualJournal = {
-        voucherType: "journal",
-        lines: [
-          { account: "5100 - Salary Expense", debit: gross, credit: 0 },
-          { account: "Payroll-005 - Net Salary Payable", debit: 0, credit: gross },
-        ],
-      };
-      const accrualDebitTotal = accrualJournal.lines.reduce((sum, l) => sum + l.debit, 0);
-      const accrualCreditTotal = accrualJournal.lines.reduce((sum, l) => sum + l.credit, 0);
-      expect(accrualDebitTotal).toBe(gross);
-      expect(accrualCreditTotal).toBe(gross);
-      expect(accrualDebitTotal - accrualCreditTotal).toBe(0); // Balanced!
-
-      // 2. Disbursement Settlement Journal (Stage: Disbursed)
-      const settlementJournal = {
-        voucherType: "payment",
-        lines: [
-          { account: "Payroll-005 - Net Salary Payable", debit: net, credit: 0 },
-          { account: "1010 - Bank Account", debit: 0, credit: net },
-        ],
-      };
-      const disbDebitTotal = settlementJournal.lines.reduce((sum, l) => sum + l.debit, 0);
-      const disbCreditTotal = settlementJournal.lines.reduce((sum, l) => sum + l.credit, 0);
-      expect(disbDebitTotal).toBe(net);
-      expect(disbCreditTotal).toBe(net);
-      expect(disbDebitTotal - disbCreditTotal).toBe(0); // Balanced!
-
-      // 3. Independent Verification: Settlement does NOT expense payroll a second time
-      const expenseImpact = accrualJournal.lines
-        .filter((l) => l.account.includes("Expense"))
-        .reduce((sum, l) => sum + l.debit - l.credit, 0);
-      const settlementExpenseImpact = settlementJournal.lines
-        .filter((l) => l.account.includes("Expense"))
-        .reduce((sum, l) => sum + l.debit - l.credit, 0);
-      expect(expenseImpact).toBe(125000);
-      expect(settlementExpenseImpact).toBe(0); // Settlement has ZERO P&L expense impact!
-
-      // 4. Trace Salary Payable Clearing T-Account:
-      // Opening balance: 0
-      // Accrual credit: +125,000 (total gross)
-      // Disbursement debit: -110,000 (total net paid to employees)
-      // Ending liability balance: 15,000 (open current liability for statutory deductions)
-      const salaryPayableCreditBalance = gross - net;
-      expect(salaryPayableCreditBalance).toBe(deductions); // Exactly equals 15,000 employee deductions
-    });
-  });
+  // QA-03 (2026-11-15): the "Double-Entry GL Ledger Balance" test was removed: it summed hand-typed journal lines
+  // (one labelled "5100 - Salary Expense", which is COGS on the legacy chart, see Acc-5100) and could not fail.
+  // Real payroll journals: tests/hr/payrollSalaryExpenseAccount.testdb.test.ts (DB).
 });
 

@@ -6,6 +6,7 @@ import connectDB from "@/lib/db";
 import PurchaseOrder from "@/models/finance/PurchaseOrder";
 import Customer from "@/models/sales/Customer";
 import Product from "@/models/inventory/Product";
+import { getNextSequenceAtLeast } from "@/lib/sales/invoiceNumbering";
 
 export async function GET(request: Request) {
   try {
@@ -127,10 +128,11 @@ export async function POST(request: Request) {
         },
       });
       const nameFor = (seq: number) => `PO/${year}/${seq.toString().padStart(4, "0")}`;
-      let seq = count + 1;
-      // C-12: deleted POs leave gaps, so count + 1 may already be taken. Skip to the next free number.
-      while (await PurchaseOrder.exists({ tenantId, name: nameFor(seq) })) seq++;
-      name = nameFor(seq);
+      // C-12: an atomic counter (seeded from the count) gives concurrent creations distinct numbers and never reuses a
+      // deleted one; the loop skips numbers already taken (older count-based numbering, manual names).
+      do {
+        name = nameFor(await getNextSequenceAtLeast(tenantId, `po:${year}`, count));
+      } while (await PurchaseOrder.exists({ tenantId, name }));
     }
 
     // Calculate totals if not provided or to ensure accuracy

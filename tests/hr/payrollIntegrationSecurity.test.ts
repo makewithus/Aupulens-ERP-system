@@ -76,6 +76,10 @@ vi.mock("@/models/finance/Account", () => ({
   default: {
     findOne: mockAccountFindOne,
     create: mockAccountCreate,
+    // Acc-5100: the Salary Expense account is chosen from all name matches (legacy chart: 5200).
+    find: ({ name }: any) => ({
+      lean: async () => [{ _id: "acc_exp_5200", code: "5200", name: "Salary Expense", account_type: "expense" }].filter((a) => name?.$regex?.test(a.name)),
+    }),
   },
 }));
 
@@ -461,7 +465,7 @@ describe("Module 9: Payroll & Compensation Verification", () => {
 
   // ── 4. Approval, Disbursement & Double-Entry Accounting ───────────────────────
   describe("Payroll Approval, Disbursement & GL Posting", () => {
-    it("Stage 4: reviewed -> approved creates Dr Salary Expense (5100) / Cr Salary Payable (Payroll-005) journal", async () => {
+    it("Stage 4: reviewed -> approved creates Dr Salary Expense (5200) / Cr Salary Payable (Payroll-005) journal", async () => {
       mockAuth.mockResolvedValue(mockSession("tenant-qa-1", "admin", "user_approver_1"));
       mockAssertTransactionNotLocked.mockResolvedValue(undefined); // not locked
 
@@ -515,7 +519,7 @@ describe("Module 9: Payroll & Compensation Verification", () => {
           }),
           lineIds: [
             expect.objectContaining({
-              accountId: "acc_exp_5100",
+              accountId: "acc_exp_5200",
               debit: 125000,
               credit: 0,
             }),

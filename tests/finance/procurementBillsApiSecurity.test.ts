@@ -61,6 +61,10 @@ const {
 
 vi.mock("@/auth", () => ({ auth: mockAuth }));
 vi.mock("@/lib/db", () => ({ default: vi.fn().mockResolvedValue(true) }));
+// C-12: PO numbers come from the atomic counter, seeded with the count (a fresh workspace starts at count + 1).
+vi.mock("@/lib/sales/invoiceNumbering", () => ({
+  getNextSequenceAtLeast: async (_tenantId: string, _key: string, floor: number) => floor + 1,
+}));
 
 vi.mock("@/models/finance/PurchaseOrder", () => ({
   default: {

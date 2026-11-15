@@ -95,12 +95,13 @@ export async function applyAllocationsToInvoices(params: {
   paymentDate: Date;
   mode: string;
   allocations: AllocationInput[];
+  tx?: PostingTx | null;
 }): Promise<void> {
-  const { tenantId, paymentId, paymentNumber, paymentDate, mode, allocations } = params;
+  const { tenantId, paymentId, paymentNumber, paymentDate, mode, allocations, tx = null } = params;
 
   for (const alloc of allocations) {
     if (!alloc.amount) continue;
-    const invoice = await (SalesInvoice as any).findOne({ _id: alloc.invoiceId, tenantId });
+    const invoice = await (SalesInvoice as any).findOne({ _id: alloc.invoiceId, tenantId }, null, { session: tx?.session ?? null });
     if (!invoice) continue; // invoice may have been deleted since the form loaded; skip rather than fail the whole payment
 
     invoice.payments.push({
@@ -117,10 +118,13 @@ export async function applyAllocationsToInvoices(params: {
       markedFullyPaid: invoice.markedFullyPaid,
       dueDate: invoice.dueDate,
     });
-    await invoice.save();
+    await invoice.save(tx ? { session: tx.session } : {});
 
     if (invoice.status === SALES_INVOICE_STATUS.PAID) {
-      await advanceSaleOrderOnInvoicePaid(tenantId, invoice._id);
+      // C-46: inside a transaction, only after commit, so an aborted attempt never advances the sale order.
+      const advance = () => advanceSaleOrderOnInvoicePaid(tenantId, invoice._id);
+      if (tx) tx.afterCommit.push(advance);
+      else await advance();
     }
   }
 }
@@ -130,8 +134,9 @@ export async function applyAllocationsToInvoices(params: {
  * pulls its tagged entries back out of every invoice's payments[] and
  * re-derives status. Used by void and by edit-then-resave.
  */
-export async function reverseAllocationsOnInvoices(tenantId: string, paymentId: string): Promise<void> {
-  const invoices = await (SalesInvoice as any).find({ tenantId, "payments.paymentId": paymentId });
+export async function reverseAllocationsOnInvoices(tenantId: string, paymentId: string, tx: PostingTx | null = null): Promise<void> {
+  // C-46b: sequential reads/writes on the transaction session when given (never parallel on one session).
+  const invoices = await (SalesInvoice as any).find({ tenantId, "payments.paymentId": paymentId }, null, { session: tx?.session ?? null });
 
   for (const invoice of invoices) {
     invoice.payments = invoice.payments.filter((p: any) => String(p.paymentId || "") !== String(paymentId));
@@ -142,7 +147,7 @@ export async function reverseAllocationsOnInvoices(tenantId: string, paymentId: 
       markedFullyPaid: invoice.markedFullyPaid,
       dueDate: invoice.dueDate,
     });
-    await invoice.save();
+    await invoice.save(tx ? { session: tx.session } : {});
   }
 }
 

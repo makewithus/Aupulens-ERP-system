@@ -49,7 +49,14 @@ vi.mock("@/models/finance/JournalEntry", () => ({
     countDocuments: mockJournalEntryCountDocuments,
     create: mockJournalEntryCreate,
     updateOne: mockJournalEntryUpdateOne,
+    // C-46: nextJournalEntryName skips names already taken; none are here.
+    exists: () => ({ session: () => Promise.resolve(null) }),
   },
+}));
+
+// C-46: journal numbers come from the atomic Counter.
+vi.mock("@/models/shared/Counter", () => ({
+  default: { findOneAndUpdate: vi.fn().mockResolvedValue({ seq: 1 }) },
 }));
 
 vi.mock("@/models/finance/Account", () => ({

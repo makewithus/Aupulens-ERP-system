@@ -1,5 +1,6 @@
 import type mongoose from "mongoose";
 import JournalEntry from "@/models/finance/JournalEntry";
+import { getNextSequenceAtLeast } from "@/lib/sales/invoiceNumbering";
 import {
   DOCUMENT_STATUS,
   VOUCHER_STATUS,
@@ -118,10 +119,15 @@ export async function nextJournalEntryName({
   }
 
   const count = await JournalEntry.countDocuments(countFilter).session(session);
-  return `${prefix}/${new Date().getFullYear()}/${String(count + 1).padStart(
-    4,
-    "0",
-  )}`;
+  // C-46: count + 1 alone gave concurrent postings the same name (E11000). The counter hands out distinct numbers
+  // atomically and outside any transaction (an aborted posting leaves a gap); seeding it with max(seq, count) keeps
+  // the existing numbering, and the loop skips names already taken (deleted journals, older numbering).
+  const key = `journal:${voucherType ? `vt:${voucherType}` : `jt:${journalType}`}`;
+  const year = new Date().getFullYear();
+  for (;;) {
+    const name = `${prefix}/${year}/${String(await getNextSequenceAtLeast(tenantId, key, count)).padStart(4, "0")}`;
+    if (!(await JournalEntry.exists({ tenantId, "header.name": name }).session(session))) return name;
+  }
 }
 
 export async function buildJournalEntryPayload(input: JournalPostingInput, session: mongoose.ClientSession | null = null) {

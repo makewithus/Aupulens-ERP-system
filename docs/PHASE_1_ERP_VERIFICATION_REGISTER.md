@@ -1,5 +1,7 @@
 # Phase 1 Core ERP Verification Register (Canonical)
 
+> **Read §8 first (2026-11-15):** rows PAY-11 (Module 5), PAY-06..PAY-11, PAY-15, PAY-22, PAY-23 (Module 9) and XMOD-02..XMOD-14 (Module 10) are SUPERSEDED: the tests behind them were arithmetic-only or a simulator, or describe the old 5100 behaviour. The rows below are kept unchanged as history.
+
 **Last updated:** 2026-11-13  
 **Branch:** `akshit-dev` @ `a156dcb7`  
 **Execution Mode:** Sequential verification (Module 0 through Module 10)  
@@ -361,3 +363,42 @@
    - **`C-12` (Canonical Procurement Defect):** PO count-based numbering after draft deletion (`countDocuments + 1`). Mitigated for POs in P1-05 via sequence gap skipping; remaining 11 routes preserved as documented limitations.
    - **`DEF-INV-ZERO-QTY` (Invoice Validation Defect):** Sales invoice schema permits line items with `qty: 0` unless blocked by UI/route validation. Documented limitation.
 6. **Atlas Historical Subledger Reconciliation:** Live Atlas cluster contains 353 historical sales invoices and 11 vendor bills created without linked GL journals (GL AR = ₹0.00, GL AP = ₹0.00; global AR delta = ₹20,61,100.00, global AP delta = ₹6,96,080.00). Subledger-to-GL reconciliation verified in automated mocked integration suites; downgraded/unsupported on Atlas historical data.
+
+---
+
+## 7. Phase 1 Defect Remediation (Claude, 2026-11-15)
+
+Full evidence: `docs/PHASE_1_TRANSACTION_VERIFICATION.md` §11. Disposable replica set `rs0` on `127.0.0.1:27183` (mongod 8.2.6); Atlas not connected; no Git writes; no deployment. Sections above are unchanged history.
+
+| ID | Original finding | Status (2026-11-15) | Evidence |
+|---|---|---|---|
+| C-46 | `POST /api/sales/payments` over-allocation race; journal-name E11000; partial failure left invoice rows | **FIXED**: one transaction with in-transaction invoice re-validation; atomic journal numbering | DB: `paymentConcurrencyC46.testdb` 8/8 (pre-fix 5 failed) |
+| C-46b | `/api/sales/payments/[id]` edit and void not atomic, same stale-balance validation | **OPEN** (needs approval) | Static |
+| Acc-5100 | Payroll created/used account 5100 (COGS) as Salary Expense | **FIXED**: 5200, then "Salaries and Employee Wages"; missing or ambiguous → 400, nothing written | DB: `payrollSalaryExpenseAccount.testdb` 6/6 (pre-fix 4 failed) |
+| WH-Guard | Stock guard is tenant-wide, not per warehouse | **OPEN, requires owner decision**: transfers, manufacturing and adjustments write `Stock` rows without a warehouse, so a per-warehouse check would refuse valid issues | Static |
+| C-12 | PO numbering reused after delete; P1-05 "fix" was count + skip loop | **FIXED for POs**: atomic counter, concurrent creates all succeed, no reuse. 10 other count-based routes OPEN | DB: `procurementMatching.testdb` 14/14 (pre-fix 2 failed) |
+| DEF-INV-ZERO-QTY | Zero-quantity invoice lines | **FIXED** on `/api/finance/invoices` and `/api/accounting/invoices` POST (they accepted 0 and negative); sales invoices were already protected (schema `min: 1` plus route validation) | DB: `invoiceZeroQuantity.testdb` 9/9 (pre-fix 4 failed) |
+
+## 8. Test-evidence corrections and closing batch (Claude, 2026-11-15, second session)
+
+Evidence: `docs/PHASE_1_TRANSACTION_VERIFICATION.md` §12. Rows above are unchanged history; this table supersedes them where listed.
+
+**Evidence classes used below:** Mocked = route or library called with mocked models · Arithmetic-only = no application code runs · Simulator = a copy of the logic inside the test · DB = real routes on the disposable replica set (persisted state checked) · Rollback = DB with an injected failure · NOT TESTED.
+
+| Row(s) | Original claim | Corrected status |
+|---|---|---|
+| PAY-11 (Module 5, Scenario K) | Concurrency balance protection | **SUPERSEDED (QA-01):** the test never called the route and could not fail. Now a validator-only check. Concurrency proof = `paymentConcurrencyC46.testdb` (DB + Rollback), C-46 and C-46b |
+| PAY-06..PAY-11 (Module 9) | Payroll net pay, proration, overtime "verified" | **Reclassified (QA-03): Simulator.** `payrollCalculation.test.ts` tests an in-test copy (`computeEmployeePay`), not the route. Real compute route: `payrollStages.test.ts` |
+| PAY-15 (Module 9) | Accrual journal Dr Salary Expense **5100** | **SUPERSEDED (Acc-5100):** payroll never posts to 5100; Salary Expense is 5200 or "Salaries and Employee Wages" (DB: `payrollSalaryExpenseAccount.testdb`) |
+| PAY-22, PAY-23 (Module 9) | 5100 fallback reproduced; P&L impact "proven" | **SUPERSEDED:** the fallback was removed (Acc-5100); the test now expects refusal. The P&L "proof" (Scenario 5 & 6) was arithmetic-only and was removed |
+| XMOD-02..XMOD-14 (Module 10) | Invoice/bill equations, AR/AP control reconciliation, GST split, PO quantities, GRNI, stock postings, reservations, payroll accrual/settlement | **SUPERSEDED (QA-02): Arithmetic-only**; the 8 tests were removed. **AR/AP subledger-to-GL reconciliation: NOT TESTED.** Related real coverage: `paymentConcurrencyC46.testdb` (payments vs invoice rows vs journals, DB), `procurementMatching.testdb` / `poMatchConcurrency.testdb` (PO quantities, DB), `stockQuantity.test` (on-hand vs reserved, real helpers) |
+| XMOD-15 and later (Module 10) | Trial balance, balance sheet, P&L, aged, GST, draft exclusion, tenant scoping | Unchanged: **Mocked** (real report routes, mocked models) |
+| Atlas inspection rows (ENV-01, AUTH-13, CRM-24, SALE-23, INV-24, PAY-16, ACC-12, PROC-19, INV-11/18, PAY-21) | "Read-only connection" | Results stand as recorded, but they were obtained with the application's **read-write** credential (read-only by convention only). Since QA-04 the scripts require `ATLAS_READONLY_URI` and refuse write-capable users; not re-run |
+
+| ID | Status (2026-11-15, second session) | Evidence |
+|---|---|---|
+| C-46b | **FIXED**: payment edit and void in one transaction, payment reloaded unchanged (409) or void no-op, invoices re-validated inside | DB + Rollback: `paymentConcurrencyC46.testdb` 13/13 (HEAD route fails 3 of the 5 new tests) |
+| QA-01..QA-03 | **FIXED** (tests and docs only) | Mocked runs pass; classifications above |
+| QA-04 | **FIXED in code** (scripts guarded); read-only Atlas user still to be created by the owner | Unit + source check: `tests/scripts/atlasReadOnly.test.ts` 5/5; scripts not run |
+| WH-Guard | **DEFERRED** (owner/GPT-6) | Static; requirements in transaction doc §12 E |
+| 10 count-based numbering routes | **OPEN**, triaged (3 financial-critical, 5 operational, 2 lower); none corrupts amounts | Static; transaction doc §12 D |

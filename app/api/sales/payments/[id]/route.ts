@@ -18,6 +18,8 @@ import "@/models/sales/Customer";
 import { SalesInvoice } from "@/models/sales/SalesInvoice";
 import JournalEntry from "@/models/finance/JournalEntry";
 import "@/models/finance/Account";
+import { runFinancialTransaction, reloadUnchanged, FinancialTransactionError } from "@/lib/accounting/financialTransaction";
+import type { PostingTx } from "@/lib/accounting/posting";
 
 const ZERO_PAYMENT_SNAPSHOT: CustomerPaymentSnapshot = {
   allocatedTotal: 0,
@@ -90,27 +92,42 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
       }
     };
 
+    // C-46b: void and edit run in one transaction (replica set). The payment is reloaded and must be unchanged since
+    // it was validated (409 otherwise; a repeated void is a no-op); invoices are re-validated inside it; invoice rows,
+    // journal and payment commit or roll back together. Concurrent requests write-conflict and are retried.
+    let transactional = false;
+    const savedPayment = async (write: (fresh: any, tx: PostingTx | null) => Promise<any>) => {
+      const result = await runFinancialTransaction(async (tx) => {
+        transactional = !!tx;
+        if (!tx) return write(payment, null);
+        const current: any = await Payment.findOne({ _id: id, tenantId }, null, { session: tx.session });
+        if (body.action === "void" && current?.status === PAYMENT_STATUS.VOID) return current;
+        return write(await reloadUnchanged(Payment as any, { _id: id, tenantId }, payment as any, tx), tx);
+      });
+      if (transactional) result.$session(null); // the session ended with the transaction
+      return NextResponse.json({ success: true, data: result });
+    };
+    const failure = (error: any) =>
+      NextResponse.json({ success: false, message: error.message }, { status: error instanceof FinancialTransactionError ? error.status : 400 });
+
     if (body.action === "void") {
       if (payment.status === PAYMENT_STATUS.PAID) {
         const refused = await lockRefusal([payment.paymentDate]);
         if (refused) return refused;
       }
-      if (payment.status === PAYMENT_STATUS.PAID) await reverseAllocationsOnInvoices(tenantId, String(payment._id));
-      payment.status = PAYMENT_STATUS.VOID;
       try {
-        // Posts a reversing entry (mirror-image of whatever was last
-        // posted) — never mutates the original journal entry.
-        await postCustomerPaymentJournal({
-          payment,
-          tenantId,
-          createdBy: session.user.id,
-          current: ZERO_PAYMENT_SNAPSHOT,
+        return await savedPayment(async (fresh, tx) => {
+          if (fresh.status === PAYMENT_STATUS.PAID) await reverseAllocationsOnInvoices(tenantId, String(fresh._id), tx);
+          fresh.status = PAYMENT_STATUS.VOID;
+          // Posts a reversing entry (mirror-image of whatever was last
+          // posted) — never mutates the original journal entry.
+          await postCustomerPaymentJournal({ payment: fresh, tenantId, createdBy: session.user.id, current: ZERO_PAYMENT_SNAPSHOT, tx });
+          await fresh.save(tx ? { session: tx.session } : {});
+          return fresh;
         });
       } catch (postingError: any) {
-        return NextResponse.json({ success: false, message: postingError.message }, { status: 400 });
+        return failure(postingError);
       }
-      await payment.save();
-      return NextResponse.json({ success: true, data: payment });
     }
 
     const amountReceived = body.amountReceived !== undefined ? Number(body.amountReceived) : payment.amountReceived;
@@ -137,100 +154,93 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
       ]);
       if (refused) return refused;
     }
-    let targetInvoices: { _id: any; number: string; status: string }[] = [];
-    if (wantsPaid && allocations.length) {
+    // C-46b: run once up front and again inside the transaction, against the invoices it then writes.
+    const invoiceIds = allocations.map((a: any) => a.invoiceId);
+    const loadAndCheckInvoices = async (txSession: any = null): Promise<{ invoices: any[]; problem: string | null }> => {
+      if (!wantsPaid || !allocations.length) return { invoices: [], problem: null };
       // Same guard as the create route: a draft/cancelled invoice's status
       // never auto-derives from resolveInvoiceStatus, so allowing it here
       // would silently attach a "paid" payment with no visible effect.
-      const invoiceIds = allocations.map((a: any) => a.invoiceId);
-      targetInvoices = await (SalesInvoice as any)
-        .find({ _id: { $in: invoiceIds }, tenantId, customerId: body.customerId || payment.customerId })
+      const invoices: any[] = await (SalesInvoice as any)
+        .find({ _id: { $in: invoiceIds }, tenantId, customerId: body.customerId || payment.customerId }, null, { session: txSession })
         .select("_id number status totalAmount payments taxes")
         .lean();
-      if (new Set(invoiceIds.map(String)).size !== invoiceIds.length || targetInvoices.length !== invoiceIds.length) return NextResponse.json({ success: false, message: "Select each invoice once and only for this customer." }, { status: 400 });
-      if (tdsAmount > 0 && targetInvoices.some((inv: any) => Number(inv.taxes?.tds) > 0)) return NextResponse.json({ success: false, message: "TDS is already recorded on an allocated invoice." }, { status: 400 });
-      const blocked = targetInvoices.find(
+      if (new Set(invoiceIds.map(String)).size !== invoiceIds.length || invoices.length !== invoiceIds.length) return { invoices, problem: "Select each invoice once and only for this customer." };
+      if (tdsAmount > 0 && invoices.some((inv: any) => Number(inv.taxes?.tds) > 0)) return { invoices, problem: "TDS is already recorded on an allocated invoice." };
+      const blocked = invoices.find(
         (inv: any) => inv.status === SALES_INVOICE_STATUS.DRAFT || inv.status === SALES_INVOICE_STATUS.CANCELLED,
       );
-      if (blocked) {
-        return NextResponse.json(
-          { success: false, message: `Invoice ${blocked.number} is ${blocked.status} and cannot receive a payment.` },
-          { status: 400 },
-        );
-      }
-      // This payment's own previous allocations were already reversed above
-      // (if it was previously paid), so `payments` here reflects every OTHER
+      if (blocked) return { invoices, problem: `Invoice ${blocked.number} is ${blocked.status} and cannot receive a payment.` };
+      // This payment's own rows are excluded, so `payments` reflects every OTHER
       // payment's contribution — exactly what's needed to validate the new
       // allocation amounts against each invoice's true remaining balance.
       try {
-        validateAllocationAmounts(allocations, targetInvoices.map((inv: any) => ({ ...inv, payments: (inv.payments || []).filter((p: any) => String(p.paymentId) !== String(payment._id)) })) as any);
+        validateAllocationAmounts(allocations, invoices.map((inv: any) => ({ ...inv, payments: (inv.payments || []).filter((p: any) => String(p.paymentId) !== String(payment._id)) })) as any);
       } catch (e: any) {
-        return NextResponse.json({ success: false, message: e.message }, { status: 400 });
+        return { invoices, problem: e.message as string };
       }
-    }
-
-    if (payment.status === PAYMENT_STATUS.PAID) await reverseAllocationsOnInvoices(tenantId, String(payment._id));
-    payment.customerId = body.customerId || payment.customerId;
-    payment.amountReceived = amountReceived;
-    payment.bankCharges = bankCharges;
-    payment.mode = body.mode || payment.mode;
-    payment.depositToAccountId = body.depositToAccountId || payment.depositToAccountId;
-    payment.reference = body.reference ?? payment.reference;
-    payment.taxDeducted = taxDeducted;
-    payment.tdsAccountId = taxDeducted ? body.tdsAccountId ?? payment.tdsAccountId : undefined;
-    payment.tdsAmount = tdsAmount;
-    payment.allocations = allocations;
-    payment.unusedAmount = unusedAmount;
-    payment.notes = body.notes ?? payment.notes;
-    payment.paymentDate = body.paymentDate ? new Date(body.paymentDate) : payment.paymentDate;
-    payment.status = wantsPaid ? PAYMENT_STATUS.PAID : PAYMENT_STATUS.DRAFT;
+      return { invoices, problem: null };
+    };
+    const precheck = await loadAndCheckInvoices();
+    if (precheck.problem) return NextResponse.json({ success: false, message: precheck.problem }, { status: 400 });
 
     // Reconcile the GL to this payment's new state — a no-op (idempotent)
     // if nothing allocation/charge/TDS-relevant actually changed, a full
     // reversal if going from paid back to draft, or a clean reclass entry
-    // if only the allocation mix shifted (e.g. previously-unused/excess
-    // amount now applied to a newly-added invoice).
-    //
-    // Journal posting and applying allocations to invoices must be
-    // all-or-nothing (see the same fix in the POST route above) — this used
-    // to save the payment (with the journal entry already posted) *before*
-    // applying allocations, so a failure there (e.g. a SalesInvoice
-    // validation error) left a committed "paid" payment with a posted
-    // journal entry while the invoice was never actually marked paid.
+    // if only the allocation mix shifted. Reversing the old invoice rows,
+    // posting and applying the new rows are all-or-nothing (C-46b).
     const allocatedTotal = allocations.reduce((acc: number, a: any) => acc + (Number(a.amount) || 0), 0);
     const journalEntryCountBefore = payment.journalEntryIds?.length || 0;
     try {
-      await postCustomerPaymentJournal({
-        payment,
-        tenantId,
-        createdBy: session.user.id,
-        current: wantsPaid
-          ? { allocatedTotal, unusedAmount, bankCharges, tdsAmount }
-          : ZERO_PAYMENT_SNAPSHOT,
-        invoiceNumbers: targetInvoices.map((inv) => inv.number),
-      });
+      return await savedPayment(async (fresh, tx) => {
+        const { invoices, problem } = tx ? await loadAndCheckInvoices(tx.session) : precheck;
+        if (problem) throw new FinancialTransactionError(problem, 400);
+        if (fresh.status === PAYMENT_STATUS.PAID) await reverseAllocationsOnInvoices(tenantId, String(fresh._id), tx);
+        fresh.customerId = body.customerId || fresh.customerId;
+        fresh.amountReceived = amountReceived;
+        fresh.bankCharges = bankCharges;
+        fresh.mode = body.mode || fresh.mode;
+        fresh.depositToAccountId = body.depositToAccountId || fresh.depositToAccountId;
+        fresh.reference = body.reference ?? fresh.reference;
+        fresh.taxDeducted = taxDeducted;
+        fresh.tdsAccountId = taxDeducted ? body.tdsAccountId ?? fresh.tdsAccountId : undefined;
+        fresh.tdsAmount = tdsAmount;
+        fresh.allocations = allocations;
+        fresh.unusedAmount = unusedAmount;
+        fresh.notes = body.notes ?? fresh.notes;
+        fresh.paymentDate = body.paymentDate ? new Date(body.paymentDate) : fresh.paymentDate;
+        fresh.status = wantsPaid ? PAYMENT_STATUS.PAID : PAYMENT_STATUS.DRAFT;
 
-      if (payment.status === PAYMENT_STATUS.PAID && allocations.length) {
-        await applyAllocationsToInvoices({
+        await postCustomerPaymentJournal({
+          payment: fresh,
           tenantId,
-          paymentId: String(payment._id),
-          paymentNumber: payment.paymentNumber,
-          paymentDate: payment.paymentDate,
-          mode: payment.mode,
-          allocations,
+          createdBy: session.user.id,
+          current: wantsPaid ? { allocatedTotal, unusedAmount, bankCharges, tdsAmount } : ZERO_PAYMENT_SNAPSHOT,
+          invoiceNumbers: invoices.map((inv) => inv.number),
+          tx,
         });
-      }
-
-      await payment.save();
+        if (fresh.status === PAYMENT_STATUS.PAID && allocations.length) {
+          await applyAllocationsToInvoices({
+            tenantId,
+            paymentId: String(fresh._id),
+            paymentNumber: fresh.paymentNumber,
+            paymentDate: fresh.paymentDate,
+            mode: fresh.mode,
+            allocations,
+            tx,
+          });
+        }
+        await fresh.save(tx ? { session: tx.session } : {});
+        return fresh;
+      });
     } catch (postingError: any) {
-      const newJournalEntryIds = (payment.journalEntryIds || []).slice(journalEntryCountBefore);
+      // shortcut: standalone dev mongod has no transactions; only the new journals are undone there (production refuses with 503).
+      const newJournalEntryIds = transactional ? [] : (payment.journalEntryIds || []).slice(journalEntryCountBefore);
       if (newJournalEntryIds.length) {
         await JournalEntry.deleteMany({ _id: { $in: newJournalEntryIds }, tenantId });
       }
-      return NextResponse.json({ success: false, message: postingError.message }, { status: 400 });
+      return failure(postingError);
     }
-
-    return NextResponse.json({ success: true, data: payment });
   } catch (error: any) {
     console.error("Payment PATCH error:", error);
     return NextResponse.json({ success: false, message: error.message }, { status: 500 });

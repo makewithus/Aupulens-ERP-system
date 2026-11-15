@@ -236,4 +236,29 @@ describe.skipIf(!run)("procurement matching and PO integrity (P1-05)", () => {
     const names = (await PurchaseOrder.find({ tenantId: T }).lean()).map((o) => o.name);
     expect(new Set(names).size).toBe(3);
   });
+
+  it("C-12: deleting the latest PO never lets its number be issued again", async () => {
+    const { POST } = await import("@/app/api/finance/purchase-orders/route");
+    const { DELETE } = await import("@/app/api/finance/purchase-orders/[id]/route");
+    const create = async () => (await (await POST(makeRequest("http://localhost/api/finance/purchase-orders", { method: "POST", body: JSON.stringify({ partnerId: String(partnerId), orderLines: [] }) }))).json()).order;
+    await create();
+    const latest = await create();
+    expect((await DELETE(makeRequest(`http://localhost/api/finance/purchase-orders/${latest._id}`, { method: "DELETE" }), params(latest._id))).status).toBe(200);
+    const next = await create();
+    expect(next.name).not.toBe(latest.name);
+  });
+
+  it("C-12: concurrent PO creations all succeed with distinct numbers", async () => {
+    const { POST } = await import("@/app/api/finance/purchase-orders/route");
+    const before = await PurchaseOrder.countDocuments({ tenantId: T });
+    const results = await Promise.all(
+      Array.from({ length: 6 }, () =>
+        POST(makeRequest("http://localhost/api/finance/purchase-orders", { method: "POST", body: JSON.stringify({ partnerId: String(partnerId), orderLines: [] }) })),
+      ),
+    );
+    expect(results.map((r) => r.status)).toEqual(Array(6).fill(201));
+    const names = (await PurchaseOrder.find({ tenantId: T }).lean()).map((o) => o.name);
+    expect(names).toHaveLength(before + 6);
+    expect(new Set(names).size).toBe(names.length);
+  });
 });

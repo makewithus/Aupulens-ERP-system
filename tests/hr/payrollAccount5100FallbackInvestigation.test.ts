@@ -5,6 +5,7 @@ const {
   mockAuth,
   mockPayrollFindOne,
   mockAccountFindOne,
+  mockAccountFind,
   mockAccountCreate,
   mockCreatePostedJournalEntry,
   mockAssertTransactionNotLocked,
@@ -12,6 +13,7 @@ const {
   mockAuth: vi.fn(),
   mockPayrollFindOne: vi.fn(),
   mockAccountFindOne: vi.fn(),
+  mockAccountFind: vi.fn(),
   mockAccountCreate: vi.fn(),
   mockCreatePostedJournalEntry: vi.fn(),
   mockAssertTransactionNotLocked: vi.fn(),
@@ -34,6 +36,7 @@ vi.mock("@/models/hr/Payroll", () => ({
 vi.mock("@/models/finance/Account", () => ({
   default: {
     findOne: mockAccountFindOne,
+    find: mockAccountFind,
     create: mockAccountCreate,
   },
 }));
@@ -75,230 +78,83 @@ describe("Payroll Account 5100 Fallback & Classification Investigation", () => {
     mockAssertTransactionNotLocked.mockResolvedValue(undefined);
   });
 
-  // ── Scenario 1: Tenant with standard Salary Expense account 5200 ─────────────
-  it("Scenario 1: Tenant with standard Salary Expense 5200 correctly binds to account 5200", async () => {
-    const doc = new MockPayrollDoc({
-      _id: "pr_scen_1",
-      tenantId: "tenant-scen-1",
-      payrollCode: "PR-SCEN-01",
-      status: "reviewed",
-      totals: { totalGross: 125000, totalDeductions: 15000, totalNet: 110000 },
-    });
+  // Acc-5100 (fixed 2026-11-15): scenarios 1-4 first reproduced the 5100 fallback; they now assert the fix. The route picks
+  // the Salary Expense account from all name matches (Account.find) and never creates one.
+  const approve = (id: string) =>
+    updatePayroll(makeReq(`http://localhost/api/hr/payroll/${id}`, { body: { status: "approved" } }), { params: Promise.resolve({ id }) });
+  const withAccounts = (accounts: any[]) => {
+    mockAccountFind.mockImplementation(({ name }: any) => ({ lean: async () => accounts.filter((a) => name.$regex.test(a.name)) }));
+    mockAccountFindOne.mockImplementation(({ name }: any) => accounts.find((a) => name?.$regex?.test(a.name)) || null);
+  };
+  const payrollDoc = (id: string) => {
+    const doc = new MockPayrollDoc({ _id: id, payrollCode: `PR-${id}`, status: "reviewed", totals: { totalGross: 125000, totalDeductions: 15000, totalNet: 110000 } });
     mockPayrollFindOne.mockResolvedValueOnce(doc);
+    return doc;
+  };
+  const PAYABLE = { _id: "acc_pay_p005", code: "Payroll-005", name: "Salary Payable", account_type: "liability_current", internal_group: "liability" };
+  const COGS = { _id: "acc_cogs_5100", code: "5100", name: "Cost of Goods Sold (COGS)", account_type: "expense_direct_cost" };
 
-    // Standard chart: Salary Expense is code 5200
-    mockAccountFindOne.mockImplementation(({ name }: any) => {
-      if (/salary.*expense/i.test(name?.$regex?.source || "")) {
-        return {
-          _id: "acc_standard_5200",
-          code: "5200",
-          name: "Salary Expense",
-          account_type: "expense",
-          internal_group: "expense",
-        };
-      }
-      if (/salary.*payable/i.test(name?.$regex?.source || "")) {
-        return {
-          _id: "acc_pay_p005",
-          code: "Payroll-005",
-          name: "Salary Payable",
-          account_type: "liability_current",
-        };
-      }
-      return null;
-    });
-
+  it("Scenario 1: standard chart binds to Salary Expense 5200", async () => {
+    payrollDoc("s1");
+    withAccounts([COGS, { _id: "acc_standard_5200", code: "5200", name: "Salary Expense", account_type: "expense" }, PAYABLE]);
     mockCreatePostedJournalEntry.mockResolvedValueOnce({ _id: "je_scen_1" });
-
-    const res = await updatePayroll(
-      makeReq("http://localhost/api/hr/payroll/pr_scen_1", { body: { status: "approved" } }),
-      { params: Promise.resolve({ id: "pr_scen_1" }) },
-    );
-
+    const res = await approve("s1");
     expect(res.status).toBe(200);
-    expect(mockAccountCreate).not.toHaveBeenCalled(); // No fallback needed
-    expect(mockCreatePostedJournalEntry).toHaveBeenCalledWith(
-      expect.objectContaining({
-        lineIds: expect.arrayContaining([
-          expect.objectContaining({
-            accountId: "acc_standard_5200",
-            debit: 125000,
-            credit: 0,
-          }),
-        ]),
-      }),
-    );
-  });
-
-  // ── Scenario 2: Tenant where Salary Expense account is missing ───────────────
-  it("Scenario 2: Tenant with missing Salary Expense triggers fallback creation of code 5100", async () => {
-    const doc = new MockPayrollDoc({
-      _id: "pr_scen_2",
-      tenantId: "tenant-scen-2",
-      payrollCode: "PR-SCEN-02",
-      status: "reviewed",
-      totals: { totalGross: 125000, totalDeductions: 15000, totalNet: 110000 },
-    });
-    mockPayrollFindOne.mockResolvedValueOnce(doc);
-
-    // Salary expense missing
-    mockAccountFindOne.mockImplementation(({ name }: any) => {
-      if (/salary.*expense/i.test(name?.$regex?.source || "")) {
-        return null; // Missing
-      }
-      if (/salary.*payable/i.test(name?.$regex?.source || "")) {
-        return { _id: "acc_pay_p005", code: "Payroll-005", name: "Salary Payable" };
-      }
-      return null;
-    });
-
-    // Fallback creates account with code 5100
-    mockAccountCreate.mockImplementation(async (payload: any) => {
-      return {
-        _id: "acc_created_fallback_5100",
-        ...payload,
-      };
-    });
-
-    mockCreatePostedJournalEntry.mockResolvedValueOnce({ _id: "je_scen_2" });
-
-    const res = await updatePayroll(
-      makeReq("http://localhost/api/hr/payroll/pr_scen_2", { body: { status: "approved" } }),
-      { params: Promise.resolve({ id: "pr_scen_2" }) },
-    );
-
-    expect(res.status).toBe(200);
-    // REPRODUCTION PROOF: Fallback hardcodes code: "5100" and name: "Salary Expense"
-    expect(mockAccountCreate).toHaveBeenCalledWith(
-      expect.objectContaining({
-        code: "5100",
-        name: "Salary Expense",
-        account_type: "expense",
-        internal_group: "expense",
-      }),
-    );
-    expect(mockCreatePostedJournalEntry).toHaveBeenCalledWith(
-      expect.objectContaining({
-        lineIds: expect.arrayContaining([
-          expect.objectContaining({
-            accountId: "acc_created_fallback_5100",
-            debit: 125000,
-            credit: 0,
-          }),
-        ]),
-      }),
-    );
-  });
-
-  // ── Scenario 3: Differently named account ("Salaries and Employee Wages") ────
-  it("Scenario 3: Tenant with account named 'Salaries and Employee Wages' fails regex match and creates duplicate 5100", async () => {
-    const doc = new MockPayrollDoc({
-      _id: "pr_scen_3",
-      tenantId: "tenant-scen-3",
-      payrollCode: "PR-SCEN-03",
-      status: "reviewed",
-      totals: { totalGross: 125000, totalDeductions: 15000, totalNet: 110000 },
-    });
-    mockPayrollFindOne.mockResolvedValueOnce(doc);
-
-    // Feature seeder account name: "Salaries and Employee Wages" (does not match /salary.*expense/i)
-    const existingAccounts = [
-      { _id: "acc_wages_5210", code: "5210", name: "Salaries and Employee Wages", account_type: "expense" },
-      { _id: "acc_pay_p005", code: "Payroll-005", name: "Salary Payable", account_type: "liability_current" },
-    ];
-
-    mockAccountFindOne.mockImplementation(({ name }: any) => {
-      const regex = name?.$regex;
-      if (!regex) return null;
-      return existingAccounts.find((a) => regex.test(a.name)) || null;
-    });
-
-    mockAccountCreate.mockImplementation(async (payload: any) => ({
-      _id: "acc_created_dup_5100",
-      ...payload,
+    expect(mockAccountCreate).not.toHaveBeenCalled();
+    expect(mockCreatePostedJournalEntry).toHaveBeenCalledWith(expect.objectContaining({
+      lineIds: [
+        expect.objectContaining({ accountId: "acc_standard_5200", debit: 125000, credit: 0 }),
+        expect.objectContaining({ accountId: "acc_pay_p005", debit: 0, credit: 125000 }),
+      ],
     }));
-
-    mockCreatePostedJournalEntry.mockResolvedValueOnce({ _id: "je_scen_3" });
-
-    const res = await updatePayroll(
-      makeReq("http://localhost/api/hr/payroll/pr_scen_3", { body: { status: "approved" } }),
-      { params: Promise.resolve({ id: "pr_scen_3" }) },
-    );
-
-    expect(res.status).toBe(200);
-    // Because "Salaries and Employee Wages" does not contain "expense", regex failed to match
-    // and route created a duplicate code 5100 "Salary Expense"
-    expect(mockAccountCreate).toHaveBeenCalledWith(
-      expect.objectContaining({
-        code: "5100",
-        name: "Salary Expense",
-      }),
-    );
   });
 
-  // ── Scenario 4: Tenant with existing COGS account 5100 ────────────────────────
-  it("Scenario 4: Tenant with existing COGS 5100 experiences duplicate code collision if fallback fires", async () => {
-    const doc = new MockPayrollDoc({
-      _id: "pr_scen_4",
-      tenantId: "tenant-scen-4",
-      payrollCode: "PR-SCEN-04",
-      status: "reviewed",
-      totals: { totalGross: 125000, totalDeductions: 15000, totalNet: 110000 },
-    });
-    mockPayrollFindOne.mockResolvedValueOnce(doc);
-
-    // Tenant has COGS (5100), but no account matching /salary.*expense/i
-    mockAccountFindOne.mockImplementation(({ name }: any) => {
-      if (/salary.*expense/i.test(name?.$regex?.source || "")) return null;
-      if (/salary.*payable/i.test(name?.$regex?.source || "")) {
-        return { _id: "acc_pay_p005", code: "Payroll-005", name: "Salary Payable" };
-      }
-      return null;
-    });
-
-    // When Account.create({ code: "5100", ... }) runs in MongoDB with unique index on { tenantId, code },
-    // it rejects with MongoServerError E11000 duplicate key error.
-    mockAccountCreate.mockRejectedValueOnce(
-      new Error("E11000 duplicate key error collection: accounts index: tenantId_1_code_1 dup key: { tenantId: 'tenant-scen-4', code: '5100' }"),
-    );
-
-    const res = await updatePayroll(
-      makeReq("http://localhost/api/hr/payroll/pr_scen_4", { body: { status: "approved" } }),
-      { params: Promise.resolve({ id: "pr_scen_4" }) },
-    );
-
-    // Payroll approval fails with HTTP 400 because account creation threw duplicate code error
+  it("Scenario 2: missing Salary Expense is refused with a clear error; no account is created", async () => {
+    const doc = payrollDoc("s2");
+    withAccounts([PAYABLE]);
+    const res = await approve("s2");
     expect(res.status).toBe(400);
-    const body = await res.json();
-    expect(body.error).toContain("Payroll accounting failed");
-    expect(body.error).toContain("E11000 duplicate key error");
+    expect((await res.json()).error).toContain("no Salary Expense account found");
+    expect(mockAccountCreate).not.toHaveBeenCalled();
+    expect(mockCreatePostedJournalEntry).not.toHaveBeenCalled();
+    expect(doc.save).not.toHaveBeenCalled();
   });
 
-  // ── Scenario 5 & 6: Report classification impact (Direct vs Operating Expense) ─
-  it("Scenario 5 & 6: Documents P&L classification impact when code 5100 is shared vs separated", () => {
-    // Under standard Chart of Accounts:
-    // 5100 is "expense_direct_cost" (COGS)
-    // 5200 is "expense" (Salary Expense)
-    const revenue = 500000;
-    const cogsValue = 200000;
-    const salaryValue = 125000;
-    const otherExpenses = 50000;
-
-    // Case A: Correct separation (5100 = COGS, 5200 = Salaries)
-    const grossProfitA = revenue - cogsValue; // 300,000
-    const operatingExpensesA = salaryValue + otherExpenses; // 175,000
-    const netProfitA = grossProfitA - operatingExpensesA; // 125,000
-
-    // Case B: Fallback conflation (5100 includes both COGS and Salaries as direct costs)
-    const conflatedDirectCostB = cogsValue + salaryValue; // 325,000
-    const grossProfitB = revenue - conflatedDirectCostB; // 175,000 (Deflated by ₹125,000!)
-    const operatingExpensesB = otherExpenses; // 50,000 (Understated by ₹125,000!)
-    const netProfitB = grossProfitB - operatingExpensesB; // 125,000 (Mathematically identical)
-
-    // Mathematical assertions
-    expect(netProfitA).toBe(netProfitB); // Bottom-line invariant holds
-    expect(grossProfitA - grossProfitB).toBe(salaryValue); // Gross profit is distorted by exactly salaryValue
-    expect(operatingExpensesA - operatingExpensesB).toBe(salaryValue); // Operating expenses understated by salaryValue
+  it("Scenario 3: 'Salaries and Employee Wages' (feature chart) is selected; no 5100 is created", async () => {
+    payrollDoc("s3");
+    withAccounts([{ _id: "acc_wages", code: "SYS-1", name: "Salaries and Employee Wages" }, PAYABLE]);
+    mockCreatePostedJournalEntry.mockResolvedValueOnce({ _id: "je_scen_3" });
+    const res = await approve("s3");
+    expect(res.status).toBe(200);
+    expect(mockAccountCreate).not.toHaveBeenCalled();
+    expect(mockCreatePostedJournalEntry.mock.calls[0][0].lineIds[0]).toMatchObject({ accountId: "acc_wages", debit: 125000 });
   });
+
+  it("Scenario 4: with only COGS 5100 (even one named Salary Expense) payroll is refused, never posted to 5100", async () => {
+    payrollDoc("s4");
+    withAccounts([COGS, { _id: "acc_old_fallback", code: "5100", name: "Salary Expense", account_type: "expense" }, PAYABLE]);
+    const res = await approve("s4");
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toContain("Payroll accounting failed");
+    expect(mockAccountCreate).not.toHaveBeenCalled();
+    expect(mockCreatePostedJournalEntry).not.toHaveBeenCalled();
+  });
+
+  it("Scenario 4b: two matching Salary Expense accounts are refused as ambiguous", async () => {
+    payrollDoc("s4b");
+    withAccounts([
+      { _id: "a1", code: "5200", name: "Salary Expense", account_type: "expense" },
+      { _id: "a2", code: "5210", name: "Salary Expense - Admin", account_type: "expense" },
+      PAYABLE,
+    ]);
+    const res = await approve("s4b");
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toContain("more than one Salary Expense account matches");
+    expect(mockCreatePostedJournalEntry).not.toHaveBeenCalled();
+  });
+
+  // QA-03 (2026-11-15): "Scenario 5 & 6" was removed. It ran no application code (P&L arithmetic on typed numbers),
+  // so it could not fail. The real guarantee that 5100 is never payroll Salary Expense is Scenario 4 above (route,
+  // mocked) and tests/hr/payrollSalaryExpenseAccount.testdb.test.ts (route, DB).
 });
 
