@@ -7,6 +7,7 @@ import Customer from "@/models/sales/Customer";
 import Product from "@/models/inventory/Product"; // Ensure model registration
 import { DOCUMENT_STATUS } from "@/lib/constants/statuses";
 import { dropFields, STOCK_TRANSFER_SERVER_FIELDS } from "@/lib/api/editableFields";
+import { nextDocumentName } from "@/lib/sales/invoiceNumbering";
 
 export async function GET(req: NextRequest) {
   try {
@@ -110,10 +111,8 @@ export async function POST(req: NextRequest) {
     if (!body.header.name) {
       const prefix =
         body.header.operationType === "incoming" ? "WH/IN/" : "WH/OUT/";
-      const count = await StockTransfer.countDocuments({
-        "header.operationType": body.header.operationType,
-      });
-      body.header.name = `${prefix}${String(count + 1).padStart(5, "0")}`;
+      // NUM-10: was a count across ALL tenants (no tenantId) plus 1; reused numbers after a delete (unique name).
+      body.header.name = await nextDocumentName(StockTransfer, tenantId, "header.name", prefix, 5);
     }
 
     // MA-8: a transfer starts as a draft; GRN, stock and finance steps happen through the PATCH status transitions.

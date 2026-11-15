@@ -3,6 +3,7 @@ import { requireTenantId } from "@/lib/auth/requireTenantId";
 import { auth } from "@/auth";
 import connectDB from "@/lib/db";
 import StockTransfer from "@/models/inventory/StockTransfer";
+import { nextDocumentName } from "@/lib/sales/invoiceNumbering";
 import Customer from "@/models/sales/Customer";
 
 export async function GET(req: NextRequest) {
@@ -115,11 +116,7 @@ export async function POST(req: NextRequest) {
     // Auto-generate return name (WH/RET/00001)
     if (!body.header.name) {
       const prefix = "WH/RET/";
-      const count = await StockTransfer.countDocuments({
-        tenantId,
-        "header.name": { $regex: /^WH\/RET\// },
-      });
-      body.header.name = `${prefix}${String(count + 1).padStart(5, "0")}`;
+      body.header.name = await nextDocumentName(StockTransfer, tenantId, "header.name", prefix, 5); // NUM-10
     }
 
     const transfer = await StockTransfer.create({

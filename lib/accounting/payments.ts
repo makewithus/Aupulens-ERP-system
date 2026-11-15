@@ -339,7 +339,11 @@ async function resolveAccountByCode(tenantId: string, code: string, label: strin
 }
 
 async function resolveReceivableAccountForPosting(tenantId: string) {
-  const account = await getDefaultAccount({ tenantId, accountType: "asset_receivable" });
+  // REC-01a (Phase 2): sales invoices debit code 1200 (salesInvoicePosting.ts), so receipts must credit the same account.
+  // A find by account_type alone returned whichever receivable account came first, splitting AR across two accounts.
+  const account =
+    (await Account.findOne({ tenantId, code: "1200", account_type: "asset_receivable" })) ??
+    (await getDefaultAccount({ tenantId, accountType: "asset_receivable" }));
   if (!account) {
     throw new Error("Accounts Receivable account not found in Chart of Accounts. Configure it before posting this payment.");
   }

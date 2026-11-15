@@ -6,9 +6,11 @@ import { SalesInvoice } from "@/models/sales/SalesInvoice";
 import Payment from "@/models/sales/Payment";
 import Account from "@/models/finance/Account";
 import { generatePaymentNumber } from "@/lib/sales/paymentNumbering";
-import { validateAllocations, applyAllocationsToInvoices } from "@/lib/sales/paymentAllocation";
+import { validateAllocations, validateAllocationAmounts, applyAllocationsToInvoices } from "@/lib/sales/paymentAllocation";
 import { postCustomerPaymentJournal } from "@/lib/accounting/payments";
-import { PAYMENT_STATUS, PAYMENT_TYPE } from "@/lib/constants/statuses";
+import { PAYMENT_STATUS, PAYMENT_TYPE, SALES_INVOICE_STATUS } from "@/lib/constants/statuses";
+import { runFinancialTransaction } from "@/lib/accounting/financialTransaction";
+import JournalEntry from "@/models/finance/JournalEntry";
 import * as xlsx from "xlsx";
 import { validateSpreadsheetFile } from "@/lib/utils/fileValidation";
 
@@ -126,7 +128,7 @@ export async function POST(request: Request) {
             continue;
           }
 
-          const payment = await Payment.create({
+          const fields = {
             tenantId,
             customerId: customer._id,
             paymentNumber,
@@ -143,32 +145,45 @@ export async function POST(request: Request) {
             status: PAYMENT_STATUS.PAID,
             paymentType: PAYMENT_TYPE.INVOICE_PAYMENT,
             notes,
-          });
+          };
 
+          // PAY-IMP (Phase 2): same rules as POST /api/sales/payments (C-46). The invoice is re-read inside one
+          // transaction, a draft/cancelled invoice or an amount above its outstanding balance refuses the row, and
+          // Payment, receipt journal and invoice row commit or roll back together.
+          let created: any = null;
+          let transactional = false;
           try {
-            await postCustomerPaymentJournal({
-              payment,
-              tenantId,
-              createdBy: session.user.id,
-              current: { allocatedTotal: paymentAmount, unusedAmount, bankCharges, tdsAmount: 0 },
-              invoiceNumbers: [invoice.number],
+            await runFinancialTransaction(async (tx) => {
+              transactional = !!tx;
+              const txSession = tx?.session ?? null;
+              const current: any = await (SalesInvoice as any).findOne({ _id: invoice._id, tenantId }, null, { session: txSession }).lean();
+              if (!current || current.status === SALES_INVOICE_STATUS.DRAFT || current.status === SALES_INVOICE_STATUS.CANCELLED) {
+                throw new Error(`Invoice ${invoice.number} is ${current?.status ?? "missing"} and cannot receive a payment.`);
+              }
+              validateAllocationAmounts(allocations, [current]);
+              const payment = tx ? (await Payment.create([fields], { session: txSession }))[0] : await Payment.create(fields);
+              created = payment;
+              await postCustomerPaymentJournal({
+                payment,
+                tenantId,
+                createdBy: session.user.id,
+                current: { allocatedTotal: paymentAmount, unusedAmount, bankCharges, tdsAmount: 0 },
+                invoiceNumbers: [invoice.number],
+                tx,
+              });
+              await payment.save(tx ? { session: txSession } : {});
+              await applyAllocationsToInvoices({ tenantId, paymentId: String(payment._id), paymentNumber, paymentDate, mode, allocations, tx });
             });
-            await payment.save();
           } catch (postingError: any) {
-            await Payment.deleteOne({ _id: payment._id });
+            // shortcut: standalone dev mongod has no transactions; undo by hand there (production refuses with 503).
+            if (!transactional && created) {
+              if (created.journalEntryIds?.length) await JournalEntry.deleteMany({ _id: { $in: created.journalEntryIds }, tenantId });
+              await Payment.deleteOne({ _id: created._id, tenantId });
+            }
             errors.push({ row: rowNumber, message: postingError.message });
             skipped++;
             continue;
           }
-
-          await applyAllocationsToInvoices({
-            tenantId,
-            paymentId: String(payment._id),
-            paymentNumber,
-            paymentDate,
-            mode,
-            allocations,
-          });
         } else {
           // No invoice number given or invoice not found: still a real
           // recorded payment — the money was received, just not yet applied.

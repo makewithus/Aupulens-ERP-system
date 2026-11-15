@@ -703,3 +703,206 @@ DB env: `QA_DISPOSABLE_MONGO_PORT=27183 QA_RUN_DB_TESTS=1 MONGODB_URI=mongodb://
 | `npx eslint` on the changed source, script and test files | clean |
 
 Reused, not rerun (implementation unchanged since §11): journal numbering, Acc-5100, C-12, DEF-INV-ZERO-QTY; the fail-point suites `billPaymentAtomicity` and `invoiceSplitPaymentAtomicity` (they don't import the changed files). Not run: the full DB set, the full repository suite, the consolidated 178 set; `payrollStages.test.ts` (unchanged, reused as the real compute-route reference).
+
+---
+
+## 13. Phase 2: regression and reliability (Claude, 2026-11-15)
+
+Base: commit `442fcea1` (Phase 1). Environment: disposable replica set `rs0`, `127.0.0.1:27183`, mongod 8.2.6; isolation checked (writable primary, only admin/config/local); stopped and data deleted after. Atlas not connected; no Git writes; no deployment; no AI calls.
+
+### A. Critical workflows, coverage and gaps
+
+Evidence classes: Mocked · DB (real routes, persisted state) · Rollback (DB + injected failure) · Static · NOT TESTED.
+
+| Workflow (modules) | Existing evidence | Phase 2 result / remaining gap |
+|---|---|---|
+| Quote → invoice → payment → GL (sales, finance) | DB: `quoteInvoiceTransaction`, `invoiceSplitPayments`, `invoiceSplitPaymentAtomicity`, `paymentConcurrencyC46` (create, edit, void) | **Gap found and fixed:** payment import and excess import (B). AR subledger-to-GL reconciliation: NOT TESTED |
+| PO → receipt → bill → pay (procurement, inventory, finance) | DB: `procurementMatching`, `poMatchConcurrency`, `billPaymentAtomicity`, `billPostingResidual`, `billPaymentFields` | **Gap found and fixed:** bill numbering blocked after a delete (C). AP reconciliation: NOT TESTED |
+| Stock receipts, deliveries, transfers, returns, adjustments (inventory) | DB: `stockOnHand`, `stockTransferServerFields`, `periodLockPostingPaths` | **Fixed:** transfer/return/GRN/stock-move numbering (C), including a transfer count across all tenants. Open: WH-Guard (deferred), C-09 (sale-order shipping writes no ledger row; deferred) |
+| Manufacturing orders, BOMs | Mocked only | **Fixed:** MO and BOM numbering (C). Open: C-10 (no stock guard or accounting on issue/finish; deferred, D-04) |
+| Payroll compute → approve → disburse (hr, finance) | DB: `payrollStages`, `payrollSalaryExpenseAccount`, period-lock C-36 case | No new gap. Open: C-48 (accrual credits gross to one payable; deferred) |
+| Period locks (all posting paths) | DB: `periodLockPostingPaths` | No new gap |
+| Tenant isolation | DB: `tenantRoutes`, tenant ownership guard in all DB suites; AI `tenantScopeScan` | **Static scan (Phase 2):** all `findById*` and `_id`-only filters in `app/api` reviewed: each is re-checked for tenant, global, or token-authorised (public invoice, webhook, migration worker lock). One defect: transfer numbering counted every tenant's transfers (fixed, C) |
+| RBAC / module gates | Mocked: `moduleGate`, `aiRoleRouting`; DB: `legacyAccountingSecurity` | Not re-audited (no new evidence of a gap) |
+| AI permissions | Mocked: `commandAccess`, refused actions, `tenantScopeScan`; AI actions create no payments (grep) | Not re-audited. R-12 (AI Runtime execute tools) stays Phase 4 |
+
+### B. PAY-IMP: payment import and excess-payment import (**fixed**)
+
+| | |
+|---|---|
+| Defect (code read, then DB) | `POST /api/sales/payments/import/execute` never checked the invoice's outstanding balance: a ₹6,000 row on an invoice with ₹3,000 due was applied in full (over-allocation, no concurrency needed); re-importing a file paid invoices twice; draft and cancelled invoices were accepted. Payment, journal and invoice row were separate writes (a failure while writing the invoice left a paid Payment and a journal). `import-excess/execute` blocked only draft/paid invoices (cancelled accepted) and never checked what was still due on a partly paid invoice; journal, payment save and invoice row were separate writes. |
+| Fix | One `runFinancialTransaction` per invoice row, same rules as `POST /api/sales/payments` (C-46): the invoice (and for excess, the source payment) is re-read with the session; draft/cancelled (and for excess, paid) invoices, an amount above the outstanding balance, or a source payment without enough unused amount refuse the row (reported in `errors`, as before for invalid rows); Payment, receipt journal (`tx`) and invoice row (`applyAllocationsToInvoices({ tx })`) commit or roll back together. Rows without an invoice (unapplied payments) and the retainer import are unchanged. |
+| Files | `app/api/sales/payments/import/execute/route.ts`, `app/api/sales/payments/import-excess/execute/route.ts` |
+| Tests (new `tests/finance/phase2Reliability.testdb.test.ts`) | second row above the balance refused; the same file imported twice concurrently allocates at most the total; injected invoice-save failure rolls back payment, journal and invoice; excess above the outstanding balance refused, a fitting amount applied (invoice paid, unused reduced). Each checks persisted state (invoice rows = payment allocations, never above the total). |
+| Pre-fix (HEAD routes) | all 4 fail |
+
+### C. NUM-10: document numbering (**fixed for 7 of 10 routes**)
+
+| | |
+|---|---|
+| Defect (code read, then DB) | `count + 1` numbering. Where the name is unique per tenant (bills `{tenantId, name}`, transfers/returns `{tenantId, header.name}`, stock moves `{tenantId, reference}`, BOMs `{tenantId, bomNumber}`) and drafts can be deleted, deleting any record except the latest made every later creation collide with the latest one, **blocking that document type** (bills: for the rest of the month). Concurrent creations collided. MO names and GRNs have no unique index, so they got **duplicate** numbers. The transfer route's count had **no `tenantId`**: numbers depended on every workspace's transfers. |
+| Fix | Bills: C-12 pattern, `getNextSequenceAtLeast(tenantId, "bill:<yy>-<mm>", count)` plus a skip loop. Transfers, returns, GRN, stock moves, MOs, BOMs: new `nextDocumentName(model, tenantId, field, prefix, pad)` in `lib/sales/invoiceNumbering.ts`: atomic counter seeded from the highest number already used with that prefix in the tenant (keeps numbering monotonic), skip loop for taken names. Formats unchanged. |
+| Files | `app/api/finance/bills/route.ts`, `app/api/inventory/operations/transfers/route.ts`, `transfers/[id]/route.ts` (GRN), `inventory/operations/returns/route.ts`, `inventory/stock-moves/route.ts`, `inventory/operations/manufacturing/route.ts`, `manufacturing/item-bom/route.ts`, `lib/sales/invoiceNumbering.ts` |
+| Tests | DB (same new file): bill delete then create succeeds without reuse; 5 concurrent bills distinct; transfers numbered per workspace (another tenant's WH/IN/00007 ignored → WH/IN/00001) and never reused after a delete; `nextDocumentName` 8 concurrent calls distinct and above the highest existing number. Pre-fix: the 3 route tests fail (the helper test is new code). Returns, GRN, stock moves, MOs and BOMs are covered through the shared helper (DB) plus type check; not route-tested individually. |
+| Not changed | depreciation journal suffix (`finance/assets/compute`), AI action employee code and account code (`lib/ai/commandActions.ts`): collisions are refused, not blocking a whole document type; need approval. |
+
+### D. Tests run (exact)
+
+DB env as §12 F.
+
+| Command | Result |
+|---|---|
+| `npx vitest run tests/finance/phase2Reliability.testdb.test.ts` | 8/8 |
+| same, with the HEAD versions of the 4 directly tested routes restored (then put back, byte-compared) | 7 failed / 1 passed |
+| Consumers (DB + mocked in one run): `tenantRoutes.testdb`, `billPaymentFields.testdb`, `stockTransferServerFields.testdb`, `invoiceNumbering`, `commandActions`, `foreignReference`, `p105ProcurementQAAudit`, `procurementBillsApiSecurity`, `inventoryStockTransfersApiSecurity`, `customerInvoicesApiSecurity` | first run 165 passed / 11 failed, all in 3 mocked files whose model mocks lacked `exists` / the numbering helper (500 from the route). Mocks updated (`exists: vi.fn()` on `Invoice` in 2 files; `nextDocumentName` mocked in `inventoryStockTransfersApiSecurity`); those 3 files then 64/64 |
+| `npx tsc --noEmit` | 0 errors |
+| `npx eslint` on the 14 changed files | clean |
+
+Not rerun (unchanged since Phase 1): payment create/edit/void, journal numbering, Acc-5100, PO numbering, zero quantity, fail-point suites. Not run: full DB set, full suite.
+
+---
+
+## 14. Phase 2: customer/vendor subledger-to-GL reconciliation (REC-01, Claude, 2026-11-15)
+
+Supersedes "AR/AP subledger-to-GL reconciliation: NOT TESTED" (§8, §12, §13) for the scenarios below. Environment as §13.
+
+### A. Reconciliation rules (from the posting code)
+
+| Control | Posted by | Rule verified |
+|---|---|---|
+| AR, GL 1200 (`asset_receivable`), per customer | sales invoice: Dr 1200 = `totalAmount` (`salesInvoicePosting.ts`, code 1200); customer receipt: Cr receivable = allocated (`postCustomerPaymentJournal`) | Σ over non-draft `SalesInvoice` (`totalAmount` − Σ `payments` rows) |
+| Customer Advances, GL 2150, per customer | receipt: Cr 2150 = unused amount | −Σ `unusedAmount` of paid Payments |
+| Cash / deposit | receipt Dr, bill payment Cr | Σ received − Σ paid |
+| AP, GL `liability_payable`, per vendor | bill posting: Cr the bill's stored `payableAccountId` = total; bill payment: Dr the same stored account (`postInvoicePayment`) | −Σ `amountResidual` of posted vendor bills |
+| Every posted journal | — | Σ Dr = Σ Cr per journal and overall |
+
+Finance `out_invoice`s (`Invoice` model) are excluded: since MA-4 they can't be posted or paid through the API, so they create no AR entries (historical/migrated rows are out of scope, not repaired).
+
+### B. Defect found and fixed: REC-01a, customer receipts could credit a different receivable account
+
+| | |
+|---|---|
+| Defect (DB-reproduced) | Invoices debit account **code 1200**; `resolveReceivableAccountForPosting` took `Account.findOne({ account_type: "asset_receivable" })` with no ordering. In a workspace with a second receivable account that comes first (e.g. one created before the chart was seeded), a fully paid ₹1,000 invoice left **1200 at +₹1,000** and the other account at −₹1,000. Reports grouped by account type still net to zero, but per-account balances (trial balance, ledger of 1200) were wrong. |
+| Fix | `lib/accounting/payments.ts`: receipts use the `asset_receivable` account with code 1200 first, then the old lookup (unchanged behaviour where 1200 is missing). Vendor side needs no change: bill posting and bill payment both use the bill's stored `payableAccountId`. |
+| Evidence | test "a second receivable account that sorts first…": **failed before the fix** (`expected 1000 to be 0`), passes after |
+
+### C. Tests (new `tests/finance/subledgerGlReconciliation.testdb.test.ts`, real routes)
+
+| Test | Covers | Result |
+|---|---|---|
+| customers | 3 posted invoices (one with 18% GST: 5,000 + 900) + 1 draft; partial payment; split payment over two invoices with 2,000 unused; full payment; unapplied 1,500 advance; edit of a payment (4,000 → 3,500); void of a payment. Expected by hand: AR A = 7,400, B = 8,000; advances A 2,000, B 1,500; cash 12,000; revenue −23,000 | pass |
+| customer rollback | payment failing while writing the invoice: AR, subledger and cash unchanged | pass |
+| vendors | 3 posted bills (one with ₹180 input GST, intra-state) + 1 approved unposted; partial payment 400; full Mark Paid. AP X = 1,780, Y = 0; cash −900; unposted bill not in AP | pass |
+| two receivable accounts | REC-01a | fail before fix, pass after |
+| whole ledger | AR, advances and AP control balances = subledger totals | pass |
+
+Runs: file 5/5 (after the fix); consumers of `payments.ts` and the payment routes (`customerPaymentPosting`, `payments`, `invoiceSplitPayments.testdb`, `paymentPostingAtomicity.route`, `paymentsSplitPaymentsIntegrity`, `salesBlockedCases`, `q2cSync`, `customerInvoicesApiSecurity`, `massAssignmentGuards`, `periodLockPostingPaths.testdb`, `paymentConcurrencyC46.testdb`, `phase2Reliability.testdb`): 12 files, 139/139. `tsc --noEmit` 0; eslint clean.
+
+### D. Not covered (stated limits)
+
+- Bank charges and TDS on customer receipts, TCS on invoices, invoice edits/cancellation, credit notes: posting formulas read, not exercised in this reconciliation.
+- Vendor payments recorded outside `PATCH /api/finance/bills/[id]` (none found in the API), vendor advances/debit notes.
+- Historical/migrated data (Atlas has invoices and bills without journals, §8 C): not reconciled and not repaired, by rule.
+- Minor, not fixed: posting a GST bill without supplier state / place of supply returns **500** with the correct message; should be 400.
+
+---
+
+## 15. Phase 2: RBAC / AI permissions, D-04 brief (C-09, C-10), C-48 brief (Claude, 2026-11-15)
+
+### A. RBAC and AI permission verification
+
+**Method (static, then tested):** listed every API prefix the middleware does not role-gate (`accounting`, `activity-logs`, `ai`, `billing`, `calendar`, `document-intelligence`, `integrations`, `internal`, `marketplace`, `migration`, `org`, `profile`, `search`, `studio`, `tax`, `tenant`, `twin`, `uploads`) and every write handler (POST/PATCH/PUT/DELETE) in them, then checked each for its own role/ownership/secret check and for who the UI exposes it to. Tenant lookups were already scanned in §13 A. Existing permission evidence reused, not rerun: `moduleGate`, `aiRoleRouting`, `legacyAccountingSecurity.testdb` (D-03), `commandAccess`, AI refused actions, `tenantScopeScan`, `memoryQueryRbac`, `inventoryMemoryQueryRbac`.
+
+| Area | Finding | Status |
+|---|---|---|
+| **RBAC-01** Migration Center, Integrations, Document Intelligence, Studio | Shown only in the **admin** sidebar (`config/sidebar/admin.ts`), but their APIs admitted **every logged-in role**: migration imports and rolls back sales invoices, purchase invoices, payments, journal entries, accounts and employees; Document Intelligence confirm creates vendor bills; Integrations stores connector credentials; Studio runs workflows. An hr/crm/inventory user could write or delete finance data by calling the API | **FIXED**: `middleware.ts` refuses these pages/APIs to every role except admin and master-admin (403 for API, redirect for pages). The UI already showed them to admins only, so no screen changes |
+| AI write routes (`/api/ai/*`) | `command`, `command/actions`, `confirm`, `prefill`, `memory` check `commandAccess`/ownership; `reject` only touches the caller's own proposal; `task-flow`, `complete`, `transcribe` write no business data | No gap |
+| Other login-only writes | `profile`, `profile/password` (own account), `org/units`, `calendar`, `marketplace`, `twin` (role checks present), `tax/hsn-sac-lookup` (read), `uploads/track` | No gap |
+| Tenant isolation | §13 A scan; transfer-count leak fixed there | No new gap |
+| Noted, not changed | The migration worker's self-continuation call (`lib/migration/worker.ts`) carries no session, so the middleware already returns 401 to it (pre-existing); the page drives the worker with the user's session. Background continuation is therefore not effective today | Pre-existing; reliability follow-up |
+
+**Test:** new `tests/auth/adminToolsRbac.test.ts` (10) runs the real middleware (NextAuth wrapper mocked): 7 non-admin roles get 403 on migration execute/rollback/batches, integrations connections, Document Intelligence confirm, Studio run; non-admin page visits redirect away; admin and master-admin are not refused; `/api/crm/integrations` and `/api/public/integrations/...` untouched. **HEAD middleware: 8 of 10 fail** (the two "not refused" checks pass on both). Regression: `aiRoleRouting`, `visibility`, `usageNavigation`, `sessionPolicy`, `moduleGate`: 5 files, 165/165. `tsc` 0; eslint clean.
+
+**Decision to confirm (owner):** Document Intelligence is now admin-only, matching the sidebar. If finance users should upload vendor bills through it, add `finance` to that one prefix.
+
+### B. D-04 decision brief: C-09 (sales-order shipping) and C-10 (manufacturing). Not implemented.
+
+**Current architecture (code read):**
+
+| Question | Today |
+|---|---|
+| Authoritative on-hand | `Stock` ledger rows, read through `lib/inventory/stockQuantity.ts` (P1-02): stock levels, stock guard, Brain inventory reads, dashboards |
+| Writers of `Stock` | stock moves on validation (`inventory/stock-moves/[id]`), transfers (`operations/transfers/[id]`), manufacturing (`operations/manufacturing/[id]`), manual `POST /api/inventory/stock` |
+| Second store | `InventoryItem` (`quantity`, `unitCost`, `totalValue`, `status`): created with the product (`sales/products`), **decremented by sales-order "shipped"** (matched by item code or **name**, clamped at 0), **never updated by receipts, moves, transfers or manufacturing**. Read by inventory alerts, inventory analytics, the sales product list, AI inventory tools/master-data, admin AI data fetcher, universal search |
+| Accounting | Only stock moves post (`postStockMoveAccounting`): incoming Dr Inventory / Cr GRNI; outgoing Dr COGS / Cr Inventory; adjustments ±. Transfers post nothing (location moves). **Manufacturing posts nothing. Sales-order shipping posts nothing.** Sales invoices post revenue/AR only |
+| Costing | No costing method: value = quantity × the `unitCost` typed on the move line (or `valuation.totalValue`). No FIFO, no weighted average, no standard cost lookup |
+| Negative-stock guard | Tenant-wide (`stockGuard.ts`): outgoing stock moves, manual stock, AI stock action. **Not** sales-order shipping, **not** manufacturing issue, not transfer deliveries |
+
+**Consequences:** shipping through a sales order lowers `InventoryItem` but not the `Stock` ledger (stock levels and the Brain still show the goods), posts no COGS (gross margin overstated), and can't fail on insufficient stock. Manufacturing consumes and produces `Stock` with no guard (on-hand can go negative) and no inventory/WIP journal (component and finished-goods values never move in the GL). `InventoryItem` drifts from `Stock` on every receipt.
+
+**Recommended architecture (one consistent path):**
+1. `Stock` ledger + `StockMove` is the only authoritative stock path. `InventoryItem` stops being written for quantities; its readers move to `stockQuantity` (or it becomes a derived cache).
+2. Sales-order shipping creates an **outgoing stock move** through the existing stock-move validation path (guard, `Stock` rows, period lock by move date, COGS journal), linked to the sales order so a delivery already made from the inventory module isn't deducted twice.
+3. Manufacturing issue creates **outgoing (consumption) stock rows through the same guard**, and finish creates the incoming finished-goods row; accounting per D-04d.
+4. One cost source for every outgoing movement (D-04c), so COGS and consumption are valued the same way.
+5. The existing tenant-wide guard applies to shipping and issue (per-warehouse later, WH-Guard).
+
+**Decisions needed (owner):**
+- **D-04a** Authoritative store: confirm the `Stock` ledger, and what happens to `InventoryItem` (derived cache vs retired; readers to move: alerts, analytics, sales product list, AI tools, search).
+- **D-04b** Sales-order shipping: (i) generate a linked outgoing stock move (recommended), or (ii) remove the stock effect from "shipped" and require deliveries through the inventory module. Plus the rule when a delivery for that order already exists.
+- **D-04c** Costing method for COGS and consumption: cost typed on the document (status quo, not available on a sales order), product standard cost, weighted average, or FIFO. Accounting policy: needs your accountant.
+- **D-04d** Manufacturing accounting: WIP account or direct raw-material → finished-goods transfer; whether labour/overhead is absorbed; scrap and rework treatment. With a single inventory account the issue/finish entries net to zero, so the decision is mainly about valuation and open-MO (WIP) reporting.
+- **D-04e** Insufficient stock on shipping / issue: refuse (recommended, same as stock moves) or allow with a warning.
+- **D-04f** History: orders already shipped (InventoryItem decremented, no ledger row) and MOs already finished without journals: leave unchanged (recommended, no automatic repair) or a reviewed opening adjustment.
+
+**What could break when this is implemented:** inventory alerts and analytics (read `InventoryItem`); the sales product list stock column; AI inventory tools, Brain inventory module and search (`InventoryItem` readers); the sales-order screen's Shipped action, which would start refusing on missing stock or missing Inventory/COGS accounts (`resolveAccount` throws); Q2C status sync on shipment; double deduction if a delivery for the same order exists; MO tests and the `stockQuantity` reader scan; period locks (shipping would now be lock-checked on the move date).
+
+### C. C-48 brief: payroll accrual posting. Not changed.
+
+| | |
+|---|---|
+| Today | Approve: Dr Salary Expense (5200 or "Salaries and Employee Wages", Acc-5100) **gross** / Cr Net Salary Payable (`Payroll-005`) **gross**. Disburse: Dr `Payroll-005` **net** / Cr bank **net**. The employee deductions computed per line (PF, ESI, professional tax, TDS, other) stay in `Payroll-005` as one lump, so the liability total is right but not split by authority. **Employer contributions (PF/ESI employer share) are not computed or posted at all.** There is no remittance flow for statutory dues. |
+| Existing accounts | Legacy chart: `2181 TDS Payable - Salaries`. Feature chart: `TDS Payable`, `Statutory Deductions Payable` (Payroll-003), `Deductions Payable` (Payroll-004), `Payroll Tax Payable` (Payroll-002), `Net Salary Payable` (Payroll-005) |
+| Decisions needed | **C-48a** split employee deductions at approval into separate liabilities, and which account each maps to (PF, ESI, professional tax, TDS on salary, other). **C-48b** whether to compute and post employer PF/ESI contributions (expense + liability), with which rates, wage ceilings and eligibility (accountant to confirm; not invented here). **C-48c** remittance: how paying PF/ESI/PT/TDS clears those liabilities (a payment flow, later). **C-48d** history: leave existing payroll journals unchanged (recommended). |
+
+---
+
+## 16. Phase 2 closure (Claude, 2026-11-15)
+
+### A. C-10, quantity part: **fixed** (no accounting)
+
+| | |
+|---|---|
+| Defects (code read, then DB) | Manufacturing material issue wrote component consumption with **no insufficient-stock check** (on-hand could go negative). The stage update was not conditional, so **two concurrent "Issue material" (or "Finish") requests both wrote the stock rows** (components consumed twice / finished goods received twice). The legacy `status: closed` path **consumed components again** even when they had already been issued through the Material Issued stage. Stock rows and the order update were separate writes. |
+| Fix | `app/api/inventory/operations/manufacturing/[id]/route.ts`: stock rows are collected, checked with the existing tenant-wide guard (`checkNegativeStockGuardBatch`, quantities summed per product, `allowNegativeStock` opt-in respected), then written in one `runFinancialTransaction` together with the order update, which only applies while the order is still in the stage this request read (409 otherwise). The legacy close skips components already issued. **No journal is posted**: WIP and costing remain D-04c/D-04d. |
+| Tests | new `tests/inventory/manufacturingStockIntegrity.testdb.test.ts` (5): issue lowers on-hand once; insufficient stock (two lines of one product) refused, nothing written, stage unchanged; concurrent issue → 200 + 409, consumed once; concurrent finish → 200 + 409, finished goods once; legacy close after issue → no second consumption. **HEAD route: 4 of 5 fail** (the plain issue passes on both). Consumer `tests/ai/brain.test.ts`: 214/215; the 1 failure is pre-existing (B below). |
+
+### B. Pre-existing test failure found (not caused by Phase 2)
+
+`tests/ai/brain.test.ts` "verifies only a QC-pending receipt … handles failed second operation safely" fails **identically with the HEAD transfer routes** (checked by restoring them). It expects the second step of `createGoodsReceiptViaRoute` to fail for a body with `status: "posted"`; since MA-8 the transfer POST always creates a draft, so the second step now succeeds. Stale test expectation (AI Brain area); logged as BRAIN-T1, not changed.
+
+### C. C-09: **blocked, code untouched**
+
+Shipping through a sales order can't safely start deducting the stock ledger yet:
+- `InventoryItem.quantity` starts at 0 for every new product and receipts never raise it, so today "Shipped" usually changes nothing; the stock ledger is fed by receipts.
+- If "Shipped" started writing outgoing ledger rows, any workspace that already ships through inventory deliveries (outgoing stock moves / WH/OUT transfers) **and** marks the order Shipped would lose that stock twice. The only link between such a delivery and the order is the free-text `sourceDocument`, so duplicates can't be reliably prevented without a linking rule (**D-04b**).
+- Sales-order lines carry `productId` only optionally (older lines match by name).
+- COGS on shipment needs a cost source (**D-04c**).
+
+### D. Phase 2 item status
+
+| Item | Status | Evidence |
+|---|---|---|
+| PAY-IMP payment imports | COMPLETED (Preview pending) | DB 4 tests (§13) |
+| NUM-10, 7 numbering routes | COMPLETED (Preview pending); 3 refusal-only cases accepted as limitations | DB 4 tests (§13) |
+| REC-01 reconciliation | COMPLETED for covered scenarios; REC-01a fixed | DB 5 tests (§14) |
+| RBAC-01 admin tools | COMPLETED (Preview pending). Document Intelligence is admin-only, matching the sidebar; finance can be added on request | Test 10/10, HEAD 8 fail (§15 A) |
+| AI permissions | COMPLETED to the extent of existing evidence (`commandAccess`, refused actions, `tenantScopeScan`, route review) | §15 A |
+| Tenant isolation | COMPLETED for `findById`/`_id`-only scan; transfer-count leak fixed | §13 A |
+| C-10 quantities | COMPLETED (guard, atomic, no double consumption) | DB 5 tests (A) |
+| C-10 accounting (WIP, valuation) | **BLOCKED** on D-04c, D-04d | — |
+| C-09 sales-order shipping | **BLOCKED** on D-04a, D-04b, D-04c | (C) |
+| C-48 payroll accrual split, employer contributions | **BLOCKED** on C-48a–d (§15 C); historical journals preserved | — |
+| WH-Guard | DEFERRED: many `Stock` writers record no warehouse (§11 C, §12 E) | Static |
+| NUM-10 remainder (depreciation suffix, AI employee/account codes) | Accepted limitation: collisions are refused, never saved twice | Static |
+| Not exercised | TDS/bank charges/TCS in reconciliation, credit notes, invoice cancellation, historical data; migration worker background continuation (pre-existing 401) | — |

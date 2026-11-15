@@ -402,3 +402,32 @@ Evidence: `docs/PHASE_1_TRANSACTION_VERIFICATION.md` §12. Rows above are unchan
 | QA-04 | **FIXED in code** (scripts guarded); read-only Atlas user still to be created by the owner | Unit + source check: `tests/scripts/atlasReadOnly.test.ts` 5/5; scripts not run |
 | WH-Guard | **DEFERRED** (owner/GPT-6) | Static; requirements in transaction doc §12 E |
 | 10 count-based numbering routes | **OPEN**, triaged (3 financial-critical, 5 operational, 2 lower); none corrupts amounts | Static; transaction doc §12 D |
+
+## 9. Phase 2: regression and reliability (Claude, 2026-11-15)
+
+Evidence and workflow coverage map: `docs/PHASE_1_TRANSACTION_VERIFICATION.md` §13.
+
+| ID | Finding | Status | Evidence |
+|---|---|---|---|
+| PAY-IMP | Payment import over-allocated invoices (no outstanding-balance check, even sequentially), accepted draft/cancelled invoices, and was not atomic; excess import accepted cancelled invoices and amounts above what was due | **FIXED**: one transaction per row, invoice re-read and re-validated inside it | DB + Rollback: `phase2Reliability.testdb` 4 tests (HEAD fails all 4) |
+| NUM-10 | `count + 1` numbering blocked bill/transfer/return/stock-move/BOM creation after a delete, collided under concurrency, duplicated MO/GRN numbers; transfer count ignored the tenant | **FIXED** for bills, transfers, returns, GRN, stock moves, MOs, BOMs; 3 low-impact routes open (depreciation suffix, AI employee/account codes) | DB: `phase2Reliability.testdb` 4 tests (HEAD fails the 3 route tests) |
+| Tenant scan | `findById*` / `_id`-only filters in `app/api` | **No defect** besides the transfer count | Static |
+
+| ID | Finding | Status | Evidence |
+|---|---|---|---|
+| REC-01 | Customer and vendor subledgers vs GL (AR 1200, Customer Advances 2150, AP, cash) with partial, split, unapplied, edited and voided payments, GST, rollback | **VERIFIED** for the covered scenarios (supersedes "NOT TESTED" in §8) | DB: `subledgerGlReconciliation.testdb` 5/5; limits in transaction doc §14 D |
+| REC-01a | Customer receipts credited the first `asset_receivable` account found, not 1200 where invoices post | **FIXED** (`lib/accounting/payments.ts`) | DB: fails before, passes after |
+
+| ID | Finding | Status | Evidence |
+|---|---|---|---|
+| RBAC-01 | Migration, Integrations, Document Intelligence and Studio APIs (admin-only in the UI) admitted every logged-in role; migration writes/rolls back finance data | **FIXED** (middleware: admin and master-admin only) | Test: `adminToolsRbac` 10/10 (HEAD middleware fails 8); middleware-related suites 165/165 |
+| AI permissions | `/api/ai/*` write routes | **No gap** (access/ownership checks present) | Static |
+| C-09 / C-10 | Sales-order shipping and manufacturing outside the stock ledger and GL | **OPEN, decision brief D-04a–f** (transaction doc §15 B) | Static |
+| C-48 | Payroll accrual lumps deductions in Net Salary Payable; no employer contributions | **OPEN, decisions C-48a–d** (transaction doc §15 C) | Static |
+
+| ID | Finding | Status | Evidence |
+|---|---|---|---|
+| C-10 (quantities) | Manufacturing issue: no stock check, double consumption on concurrent/legacy close | **FIXED** (no accounting) | DB: `manufacturingStockIntegrity.testdb` 5/5 (HEAD fails 4) |
+| C-10 (accounting) / C-09 / C-48 | WIP & valuation; sales-order shipping; payroll statutory split | **BLOCKED** on owner/accountant decisions (D-04a–f, C-48a–d) | transaction doc §15–16 |
+| BRAIN-T1 | `brain.test.ts` goods-receipt "failed second operation" test expects a failure MA-8 removed | **Pre-existing stale test** (fails on HEAD too) | Test |
+| Phase 2 | Regression & reliability | **Ready to close with documented exceptions** | transaction doc §16 D |

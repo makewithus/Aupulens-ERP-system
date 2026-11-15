@@ -5,6 +5,7 @@ import { requireTenantId } from "@/lib/auth/requireTenantId";
 import { auth } from "@/auth";
 import connectDB from "@/lib/db";
 import ManufacturingOrder from "@/models/manufacturing/ManufacturingOrder";
+import { nextDocumentName } from "@/lib/sales/invoiceNumbering";
 import { PRODUCTION_STATUS } from "@/lib/constants/statuses";
 
 export async function GET(req: NextRequest) {
@@ -101,8 +102,7 @@ export async function POST(req: NextRequest) {
 
     // Generate Name
     if (!body.header.name) {
-      const count = await ManufacturingOrder.countDocuments({ tenantId });
-      body.header.name = `WH/MO/${String(count + 1).padStart(5, "0")}`;
+      body.header.name = await nextDocumentName(ManufacturingOrder, tenantId, "header.name", "WH/MO/", 5); // NUM-10
     }
 
     // Initialise Plan-to-Produce fields

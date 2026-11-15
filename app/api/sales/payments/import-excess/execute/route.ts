@@ -4,8 +4,9 @@ import connectDB from "@/lib/db";
 import Customer from "@/models/sales/Customer";
 import { SalesInvoice } from "@/models/sales/SalesInvoice";
 import Payment from "@/models/sales/Payment";
-import { applyAllocationsToInvoices } from "@/lib/sales/paymentAllocation";
+import { applyAllocationsToInvoices, validateAllocationAmounts } from "@/lib/sales/paymentAllocation";
 import { postCustomerPaymentJournal } from "@/lib/accounting/payments";
+import { runFinancialTransaction } from "@/lib/accounting/financialTransaction";
 import { SALES_INVOICE_STATUS } from "@/lib/constants/statuses";
 import * as xlsx from "xlsx";
 import { validateSpreadsheetFile } from "@/lib/utils/fileValidation";
@@ -129,39 +130,50 @@ export async function POST(request: Request) {
       }
 
       try {
-        sourcePayment.allocations.push({ invoiceId: invoice._id, amount });
-        sourcePayment.unusedAmount = Math.max(0, sourcePayment.unusedAmount - amount);
+        // PAY-IMP (Phase 2): one transaction per row. The source payment and the invoice are re-read inside it, the
+        // unused amount and the invoice's outstanding balance are re-checked (a cancelled invoice or an amount above
+        // what is due refuses the row), and journal, payment and invoice row commit or roll back together.
+        await runFinancialTransaction(async (tx) => {
+          const txSession = tx?.session ?? null;
+          const source: any = tx ? await Payment.findOne({ _id: sourcePayment._id, tenantId }, null, { session: txSession }) : sourcePayment;
+          const current: any = await (SalesInvoice as any).findOne({ _id: invoice._id, tenantId }, null, { session: txSession }).lean();
+          if (!source || source.unusedAmount < amount - 0.005) throw new Error(`Source payment "${sourcePayment.paymentNumber}" no longer has ${amount} unused.`);
+          if (!current || [SALES_INVOICE_STATUS.DRAFT, SALES_INVOICE_STATUS.PAID, SALES_INVOICE_STATUS.CANCELLED].includes(current.status)) {
+            throw new Error(`Invoice "${invoiceNumber}" is ${current?.status ?? "missing"} — excess payments cannot be applied to it.`);
+          }
+          validateAllocationAmounts([{ invoiceId: String(invoice._id), amount }], [current]);
 
-        // The reclass entry: applying previously-unused/excess amount to a
-        // newly-allocated invoice nets to a clean Dr Customer Advances / Cr
-        // AR posting (no new cash line) — the diff against sourcePayment's
-        // last-posted snapshot handles this automatically.
-        const newAllocatedTotal = sourcePayment.allocations.reduce(
-          (acc: number, a: any) => acc + (Number(a.amount) || 0),
-          0,
-        );
-        await postCustomerPaymentJournal({
-          payment: sourcePayment,
-          tenantId,
-          createdBy: session.user.id,
-          current: {
-            allocatedTotal: newAllocatedTotal,
-            unusedAmount: sourcePayment.unusedAmount,
-            bankCharges: sourcePayment.bankCharges,
-            tdsAmount: sourcePayment.tdsAmount,
-          },
-          invoiceNumbers: [invoice.number],
-        });
+          source.allocations.push({ invoiceId: invoice._id, amount });
+          source.unusedAmount = Math.max(0, source.unusedAmount - amount);
 
-        await sourcePayment.save();
-
-        await applyAllocationsToInvoices({
-          tenantId,
-          paymentId: String(sourcePayment._id),
-          paymentNumber: sourcePayment.paymentNumber,
-          paymentDate: sourcePayment.paymentDate,
-          mode: sourcePayment.mode,
-          allocations: [{ invoiceId: String(invoice._id), amount }],
+          // The reclass entry: applying previously-unused/excess amount to a
+          // newly-allocated invoice nets to a clean Dr Customer Advances / Cr
+          // AR posting (no new cash line) — the diff against the source payment's
+          // last-posted snapshot handles this automatically.
+          const newAllocatedTotal = source.allocations.reduce((acc: number, a: any) => acc + (Number(a.amount) || 0), 0);
+          await postCustomerPaymentJournal({
+            payment: source,
+            tenantId,
+            createdBy: session.user.id,
+            current: {
+              allocatedTotal: newAllocatedTotal,
+              unusedAmount: source.unusedAmount,
+              bankCharges: source.bankCharges,
+              tdsAmount: source.tdsAmount,
+            },
+            invoiceNumbers: [invoice.number],
+            tx,
+          });
+          await source.save(tx ? { session: txSession } : {});
+          await applyAllocationsToInvoices({
+            tenantId,
+            paymentId: String(source._id),
+            paymentNumber: source.paymentNumber,
+            paymentDate: source.paymentDate,
+            mode: source.mode,
+            allocations: [{ invoiceId: String(invoice._id), amount }],
+            tx,
+          });
         });
         imported++;
       } catch (e: any) {

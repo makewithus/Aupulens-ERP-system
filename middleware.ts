@@ -486,6 +486,20 @@ export default auth(async (req) => {
     }
   }
 
+  // RBAC-01 (Phase 2): Migration Center, Integrations, Document Intelligence and Studio are admin tools (admin sidebar
+  // only), but their APIs were open to every role: migration imports/rolls back invoices, bills, payments, journals,
+  // accounts and employees; Document Intelligence creates vendor bills; Integrations stores connector credentials.
+  if (
+    user &&
+    user.role !== "admin" &&
+    user.role !== "master-admin" &&
+    ["/migration", "/api/migration", "/integrations", "/api/integrations", "/document-intelligence", "/api/document-intelligence", "/studio", "/api/studio"].some(
+      (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
+    )
+  ) {
+    return handleForbidden(isApiRoute, user.role as string);
+  }
+
   // Subscription/trial enforcement + tier/module gating share one cached
   // org-data fetch. Applied after role checks so it only ever narrows access
   // a role check already granted, never widens it.

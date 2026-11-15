@@ -88,6 +88,7 @@ vi.mock("@/models/finance/Invoice", () => ({
     findOneAndUpdate: mockInvoiceFindOneAndUpdate,
     findOneAndDelete: mockInvoiceFindOneAndDelete,
     aggregate: mockInvoiceAggregate,
+    exists: vi.fn(), // NUM-10: bill numbers skip names already taken
   },
 }));
 

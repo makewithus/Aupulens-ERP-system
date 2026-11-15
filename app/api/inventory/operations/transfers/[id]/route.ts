@@ -11,6 +11,7 @@ import {
   type DocumentStatus,
 } from "@/lib/constants/statuses";
 import { dropFields, STOCK_TRANSFER_SERVER_FIELDS } from "@/lib/api/editableFields";
+import { nextDocumentName } from "@/lib/sales/invoiceNumbering";
 
 /* ------------------------------------------------------------------ */
 /*  helpers                                                           */
@@ -18,12 +19,7 @@ import { dropFields, STOCK_TRANSFER_SERVER_FIELDS } from "@/lib/api/editableFiel
 
 /** Generate a GRN number: GRN/YYYY/NNNNN */
 async function nextGRN(tenantId: string): Promise<string> {
-  const year = new Date().getFullYear();
-  const count = await StockTransfer.countDocuments({
-    tenantId,
-    grnNumber: { $exists: true, $ne: null },
-  });
-  return `GRN/${year}/${String(count + 1).padStart(5, "0")}`;
+  return nextDocumentName(StockTransfer, tenantId, "grnNumber", `GRN/${new Date().getFullYear()}/`, 5); // NUM-10
 }
 
 /**

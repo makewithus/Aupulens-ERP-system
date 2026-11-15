@@ -7,6 +7,7 @@ import { requireTenantId } from "@/lib/auth/requireTenantId";
 import { auth } from "@/auth";
 import dbConnect from "@/lib/db";
 import Invoice from "@/models/finance/Invoice";
+import { getNextSequenceAtLeast } from "@/lib/sales/invoiceNumbering";
 import Customer from "@/models/sales/Customer";
 import Product from "@/models/inventory/Product";
 import {
@@ -290,8 +291,14 @@ export async function POST(req: NextRequest) {
         $gte: new Date(date.getFullYear(), date.getMonth(), 1),
       },
     });
-    const sequence = (count + 1).toString().padStart(4, "0");
-    const name = `BILL/${year}-${parseInt(year) + 1}/${month}/${sequence}`;
+    // NUM-10 (Phase 2, C-12 pattern): `count + 1` collided with an existing bill after any draft bill was deleted
+    // (unique {tenantId, name}), blocking every new bill that month, and under concurrency. Atomic counter seeded
+    // from the count keeps today's numbering; the loop skips names already taken.
+    const nameFor = (seq: number) => `BILL/${year}-${parseInt(year) + 1}/${month}/${seq.toString().padStart(4, "0")}`;
+    let name: string;
+    do {
+      name = nameFor(await getNextSequenceAtLeast(tenantId, `bill:${year}-${month}`, count));
+    } while (await Invoice.exists({ tenantId, name }));
 
     const invoiceLines = body.invoiceLines?.length
       ? body.invoiceLines

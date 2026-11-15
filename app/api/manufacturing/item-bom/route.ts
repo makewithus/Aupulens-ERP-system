@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import connectDB from "@/lib/db";
 import ItemBOM from "@/models/manufacturing/ItemBOM";
+import { nextDocumentName } from "@/lib/sales/invoiceNumbering";
 import Item from "@/models/manufacturing/Item";
 
 export async function GET(req: NextRequest) {
@@ -62,8 +63,7 @@ export async function POST(req: NextRequest) {
 
     // Auto-generate bomNumber if not provided
     if (!body.bomNumber) {
-      const count = await ItemBOM.countDocuments({ tenantId: session.user.tenantId });
-      body.bomNumber = `BOM-${String(count + 1).padStart(5, "0")}`;
+      body.bomNumber = await nextDocumentName(ItemBOM, session.user.tenantId, "bomNumber", "BOM-", 5); // NUM-10
     }
 
     const bom = await ItemBOM.create({

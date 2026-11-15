@@ -16,6 +16,7 @@ vi.mock("@/models/finance/Invoice", () => ({
     countDocuments: vi.fn(),
     create: vi.fn(),
     findOneAndUpdate: vi.fn(),
+    exists: vi.fn(), // NUM-10: bill numbers skip names already taken
   },
 }));
 

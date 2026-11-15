@@ -65,6 +65,11 @@ const {
 
 vi.mock("@/auth", () => ({ auth: mockAuth }));
 vi.mock("@/lib/db", () => ({ default: vi.fn().mockResolvedValue(true) }));
+// NUM-10: document names come from nextDocumentName (atomic counter, DB-tested in phase2Reliability.testdb); fixed here.
+vi.mock("@/lib/sales/invoiceNumbering", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/sales/invoiceNumbering")>()),
+  nextDocumentName: vi.fn(async (_model: unknown, _tenantId: string, _field: string, prefix: string, pad: number) => `${prefix}${"5".padStart(pad, "0")}`),
+}));
 
 vi.mock("@/models/inventory/Warehouse", () => ({
   default: {
@@ -397,7 +402,6 @@ describe("Module 8 — Inventory & Stock Transfers API & Verification Suite", ()
   describe("4. Stock Moves: Lifecycle, Execution & Valuation", () => {
     it("POST /api/inventory/stock-moves creates move with auto-generated reference and valuation", async () => {
       const { POST } = await import("@/app/api/inventory/stock-moves/route");
-      mockStockMoveCountDocuments.mockResolvedValueOnce(4);
       mockStockMoveCreate.mockImplementationOnce(async (payload) => ({ ...payload, _id: "sm_created_1" }));
 
       const req = makeRequest("http://localhost/api/inventory/stock-moves", {

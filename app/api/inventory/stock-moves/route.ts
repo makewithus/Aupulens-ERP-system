@@ -9,6 +9,7 @@ import StockMove from "@/models/inventory/StockMove";
 import Warehouse from "@/models/inventory/Warehouse";
 import Product from "@/models/inventory/Product";
 import { checkNegativeStockGuardBatch } from "@/lib/inventory/stockGuard";
+import { nextDocumentName } from "@/lib/sales/invoiceNumbering";
 
 export async function GET(req: NextRequest) {
   try {
@@ -108,8 +109,7 @@ export async function POST(req: NextRequest) {
         adjustment: "ADJ",
       };
       const prefix = prefixMap[body.moveType] || "SM";
-      const count = await StockMove.countDocuments({ tenantId });
-      body.reference = `${prefix}/${new Date().getFullYear()}/${String(count + 1).padStart(5, "0")}`;
+      body.reference = await nextDocumentName(StockMove, tenantId, "reference", `${prefix}/${new Date().getFullYear()}/`, 5); // NUM-10
     }
 
     // Calculate line values

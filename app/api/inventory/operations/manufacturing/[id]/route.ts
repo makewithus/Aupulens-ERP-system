@@ -6,6 +6,8 @@ import { auth } from "@/auth";
 import connectDB from "@/lib/db";
 import ManufacturingOrder from "@/models/manufacturing/ManufacturingOrder";
 import Stock from "@/models/inventory/Stock";
+import { checkNegativeStockGuardBatch } from "@/lib/inventory/stockGuard";
+import { runFinancialTransaction, FinancialTransactionError } from "@/lib/accounting/financialTransaction";
 import {
   DOCUMENT_STATUS,
   PRODUCTION_STATUS,
@@ -84,6 +86,11 @@ export async function PATCH(
       });
     }
 
+    // C-10 (Phase 2): stock rows are collected here and written together with the order update in one transaction
+    // below, after an insufficient-stock check, and only while the order is still in the stage this request read.
+    const stockRows: any[] = [];
+    const isTransition = !!body.productionStatus && body.productionStatus !== existing.productionStatus;
+
     // ── Plan-to-Produce flow transition ────────────────────────
     if (body.productionStatus && body.productionStatus !== existing.productionStatus) {
       const nextStatus = body.productionStatus as ProductionStatus;
@@ -141,9 +148,7 @@ export async function PATCH(
             });
           }
         });
-        if (outMoves.length > 0) {
-          await Stock.insertMany(outMoves);
-        }
+        stockRows.push(...outMoves);
       }
 
       // ── Rework — increment counter ──
@@ -186,7 +191,7 @@ export async function PATCH(
           tenantId: existing.tenantId,
           createdBy: session.user.id,
         };
-        await Stock.insertMany([inMove]);
+        stockRows.push(inMove);
       }
 
       // ── Cancelled ──
@@ -211,7 +216,8 @@ export async function PATCH(
         tenantId: existing.tenantId,
         createdBy: session.user.id,
       });
-      if (existing.components_tab && existing.components_tab.length > 0) {
+      // C-10: components already issued through the Material Issued stage are not consumed a second time.
+      if (existing.components_tab && existing.components_tab.length > 0 && !(existing as any).materialIssue?.issuedAt) {
         existing.components_tab.forEach((comp: any) => {
           const consumed = comp.consumed > 0 ? comp.consumed : comp.toConsume;
           if (consumed > 0) {
@@ -227,18 +233,48 @@ export async function PATCH(
           }
         });
       }
-      if (moves.length > 0) {
-        await Stock.insertMany(moves);
-      }
+      stockRows.push(...moves);
     }
 
-    const updated = await ManufacturingOrder.findOneAndUpdate(
-      { _id: id, tenantId, ...(expectedStage !== undefined ? { productionStatus: expectedStage } : {}) },
-      { $set: body },
-      { new: true },
-    ).populate("chatter.authorId", "name image");
-    if (!updated && expectedStage !== undefined)
-      return NextResponse.json({ error: "The order's stage has changed since it was checked." }, { status: 409 });
+    // C-10: refuse consumption that would take a component below zero (same tenant-wide guard as stock moves; the
+    // product's allowNegativeStock opt-in still applies). Quantities are summed per product across the order's lines.
+    const outByProduct = new Map<string, number>();
+    for (const row of stockRows) if (row.type === "out" && row.product) outByProduct.set(String(row.product), (outByProduct.get(String(row.product)) || 0) + Number(row.quantity));
+    if (outByProduct.size) {
+      const guards = await checkNegativeStockGuardBatch(tenantId, [...outByProduct].map(([productId, qty]) => ({ productId, delta: -qty })));
+      const refused = guards.find((g) => !g.ok) as { ok: false; message: string } | undefined;
+      if (refused) return NextResponse.json({ error: refused.message }, { status: 400 });
+    }
+
+    // C-10: the stage (or legacy close) and its stock rows commit together, and only if the order is still where this
+    // request found it, so a repeated or concurrent "Issue material" / "Finish" can't write the stock rows twice.
+    const stageFilter =
+      expectedStage !== undefined
+        ? { productionStatus: expectedStage }
+        : isTransition
+          ? { productionStatus: existing.productionStatus ?? null }
+          : stockRows.length
+            ? { status: existing.status }
+            : {};
+    let updated: any;
+    let transactional = false;
+    try {
+      updated = await runFinancialTransaction(async (tx) => {
+        transactional = !!tx;
+        const session = tx?.session ?? null;
+        const order = await ManufacturingOrder.findOneAndUpdate({ _id: id, tenantId, ...stageFilter }, { $set: body }, { new: true, session });
+        if (!order && Object.keys(stageFilter).length) throw new FinancialTransactionError("The order's stage has changed since it was checked.", 409);
+        if (order && stockRows.length) await Stock.insertMany(stockRows, { session });
+        return order;
+      });
+    } catch (error: any) {
+      if (error instanceof FinancialTransactionError) return NextResponse.json({ error: error.message }, { status: error.status });
+      throw error;
+    }
+    if (updated) {
+      if (transactional) updated.$session(null); // the session ended with the transaction
+      await updated.populate("chatter.authorId", "name image");
+    }
     return NextResponse.json({ order: updated });
   } catch (error: any) {
     return NextResponse.json({ error: error.message }, { status: 500 });
