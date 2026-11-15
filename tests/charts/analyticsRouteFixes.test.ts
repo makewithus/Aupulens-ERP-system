@@ -4,16 +4,18 @@
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-const h = vi.hoisted(() => ({ auth: vi.fn(), saleAgg: vi.fn(), itemAgg: vi.fn(), orderAgg: vi.fn() }));
+const h = vi.hoisted(() => ({ auth: vi.fn(), saleAgg: vi.fn(), itemAgg: vi.fn(), orderAgg: vi.fn(), shipAgg: vi.fn() }));
 
 vi.mock("@/auth", () => ({ auth: h.auth }));
 vi.mock("@/lib/db", () => ({ default: async () => {} }));
 vi.mock("@/models/sales/SaleOrder", () => ({ default: { aggregate: h.saleAgg } }));
 vi.mock("@/models/inventory/InventoryItem", () => ({ default: { aggregate: h.itemAgg } }));
 vi.mock("@/models/inventory/InventoryOrder", () => ({ default: { aggregate: h.orderAgg } }));
+vi.mock("@/models/manufacturing/Shipment", () => ({ default: { aggregate: h.shipAgg } }));
 
 import { GET as salesAnalytics } from "@/app/api/sales/analytics/route";
 import { GET as inventoryAnalytics } from "@/app/api/inventory/analytics/route";
+import { GET as manufacturingAnalytics } from "@/app/api/manufacturing/analytics/route";
 import { businessDayStart, businessMonthKey, businessMonthStart } from "@/lib/accounting/reportDate";
 
 const ym = (year: number, month: number) => ({ year, month });
@@ -93,5 +95,36 @@ describe("inventory analytics (A-04)", () => {
     const pipeline = h.orderAgg.mock.calls[0][0];
     expect(pipeline[0].$match.createdAt.$gte).toEqual(businessMonthStart(6));
     expect(pipeline[1].$group._id.month).toEqual({ $month: { date: "$createdAt", timezone: "Asia/Kolkata" } });
+  });
+});
+
+describe("manufacturing analytics (A-09)", () => {
+  it("returns the fields the screens read: shipments with an IST period, no always-zero cost series", async () => {
+    h.shipAgg
+      .mockResolvedValueOnce([{ _id: ym(2025, 12), count: 2 }, { _id: ym(2026, 1), count: 5 }])
+      .mockResolvedValueOnce([{ name: "In Transit", value: 3 }]);
+    const res = await manufacturingAnalytics();
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body).toEqual({
+      shipments: [{ month: "Dec", period: "2025-12", count: 2 }, { month: "Jan", period: "2026-01", count: 5 }],
+      status: [{ name: "In Transit", value: 3 }],
+    });
+    const [months, status] = h.shipAgg.mock.calls.map((c) => c[0]);
+    for (const p of [months, status]) {
+      expect(p[0].$match).toEqual({ tenantId: "t1", createdAt: { $gte: businessMonthStart(6) } });
+    }
+    expect(months[1].$group._id).toEqual({
+      month: { $month: { date: "$createdAt", timezone: "Asia/Kolkata" } },
+      year: { $year: { date: "$createdAt", timezone: "Asia/Kolkata" } },
+    });
+    // The stored status is "in-transit" (SHIPMENT_TRACKING_STATUS), not "in_transit".
+    expect(status[2].$project.name.$switch.branches[0].case).toEqual({ $eq: ["$_id", "in-transit"] });
+  });
+
+  it("refuses a role outside admin/manufacturing", async () => {
+    h.auth.mockResolvedValue({ user: { id: "u", role: "sales", tenantId: "t1" } });
+    expect((await manufacturingAnalytics()).status).toBe(401);
+    expect(h.shipAgg).not.toHaveBeenCalled();
   });
 });

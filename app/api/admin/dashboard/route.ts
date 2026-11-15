@@ -225,10 +225,12 @@ export async function GET() {
 
     const chartData = [];
     for (let i = 5; i >= 0; i--) {
-      const month = Number(businessMonthKey(i, now).slice(5, 7)) - 1;
+      const period = businessMonthKey(i, now);
+      const month = Number(period.slice(5, 7)) - 1;
 
       chartData.push({
         month: monthNames[month],
+        period, // YYYY-MM (IST), additive: lets the chart show the year when the window crosses one
         revenue: revenueByMonth.get(monthNames[month]) ?? 0,
         orders: ordersByMonth[5 - i],
       });

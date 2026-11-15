@@ -70,6 +70,7 @@ export function PipelineTrendChart() {
 
   const [isAdvanced, setIsAdvanced] = useState(false); // false = Overview, true = By Stage
   const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
   const [dailyData, setDailyData] = useState<DailyPipelinePoint[]>([]);
   const [months, setMonths] = useState<MonthlyPipelinePoint[]>([]);
   const [stages, setStages] = useState<string[]>(DEMO_STAGES);
@@ -98,10 +99,13 @@ export function PipelineTrendChart() {
           if (d.data.stages && d.data.stages.length > 0) {
             setStages(d.data.stages);
           }
+        } else {
+          setFailed(true);
         }
         setLoading(false);
       })
       .catch(() => {
+        setFailed(true);
         setLoading(false);
       });
   }, []);
@@ -587,6 +591,7 @@ export function PipelineTrendChart() {
             dateKey="date"
             metricLabel="Pipeline Value"
             title="SALES PIPELINE TREND"
+            error={failed ? "Couldn't load the pipeline trend. Please try again later." : null}
             currencyPrefix="₹"
             colorTheme="white"
             height={440}
@@ -598,7 +603,7 @@ export function PipelineTrendChart() {
         </div>
       ) : fullDailyDataset.length === 0 ? (
         <div role="status" className="flex items-center justify-center min-h-[460px] text-sm text-muted-foreground">
-          No pipeline history recorded yet.
+          {failed ? "Couldn't load the pipeline trend. Please try again later." : "No pipeline history recorded yet."}
         </div>
       ) : (
         /* ── By Stage Mode: Multi-Stage Stacked Area ── */

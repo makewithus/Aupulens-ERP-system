@@ -25,6 +25,7 @@ import {
   ShieldAlert,
 } from "lucide-react";
 import { DailyBrickBarChart } from "@/components/charts/DailyBrickBarChart";
+import { businessDate } from "@/lib/accounting/reportDate";
 import { CanvasPieChart } from "@/components/inventory/CanvasCharts";
 import { useThemeStore } from "@/store/themeStore";
 import { BRAND_COLORS, BRAND_ACCENT_PALETTE } from "@/lib/constants/brandColors";
@@ -58,6 +59,7 @@ export default function ProjectsDashboardPage() {
   const [criticalProjectsList, setCriticalProjectsList] = useState<any[]>([]);
   const [criticalSprintTasks, setCriticalSprintTasks] = useState<any[]>([]);
   const [dailyDeliverables, setDailyDeliverables] = useState<any[]>([]);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   useEffect(() => {
     let isMounted = true;
@@ -66,6 +68,7 @@ export default function ProjectsDashboardPage() {
         setIsLoading(true);
         const res = await cachedFetch("/api/projects");
         const json = res.ok ? await res.json() : null;
+        if (isMounted) setLoadError(json?.success ? null : "Couldn't load projects. Try refreshing.");
         if (json?.success && Array.isArray(json.data) && isMounted) {
           const projects = json.data;
           const total = projects.length;
@@ -117,7 +120,8 @@ export default function ProjectsDashboardPage() {
             for (const proj of projects) {
               const d = proj.createdAt || proj.updatedAt;
               if (!d) continue;
-              const dateStr = new Date(d).toISOString().slice(0, 10);
+              const dateStr = businessDate(d);
+              if (!dateStr) continue;
               countsByDate.set(dateStr, (countsByDate.get(dateStr) || 0) + 1);
             }
             setDailyDeliverables(
@@ -132,6 +136,7 @@ export default function ProjectsDashboardPage() {
         }
       } catch (err) {
         console.error("Failed to load projects dashboard:", err);
+        if (isMounted) setLoadError("Couldn't load projects. Try refreshing.");
       } finally {
         if (isMounted) setIsLoading(false);
       }
@@ -344,6 +349,8 @@ export default function ProjectsDashboardPage() {
                   metricLabel="Project Activity"
                   data={dailyDeliverables}
                   valueKey="count"
+                  loading={isLoading}
+                  error={loadError}
                   yAxisFormatter={(v) => `${v}`}
                 />
               </CardContent>

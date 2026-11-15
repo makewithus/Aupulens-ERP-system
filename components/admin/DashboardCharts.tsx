@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ChartCard } from "./ChartCard";
 import { useThemeStore } from "@/store/themeStore";
 import { Send, BarChart3, TrendingUp, Sparkles } from "lucide-react";
+import { axisLabel } from "@/lib/charts/timeRange";
 
 interface DashboardChartsProps {
   summary: any;
@@ -25,7 +26,11 @@ export function DashboardCharts({
 
   const profitAvailable = summary.finance.profitAvailable === true;
   const margin = profitAvailable && revenue > 0 ? (net / revenue) * 100 : null;
-  const chartData = summary.chartData || [];
+  // Year in the month label only when the six months cross a year ("Dec 2026", "Jan 2027"); `period` is YYYY-MM (IST).
+  const chartData = useMemo(() => {
+    const raw: any[] = summary.chartData || [];
+    return raw.map((d) => ({ ...d, label: axisLabel(d.period, raw[0]?.period, raw.at(-1)?.period, d.month) }));
+  }, [summary.chartData]);
   const hasFinance = enabledModules.includes("finance");
   const hasSales = enabledModules.includes("sales");
 
@@ -208,7 +213,7 @@ function RevenueCanvas({
       data.forEach((d, i) => {
         const x = cL + (i / Math.max(1, data.length - 1)) * cW;
         ctx.fillStyle = isDark ? "#888" : "#666";
-        ctx.fillText(d.month, x, cB + (isMobile ? 8 : 10));
+        ctx.fillText(d.label, x, cB + (isMobile ? 8 : 10));
       });
 
       if (!hasData) {
@@ -312,7 +317,7 @@ function RevenueCanvas({
       }
 
       const d = data[idx];
-      tooltip.innerHTML = `<span class="text-muted-foreground font-mono text-[9px] uppercase tracking-wider block">${d.month} Revenue</span><span class="font-semibold text-emerald-600 dark:text-emerald-400 font-sans tabular-nums text-xs mt-0.5 block">${formatCurrency(
+      tooltip.innerHTML = `<span class="text-muted-foreground font-mono text-[9px] uppercase tracking-wider block">${d.label} Revenue</span><span class="font-semibold text-emerald-600 dark:text-emerald-400 font-sans tabular-nums text-xs mt-0.5 block">${formatCurrency(
         d.revenue
       )}</span>`;
 
@@ -351,7 +356,7 @@ function RevenueCanvas({
       }
 
       const d = data[idx];
-      tooltip.innerHTML = `<span class="text-muted-foreground font-mono text-[9px] uppercase tracking-wider block">${d.month} Revenue</span><span class="font-semibold text-emerald-600 dark:text-emerald-400 font-sans tabular-nums text-xs mt-0.5 block">${formatCurrency(
+      tooltip.innerHTML = `<span class="text-muted-foreground font-mono text-[9px] uppercase tracking-wider block">${d.label} Revenue</span><span class="font-semibold text-emerald-600 dark:text-emerald-400 font-sans tabular-nums text-xs mt-0.5 block">${formatCurrency(
         d.revenue
       )}</span>`;
 
@@ -547,7 +552,7 @@ function OrdersCanvas({ data, isDark }: { data: any[]; isDark: boolean }) {
         ctx.textAlign = "center";
         ctx.textBaseline = "top";
         ctx.fillStyle = highlightIdx === i ? (isDark ? "#fff" : "#000") : isDark ? "#888" : "#666";
-        ctx.fillText(d.month, x + barWidth / 2, cB + (isMobile ? 8 : 10));
+        ctx.fillText(d.label, x + barWidth / 2, cB + (isMobile ? 8 : 10));
       });
     }
 
@@ -576,7 +581,7 @@ function OrdersCanvas({ data, isDark }: { data: any[]; isDark: boolean }) {
       }
 
       const d = data[idx];
-      tooltip.innerHTML = `<span class="text-muted-foreground font-mono text-[9px] uppercase tracking-wider block">${d.month} Orders</span><span class="font-semibold text-purple-600 dark:text-purple-400 font-mono text-xs mt-0.5 block"><span class="font-sans tabular-nums">${d.orders}</span> orders</span>`;
+      tooltip.innerHTML = `<span class="text-muted-foreground font-mono text-[9px] uppercase tracking-wider block">${d.label} Orders</span><span class="font-semibold text-purple-600 dark:text-purple-400 font-mono text-xs mt-0.5 block"><span class="font-sans tabular-nums">${d.orders}</span> orders</span>`;
 
       tooltip.style.display = "block";
       const tipWidth = tooltip.offsetWidth || 110;
@@ -613,7 +618,7 @@ function OrdersCanvas({ data, isDark }: { data: any[]; isDark: boolean }) {
       }
 
       const d = data[idx];
-      tooltip.innerHTML = `<span class="text-muted-foreground font-mono text-[9px] uppercase tracking-wider block">${d.month} Orders</span><span class="font-semibold text-purple-600 dark:text-purple-400 font-mono text-xs mt-0.5 block"><span class="font-sans tabular-nums">${d.orders}</span> orders</span>`;
+      tooltip.innerHTML = `<span class="text-muted-foreground font-mono text-[9px] uppercase tracking-wider block">${d.label} Orders</span><span class="font-semibold text-purple-600 dark:text-purple-400 font-mono text-xs mt-0.5 block"><span class="font-sans tabular-nums">${d.orders}</span> orders</span>`;
 
       tooltip.style.display = "block";
       const tipWidth = tooltip.offsetWidth || 110;

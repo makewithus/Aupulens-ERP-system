@@ -3,7 +3,8 @@ import { requireTenantId } from "@/lib/auth/requireTenantId";
 import { auth } from '@/auth';
 import connectDB from '@/lib/db';
 import Shipment from '@/models/manufacturing/Shipment';
-import AirFreight from '@/models/manufacturing/AirFreight';
+import { SHIPMENT_TRACKING_STATUS } from '@/lib/constants/statuses';
+import { BUSINESS_TIMEZONE, businessMonthStart } from '@/lib/accounting/reportDate';
 
 export async function GET() {
   try {
@@ -20,9 +21,8 @@ export async function GET() {
     const tenantId = (session.user as any).tenantId;
 await connectDB();
 
-    // Get last 6 months data
-    const sixMonthsAgo = new Date();
-    sixMonthsAgo.setMonth(sixMonthsAgo.getMonth() - 6);
+    // Whole business months: from 00:00 IST on the 1st six months back; months are grouped in IST (A-07).
+    const sixMonthsAgo = businessMonthStart(6);
 
     // Aggregate shipments by month
     const shipmentsData = await Shipment.aggregate([
@@ -35,8 +35,8 @@ await connectDB();
       {
         $group: {
           _id: {
-            month: { $month: '$createdAt' },
-            year: { $year: '$createdAt' }
+            month: { $month: { date: '$createdAt', timezone: BUSINESS_TIMEZONE } },
+            year: { $year: { date: '$createdAt', timezone: BUSINESS_TIMEZONE } }
           },
           count: { $sum: 1 }
         }
@@ -44,25 +44,7 @@ await connectDB();
       { $sort: { '_id.year': 1, '_id.month': 1 } }
     ]);
 
-    // Aggregate costs by month
-    const costsData = await AirFreight.aggregate([
-      {
-        $match: {
-          tenantId,
-          createdAt: { $gte: sixMonthsAgo }
-        }
-      },
-      {
-        $group: {
-          _id: {
-            month: { $month: '$createdAt' },
-            year: { $year: '$createdAt' }
-          },
-          amount: { $sum: '$totalCost' }
-        }
-      },
-      { $sort: { '_id.year': 1, '_id.month': 1 } }
-    ]);
+    // A-09: no cost series. It summed AirFreight `totalCost`, a field the model doesn't have, so it was always 0.
 
     // Get shipment status distribution
     const statusData = await Shipment.aggregate([
@@ -84,7 +66,7 @@ await connectDB();
           name: {
             $switch: {
               branches: [
-                { case: { $eq: ['$_id', 'in_transit'] }, then: 'In Transit' },
+                { case: { $eq: ['$_id', SHIPMENT_TRACKING_STATUS.IN_TRANSIT] }, then: 'In Transit' },
                 { case: { $eq: ['$_id', 'delivered'] }, then: 'Delivered' },
                 { case: { $eq: ['$_id', 'pending'] }, then: 'Pending' },
                 { case: { $eq: ['$_id', 'delayed'] }, then: 'Delayed' }
@@ -100,19 +82,15 @@ await connectDB();
     // Format data
     const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
     
+    // `period` (YYYY-MM, IST) is additive; `month` stays the display label.
     const shipments = shipmentsData.map(item => ({
       month: monthNames[item._id.month - 1],
+      period: `${item._id.year}-${String(item._id.month).padStart(2, '0')}`,
       count: item.count
-    }));
-
-    const costs = costsData.map(item => ({
-      month: monthNames[item._id.month - 1],
-      amount: Math.round(item.amount)
     }));
 
     return NextResponse.json({
       shipments,
-      costs,
       status: statusData,
     });
 

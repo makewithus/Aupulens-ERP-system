@@ -24,6 +24,7 @@ export function RevenueTrendChart() {
   const isDark = theme !== "light";
 
   const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
   const [points, setPoints] = useState<RevenueTrendPoint[]>([]);
   const [dailyPoints, setDailyPoints] = useState<DailyRevenuePoint[]>([]);
   const [totalRevenue, setTotalRevenue] = useState(0);
@@ -36,10 +37,15 @@ export function RevenueTrendChart() {
           if (Array.isArray(d.data.points)) setPoints(d.data.points);
           if (Array.isArray(d.data.dailyPoints)) setDailyPoints(d.data.dailyPoints);
           if (typeof d.data.totalRevenue === "number") setTotalRevenue(d.data.totalRevenue);
+        } else {
+          setFailed(true);
         }
         setLoading(false);
       })
-      .catch(() => setLoading(false));
+      .catch(() => {
+        setFailed(true);
+        setLoading(false);
+      });
   }, []);
 
   const chartData: LineDataPoint[] | undefined = useMemo(() => {
@@ -122,6 +128,7 @@ export function RevenueTrendChart() {
             dateKey="date"
             metricLabel="Cumulative Revenue"
             title="REVENUE TREND"
+            error={failed ? "Couldn't load the revenue trend. Please try again later." : null}
             currencyPrefix="₹"
             colorTheme="white"
             height={440}

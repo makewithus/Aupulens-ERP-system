@@ -58,6 +58,7 @@ interface DashboardSummary {
   };
   chartData: Array<{
     month: string;
+    period?: string;
     revenue: number;
     orders: number;
   }>;

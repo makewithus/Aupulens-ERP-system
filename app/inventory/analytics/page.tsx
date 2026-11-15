@@ -15,6 +15,7 @@ import {
   CanvasComposedChart,
 } from '@/components/inventory/CanvasCharts';
 import { DailyBrickBarChart } from '@/components/charts/DailyBrickBarChart';
+import { businessDate } from '@/lib/accounting/reportDate';
 import { TradingLineChart } from '@/components/charts/TradingLineChart';
 import { StatCard } from '@/components/admin/StatCard';
 import { ActivePulse } from '@/components/admin/graphics/ActivePulse';
@@ -108,6 +109,8 @@ export default function InventoryAnalyticsPage() {
   const [batches, setBatches] = useState<Batch[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
   const [stockMoves, setStockMoves] = useState<any[]>([]);
+  // Order/movement charts show this instead of an empty timeline when their data didn't load.
+  const [chartError, setChartError] = useState<string | null>(null);
 
   useEffect(() => {
     if (status === "authenticated") {
@@ -120,6 +123,7 @@ export default function InventoryAnalyticsPage() {
   const fetchAllData = useCallback(async () => {
     try {
       setIsLoading(true);
+      setChartError(null);
       
       const [warehouseRes, stockRes, batchRes, orderRes, movesRes] = await Promise.all([
         cachedFetch('/api/inventory/warehouse'),
@@ -149,8 +153,10 @@ export default function InventoryAnalyticsPage() {
         const data = await movesRes.json();
         setStockMoves(data.moves || []);
       }
+      if (!orderRes.ok || !movesRes.ok) setChartError("Couldn't load orders or stock movements. Try refreshing.");
     } catch (err) {
       console.error('Error fetching analytics data:', err);
+      setChartError("Couldn't load orders or stock movements. Try refreshing.");
     } finally {
       setIsLoading(false);
     }
@@ -257,13 +263,12 @@ export default function InventoryAnalyticsPage() {
     return Array.from({ length: 90 }, (_, i) => {
       const date = new Date();
       date.setDate(date.getDate() - (89 - i));
-      const dateStr = date.toISOString().split('T')[0];
+      const dateStr = businessDate(date) as string;
       
       const dayOrders = filteredOrders.filter(o => {
         if (!o.orderDate) return false;
         try {
-          const od = typeof o.orderDate === 'string' ? o.orderDate.split('T')[0] : new Date(o.orderDate).toISOString().split('T')[0];
-          return od === dateStr;
+          return businessDate(o.orderDate) === dateStr;
         } catch {
           return false;
         }
@@ -284,14 +289,14 @@ export default function InventoryAnalyticsPage() {
   const dailyThroughputData = useMemo(() => {
     const map = new Map<string, number>();
     stockMoves.forEach((m) => {
-      const d = (m.scheduledDate || m.createdAt || "").split("T")[0];
+      const d = businessDate(m.scheduledDate || m.createdAt);
       if (d) {
         const linesCount = (m.lines || []).reduce((s: number, l: any) => s + (l.quantity || 1), 0);
         map.set(d, (map.get(d) || 0) + linesCount);
       }
     });
     filteredOrders.forEach((o) => {
-      const d = (o.orderDate || (o as any).createdAt || "").split("T")[0];
+      const d = businessDate(o.orderDate || (o as any).createdAt);
       if (d) {
         map.set(d, (map.get(d) || 0) + (o.totalQuantity || 1));
       }
@@ -449,6 +454,7 @@ export default function InventoryAnalyticsPage() {
               metricLabel="Movements"
               valueKey="count"
               height="100%"
+              error={chartError}
             />
           </CardContent>
         </Card>
@@ -550,6 +556,7 @@ export default function InventoryAnalyticsPage() {
               title="ORDER VOLUME TREND"
               currencyPrefix=""
               height="100%"
+              error={chartError}
             />
           </CardContent>
         </Card>

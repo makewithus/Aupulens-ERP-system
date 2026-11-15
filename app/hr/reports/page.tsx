@@ -32,6 +32,7 @@ export default function HRReportsPage() {
     try {
       setLoading(true);
       const res = await cachedFetch("/api/hr/summary");
+      if (!res.ok) throw new Error(`HR summary ${res.status}`);
       const json = await res.json();
       setData(json);
     } catch {

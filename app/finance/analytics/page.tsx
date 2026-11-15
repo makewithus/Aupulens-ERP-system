@@ -31,17 +31,22 @@ export default function FinanceAnalyticsPage() {
 
   const [isLoading, setIsLoading] = useState(true);
   const [data, setData] = useState<any>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const fetchAnalytics = useCallback(async () => {
     try {
       setIsLoading(true);
+      setLoadError(null);
       const res = await cachedFetch("/api/finance/summary");
       if (res.ok) {
         const json = await res.json();
         setData(json.summary);
+      } else {
+        setLoadError("Couldn't load finance analytics. Try refreshing.");
       }
     } catch (err) {
       console.error("Error fetching finance analytics:", err);
+      setLoadError("Couldn't load finance analytics. Try refreshing.");
     } finally {
       setIsLoading(false);
     }
@@ -141,7 +146,8 @@ export default function FinanceAnalyticsPage() {
             )}
           >
             <CardContent className="p-0">
-              {(data?.revenueTimeline?.length ?? 0) < 2 ? (
+              {/* Loading or a failed fetch is shown by the chart itself, never as "no activity". */}
+              {!isLoading && !loadError && (data?.revenueTimeline?.length ?? 0) < 2 ? (
                 <div className="text-center py-24 text-xs text-muted-foreground">Not enough posted cash activity to chart yet</div>
               ) : (
               <TradingLineChart
@@ -153,7 +159,9 @@ export default function FinanceAnalyticsPage() {
                 colorTheme="emerald"
                 isDark={isDark}
                 height={420}
-                data={data?.revenueTimeline}
+                loading={isLoading && !data}
+                error={loadError}
+                data={data?.revenueTimeline ?? []}
                 valueKey="value"
                 dateKey="date"
               />
@@ -191,7 +199,7 @@ export default function FinanceAnalyticsPage() {
                 </div>
               </CardHeader>
               <CardContent className="p-4 flex-1">
-                {!data?.monthlyPerformance?.length ? (
+                {!isLoading && !loadError && !data?.monthlyPerformance?.length ? (
                   <div className="text-center py-24 text-xs text-muted-foreground">No posted revenue or expenses to chart yet</div>
                 ) : (
                 <DailyBrickBarChart
@@ -202,7 +210,9 @@ export default function FinanceAnalyticsPage() {
                   colorTheme="emerald"
                   isDark={isDark}
                   height={320}
-                  data={data?.monthlyPerformance}
+                  loading={isLoading && !data}
+                  error={loadError}
+                  data={data?.monthlyPerformance ?? []}
                   yAxisFormatter={(v) => `₹${(v / 1000).toFixed(0)}k`}
                   tooltipValueFormatter={(v) => formatCurrency(v)}
                 />

@@ -17,6 +17,7 @@ import { ActivePulse } from '@/components/admin/graphics/ActivePulse';
 import { InactiveOrbit } from '@/components/admin/graphics/InactiveOrbit';
 import { ManufacturingVisualization } from '@/components/manufacturing/ManufacturingVisualization';
 import { toast } from 'sonner';
+import { axisLabel } from '@/lib/charts/timeRange';
 
 function downloadCsv(title: string, headers: string[], rows: (string | number)[][]) {
   const csv = [headers.join(','), ...rows.map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(','))].join('\n');
@@ -153,10 +154,11 @@ export default function ReportsPage() {
   const loadVisualizationData = async () => {
     try {
       const res = await fetch('/api/manufacturing/analytics');
+      if (!res.ok) throw new Error(`manufacturing analytics ${res.status}`);
       const data = await res.json();
       const chartData =
         selectedReport === 'shipments'
-          ? (data.shipments || []).map((d: any) => ({ name: d.month, value: d.count }))
+          ? (data.shipments || []).map((d: any, _i: number, all: any[]) => ({ name: axisLabel(d.period, all[0]?.period, all.at(-1)?.period, d.month), value: d.count }))
           : (data.status || []).map((d: any) => ({ name: d.name, value: d.value }));
 
       if (chartData.length === 0) {

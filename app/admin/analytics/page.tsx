@@ -40,7 +40,6 @@ interface ChartDataPoint {
   stockLevel?: number;
   production?: number;
   shipments?: number;
-  costs?: number;
 }
 
 // The field each tab's chart plots; it must match that tab's labels[0] in getMetrics.
@@ -87,6 +86,8 @@ export default function AdminAnalytics() {
   const [activeTab, setActiveTab] = useState<Tab>('overview');
   const [isLoading, setIsLoading] = useState(true);
   const [analyticsData, setAnalyticsData] = useState<AnalyticsData | null>(null);
+  // Tabs whose chart endpoint failed: the chart shows an error instead of an empty "no data" state.
+  const [failedCharts, setFailedCharts] = useState<Partial<Record<Tab, boolean>>>({});
   
   // Filter states
   const [dateRange, setDateRange] = useState('last-30-days');
@@ -123,8 +124,13 @@ export default function AdminAnalytics() {
       const salesAnalytics = salesAnalyticsRes && salesAnalyticsRes.ok ? await salesAnalyticsRes.json() : null;
       const inventoryAnalytics = inventoryAnalyticsRes && inventoryAnalyticsRes.ok ? await inventoryAnalyticsRes.json() : null;
       const manufacturingAnalytics = manufacturingAnalyticsRes && manufacturingAnalyticsRes.ok ? await manufacturingAnalyticsRes.json() : null;
-
-      const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+      setFailedCharts({
+        overview: !financeAnalytics,
+        finance: !financeAnalytics,
+        sales: !salesAnalytics,
+        inventory: !inventoryAnalytics,
+        manufacturing: !manufacturingAnalytics,
+      });
 
       // Transform finance data for charts - Real API data only
       let financeChartData: ChartDataPoint[] = [];
@@ -160,32 +166,13 @@ export default function AdminAnalytics() {
 
       // Transform manufacturing data - Real API data only
       let manufacturingChartData: ChartDataPoint[] = [];
-      if (manufacturingAnalytics) {
-        const shipmentsMap = new Map();
-        if (Array.isArray(manufacturingAnalytics.shipmentsData)) {
-          manufacturingAnalytics.shipmentsData.forEach((item: any) => {
-            const month = monthNames[item._id.month - 1];
-            shipmentsMap.set(month, item.count);
-          });
-        }
-        
-        const costsMap = new Map();
-        if (Array.isArray(manufacturingAnalytics.costsData)) {
-          manufacturingAnalytics.costsData.forEach((item: any) => {
-            const month = monthNames[item._id.month - 1];
-            costsMap.set(month, item.amount);
-          });
-        }
-        
-        const allMonths = new Set([...shipmentsMap.keys(), ...costsMap.keys()]);
-        allMonths.forEach(month => {
-          manufacturingChartData.push({
-            time: month,
-            production: shipmentsMap.get(month) || 0,
-            shipments: shipmentsMap.get(month) || 0,
-            costs: costsMap.get(month) || 0,
-          });
-        });
+      if (Array.isArray(manufacturingAnalytics?.shipments)) {
+        // The route returns `shipments` with an IST `period` (A-09); it has no cost series.
+        manufacturingChartData = manufacturingAnalytics.shipments.map((item: any) => ({
+          time: item.period ?? item.month,
+          production: item.count,
+          shipments: item.count,
+        }));
       }
 
       // Calculate totals with authentic tenant data
@@ -227,6 +214,7 @@ export default function AdminAnalytics() {
       setIsLoading(false);
     } catch (error) {
       console.error('Error fetching analytics data:', error);
+      setFailedCharts({ overview: true, finance: true, sales: true, inventory: true, manufacturing: true });
       setIsLoading(false);
     }
   }, []);
@@ -607,12 +595,16 @@ export default function AdminAnalytics() {
               <DailyBrickBarChart
                 data={dailySeedData}
                 metricLabel={metrics.labels[0]}
+                loading={isLoading}
+                error={failedCharts[activeTab] ? `Couldn't load ${activeTab === 'overview' ? 'finance' : activeTab} analytics. Try again later.` : null}
                 height="100%"
               />
             ) : (
               <TradingLineChart
                 data={dailySeedData}
                 metricLabel={metrics.labels[0]}
+                loading={isLoading}
+                error={failedCharts[activeTab] ? `Couldn't load ${activeTab === 'overview' ? 'finance' : activeTab} analytics. Try again later.` : null}
                 title={`${activeTab.toUpperCase()} TRADING TREND`}
                 height="100%"
               />

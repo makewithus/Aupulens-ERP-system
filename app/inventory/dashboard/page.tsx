@@ -27,6 +27,7 @@ import {
   ArrowLeftRight,
 } from "lucide-react";
 import { DailyBrickBarChart } from "@/components/charts/DailyBrickBarChart";
+import { businessDate } from "@/lib/accounting/reportDate";
 import { CanvasPieChart } from "@/components/inventory/CanvasCharts";
 import { useThemeStore } from "@/store/themeStore";
 import { BRAND_COLORS, BRAND_ACCENT_PALETTE } from "@/lib/constants/brandColors";
@@ -61,6 +62,7 @@ export default function InventoryDashboardPage() {
   const [criticalStockAlerts, setCriticalStockAlerts] = useState<any[]>([]);
   const [recentMovements, setRecentMovements] = useState<any[]>([]);
   const [stockMoves, setStockMoves] = useState<any[]>([]);
+  const [movesError, setMovesError] = useState<string | null>(null);
 
   useEffect(() => {
     let isMounted = true;
@@ -101,7 +103,8 @@ export default function InventoryDashboardPage() {
           }));
         }
 
-        // 2. Stock Moves
+        // 2. Stock Moves (fetchJson returns null on a failed request)
+        setMovesError(movesRes.status === "fulfilled" && movesRes.value ? null : "Couldn't load stock movements. Try refreshing.");
         if (movesRes.status === "fulfilled" && movesRes.value?.items) {
           const moves = movesRes.value.items;
           setStockMoves(moves);
@@ -165,7 +168,8 @@ export default function InventoryDashboardPage() {
     for (const move of stockMoves) {
       const d = move.scheduledDate || move.createdAt;
       if (!d) continue;
-      const dateStr = new Date(d).toISOString().slice(0, 10);
+      const dateStr = businessDate(d);
+      if (!dateStr) continue;
       const totalUnits = Array.isArray(move.lines)
         ? move.lines.reduce((s: number, l: any) => s + (l.demand || l.quantity || 1), 0)
         : 1;
@@ -397,6 +401,8 @@ export default function InventoryDashboardPage() {
                   metricLabel="Stock Units Moved"
                   data={dailyThroughputData}
                   valueKey="count"
+                  loading={isLoading}
+                  error={movesError}
                 />
               </CardContent>
             </Card>
