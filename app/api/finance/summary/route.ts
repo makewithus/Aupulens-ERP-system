@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { requireTenantId } from "@/lib/auth/requireTenantId";
 import { auth } from "@/auth";
 import connectDB from "@/lib/db";
+import { businessDayStart, businessMonthStart } from "@/lib/accounting/reportDate";
 import Invoice from "@/models/finance/Invoice";
 import {
   buildAgedPartnerReport,
@@ -41,8 +42,9 @@ export async function GET() {
     const prevPeriodStart = new Date(prevPeriodEnd);
     prevPeriodStart.setDate(prevPeriodStart.getDate() - 29);
 
-    const twelveMonthsAgo = new Date(now.getFullYear(), now.getMonth() - 11, 1);
-    const ninetyDaysAgo = new Date(now.getTime() - 90 * 24 * 60 * 60 * 1000);
+    // Series windows start at 00:00 IST so the first month/day bucket is whole (A-07); the series are keyed in IST too.
+    const twelveMonthsAgo = businessMonthStart(11, now);
+    const ninetyDaysAgo = businessDayStart(89, now);
 
     const [
       currentJournalReport,
@@ -116,11 +118,12 @@ export async function GET() {
         (receivableAging.totals["61-90"] || 0) +
         (receivableAging.totals["90+"] || 0),
       buckets: [
-        { label: "Current (0-30)", amount: receivableAging.totals.current || 0, risk: "low" },
-        { label: "31-60 Days", amount: receivableAging.totals["1-30"] || 0, risk: "medium" },
-        { label: "61-90 Days", amount: receivableAging.totals["31-60"] || 0, risk: "high" },
-        { label: "91-120 Days", amount: receivableAging.totals["61-90"] || 0, risk: "critical" },
-        { label: "120+ Days", amount: receivableAging.totals["90+"] || 0, risk: "critical" },
+        // Labels name the getAgingBucket buckets (days past due) exactly (A-01).
+        { label: "Not Yet Due", amount: receivableAging.totals.current || 0, risk: "low" },
+        { label: "1-30 Days Overdue", amount: receivableAging.totals["1-30"] || 0, risk: "medium" },
+        { label: "31-60 Days Overdue", amount: receivableAging.totals["31-60"] || 0, risk: "high" },
+        { label: "61-90 Days Overdue", amount: receivableAging.totals["61-90"] || 0, risk: "critical" },
+        { label: "90+ Days Overdue", amount: receivableAging.totals["90+"] || 0, risk: "critical" },
       ],
     };
 
@@ -132,11 +135,12 @@ export async function GET() {
         (payableAging.totals["61-90"] || 0) +
         (payableAging.totals["90+"] || 0),
       buckets: [
-        { label: "Current (0-30)", amount: payableAging.totals.current || 0, risk: "low" },
-        { label: "31-60 Days", amount: payableAging.totals["1-30"] || 0, risk: "medium" },
-        { label: "61-90 Days", amount: payableAging.totals["31-60"] || 0, risk: "high" },
-        { label: "91-120 Days", amount: payableAging.totals["61-90"] || 0, risk: "critical" },
-        { label: "120+ Days", amount: payableAging.totals["90+"] || 0, risk: "critical" },
+        // Labels name the getAgingBucket buckets (days past due) exactly (A-01).
+        { label: "Not Yet Due", amount: payableAging.totals.current || 0, risk: "low" },
+        { label: "1-30 Days Overdue", amount: payableAging.totals["1-30"] || 0, risk: "medium" },
+        { label: "31-60 Days Overdue", amount: payableAging.totals["31-60"] || 0, risk: "high" },
+        { label: "61-90 Days Overdue", amount: payableAging.totals["61-90"] || 0, risk: "critical" },
+        { label: "90+ Days Overdue", amount: payableAging.totals["90+"] || 0, risk: "critical" },
       ],
     };
 
@@ -235,7 +239,9 @@ export async function GET() {
     // 7. Monthly Performance series (for discrete brick bar chart)
     const formattedMonthlySeries = (monthlySeries && monthlySeries.length > 0)
       ? monthlySeries.map((item) => ({
-          date: item.date,
+          // "Jan 2026": the 12-month window spans two years, so the month name alone is ambiguous (A-05).
+          date: `${item.date} ${item.period.slice(0, 4)}`,
+          period: item.period,
           revenue: item.revenue,
           expenses: item.expenses,
           value: item.revenue,

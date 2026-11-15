@@ -53,6 +53,14 @@ export function DraggableVisualization({
   const [resizeStart, setResizeStart] = useState({ x: 0, y: 0, width: 0, height: 0 });
 
   const containerRef = useRef<HTMLDivElement>(null);
+  // Clickable legend (Batch 3.2): the charts below draw one series, so the legend picks which one is plotted.
+  const [activeKey, setActiveKey] = useState<string | null>(null);
+  const active = dataKeys.find((d) => d.key === activeKey) ?? dataKeys[0];
+  const valueKey = active?.key || 'value';
+  const metricLabel = active?.name || 'Amount';
+  // Only money series get the rupee sign (a count or quantity is not currency).
+  const isMoney = !active || /₹|amount/i.test(`${active.name} ${active.key}`);
+  const fmt = (v: number) => (isMoney ? '₹' : '') + v.toLocaleString('en-IN');
 
   useEffect(() => {
     const handleMouseMove = (e: MouseEvent) => {
@@ -189,17 +197,39 @@ export function DraggableVisualization({
           <div role="status" className="w-full min-h-[300px] flex items-center justify-center text-sm text-muted-foreground">
             No data to display yet.
           </div>
-        ) : chartType === 'bar' ? (
+        ) : (
+          <>
+          {dataKeys.length > 1 && (
+            <div className="mb-3 flex shrink-0 flex-wrap gap-x-4 gap-y-2 text-xs text-muted-foreground" aria-label="Chart legend">
+              {dataKeys.map((series) => {
+                const on = series.key === valueKey;
+                return (
+                  <button
+                    key={series.key}
+                    type="button"
+                    aria-pressed={on}
+                    title={on ? `Showing ${series.name}` : `Show ${series.name}`}
+                    onClick={() => setActiveKey(series.key)}
+                    className={cn('inline-flex cursor-pointer items-center gap-1.5 transition-opacity hover:text-foreground', on ? 'text-foreground font-semibold' : 'opacity-50')}
+                  >
+                    <span className="h-2.5 w-2.5 shrink-0" style={{ backgroundColor: series.color }} />
+                    {series.name}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          {chartType === 'bar' ? (
           <div className="w-full h-full min-h-[300px]">
             <DailyBrickBarChart
               data={data as any}
               dateKey={xAxisKey}
-              valueKey={dataKeys[0]?.key || 'value'}
-              metricLabel={dataKeys[0]?.name || 'Amount'}
+              valueKey={valueKey}
+              metricLabel={metricLabel}
               colorTheme="purple"
               isDark={isDark}
-              yAxisFormatter={(v) => '₹' + v.toLocaleString('en-IN')}
-              tooltipValueFormatter={(v) => '₹' + v.toLocaleString('en-IN')}
+              yAxisFormatter={fmt}
+              tooltipValueFormatter={fmt}
               height="100%"
             />
           </div>
@@ -207,16 +237,18 @@ export function DraggableVisualization({
           <div className="w-full h-full min-h-[320px]">
             <TradingLineChart
               data={data}
-              valueKey={dataKeys[0]?.key || 'value'}
+              valueKey={valueKey}
               dateKey={xAxisKey}
-              metricLabel={dataKeys[0]?.name || 'Amount'}
+              metricLabel={metricLabel}
               title={title}
-              currencyPrefix="₹"
+              currencyPrefix={isMoney ? '₹' : ''}
               colorTheme="white"
               isDark={isDark}
               height="100%"
             />
           </div>
+          )}
+          </>
         )}
       </div>
 

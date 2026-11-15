@@ -116,7 +116,7 @@ export default function SalesDashboardPage() {
 
           // Trading line monthly revenue
           if (Array.isArray(analyticsRes?.revenue)) {
-            setTradingLineData(analyticsRes.revenue.map((r: any) => ({ date: r.month, value: r.amount })));
+            setTradingLineData(analyticsRes.revenue.map((r: any) => ({ date: r.period ?? r.month, value: r.amount })));
           } else {
             setTradingLineData([]);
           }

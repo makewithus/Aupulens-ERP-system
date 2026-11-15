@@ -6,6 +6,7 @@ import {
   buildPostedCashFlowSeries,
   buildPostedIncomeExpenseSeries,
 } from "@/lib/accounting/reports";
+import { businessMonthStart } from "@/lib/accounting/reportDate";
 
 export async function GET() {
   try {
@@ -24,10 +25,8 @@ export async function GET() {
     const tenantId = (session.user as any).tenantId;
     await connectDB();
 
-    const sixMonthsAgo = new Date();
-    sixMonthsAgo.setMonth(sixMonthsAgo.getMonth() - 6);
-    sixMonthsAgo.setDate(1);
-    sixMonthsAgo.setHours(0, 0, 0, 0);
+    // 1st of the business month six months back, 00:00 IST (A-07): same 7 monthly buckets, IST boundaries.
+    const sixMonthsAgo = businessMonthStart(6);
 
     const [incomeExpenseSeries, cashFlow] = await Promise.all([
       buildPostedIncomeExpenseSeries({
@@ -44,12 +43,15 @@ export async function GET() {
 
     return NextResponse.json({
       accountingBasis: "posted_journal_entries",
+      // `period` (YYYY-MM, IST) is additive: `month` stays the display label for existing consumers.
       revenue: incomeExpenseSeries.map((item) => ({
         month: item.date,
+        period: item.period,
         amount: Math.round(item.revenue),
       })),
       expenses: incomeExpenseSeries.map((item) => ({
         month: item.date,
+        period: item.period,
         amount: Math.round(item.expenses),
       })),
       cashFlow: cashFlow.map((item) => ({

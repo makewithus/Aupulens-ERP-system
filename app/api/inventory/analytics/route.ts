@@ -4,6 +4,7 @@ import { auth } from '@/auth';
 import connectDB from '@/lib/db';
 import InventoryItem from '@/models/inventory/InventoryItem';
 import InventoryOrder from '@/models/inventory/InventoryOrder';
+import { BUSINESS_TIMEZONE, businessMonthKey, businessMonthStart } from '@/lib/accounting/reportDate';
 
 export async function GET() {
   try {
@@ -20,9 +21,8 @@ export async function GET() {
     const tenantId = (session.user as any).tenantId;
 await connectDB();
 
-    // Get last 6 months data
-    const sixMonthsAgo = new Date();
-    sixMonthsAgo.setMonth(sixMonthsAgo.getMonth() - 6);
+    // Whole business months: from 00:00 IST on the 1st six months back; months are grouped in IST (A-07).
+    const sixMonthsAgo = businessMonthStart(6);
 
     // These 3 aggregations are independent of each other, so run them
     // concurrently instead of as a sequential waterfall.
@@ -49,8 +49,8 @@ await connectDB();
         {
           $group: {
             _id: {
-              month: { $month: '$createdAt' },
-              year: { $year: '$createdAt' },
+              month: { $month: { date: '$createdAt', timezone: BUSINESS_TIMEZONE } },
+              year: { $year: { date: '$createdAt', timezone: BUSINESS_TIMEZONE } },
               type: '$type'
             },
             count: { $sum: 1 }
@@ -84,24 +84,22 @@ await connectDB();
     // Format data
     const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
     
-    // Real stock levels for last 6 months based on actual current stock
+    // Only today's level is known (no stock history is stored), so this is one real point for the
+    // current month. Copying it into past months drew a fabricated flat history (A-04).
     const currentStock = stockData[0]?.level || 0;
-    const stockLevels = [];
-    for (let i = 5; i >= 0; i--) {
-      const date = new Date();
-      date.setMonth(date.getMonth() - i);
-      stockLevels.push({
-        month: monthNames[date.getMonth()],
-        level: currentStock > 0 ? currentStock : 0
-      });
-    }
+    const currentPeriod = businessMonthKey(0);
+    const stockLevels = [{
+      month: monthNames[Number(currentPeriod.slice(5, 7)) - 1],
+      period: currentPeriod,
+      level: currentStock > 0 ? currentStock : 0
+    }];
 
     // Group movements by month
     const movementsMap = new Map();
     movementsData.forEach(item => {
       const key = `${item._id.year}-${item._id.month}`;
       if (!movementsMap.has(key)) {
-        movementsMap.set(key, { month: monthNames[item._id.month - 1], inbound: 0, outbound: 0 });
+        movementsMap.set(key, { month: monthNames[item._id.month - 1], period: `${item._id.year}-${String(item._id.month).padStart(2, '0')}`, inbound: 0, outbound: 0 });
       }
       const entry = movementsMap.get(key);
       if (item._id.type === 'purchase') {

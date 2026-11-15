@@ -148,6 +148,7 @@ export default function FinanceAnalyticsPage() {
                 exactData
                 title="CONSOLIDATED FINANCIAL RUN-RATE & CASH VELOCITY"
                 metricLabel="Financial Inflow"
+                flowTimeframes
                 currencyPrefix="₹"
                 colorTheme="emerald"
                 isDark={isDark}
@@ -194,7 +195,8 @@ export default function FinanceAnalyticsPage() {
                   <div className="text-center py-24 text-xs text-muted-foreground">No posted revenue or expenses to chart yet</div>
                 ) : (
                 <DailyBrickBarChart
-                  metricLabel="Monthly Net Revenue"
+                  metricLabel="Monthly Revenue"
+                  flowTimeframes
                   valueKey="value"
                   dateKey="date"
                   colorTheme="emerald"

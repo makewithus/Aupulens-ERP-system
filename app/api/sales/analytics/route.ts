@@ -4,6 +4,7 @@ import { auth } from '@/auth';
 import connectDB from '@/lib/db';
 import SaleOrder from '@/models/sales/SaleOrder';
 import { DOCUMENT_STATUS } from "@/lib/constants/statuses";
+import { BUSINESS_TIMEZONE, businessDayStart, businessMonthStart } from "@/lib/accounting/reportDate";
 
 export async function GET() {
   try {
@@ -20,9 +21,8 @@ export async function GET() {
     const tenantId = (session.user as any).tenantId;
 await connectDB();
 
-    // Get last 6 months data
-    const sixMonthsAgo = new Date();
-    sixMonthsAgo.setMonth(sixMonthsAgo.getMonth() - 6);
+    // Whole business months: from 00:00 IST on the 1st six months back; months are grouped in IST (A-07).
+    const sixMonthsAgo = businessMonthStart(6);
 
     // These aggregations are independent of each other, so run them concurrently
     const [ordersData, revenueData, topProducts, dailyOrdersData] = await Promise.all([
@@ -37,8 +37,8 @@ await connectDB();
         {
           $group: {
             _id: {
-              month: { $month: '$createdAt' },
-              year: { $year: '$createdAt' }
+              month: { $month: { date: '$createdAt', timezone: BUSINESS_TIMEZONE } },
+              year: { $year: { date: '$createdAt', timezone: BUSINESS_TIMEZONE } }
             },
             count: { $sum: 1 }
           }
@@ -58,8 +58,8 @@ await connectDB();
         {
           $group: {
             _id: {
-              month: { $month: '$createdAt' },
-              year: { $year: '$createdAt' }
+              month: { $month: { date: '$createdAt', timezone: BUSINESS_TIMEZONE } },
+              year: { $year: { date: '$createdAt', timezone: BUSINESS_TIMEZONE } }
             },
             amount: { $sum: '$totals.amountTotal' }
           }
@@ -98,14 +98,23 @@ await connectDB();
         {
           $match: {
             tenantId,
-            createdAt: { $gte: new Date(Date.now() - 90 * 24 * 60 * 60 * 1000) }
+            createdAt: { $gte: businessDayStart(89) }
           }
         },
         {
           $group: {
-            _id: { $dateToString: { format: "%Y-%m-%d", date: "$createdAt" } },
+            _id: { $dateToString: { format: "%Y-%m-%d", date: "$createdAt", timezone: BUSINESS_TIMEZONE } },
             count: { $sum: 1 },
-            value: { $sum: { $ifNull: ["$totals.amountTotal", 1] } }
+            // Value = same revenue definition as the monthly series (no draft/cancelled, missing total = 0), A-03.
+            value: {
+              $sum: {
+                $cond: [
+                  { $in: ["$status", [DOCUMENT_STATUS.CANCELLED, DOCUMENT_STATUS.DRAFT]] },
+                  0,
+                  { $ifNull: ["$totals.amountTotal", 0] }
+                ]
+              }
+            }
           }
         },
         { $sort: { _id: 1 } }
@@ -115,14 +124,21 @@ await connectDB();
     // Format data
     const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
     
+    // `period` (YYYY-MM, IST) is additive; `month` stays the display label.
+    const period = (id: { year: number; month: number }) => `${id.year}-${String(id.month).padStart(2, '0')}`;
     const orders = ordersData.map(item => ({
       month: monthNames[item._id.month - 1],
+      period: period(item._id),
       count: item.count
     }));
 
-    const revenue = revenueData.map(item => ({
+    // Revenue is aligned to the order months by year-month (consumers pair orders[i] with revenue[i]), A-03.
+    // Every revenue month is also an order month: its orders match the looser orders filter.
+    const revenueByMonth = new Map(revenueData.map(item => [`${item._id.year}-${item._id.month}`, item.amount]));
+    const revenue = ordersData.map(item => ({
       month: monthNames[item._id.month - 1],
-      amount: Math.round(item.amount)
+      period: period(item._id),
+      amount: Math.round(revenueByMonth.get(`${item._id.year}-${item._id.month}`) || 0)
     }));
 
     const dailyOrders = dailyOrdersData.map(item => ({

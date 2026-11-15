@@ -1,6 +1,6 @@
 import JournalEntry from "@/models/finance/JournalEntry";
 import { DOCUMENT_STATUS } from "@/lib/constants/statuses";
-import { toDateEndInTimeZone } from "@/lib/accounting/reportDate";
+import { businessDate, toDateEndInTimeZone } from "@/lib/accounting/reportDate";
 
 export { toDateEndInTimeZone } from "@/lib/accounting/reportDate";
 
@@ -276,6 +276,8 @@ export type DebitCreditSeriesItem = {
 
 export type IncomeExpenseSeriesItem = {
   date: string;
+  /** Period key with its year: YYYY-MM (month) or YYYY-MM-DD (day). `date` is the display label ("Jan" for months). */
+  period: string;
   revenue: number;
   expenses: number;
 };
@@ -335,16 +337,13 @@ function getPartnerName(partner: any) {
   return partner?.header?.name || partner?.name || "Unknown Partner";
 }
 
-function getPeriodKey(date: Date, groupBy: LedgerGroupBy = "day") {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-
-  if (groupBy === "month") {
-    return `${year}-${month}`;
-  }
-
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
+/**
+ * Period of a posting in the business (IST) calendar, whatever the server timezone (A-07). Date-only values stored as
+ * UTC midnight are 05:30 IST on the same day, so they keep their day; real instants get their IST day.
+ */
+export function getPeriodKey(date: Date, groupBy: LedgerGroupBy = "day") {
+  const day = businessDate(date) ?? businessDate(new Date())!;
+  return groupBy === "month" ? day.slice(0, 7) : day;
 }
 
 function getMonthLabel(key: string) {
@@ -531,6 +530,7 @@ export async function buildPostedIncomeExpenseSeries({
     if (!byDate.has(key)) {
       byDate.set(key, {
         date: getDisplayPeriod(key, groupBy),
+        period: key,
         revenue: 0,
         expenses: 0,
       });
@@ -553,6 +553,7 @@ export async function buildPostedIncomeExpenseSeries({
 
   return Array.from(byDate.values()).map((item) => ({
     date: item.date,
+    period: item.period,
     revenue: roundMoney(item.revenue),
     expenses: roundMoney(item.expenses),
   }));

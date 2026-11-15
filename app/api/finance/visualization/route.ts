@@ -6,6 +6,7 @@ import Invoice from '@/models/finance/Invoice';
 import Asset from '@/models/finance/Asset';
 import BankReconciliation from '@/models/finance/BankReconciliation';
 import { DOCUMENT_STATUS, PAYMENT_STATE } from '@/lib/constants/statuses';
+import { businessDate } from '@/lib/accounting/reportDate';
 import {
   buildPostedCashFlowSeries,
   buildPostedCategoryBreakdown,
@@ -182,8 +183,8 @@ await connectDB();
         
         timelineInvoices.forEach((inv) => {
           const dateKey = groupBy === 'day' 
-            ? new Date(inv.dueDate).toISOString().split('T')[0]
-            : `${new Date(inv.dueDate).getFullYear()}-${String(new Date(inv.dueDate).getMonth() + 1).padStart(2, '0')}`;
+            ? businessDate(inv.dueDate)!
+            : businessDate(inv.dueDate)!.slice(0, 7); // IST calendar (A-07)
           
           if (!invoicesByDate.has(dateKey)) {
             invoicesByDate.set(dateKey, { date: dateKey, total: 0, paid: 0, pending: 0 });
@@ -214,8 +215,8 @@ await connectDB();
         
         timelineBills.forEach((bill) => {
           const dateKey = groupBy === 'day' 
-            ? new Date(bill.dueDate).toISOString().split('T')[0]
-            : `${new Date(bill.dueDate).getFullYear()}-${String(new Date(bill.dueDate).getMonth() + 1).padStart(2, '0')}`;
+            ? businessDate(bill.dueDate)!
+            : businessDate(bill.dueDate)!.slice(0, 7); // IST calendar (A-07)
           
           if (!billsByDate.has(dateKey)) {
             billsByDate.set(dateKey, { date: dateKey, total: 0, paid: 0, pending: 0 });
@@ -261,8 +262,8 @@ await connectDB();
         
         depreciationAssets.forEach((asset) => {
           const dateKey = groupBy === 'day' 
-            ? new Date(asset.purchaseDate).toISOString().split('T')[0]
-            : `${new Date(asset.purchaseDate).getFullYear()}-${String(new Date(asset.purchaseDate).getMonth() + 1).padStart(2, '0')}`;
+            ? businessDate(asset.purchaseDate)!
+            : businessDate(asset.purchaseDate)!.slice(0, 7); // IST calendar (A-07)
           
           if (!assetsByDate.has(dateKey)) {
             assetsByDate.set(dateKey, { date: dateKey, purchasePrice: 0, currentValue: 0, depreciation: 0 });

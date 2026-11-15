@@ -66,7 +66,7 @@ describe("finance summary with posted data", () => {
     h.aged.mockImplementation(async ({ type }: { type: string }) => aged(type === "receivable" ? 300000 : 150000));
     // The all-dates call has no startDate; the 30-day calls do.
     h.cash.mockImplementation(async (a: { startDate?: Date }) => (a.startDate ? { inflow: 1000, outflow: 900, net: 100 } : { inflow: 900000, outflow: 100000, net: 800000 }));
-    h.income.mockResolvedValue([{ date: "Oct 26", revenue: 1000000, expenses: 400000 }]);
+    h.income.mockResolvedValue([{ date: "Oct", period: "2026-10", revenue: 1000000, expenses: 400000 }]);
   });
 
   it("takes cash from the whole posted history, not the 30-day window", async () => {
@@ -84,7 +84,19 @@ describe("finance summary with posted data", () => {
   it("keeps real series and expense accounts", async () => {
     const s = await summary();
     expect(s.expenseBreakdown).toEqual([{ name: "Rent", value: 400000 }]);
-    expect(s.monthlyPerformance).toEqual([{ date: "Oct 26", revenue: 1000000, expenses: 400000, value: 1000000, net: 600000 }]);
+    // A-05: the month label carries its year (the 12-month window spans two years); value stays gross revenue.
+    expect(s.monthlyPerformance).toEqual([{ date: "Oct 2026", period: "2026-10", revenue: 1000000, expenses: 400000, value: 1000000, net: 600000 }]);
+  });
+
+  it("labels each aging bucket with the days-past-due range it holds (A-01)", async () => {
+    h.aged.mockResolvedValue({ totals: { total: 15, current: 1, "1-30": 2, "31-60": 3, "61-90": 4, "90+": 5 } });
+    const s = await summary();
+    for (const side of [s.accountsReceivable, s.accountsPayable]) {
+      expect(side.buckets.map((b: any) => [b.label, b.amount])).toEqual([
+        ["Not Yet Due", 1], ["1-30 Days Overdue", 2], ["31-60 Days Overdue", 3], ["61-90 Days Overdue", 4], ["90+ Days Overdue", 5],
+      ]);
+      expect(side.overdue).toBe(14);
+    }
   });
 
   it("shows a genuine negative or zero balance, which differs from no data", async () => {

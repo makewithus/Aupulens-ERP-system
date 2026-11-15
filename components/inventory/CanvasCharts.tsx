@@ -1222,8 +1222,19 @@ export function CanvasComposedChart({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const tooltipRef = useRef<HTMLDivElement>(null);
+  // Series switched off from the legend (Batch 3.2). Display only: the data and its values are unchanged.
+  const [hidden, setHidden] = useState<Set<string>>(() => new Set());
+  const toggleSeries = (key: string) =>
+    setHidden((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
 
   useEffect(() => {
+    const bars = barSeries.filter((s) => !hidden.has(s.key));
+    const showLine = !hidden.has(lineSeries.key);
     const canvas = canvasRef.current;
     const container = containerRef.current;
     const tooltip = tooltipRef.current;
@@ -1236,7 +1247,7 @@ export function CanvasComposedChart({
     const PAD = { top: 28, right: 48, bottom: 35, left: 48 };
 
     const maxBarVal = Math.max(
-      ...data.flatMap((d) => barSeries.map((s) => Number(d[s.key]) || 0)),
+      ...data.flatMap((d) => bars.map((s) => Number(d[s.key]) || 0)),
       10
     );
     const maxLineVal = Math.max(...data.map((d) => Number(d[lineSeries.key]) || 0), 10);
@@ -1313,7 +1324,7 @@ export function CanvasComposedChart({
       // Draw vertical segmented brick bars
       const groupW = cW / data.length;
       const totalBarW = Math.max(1, groupW * 0.7);
-      const singleBarW = Math.max(1, totalBarW / barSeries.length);
+      const singleBarW = Math.max(1, totalBarW / bars.length);
       const groupGap = (groupW - totalBarW) / 2;
 
       const bH = 3.5;
@@ -1328,7 +1339,7 @@ export function CanvasComposedChart({
           ctx.fillRect(cL + i * groupW, cT, groupW, cH);
         }
 
-        barSeries.forEach((s, sIdx) => {
+        bars.forEach((s, sIdx) => {
           const val = Number(d[s.key]) || 0;
           if (val <= 0) return;
           const barH = (val / yBarMax) * cH;
@@ -1360,7 +1371,8 @@ export function CanvasComposedChart({
         });
       });
 
-      // Draw line overlay
+      // Draw line overlay (skipped when hidden from the legend)
+      if (showLine) {
       ctx.beginPath();
       data.forEach((d, i) => {
         const x = cL + (i + 0.5) * (cW / data.length);
@@ -1386,6 +1398,7 @@ export function CanvasComposedChart({
         ctx.lineWidth = isSelected ? 3 : 2.5;
         ctx.stroke();
       });
+      }
     }
 
     const handleMouseMove = (e: MouseEvent) => {
@@ -1413,7 +1426,7 @@ export function CanvasComposedChart({
       const d = data[idx];
       let tooltipContent = `<div class="font-bold text-xs pb-1 mb-1 border-b border-border/40">${d[xAxisKey]}</div>`;
 
-      barSeries.forEach((s) => {
+      bars.forEach((s) => {
         const val = d[s.key] || 0;
         tooltipContent += `<div class="flex items-center justify-between gap-4 mt-1">
           <span class="flex items-center gap-1.5 text-[10px] text-muted-foreground">
@@ -1425,7 +1438,7 @@ export function CanvasComposedChart({
       });
 
       const lineVal = d[lineSeries.key] || 0;
-      tooltipContent += `<div class="flex items-center justify-between gap-4 mt-1.5 pt-1 border-t border-border/40">
+      if (showLine) tooltipContent += `<div class="flex items-center justify-between gap-4 mt-1.5 pt-1 border-t border-border/40">
         <span class="flex items-center gap-1.5 text-[10px] text-muted-foreground">
           <span class="inline-block w-2.5 h-2.5 rounded-full" style="background-color: ${lineSeries.color}"></span>
           ${lineSeries.name}
@@ -1470,7 +1483,7 @@ export function CanvasComposedChart({
       const d = data[idx];
       let tooltipContent = `<div class="font-bold text-xs pb-1 mb-1 border-b border-border/40">${d[xAxisKey]}</div>`;
 
-      barSeries.forEach((s) => {
+      bars.forEach((s) => {
         const val = d[s.key] || 0;
         tooltipContent += `<div class="flex items-center justify-between gap-4 mt-1">
           <span class="flex items-center gap-1.5 text-[10px] text-muted-foreground">
@@ -1482,7 +1495,7 @@ export function CanvasComposedChart({
       });
 
       const lineVal = d[lineSeries.key] || 0;
-      tooltipContent += `<div class="flex items-center justify-between gap-4 mt-1.5 pt-1 border-t border-border/40">
+      if (showLine) tooltipContent += `<div class="flex items-center justify-between gap-4 mt-1.5 pt-1 border-t border-border/40">
         <span class="flex items-center gap-1.5 text-[10px] text-muted-foreground">
           <span class="inline-block w-2.5 h-2.5 rounded-full" style="background-color: ${lineSeries.color}"></span>
           ${lineSeries.name}
@@ -1528,17 +1541,27 @@ export function CanvasComposedChart({
       window.removeEventListener("resize", resize);
       ro.disconnect();
     };
-  }, [data, barSeries, lineSeries, xAxisKey, isDark]);
+  }, [data, barSeries, lineSeries, xAxisKey, isDark, hidden]);
 
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-col gap-3">
       <div className="flex shrink-0 flex-wrap gap-x-4 gap-y-2 text-xs text-muted-foreground" aria-label="Chart legend">
-        {[...barSeries, lineSeries].map((series) => (
-          <span key={series.key} className="inline-flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 shrink-0" style={{ backgroundColor: series.color }} />
-            {series.name}
-          </span>
-        ))}
+        {[...barSeries, lineSeries].map((series) => {
+          const off = hidden.has(series.key);
+          return (
+            <button
+              key={series.key}
+              type="button"
+              aria-pressed={!off}
+              title={off ? `Show ${series.name}` : `Hide ${series.name}`}
+              onClick={() => toggleSeries(series.key)}
+              className={cn("inline-flex cursor-pointer items-center gap-1.5 transition-opacity hover:text-foreground", off && "line-through opacity-40")}
+            >
+              <span className="h-2.5 w-2.5 shrink-0" style={{ backgroundColor: series.color }} />
+              {series.name}
+            </button>
+          );
+        })}
       </div>
       <div ref={containerRef} className="w-full flex-1 min-w-0 min-h-0 relative">
       <canvas ref={canvasRef} className="absolute inset-0 block cursor-crosshair w-full h-full"></canvas>

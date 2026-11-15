@@ -104,6 +104,41 @@ export function businessTimestamp(value: DateInput) {
 
 const businessDay = (value: string) => (isValidDateOnly(value) ? value : businessDate(value));
 
+/** Year and month (1-12) of the business month `monthsBack` months before the current one (negative = ahead). */
+function businessYearMonth(monthsBack: number, now: Date) {
+  const [year, month] = dateInTimeZone(now, BUSINESS_TIMEZONE).split("-").map(Number);
+  const d = new Date(Date.UTC(year, month - 1 - monthsBack, 1));
+  return { year: d.getUTCFullYear(), month: d.getUTCMonth() + 1 };
+}
+
+/** "YYYY-MM" of the business month `monthsBack` months before the current one (A-07). */
+export function businessMonthKey(monthsBack = 0, now: Date = new Date()) {
+  const { year, month } = businessYearMonth(monthsBack, now);
+  return `${year}-${String(month).padStart(2, "0")}`;
+}
+
+/** 00:00 IST on the 1st of the business month `monthsBack` months before the current one, as a UTC instant (A-07). */
+export function businessMonthStart(monthsBack = 0, now: Date = new Date()) {
+  const { year, month } = businessYearMonth(monthsBack, now);
+  return zonedMidnightToUtc(year, month, 1, BUSINESS_TIMEZONE);
+}
+
+/**
+ * The last calendar day of that business month as a date-only value (UTC midnight). Pass it as `endDate` with
+ * `endDateTimeZone: BUSINESS_TIMEZONE`, which ends the range at 23:59:59.999 IST on that day.
+ */
+export function businessMonthEndDay(monthsBack = 0, now: Date = new Date()) {
+  const { year, month } = businessYearMonth(monthsBack, now);
+  return new Date(Date.UTC(year, month, 0));
+}
+
+/** 00:00 IST `daysBack` business days before today, as a UTC instant (A-07). */
+export function businessDayStart(daysBack = 0, now: Date = new Date()) {
+  const [year, month, day] = dateInTimeZone(now, BUSINESS_TIMEZONE).split("-").map(Number);
+  const d = new Date(Date.UTC(year, month - 1, day - daysBack));
+  return zonedMidnightToUtc(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate(), BUSINESS_TIMEZONE);
+}
+
 /**
  * Filter for whole business days, both ends inclusive: 00:00:00.000 IST on `from` to 23:59:59.999 IST on `to`. Takes
  * YYYY-MM-DD (or anything Date can read); a value with no valid date leaves that end open.

@@ -43,6 +43,15 @@ interface ChartDataPoint {
   costs?: number;
 }
 
+// The field each tab's chart plots; it must match that tab's labels[0] in getMetrics.
+const TAB_VALUE_KEY: Record<Tab, keyof Omit<ChartDataPoint, 'time'>> = {
+  overview: 'revenue',
+  finance: 'revenue',
+  sales: 'orders',
+  inventory: 'level',
+  manufacturing: 'production',
+};
+
 interface AnalyticsData {
   finance: {
     totalRevenue: number;
@@ -121,7 +130,8 @@ export default function AdminAnalytics() {
       let financeChartData: ChartDataPoint[] = [];
       if (financeAnalytics?.revenue && financeAnalytics.revenue.length > 0) {
         financeChartData = financeAnalytics.revenue.map((rev: any, idx: number) => ({
-          time: rev.month,
+          // period (YYYY-MM, IST) carries the year, so the chart spaces and labels months correctly.
+          time: rev.period ?? rev.month,
           revenue: rev.amount,
           expenses: financeAnalytics?.expenses?.[idx]?.amount || 0,
           profit: rev.amount - (financeAnalytics?.expenses?.[idx]?.amount || 0),
@@ -132,7 +142,7 @@ export default function AdminAnalytics() {
       let salesChartData: ChartDataPoint[] = [];
       if (salesAnalytics?.orders && salesAnalytics.orders.length > 0) {
         salesChartData = salesAnalytics.orders.map((order: any, idx: number) => ({
-          time: order.month,
+          time: order.period ?? order.month,
           orders: order.count,
           revenue: salesAnalytics?.revenue?.[idx]?.amount || 0,
         }));
@@ -142,7 +152,7 @@ export default function AdminAnalytics() {
       let inventoryChartData: ChartDataPoint[] = [];
       if (inventoryAnalytics?.stockLevels && inventoryAnalytics.stockLevels.length > 0) {
         inventoryChartData = inventoryAnalytics.stockLevels.map((stock: any) => ({
-          time: stock.month,
+          time: stock.period ?? stock.month,
           level: stock.level,
           stockLevel: stock.level,
         }));
@@ -266,10 +276,12 @@ export default function AdminAnalytics() {
     if (!chartPoints || chartPoints.length === 0) {
       return [];
     }
+    // One field per tab, matching the chart's metricLabel (labels[0]); never fall through to another metric on a zero (A-02).
+    const key = TAB_VALUE_KEY[activeTab];
     return chartPoints.map((p) => ({
       date: p.time,
       count: p.orders || p.production || (p.level ? 1 : 0),
-      value: p.revenue || p.level || p.production || p.expenses || 0,
+      value: Number(p[key]) || 0,
     }));
   }, [activeTab, analyticsData]);
 

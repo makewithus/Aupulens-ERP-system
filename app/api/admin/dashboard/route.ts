@@ -5,6 +5,7 @@ import connectDB from "@/lib/db";
 import { ENTITY_STATUS, PAYMENT_STATUS, SALES_INVOICE_STATUS } from "@/lib/constants/statuses";
 
 import { buildPostedJournalReport, buildPostedIncomeExpenseSeries } from "@/lib/accounting/reports";
+import { BUSINESS_TIMEZONE, businessMonthEndDay, businessMonthKey, businessMonthStart } from "@/lib/accounting/reportDate";
 
 const POSTED_SALES_STATUSES = [
   SALES_INVOICE_STATUS.SAVED,
@@ -55,18 +56,21 @@ export async function GET() {
     ]);
 
     const now = new Date();
-    const currentMonthStart = new Date(now.getFullYear(), now.getMonth(), 1);
-    const prevMonthStart = new Date(now.getFullYear(), now.getMonth() - 1, 1);
-    const lastSixMonths = new Date(now.getFullYear(), now.getMonth() - 5, 1);
-    const nextMonthStart = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+    // Business (IST) months, whatever the server timezone (A-07): each starts at 00:00 IST on the 1st.
+    const currentMonthStart = businessMonthStart(0, now);
+    const prevMonthStart = businessMonthStart(1, now);
+    const lastSixMonths = businessMonthStart(5, now);
+    const nextMonthStart = businessMonthStart(-1, now);
+    // Month ends for the ledger reports: the month's last day, closed at 23:59:59.999 IST.
+    const ist = { endDateTimeZone: BUSINESS_TIMEZONE };
 
     // Use the same accounting basis as Finance > P&L. Bills, payments and
     // expense documents may already have posted journals; adding them again
     // would double-count costs and cash movements are not themselves expenses.
     const [ledger, currentLedger, previousLedger, revenueByMonthRows, draftInvoices] = await Promise.all([
       buildPostedJournalReport({ tenantId }),
-      buildPostedJournalReport({ tenantId, startDate: currentMonthStart, endDate: new Date(nextMonthStart.getTime() - 1) }),
-      buildPostedJournalReport({ tenantId, startDate: prevMonthStart, endDate: new Date(currentMonthStart.getTime() - 1) }),
+      buildPostedJournalReport({ tenantId, startDate: currentMonthStart, endDate: businessMonthEndDay(0, now), ...ist }),
+      buildPostedJournalReport({ tenantId, startDate: prevMonthStart, endDate: businessMonthEndDay(1, now), ...ist }),
       buildPostedIncomeExpenseSeries({ tenantId, startDate: lastSixMonths, endDate: new Date(nextMonthStart.getTime() - 1), groupBy: "month" }),
       SalesInvoice.countDocuments({ tenantId, status: SALES_INVOICE_STATUS.DRAFT }),
     ]);
@@ -170,8 +174,8 @@ export async function GET() {
 
     const monthRanges = Array.from({ length: 6 }, (_, idx) => {
       const i = 5 - idx;
-      const monthStart = new Date(now.getFullYear(), now.getMonth() - i, 1);
-      const monthEnd = new Date(now.getFullYear(), now.getMonth() - i + 1, 1);
+      const monthStart = businessMonthStart(i, now);
+      const monthEnd = businessMonthStart(i - 1, now);
       return { monthStart, monthEnd };
     });
     const revenueByMonth = new Map<string, number>(
@@ -221,8 +225,7 @@ export async function GET() {
 
     const chartData = [];
     for (let i = 5; i >= 0; i--) {
-      const date = new Date(now.getFullYear(), now.getMonth() - i, 1);
-      const month = date.getMonth();
+      const month = Number(businessMonthKey(i, now).slice(5, 7)) - 1;
 
       chartData.push({
         month: monthNames[month],

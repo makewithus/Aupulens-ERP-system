@@ -4,6 +4,7 @@ import React, { useEffect, useRef, useState, useMemo, useCallback } from "react"
 import { cn } from "@/lib/utils";
 import { Calendar } from "lucide-react";
 import { useThemeStore } from "@/store/themeStore";
+import { axisLabel, bucketFlowSeries, historySpanDays, nearestIndex, presetAvailable, presetStartIndex, timeSlots, TIMEFRAMES, type Timeframe } from "@/lib/charts/timeRange";
 
 export interface DailyDataPoint {
   date?: string | Date;
@@ -21,6 +22,12 @@ export interface DailyBrickBarChartProps {
   height?: number | string;
   title?: string;
   subtitle?: string;
+  /** Shown when there are no records (A-08): the chart never draws zero-value days for an empty array. */
+  emptyMessage?: string;
+  /** The data is being fetched: shows a loading state over the chart area (toolbar and theme unchanged). */
+  loading?: boolean;
+  /** The data couldn't be loaded: shows this message instead of the chart (never an empty or zero chart). */
+  error?: string | null;
   metricLabel?: string;
   yAxisFormatter?: (value: number) => string;
   tooltipValueFormatter?: (value: number) => string;
@@ -33,6 +40,11 @@ export interface DailyBrickBarChartProps {
   className?: string;
   seedDemonstration?: boolean;
   onHover?: (point: DailyDataPoint | null) => void;
+  /**
+   * Opt-in D/W/M/Q/Y buttons that SUM the bars per day/week/month/quarter/year. Set it only on flow series
+   * (amount or count per period), never on balances or cumulative series.
+   */
+  flowTimeframes?: boolean;
   year?: number;
   initialDays?: number;
   colorTheme?: "purple" | "brand-purple" | "white" | "silver-mono" | "emerald" | "violet" | "blue" | "amber";
@@ -189,6 +201,10 @@ export function DailyBrickBarChart({
   year = 2026,
   initialDays = 90,
   colorTheme = "purple",
+  flowTimeframes = false,
+  emptyMessage = "No data for this period yet",
+  loading = false,
+  error = null,
 }: DailyBrickBarChartProps) {
   const storeTheme = useThemeStore((state) => state.theme);
   const isDark = propIsDark !== undefined ? propIsDark : storeTheme !== "light";
@@ -196,11 +212,10 @@ export function DailyBrickBarChart({
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
   // Normalize incoming chart data
-  const chartData = useMemo<DailyDataPoint[]>(() => {
+  const baseData = useMemo<DailyDataPoint[]>(() => {
     if (data && Array.isArray(data)) {
-      if (data.length === 0) {
-        return generateZeroDailyData(initialDays);
-      }
+      // No records: an empty series and the empty state, never invented zero-value days (A-08).
+      if (data.length === 0) return [];
       return data.map((item, idx) => {
         const rawDate = item[dateKey] || item.date;
         let dStr = "";
@@ -226,17 +241,25 @@ export function DailyBrickBarChart({
       return generate365DailyData(year);
     }
 
-    return generateZeroDailyData(initialDays);
-  }, [data, dateKey, valueKey, seedDemonstration, year, initialDays]);
+    return [];
+  }, [data, dateKey, valueKey, seedDemonstration, year]);
+
+  const [timeframe, setTimeframe] = useState<Timeframe | null>(null);
+  // Grouping applies to real records only (never to the empty-state placeholder days).
+  const pointsFor = useCallback((tf: Timeframe | null): DailyDataPoint[] => {
+    if (!flowTimeframes || !tf || !data?.length) return baseData;
+    const buckets = bucketFlowSeries(baseData as { date?: unknown; value: number }[], tf);
+    return buckets ? buckets.map((b) => ({ ...b, bucketed: true })) : baseData;
+  }, [baseData, data, flowTimeframes]);
+  const chartData = useMemo(() => pointsFor(timeframe), [pointsFor, timeframe]);
+  // Presets count calendar days back from the last bar, not bars (A-06).
+  const spanDays = useMemo(() => historySpanDays(chartData), [chartData]);
+  const initialPresetLabel = PRESET_DAYS.find((preset) => preset.days === initialDays)?.label ?? "CUSTOM";
 
   // View window within chartData: [startIdx, endIdx]
   // Default to the last initialDays so the user can immediately zoom IN or zoom OUT
-  const [viewRange, setViewRange] = useState<[number, number]>(() => {
-    const total = chartData.length;
-    const start = Math.max(0, total - initialDays);
-    return [start, total];
-  });
-  const [activePreset, setActivePreset] = useState<string>("90D");
+  const [viewRange, setViewRange] = useState<[number, number]>(() => [presetStartIndex(chartData, initialDays), chartData.length]);
+  const [activePreset, setActivePreset] = useState<string>(initialPresetLabel);
   const [customDaysInput, setCustomDaysInput] = useState<string>("");
 
   // Keep viewRange valid if chartData changes
@@ -244,11 +267,20 @@ export function DailyBrickBarChart({
     setViewRange(([s, e]) => {
       const total = chartData.length;
       if (e > total || s < 0) {
-        return [Math.max(0, total - initialDays), total];
+        return [presetStartIndex(chartData, initialDays), total];
       }
       return [s, e];
     });
-  }, [chartData.length, initialDays]);
+  }, [chartData, initialDays]);
+
+  const handleSelectTimeframe = (tf: Timeframe) => {
+    // Clicking the active grouping again returns to the original bars.
+    const next = timeframe === tf ? null : tf;
+    setTimeframe(next);
+    // The bar count changes with the grouping: show the whole series.
+    setViewRange([0, pointsFor(next).length]);
+    setActivePreset("ALL");
+  };
 
   const viewRangeRef = useRef<[number, number]>(viewRange);
   const rafIdRef = useRef<number | null>(null);
@@ -264,6 +296,7 @@ export function DailyBrickBarChart({
     const e = Math.max(s + 1, Math.min(endIdx, chartData.length));
     return chartData.slice(s, e);
   }, [chartData, startIdx, endIdx]);
+  const visibleSlots = useMemo(() => timeSlots(visibleData), [visibleData]);
 
   // Drag-panning state
   const isDraggingRef = useRef(false);
@@ -435,7 +468,11 @@ export function DailyBrickBarChart({
     (highlightIdx?: number) => {
       const canvas = canvasRef.current;
       const container = containerRef.current;
-      if (!canvas || !container || visibleData.length === 0) return;
+      if (!canvas || !container) return;
+      if (visibleData.length === 0) {
+        canvas.getContext("2d")?.clearRect(0, 0, canvas.width, canvas.height);
+        return;
+      }
 
       const ctx = canvas.getContext("2d");
       if (!ctx) return;
@@ -500,7 +537,9 @@ export function DailyBrickBarChart({
 
       // ── 3. Draw segmented brick bars for each day in visible window ──
       const n = visibleData.length;
-      const colWidth = cW / n;
+      // Time-proportional slots (Batch 3.2): a missing day or month leaves an empty slot; even slots when dates can't be read.
+      const { slot, slots } = visibleSlots;
+      const colWidth = cW / slots;
       const gapX = Math.max(0.6, Math.min(4, colWidth * 0.18));
       const barWidth = Math.max(1, colWidth - gapX);
 
@@ -530,7 +569,7 @@ export function DailyBrickBarChart({
       for (let i = 0; i < n; i++) {
         const item = visibleData[i];
         const val = item.value ?? 0;
-        const x = cL + i * colWidth + gapX / 2;
+        const x = cL + slot[i] * colWidth + gapX / 2;
 
         const valRatio = Math.min(1, Math.max(0, val / yMax));
         const numBricks = Math.max(1, Math.round(valRatio * totalPossibleBricks));
@@ -615,22 +654,21 @@ export function DailyBrickBarChart({
         ctx.textAlign = "center";
         ctx.textBaseline = "top";
 
-        const labelStep = Math.max(1, Math.floor(n / 6));
-        for (let i = 0; i < n; i += labelStep) {
+        // Labels sit on real bars, at least ~70px apart; the year is added when the range crosses one.
+        const firstDate = visibleData[0]?.date;
+        const lastDate = visibleData[n - 1]?.date;
+        let lastLabelX = -Infinity;
+        for (let i = 0; i < n; i++) {
           const pt = visibleData[i];
-          const x = cL + i * colWidth + barWidth / 2;
-          const dObj = new Date(String(pt.date) + "T00:00:00");
-          const labelStr = isNaN(dObj.getTime())
-            ? String(pt.date)
-            : n <= 30
-            ? dObj.toLocaleDateString("en-US", { month: "short", day: "numeric" })
-            : dObj.toLocaleDateString("en-US", { month: "short" });
-
+          const x = cL + slot[i] * colWidth + barWidth / 2;
+          if (x - lastLabelX < 70) continue;
+          const labelStr = (pt as any).bucketed ? String(pt.label) : axisLabel(pt.date, firstDate, lastDate, String(pt.date));
           ctx.fillText(labelStr, x, cB + 8);
+          lastLabelX = x;
         }
       }
     },
-    [visibleData, showYAxis, showXAxis, isDark, yMax, yTicks, themeColors, yAxisFormatter]
+    [visibleData, visibleSlots, showYAxis, showXAxis, isDark, yMax, yTicks, themeColors, yAxisFormatter]
   );
 
   // Keep a stable ref to renderChart to prevent ResizeObserver thrashing
@@ -794,9 +832,8 @@ export function DailyBrickBarChart({
       return;
     }
 
-    const n = visibleData.length;
-    const colWidth = cW / n;
-    const idx = Math.min(n - 1, Math.max(0, Math.floor((mx - PAD_LEFT) / colWidth)));
+    const colWidth = cW / visibleSlots.slots;
+    const idx = nearestIndex(visibleSlots.slot, (mx - PAD_LEFT) / colWidth - 0.5);
     const point = visibleData[idx];
 
     setTooltipState({
@@ -873,9 +910,8 @@ export function DailyBrickBarChart({
       return;
     }
 
-    const n = visibleData.length;
-    const colWidth = cW / n;
-    const idx = Math.min(n - 1, Math.max(0, Math.floor((mx - PAD_LEFT) / colWidth)));
+    const colWidth = cW / visibleSlots.slots;
+    const idx = nearestIndex(visibleSlots.slot, (mx - PAD_LEFT) / colWidth - 0.5);
     const point = visibleData[idx];
 
     setTooltipState({
@@ -895,16 +931,15 @@ export function DailyBrickBarChart({
 
   const handleDoubleClick = () => {
     const total = chartData.length;
-    const start = Math.max(0, total - initialDays);
-    setViewRange([start, total]);
-    setActivePreset("90D");
+    setViewRange([presetStartIndex(chartData, initialDays), total]);
+    setActivePreset(initialPresetLabel);
   };
 
   // Preset Handlers
   const handleSelectPreset = (preset: typeof PRESET_DAYS[0]) => {
     setActivePreset(preset.label);
     const total = chartData.length;
-    const start = Math.max(0, total - preset.days);
+    const start = preset.label === "ALL" ? 0 : presetStartIndex(chartData, preset.days);
     setViewRange([start, total]);
   };
 
@@ -914,7 +949,7 @@ export function DailyBrickBarChart({
     if (!isNaN(days) && days >= 2) {
       setActivePreset(`Custom (${days}D)`);
       const total = chartData.length;
-      const start = Math.max(0, total - days);
+      const start = presetStartIndex(chartData, days);
       setViewRange([start, total]);
     }
   };
@@ -976,13 +1011,16 @@ export function DailyBrickBarChart({
             )}>Time:</span>
             {PRESET_DAYS.map((preset) => {
               const isActive = activePreset === preset.label;
+              const available = presetAvailable(preset.days, preset.label, spanDays);
               return (
                 <button
                   key={preset.label}
                   type="button"
+                  disabled={!available}
+                  title={available ? undefined : "The data doesn't go back this far"}
                   onClick={() => handleSelectPreset(preset)}
                   className={cn(
-                    "px-2.5 py-0.5 text-xs rounded transition-all font-medium cursor-pointer border",
+                    "px-2.5 py-0.5 text-xs rounded transition-all font-medium cursor-pointer border disabled:opacity-40 disabled:cursor-not-allowed",
                     isActive
                       ? themeColors.btnActive
                       : isDark
@@ -994,6 +1032,29 @@ export function DailyBrickBarChart({
                 </button>
               );
             })}
+            {flowTimeframes && (
+              <>
+                <span className={cn("text-[10px] uppercase ml-2 mr-1", isDark ? "text-muted-foreground" : "text-slate-600 font-semibold")}>Group:</span>
+                {TIMEFRAMES.map((tf) => (
+                  <button
+                    key={tf}
+                    type="button"
+                    aria-pressed={timeframe === tf}
+                    onClick={() => handleSelectTimeframe(tf)}
+                    className={cn(
+                      "px-2.5 py-0.5 text-xs rounded transition-all font-medium cursor-pointer border",
+                      timeframe === tf
+                        ? themeColors.btnActive
+                        : isDark
+                        ? "bg-transparent text-muted-foreground border-transparent hover:text-white hover:bg-white/5"
+                        : "bg-white text-slate-700 border-slate-200 hover:text-slate-900 hover:bg-slate-100 shadow-2xs"
+                    )}
+                  >
+                    {tf}
+                  </button>
+                ))}
+              </>
+            )}
           </div>
 
           {/* User Custom Days Input Box */}
@@ -1008,7 +1069,7 @@ export function DailyBrickBarChart({
               <input
                 type="number"
                 min="2"
-                max={chartData.length}
+                max={spanDays ?? chartData.length}
                 value={customDaysInput}
                 onChange={(e) => setCustomDaysInput(e.target.value)}
                 placeholder="Days..."
@@ -1053,6 +1114,32 @@ export function DailyBrickBarChart({
           style={{ touchAction: "none", overscrollBehavior: "contain" }}
           title="Mouse wheel to zoom in/out • Click and drag to pan • Double-click to reset"
         />
+
+        {(loading || error) && (
+          <div
+            role={error ? "alert" : "status"}
+            aria-busy={loading && !error ? true : undefined}
+            className={cn(
+              "absolute inset-0 z-40 flex items-center justify-center px-4 text-center text-xs font-mono",
+              isDark ? "bg-[#0A0A0A] text-muted-foreground" : "bg-white text-slate-500",
+              error && (isDark ? "text-rose-400" : "text-rose-600")
+            )}
+          >
+            {error || "Loading chart data..."}
+          </div>
+        )}
+
+        {!loading && !error && chartData.length === 0 && (
+          <div
+            role="status"
+            className={cn(
+              "absolute inset-0 z-20 flex items-center justify-center px-4 text-center text-xs font-mono",
+              isDark ? "text-muted-foreground" : "text-slate-500"
+            )}
+          >
+            {emptyMessage}
+          </div>
+        )}
 
         {/* Floating Tooltip */}
         {tooltipState.visible && tooltipState.point && (

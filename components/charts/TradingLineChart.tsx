@@ -4,6 +4,7 @@ import React, { useEffect, useRef, useState, useMemo, useCallback } from "react"
 import { cn } from "@/lib/utils";
 import { Calendar } from "lucide-react";
 import { useThemeStore } from "@/store/themeStore";
+import { axisLabel, bucketFlowSeries, historySpanDays, nearestIndex, presetAvailable, presetStartIndex, timeFractions, TIMEFRAMES, type Timeframe } from "@/lib/charts/timeRange";
 
 export interface LineDataPoint {
   date: string | Date;
@@ -25,6 +26,10 @@ export interface TradingLineChartProps {
   exactData?: boolean;
   /** Shown when there are no data points. */
   emptyMessage?: string;
+  /** The data is being fetched: shows a loading state over the chart area (toolbar and theme unchanged). */
+  loading?: boolean;
+  /** The data couldn't be loaded: shows this message instead of the chart (never an empty or zero chart). */
+  error?: string | null;
   valueKey?: string;
   dateKey?: string;
   xAxisKey?: string;
@@ -40,6 +45,11 @@ export interface TradingLineChartProps {
   className?: string;
   colorTheme?: "purple" | "brand-purple" | "white" | "silver-mono" | "amber" | "emerald" | "electric-blue" | "violet" | "binance-gold" | "green" | "blue" | "yellow" | "red";
   onHoverPoint?: (point: LineDataPoint | null) => void;
+  /**
+   * Opt-in D/W/M/Q/Y buttons that SUM the series per day/week/month/quarter/year. Set it only on flow series
+   * (amount per period such as revenue or inflow), never on balances or cumulative series.
+   */
+  flowTimeframes?: boolean;
 }
 
 // ── Seeded PRNG for authentic deterministic generation ──
@@ -309,6 +319,8 @@ export function TradingLineChart({
   data: propData,
   exactData = true,
   emptyMessage = "No data for this period yet",
+  loading = false,
+  error = null,
   valueKey = "value",
   dateKey = "date",
   xAxisKey,
@@ -323,6 +335,7 @@ export function TradingLineChart({
   className,
   colorTheme = "white",
   onHoverPoint,
+  flowTimeframes = false,
 }: TradingLineChartProps) {
   const storeTheme = useThemeStore((state) => state.theme);
   const isDark = propIsDark !== undefined ? propIsDark : storeTheme !== "light";
@@ -330,30 +343,42 @@ export function TradingLineChart({
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
   const effectiveDateKey = xAxisKey || dateKey;
-  const fullDataset: LineDataPoint[] = useMemo(
-    () => toChartPoints(propData, exactData, valueKey, effectiveDateKey),
-    [propData, exactData, effectiveDateKey, valueKey],
-  );
+  const [timeframe, setTimeframe] = useState<Timeframe | null>(null);
+  const pointsFor = useCallback((tf: Timeframe | null): LineDataPoint[] => {
+    const points = toChartPoints(propData, exactData, valueKey, effectiveDateKey);
+    if (!flowTimeframes || !tf) return points;
+    const buckets = bucketFlowSeries(points, tf);
+    return buckets ? buckets.map((b) => exactPoint({ ...b, bucketed: true }, "value", "date")) : points;
+  }, [propData, exactData, effectiveDateKey, valueKey, flowTimeframes]);
+  const fullDataset: LineDataPoint[] = useMemo(() => pointsFor(timeframe), [pointsFor, timeframe]);
+  // Presets count calendar days back from the last point, not points (A-06).
+  const spanDays = useMemo(() => historySpanDays(fullDataset), [fullDataset]);
+  const initialPresetLabel = PRESET_DAYS.find(preset => preset.days === initialDays)?.label ?? "CUSTOM";
 
   // View window: [startIndex, endIndex]
-  const [viewRange, setViewRange] = useState<[number, number]>(() => {
-    const total = fullDataset.length;
-    const start = Math.max(0, total - initialDays);
-    return [start, total];
-  });
+  const [viewRange, setViewRange] = useState<[number, number]>(() => [presetStartIndex(fullDataset, initialDays), fullDataset.length]);
 
-  const [activePreset, setActivePreset] = useState<string>(() => PRESET_DAYS.find(preset => preset.days === initialDays)?.label ?? "CUSTOM");
+  const [activePreset, setActivePreset] = useState<string>(initialPresetLabel);
   const [customDaysInput, setCustomDaysInput] = useState<string>("");
 
   useEffect(() => {
     setViewRange(([s, e]) => {
       const total = fullDataset.length;
       if (e > total || s < 0) {
-        return [Math.max(0, total - initialDays), total];
+        return [presetStartIndex(fullDataset, initialDays), total];
       }
       return [s, e];
     });
-  }, [fullDataset.length, initialDays]);
+  }, [fullDataset, initialDays]);
+
+  const handleSelectTimeframe = (tf: Timeframe) => {
+    // Clicking the active grouping again returns to the original points.
+    const next = timeframe === tf ? null : tf;
+    setTimeframe(next);
+    // The point count changes with the grouping: show the whole series.
+    setViewRange([0, pointsFor(next).length]);
+    setActivePreset("ALL");
+  };
 
   const viewRangeRef = useRef<[number, number]>(viewRange);
   const rafIdRef = useRef<number | null>(null);
@@ -369,6 +394,9 @@ export function TradingLineChart({
   const visibleData = useMemo(() => {
     return fullDataset.slice(startIdx, endIdx);
   }, [fullDataset, startIdx, endIdx]);
+
+  // Time-proportional x positions (Batch 3.2); null = even spacing (unreadable dates or a single point).
+  const visibleFractions = useMemo(() => timeFractions(visibleData), [visibleData]);
 
   const activePoint: LineDataPoint | null = useMemo(() => {
     if (hoveredIdx !== null && visibleData[hoveredIdx]) {
@@ -394,7 +422,7 @@ export function TradingLineChart({
   const handleSelectPreset = (preset: typeof PRESET_DAYS[0]) => {
     setActivePreset(preset.label);
     const total = fullDataset.length;
-    const start = Math.max(0, total - preset.days);
+    const start = preset.label === "ALL" ? 0 : presetStartIndex(fullDataset, preset.days);
     setViewRange([start, total]);
   };
 
@@ -404,7 +432,7 @@ export function TradingLineChart({
     if (!isNaN(days) && days >= 2) {
       setActivePreset(`Custom (${days}D)`);
       const total = fullDataset.length;
-      const start = Math.max(0, total - days);
+      const start = presetStartIndex(fullDataset, days);
       setViewRange([start, total]);
     }
   };
@@ -630,7 +658,7 @@ export function TradingLineChart({
       const yRange = yMax - yMin || 1;
 
       const n = visibleData.length;
-      const getX = (i: number) => cL + (n <= 1 ? cW / 2 : (i / (n - 1)) * cW);
+      const getX = (i: number) => cL + (n <= 1 ? cW / 2 : (visibleFractions ? visibleFractions[i] : i / (n - 1)) * cW);
       const getY = (val: number) => cB - ((val - yMin) / yRange) * cH;
 
       // ── 1. Gridlines and Y-axis Labels ──
@@ -672,20 +700,17 @@ export function TradingLineChart({
       ctx.textBaseline = "top";
       ctx.fillStyle = isDark ? "#94a3b8" : "#334155";
 
-      const targetTicks = Math.min(n, Math.max(4, Math.floor(cW / 90)));
-      const step = Math.max(1, Math.floor(n / targetTicks));
-
-      for (let i = 0; i < n; i += step) {
+      // Labels sit on real points and are skipped when closer than ~90px to the previous one (points can cluster on a time axis).
+      const firstDate = visibleData[0]?.date;
+      const lastDate = visibleData[n - 1]?.date;
+      let lastLabelX = -Infinity;
+      for (let i = 0; i < n; i++) {
         const x = getX(i);
+        if (x - lastLabelX < 90) continue;
         const pt = visibleData[i];
-        let label = pt.label || String(pt.date);
-        if (typeof pt.date === "string" && pt.date.includes("-")) {
-          const parts = pt.date.split("-");
-          if (parts.length === 3) {
-            label = `${parts[1]}/${parts[2]}`;
-          }
-        }
+        const label = pt.bucketed ? String(pt.label) : axisLabel(pt.date, firstDate, lastDate, pt.label || String(pt.date));
         ctx.fillText(label, x, cB + 8);
+        lastLabelX = x;
       }
 
       // ── 3. Smooth Area Fill Under Main Line ──
@@ -802,7 +827,7 @@ export function TradingLineChart({
         ctx.fillText(datePillText, hx, cB + 10);
       }
     },
-    [visibleData, currencyPrefix, isDark, themeColors]
+    [visibleData, visibleFractions, currencyPrefix, isDark, themeColors]
   );
 
   useEffect(() => {
@@ -885,7 +910,7 @@ export function TradingLineChart({
     if (n === 0) return;
 
     const ratio = Math.max(0, Math.min(1, (mx - cL) / cW));
-    const idx = Math.min(n - 1, Math.max(0, Math.round(ratio * (n - 1))));
+    const idx = visibleFractions ? nearestIndex(visibleFractions, ratio) : Math.min(n - 1, Math.max(0, Math.round(ratio * (n - 1))));
     setHoveredIdx(idx);
     setMouseCoords({ x: mx, y: e.clientY - rect.top });
     if (onHoverPoint) onHoverPoint(visibleData[idx]);
@@ -956,7 +981,7 @@ export function TradingLineChart({
     if (n === 0) return;
 
     const ratio = Math.max(0, Math.min(1, (mx - cL) / cW));
-    const idx = Math.min(n - 1, Math.max(0, Math.round(ratio * (n - 1))));
+    const idx = visibleFractions ? nearestIndex(visibleFractions, ratio) : Math.min(n - 1, Math.max(0, Math.round(ratio * (n - 1))));
     setHoveredIdx(idx);
     setMouseCoords({ x: mx, y: touch.clientY - rect.top });
     if (onHoverPoint) onHoverPoint(visibleData[idx]);
@@ -1055,9 +1080,8 @@ export function TradingLineChart({
 
   const handleDoubleClick = () => {
     const total = fullDataset.length;
-    const start = Math.max(0, total - initialDays);
-    setViewRange([start, total]);
-    setActivePreset("30D");
+    setViewRange([presetStartIndex(fullDataset, initialDays), total]);
+    setActivePreset(initialPresetLabel);
   };
 
   return (
@@ -1166,13 +1190,16 @@ export function TradingLineChart({
             )}>Time:</span>
             {PRESET_DAYS.map((preset) => {
               const isActive = activePreset === preset.label;
+              const available = presetAvailable(preset.days, preset.label, spanDays);
               return (
                 <button
                   key={preset.label}
                   type="button"
+                  disabled={!available}
+                  title={available ? undefined : "The data doesn't go back this far"}
                   onClick={() => handleSelectPreset(preset)}
                   className={cn(
-                    "px-2 sm:px-2.5 py-1 text-xs rounded transition-all font-medium cursor-pointer border",
+                    "px-2 sm:px-2.5 py-1 text-xs rounded transition-all font-medium cursor-pointer border disabled:opacity-40 disabled:cursor-not-allowed",
                     isActive
                       ? themeColors.btnActive
                       : isDark
@@ -1184,6 +1211,29 @@ export function TradingLineChart({
                 </button>
               );
             })}
+            {flowTimeframes && (
+              <>
+                <span className={cn("text-[10px] uppercase ml-2 mr-1", isDark ? "text-muted-foreground" : "text-slate-600 font-semibold")}>Group:</span>
+                {TIMEFRAMES.map((tf) => (
+                  <button
+                    key={tf}
+                    type="button"
+                    aria-pressed={timeframe === tf}
+                    onClick={() => handleSelectTimeframe(tf)}
+                    className={cn(
+                      "px-2 py-1 text-xs rounded transition-all font-medium cursor-pointer border",
+                      timeframe === tf
+                        ? themeColors.btnActive
+                        : isDark
+                        ? "bg-transparent text-muted-foreground border-transparent hover:text-white hover:bg-white/5"
+                        : "bg-white text-slate-700 border-slate-200 hover:text-slate-900 hover:bg-slate-100 shadow-2xs"
+                    )}
+                  >
+                    {tf}
+                  </button>
+                ))}
+              </>
+            )}
           </div>
 
           {/* User Custom Days Input Box */}
@@ -1198,7 +1248,7 @@ export function TradingLineChart({
               <input
                 type="number"
                 min="2"
-                max={fullDataset.length}
+                max={spanDays ?? fullDataset.length}
                 value={customDaysInput}
                 onChange={(e) => setCustomDaysInput(e.target.value)}
                 placeholder="Days..."
@@ -1244,7 +1294,21 @@ export function TradingLineChart({
           title="Mouse wheel to zoom in/out • Click and drag to pan • Double-click to reset"
         />
 
-        {fullDataset.length === 0 && (
+        {(loading || error) && (
+          <div
+            role={error ? "alert" : "status"}
+            aria-busy={loading && !error ? true : undefined}
+            className={cn(
+              "absolute inset-0 z-40 flex items-center justify-center px-4 text-center text-xs font-mono",
+              isDark ? "bg-[#0A0A0A] text-muted-foreground" : "bg-white text-slate-500",
+              error && (isDark ? "text-rose-400" : "text-rose-600")
+            )}
+          >
+            {error || "Loading chart data..."}
+          </div>
+        )}
+
+        {!loading && !error && fullDataset.length === 0 && (
           <div
             role="status"
             className={cn(
@@ -1273,7 +1337,7 @@ export function TradingLineChart({
               "text-[11px] font-semibold pb-1.5 mb-1.5 border-b flex items-center justify-between gap-4",
               isDark ? "text-muted-foreground border-border/40" : "text-slate-600 border-slate-200"
             )}>
-              <span>{String(visibleData[hoveredIdx].date)}</span>
+              <span>{visibleData[hoveredIdx].bucketed ? visibleData[hoveredIdx].label : String(visibleData[hoveredIdx].date)}</span>
               <span className="text-[9px] uppercase px-1 py-0.5 rounded bg-muted/30 font-medium">Record</span>
             </div>
             <div className="flex items-center justify-between gap-6">
