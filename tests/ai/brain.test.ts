@@ -1469,17 +1469,26 @@ describe("AI brain Phase 4 batch 4: receiving goods against purchase orders", ()
     expect(COMMAND_ACTION_TYPES).not.toContain("create_goods_receipt");
     expect(isCommandAction("create_goods_receipt")).toBe(false);
 
-    // Safe handling when PATCH (second step) fails:
-    const badBody = {
+    // Safe handling when PATCH (second step) fails. BRAIN-T1: this used to send status "posted" to break the
+    // flow, but since MA-8 the POST always creates a draft and ignores it, so the second step is failed directly.
+    const body = {
       header: { operationType: "incoming", partnerId: String(supplier._id), sourceDocument: "PO/2026/VERIFY", scheduledDate: new Date().toISOString() },
       operations_tab: [{ productId: p._id, demand: 1, done: 1 }],
-      status: "posted",
     };
-    await expect(createGoodsReceiptViaRoute(badBody, { tenantId })).rejects.toMatchObject({
-      code: "BUSINESS_RULE",
-      isUncertain: true,
-      message: expect.stringMatching(/was created as a draft but could not be marked as goods received \(QC Pending\); please review receipt .* on the Receipts screen/),
-    });
+    vi.doMock("@/app/api/inventory/operations/transfers/[id]/route", () => ({
+      PATCH: async () => new Response(JSON.stringify({ error: "conflict" }), { status: 409 }),
+    }));
+    try {
+      await expect(createGoodsReceiptViaRoute(body, { tenantId })).rejects.toMatchObject({
+        code: "BUSINESS_RULE",
+        isUncertain: true,
+        message: expect.stringMatching(/was created as a draft but could not be marked as goods received \(QC Pending\); please review receipt .* on the Receipts screen/),
+      });
+    } finally {
+      vi.doUnmock("@/app/api/inventory/operations/transfers/[id]/route");
+    }
+    // The first step really saved a draft, which the message tells the user to review.
+    expect(await StockTransfer.countDocuments({ tenantId, _id: { $ne: receipt._id }, "header.sourceDocument": "PO/2026/VERIFY", status: "draft" })).toBe(1);
   });
 });
 

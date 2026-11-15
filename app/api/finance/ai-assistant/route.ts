@@ -12,6 +12,7 @@ import {
   buildPostedJournalReport,
 } from '@/lib/accounting/reports';
 import { DOCUMENT_STATUS } from '@/lib/constants/statuses';
+import { businessMonthKey, businessMonthStart } from '@/lib/accounting/reportDate';
 import { type ChatTurn } from '@/lib/ai/claude';
 import { resolveTenantAiSettings, callClaudeForTenant } from '@/lib/ai/tenantAi';
 import { safeContextJson } from '@/lib/ai/sanitizeContext';
@@ -152,59 +153,70 @@ export async function POST(request: NextRequest) {
 }
 
 async function fetchFinanceData(tenantId: string) {
-  const [transactions, invoices, bills, ledgerReport] = await Promise.all([
+  // Recent records only (5 reach the model). Counts are not reported: these queries are capped, so a count
+  // here was the cap, not the workspace total (AB-12).
+  const [transactions, invoices, ledgerReport] = await Promise.all([
     JournalEntry.find({ tenantId, status: DOCUMENT_STATUS.POSTED })
       .sort({ 'header.date': -1 })
-      .limit(20)
+      .limit(5)
       .lean(),
     Invoice.find({ tenantId, moveType: 'out_invoice' })
       .sort({ createdAt: -1 })
-      .limit(20)
-      .lean(),
-    Invoice.find({ tenantId, moveType: 'in_invoice' })
-      .sort({ createdAt: -1 })
-      .limit(20)
+      .limit(5)
       .lean(),
     buildPostedJournalReport({ tenantId }),
   ]);
 
-  const totalRevenue = ledgerReport.income.total;
-  const totalExpenses = ledgerReport.expense.total;
-
-  const now = new Date();
-  const start = new Date(now.getFullYear(), now.getMonth() - 11, 1);
+  // The ledger report has no date range: these are all-time totals, and are labelled so (AB-12 / P3R-1).
+  const allTimeRevenue = ledgerReport.income.total;
+  const allTimeExpenses = ledgerReport.expense.total;
 
   const incomeExpenseSeries = await buildPostedIncomeExpenseSeries({
     tenantId,
-    startDate: start,
+    startDate: businessMonthStart(11),
     groupBy: 'month',
   });
-
-  const monthlyRevenue = incomeExpenseSeries.map((item, index) => ({
-    _id: { month: index + 1 },
-    total: item.revenue,
-  }));
-
-  const monthlyExpenses = incomeExpenseSeries.map((item, index) => ({
-    _id: { month: index + 1 },
-    total: item.expenses,
-  }));
+  const monthly = monthlyFromSeries(incomeExpenseSeries);
+  const current = monthly.at(-1)?.period === businessMonthKey(0) ? monthly.at(-1) : undefined;
 
   return {
     summary: {
-      totalRevenue,
-      totalExpenses,
-      netIncome: totalRevenue - totalExpenses,
-      transactionCount: transactions.length,
-      invoiceCount: invoices.length,
-      billCount: bills.length,
+      allTimeRevenue,
+      allTimeExpenses,
+      allTimeNetIncome: allTimeRevenue - allTimeExpenses,
+      currentMonth: {
+        period: businessMonthKey(0),
+        revenueToDate: current?.revenue ?? 0,
+        expensesToDate: current?.expenses ?? 0,
+      },
       accountingBasis: 'posted_journal_entries',
     },
-    recentTransactions: transactions.slice(0, 5),
-    recentInvoices: invoices.slice(0, 5),
-    monthlyRevenue,
-    monthlyExpenses,
+    recentTransactions: transactions,
+    recentInvoices: invoices,
+    // An object keyed by YYYY-MM: the prompt sanitizer drops `_id` keys and keeps only 6 array items,
+    // which used to leave the model the 6 oldest totals with no month at all.
+    monthlyNote:
+      'Calendar months in India time (YYYY-MM), posted journal entries only. Months before the first posting are omitted; a listed month with 0 had no postings. The last month is the current month to date.',
+    monthlyByPeriod: Object.fromEntries(monthly.map((m) => [m.period, { revenue: m.revenue, expenses: m.expenses }])),
+    monthly,
   };
+}
+
+/**
+ * The last 12 IST business months, oldest first, ending with the current month (month to date). Months before the
+ * first posted month are left out (no records); later months without postings are real zeros, so gaps aren't
+ * collapsed into consecutive months.
+ */
+function monthlyFromSeries(series: Array<{ period?: string; revenue: number; expenses: number }>, now: Date = new Date()) {
+  const byPeriod = new Map(series.map((item) => [item.period, item]));
+  const periods = Array.from({ length: 12 }, (_, i) => businessMonthKey(11 - i, now));
+  const first = periods.findIndex((period) => byPeriod.has(period));
+  if (first < 0) return [];
+  return periods.slice(first).map((period) => ({
+    period,
+    revenue: byPeriod.get(period)?.revenue ?? 0,
+    expenses: byPeriod.get(period)?.expenses ?? 0,
+  }));
 }
 
 type GenerateResult =
@@ -231,7 +243,7 @@ Data Category: Finance
 Action Type: Analysis & Insights
 
 Available Data:
-${safeContextJson(data, { maxArray: 6 })}${attachmentsPromptBlock(imageDataUrls, docTexts)}
+${safeContextJson({ ...data, monthly: undefined }, { maxArray: 6 })}${attachmentsPromptBlock(imageDataUrls, docTexts)}
 
 Instructions:
 1. Analyze the user's question carefully
@@ -276,38 +288,61 @@ Instructions:
   }
 }
 
+const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const monthLabel = (period: string) => `${MONTH_NAMES[Number(period.slice(5, 7)) - 1]} ${period.slice(0, 4)}`;
+const nextPeriod = (period: string) => {
+  const y = Number(period.slice(0, 4));
+  const m = Number(period.slice(5, 7));
+  return m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`;
+};
+
+// Used only when the model call fails. All figures are posted-ledger figures, labelled with their period (AB-12).
 function generateSimpleResponse(message: string, data: any): string {
   const lowerMessage = message.toLowerCase();
+  const { summary } = data;
+  const thisMonth = `• This Month So Far (${monthLabel(summary.currentMonth.period)}): ${formatCurrency(summary.currentMonth.revenueToDate)} revenue`;
 
   const isPredictive =
     lowerMessage.includes('next month') ||
     lowerMessage.includes('predict') ||
     lowerMessage.includes('forecast');
 
-  if (isPredictive && data.monthlyRevenue?.length > 0) {
-    const prediction = predictNextMonth(data.monthlyRevenue);
+  if (isPredictive) {
+    // Fit complete months only: the current month is partial and would pull the trend down.
+    const complete = (data.monthly as Array<{ period: string; revenue: number }>).filter(
+      (m) => m.period !== summary.currentMonth.period,
+    );
+    if (complete.length < 2) {
+      return (
+        `Finance forecast for next month:\n\n` +
+        `There isn't enough posted revenue history for a forecast yet (at least two complete months are needed).\n` +
+        thisMonth
+      );
+    }
+    const last = complete[complete.length - 1];
+    const prediction = predictNextMonth(complete.map((m) => ({ total: m.revenue })), 2);
+    const target = nextPeriod(summary.currentMonth.period);
     return (
-      `Finance forecast for next month:\n\n` +
+      `Finance forecast for ${monthLabel(target)}:\n\n` +
       `• Predicted Revenue: ${formatCurrency(prediction.predicted)}\n` +
-      `• Current Month: ${formatCurrency(data.summary.totalRevenue)}\n` +
-      `• Expected Change: ${prediction.changePct.toFixed(1)}%\n\n` +
-      `Analysis: Based on the last 12 months of data, the model projects ` +
-      `${formatCurrency(prediction.predicted)} in revenue for next month.`
+      `${thisMonth}\n` +
+      `• Last Complete Month (${monthLabel(last.period)}): ${formatCurrency(last.revenue)}\n` +
+      `• Expected Change vs ${monthLabel(last.period)}: ${prediction.changePct.toFixed(1)}%\n\n` +
+      `Analysis: a straight-line trend over ${complete.length} complete month(s) ` +
+      `(${monthLabel(complete[0].period)} to ${monthLabel(last.period)}, India time; months without postings count as zero).`
     );
   }
 
   return (
-    `Finance Overview:\n\n` +
-    `• Total Revenue: ${formatCurrency(data.summary.totalRevenue)}\n` +
-    `• Total Expenses: ${formatCurrency(data.summary.totalExpenses)}\n` +
-    `• Net Income: ${formatCurrency(data.summary.netIncome)}\n` +
-    `• Transactions: ${data.summary.transactionCount}\n` +
-    `• Invoices: ${data.summary.invoiceCount}\n` +
-    `• Bills: ${data.summary.billCount}`
+    `Finance Overview (posted ledger):\n\n` +
+    `• All-time Revenue: ${formatCurrency(summary.allTimeRevenue)}\n` +
+    `• All-time Expenses: ${formatCurrency(summary.allTimeExpenses)}\n` +
+    `• All-time Net Income: ${formatCurrency(summary.allTimeNetIncome)}\n` +
+    thisMonth
   );
 }
 
-function predictNextMonth(monthlyData: any[]) {
+function predictNextMonth(monthlyData: any[], ahead = 1) {
   const vals = monthlyData.map((m: any) => m.total || 0);
   const n = vals.length;
   if (n === 0) return { predicted: 0, changePct: 0 };
@@ -323,7 +358,7 @@ function predictNextMonth(monthlyData: any[]) {
   if (denom !== 0) slope = (n * sumXY - sumX * sumY) / denom;
   const intercept = (sumY - slope * sumX) / n;
 
-  const predicted = Math.max(0, intercept + slope * n);
+  const predicted = Math.max(0, intercept + slope * (n - 1 + ahead));
   const last = vals[n - 1] || 0;
   const changePct = last > 0 ? ((predicted - last) / last) * 100 : 0;
 

@@ -9,7 +9,7 @@
  * 5. conversationId is generated when not supplied, reused when supplied.
  */
 
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 // ─── Hoist mocks so they are available inside vi.mock() factories ─────────────
 
@@ -170,16 +170,15 @@ describe("finance/ai-assistant — tenant isolation (DB query scoping)", () => {
 
   it("Invoice.find for sales invoices always receives tenantId", async () => {
     await POST(makeRequest({ message: "show invoices" }));
-    // First call is out_invoice, second is in_invoice
+    // Only the sales-invoice query remains (the bills query was removed in AB-12).
     const calls = mockInvoiceFind.mock.calls;
-    expect(calls.length).toBe(2);
+    expect(calls.length).toBe(1);
     expect(calls[0][0]).toMatchObject({ tenantId: TENANT_A, moveType: "out_invoice" });
   });
 
-  it("Invoice.find for bills always receives tenantId", async () => {
+  it("runs no bills query (it only fed a capped count, removed in AB-12)", async () => {
     await POST(makeRequest({ message: "show bills" }));
-    const calls = mockInvoiceFind.mock.calls;
-    expect(calls[1][0]).toMatchObject({ tenantId: TENANT_A, moveType: "in_invoice" });
+    expect(mockInvoiceFind.mock.calls.map((c) => c[0].moveType)).toEqual(["out_invoice"]);
   });
 
   it("buildPostedJournalReport always receives tenantId", async () => {
@@ -343,5 +342,88 @@ describe("finance/ai-assistant — profit/loss answered from the posted ledger",
     const body = await res.json();
     expect(body).toMatchObject({ handled: true, code: "PERMISSION_DENIED", response: "This module is not enabled for your workspace." });
     expect(mockCallClaudeForTenant).not.toHaveBeenCalled();
+  });
+});
+
+// AB-12 / P3R-1. "Now" is pinned to 15 Nov 2026 (IST), so the current business month is 2026-11 and the 12-month
+// window opens at 00:00 IST on 1 Dec 2025. Expected months and figures are written out by hand.
+describe("finance/ai-assistant — monthly figures and forecast (AB-12)", () => {
+  const promptOf = () => String(mockCallClaudeForTenant.mock.calls[0][3]);
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-15T06:00:00.000Z") });
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it("starts the window at 00:00 IST twelve business months back, on any server timezone", async () => {
+    await POST(makeRequest({ message: "show monthly revenue" }));
+    expect(mockBuildPostedIncomeExpenseSeries).toHaveBeenCalledWith(
+      expect.objectContaining({ tenantId: TENANT_A, startDate: new Date("2025-11-30T18:30:00.000Z"), groupBy: "month" }),
+    );
+  });
+
+  it("gives the model calendar months by YYYY-MM, keeps gap months as zero, drops months before the first posting, and labels all-time totals", async () => {
+    mockBuildPostedIncomeExpenseSeries.mockResolvedValue([
+      { period: "2026-07", revenue: 100, expenses: 10 },
+      { period: "2026-09", revenue: 300, expenses: 30 },
+      { period: "2026-11", revenue: 50, expenses: 5 },
+    ]);
+    await POST(makeRequest({ message: "show monthly revenue" }));
+    const prompt = promptOf();
+    expect(prompt).toContain(
+      '"monthlyByPeriod":{"2026-07":{"revenue":100,"expenses":10},"2026-08":{"revenue":0,"expenses":0},' +
+        '"2026-09":{"revenue":300,"expenses":30},"2026-10":{"revenue":0,"expenses":0},"2026-11":{"revenue":50,"expenses":5}}',
+    );
+    expect(prompt).toContain('"allTimeRevenue":100000');
+    expect(prompt).toContain('"currentMonth":{"period":"2026-11","revenueToDate":50,"expensesToDate":5}');
+    // Gone: index-numbered months, the bare "totalRevenue" and counts that were really the query cap.
+    for (const stale of ['"monthlyRevenue"', '"totalRevenue"', '"transactionCount"', '"billCount"', '"monthly":']) {
+      expect(prompt).not.toContain(stale);
+    }
+  });
+
+  it("fallback overview (model call failed) names all-time figures and this month separately", async () => {
+    mockBuildPostedIncomeExpenseSeries.mockResolvedValue([{ period: "2026-11", revenue: 50, expenses: 5 }]);
+    mockCallClaudeForTenant.mockRejectedValue(new Error("provider down"));
+    const body = await (await POST(makeRequest({ message: "overview" }))).json();
+    expect(body.response).toContain("All-time Revenue: ₹1,00,000");
+    expect(body.response).toContain("This Month So Far (Nov 2026): ₹50 revenue");
+    expect(body.response).not.toContain("Current Month");
+  });
+
+  it("fallback forecast fits complete calendar months only and names the month it predicts", async () => {
+    mockBuildPostedIncomeExpenseSeries.mockResolvedValue([
+      { period: "2026-08", revenue: 100, expenses: 0 },
+      { period: "2026-09", revenue: 200, expenses: 0 },
+      { period: "2026-10", revenue: 300, expenses: 0 },
+      { period: "2026-11", revenue: 50, expenses: 0 }, // partial current month: not in the fit
+    ]);
+    mockCallClaudeForTenant.mockRejectedValue(new Error("provider down"));
+    const body = await (await POST(makeRequest({ message: "forecast next month" }))).json();
+    // Aug..Oct = 100, 200, 300 → +100 a month → Nov 400, Dec 500.
+    expect(body.response).toContain("Finance forecast for Dec 2026");
+    expect(body.response).toContain("Predicted Revenue: ₹500");
+    expect(body.response).toContain("This Month So Far (Nov 2026): ₹50 revenue");
+    expect(body.response).toContain("Last Complete Month (Oct 2026): ₹300");
+    expect(body.response).toContain("Expected Change vs Oct 2026: 66.7%");
+  });
+
+  it("fallback forecast counts a month without postings as zero instead of skipping it", async () => {
+    mockBuildPostedIncomeExpenseSeries.mockResolvedValue([
+      { period: "2026-08", revenue: 300, expenses: 0 },
+      { period: "2026-10", revenue: 300, expenses: 0 }, // September had no postings
+    ]);
+    mockCallClaudeForTenant.mockRejectedValue(new Error("provider down"));
+    const body = await (await POST(makeRequest({ message: "forecast next month" }))).json();
+    // Aug 300, Sep 0, Oct 300 → flat trend 200 (treating Aug and Oct as consecutive would give 300).
+    expect(body.response).toContain("Predicted Revenue: ₹200");
+  });
+
+  it("fallback forecast says there isn't enough history instead of inventing a trend", async () => {
+    mockBuildPostedIncomeExpenseSeries.mockResolvedValue([{ period: "2026-11", revenue: 50, expenses: 0 }]);
+    mockCallClaudeForTenant.mockRejectedValue(new Error("provider down"));
+    const body = await (await POST(makeRequest({ message: "forecast next month" }))).json();
+    expect(body.response).toContain("There isn't enough posted revenue history for a forecast yet");
+    expect(body.response).not.toContain("Predicted Revenue");
   });
 });
