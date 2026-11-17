@@ -5,7 +5,7 @@ import Department from "@/models/hr/Department";
 import Attendance from "@/models/hr/Attendance";
 import LeaveRequest from "@/models/hr/LeaveRequest";
 import { lookupTool } from "../lookup";
-import { text, readResult, REF_NOTE, type BrainModule } from "../tools";
+import { text, readResult, REF_NOTE, isStepRef, type BrainModule } from "../tools";
 import { escapeRegex } from "@/lib/ai/erpQuery";
 import { todayIST } from "@/lib/ai/taskFlow/dates";
 
@@ -23,9 +23,25 @@ export const hr: BrainModule = {
   write: {
     create_leave_request: {
       action: "create_leave_request",
-      async precheck(args) {
+      exportedProperties: ["id", "employeeId", "leaveType", "status", "totalDays"],
+      describeDependent(args, refLabel) {
+        const emp = refLabel(args.employeeId) ?? (args.employee ? `"${args.employee}"` : "employee (not given)");
+        const type = args.leaveType ? `${args.leaveType} leave` : "leave";
+        const dates = args.startDate
+          ? ` from ${args.startDate}${args.endDate && args.endDate !== args.startDate ? ` to ${args.endDate}` : ""}`
+          : "";
+        const reason = args.reason ? ` (reason: "${args.reason}")` : "";
+        return `Submit a pending ${type} request for ${emp}${dates}${reason}. Balance and eligibility are checked when the step runs; leave is deducted only upon manager approval.`;
+      },
+      async precheck(args, scope) {
         if (!args.employee && !args.employeeId) {
           return { ask: "Which employee is this leave request for?" };
+        }
+        if (args.employeeId && !isStepRef(args.employeeId)) {
+          if (!mongoose.isValidObjectId(args.employeeId)) return { ask: "Employee not found in your workspace." };
+          const emp = await Employee.findOne({ _id: args.employeeId, tenantId: scope.tenantId }).select("name status").lean<any>();
+          if (!emp) return { ask: "Employee not found in your workspace." };
+          if (emp.status === "inactive" || emp.status === "terminated") return { ask: `Cannot submit leave for inactive employee "${emp.name || args.employeeId}".` };
         }
         if (!args.leaveType) {
           return { ask: "What type of leave is requested? (casual, sick, earned, or unpaid)" };
@@ -42,10 +58,13 @@ export const hr: BrainModule = {
         }
         return undefined;
       },
-      verify: async (id, _args, tenantId) => {
+      verify: async (id, args, tenantId) => {
         if (!id || !mongoose.isValidObjectId(id)) return false;
-        const l = await LeaveRequest.findOne({ _id: id, tenantId }).select("status totalDays employeeId").lean<{ status?: string }>();
-        return Boolean(l && l.status === "pending");
+        const l = await LeaveRequest.findOne({ _id: id, tenantId }).select("status totalDays employeeId leaveType").lean<any>();
+        if (!l || l.status !== "pending") return false;
+        if (args.employeeId && mongoose.isValidObjectId(args.employeeId) && String(l.employeeId) !== String(args.employeeId)) return false;
+        if (args.leaveType && l.leaveType !== String(args.leaveType).toLowerCase().trim()) return false;
+        return true;
       },
       spec: {
         name: "create_leave_request",

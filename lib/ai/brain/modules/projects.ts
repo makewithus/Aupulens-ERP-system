@@ -1,9 +1,11 @@
 import mongoose from "mongoose";
 import Project from "@/models/shared/Project";
 import User from "@/models/auth/User";
+import AdminTask from "@/models/admin/Task";
+import { TASK_STATUS_VALUES } from "@/lib/constants/statuses";
 import { assertProjectWriteAllowed, projectUpdatePlan, CommandActionError } from "@/lib/ai/commandActions";
 import { lookupTool } from "../lookup";
-import { text, readResult, REF_NOTE, type BrainModule } from "../tools";
+import { text, readResult, REF_NOTE, isStepRef, type BrainModule } from "../tools";
 
 /** A refusal from the project rules becomes the planner's answer; other errors keep their normal path. */
 async function subRoleRefusal(check: () => Promise<unknown>) {
@@ -22,6 +24,7 @@ export const projects: BrainModule = {
   write: {
     create_project: {
       action: "create_project",
+      exportedProperties: ["id", "name", "status", "priority", "ownerId"],
       async precheck(args, scope) {
         const denied = await subRoleRefusal(() => assertProjectWriteAllowed(scope.tenantId, scope.userId));
         if (denied) return denied;
@@ -52,10 +55,13 @@ export const projects: BrainModule = {
         }
         return undefined;
       },
-      verify: async (id, _args, tenantId) => {
+      verify: async (id, args, tenantId) => {
         if (!id || !mongoose.isValidObjectId(id)) return false;
-        const p = await Project.findOne({ _id: id, tenantId }).select("name status").lean<{ name?: string; status?: string }>();
-        return Boolean(p && p.name);
+        const p = await Project.findOne({ _id: id, tenantId }).select("name status priority").lean<any>();
+        if (!p || !p.name) return false;
+        if (args.name && p.name.trim().toLowerCase() !== String(args.name).trim().toLowerCase()) return false;
+        if (args.status && p.status !== String(args.status).toLowerCase()) return false;
+        return true;
       },
       spec: {
         name: "create_project",
@@ -96,6 +102,10 @@ export const projects: BrainModule = {
     },
     update_project: {
       action: "update_project",
+      describeDependent: (args, refLabel) => {
+        const proj = refLabel(args.projectId) ?? refLabel(args.project) ?? "the project from step 1";
+        return `Update project ${proj} with proposed changes.`;
+      },
       async precheck(args, scope) {
         if (!args.project && !args.projectId && !args.name && !args.projectName) {
           return { ask: "Which project would you like to update? Please specify the project name or ID." };
@@ -175,6 +185,98 @@ export const projects: BrainModule = {
               description: "Updated list of team member names, emails, or user IDs",
             },
           },
+          additionalProperties: false,
+        },
+      },
+    },
+    create_project_task: {
+      action: "create_project_task",
+      exportedProperties: ["id", "title", "status", "priority", "projectId", "dueDate", "assigneeId"],
+      describeDependent: (args, refLabel) => {
+        const proj = refLabel(args.projectId) ?? refLabel(args.project) ?? "the project from step 1";
+        const title = args.title ? `"${args.title}"` : "task";
+        const assignee = args.assignee ? ` assigned to ${args.assignee}` : args.assigneeId ? ` assigned to ${refLabel(args.assigneeId) ?? args.assigneeId}` : "";
+        const due = args.dueDate ? ` (due ${args.dueDate})` : "";
+        const priority = args.priority ? `, priority ${args.priority}` : "";
+        return `Create task ${title} for project ${proj}${assignee}${priority}${due}.`;
+      },
+      async precheck(args, scope) {
+        const denied = await subRoleRefusal(() => assertProjectWriteAllowed(scope.tenantId, scope.userId));
+        if (denied) return denied;
+        if (!args.title || !String(args.title).trim()) {
+          return { ask: "What is the task's title?" };
+        }
+        const title = String(args.title).trim();
+        if (title.length > 200) {
+          return { ask: "The task title must be 200 characters or fewer." };
+        }
+        if (!args.projectId && !args.project && !args.projectName) {
+          return { ask: "Which project is this task for? Please provide a project name or ID." };
+        }
+        if (args.projectId && !isStepRef(args.projectId)) {
+          if (!mongoose.isValidObjectId(args.projectId)) {
+            return { ask: "No project matching that ID was found in your workspace." };
+          }
+          const proj = await Project.findOne({ _id: args.projectId, tenantId: scope.tenantId }).select("name status").lean<any>();
+          if (!proj) return { ask: "No project matching that ID was found in your workspace." };
+          if (proj.status === "completed" || proj.status === "cancelled") {
+            return { ask: `Cannot add tasks to a ${proj.status} project ("${proj.name}").` };
+          }
+        }
+        if (args.assigneeId && !isStepRef(args.assigneeId)) {
+          if (!mongoose.isValidObjectId(args.assigneeId) || !(await User.exists({ _id: args.assigneeId, tenantId: scope.tenantId }))) {
+            return { ask: "Assignee user not found in your workspace." };
+          }
+        }
+        if (args.priority) {
+          const p = String(args.priority).trim().toLowerCase();
+          if (!["low", "medium", "high", "urgent"].includes(p)) {
+            return { ask: `Invalid priority "${args.priority}". Allowed values: low, medium, high, urgent.` };
+          }
+        }
+        if (args.status) {
+          const s = String(args.status).trim().toLowerCase().replace(/\s+/g, "_");
+          if (!(TASK_STATUS_VALUES as readonly string[]).includes(s)) {
+            return { ask: `Invalid status "${args.status}". Allowed values: ${TASK_STATUS_VALUES.join(", ")}.` };
+          }
+        }
+        return undefined;
+      },
+      verify: async (id, args, tenantId) => {
+        if (!id || !mongoose.isValidObjectId(id)) return false;
+        const t = await AdminTask.findOne({ _id: id, tenantId }).select("title project priority status assignee").lean<any>();
+        if (!t || !t.title) return false;
+        if (args.title && t.title.trim() !== String(args.title).trim()) return false;
+        if (args.projectId && mongoose.isValidObjectId(args.projectId) && String(t.project) !== String(args.projectId)) return false;
+        if (args.priority && t.priority !== String(args.priority).toLowerCase()) return false;
+        if (args.assigneeId && mongoose.isValidObjectId(args.assigneeId) && String(t.assignee) !== String(args.assigneeId)) return false;
+        return true;
+      },
+      spec: {
+        name: "create_project_task",
+        description: "Create a task linked to an existing project in the workspace with optional title, description, priority, status, due date, and assigned team member. Requires explicit confirmation before creation.",
+        parameters: {
+          type: "object",
+          properties: {
+            title: text("Task title (required, at most 200 characters)"),
+            project: text("Project name or ID this task belongs to"),
+            projectId: text(`Project ID, if known from lookup or previous step. ${REF_NOTE}`),
+            description: text("Optional detailed task description"),
+            priority: {
+              type: "string",
+              enum: ["low", "medium", "high", "urgent"],
+              description: "Task priority level, default medium",
+            },
+            status: {
+              type: "string",
+              enum: [...TASK_STATUS_VALUES],
+              description: "Task workflow status, default todo",
+            },
+            dueDate: text("Target completion date (YYYY-MM-DD)"),
+            assignee: text("Assigned user name or email"),
+            assigneeId: text(`Assigned user ID, if known. ${REF_NOTE}`),
+          },
+          required: ["title"],
           additionalProperties: false,
         },
       },

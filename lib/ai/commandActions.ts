@@ -901,6 +901,43 @@ export const COMMAND_ACTIONS: Record<string, CommandActionDef> = {
     },
   },
 
+  // ── Projects: create a project task (Brain-only, reviewed write) ───────────
+  create_project_task: {
+    module: "projects",
+    destructive: false,
+    brainOnly: true,
+    async buildPreview(params, tenantId) {
+      await connectDB();
+      const plan = await projectTaskPlan(params, tenantId);
+      return {
+        summary: plan.summary,
+        preview: plan.preview,
+      };
+    },
+    async execute(params, tenantId, userId) {
+      await connectDB();
+      await assertProjectWriteAllowed(tenantId, userId);
+      const plan = await projectTaskPlan(params, tenantId);
+      const task = await createAdminTaskViaRoute(plan.body, { tenantId });
+      try {
+        await CrmAuditLog.create({
+          tenantId,
+          user_id: userId,
+          action: "created",
+          record_type: "AdminTask",
+          record_id: task._id,
+          new_value: `${plan.title} (Project: ${plan.projectName})`,
+        });
+      } catch (auditErr) {
+        console.error("[ai-brain] Project task created but audit log write failed", {
+          taskId: task._id,
+          errorType: (auditErr as Error)?.name,
+        });
+      }
+      return { resultRef: String(task._id), result: task };
+    },
+  },
+
   // ── Manufacturing: create a draft production order (Brain-only, reviewed write) ──
   create_production_order: {
     module: "manufacturing",
@@ -3011,4 +3048,70 @@ async function adminTaskUpdatePlan(params: any, tenantId: string) {
     .map((k) => `${k}: ${show(current(k))} → ${show(body[k])}`);
   if (!diffs.length) throw new CommandActionError(`Nothing would change on "${task.title}". What should be updated?`);
   return { doc: task, taskId: String(task._id), taskTitle: task.title as string, body, diffs, preview: { task: task.title, changes: diffs, snapshot: fieldSnapshot(task, pinnedKeys(body)) } };
+}
+
+/** Resolve target Project for task assignment within authenticated tenant. */
+export async function resolveProjectForTask(params: any, tenantId: string) {
+  const query = String(params?.projectId || params?.project || params?.projectName || "").trim();
+  if (!query) throw new CommandActionError("Which project is this task for? Please provide a project name or ID.");
+
+  if (mongoose.isValidObjectId(query)) {
+    const proj = await Project.findOne({ _id: query, tenantId }).lean<any>();
+    if (proj) return proj;
+    if (params?.projectId) throw new CommandActionError("No project matching that ID was found in your workspace.");
+  }
+
+  const exactMatches = await Project.find({ tenantId, name: new RegExp(`^${escapeRegex(query)}$`, "i") }).lean<any[]>();
+  if (exactMatches.length === 1) return exactMatches[0];
+  if (exactMatches.length > 1) {
+    throw new CommandActionError(`Multiple projects named "${query}" found. Please specify by project ID.`);
+  }
+
+  const partialMatches = await Project.find({ tenantId, name: new RegExp(escapeRegex(query), "i") }).limit(5).lean<any[]>();
+  if (partialMatches.length === 0) {
+    throw new CommandActionError(`No project matching "${query}" was found in your workspace.`);
+  }
+  if (partialMatches.length === 1) return partialMatches[0];
+
+  const names = partialMatches.map((p) => `"${p.name}" (ID: ${p._id})`).join(", ");
+  throw new CommandActionError(`Multiple projects match "${query}": ${names}. Please specify the project ID or exact name.`);
+}
+
+export async function projectTaskPlan(params: any, tenantId: string) {
+  const title = String(params?.title ?? "").trim();
+  if (!title) throw new CommandActionError("What is the task's title?");
+  if (title.length > 200) throw new CommandActionError("The task title must be 200 characters or fewer.");
+
+  const projectDoc = await resolveProjectForTask(params, tenantId);
+  const projectId = String(projectDoc._id);
+  const projectName = String(projectDoc.name || "Untitled Project");
+
+  const { body: taskBody, details } = await adminTaskFields(params, tenantId);
+
+  const body: Record<string, unknown> = {
+    title,
+    ...taskBody,
+    project: projectId,
+    assignmentType: taskBody.assignmentType || "user",
+  };
+
+  const allDetails = [`project: "${projectName}"`, ...details];
+  const summary = `Create project task "${title}" for project "${projectName}"${details.length ? ` (${details.join(", ")})` : ""}.`;
+  const preview: Record<string, unknown> = {
+    "Task Title": title,
+    "Project": projectName,
+    "Project ID": projectId,
+    ...taskBody,
+  };
+
+  return {
+    title,
+    body,
+    project: projectDoc,
+    projectId,
+    projectName,
+    details: allDetails,
+    summary,
+    preview,
+  };
 }

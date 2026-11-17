@@ -1,3 +1,4 @@
+import mongoose from "mongoose";
 import { LEAD_STATUSES, leadRemoved, leadUpdateApplied } from "@/lib/ai/commandActions";
 import CrmLead from "@/models/crm/Lead";
 import CrmTask from "@/models/crm/Task";
@@ -8,7 +9,7 @@ import CrmCampaign from "@/models/crm/Campaign";
 import CrmContract from "@/models/crm/Contract";
 import CrmContact from "@/models/crm/Contact";
 import { lookupTool } from "../lookup";
-import { text, readResult, REF_NOTE, exists, type BrainModule } from "../tools";
+import { text, readResult, REF_NOTE, exists, isStepRef, type BrainModule } from "../tools";
 import { findAccountDuplicates } from "@/lib/ai/customerDuplicates";
 import { escapeRegex } from "@/lib/ai/erpQuery";
 import { CLOSED_OPPORTUNITY_STAGES } from "@/lib/crm/pipelineEngine";
@@ -71,9 +72,28 @@ export const crm: BrainModule = {
   write: {
     create_contact: {
       action: "create_contact",
+      exportedProperties: ["id", "first_name", "last_name", "email", "mobile"],
       crmPermissions: ["contact.create", "contact.write"], // as POST /api/crm/contacts
-      precheck: (args, scope) => contactDuplicateCheck(args, scope.tenantId),
-      verify: async (id, _args, tenantId) => Boolean(await CrmContact.exists({ _id: id, tenantId })),
+      describeDependent: (args, refLabel) => {
+        const account = refLabel(args.accountId) ?? (args.accountName ? `"${args.accountName}"` : "the account");
+        return `Create CRM contact "${args.first_name} ${args.last_name}" at account ${account}.`;
+      },
+      precheck: async (args, scope) => {
+        if (args.accountId && !isStepRef(args.accountId)) {
+          if (!mongoose.isValidObjectId(args.accountId) || !(await CrmAccount.exists({ _id: args.accountId, tenantId: scope.tenantId }))) {
+            return { ask: "CRM account not found in your workspace." };
+          }
+        }
+        return contactDuplicateCheck(args, scope.tenantId);
+      },
+      verify: async (id, args, tenantId) => {
+        if (!id || !mongoose.isValidObjectId(id)) return false;
+        const c = await CrmContact.findOne({ _id: id, tenantId }).select("first_name last_name account_id").lean<any>();
+        if (!c || !c.first_name) return false;
+        if (args.first_name && c.first_name.trim().toLowerCase() !== String(args.first_name).trim().toLowerCase()) return false;
+        if (args.accountId && mongoose.isValidObjectId(args.accountId) && String(c.account_id) !== String(args.accountId)) return false;
+        return true;
+      },
       spec: {
         name: "create_contact",
         description: "Create a CRM contact (a person) at an existing CRM account. If a matching contact already exists you will be told; then ask the user.",
@@ -94,9 +114,16 @@ export const crm: BrainModule = {
     },
     create_account: {
       action: "create_account",
+      exportedProperties: ["id", "company_name", "type", "industry"],
       crmPermissions: ["account.create", "account.write"], // as POST /api/crm/accounts
       precheck: (args, scope) => accountDuplicateCheck(args, scope.tenantId),
-      verify: async (id, _args, tenantId) => Boolean(await CrmAccount.exists({ _id: id, tenantId })),
+      verify: async (id, args, tenantId) => {
+        if (!id || !mongoose.isValidObjectId(id)) return false;
+        const a = await CrmAccount.findOne({ _id: id, tenantId }).select("company_name").lean<any>();
+        if (!a || !a.company_name) return false;
+        if (args.company_name && a.company_name.trim().toLowerCase() !== String(args.company_name).trim().toLowerCase()) return false;
+        return true;
+      },
       spec: {
         name: "create_account",
         description: "Create a CRM account (a company you sell to or work with), owned by the current user. If a matching account already exists you will be told; then ask the user whether they mean the existing account.",
@@ -118,9 +145,25 @@ export const crm: BrainModule = {
     },
     create_opportunity: {
       action: "create_opportunity",
+      exportedProperties: ["id", "deal_name", "amount", "stage", "leadId"],
       crmPermissions: ["opportunity.create"], // as POST /api/crm/opportunities
       describeDependent: (args, refLabel) => `Create a CRM opportunity "${args.deal_name}" for account ${refLabel(args.accountId) ?? "(not given)"}${args.amount !== undefined ? `: ₹${Number(args.amount).toLocaleString("en-IN")}` : ": amount not given (₹0)"}${args.stage ? `, stage ${args.stage}` : ""}. Owner: you.`,
-      verify: async (id, _args, tenantId) => Boolean(await CrmOpportunity.exists({ _id: id, tenantId })),
+      precheck: async (args, scope) => {
+        if (args.accountId && !isStepRef(args.accountId)) {
+          if (!mongoose.isValidObjectId(args.accountId) || !(await CrmAccount.exists({ _id: args.accountId, tenantId: scope.tenantId }))) {
+            return { ask: "CRM account not found in your workspace." };
+          }
+        }
+        return undefined;
+      },
+      verify: async (id, args, tenantId) => {
+        if (!id || !mongoose.isValidObjectId(id)) return false;
+        const opp = await CrmOpportunity.findOne({ _id: id, tenantId }).select("deal_name account_id amount stage").lean<any>();
+        if (!opp || !opp.deal_name) return false;
+        if (args.deal_name && opp.deal_name.trim().toLowerCase() !== String(args.deal_name).trim().toLowerCase()) return false;
+        if (args.accountId && mongoose.isValidObjectId(args.accountId) && String(opp.account_id) !== String(args.accountId)) return false;
+        return true;
+      },
       spec: {
         name: "create_opportunity",
         description: "Create a CRM opportunity (deal) for an existing CRM account, owned by the current user. Look the account up first if unsure of its exact name.",
@@ -143,8 +186,15 @@ export const crm: BrainModule = {
     },
     create_lead: {
       action: "create_lead",
+      exportedProperties: ["id", "lead_name", "company_name", "email", "phone", "status"],
       crmPermissions: ["lead.create", "lead.write"], // as POST /api/crm/leads
-      verify: exists(CrmLead),
+      verify: async (id, args, tenantId) => {
+        if (!id || !mongoose.isValidObjectId(id)) return false;
+        const l = await CrmLead.findOne({ _id: id, tenantId }).select("lead_name").lean<any>();
+        if (!l || !l.lead_name) return false;
+        if (args.lead_name && l.lead_name.trim().toLowerCase() !== String(args.lead_name).trim().toLowerCase()) return false;
+        return true;
+      },
       spec: {
         name: "create_lead",
         description: "Create a new CRM lead.",
@@ -208,7 +258,29 @@ export const crm: BrainModule = {
     },
     create_task: {
       action: "create_task",
-      verify: exists(CrmTask),
+      exportedProperties: ["id", "title", "status", "category", "due_date"],
+      describeDependent: (args, refLabel) => {
+        const target = refLabel(args.leadId) ?? Object.values(args).map(refLabel).find(Boolean);
+        const targetDesc = target ? ` linked to ${target}` : "";
+        const due = args.dueInDays !== undefined ? ` due in ${args.dueInDays} day(s)` : "";
+        return `Create CRM task "${args.title}"${targetDesc}${due}, assigned to you.`;
+      },
+      precheck: async (args, scope) => {
+        if (args.leadId && !isStepRef(args.leadId)) {
+          if (!mongoose.isValidObjectId(args.leadId) || !(await CrmLead.exists({ _id: args.leadId, tenantId: scope.tenantId }))) {
+            return { ask: "CRM lead not found in your workspace." };
+          }
+        }
+        return undefined;
+      },
+      verify: async (id, args, tenantId) => {
+        if (!id || !mongoose.isValidObjectId(id)) return false;
+        const t = await CrmTask.findOne({ _id: id, tenantId }).select("title priority status linked_lead_id").lean<any>();
+        if (!t || !t.title) return false;
+        if (args.title && t.title.trim().toLowerCase() !== String(args.title).trim().toLowerCase()) return false;
+        if (args.leadId && mongoose.isValidObjectId(args.leadId) && String(t.linked_lead_id) !== String(args.leadId)) return false;
+        return true;
+      },
       spec: {
         name: "create_task",
         description: "Create a follow-up task or reminder assigned to the current user. Only a title is required: put who or what it is about in the title. Link a lead only if one is already known; if none is found, still create the task without it. Never ask the user to create a lead or account first.",

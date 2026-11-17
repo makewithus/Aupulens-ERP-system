@@ -31,7 +31,14 @@ export const admin: BrainModule = {
         if (!args.title || !String(args.title).trim()) return { ask: "What is the task's title?" };
         return undefined;
       },
-      verify: exists(AdminTask),
+      verify: async (id, args, tenantId) => {
+        if (!id || !mongoose.isValidObjectId(id)) return false;
+        const t = await AdminTask.findOne({ _id: id, tenantId }).select("title priority status").lean<any>();
+        if (!t || !t.title) return false;
+        if (args.title && t.title.trim() !== String(args.title).trim()) return false;
+        if (args.priority && t.priority !== String(args.priority).toLowerCase()) return false;
+        return true;
+      },
       spec: {
         name: "create_admin_task",
         description: "Create an admin task (the Admin Tasks board) with optional description, priority, status, due date and assignee. Requires explicit confirmation.",

@@ -6,7 +6,7 @@ import ChatHistory, { type AiModule } from "@/models/ai/ChatHistory";
 import Organization from "@/models/admin/Organization";
 import { SalesInvoice } from "@/models/sales/SalesInvoice";
 import User from "@/models/auth/User";
-import { brainHandlesExclusion, parseErpIntent, normalizeErpText, isMultiOperation, excludedOperationMessage, type ErpIntentContext } from "./erpIntent";
+import { brainHandlesExclusion, parseErpIntent, normalizeErpText, excludedOperationMessage, type ErpIntentContext } from "./erpIntent";
 import { executeErpQuery, ErpToolError, currency, customerName, requireSalesAccess, type ErpQuery } from "./erpQuery";
 import { prepareQuoteDraft, confirmQuoteDraft, updateQuoteDraft } from "./quoteDraft";
 import { prepareCustomerDraft, updateCustomerDraft, confirmCustomerDraft, cancelCustomerDraft } from "./customerDraft";
@@ -127,8 +127,8 @@ export async function tryErpAssistant(input: { text: string; tenantId: string; u
   // Plan controls only exist while the brain is on; otherwise "confirm plan" keeps today's behaviour.
   if (!brainSwitch && (intent === "plan_confirm" || intent === "plan_cancel")) intent = null;
   if (input.brainOnly && intent !== "plan_confirm" && intent !== "plan_cancel" && !isExcluded) intent = null;
-  // Brain on: a request for several operations goes to the Brain instead of a single-operation draft flow that would drop the rest.
-  if ((intent === "quote_draft" || intent === "customer_draft") && brainSwitch && isMultiOperation(input.text) && (await isBrainEnabled(input.tenantId))) intent = "brain";
+  // Brain on: customer and quote drafting use the Brain planner and executor; non-Brain tenants use legacy handlers.
+  if ((intent === "quote_draft" || intent === "customer_draft") && brainSwitch && (await isBrainEnabled(input.tenantId))) intent = "brain";
   if (!intent && brainSwitch && (await isBrainEnabled(input.tenantId))) intent = "brain";
   if (!intent) {
     // The conversation moved to a topic this engine doesn't answer; a later "how many in total?" must not reuse the old subject.

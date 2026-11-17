@@ -8,7 +8,7 @@ import Product from "@/models/inventory/Product";
 import User from "@/models/auth/User";
 import { getOnHandQuantity } from "@/lib/inventory/stockGuard";
 import { lookupTool } from "../lookup";
-import { text, readResult, REF_NOTE, type BrainModule } from "../tools";
+import { text, readResult, REF_NOTE, isStepRef, type BrainModule } from "../tools";
 import { escapeRegex } from "@/lib/ai/erpQuery";
 import {
   PRODUCTION_STATUS_LABELS,
@@ -40,9 +40,22 @@ export const manufacturing: BrainModule = {
   write: {
     create_production_order: {
       action: "create_production_order",
-      async precheck(args) {
+      exportedProperties: ["id", "name", "productionStatus", "status", "productId"],
+      describeDependent(args, refLabel) {
+        const product = refLabel(args.productId) ?? (args.product ? `"${args.product}"` : "product (not given)");
+        const qty = args.quantity !== undefined ? `${args.quantity} units of ` : "";
+        const proj = args.projectId ? ` for project ${refLabel(args.projectId) ?? args.projectId}` : "";
+        const date = args.scheduledDate ? `, scheduled for ${args.scheduledDate}` : "";
+        return `Create a draft production order for ${qty}${product} in Demand / Forecast stage${proj}${date}. BOM requirements and components are resolved when the step runs.`;
+      },
+      async precheck(args, scope) {
         if (!args.product && !args.productId) {
           return { ask: "Which product would you like to produce? Please specify a product name, code or ID." };
+        }
+        if (args.productId && !isStepRef(args.productId)) {
+          if (!mongoose.isValidObjectId(args.productId) || !(await Product.exists({ _id: args.productId, tenantId: scope.tenantId }))) {
+            return { ask: "Product not found in your workspace." };
+          }
         }
         if (args.quantity === undefined || args.quantity === null || args.quantity === "") {
           return { ask: "How many units would you like to produce?" };
@@ -59,7 +72,7 @@ export const manufacturing: BrainModule = {
         }
         return undefined;
       },
-      verify: async (id, _args, tenantId) => {
+      verify: async (id, args, tenantId) => {
         if (!id) return false;
         const filter: Record<string, unknown> = {
           tenantId,
@@ -71,9 +84,12 @@ export const manufacturing: BrainModule = {
           filter["header.name"] = id;
         }
         const mo = await ManufacturingOrder.findOne(filter)
-          .select("header.name header.productId productionStatus status")
+          .select("header.name header.productId header.quantity productionStatus status")
           .lean<any>();
-        return Boolean(mo && mo.header?.name);
+        if (!mo || !mo.header?.name) return false;
+        if (args.productId && mongoose.isValidObjectId(args.productId) && String(mo.header.productId) !== String(args.productId)) return false;
+        if (args.quantity !== undefined && Number(mo.header.quantity) !== Number(args.quantity)) return false;
+        return true;
       },
       spec: {
         name: "create_production_order",

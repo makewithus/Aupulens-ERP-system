@@ -1,7 +1,9 @@
+import mongoose from "mongoose";
 import { executeErpQuery, customerName } from "@/lib/ai/erpQuery";
 import { findCustomerDuplicates } from "@/lib/ai/customerDuplicates";
 import { normalizeInvoiceLines } from "@/lib/ai/commandActions";
 import { computeInvoiceTotals } from "@/lib/sales/invoiceMath";
+import { isValidEmail, isValidPhone } from "@/lib/sales/customerValidation";
 import Customer from "@/models/sales/Customer";
 import { SalesInvoice } from "@/models/sales/SalesInvoice";
 import SalesQuotation from "@/models/sales/SalesQuotation";
@@ -12,7 +14,7 @@ import DeliveryChallan from "@/models/sales/DeliveryChallan";
 import { invoiceOutstandingExpression, issuedInvoiceFilter, unpaidInvoiceFilter } from "@/lib/sales/invoiceEligibility";
 import { lookupTool } from "../lookup";
 import { getCustomerViaRoute } from "../routeAdapter";
-import { text, REF_NOTE, exists, idOf, readResult, type BrainModule, type WriteTool } from "../tools";
+import { text, REF_NOTE, exists, idOf, isStepRef, readResult, type BrainModule, type WriteTool } from "../tools";
 
 const summariseRow = (r: any) => ({
   id: String(r._id),
@@ -26,6 +28,12 @@ const summariseRow = (r: any) => ({
 
 /** Brain decision on likely existing customers (shared rule: lib/ai/customerDuplicates.ts). Never merges or changes them. */
 async function customerDuplicateCheck(args: Record<string, any>, tenantId: string): Promise<{ ask?: string; note?: string } | undefined> {
+  if (args.email && !isValidEmail(String(args.email))) {
+    return { ask: `Invalid email address format "${args.email}". Please provide a valid email.` };
+  }
+  if (args.phone && !isValidPhone(String(args.phone))) {
+    return { ask: `Invalid phone number format "${args.phone}". Phone number must contain 7 to 15 digits.` };
+  }
   const matches = await findCustomerDuplicates(args, tenantId);
   if (!matches.length) return undefined;
   const shown = matches.slice(0, 3).map((m) => m.line).join("\n");
@@ -48,8 +56,13 @@ const LINE_ITEMS = {
  */
 function draftDocument(kind: string, tail: string): Pick<WriteTool, "precheck" | "describeDependent"> {
   return {
-    async precheck(args) {
+    async precheck(args, scope) {
       if (!args.customerId && !args.customerName) return { ask: `Which customer is this ${kind} for?` };
+      if (args.customerId && !isStepRef(args.customerId)) {
+        if (!mongoose.isValidObjectId(args.customerId) || !(await Customer.exists({ _id: args.customerId, tenantId: scope.tenantId }))) {
+          return { ask: "Customer not found in your workspace." };
+        }
+      }
       const lines: any[] = Array.isArray(args.lineItems) ? args.lineItems : [];
       if (!lines.length) return { ask: `Which items should the ${kind} include (name, quantity and price)?` };
       const unpriced = lines.filter((l) => !(Number(l?.unitPrice) > 0)).map((l) => l?.name || "an item");
@@ -133,7 +146,15 @@ export const sales: BrainModule = {
   write: {
     create_customer: {
       action: "create_customer",
-      verify: exists(Customer),
+      exportedProperties: ["id", "name", "email", "phone", "gstin", "is_company"],
+      verify: async (id, args, tenantId) => {
+        if (!id || !mongoose.isValidObjectId(id)) return false;
+        const c = await Customer.findOne({ _id: id, tenantId }).select("header contact_details").lean<any>();
+        if (!c || !c.header?.name) return false;
+        if (args.name && c.header.name.trim().toLowerCase() !== String(args.name).trim().toLowerCase()) return false;
+        if (args.email && c.contact_details?.email && c.contact_details.email.trim().toLowerCase() !== String(args.email).trim().toLowerCase()) return false;
+        return true;
+      },
       precheck: (args, scope) => customerDuplicateCheck(args, scope.tenantId),
       spec: {
         name: "create_customer",
@@ -150,7 +171,15 @@ export const sales: BrainModule = {
     },
     update_customer: {
       action: "update_customer",
-      verify: exists(Customer), // update_customer itself compare-and-sets and reads back the changed fields
+      verify: async (id, args, tenantId) => {
+        if (!id || !mongoose.isValidObjectId(id)) return false;
+        const c = await Customer.findOne({ _id: id, tenantId }).select("header contact_details gstin pan").lean<any>();
+        if (!c || !c.header?.name) return false;
+        const changes = args.changes ?? {};
+        if (changes.email && c.contact_details?.email?.toLowerCase() !== String(changes.email).trim().toLowerCase()) return false;
+        if (changes.phone && c.contact_details?.phone !== String(changes.phone).trim()) return false;
+        return true;
+      },
       spec: {
         name: "update_customer",
         description: "Change an existing customer's email, phone, mobile, GSTIN or PAN.",
@@ -167,8 +196,25 @@ export const sales: BrainModule = {
     },
     create_invoice: {
       action: "create_invoice",
+      exportedProperties: ["id", "invoiceNumber", "totalAmount", "status", "customerId"],
       ...draftDocument("sales invoice", "nothing is posted to the ledger"),
-      verify: async (id, _args, tenantId) => (await SalesInvoice.findOne({ _id: id, tenantId }).select("status").lean<{ status?: string }>())?.status === "draft",
+      verify: async (id, args, tenantId) => {
+        if (!id || !mongoose.isValidObjectId(id)) return false;
+        const inv = await SalesInvoice.findOne({ _id: id, tenantId }).select("status customerId lineItems totalAmount").lean<any>();
+        if (!inv || inv.status !== "draft") return false;
+        if (args.customerId && mongoose.isValidObjectId(args.customerId) && String(inv.customerId) !== String(args.customerId)) return false;
+        if (Array.isArray(args.lineItems) && inv.lineItems?.length !== args.lineItems.length) return false;
+        if (Array.isArray(args.lineItems) && args.lineItems.length > 0) {
+          try {
+            const lines = normalizeInvoiceLines(args);
+            const totals = computeInvoiceTotals({ lineItems: lines, itemLevelDiscountPercent: 0, additionalCharges: [], extraDiscount: 0, extraDiscountMode: "amount", roundOff: false, tdsRate: 0, tcsRate: 0 });
+            if (Math.abs((Number(inv.totalAmount) || 0) - totals.totalAmount) > 0.01) return false;
+          } catch {
+            if (!(Number(inv.totalAmount) >= 0)) return false;
+          }
+        }
+        return true;
+      },
       spec: {
         name: "create_invoice",
         description: "Create a DRAFT sales invoice (nothing is posted to the ledger; the user reviews and issues it).",
@@ -181,8 +227,27 @@ export const sales: BrainModule = {
     },
     create_sales_order: {
       action: "create_sales_order",
+      exportedProperties: ["id", "orderNumber", "totalAmount", "status", "customerId"],
       ...draftDocument("sales order", "nothing is confirmed or shipped"),
-      verify: async (id, _args, tenantId) => (await SaleOrder.findOne({ _id: id, tenantId }).select("salesOrderStatus").lean<{ salesOrderStatus?: string }>())?.salesOrderStatus === "draft",
+      verify: async (id, args, tenantId) => {
+        if (!id || !mongoose.isValidObjectId(id)) return false;
+        const so = await SaleOrder.findOne({ _id: id, tenantId }).select("salesOrderStatus customerId header.partnerId totals orderLines").lean<any>();
+        if (!so || so.salesOrderStatus !== "draft") return false;
+        const cid = so.customerId ?? so.header?.partnerId;
+        if (args.customerId && mongoose.isValidObjectId(args.customerId) && String(cid) !== String(args.customerId)) return false;
+        if (Array.isArray(args.lineItems) && so.orderLines && so.orderLines.length !== args.lineItems.length) return false;
+        if (Array.isArray(args.lineItems) && args.lineItems.length > 0) {
+          try {
+            const lines = normalizeInvoiceLines(args);
+            const totals = computeInvoiceTotals({ lineItems: lines, extraDiscount: 0, extraDiscountMode: "amount", tdsRate: 0, tcsRate: 0 } as any);
+            const persistedTotal = Number(so.totals?.amountTotal);
+            if (Number.isFinite(persistedTotal) && Math.abs(persistedTotal - totals.totalAmount) > 0.01) return false;
+          } catch {
+            if (!(Number(so.totals?.amountTotal) >= 0)) return false;
+          }
+        }
+        return true;
+      },
       spec: {
         name: "create_sales_order",
         description: "Create a DRAFT sales order for a customer. It is saved as a draft for the user to review; nothing is confirmed or shipped.",
@@ -198,9 +263,26 @@ export const sales: BrainModule = {
     },
     create_quote: {
       action: "create_quote",
+      exportedProperties: ["id", "quoteNumber", "totalAmount", "status", "customerId"],
       ...draftDocument("quote", "nothing is sent to the customer"),
       // Verified as this workspace's draft quote for the customer the step resolved.
-      verify: async (id, _args, tenantId) => (await SalesQuotation.findOne({ _id: id, tenantId }).select("status").lean<{ status?: string }>())?.status === "draft",
+      verify: async (id, args, tenantId) => {
+        if (!id || !mongoose.isValidObjectId(id)) return false;
+        const q = await SalesQuotation.findOne({ _id: id, tenantId }).select("status customerId totalAmount lineItems").lean<any>();
+        if (!q || q.status !== "draft") return false;
+        if (args.customerId && mongoose.isValidObjectId(args.customerId) && String(q.customerId) !== String(args.customerId)) return false;
+        if (Array.isArray(args.lineItems) && q.lineItems && q.lineItems.length !== args.lineItems.length) return false;
+        if (Array.isArray(args.lineItems) && args.lineItems.length > 0) {
+          try {
+            const lines = normalizeInvoiceLines(args);
+            const totals = computeInvoiceTotals({ lineItems: lines, itemLevelDiscountPercent: 0, additionalCharges: [], extraDiscount: 0, extraDiscountMode: "amount", roundOff: false, tdsRate: 0, tcsRate: 0 });
+            if (Math.abs((Number(q.totalAmount) || 0) - totals.totalAmount) > 0.01) return false;
+          } catch {
+            if (!(Number(q.totalAmount) >= 0)) return false;
+          }
+        }
+        return true;
+      },
       spec: {
         name: "create_quote",
         description: "Create a DRAFT sales quote (quotation / estimate) for a customer. It is saved as a draft for the user to review; nothing is sent to the customer.",

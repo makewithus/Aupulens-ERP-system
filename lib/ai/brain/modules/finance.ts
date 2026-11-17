@@ -14,7 +14,7 @@ import { DOCUMENT_STATUS, PAYMENT_STATE } from "@/lib/constants/statuses";
 import { BUSINESS_TIMEZONE, businessDate, businessDayRange, isValidDateOnly } from "@/lib/accounting/reportDate";
 import { customerName, escapeRegex } from "@/lib/ai/erpQuery";
 import { lookupTool } from "../lookup";
-import { text, readResult, REF_NOTE, type BrainModule } from "../tools";
+import { text, readResult, REF_NOTE, isStepRef, type BrainModule } from "../tools";
 
 /** Payables as `finance_position` counts them, so a bill list and the headline figure agree. */
 const openBills = () => ({
@@ -37,15 +37,44 @@ export const finance: BrainModule = {
   write: {
     create_purchase_order: {
       action: "create_purchase_order",
-      async precheck(args) {
+      exportedProperties: ["id", "name", "status", "partnerId", "totalAmount"],
+      describeDependent(args, refLabel) {
+        const supplier = refLabel(args.supplierId) ?? (args.supplierName ? `"${args.supplierName}"` : "supplier (not given)");
+        const lines: any[] = Array.isArray(args.lines) ? args.lines : [];
+        const itemsDesc = lines.length
+          ? `: ${lines.map((l) => `${l.qty ?? "?"} × ${l.product || (l.productId ? refLabel(l.productId) ?? l.productId : "item")}${l.unitPrice !== undefined ? ` at ₹${Number(l.unitPrice).toLocaleString("en-IN")}` : ""}`).join("; ")}`
+          : "";
+        return `Create a DRAFT purchase order with supplier ${supplier}${itemsDesc}. Saved as a draft; nothing is sent to the supplier or received.`;
+      },
+      async precheck(args, scope) {
         if (!args.supplierId && !args.supplierName) return { ask: "Which supplier is this purchase order for?" };
+        if (args.supplierId && !isStepRef(args.supplierId)) {
+          if (!mongoose.isValidObjectId(args.supplierId)) return { ask: "Supplier not found in your workspace." };
+          const supplier = await Customer.findOne({ _id: args.supplierId, tenantId: scope.tenantId }).select("header isActive").lean<any>();
+          if (!supplier) return { ask: "Supplier not found in your workspace." };
+          if (supplier.isActive === false) return { ask: `Supplier "${supplier.header?.name || args.supplierId}" is marked inactive.` };
+        }
         const lines: any[] = Array.isArray(args.lines) ? args.lines : [];
         if (!lines.length) return { ask: "Which products should the purchase order include (product, quantity and price)?" };
         const noQty = lines.filter((l) => !(Number(l?.qty) > 0)).map((l) => l?.product || "a product");
         if (noQty.length) return { ask: `How many of ${noQty.join(", ")} should be ordered?` };
         return undefined;
       },
-      verify: async (id, _args, tenantId) => (await PurchaseOrder.findOne({ _id: id, tenantId }).select("status").lean<{ status?: string }>())?.status === "draft",
+      verify: async (id, args, tenantId) => {
+        if (!id || !mongoose.isValidObjectId(id)) return false;
+        const po = await PurchaseOrder.findOne({ _id: id, tenantId }).select("status partnerId orderLines totals").lean<any>();
+        if (!po || po.status !== "draft") return false;
+        if (args.supplierId && mongoose.isValidObjectId(args.supplierId) && String(po.partnerId) !== String(args.supplierId)) return false;
+        if (Array.isArray(args.lines) && po.orderLines?.length !== args.lines.length) return false;
+        const lines: any[] = Array.isArray(args.lines) ? args.lines : [];
+        if (lines.length > 0 && lines.every((l: any) => Number(l.unitPrice) > 0)) {
+          const untaxed = lines.reduce((s: number, l: any) => s + Number(((Number(l.qty) || 0) * (Number(l.unitPrice) || 0)).toFixed(2)), 0);
+          const tax = Number((untaxed * 0.18).toFixed(2));
+          const expectedTotal = Number((untaxed + tax).toFixed(2));
+          if (expectedTotal > 0 && Math.abs((Number(po.totals?.amountTotal) || 0) - expectedTotal) > 0.01) return false;
+        }
+        return true;
+      },
       spec: {
         name: "create_purchase_order",
         description: "Create a DRAFT purchase order with a supplier for existing products. Pass the supplier and product names or codes exactly as the user gave them: this tool finds them itself, so no lookup is needed first. Nothing is sent to the supplier or received. Unit price defaults to the product's cost price when not given. Tax is the purchase-order module's flat 18%.",
@@ -65,13 +94,20 @@ export const finance: BrainModule = {
     },
     create_journal_entry: {
       action: "create_journal_entry",
-      async precheck(args) {
+      async precheck(args, scope) {
         const lines = Array.isArray(args.lines) ? args.lines : [];
         if (lines.length < 2) return { ask: "A journal entry requires at least two lines (at least one debit and one credit). Which accounts and amounts should be included?" };
         let totalDebit = 0;
         let totalCredit = 0;
         for (const l of lines) {
           if (!l.account && !l.accountId) return { ask: "Which ledger account is this line for?" };
+          const accRef = l.accountId || (typeof l.account === "string" && mongoose.isValidObjectId(l.account) && l.account.length === 24 ? l.account : undefined);
+          if (accRef && !isStepRef(accRef)) {
+            if (!mongoose.isValidObjectId(accRef)) return { ask: `Ledger account "${accRef}" not found in your workspace.` };
+            const acc = await Account.findOne({ _id: accRef, tenantId: scope.tenantId }).select("name code isActive status").lean<any>();
+            if (!acc) return { ask: `Ledger account "${accRef}" not found in your workspace.` };
+            if (acc.isActive === false || acc.status === "inactive") return { ask: `Ledger account "${acc.name || acc.code || accRef}" is inactive.` };
+          }
           const d = Number(l.debit) || 0;
           const c = Number(l.credit) || 0;
           if (d < 0 || c < 0) return { ask: "Debit and credit amounts cannot be negative. Please provide positive amounts." };
@@ -87,9 +123,15 @@ export const finance: BrainModule = {
         }
         return undefined;
       },
-      verify: async (id, _args, tenantId) => {
-        const je = await JournalEntry.findOne({ _id: id, tenantId }).select("status lineIds").lean<{ status?: string; lineIds?: any[] }>();
-        return !!je && je.status === "draft" && Array.isArray(je.lineIds) && je.lineIds.length >= 2;
+      verify: async (id, args, tenantId) => {
+        if (!id || !mongoose.isValidObjectId(id)) return false;
+        const je = await JournalEntry.findOne({ _id: id, tenantId }).select("status lineIds totals").lean<any>();
+        if (!je || je.status !== "draft" || !Array.isArray(je.lineIds) || je.lineIds.length < 2) return false;
+        const lines = Array.isArray(args.lines) ? args.lines : [];
+        if (lines.length && je.lineIds.length !== lines.length) return false;
+        const expectedTotal = Math.round(lines.reduce((s: number, l: any) => s + (Number(l.debit) || 0), 0) * 100) / 100;
+        if (expectedTotal > 0 && Math.abs((Number(je.totals?.amountTotal) || 0) - expectedTotal) > 0.01) return false;
+        return true;
       },
       spec: {
         name: "create_journal_entry",

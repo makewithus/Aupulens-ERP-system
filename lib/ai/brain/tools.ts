@@ -22,6 +22,11 @@ export interface WriteTool {
   /** CRM tools only: the same OR-list of permissions the CRM route passes to requireRole (lib/crm/rbac). */
   crmPermissions?: string[];
   /**
+   * Property allowlist for downstream step references (e.g. {{step:N.property}}).
+   * If omitted, downstream steps can only reference the primary id via {{step:N}} or {{step:N.id}}.
+   */
+  exportedProperties?: readonly string[];
+  /**
    * Extra checks run at planning AND again just before execution (earlier-step refs resolved by then). `ask` stops:
    * at planning the user gets the question, at execution the step fails. `note` is added to the plan summary.
    */
@@ -46,6 +51,7 @@ export const readResult = (entity: string, rows: ReadRow[], total = rows.length,
 
 export const text = (description: string) => ({ type: "string", description });
 export const boolean = (description: string) => ({ type: "boolean", description });
-export const REF_NOTE = 'To use a record created by an earlier step of this plan, pass "{{step:N}}" (N = that step number).';
+export const REF_NOTE = 'To use a record created by an earlier step of this plan, pass "{{step:N}}" (N = that step number) or "{{step:N.propertyName}}".';
 export const exists = (model: any) => async (id: string, _args: unknown, tenantId: string) => Boolean(await model.exists({ _id: id, tenantId }));
 export const idOf = (v: unknown) => (v ? String(v) : undefined);
+export const isStepRef = (v: unknown): boolean => typeof v === "string" && /^\{\{step:\d+(\.[a-zA-Z0-9_]+)?\}\}$/.test(v.trim());

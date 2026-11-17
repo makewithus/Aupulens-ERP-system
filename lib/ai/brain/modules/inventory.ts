@@ -11,7 +11,8 @@ import { escapeRegex } from "@/lib/ai/erpQuery";
 import { DOCUMENT_STATUS } from "@/lib/constants/statuses";
 import { inventoryMetrics, LOW_STOCK_THRESHOLD } from "@/lib/inventory/summaryMetrics";
 import { lookupTool, type EntitySpec } from "../lookup";
-import { text, boolean, readResult, REF_NOTE, type BrainModule } from "../tools";
+import PurchaseOrder from "@/models/finance/PurchaseOrder";
+import { text, boolean, readResult, REF_NOTE, isStepRef, type BrainModule } from "../tools";
 
 const transfer = (operationType: string): EntitySpec => ({
   model: StockTransfer, filter: { "header.operationType": operationType }, search: ["header.name", "header.sourceDocument"], statusField: "status", dateField: "header.scheduledDate",
@@ -30,9 +31,33 @@ export const inventory: BrainModule = {
   write: {
     create_goods_receipt: {
       action: "create_goods_receipt",
-      async precheck(args) {
+      exportedProperties: ["id", "purchaseOrder", "status", "qcStatus"],
+      describeDependent(args, refLabel) {
+        const po = refLabel(args.purchaseOrderId) ?? refLabel(args.purchaseOrder) ?? (args.purchaseOrder ? `purchase order ${args.purchaseOrder}` : "purchase order (not given)");
+        const target = args.supplierName ? `${po} (supplier: ${args.supplierName})` : po;
+        const lines: any[] = Array.isArray(args.lines) ? args.lines : [];
+        const scopeDesc = args.receiveAll
+          ? "all remaining items"
+          : lines.length
+            ? lines.map((l) => `${l.qty ?? "?"} × ${l.product || (l.productId ? refLabel(l.productId) ?? l.productId : "item")}`).join("; ")
+            : "pending items";
+        return `Record goods received (${scopeDesc}) against ${target}. Saved as "Goods received — QC pending"; stock and PO received quantities change only after human QC and GRN approval on the Receipts screen.`;
+      },
+      async precheck(args, scope) {
         if (!args.purchaseOrder && !args.supplierName) {
           return { ask: "Which purchase order (or supplier) are the goods being received against?" };
+        }
+        if (args.purchaseOrder && !isStepRef(args.purchaseOrder)) {
+          const poFilter: Record<string, unknown> = { tenantId: scope.tenantId };
+          if (mongoose.isValidObjectId(args.purchaseOrder)) {
+            poFilter._id = args.purchaseOrder;
+          } else {
+            poFilter.name = new RegExp(`^${escapeRegex(String(args.purchaseOrder).trim())}$`, "i");
+          }
+          const po = await PurchaseOrder.findOne(poFilter).select("name status").lean<any>();
+          if (po && ![DOCUMENT_STATUS.APPROVED, DOCUMENT_STATUS.POSTED].includes(po.status)) {
+            return { ask: `Purchase order ${po.name} is ${String(po.status).replace(/_/g, " ")}; goods can only be received against an approved purchase order.` };
+          }
         }
         if (!args.receiveAll && (!Array.isArray(args.lines) || !args.lines.length)) {
           return { ask: "Which items and quantities were received? (Or say to receive everything still pending.)" };
@@ -44,9 +69,14 @@ export const inventory: BrainModule = {
         }
         return undefined;
       },
-      verify: async (id, _args, tenantId) => {
-        const r = await StockTransfer.findOne({ _id: id, tenantId }).select("status qcStatus").lean<{ status?: string; qcStatus?: string }>();
-        return r?.status === DOCUMENT_STATUS.PENDING_APPROVAL && r?.qcStatus === "pending";
+      verify: async (id, args, tenantId) => {
+        if (!id || !mongoose.isValidObjectId(id)) return false;
+        const r = await StockTransfer.findOne({ _id: id, tenantId }).select("status qcStatus header").lean<any>();
+        if (!r || r.status !== DOCUMENT_STATUS.PENDING_APPROVAL || r.qcStatus !== "pending") return false;
+        if (args.purchaseOrder && typeof args.purchaseOrder === "string" && !mongoose.isValidObjectId(args.purchaseOrder)) {
+          if (r.header?.sourceDocument && r.header.sourceDocument.toLowerCase() !== args.purchaseOrder.trim().toLowerCase()) return false;
+        }
+        return true;
       },
       spec: {
         name: "create_goods_receipt",
