@@ -41,7 +41,7 @@ import CrmAuditLog from "@/models/crm/CrmAuditLog";
 
 import { confirmPlan } from "@/lib/ai/brain/executor";
 import { WRITE_TOOLS } from "@/lib/ai/brain/catalogue";
-import { COMMAND_ACTIONS } from "@/lib/ai/commandActions";
+import { COMMAND_ACTIONS, computeQuotationStateSignature } from "@/lib/ai/commandActions";
 import * as catalogue from "@/lib/ai/brain/catalogue";
 import * as audit from "@/lib/ai/brain/audit";
 import { DOCUMENT_STATUS } from "@/lib/constants/statuses";
@@ -519,6 +519,276 @@ describe.skipIf(!run)("Batch 7: AI Brain Cross-Module Database Integration Regre
       expect(mo).toBeDefined();
       expect(mo.productionStatus).toBe("demand_forecast");
       expect(Number(mo.header?.quantity)).toBe(15);
+    });
+  });
+
+  describe("Phase 5A: Quotation -> Sales Order Lifecycle Conversion (DB Verified)", () => {
+    it("converts SalesQuotation into CONFIRMED SaleOrder with matching lines and ACCEPTED quote", async () => {
+      const customer = await Customer.create({
+        tenantId: T_MAIN,
+        header: { name: "Phase5A Client Ltd", displayName: "Phase5A Client", is_company: true },
+        contact_details: { email: "phase5a@client.test", phone: "+919999900099" },
+        createdBy: new mongoose.Types.ObjectId(USER_ID),
+      });
+
+      const quote = await SalesQuotation.create({
+        tenantId: T_MAIN,
+        quoteNumber: `QT-P5A-${randomUUID().slice(0, 5)}`,
+        customerId: customer._id,
+        quoteDate: new Date(),
+        lineItems: [
+          { name: "Precision Gear", qty: 2, unitPrice: 20000, discount: 0, discountMode: "percent", taxRate: 18, lineTotal: 47200 },
+        ],
+        extraDiscount: 0,
+        extraDiscountMode: "amount",
+        taxes: { mode: "none", rate: 0, amount: 0 },
+        adjustment: 0,
+        taxableAmount: 40000,
+        totalDiscount: 0,
+        totalAmount: 47200,
+        status: "draft",
+        createdBy: new mongoose.Types.ObjectId(USER_ID),
+      });
+
+      const { outcome } = await runBrainProposal([
+        {
+          tool: "convert_quote_to_order",
+          args: { quoteId: String(quote._id) },
+          summary: `Convert ${quote.quoteNumber} into a sales order`,
+        },
+      ]);
+
+      expect(outcome.ranAny).toBe(true);
+      expect(outcome.message).toContain("All 1 step completed and verified");
+
+      // Verify SaleOrder was created in MongoDB
+      const order = await SaleOrder.findOne({ tenantId: T_MAIN, quoteId: quote._id }).lean<any>();
+      expect(order).toBeDefined();
+      expect(order.salesOrderStatus).toBe("confirmed");
+      expect(String(order.header?.partnerId)).toBe(String(customer._id));
+      expect(order.orderLines).toHaveLength(1);
+      expect(order.orderLines[0].name).toBe("Precision Gear");
+      expect(order.totals?.amountTotal).toBe(47200);
+
+      // Verify SalesQuotation was updated in MongoDB
+      const updatedQuote = await SalesQuotation.findOne({ _id: quote._id, tenantId: T_MAIN }).lean<any>();
+      expect(updatedQuote).toBeDefined();
+      expect(String(updatedQuote.saleOrderId)).toBe(String(order._id));
+      expect(updatedQuote.status).toBe("accepted");
+    });
+
+    it("executes chained 3-step Customer -> Quote -> Sales Order lifecycle seamlessly", async () => {
+      const custName = `ChainedP5A Customer ${randomUUID().slice(0, 4)}`;
+
+      const { outcome } = await runBrainProposal([
+        {
+          tool: "create_customer",
+          args: { name: custName, email: "chainedp5a@test.com", is_company: true },
+          summary: `Create customer "${custName}"`,
+        },
+        {
+          tool: "create_quote",
+          args: {
+            customerId: "{{step:1.id}}",
+            lineItems: [{ name: "Industrial Relay", qty: 4, unitPrice: 5000, taxRate: 18 }],
+          },
+          summary: 'Create draft quote for customer from step 1',
+          dependsOn: [1],
+        },
+        {
+          tool: "convert_quote_to_order",
+          args: {
+            quoteId: "{{step:2.id}}",
+          },
+          summary: 'Convert quotation from step 2 into a sales order',
+          dependsOn: [2],
+        },
+      ]);
+
+      expect(outcome.ranAny).toBe(true);
+      expect(outcome.message).toContain("All 3 steps completed and verified");
+
+      // Verify Customer
+      const customer = await Customer.findOne({ tenantId: T_MAIN, "header.name": custName }).lean<any>();
+      expect(customer).toBeDefined();
+
+      // Verify Quote
+      const quote = await SalesQuotation.findOne({ tenantId: T_MAIN, customerId: customer._id }).lean<any>();
+      expect(quote).toBeDefined();
+      expect(quote.totalAmount).toBe(23600); // 4 * 5000 + 18% = 23600
+
+      // Verify Order
+      const order = await SaleOrder.findOne({ tenantId: T_MAIN, quoteId: quote._id }).lean<any>();
+      expect(order).toBeDefined();
+      expect(order.salesOrderStatus).toBe("confirmed");
+      expect(order.totals?.amountTotal).toBe(23600);
+      expect(String(quote.saleOrderId)).toBe(String(order._id));
+    });
+
+    it("reconciles state when crash occurred after SaleOrder creation without duplicating records", async () => {
+      const customer = await Customer.create({
+        tenantId: T_MAIN,
+        header: { name: "ReconP5A Client", is_company: false },
+        contact_details: { email: "reconp5a@client.test" },
+        createdBy: new mongoose.Types.ObjectId(USER_ID),
+      });
+
+      const quote = await SalesQuotation.create({
+        tenantId: T_MAIN,
+        quoteNumber: `QT-RECON-${randomUUID().slice(0, 5)}`,
+        customerId: customer._id,
+        quoteDate: new Date(),
+        lineItems: [{ name: "Flow Sensor", qty: 1, unitPrice: 15000, taxRate: 18, lineTotal: 17700 }],
+        totalAmount: 17700,
+        status: "draft",
+        saleOrderId: null, // Simulated crash before quote was updated!
+        createdBy: new mongoose.Types.ObjectId(USER_ID),
+      });
+
+      // Pre-seed the SaleOrder that was created during the initial attempt
+      const existingOrder = await SaleOrder.create({
+        tenantId: T_MAIN,
+        header: { name: `SO-RECON-${randomUUID().slice(0, 4)}`, partnerId: customer._id },
+        quoteId: quote._id,
+        quoteNumber: quote.quoteNumber,
+        salesOrderStatus: "confirmed",
+        totals: { amountTotal: 17700 },
+        orderLines: [{ name: "Flow Sensor", productQty: 1, priceUnit: 15000, priceSubtotal: 17700 }],
+      });
+
+      // Run conversion proposal on the quote that already has an order in MongoDB
+      const { outcome } = await runBrainProposal([
+        {
+          tool: "convert_quote_to_order",
+          args: { quoteId: String(quote._id) },
+          summary: `Convert ${quote.quoteNumber} into a sales order`,
+        },
+      ]);
+
+      expect(outcome.ranAny).toBe(true);
+      expect(outcome.message).toContain("All 1 step completed and verified");
+
+      // Verify NO duplicate orders were created
+      const orderCount = await SaleOrder.countDocuments({ tenantId: T_MAIN, quoteId: quote._id });
+      expect(orderCount).toBe(1);
+
+      // Verify quotation was healed
+      const updatedQuote = await SalesQuotation.findOne({ _id: quote._id, tenantId: T_MAIN }).lean<any>();
+      expect(updatedQuote.status).toBe("accepted");
+      expect(String(updatedQuote.saleOrderId)).toBe(String(existingOrder._id));
+    });
+
+    it("expired quotation without acknowledgement halts execution; with server-validated signature it converts and verifies", async () => {
+      const customer = await Customer.create({
+        tenantId: T_MAIN,
+        header: { name: "Expired Client Ltd", is_company: true },
+        contact_details: { email: "expired@client.test" },
+        createdBy: new mongoose.Types.ObjectId(USER_ID),
+      });
+
+      const expiredQuote = await SalesQuotation.create({
+        tenantId: T_MAIN,
+        quoteNumber: `QT-EXP-${randomUUID().slice(0, 5)}`,
+        customerId: customer._id,
+        quoteDate: new Date("2025-12-01"),
+        expiryDate: new Date("2026-01-01"), // Expired!
+        lineItems: [{ name: "Obsolete Sensor", qty: 1, unitPrice: 10000, taxRate: 18, lineTotal: 11800 }],
+        totalAmount: 11800,
+        status: "draft",
+        createdBy: new mongoose.Types.ObjectId(USER_ID),
+      });
+
+      // 1. Without acknowledgement signature: halts
+      const unackResult = await runBrainProposal([
+        {
+          tool: "convert_quote_to_order",
+          args: { quoteId: String(expiredQuote._id) },
+          summary: `Convert expired quote ${expiredQuote.quoteNumber}`,
+        },
+      ]);
+      expect(unackResult.outcome.ranAny).toBe(false);
+      expect(unackResult.outcome.message).toContain("NOT done");
+      expect(unackResult.outcome.message).toContain("Converting an expired quote will create a CONFIRMED Sales Order");
+
+      // Verify quotation remains draft and no order created
+      const quoteCheck1 = await SalesQuotation.findOne({ _id: expiredQuote._id, tenantId: T_MAIN }).lean<any>();
+      expect(quoteCheck1.status).toBe("draft");
+      expect(quoteCheck1.saleOrderId).toBeFalsy();
+      const orderCount1 = await SaleOrder.countDocuments({ tenantId: T_MAIN, quoteId: expiredQuote._id });
+      expect(orderCount1).toBe(0);
+
+      // 2. With server-validated acknowledgement signature: succeeds and verifies
+      const validSig = computeQuotationStateSignature(expiredQuote);
+      const ackResult = await runBrainProposal([
+        {
+          tool: "convert_quote_to_order",
+          args: { quoteId: String(expiredQuote._id), expiryAcknowledgementSignature: validSig },
+          summary: `Convert acknowledged expired quote ${expiredQuote.quoteNumber}`,
+        },
+      ]);
+      expect(ackResult.outcome.ranAny).toBe(true);
+      expect(ackResult.outcome.message).toContain("All 1 step completed and verified");
+
+      // Verify SaleOrder was created and quote accepted
+      const order2 = await SaleOrder.findOne({ tenantId: T_MAIN, quoteId: expiredQuote._id }).lean<any>();
+      expect(order2).toBeDefined();
+      expect(order2.salesOrderStatus).toBe("confirmed");
+      const quoteCheck2 = await SalesQuotation.findOne({ _id: expiredQuote._id, tenantId: T_MAIN }).lean<any>();
+      expect(quoteCheck2.status).toBe("accepted");
+      expect(String(quoteCheck2.saleOrderId)).toBe(String(order2._id));
+    });
+
+    it("refuses reconciliation and leaves records untouched if existing order has mismatched customer or financial totals", async () => {
+      const customerA = await Customer.create({
+        tenantId: T_MAIN,
+        header: { name: "Customer A", is_company: true },
+        createdBy: new mongoose.Types.ObjectId(USER_ID),
+      });
+      const customerB = await Customer.create({
+        tenantId: T_MAIN,
+        header: { name: "Customer B", is_company: true },
+        createdBy: new mongoose.Types.ObjectId(USER_ID),
+      });
+
+      const quote = await SalesQuotation.create({
+        tenantId: T_MAIN,
+        quoteNumber: `QT-CORRUPT-${randomUUID().slice(0, 5)}`,
+        customerId: customerA._id,
+        quoteDate: new Date(),
+        lineItems: [{ name: "Standard Unit", qty: 1, unitPrice: 20000, taxRate: 18, lineTotal: 23600 }],
+        totalAmount: 23600,
+        status: "draft",
+        createdBy: new mongoose.Types.ObjectId(USER_ID),
+      });
+
+      // Seed corrupted order with customerB (mismatch)
+      await SaleOrder.create({
+        tenantId: T_MAIN,
+        header: { name: `SO-CORRUPT-${randomUUID().slice(0, 4)}`, partnerId: customerB._id },
+        quoteId: quote._id,
+        quoteNumber: quote.quoteNumber,
+        salesOrderStatus: "confirmed",
+        totals: { amountTotal: 23600 },
+        orderLines: [{ name: "Standard Unit", productQty: 1, priceUnit: 20000, priceSubtotal: 23600 }],
+      });
+
+      // Attempt conversion: reconciliation must fail because customer does not match quote
+      const { outcome } = await runBrainProposal([
+        {
+          tool: "convert_quote_to_order",
+          args: { quoteId: String(quote._id) },
+          summary: `Convert ${quote.quoteNumber}`,
+        },
+      ]);
+
+      expect(outcome.ranAny).toBe(false);
+      expect(outcome.message).toContain("NOT done");
+      expect(outcome.message).toContain("inconsistent data (customer mismatch");
+
+      // Verify quotation was NOT modified
+      const quoteAfter = await SalesQuotation.findOne({ _id: quote._id, tenantId: T_MAIN }).lean<any>();
+      expect(quoteAfter.status).toBe("draft");
+      expect(quoteAfter.saleOrderId).toBeFalsy();
     });
   });
 });

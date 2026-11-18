@@ -321,6 +321,8 @@ export async function createOrderFromQuote(params: { tenantId: string; userId: s
     throw new DealError("This quote is currently being converted to a sales order. Please refresh before retrying.", 409);
   }
 
+  const leaseStartedAt: Date = lock.orderConversionStartedAt;
+
   try {
     const totals = computeInvoiceTotals({
       lineItems: quote.lineItems as any,
@@ -387,18 +389,47 @@ export async function createOrderFromQuote(params: { tenantId: string; userId: s
       throw createErr;
     }
 
+    const updatedQuote = await (SalesQuotation as any).findOneAndUpdate(
+      {
+        _id: quote._id,
+        tenantId,
+        $or: [{ saleOrderId: null }, { saleOrderId: order._id }],
+      },
+      {
+        $set: {
+          saleOrderId: order._id,
+          status: quote.status === QUOTE_STATUS.INVOICED ? quote.status : QUOTE_STATUS.ACCEPTED,
+          isConvertingToOrder: false,
+        },
+        $unset: {
+          orderConversionStartedAt: 1,
+          pipelineStage: 1,
+        },
+      },
+      { new: true }
+    );
+
+    if (!updatedQuote) {
+      const existingOther: any = await (SaleOrder as any).findOne({ tenantId, quoteId: quote._id }).lean();
+      throw new DealError(
+        `Quotation was linked to another sales order (${existingOther?.header?.name || existingOther?._id || "unknown"}) during conversion.`,
+        409
+      );
+    }
+
     quote.saleOrderId = order._id;
     if (quote.status !== QUOTE_STATUS.INVOICED) quote.status = QUOTE_STATUS.ACCEPTED;
     quote.pipelineStage = undefined;
     quote.isConvertingToOrder = false;
     quote.orderConversionStartedAt = undefined;
-    await quote.save();
     return order;
   } catch (err) {
-    await (SalesQuotation as any).updateOne(
-      { _id: quote._id, tenantId },
-      { $set: { isConvertingToOrder: false }, $unset: { orderConversionStartedAt: 1 } }
-    );
+    if (leaseStartedAt) {
+      await (SalesQuotation as any).updateOne(
+        { _id: quote._id, tenantId, orderConversionStartedAt: leaseStartedAt },
+        { $set: { isConvertingToOrder: false }, $unset: { orderConversionStartedAt: 1 } }
+      );
+    }
     throw err;
   }
 }

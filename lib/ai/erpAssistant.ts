@@ -2,7 +2,8 @@ import { requireWorkspaceModuleAccess } from "./commandAccess";
 import AiCommandProposal from "@/models/ai/AiCommandProposal";
 import { randomUUID } from "crypto";
 import mongoose from "mongoose";
-import ChatHistory, { type AiModule } from "@/models/ai/ChatHistory";
+import ChatHistory, { type AiModule, type ConversationalEntity, MAX_RECENT_ENTITIES } from "@/models/ai/ChatHistory";
+import { mergeRecentEntities, extractEntitiesFromReadResult } from "./brain/conversationalMemory";
 import Organization from "@/models/admin/Organization";
 import { SalesInvoice } from "@/models/sales/SalesInvoice";
 import User from "@/models/auth/User";
@@ -12,7 +13,7 @@ import { prepareQuoteDraft, confirmQuoteDraft, updateQuoteDraft } from "./quoteD
 import { prepareCustomerDraft, updateCustomerDraft, confirmCustomerDraft, cancelCustomerDraft } from "./customerDraft";
 import { COMMAND_ACTIONS, CommandActionError, CUSTOMER_UPDATE_FIELDS, readPath, bindProposalParams } from "./commandActions";
 import Customer from "@/models/sales/Customer";
-import { isBrainEnabled } from "./brain/catalogue";
+import { isBrainEnabled, type BrainScope } from "./brain/catalogue";
 import { planRequest } from "./brain/planner";
 import { recordAiAction } from "./brain/audit";
 import { confirmPlan, cancelPlan, findPendingPlan } from "./brain/executor";
@@ -101,7 +102,7 @@ export async function tryErpAssistant(input: { text: string; tenantId: string; u
   }
   const chatLookupQuery: any = ChatHistory.findOne(chatLookupFilter);
   const existingChat: any = await (typeof chatLookupQuery?.select === "function"
-    ? chatLookupQuery.select("lastErpQuery pendingQuoteProposalId pendingCustomerProposalId pendingRoleProposalId pendingCustomerUpdateProposalId conversationId").lean()
+    ? chatLookupQuery.select("lastErpQuery pendingQuoteProposalId pendingCustomerProposalId pendingRoleProposalId pendingCustomerUpdateProposalId conversationId recentEntities").lean()
     : chatLookupQuery?.lean ? chatLookupQuery.lean() : chatLookupQuery);
 
   // AI brain (feature-flagged). With the environment switch off nothing below changes: no extra query, no new path.
@@ -175,6 +176,7 @@ export async function tryErpAssistant(input: { text: string; tenantId: string; u
   let pendingCustomerProposalId: string | undefined;
   let pendingRoleProposalId: string | undefined;
   let pendingCustomerUpdateProposalId: string | undefined;
+  let pendingRecentEntities: ConversationalEntity[] | undefined;
   let structured: ErpStructuredResponse | undefined;
   if (!cached) {
     if (isExcluded) {
@@ -757,9 +759,16 @@ export async function tryErpAssistant(input: { text: string; tenantId: string; u
       message = `You have more than one pending request in this conversation. Which one should I ${verb}: ${options.map(o => o.label).join(" or ")}? Nothing has been changed yet.`;
       actions = options.map(o => ({ label: `${verb === "confirm" ? "Confirm" : "Cancel"} ${o.label.replace(/^the /, "")}`, value: o.value }));
     } else if (intent === "brain") {
-      const outcome = await planRequest({ text: input.text, history: context.history, scope: brainScope, conversationId: context.conversationId });
+      const outcome = await planRequest({
+        text: input.text,
+        history: context.history,
+        scope: brainScope,
+        conversationId: context.conversationId,
+        recentEntities: existingChat?.recentEntities,
+      });
       message = outcome.message;
       if (outcome.kind === "plan") actions = outcome.actions;
+      if (outcome.recentEntities?.length) pendingRecentEntities = outcome.recentEntities;
     } else if (intent === "plan_confirm") {
       const outcome = await confirmPlan(brainScope, context.conversationId);
       executed = outcome.ranAny;
@@ -778,6 +787,13 @@ export async function tryErpAssistant(input: { text: string; tenantId: string; u
       const result = await executeErpQuery(scope, query);
       query = result.query;
       message = formatErpResult(result);
+      if (Array.isArray(result.rows) && result.rows.length > 0 && result.query?.entity) {
+        const queryEntities = extractEntitiesFromReadResult({
+          entity: result.query.entity,
+          rows: result.rows,
+        });
+        if (queryEntities.length) pendingRecentEntities = queryEntities;
+      }
       let aggregateTotal: { count: number; total: number } | undefined;
       if (result.query.entity === "invoice" && ["unpaid", "overdue"].includes(result.query.status || "") && result.query.operation === "search") {
         const aggregate = await executeErpQuery(scope, { ...result.query, operation: "sum" });
@@ -894,6 +910,15 @@ export async function tryErpAssistant(input: { text: string; tenantId: string; u
           await AiCommandProposal.updateMany({ _id: { $in: Object.values(pending) }, tenantId: input.tenantId, userId: input.userId, status: A.PROPOSED, "params.executing": { $ne: true } }, { $set: { status: A.REJECTED } });
           console.error("[erp-assistant] proposal could not be linked to its conversation", { requestId, storageFull: saved === false });
           throw new ErpToolError("PERSISTENCE_FAILED", "I couldn't save this proposal to the conversation, so it was discarded and nothing was changed. Please try again shortly.", 503);
+        }
+      }
+      if (pendingRecentEntities?.length) {
+        try {
+          const chatDoc = await ChatHistory.findOne(filter).select("recentEntities").lean<{ recentEntities?: ConversationalEntity[] }>();
+          const merged = mergeRecentEntities(chatDoc?.recentEntities, pendingRecentEntities, MAX_RECENT_ENTITIES);
+          await ChatHistory.updateOne(filter, { $set: { recentEntities: merged } });
+        } catch (memErr) {
+          console.error("[erp-assistant] memory update failed on chat exchange", memErr);
         }
       }
       if (query) await ChatHistory.updateOne(filter, { $set: { lastErpQuery: query } });

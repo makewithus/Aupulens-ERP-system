@@ -94,6 +94,11 @@ export const finance: BrainModule = {
     },
     create_journal_entry: {
       action: "create_journal_entry",
+      describeDependent: (args, refLabel) => {
+        const ref = (Array.isArray(args.lines) ? args.lines.map((l: any) => refLabel(l.accountId) || refLabel(l.account)).find(Boolean) : undefined)
+          || Object.values(args).map(refLabel).find(Boolean);
+        return `Create a DRAFT journal entry${ref ? ` referencing ${ref}` : ""} (${Array.isArray(args.lines) ? args.lines.length : 0} lines). Saved as a draft; you review and post it in Finance.`;
+      },
       async precheck(args, scope) {
         const lines = Array.isArray(args.lines) ? args.lines : [];
         if (lines.length < 2) return { ask: "A journal entry requires at least two lines (at least one debit and one credit). Which accounts and amounts should be included?" };

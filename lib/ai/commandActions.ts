@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import { validateQuoteInput } from "@/lib/sales/quoteValidation";
 /**
  * Generalized AI Command Center action registry.
@@ -46,6 +47,9 @@ import Project from "@/models/shared/Project";
 import BillOfMaterial from "@/models/manufacturing/BillOfMaterial";
 import ManufacturingOrder from "@/models/manufacturing/ManufacturingOrder";
 import AdminTask from "@/models/admin/Task";
+import SalesQuotation from "@/models/sales/SalesQuotation";
+import SaleOrder from "@/models/sales/SaleOrder";
+import { createOrderFromQuote, DealError } from "@/lib/sales/pipelineDeals";
 import { getOnHandQuantity, checkNegativeStockGuard } from "@/lib/inventory/stockGuard";
 
 /** No discounts, charges or round-off: the same totals inputs for a quote's preview and for createSalesQuote. */
@@ -640,6 +644,171 @@ export const COMMAND_ACTIONS: Record<string, CommandActionDef> = {
       }
       const order: any = await createSalesOrderViaRoute(body, { tenantId });
       await CrmAuditLog.create({ tenantId, user_id: userId, action: "created", record_type: "SaleOrder", record_id: order._id, new_value: `${order.header?.name ?? ""} (${customer.__name})` });
+      return { resultRef: String(order._id), result: order };
+    },
+  },
+
+  // ── Sales: convert a quotation to a Sales Order (AI Brain only) ───────────────
+  // Moves an existing quote into a CONFIRMED Sales Order reusing createOrderFromQuote.
+  // Enforces server-validated expiry acknowledgement, 4-layer duplicate prevention,
+  // prominent status disclosure, and self-healing state reconciliation.
+  convert_quote_to_order: {
+    module: "sales",
+    destructive: false,
+    brainOnly: true,
+    async buildPreview(params, tenantId) {
+      await connectDB();
+      const quote = await resolveQuoteTarget(params, tenantId);
+      const customer: any = await Customer.findOne({ _id: quote.customerId, tenantId }).lean();
+      const custName = customer?.header?.displayName || customer?.header?.name || "Customer";
+
+      if (quote.saleOrderId) {
+        const existing: any = await SaleOrder.findOne({ _id: quote.saleOrderId, tenantId }).lean();
+        throw new CommandActionError(`This quotation has already been converted to Sales Order ${existing?.header?.name || existing?._id || ""}.`);
+      }
+      const existingByQuote: any = await SaleOrder.findOne({ tenantId, quoteId: quote._id }).lean();
+      if (existingByQuote) {
+        const check = validateReconciliationConsistency(quote, existingByQuote);
+        if (!check.valid) {
+          throw new CommandActionError(
+            `Cannot reconcile quotation ${quote.quoteNumber}: existing Sales Order ${existingByQuote.header?.name || existingByQuote._id} has inconsistent data (${check.reason}). Manual review required.`
+          );
+        }
+        return {
+          summary: `Reconcile Quote ${quote.quoteNumber} with existing Sales Order ${existingByQuote.header?.name || existingByQuote._id}. Upon confirmation, Quote ${quote.quoteNumber} will be updated to ACCEPTED and linked to this Sales Order.`,
+          preview: {
+            quoteId: String(quote._id),
+            quoteNumber: quote.quoteNumber,
+            customer: custName,
+            customerId: String(quote.customerId),
+            totalAmount: existingByQuote.totals?.amountTotal ?? quote.totalAmount,
+            resultingOrderStatus: "CONFIRMED",
+            quoteStatusTransition: "ACCEPTED",
+            reconcilingExistingOrder: true,
+          },
+        };
+      }
+      if (quote.status === QUOTE_STATUS.REJECTED) {
+        throw new CommandActionError("A rejected quote cannot be moved to a sales order. Re-open the quote first.");
+      }
+      if (quote.status === QUOTE_STATUS.INVOICED) {
+        throw new CommandActionError("This quote has already been invoiced.");
+      }
+
+      const isExpired = !!(quote.expiryDate && new Date(quote.expiryDate) < new Date());
+      const expectedSig = computeQuotationStateSignature(quote);
+      if (isExpired && params?.expiryAcknowledgementSignature !== expectedSig) {
+        throw new CommandActionError(
+          `Quotation ${quote.quoteNumber} expired on ${new Date(quote.expiryDate).toISOString().slice(0, 10)}. Converting an expired quotation will generate a CONFIRMED Sales Order based on outdated terms. Explicit server-validated acknowledgement is required before a proposal can be generated.`
+        );
+      }
+
+      const lines = quote.lineItems || [];
+      const items = lines.map((l: any) => `${l.qty} × ${l.name} at ₹${Number(l.unitPrice || 0).toLocaleString("en-IN")}${l.taxRate ? ` + ${l.taxRate}% GST` : ""}`).join("; ");
+      const totalStr = `₹${Number(quote.totalAmount || 0).toLocaleString("en-IN")}`;
+      const expiryWarning = isExpired ? `⚠️ EXPIRED QUOTATION ACKNOWLEDGED (Expired on ${new Date(quote.expiryDate).toISOString().slice(0, 10)}): ` : "";
+
+      return {
+        summary: `${expiryWarning}Convert Quote ${quote.quoteNumber} into a CONFIRMED Sales Order for "${custName}": ${items}. Total ${totalStr}. Upon confirmation, Quote ${quote.quoteNumber} will become ACCEPTED and an active, confirmed Sales Order will be created ready for fulfillment/invoicing.`,
+        preview: {
+          quoteId: String(quote._id),
+          quoteNumber: quote.quoteNumber,
+          customer: custName,
+          customerId: String(quote.customerId),
+          totalAmount: quote.totalAmount,
+          resultingOrderStatus: "CONFIRMED",
+          quoteStatusTransition: "ACCEPTED",
+          quoteExpired: isExpired,
+          expiryDate: quote.expiryDate ? new Date(quote.expiryDate).toISOString().slice(0, 10) : undefined,
+          acknowledgedByUser: isExpired ? true : undefined,
+          lineItems: lines.map((l: any) => ({ name: l.name, qty: l.qty, unitPrice: l.unitPrice, taxRate: l.taxRate })),
+        },
+      };
+    },
+    async execute(params, tenantId, userId) {
+      await connectDB();
+      const quote = await resolveQuoteTarget(params, tenantId);
+
+      // Revalidate expiry state before execution
+      const isExpired = !!(quote.expiryDate && new Date(quote.expiryDate) < new Date());
+      if (isExpired) {
+        const expectedSig = computeQuotationStateSignature(quote);
+        if (!params?.expiryAcknowledgementSignature || params.expiryAcknowledgementSignature !== expectedSig) {
+          throw new CommandActionError(
+            `Quotation ${quote.quoteNumber} terms or expiry state have changed since proposal creation. Explicit re-acknowledgement is required.`
+          );
+        }
+      }
+
+      // 1. Reconciliation: Check if an order for this quote already exists in this tenant (e.g. from previous run or race)
+      const existingOrder: any = await SaleOrder.findOne({ tenantId, quoteId: quote._id });
+      if (existingOrder) {
+        const check = validateReconciliationConsistency(quote, existingOrder);
+        if (!check.valid) {
+          throw new CommandActionError(
+            `Cannot reconcile quotation ${quote.quoteNumber}: existing Sales Order ${existingOrder.header?.name || existingOrder._id} has inconsistent data (${check.reason}). Preserving all existing records; manual review required.`
+          );
+        }
+
+        if (!quote.saleOrderId || String(quote.saleOrderId) !== String(existingOrder._id) || quote.status !== QUOTE_STATUS.ACCEPTED) {
+          await SalesQuotation.updateOne(
+            { _id: quote._id, tenantId, $or: [{ saleOrderId: null }, { saleOrderId: existingOrder._id }] },
+            {
+              $set: {
+                saleOrderId: existingOrder._id,
+                status: quote.status === QUOTE_STATUS.INVOICED ? quote.status : QUOTE_STATUS.ACCEPTED,
+                isConvertingToOrder: false,
+              },
+              $unset: { orderConversionStartedAt: 1, pipelineStage: 1 },
+            }
+          );
+        }
+        await CrmAuditLog.create({ tenantId, user_id: userId, action: "converted", record_type: "SalesQuotation", record_id: quote._id, new_value: `Reconciled existing Sales Order ${existingOrder.header?.name ?? ""} (${quote.quoteNumber})` });
+        return { resultRef: String(existingOrder._id), result: existingOrder };
+      }
+
+      // 2. Otherwise run createOrderFromQuote
+      let order: any;
+      try {
+        order = await createOrderFromQuote({ tenantId, userId, quote });
+      } catch (err: any) {
+        if (err instanceof DealError) {
+          const raceOrder: any = await SaleOrder.findOne({ tenantId, quoteId: quote._id });
+          if (raceOrder) {
+            const check = validateReconciliationConsistency(quote, raceOrder);
+            if (!check.valid) {
+              throw new CommandActionError(
+                `Conversion encountered a concurrency race and existing Sales Order ${raceOrder.header?.name || raceOrder._id} is inconsistent (${check.reason}). Preserving all existing records; manual review required.`
+              );
+            }
+            if (!quote.saleOrderId || String(quote.saleOrderId) !== String(raceOrder._id)) {
+              await SalesQuotation.updateOne(
+                { _id: quote._id, tenantId, $or: [{ saleOrderId: null }, { saleOrderId: raceOrder._id }] },
+                {
+                  $set: {
+                    saleOrderId: raceOrder._id,
+                    status: quote.status === QUOTE_STATUS.INVOICED ? quote.status : QUOTE_STATUS.ACCEPTED,
+                    isConvertingToOrder: false,
+                  },
+                  $unset: { orderConversionStartedAt: 1, pipelineStage: 1 },
+                }
+              );
+            }
+            return { resultRef: String(raceOrder._id), result: raceOrder };
+          }
+          throw new CommandActionError(err.message);
+        }
+        throw err;
+      }
+
+      await CrmAuditLog.create({
+        tenantId,
+        user_id: userId,
+        action: "converted",
+        record_type: "SalesQuotation",
+        record_id: quote._id,
+        new_value: `Converted to Sales Order ${order.header?.name ?? ""} (${quote.quoteNumber})`,
+      });
       return { resultRef: String(order._id), result: order };
     },
   },
@@ -1669,6 +1838,60 @@ async function stockAdjustmentPlan(params: any, tenantId: string) {
 /** Same totals inputs POST /api/sales/sales-orders uses (no extra discount, no TDS/TCS), so the plan shows what is saved. */
 const salesOrderTotals = (lineItems: ReturnType<typeof normalizeInvoiceLines>) =>
   computeInvoiceTotals({ lineItems, extraDiscount: 0, extraDiscountMode: "amount", tdsRate: 0, tcsRate: 0 } as any);
+
+/** Cryptographic SHA-256 state signature of quotation version, expiry, total, and items to detect state changes between acknowledgement and execution. */
+export function computeQuotationStateSignature(quote: any): string {
+  const expiry = quote.expiryDate ? new Date(quote.expiryDate).toISOString().slice(0, 10) : "none";
+  const amount = Number(quote.totalAmount || 0).toFixed(2);
+  const items = Array.isArray(quote.lineItems) ? quote.lineItems.length : 0;
+  const version = quote.version || 1;
+  const payload = `${quote.tenantId}:${quote._id}:${version}:${expiry}:${amount}:${items}`;
+  return crypto.createHash("sha256").update(payload).digest("hex").slice(0, 16);
+}
+
+/** Validates consistency between an existing Sales Order and source SalesQuotation before state reconciliation. */
+export function validateReconciliationConsistency(quote: any, existingOrder: any): { valid: boolean; reason?: string } {
+  if (String(existingOrder.tenantId) !== String(quote.tenantId)) {
+    return { valid: false, reason: "tenant ownership mismatch" };
+  }
+  if (String(existingOrder.quoteId) !== String(quote._id)) {
+    return { valid: false, reason: "quotation ID mismatch" };
+  }
+  if (existingOrder.quoteNumber && quote.quoteNumber && String(existingOrder.quoteNumber).trim() !== String(quote.quoteNumber).trim()) {
+    return { valid: false, reason: `quotation number mismatch ("${existingOrder.quoteNumber}" vs "${quote.quoteNumber}")` };
+  }
+  if (String(existingOrder.header?.partnerId) !== String(quote.customerId)) {
+    return { valid: false, reason: `customer mismatch (order partner "${existingOrder.header?.partnerId}" vs quote customer "${quote.customerId}")` };
+  }
+  const orderTotal = Number(existingOrder.totals?.amountTotal ?? existingOrder.totalAmount ?? 0);
+  const quoteTotal = Number(quote.totalAmount || 0);
+  if (Math.abs(orderTotal - quoteTotal) > 0.01) {
+    return { valid: false, reason: `financial total mismatch (order total ₹${orderTotal.toFixed(2)} vs quote total ₹${quoteTotal.toFixed(2)})` };
+  }
+  const orderStatus = existingOrder.salesOrderStatus || existingOrder.status;
+  const isValidStatus = existingOrder.salesOrderStatus === "confirmed" || existingOrder.status === "approved";
+  if (!isValidStatus) {
+    return { valid: false, reason: `order lifecycle status is "${orderStatus}" (expected confirmed/approved)` };
+  }
+  return { valid: true };
+}
+
+/** Resolves an existing quotation in the current workspace by id or quoteNumber. */
+async function resolveQuoteTarget(params: any, tenantId: string): Promise<any> {
+  if (params?.quoteId) {
+    if (!mongoose.isValidObjectId(params.quoteId)) throw new CommandActionError("Quotation not found.");
+    const byId = await SalesQuotation.findOne({ _id: params.quoteId, tenantId });
+    if (!byId) throw new CommandActionError("Quotation not found in your workspace.");
+    return byId;
+  }
+  const quoteNumber = String(params?.quoteNumber || params?.number || params?.reference || "").trim();
+  if (quoteNumber) {
+    const byNum = await SalesQuotation.findOne({ quoteNumber, tenantId });
+    if (!byNum) throw new CommandActionError(`Quotation "${quoteNumber}" not found in your workspace.`);
+    return byNum;
+  }
+  throw new CommandActionError("Quotation ID or quote number is required.");
+}
 
 /**
  * The ONLY body sent to POST /api/crm/opportunities from the Brain: allowlisted fields, validated against the schema,

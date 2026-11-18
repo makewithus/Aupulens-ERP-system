@@ -27,6 +27,11 @@ export const admin: BrainModule = {
   write: {
     create_admin_task: {
       action: "create_admin_task",
+      exportedProperties: ["id", "title"],
+      describeDependent: (args, refLabel) => {
+        const ref = Object.values(args).map(refLabel).find(Boolean);
+        return `Create admin task "${args.title || "Task"}"${ref ? ` linked to ${ref}` : ""}${args.priority ? `, priority ${args.priority}` : ""}.`;
+      },
       async precheck(args) {
         if (!args.title || !String(args.title).trim()) return { ask: "What is the task's title?" };
         return undefined;

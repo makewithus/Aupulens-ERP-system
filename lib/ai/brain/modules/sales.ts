@@ -1,7 +1,7 @@
 import mongoose from "mongoose";
 import { executeErpQuery, customerName } from "@/lib/ai/erpQuery";
 import { findCustomerDuplicates } from "@/lib/ai/customerDuplicates";
-import { normalizeInvoiceLines } from "@/lib/ai/commandActions";
+import { normalizeInvoiceLines, computeQuotationStateSignature } from "@/lib/ai/commandActions";
 import { computeInvoiceTotals } from "@/lib/sales/invoiceMath";
 import { isValidEmail, isValidPhone } from "@/lib/sales/customerValidation";
 import Customer from "@/models/sales/Customer";
@@ -290,6 +290,95 @@ export const sales: BrainModule = {
           type: "object",
           properties: { customerName: text("Existing customer's exact name"), customerId: text(`Customer id, if known. ${REF_NOTE}`), lineItems: LINE_ITEMS, reference: text("Reference"), subject: text("Subject") },
           required: ["lineItems"], additionalProperties: false,
+        },
+      },
+    },
+    convert_quote_to_order: {
+      action: "convert_quote_to_order",
+      exportedProperties: ["id", "orderNumber", "totalAmount", "status", "customerId", "quoteId", "quoteNumber"],
+      precheck: async (args, scope) => {
+        if (!args.quoteId && !args.quoteNumber) {
+          return { ask: "Which quotation should I convert to a sales order? Please provide the quote number or ID." };
+        }
+        if ((args.quoteId && isStepRef(args.quoteId)) || (args.quoteNumber && isStepRef(args.quoteNumber))) {
+          return undefined;
+        }
+        let quote: any;
+        if (args.quoteId) {
+          if (!mongoose.isValidObjectId(args.quoteId)) return { ask: "Quotation not found in your workspace." };
+          quote = await SalesQuotation.findOne({ _id: args.quoteId, tenantId: scope.tenantId });
+        } else if (args.quoteNumber) {
+          quote = await SalesQuotation.findOne({ quoteNumber: String(args.quoteNumber).trim(), tenantId: scope.tenantId });
+        }
+        if (!quote) return { ask: "Quotation not found in your workspace." };
+
+        if (quote.saleOrderId) {
+          const so: any = await SaleOrder.findOne({ _id: quote.saleOrderId, tenantId: scope.tenantId }).lean();
+          return { ask: `This quotation has already been converted to Sales Order ${so?.header?.name || so?._id || ""}.` };
+        }
+        if (quote.status === "rejected") {
+          return { ask: "Quotation is rejected. A rejected quote cannot be converted to a sales order." };
+        }
+        if (quote.status === "invoiced") {
+          return { ask: "Quotation has already been invoiced." };
+        }
+
+        const isExpired = quote.expiryDate && new Date(quote.expiryDate) < new Date();
+        if (isExpired) {
+          const currentSig = computeQuotationStateSignature(quote);
+          if (args.expiryAcknowledgementSignature) {
+            // Revalidation (e.g. during confirmPlan): ensure live quotation terms match the acknowledged signature
+            if (args.expiryAcknowledgementSignature !== currentSig) {
+              return { ask: `Quotation ${quote.quoteNumber} terms or expiry have changed since expiry acknowledgement. Explicit re-acknowledgement is required.` };
+            }
+          } else {
+            // First-time planning: validate genuine explicit user acknowledgement from server-side interaction context (scope.userText)
+            const userText = String(scope?.userText || "").trim();
+            const qNum = String(quote.quoteNumber || "").trim().toLowerCase();
+            const qId = String(quote._id || "").trim().toLowerCase();
+            const escapedNum = qNum.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+            const ackPattern = new RegExp(`(?:convert|proceed with)\\s+expired\\s+quote\\s+(?:${escapedNum}|${qId})`, "i");
+            const hasUserConsent = ackPattern.test(userText);
+
+            if (!hasUserConsent) {
+              return {
+                ask: `Quotation ${quote.quoteNumber} expired on ${new Date(quote.expiryDate).toISOString().slice(0, 10)} (Total: ₹${Number(quote.totalAmount || 0).toLocaleString("en-IN")}). Converting an expired quote will create a CONFIRMED Sales Order based on outdated terms. If you wish to proceed despite the expiry, please reply: 'Convert expired quote ${quote.quoteNumber}'.`,
+              };
+            }
+
+            // User explicitly consented via typed acknowledgement: bind server-computed SHA-256 signature
+            args.expiryAcknowledgementSignature = currentSig;
+          }
+        }
+
+        const lines = quote.lineItems || [];
+        if (!lines.length) return { ask: "Quotation has no line items." };
+        return undefined;
+      },
+      describeDependent: (args, refLabel) => {
+        const qRef = refLabel(args.quoteId) ?? (args.quoteNumber ? `"${args.quoteNumber}"` : "the quotation from step 1");
+        return `Convert ${qRef} into a CONFIRMED Sales Order. The quote will become ACCEPTED, and an active sales order will be created ready for fulfillment/invoicing.`;
+      },
+      verify: async (id, args, tenantId) => {
+        if (!id || !mongoose.isValidObjectId(id)) return false;
+        const so: any = await SaleOrder.findOne({ _id: id, tenantId }).select("header.name header.partnerId totals orderLines quoteId salesOrderStatus").lean();
+        if (!so || so.salesOrderStatus !== "confirmed") return false;
+        if (!so.quoteId) return false;
+        const q: any = await SalesQuotation.findOne({ _id: so.quoteId, tenantId }).select("saleOrderId status totalAmount").lean();
+        if (!q || String(q.saleOrderId) !== String(id) || q.status !== "accepted") return false;
+        if (Math.abs((Number(so.totals?.amountTotal) || 0) - (Number(q.totalAmount) || 0)) > 0.01) return false;
+        return true;
+      },
+      spec: {
+        name: "convert_quote_to_order",
+        description: "Convert an existing quotation to a CONFIRMED Sales Order. Upon confirmation, the quote becomes Accepted and a Sales Order is created with matching lines and totals. If the quote is expired, explicit user acknowledgement of the expiry is required.",
+        parameters: {
+          type: "object",
+          properties: {
+            quoteId: text(`Quotation id to convert. ${REF_NOTE}`),
+            quoteNumber: text("Quotation number, e.g. QT-000001"),
+          },
+          additionalProperties: false,
         },
       },
     },

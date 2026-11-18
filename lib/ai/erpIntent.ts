@@ -450,7 +450,7 @@ export function parseErpIntent(text: string, now = new Date(), context?: ErpInte
     ? "invoice"
     : /\bcustomers?\b/i.test(q)
     ? "customer"
-    : /\bquotes?\b/i.test(q)
+    : /\b(?:quotes?|quotations?)\b/i.test(q)
     ? "quote"
     : /\bsales orders?\b/i.test(q)
     ? "sales_order"

@@ -2665,6 +2665,500 @@ describe("Batch 6: Pre-Execution Business-Rule Verification & Attribute-Level Ve
       invFindSpy.mockRestore();
     }
   });
+
+  describe("Phase 5A: Intelligent Quotation -> Sales Order Conversion", () => {
+    it("precheck rejects missing args, non-existent quotes, already converted quotes, rejected quotes, and invoiced quotes", async () => {
+      const { WRITE_TOOLS } = await import("@/lib/ai/brain/catalogue");
+      const { default: SalesQuotation } = await import("@/models/sales/SalesQuotation");
+      const { default: SaleOrder } = await import("@/models/sales/SaleOrder");
+
+      const tool = WRITE_TOOLS.convert_quote_to_order;
+      const scope = { tenantId: "tenant-convert-test", userId: "507f1f77bcf86cd799439011", role: "sales" };
+
+      // 1. Missing args
+      const missing = await tool.precheck!({}, scope);
+      expect(missing?.ask).toContain("Which quotation should I convert to a sales order");
+
+      // 2. Non-existent quote
+      const quoteFindSpy = vi.spyOn(SalesQuotation, "findOne").mockResolvedValue(null as any);
+      try {
+        const notFound = await tool.precheck!({ quoteId: "507f1f77bcf86cd799439001" }, scope);
+        expect(notFound?.ask).toContain("Quotation not found in your workspace");
+      } finally {
+        quoteFindSpy.mockRestore();
+      }
+
+      // 3. Already converted quote (via quote.saleOrderId)
+      const quoteWithOrder = {
+        _id: "507f1f77bcf86cd799439001",
+        quoteNumber: "QT-001",
+        saleOrderId: "507f1f77bcf86cd799439099",
+        status: "accepted",
+        lineItems: [{ name: "Widget", qty: 1, unitPrice: 100 }],
+      };
+      const quoteSpy1 = vi.spyOn(SalesQuotation, "findOne").mockResolvedValue(quoteWithOrder as any);
+      const soSpy1 = vi.spyOn(SaleOrder, "findOne").mockReturnValue({ lean: async () => ({ header: { name: "SO-000099" } }) } as any);
+      try {
+        const alreadyConverted = await tool.precheck!({ quoteId: "507f1f77bcf86cd799439001" }, scope);
+        expect(alreadyConverted?.ask).toContain("already been converted to Sales Order SO-000099");
+      } finally {
+        quoteSpy1.mockRestore();
+        soSpy1.mockRestore();
+      }
+
+      // 4. Rejected quote
+      const rejectedQuote = {
+        _id: "507f1f77bcf86cd799439002",
+        quoteNumber: "QT-002",
+        status: "rejected",
+        lineItems: [{ name: "Widget", qty: 1, unitPrice: 100 }],
+      };
+      const quoteSpy2 = vi.spyOn(SalesQuotation, "findOne").mockResolvedValue(rejectedQuote as any);
+      const soSpy2 = vi.spyOn(SaleOrder, "findOne").mockReturnValue({ lean: async () => null } as any);
+      try {
+        const rejected = await tool.precheck!({ quoteId: "507f1f77bcf86cd799439002" }, scope);
+        expect(rejected?.ask).toContain("Quotation is rejected. A rejected quote cannot be converted");
+      } finally {
+        quoteSpy2.mockRestore();
+        soSpy2.mockRestore();
+      }
+
+      // 5. Invoiced quote
+      const invoicedQuote = {
+        _id: "507f1f77bcf86cd799439003",
+        quoteNumber: "QT-003",
+        status: "invoiced",
+        lineItems: [{ name: "Widget", qty: 1, unitPrice: 100 }],
+      };
+      const quoteSpy3 = vi.spyOn(SalesQuotation, "findOne").mockResolvedValue(invoicedQuote as any);
+      const soSpy3 = vi.spyOn(SaleOrder, "findOne").mockReturnValue({ lean: async () => null } as any);
+      try {
+        const invoiced = await tool.precheck!({ quoteId: "507f1f77bcf86cd799439003" }, scope);
+        expect(invoiced?.ask).toContain("Quotation has already been invoiced");
+      } finally {
+        quoteSpy3.mockRestore();
+        soSpy3.mockRestore();
+      }
+    });
+
+    it("precheck enforces genuine explicit user acknowledgement and SHA-256 quotation state signature", async () => {
+      const { WRITE_TOOLS } = await import("@/lib/ai/brain/catalogue");
+      const { default: SalesQuotation } = await import("@/models/sales/SalesQuotation");
+      const { default: SaleOrder } = await import("@/models/sales/SaleOrder");
+      const { computeQuotationStateSignature } = await import("@/lib/ai/commandActions");
+
+      const tool = WRITE_TOOLS.convert_quote_to_order;
+      const scope = { tenantId: "tenant-expiry-test", userId: "507f1f77bcf86cd799439011", role: "sales" };
+
+      const expiredQuote = {
+        _id: "507f1f77bcf86cd799439005",
+        tenantId: "tenant-expiry-test",
+        quoteNumber: "QT-EXP-001",
+        version: 1,
+        status: "draft",
+        expiryDate: new Date("2026-01-01T00:00:00.000Z"),
+        totalAmount: 50000,
+        lineItems: [{ name: "Old Widget", qty: 2, unitPrice: 25000 }],
+      };
+
+      const quoteSpy = vi.spyOn(SalesQuotation, "findOne").mockResolvedValue(expiredQuote as any);
+      const soSpy = vi.spyOn(SaleOrder, "findOne").mockReturnValue({ lean: async () => null } as any);
+
+      try {
+        // A. Without explicit acknowledgement in scope.userText: precheck halts with interactive question
+        const unacked = await tool.precheck!({ quoteId: "507f1f77bcf86cd799439005" }, scope);
+        expect(unacked?.ask).toContain("expired on 2026-01-01");
+        expect(unacked?.ask).toContain("create a CONFIRMED Sales Order based on outdated terms");
+        expect(unacked?.ask).toContain("Convert expired quote QT-EXP-001");
+
+        // B. With LLM-invented argument (allowExpired) but no user consent text: still halts
+        const llmSpoof = await tool.precheck!({ quoteId: "507f1f77bcf86cd799439005", allowExpired: true } as any, { ...scope, userText: "convert quote QT-EXP-001" });
+        expect(llmSpoof?.ask).toContain("expired on 2026-01-01");
+
+        // C. Genuine explicit acknowledgement from user text: precheck passes and binds server-computed SHA-256 signature
+        const args: Record<string, any> = { quoteId: "507f1f77bcf86cd799439005" };
+        const validAck = await tool.precheck!(args, { ...scope, userText: "Convert expired quote QT-EXP-001" });
+        expect(validAck).toBeUndefined();
+        const validSig = computeQuotationStateSignature(expiredQuote);
+        expect(args.expiryAcknowledgementSignature).toBe(validSig);
+
+        // D. Re-validation on changed quotation terms: prior signature is invalidated and rejected
+        const modifiedQuote = { ...expiredQuote, totalAmount: 55000 };
+        quoteSpy.mockResolvedValue(modifiedQuote as any);
+        const driftedAck = await tool.precheck!({ quoteId: "507f1f77bcf86cd799439005", expiryAcknowledgementSignature: validSig }, scope);
+        expect(driftedAck?.ask).toContain("terms or expiry have changed since expiry acknowledgement");
+      } finally {
+        quoteSpy.mockRestore();
+        soSpy.mockRestore();
+      }
+    });
+
+    it("describeDependent discloses CONFIRMED and ACCEPTED lifecycle status transitions", async () => {
+      const { WRITE_TOOLS } = await import("@/lib/ai/brain/catalogue");
+      const tool = WRITE_TOOLS.convert_quote_to_order;
+
+      const summary = tool.describeDependent!({ quoteId: "{{step:1.id}}" }, (ref) => ref === "{{step:1.id}}" ? '"QT-0001" from step 1' : undefined);
+      expect(summary).toContain("Convert \"QT-0001\" from step 1 into a CONFIRMED Sales Order");
+      expect(summary).toContain("The quote will become ACCEPTED");
+      expect(summary).toContain("ready for fulfillment/invoicing");
+    });
+
+    it("verify checks persisted SaleOrder and SalesQuotation attributes, and flags drift", async () => {
+      const { WRITE_TOOLS } = await import("@/lib/ai/brain/catalogue");
+      const { default: SaleOrder } = await import("@/models/sales/SaleOrder");
+      const { default: SalesQuotation } = await import("@/models/sales/SalesQuotation");
+
+      const tool = WRITE_TOOLS.convert_quote_to_order;
+      const tenantId = "tenant-verify-test";
+      const soId = "507f1f77bcf86cd799439088";
+      const quoteId = "507f1f77bcf86cd799439077";
+
+      // SalesQuotation is always accepted with 70800 total in the database
+      const quoteSpy = vi.spyOn(SalesQuotation, "findOne").mockReturnValue({
+        select: () => ({
+          lean: async () => ({
+            _id: quoteId,
+            saleOrderId: soId,
+            status: "accepted",
+            totalAmount: 70800,
+          }),
+        }),
+      } as any);
+
+      // 1. Success case: matching totals, confirmed order, accepted quote
+      const soSpy = vi.spyOn(SaleOrder, "findOne").mockReturnValue({
+        select: () => ({
+          lean: async () => ({
+            _id: soId,
+            salesOrderStatus: "confirmed",
+            quoteId,
+            totals: { amountTotal: 70800 },
+          }),
+        }),
+      } as any);
+
+      try {
+        const ok = await tool.verify(soId, { quoteId }, tenantId);
+        expect(ok).toBe(true);
+      } finally {
+        soSpy.mockRestore();
+      }
+
+      // 2. Failure case: SalesOrder status is draft instead of confirmed
+      const soDraftSpy = vi.spyOn(SaleOrder, "findOne").mockReturnValue({
+        select: () => ({
+          lean: async () => ({
+            _id: soId,
+            salesOrderStatus: "draft",
+            quoteId,
+            totals: { amountTotal: 70800 },
+          }),
+        }),
+      } as any);
+
+      try {
+        const failedStatus = await tool.verify(soId, { quoteId }, tenantId);
+        expect(failedStatus).toBe(false);
+      } finally {
+        soDraftSpy.mockRestore();
+      }
+
+      // 3. Failure case: Financial total drift
+      const soDriftSpy = vi.spyOn(SaleOrder, "findOne").mockReturnValue({
+        select: () => ({
+          lean: async () => ({
+            _id: soId,
+            salesOrderStatus: "confirmed",
+            quoteId,
+            totals: { amountTotal: 70000 }, // drifted from 70800
+          }),
+        }),
+      } as any);
+
+      try {
+        const failedTotal = await tool.verify(soId, { quoteId }, tenantId);
+        expect(failedTotal).toBe(false);
+      } finally {
+        soDriftSpy.mockRestore();
+        quoteSpy.mockRestore();
+      }
+    });
+
+    it("action execute self-heals state if SaleOrder already exists without creating duplicates", async () => {
+      const { COMMAND_ACTIONS } = await import("@/lib/ai/commandActions");
+      const { default: SaleOrder } = await import("@/models/sales/SaleOrder");
+      const { default: SalesQuotation } = await import("@/models/sales/SalesQuotation");
+      const { default: CrmAuditLog } = await import("@/models/crm/CrmAuditLog");
+      const db = await import("@/lib/db");
+
+      const dbSpy = vi.spyOn(db, "default").mockResolvedValue(undefined as any);
+      const action = COMMAND_ACTIONS.convert_quote_to_order;
+      const tenantId = "tenant-recon-test";
+      const userId = "507f1f77bcf86cd799439011";
+      const customerId = "507f1f77bcf86cd799439033";
+      const quoteId = "507f1f77bcf86cd799439055";
+      const existingSoId = "507f1f77bcf86cd799439066";
+
+      const quoteDoc = {
+        _id: quoteId,
+        tenantId,
+        quoteNumber: "QT-RECON-01",
+        customerId,
+        status: "draft",
+        saleOrderId: null, // crash happened before quote was updated!
+        totalAmount: 20000,
+        lineItems: [{ name: "Motor", qty: 1, unitPrice: 20000 }],
+      };
+
+      const existingOrder = {
+        _id: existingSoId,
+        tenantId,
+        header: { name: "SO-RECON-01", partnerId: customerId },
+        quoteId,
+        quoteNumber: "QT-RECON-01",
+        salesOrderStatus: "confirmed",
+        totals: { amountTotal: 20000 },
+      };
+
+      const quoteFindSpy = vi.spyOn(SalesQuotation, "findOne").mockResolvedValue(quoteDoc as any);
+      const soFindSpy = vi.spyOn(SaleOrder, "findOne").mockResolvedValue(existingOrder as any);
+      const quoteUpdateSpy = (vi.spyOn(SalesQuotation, "updateOne") as any).mockResolvedValue({ matchedCount: 1, modifiedCount: 1 });
+      const auditSpy = vi.spyOn(CrmAuditLog, "create").mockResolvedValue({} as any);
+
+      try {
+        const res = await action.execute({ quoteId }, tenantId, userId);
+        expect(res.resultRef).toBe(existingSoId);
+        expect(res.result).toEqual(existingOrder);
+        // Assert quotation was healed to link to existing order and set accepted
+        expect(quoteUpdateSpy).toHaveBeenCalledWith(
+          expect.objectContaining({ _id: quoteId, tenantId }),
+          expect.objectContaining({
+            $set: expect.objectContaining({
+              saleOrderId: existingSoId,
+              status: "accepted",
+              isConvertingToOrder: false,
+            }),
+          })
+        );
+      } finally {
+        dbSpy.mockRestore();
+        quoteFindSpy.mockRestore();
+        soFindSpy.mockRestore();
+        quoteUpdateSpy.mockRestore();
+        auditSpy.mockRestore();
+      }
+    });
+
+    it("reconciliation rejects existing Sales Order with mismatched customer or financial totals without mutating quotation", async () => {
+      const { COMMAND_ACTIONS } = await import("@/lib/ai/commandActions");
+      const { default: SaleOrder } = await import("@/models/sales/SaleOrder");
+      const { default: SalesQuotation } = await import("@/models/sales/SalesQuotation");
+      const db = await import("@/lib/db");
+
+      const dbSpy = vi.spyOn(db, "default").mockResolvedValue(undefined as any);
+      const action = COMMAND_ACTIONS.convert_quote_to_order;
+      const tenantId = "tenant-guard-test";
+      const userId = "507f1f77bcf86cd799439011";
+      const customerId = "507f1f77bcf86cd799439033";
+      const quoteId = "507f1f77bcf86cd799439055";
+
+      const quoteDoc = {
+        _id: quoteId,
+        tenantId,
+        quoteNumber: "QT-GUARD-01",
+        customerId,
+        status: "draft",
+        saleOrderId: null,
+        totalAmount: 20000,
+        lineItems: [{ name: "Motor", qty: 1, unitPrice: 20000 }],
+      };
+
+      const quoteFindSpy = vi.spyOn(SalesQuotation, "findOne").mockResolvedValue(quoteDoc as any);
+      const quoteUpdateSpy = (vi.spyOn(SalesQuotation, "updateOne") as any).mockResolvedValue({ matchedCount: 1, modifiedCount: 1 });
+
+      try {
+        // A. Customer mismatch
+        const wrongCustomerOrder = {
+          _id: "507f1f77bcf86cd799439066",
+          tenantId,
+          header: { name: "SO-WRONG-CUST", partnerId: "507f1f77bcf86cd799439099" }, // different customer!
+          quoteId,
+          salesOrderStatus: "confirmed",
+          totals: { amountTotal: 20000 },
+        };
+        const soFindSpy1 = vi.spyOn(SaleOrder, "findOne").mockResolvedValue(wrongCustomerOrder as any);
+        await expect(action.execute({ quoteId }, tenantId, userId)).rejects.toThrow(/customer mismatch/);
+        expect(quoteUpdateSpy).not.toHaveBeenCalled();
+        soFindSpy1.mockRestore();
+
+        // B. Financial totals mismatch
+        const wrongTotalsOrder = {
+          _id: "507f1f77bcf86cd799439066",
+          tenantId,
+          header: { name: "SO-WRONG-TOTALS", partnerId: customerId },
+          quoteId,
+          salesOrderStatus: "confirmed",
+          totals: { amountTotal: 99999 }, // mismatched totals!
+        };
+        const soFindSpy2 = vi.spyOn(SaleOrder, "findOne").mockResolvedValue(wrongTotalsOrder as any);
+        await expect(action.execute({ quoteId }, tenantId, userId)).rejects.toThrow(/financial total mismatch/);
+        expect(quoteUpdateSpy).not.toHaveBeenCalled();
+        soFindSpy2.mockRestore();
+
+        // C. Invalid order status (draft instead of confirmed)
+        const draftOrder = {
+          _id: "507f1f77bcf86cd799439066",
+          tenantId,
+          header: { name: "SO-DRAFT", partnerId: customerId },
+          quoteId,
+          salesOrderStatus: "draft",
+          status: "draft",
+          totals: { amountTotal: 20000 },
+        };
+        const soFindSpy3 = vi.spyOn(SaleOrder, "findOne").mockResolvedValue(draftOrder as any);
+        await expect(action.execute({ quoteId }, tenantId, userId)).rejects.toThrow(/order lifecycle status/);
+        expect(quoteUpdateSpy).not.toHaveBeenCalled();
+        soFindSpy3.mockRestore();
+      } finally {
+        dbSpy.mockRestore();
+        quoteFindSpy.mockRestore();
+        quoteUpdateSpy.mockRestore();
+      }
+    });
+
+    it("createOrderFromQuote: lease release in catch block is strictly fenced by acquired timestamp", async () => {
+      const { createOrderFromQuote, DealError } = await import("@/lib/sales/pipelineDeals");
+      const { default: SalesQuotation } = await import("@/models/sales/SalesQuotation");
+      const { default: SaleOrder } = await import("@/models/sales/SaleOrder");
+      const numbering = await import("@/lib/sales/saleOrderNumbering");
+
+      const tenantId = "tenant-fence-test";
+      const userId = "507f1f77bcf86cd799439011";
+      const quoteId = "507f1f77bcf86cd799439077";
+      const acquiredAt = new Date(Date.now() - 65000); // 65 seconds ago
+
+      const quoteDoc: any = {
+        _id: quoteId,
+        tenantId,
+        quoteNumber: "QT-FENCE-01",
+        customerId: "507f1f77bcf86cd799439033",
+        status: "draft",
+        lineItems: [{ name: "Line 1", qty: 1, unitPrice: 1000 }],
+        totalAmount: 1000,
+      };
+
+      const numSpy = vi.spyOn(numbering, "generateSaleOrderNumber").mockResolvedValue({ number: "SO-FENCE-01" } as any);
+
+      // Lock acquisition returns acquiredAt
+      const findOneAndUpdateSpy = vi.spyOn(SalesQuotation as any, "findOneAndUpdate").mockResolvedValueOnce({
+        _id: quoteId,
+        tenantId,
+        isConvertingToOrder: true,
+        orderConversionStartedAt: acquiredAt,
+      });
+
+      // SaleOrder.create fails (e.g. duplicate key or timeout)
+      const soCreateSpy = vi.spyOn(SaleOrder as any, "create").mockRejectedValueOnce({ code: 11000 });
+      const soFindSpy = vi.spyOn(SaleOrder as any, "findOne")
+        .mockReturnValueOnce({ lean: vi.fn().mockResolvedValue(null) } as any)
+        .mockReturnValueOnce({ lean: vi.fn().mockResolvedValue({ _id: "existing-so-99", header: { name: "SO-EXISTING" } }) } as any);
+
+      const quoteUpdateSpy = vi.spyOn(SalesQuotation as any, "updateOne").mockResolvedValue({ matchedCount: 1, modifiedCount: 1 } as any);
+
+      try {
+        await expect(createOrderFromQuote({ tenantId, userId, quote: quoteDoc })).rejects.toThrow(DealError);
+
+        // Verify updateOne in catch block strictly required orderConversionStartedAt: acquiredAt
+        expect(quoteUpdateSpy).toHaveBeenCalledWith(
+          {
+            _id: quoteId,
+            tenantId,
+            orderConversionStartedAt: acquiredAt,
+          },
+          {
+            $set: { isConvertingToOrder: false },
+            $unset: { orderConversionStartedAt: 1 },
+          }
+        );
+      } finally {
+        numSpy.mockRestore();
+        findOneAndUpdateSpy.mockRestore();
+        soCreateSpy.mockRestore();
+        soFindSpy.mockRestore();
+        quoteUpdateSpy.mockRestore();
+      }
+    });
+
+    it("createOrderFromQuote: quotation finalization refuses to overwrite an existing relationship with a different sales order", async () => {
+      const { createOrderFromQuote, DealError } = await import("@/lib/sales/pipelineDeals");
+      const { default: SalesQuotation } = await import("@/models/sales/SalesQuotation");
+      const { default: SaleOrder } = await import("@/models/sales/SaleOrder");
+      const numbering = await import("@/lib/sales/saleOrderNumbering");
+
+      const tenantId = "tenant-fence-test-2";
+      const userId = "507f1f77bcf86cd799439011";
+      const quoteId = "507f1f77bcf86cd799439088";
+      const acquiredAt = new Date();
+
+      const quoteDoc: any = {
+        _id: quoteId,
+        tenantId,
+        quoteNumber: "QT-FENCE-02",
+        customerId: "507f1f77bcf86cd799439033",
+        status: "draft",
+        lineItems: [{ name: "Line 1", qty: 1, unitPrice: 1000 }],
+        totalAmount: 1000,
+      };
+
+      const numSpy = vi.spyOn(numbering, "generateSaleOrderNumber").mockResolvedValue({ number: "SO-FENCE-02" } as any);
+
+      // Call 1: Lock acquisition succeeds
+      // Call 2: Finalization returns null (because quote already has a different saleOrderId)
+      const findOneAndUpdateSpy = vi.spyOn(SalesQuotation as any, "findOneAndUpdate")
+        .mockResolvedValueOnce({
+          _id: quoteId,
+          tenantId,
+          isConvertingToOrder: true,
+          orderConversionStartedAt: acquiredAt,
+        })
+        .mockResolvedValueOnce(null);
+
+      const soCreateSpy = vi.spyOn(SaleOrder as any, "create").mockResolvedValueOnce({
+        _id: "my-new-order-id",
+        header: { name: "SO-NEW" },
+      });
+
+      const soFindSpy = vi.spyOn(SaleOrder as any, "findOne")
+        .mockReturnValueOnce({ lean: vi.fn().mockResolvedValue(null) } as any)
+        .mockReturnValueOnce({ lean: vi.fn().mockResolvedValue({ _id: "other-order-id", header: { name: "SO-OTHER" } }) } as any);
+
+      const quoteUpdateSpy = vi.spyOn(SalesQuotation as any, "updateOne").mockResolvedValue({ matchedCount: 1, modifiedCount: 1 } as any);
+
+      try {
+        await expect(createOrderFromQuote({ tenantId, userId, quote: quoteDoc })).rejects.toThrow(
+          /Quotation was linked to another sales order/
+        );
+
+        // Verify finalization query strictly guarded against overwriting
+        expect(findOneAndUpdateSpy).toHaveBeenNthCalledWith(
+          2,
+          {
+            _id: quoteId,
+            tenantId,
+            $or: [{ saleOrderId: null }, { saleOrderId: "my-new-order-id" }],
+          },
+          expect.any(Object),
+          { new: true }
+        );
+      } finally {
+        numSpy.mockRestore();
+        findOneAndUpdateSpy.mockRestore();
+        soCreateSpy.mockRestore();
+        soFindSpy.mockRestore();
+        quoteUpdateSpy.mockRestore();
+      }
+    });
+  });
 });
 
 

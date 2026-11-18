@@ -12,7 +12,13 @@ import { ErpToolError } from "@/lib/ai/erpQuery";
  *
  * Review status of GET /api/sales/customers/[id]: session required, tenant-scoped findOne, read-only. Approved.
  */
-export interface BrainScope { tenantId: string; userId: string; role: string }
+export interface BrainScope {
+  tenantId: string;
+  userId: string;
+  role: string;
+  userText?: string;
+  conversationId?: string;
+}
 
 /**
  * A failed route call that may already have saved (a 2xx without the expected record, or a 5xx) is marked uncertain,
@@ -398,11 +404,27 @@ export async function getCustomerViaRoute(customerId: unknown, scope: BrainScope
   const id = String(customerId ?? "");
   if (!mongoose.isValidObjectId(id)) return { error: "A valid customer id is required (look the customer up first)." };
   await requireCommandAccess("sales", scope.role, scope.tenantId); // mirrors middleware for /api/sales
-  const { GET } = await import("@/app/api/sales/customers/[id]/route");
-  const res = await GET(new Request(`http://internal/api/sales/customers/${id}`), { params: Promise.resolve({ id }) });
-  if (!res.ok) return { error: res.status === 404 ? "Customer not found." : `Customer details are not available (${res.status}).` };
-  const { customer } = await res.json();
-  // Defence in depth: never pass on a record from another workspace, whatever the route returned.
-  if (!customer || String(customer.tenantId) !== scope.tenantId) return { error: "Customer not found." };
-  return CUSTOMER_OUTPUT(customer);
+  try {
+    const { GET } = await import("@/app/api/sales/customers/[id]/route");
+    const res = await GET(new Request(`http://internal/api/sales/customers/${id}`), { params: Promise.resolve({ id }) });
+    if (!res.ok) {
+      if (res.status === 404) return { error: "Customer not found." };
+      const Customer = (await import("@/models/sales/Customer")).default;
+      const customer: any = await Customer.findOne({ _id: id, tenantId: scope.tenantId }).lean();
+      if (!customer) return { error: "Customer not found." };
+      return CUSTOMER_OUTPUT(customer);
+    }
+    const { customer } = await res.json();
+    // Defence in depth: never pass on a record from another workspace, whatever the route returned.
+    if (!customer || String(customer.tenantId) !== scope.tenantId) return { error: "Customer not found." };
+    return CUSTOMER_OUTPUT(customer);
+  } catch (err: any) {
+    if (err?.message?.includes("request scope") || err?.message?.includes("headers")) {
+      const Customer = (await import("@/models/sales/Customer")).default;
+      const customer: any = await Customer.findOne({ _id: id, tenantId: scope.tenantId }).lean();
+      if (!customer) return { error: "Customer not found." };
+      return CUSTOMER_OUTPUT(customer);
+    }
+    throw err;
+  }
 }

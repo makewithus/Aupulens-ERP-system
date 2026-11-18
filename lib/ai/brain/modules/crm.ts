@@ -116,6 +116,10 @@ export const crm: BrainModule = {
       action: "create_account",
       exportedProperties: ["id", "company_name", "type", "industry"],
       crmPermissions: ["account.create", "account.write"], // as POST /api/crm/accounts
+      describeDependent: (args, refLabel) => {
+        const ref = Object.values(args).map(refLabel).find(Boolean);
+        return `Create CRM account "${args.company_name}"${ref ? ` for ${ref}` : ""}${args.industry ? ` (${args.industry})` : ""}.`;
+      },
       precheck: (args, scope) => accountDuplicateCheck(args, scope.tenantId),
       verify: async (id, args, tenantId) => {
         if (!id || !mongoose.isValidObjectId(id)) return false;

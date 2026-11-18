@@ -17,6 +17,38 @@ export interface IChatMessage {
   timestamp: Date;
 }
 
+export interface ConversationalEntity {
+  /** Entity category: e.g. "customer", "quote", "sales_order", "invoice", "product", "lead", "opportunity", "project", "task", "purchase_order" */
+  entityType: string;
+  /** MongoDB record ID string */
+  recordId: string;
+  /** Human-readable document code or identifier (e.g. "QT-000001", "SO-000021", "INV-0004", "CUST-0012") */
+  identifier?: string;
+  /** Human-readable label or name (e.g. "Acme Corp", "Industrial Inverter") */
+  displayName: string;
+  /** 1-based ordinal position in recent query result set (1 = first, 2 = second) */
+  position?: number;
+  /** Timestamp when this entity was retrieved / referenced in the conversation */
+  retrievedAt: Date;
+  /** Minimal disambiguation metadata (e.g. { status: "sent", totalAmount: 47200, module: "sales" }) */
+  metadata?: Record<string, unknown>;
+}
+
+export const MAX_RECENT_ENTITIES = 10;
+
+/**
+ * Bounds the retained entities list to at most MAX_RECENT_ENTITIES (10).
+ * Preserves the most recent entries and drops older ones.
+ */
+export function boundRecentEntities(
+  entities: ConversationalEntity[] | undefined | null,
+  limit: number = MAX_RECENT_ENTITIES,
+): ConversationalEntity[] {
+  if (!Array.isArray(entities)) return [];
+  if (entities.length <= limit) return [...entities];
+  return entities.slice(-limit);
+}
+
 export interface IChatHistory extends Document {
   tenantId: string;
   userId: mongoose.Types.ObjectId;
@@ -32,6 +64,8 @@ export interface IChatHistory extends Document {
   pendingCustomerProposalId?: mongoose.Types.ObjectId;
   pendingRoleProposalId?: mongoose.Types.ObjectId;
   pendingCustomerUpdateProposalId?: mongoose.Types.ObjectId;
+  /** Bounded list of recently retrieved ERP records for cross-turn conversational reference resolution */
+  recentEntities?: ConversationalEntity[];
   summary?: string;
   summaryVersion?: number;
   summarySourceCount?: number;
@@ -49,6 +83,19 @@ const ChatMessageSchema = new Schema({
   erpCreditsUsed: { type: Number, enum: [0] },
   status: { type: String, enum: ["completed", "failed", "pending"], default: "completed" },
 });
+
+export const ConversationalEntitySchema = new Schema(
+  {
+    entityType: { type: String, required: true },
+    recordId: { type: String, required: true },
+    identifier: { type: String, maxlength: 100 },
+    displayName: { type: String, required: true, maxlength: 200 },
+    position: { type: Number, min: 1 },
+    retrievedAt: { type: Date, default: Date.now, required: true },
+    metadata: { type: Schema.Types.Mixed },
+  },
+  { _id: false },
+);
 
 const AI_MODULES: AiModule[] = [
   "admin", "finance", "hr", "sales", "inventory", "manufacturing", "crm", "projects",
@@ -68,6 +115,10 @@ const ChatHistorySchema: Schema<IChatHistory> = new Schema(
     pendingCustomerProposalId: { type: Schema.Types.ObjectId },
     pendingRoleProposalId: { type: Schema.Types.ObjectId },
     pendingCustomerUpdateProposalId: { type: Schema.Types.ObjectId },
+    recentEntities: {
+      type: [ConversationalEntitySchema],
+      default: undefined,
+    },
     summary: { type: String, maxlength: 12000 },
     summaryVersion: { type: Number, default: 0 },
     summarySourceCount: { type: Number, default: 0 },
@@ -76,6 +127,12 @@ const ChatHistorySchema: Schema<IChatHistory> = new Schema(
   },
   { timestamps: true },
 );
+
+ChatHistorySchema.pre("save", function () {
+  if (this.recentEntities && this.recentEntities.length > MAX_RECENT_ENTITIES) {
+    this.recentEntities = this.recentEntities.slice(-MAX_RECENT_ENTITIES);
+  }
+});
 
 // Existing query indexes (preserved)
 ChatHistorySchema.index({ userId: 1, createdAt: -1 });

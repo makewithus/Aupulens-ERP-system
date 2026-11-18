@@ -25,6 +25,10 @@ export const projects: BrainModule = {
     create_project: {
       action: "create_project",
       exportedProperties: ["id", "name", "status", "priority", "ownerId"],
+      describeDependent: (args, refLabel) => {
+        const ref = Object.values(args).map(refLabel).find(Boolean);
+        return `Create project "${args.name || args.projectName}"${ref ? ` linked to ${ref}` : ""} (status: ${args.status || "planning"}).`;
+      },
       async precheck(args, scope) {
         const denied = await subRoleRefusal(() => assertProjectWriteAllowed(scope.tenantId, scope.userId));
         if (denied) return denied;
