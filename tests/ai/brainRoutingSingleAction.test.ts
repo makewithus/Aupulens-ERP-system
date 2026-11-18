@@ -156,9 +156,9 @@ describe("AI Brain: Single-Action Customer and Quote Routing", () => {
     expect(res?.message).toBe("Proposed 1-step plan from Brain");
   });
 
-  it("3a. routes Customer creation to legacy handler when AI_BRAIN_ENABLED switch is false", async () => {
-    process.env.AI_BRAIN_ENABLED = "false";
-    h.isBrainEnabled.mockResolvedValue(true);
+  it("3a. routes Customer creation to legacy handler when isBrainEnabled returns false (negative opt-out)", async () => {
+    // Negative opt-out: isBrainEnabled returns false (e.g. qa-isolated-target)
+    h.isBrainEnabled.mockResolvedValue(false);
 
     const res = await tryErpAssistant({
       text: "Create a customer named Simple Co, company",

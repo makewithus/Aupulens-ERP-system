@@ -1,5 +1,6 @@
 import { getCompletedExchange, loadConversationContext, saveCompletedExchange } from "@/lib/ai/conversationContext";
 import { tryErpAssistant, safeErpError } from "@/lib/ai/erpAssistant";
+import { isBrainEnabled } from "@/lib/ai/brain/catalogue";
 import { parseErpIntent } from "@/lib/ai/erpIntent";
 import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/auth';
@@ -101,8 +102,15 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // AI brain (feature-flagged): not called at all while the brain is off, so this route behaves exactly as before.
-    if (process.env.AI_BRAIN_ENABLED === "true" && !imageDataUrls.length && !docTexts.length) {
+    // AI Brain: active by default for all workspaces, subject to plan,
+    // module entitlements, RBAC, and available AI credit limits.
+    //
+    // Previous implementation (preserved for future reference):
+    // AI Brain availability was controlled by AI_BRAIN_ENABLED:
+    // if (process.env.AI_BRAIN_ENABLED === "true" && !imageDataUrls.length && !docTexts.length) {
+    //
+    // Current implementation:
+    if ((await isBrainEnabled(tenantId)) && !imageDataUrls.length && !docTexts.length) {
       let erp: Awaited<ReturnType<typeof tryErpAssistant>>;
       try {
         erp = await tryErpAssistant({ text: message, tenantId, userId, role: session.user.role, module: "finance", conversationId, requestId, brainOnly: true });

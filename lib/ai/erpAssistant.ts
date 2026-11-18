@@ -85,7 +85,12 @@ export async function tryErpAssistant(input: { text: string; tenantId: string; u
 
   // brainOnly: callers without a deterministic engine of their own (the CRM chat) reach only the AI brain and its plan
   // controls. With the brain switch off they get null immediately, so their existing behaviour is untouched.
-  if (input.brainOnly && process.env.AI_BRAIN_ENABLED !== "true") return null;
+  //
+  // Previous implementation (preserved for future reference):
+  // if (input.brainOnly && process.env.AI_BRAIN_ENABLED !== "true") return null;
+  //
+  // Current implementation:
+  if (input.brainOnly && !(await isBrainEnabled(input.tenantId))) return null;
   await connectDB();
   const chatModule: AiModule = input.module === "admin" || input.module === "finance" || (input.brainOnly && (input.module === "crm" || input.module === "inventory" || input.module === "hr" || input.module === "projects" || input.module === "manufacturing")) ? input.module : "sales";
   const conversationId = input.conversationId || randomUUID();
@@ -105,10 +110,20 @@ export async function tryErpAssistant(input: { text: string; tenantId: string; u
     ? chatLookupQuery.select("lastErpQuery pendingQuoteProposalId pendingCustomerProposalId pendingRoleProposalId pendingCustomerUpdateProposalId conversationId recentEntities").lean()
     : chatLookupQuery?.lean ? chatLookupQuery.lean() : chatLookupQuery);
 
-  // AI brain (feature-flagged). With the environment switch off nothing below changes: no extra query, no new path.
-  const brainSwitch = process.env.AI_BRAIN_ENABLED === "true";
+  // AI Brain: active by default for all workspaces, subject to plan,
+  // module entitlements, RBAC, and available AI credit limits.
+  //
+  // Previous implementation (preserved for future reference):
+  // AI Brain availability was controlled by AI_BRAIN_ENABLED.
+  // The old environment-based gate is intentionally commented out:
+  // const brainSwitch = process.env.AI_BRAIN_ENABLED === "true";
+  // const brainActive = brainSwitch && (await isBrainEnabled(input.tenantId));
+  //
+  // Current architecture: shared AI Brain is available automatically
+  // across Aupulens organisations and workspaces without environment variables.
+  const brainActive = await isBrainEnabled(input.tenantId);
   const brainScope = { tenantId: input.tenantId, userId: input.userId, role: input.role };
-  const pendingPlan = brainSwitch ? await findPendingPlan(brainScope, existingChat?.conversationId || conversationId) : null;
+  const pendingPlan = brainActive ? await findPendingPlan(brainScope, existingChat?.conversationId || conversationId) : null;
 
   const erpContext: ErpIntentContext = {
     lastErpQuery: existingChat?.lastErpQuery,
@@ -121,16 +136,16 @@ export async function tryErpAssistant(input: { text: string; tenantId: string; u
 
   let intent: any = input.toolQuery ? input.toolQuery : parseErpIntent(input.text, new Date(), erpContext);
   // B05, B15: the refusal stands until the real confirmed flow is available, which is only through the Brain.
-  if (intent?.type === "excluded_operation" && brainHandlesExclusion(intent.operation, input.text) && brainSwitch && (await isBrainEnabled(input.tenantId))) intent = "brain";
+  if (intent?.type === "excluded_operation" && brainHandlesExclusion(intent.operation, input.text) && brainActive) intent = "brain";
   // Owner decision: no role change through the AI, whichever way it arrives (client-sent toolQuery, "yes" to an old pending proposal).
   if (intent === "role_confirm" || intent?.type === "role_change") intent = { type: "excluded_operation", operation: "role_change" };
   const isExcluded = intent?.type === "excluded_operation";
   // Plan controls only exist while the brain is on; otherwise "confirm plan" keeps today's behaviour.
-  if (!brainSwitch && (intent === "plan_confirm" || intent === "plan_cancel")) intent = null;
+  if (!brainActive && (intent === "plan_confirm" || intent === "plan_cancel")) intent = null;
   if (input.brainOnly && intent !== "plan_confirm" && intent !== "plan_cancel" && !isExcluded) intent = null;
   // Brain on: customer and quote drafting use the Brain planner and executor; non-Brain tenants use legacy handlers.
-  if ((intent === "quote_draft" || intent === "customer_draft") && brainSwitch && (await isBrainEnabled(input.tenantId))) intent = "brain";
-  if (!intent && brainSwitch && (await isBrainEnabled(input.tenantId))) intent = "brain";
+  if ((intent === "quote_draft" || intent === "customer_draft") && brainActive) intent = "brain";
+  if (!intent && brainActive) intent = "brain";
   if (!intent) {
     // The conversation moved to a topic this engine doesn't answer; a later "how many in total?" must not reuse the old subject.
     if (existingChat?.lastErpQuery) await ChatHistory.updateOne(chatLookupFilter, { $unset: { lastErpQuery: "" } });

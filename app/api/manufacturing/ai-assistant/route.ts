@@ -1,5 +1,6 @@
 import { randomUUID } from "crypto";
 import { tryErpAssistant, safeErpError } from "@/lib/ai/erpAssistant";
+import { isBrainEnabled } from "@/lib/ai/brain/catalogue";
 import { getCompletedExchange, loadConversationContext, saveCompletedExchange } from "@/lib/ai/conversationContext";
 import { isMongoStorageLimitError, MONGO_STORAGE_LIMIT_MESSAGE } from "@/lib/db/mongoStorageError";
 import type { ChatTurn } from "@/lib/ai/claude";
@@ -60,8 +61,15 @@ export async function POST(request: NextRequest) {
     const completedRetry = await getCompletedExchange({ tenantId, userId: session.user.id, module: "manufacturing", conversationId, requestId });
     if (completedRetry) return NextResponse.json({ response: completedRetry, conversationId });
 
-    // AI brain (feature-flagged): not called at all while the brain is off, so this route behaves exactly as before.
-    if (process.env.AI_BRAIN_ENABLED === "true" && !imageDataUrls.length && !docTexts.length) {
+    // AI Brain: active by default for all workspaces, subject to plan,
+    // module entitlements, RBAC, and available AI credit limits.
+    //
+    // Previous implementation (preserved for future reference):
+    // AI Brain availability was controlled by AI_BRAIN_ENABLED:
+    // if (process.env.AI_BRAIN_ENABLED === "true" && !imageDataUrls.length && !docTexts.length) {
+    //
+    // Current implementation:
+    if ((await isBrainEnabled(tenantId)) && !imageDataUrls.length && !docTexts.length) {
       let erp: Awaited<ReturnType<typeof tryErpAssistant>>;
       try {
         erp = await tryErpAssistant({ text: message, tenantId, userId: session.user.id, role: session.user.role, module: "manufacturing", conversationId, requestId, brainOnly: true });

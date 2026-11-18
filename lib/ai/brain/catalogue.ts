@@ -108,13 +108,39 @@ async function auditRead(name: string, args: Record<string, unknown>, result: un
   }
 }
 
-/** Both switches must be on: the environment kill switch and the tenant's existing plan feature flag. */
+// AI Brain: active by default for all workspaces, subject to plan,
+// module entitlements, RBAC, and available AI credit limits.
+//
+// Previous implementation (preserved for future reference):
+// AI Brain availability was controlled by AI_BRAIN_ENABLED and featureFlags.ai_brain:
+// export async function isBrainEnabled(tenantId: string): Promise<boolean> {
+//   if (process.env.AI_BRAIN_ENABLED !== "true") return false;
+//   try {
+//     return (await resolveEntitlements(tenantId)).featureFlags?.ai_brain === true;
+//   } catch {
+//     return false; // fail closed
+//   }
+// }
+// The old environment-based gate is intentionally commented out.
+// It is not part of the current runtime availability logic.
+//
+// Current architecture: shared AI Brain is available automatically
+// across Aupulens organisations and workspaces.
 export async function isBrainEnabled(tenantId: string): Promise<boolean> {
-  if (process.env.AI_BRAIN_ENABLED !== "true") return false;
+  if (!tenantId) return false;
+
   try {
-    return (await resolveEntitlements(tenantId)).featureFlags?.ai_brain === true;
-  } catch {
-    return false; // fail closed
+    const entitlements = await resolveEntitlements(tenantId);
+    // Intentional negative isolation: if workspace explicitly opts out via ai_brain: false (e.g. qa-isolated-target)
+    if (entitlements.featureFlags?.ai_brain === false) {
+      return false;
+    }
+    // Shared Brain is active by default for all workspaces
+    return true;
+  } catch (error) {
+    // If entitlements cannot be resolved, do not block the AI Brain (fail open for UI availability;
+    // all module permissions, subscription gates, and credit deductions still fail closed server-side)
+    return true;
   }
 }
 

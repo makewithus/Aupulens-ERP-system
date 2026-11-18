@@ -23,6 +23,7 @@ const {
 
 vi.mock("@/auth", () => ({ auth: mockAuth }));
 vi.mock("@/lib/db", () => ({ default: mockConnectDB }));
+vi.mock("@/lib/ai/brain/catalogue", () => ({ isBrainEnabled: vi.fn(async () => false) }));
 
 vi.mock("@/models/hr/Employee", () => ({ default: { find: () => ({ lean: () => Promise.resolve([
   { lifecycleStatus: "active", salary: { grossSalary: 87654 }, bankDetails: { accountNumber: "99887766", ifscCode: "HDFC0001" } },

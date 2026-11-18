@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import { requireTenantId } from "@/lib/auth/requireTenantId";
 import { tryErpAssistant, safeErpError } from "@/lib/ai/erpAssistant";
+import { isBrainEnabled } from "@/lib/ai/brain/catalogue";
 
 export async function POST(req: NextRequest) {
   try {
@@ -16,7 +17,17 @@ export async function POST(req: NextRequest) {
 
     // A handled reply (shown as an assistant message by the sidebar), not a crash, when the Brain is off.
     const unavailable = { error: "AI Assistant is currently disabled.", handled: true, message: "The AI assistant isn't enabled for Projects in this workspace yet." };
-    if (process.env.AI_BRAIN_ENABLED !== "true") {
+    // AI Brain: active by default for all workspaces, subject to plan,
+    // module entitlements, RBAC, and available AI credit limits.
+    //
+    // Previous implementation (preserved for future reference):
+    // AI Brain availability was controlled by AI_BRAIN_ENABLED:
+    // if (process.env.AI_BRAIN_ENABLED !== "true") {
+    //   return NextResponse.json(unavailable, { status: 403 });
+    // }
+    //
+    // Current implementation:
+    if (!(await isBrainEnabled(tenantId))) {
       return NextResponse.json(unavailable, { status: 403 });
     }
 
