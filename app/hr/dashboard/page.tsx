@@ -68,6 +68,7 @@ export default function HRDashboardPage() {
   const totalEmployees = summaryData?.stats?.totalEmployees || 0;
   const activeEmployees = summaryData?.stats?.activeEmployees || 0;
   const onboardingEmployees = summaryData?.stats?.onboardingEmployees || 0;
+  const exitedLast30Days = summaryData?.stats?.exitedLast30Days || 0;
   const presentToday = summaryData?.todayAttendance?.present || 0;
   const onLeaveToday = summaryData?.todayAttendance?.on_leave || 0;
   const todayAttendanceRate = activeEmployees > 0 ? Number(((presentToday / activeEmployees) * 100).toFixed(1)) : 0;
@@ -75,6 +76,7 @@ export default function HRDashboardPage() {
   const monthlyGrossPayroll = summaryData?.payrollSummary?.totalGross || 0;
   const monthlyNetPayroll = summaryData?.payrollSummary?.totalNet || 0;
   const totalDepartments = summaryData?.stats?.totalDepartments || 0;
+  const attritionRate = totalEmployees > 0 ? Number(((exitedLast30Days / totalEmployees) * 100).toFixed(1)) : 0;
 
   const hrStats = {
     totalEmployees,
@@ -86,7 +88,8 @@ export default function HRDashboardPage() {
     pendingLeavesCount,
     monthlyGrossPayroll,
     monthlyNetPayroll,
-    attritionRate: 0,
+    attritionRate,
+    exitedLast30Days,
     totalDepartments,
     openJobRequisitions: 0,
   };
@@ -198,11 +201,11 @@ export default function HRDashboardPage() {
           subtitle={`Gross: ${formatCurrency(hrStats.monthlyGrossPayroll)}`}
         />
         <StatCard
-          title="Annualized Attrition Rate"
+          title="30-Day Attrition Rate"
           value={`${hrStats.attritionRate}%`}
           icon={ShieldCheck}
           accentColor="warning"
-          subtitle={`${hrStats.pendingLeavesCount} leave approvals pending`}
+          subtitle={`${hrStats.pendingLeavesCount} pending approvals · ${hrStats.exitedLast30Days} departed`}
         />
       </div>
 
