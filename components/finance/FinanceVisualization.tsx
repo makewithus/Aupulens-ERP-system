@@ -45,6 +45,7 @@ interface FinanceVisualizationProps {
   defaultChartType?: 'bar' | 'line' | 'pie';
   title?: string;
   className?: string;
+  isDemo?: boolean;
 }
 
 const COLORS = [
@@ -89,6 +90,7 @@ export function FinanceVisualization({
   defaultChartType = 'bar',
   title = 'Data Visualization',
   className = '',
+  isDemo = false,
 }: FinanceVisualizationProps) {
   const { theme } = useThemeStore();
   const isDark = theme !== 'light';
@@ -99,7 +101,7 @@ export function FinanceVisualization({
   const [groupBy, setGroupBy] = useState('day');
 
   const [visualizationData, setVisualizationData] = useState<VisualizationDataPoint[]>(() =>
-    getDemoFinanceData(defaultDataType || availableDataTypes[0]?.value || '', 30)
+    isDemo ? getDemoFinanceData(defaultDataType || availableDataTypes[0]?.value || '', 30) : []
   );
   const [isLoadingViz, setIsLoadingViz] = useState(false);
 
@@ -117,15 +119,18 @@ export function FinanceVisualization({
       if (result.data && result.data.length > 0) {
         setVisualizationData(result.data);
       } else {
-        setVisualizationData(getDemoFinanceData(selectedDataType, parseInt(dateRange) || 30));
+        setVisualizationData(isDemo ? getDemoFinanceData(selectedDataType, parseInt(dateRange) || 30) : []);
       }
     } catch (err) {
-      console.warn('Finance visualization endpoint unavailable, using demonstration seed data:', err);
-      setVisualizationData(getDemoFinanceData(selectedDataType, parseInt(dateRange) || 30));
+      if (isDemo) {
+        setVisualizationData(getDemoFinanceData(selectedDataType, parseInt(dateRange) || 30));
+      } else {
+        setVisualizationData([]);
+      }
     } finally {
       setIsLoadingViz(false);
     }
-  }, [selectedDataType, dateRange, groupBy]);
+  }, [selectedDataType, dateRange, groupBy, isDemo]);
 
   useEffect(() => {
     fetchVisualizationData();
@@ -139,12 +144,13 @@ export function FinanceVisualization({
 
   const displayData = visualizationData.length > 0 
     ? visualizationData 
-    : getDemoFinanceData(selectedDataType, parseInt(dateRange) || 30);
+    : isDemo
+      ? getDemoFinanceData(selectedDataType, parseInt(dateRange) || 30)
+      : [];
 
   return (
     <Card className={cn(
-      "border font-mono transition-colors duration-200",
-      isDark ? "bg-[#0A0A0A] border-[#272727] text-[#F2F2F2] shadow-md" : "bg-white border-[#e5e5e5] text-slate-900 shadow-sm",
+      "border border-border bg-card text-card-foreground shadow-none rounded-none font-mono",
       className
     )}>
       <CardHeader className="space-y-4">
@@ -258,6 +264,11 @@ export function FinanceVisualization({
         {isLoadingViz ? (
           <div className="flex justify-center items-center h-96">
             <Loader2 className="h-8 w-8 animate-spin text-foreground/70" />
+          </div>
+        ) : displayData.length === 0 ? (
+          <div className="flex flex-col items-center justify-center h-[340px] text-muted-foreground border border-dashed border-border p-8">
+            <BarChart3 className="h-10 w-10 mb-2 opacity-40 text-muted-foreground" />
+            <p className="text-sm font-mono text-muted-foreground">No financial data available for this range</p>
           </div>
         ) : (
           <div className="w-full">

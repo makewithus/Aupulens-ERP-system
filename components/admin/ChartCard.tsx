@@ -20,7 +20,7 @@ export function ChartCard({
   return (
     <Card
       className={cn(
-        "overflow-hidden rounded-lg border border-border/40 shadow-none font-mono",
+        "overflow-hidden rounded-none border border-border bg-card shadow-none font-mono",
         className
       )}
     >

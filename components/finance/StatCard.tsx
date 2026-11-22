@@ -13,6 +13,7 @@ interface StatCardProps {
   icon: LucideIcon;
   accentColor?: "primary" | "success" | "warning" | "destructive" | "muted";
   className?: string;
+  subtitle?: string;
 }
 
 const colorClasses = {
@@ -60,6 +61,7 @@ export function StatCard({
   icon: Icon,
   accentColor = "primary",
   className,
+  subtitle,
 }: StatCardProps) {
   const colors = colorClasses[accentColor];
 
@@ -82,6 +84,9 @@ export function StatCard({
             {title}
           </p>
           <p className="text-2xl font-bold text-foreground">{value}</p>
+          {subtitle && (
+            <p className="text-xs text-muted-foreground">{subtitle}</p>
+          )}
           {change && (
             <div className="flex items-center gap-2 mt-1">
               <span

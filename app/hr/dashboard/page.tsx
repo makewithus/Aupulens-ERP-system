@@ -24,6 +24,7 @@ import {
   CalendarCheck,
 } from "lucide-react";
 import { CanvasPieChart } from "@/components/inventory/CanvasCharts";
+import { StatCard } from "@/components/finance/StatCard";
 import { useThemeStore } from "@/store/themeStore";
 import { BRAND_COLORS, BRAND_ACCENT_PALETTE } from "@/lib/constants/brandColors";
 import { cn } from "@/lib/utils";
@@ -136,62 +137,37 @@ export default function HRDashboardPage() {
   };
 
   return (
-    <div className="p-4 sm:p-6 lg:p-8 space-y-8 min-w-0 max-w-full font-mono">
-      {/* Header Bar */}
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 border-b border-border/60 pb-6">
-        <div>
-          <div className="flex items-center gap-2 mb-2">
-            <span className="px-2.5 py-0.5 text-[10px] tracking-wider uppercase font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-              Workforce Intelligence
-            </span>
-            <span className="px-2.5 py-0.5 text-[10px] tracking-wider uppercase font-semibold bg-blue-500/10 text-blue-400 border border-blue-500/20">
-              Attendance 95.4%
-            </span>
-          </div>
-          <h1 className="text-2xl sm:text-3xl md:text-4xl font-extrabold tracking-tight text-foreground">
+    <div className="p-4 sm:p-6 lg:p-8 space-y-6 min-w-0 max-w-full font-mono">
+      {/* Page Header */}
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between pb-6 border-b border-border">
+        <div className="space-y-1">
+          <span className="text-[11px] font-mono uppercase tracking-wider text-muted-foreground">
+            Workforce Intelligence
+          </span>
+          <h1 className="text-3xl font-normal tracking-[-0.05em] text-foreground">
             HR & Workforce Dashboard
           </h1>
-          <p className="text-xs text-muted-foreground mt-1">
+          <p className="text-sm font-mono text-muted-foreground">
             Real-time human capital analytics tracking headcount, daily shift attendance, payroll disbursement, and leave approvals.
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
-          <Button
-            asChild
-            size="sm"
-            className="text-xs font-mono h-9 gap-1.5 bg-[#8AE06C] hover:bg-[#78cf5a] text-[#0A0A0A] font-bold shadow-sm"
-          >
+        <div className="flex flex-wrap items-center gap-2">
+          <Button asChild size="sm">
             <Link href="/hr/employees">
-              <UserPlus className="w-3.5 h-3.5" />
+              <UserPlus className="w-3.5 h-3.5 mr-1" />
               Add Employee
             </Link>
           </Button>
-          <Button
-            asChild
-            variant="outline"
-            size="sm"
-            className={cn(
-              "text-xs font-mono h-9 gap-1.5 border-border/70",
-              isDark ? "bg-[#161616] text-[#F2F2F2] hover:bg-[#272727]" : "bg-white text-zinc-800 hover:bg-zinc-100"
-            )}
-          >
+          <Button asChild variant="outline" size="sm">
             <Link href="/hr/payroll">
-              <DollarSign className="w-3.5 h-3.5" />
+              <DollarSign className="w-3.5 h-3.5 mr-1" />
               Run Payroll
             </Link>
           </Button>
-          <Button
-            asChild
-            variant="outline"
-            size="sm"
-            className={cn(
-              "text-xs font-mono h-9 gap-1.5 border-border/70",
-              isDark ? "bg-[#161616] text-[#F2F2F2] hover:bg-[#272727]" : "bg-white text-zinc-800 hover:bg-zinc-100"
-            )}
-          >
+          <Button asChild variant="outline" size="sm">
             <Link href="/hr/leave">
-              <Calendar className="w-3.5 h-3.5" />
+              <Calendar className="w-3.5 h-3.5 mr-1" />
               Leave Approvals
             </Link>
           </Button>
@@ -200,110 +176,41 @@ export default function HRDashboardPage() {
 
       {/* 4 Primary HR KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {/* Card 1: Total Headcount */}
-        <Card
-          className={cn(
-            "border border-border/60 shadow-sm",
-            isDark ? "bg-[#161616]" : "bg-card"
-          )}
-        >
-          <CardContent className="p-5">
-            <div className="flex items-center justify-between text-muted-foreground text-xs mb-2">
-              <span>Total Workforce</span>
-              <span className="p-1.5 bg-blue-500/10 text-blue-400 rounded border border-blue-500/20">
-                <Users className="w-4 h-4" />
-              </span>
-            </div>
-            <div className="text-2xl font-black tracking-tight text-foreground">
-              {hrStats.totalEmployees} Team Members
-            </div>
-            <div className="flex items-center gap-1.5 mt-2 text-[11px] text-blue-400 font-semibold">
-              <TrendingUp className="w-3.5 h-3.5" />
-              <span>{hrStats.onboardingEmployees} currently onboarding</span>
-            </div>
-          </CardContent>
-        </Card>
-
-        {/* Card 2: Today's Attendance */}
-        <Card
-          className={cn(
-            "border border-border/60 shadow-sm",
-            isDark ? "bg-[#161616]" : "bg-card"
-          )}
-        >
-          <CardContent className="p-5">
-            <div className="flex items-center justify-between text-muted-foreground text-xs mb-2">
-              <span>Today&apos;s Attendance Rate</span>
-              <span className="p-1.5 bg-emerald-500/10 text-emerald-400 rounded border border-emerald-500/20">
-                <CalendarCheck className="w-4 h-4" />
-              </span>
-            </div>
-            <div className="text-2xl font-black tracking-tight text-emerald-400">
-              {hrStats.todayAttendanceRate}%
-            </div>
-            <div className="flex items-center gap-1.5 mt-2 text-[11px] text-emerald-400 font-semibold">
-              <span>{hrStats.presentToday} checked in • {hrStats.onLeaveToday} on leave</span>
-            </div>
-          </CardContent>
-        </Card>
-
-        {/* Card 3: Monthly Net Payroll */}
-        <Card
-          className={cn(
-            "border border-border/60 shadow-sm",
-            isDark ? "bg-[#161616]" : "bg-card"
-          )}
-        >
-          <CardContent className="p-5">
-            <div className="flex items-center justify-between text-muted-foreground text-xs mb-2">
-              <span>Monthly Payroll Disbursement</span>
-              <span className="p-1.5 bg-purple-500/10 text-purple-400 rounded border border-purple-500/20">
-                <DollarSign className="w-4 h-4" />
-              </span>
-            </div>
-            <div className="text-2xl font-black tracking-tight text-foreground">
-              {formatCurrency(hrStats.monthlyNetPayroll)}
-            </div>
-            <div className="flex items-center gap-1.5 mt-2 text-[11px] text-purple-400 font-semibold">
-              <span>Gross: {formatCurrency(hrStats.monthlyGrossPayroll)}</span>
-            </div>
-          </CardContent>
-        </Card>
-
-        {/* Card 4: Low Attrition & Approvals */}
-        <Card
-          className={cn(
-            "border border-border/60 shadow-sm",
-            isDark ? "bg-[#161616]" : "bg-card"
-          )}
-        >
-          <CardContent className="p-5">
-            <div className="flex items-center justify-between text-muted-foreground text-xs mb-2">
-              <span>Annualized Attrition Rate</span>
-              <span className="p-1.5 bg-yellow-500/10 text-yellow-400 rounded border border-yellow-500/20">
-                <ShieldCheck className="w-4 h-4" />
-              </span>
-            </div>
-            <div className="text-2xl font-black tracking-tight text-foreground">
-              {hrStats.attritionRate}%
-            </div>
-            <div className="flex items-center gap-1.5 mt-2 text-[11px] text-yellow-500 font-semibold">
-              <span>{hrStats.pendingLeavesCount} leave approvals pending</span>
-            </div>
-          </CardContent>
-        </Card>
+        <StatCard
+          title="Total Workforce"
+          value={`${hrStats.totalEmployees} Members`}
+          icon={Users}
+          accentColor="primary"
+          subtitle={`${hrStats.onboardingEmployees} currently onboarding`}
+        />
+        <StatCard
+          title="Today's Attendance Rate"
+          value={`${hrStats.todayAttendanceRate}%`}
+          icon={CalendarCheck}
+          accentColor="success"
+          subtitle={`${hrStats.presentToday} checked in · ${hrStats.onLeaveToday} on leave`}
+        />
+        <StatCard
+          title="Monthly Payroll Disbursement"
+          value={formatCurrency(hrStats.monthlyNetPayroll)}
+          icon={DollarSign}
+          accentColor="primary"
+          subtitle={`Gross: ${formatCurrency(hrStats.monthlyGrossPayroll)}`}
+        />
+        <StatCard
+          title="Annualized Attrition Rate"
+          value={`${hrStats.attritionRate}%`}
+          icon={ShieldCheck}
+          accentColor="warning"
+          subtitle={`${hrStats.pendingLeavesCount} leave approvals pending`}
+        />
       </div>
 
       {/* Section 2: Operational Flow & Headcount by Department */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Quick Actions & Operational Controls */}
         <div className="lg:col-span-7">
-          <Card
-            className={cn(
-              "border border-border/60 shadow-sm h-full flex flex-col justify-between",
-              isDark ? "bg-[#161616]" : "bg-card"
-            )}
-          >
+          <Card className="border border-border shadow-none rounded-none h-full flex flex-col justify-between bg-card">
             <CardHeader className="p-5 border-b border-border/60">
               <CardTitle className="text-base font-bold">Quick Operations & Actions</CardTitle>
               <p className="text-xs text-muted-foreground mt-0.5">
@@ -380,7 +287,7 @@ export default function HRDashboardPage() {
               {/* Attendance Velocity Banner linking to HR Reports */}
               <div className="p-3.5 border border-border/40 bg-muted/10 flex items-center justify-between gap-3 mt-2">
                 <div className="flex items-center gap-2.5">
-                  <span className="w-2 h-2 rounded-full bg-[#8AE06C] animate-pulse shrink-0" />
+                  <span className="w-2 h-2 rounded-full bg-positive animate-pulse shrink-0" />
                   <div className="text-xs">
                     <span className="font-semibold text-foreground">Shift Attendance Velocity: </span>
                     <span className="text-muted-foreground">Daily check-ins & overtime metrics visualized.</span>
@@ -398,12 +305,7 @@ export default function HRDashboardPage() {
 
         {/* Headcount by Department Donut (CanvasPieChart with Top 5 Pagination) */}
         <div className="lg:col-span-5">
-          <Card
-            className={cn(
-              "border border-border/60 shadow-sm h-full flex flex-col justify-between",
-              isDark ? "bg-[#161616]" : "bg-card"
-            )}
-          >
+          <Card className="border border-border shadow-none rounded-none h-full flex flex-col justify-between bg-card">
             <CardHeader className="p-5 border-b border-border/60 flex flex-row items-center justify-between">
               <div>
                 <CardTitle className="text-base font-bold">
@@ -439,12 +341,7 @@ export default function HRDashboardPage() {
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Pending Leave Approvals */}
         <div className="lg:col-span-6">
-          <Card
-            className={cn(
-              "border border-border/60 shadow-sm h-full",
-              isDark ? "bg-[#161616]" : "bg-card"
-            )}
-          >
+          <Card className="border border-border shadow-none rounded-none h-full bg-card">
             <CardHeader className="p-5 border-b border-border/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <CardTitle className="text-base font-bold flex items-center gap-2">
@@ -518,16 +415,11 @@ export default function HRDashboardPage() {
 
         {/* Recent Onboardings Queue */}
         <div className="lg:col-span-6">
-          <Card
-            className={cn(
-              "border border-border/60 shadow-sm h-full",
-              isDark ? "bg-[#161616]" : "bg-card"
-            )}
-          >
+          <Card className="border border-border shadow-none rounded-none h-full bg-card">
             <CardHeader className="p-5 border-b border-border/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <CardTitle className="text-base font-bold flex items-center gap-2">
-                  <UserPlus className="w-4 h-4 text-[#8AE06C]" /> Recent Hires & Onboarding Pipeline
+                  <UserPlus className="w-4 h-4 text-positive" /> Recent Hires & Onboarding Pipeline
                 </CardTitle>
                 <p className="text-xs text-muted-foreground mt-0.5">
                   New talent joined across enterprise departments within the last 14 days.

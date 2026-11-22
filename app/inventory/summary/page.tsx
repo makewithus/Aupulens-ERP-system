@@ -6,24 +6,20 @@ import { useSession, signOut } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import { DashboardLayout } from "@/components/dashboard/DashboardLayout";
 import { inventorySidebarConfig } from "@/config/sidebar/inventory";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
-  TrendingUp,
-  TrendingDown,
   Package,
   AlertCircle,
-  ShoppingCart,
   Warehouse,
-  ArrowUpRight,
+  ArrowRight,
+  Boxes,
+  Truck,
+  Factory,
 } from "lucide-react";
 import {
   StatsRowSkeleton,
-  TableSkeleton,
   FullPageLoadingSkeleton,
 } from "@/components/ui/loading-skeletons";
-import { AIAssistantWidget } from "@/components/dashboard/AIAssistantWidget";
-import { StatCard } from "@/components/admin/StatCard";
-import { UsersGraph } from "@/components/admin/graphics/UsersGraph";
+import { StatCard as FinanceStatCard } from "@/components/finance/StatCard";
 
 interface InventorySummary {
   totalItems: {
@@ -90,12 +86,6 @@ export default function InventorySummaryPage() {
     return `₹${value.toLocaleString("en-IN")}`;
   };
 
-  const formatPercentage = (change?: number) => {
-    const value = typeof change === "number" && !isNaN(change) ? change : 0;
-    const sign = value >= 0 ? "+" : "";
-    return `${sign}${value.toFixed(1)}%`;
-  };
-
   if (status === "loading" || status === "unauthenticated") {
     return <FullPageLoadingSkeleton />;
   }
@@ -117,15 +107,22 @@ export default function InventorySummaryPage() {
       onRefresh={fetchSummary}
       profilePath="/inventory/profile"
     >
-      <div className="p-4 sm:p-6 lg:p-8 space-y-6 min-w-0 max-w-full">
-        <div>
-          <h1 className="text-2xl sm:text-4xl md:text-[56px] font-black tracking-tighter text-primary break-words">
-            Inventory Summary
-          </h1>
+      <div className="space-y-8 font-mono min-w-0 max-w-full">
+        {/* Header Section (UI Kit Pattern) */}
+        <div className="flex flex-col gap-4 border-b border-border pb-6 sm:flex-row sm:items-end sm:justify-between">
+          <div>
+            <p className="font-mono text-[11px] uppercase text-muted-foreground">Inventory · Overview</p>
+            <h1 className="mt-1 font-sans text-3xl tracking-[-0.05em] text-foreground">
+              Inventory Summary
+            </h1>
+            <p className="mt-1 font-mono text-sm text-muted-foreground">
+              Real-time stock valuation, catalog volume, and warehouse operations.
+            </p>
+          </div>
         </div>
 
         {error && (
-          <div className="p-4 text-sm text-destructive bg-destructive/10 rounded-none">
+          <div className="border border-(--negative)/40 bg-card p-4 font-mono text-sm text-(--negative-text)">
             {error}
           </div>
         )}
@@ -134,74 +131,96 @@ export default function InventorySummaryPage() {
           <StatsRowSkeleton count={3} />
         ) : summary ? (
           <>
-            <div className="grid grid-cols-1 gap-1 md:grid-cols-3">
-              <StatCard
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+              <FinanceStatCard
                 title="Total Items"
                 value={summary.totalItems?.current.toLocaleString()}
-                visual={<UsersGraph/>}
+                icon={Boxes}
                 subtitle="Products in inventory"
+                accentColor="primary"
               />
 
-              <StatCard
-                title="Inventory Value"
+              <FinanceStatCard
+                title="Inventory Valuation"
                 value={formatCurrency(summary.totalValue?.current)}
+                icon={Warehouse}
                 subtitle="Based on standard cost"
-                visual={<UsersGraph/>}
+                accentColor="success"
               />
 
-              <StatCard
-                title="Low Stock"
+              <FinanceStatCard
+                title="Low Stock SKUs"
                 value={summary.lowStock?.current}
-                subtitle="Below threshold"
-                visual={<UsersGraph/>}
+                icon={AlertCircle}
+                subtitle="Below reorder threshold"
+                accentColor={summary.lowStock?.current > 0 ? "destructive" : "muted"}
               />
             </div>
 
             {/* Operations Metrics */}
-            <h2 className="mt-6 text-xl sm:text-[30px] font-medium tracking-[-0.05em]">
-              Operations
-            </h2>
-
-            <div className="grid grid-cols-1 gap-1 md:grid-cols-3">
-              <div onClick={() => router.push("/inventory/operations/receipts")}>
-                <StatCard
-                  className="cursor-pointer hover:bg-muted/20"
-                  title="Receipts"
-                  value={summary.operations?.receipts}
-                  subtitle="Awaiting processing"
-                  rightContent={
-                    <ArrowUpRight className="h-4 w-4 text-muted-foreground/40 transition-transform duration-300 group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
-                  }
-                />
+            <div className="space-y-4 pt-2">
+              <div className="border-b border-border pb-2">
+                <h2 className="font-sans text-xl tracking-[-0.05em] text-foreground">
+                  Warehouse Operations
+                </h2>
+                <p className="font-mono text-xs text-muted-foreground mt-0.5">
+                  Goods intake, customer dispatch dispatches, and work order assembly queues.
+                </p>
               </div>
 
-              <div onClick={() => router.push("/inventory/operations/deliveries")}>
-                <StatCard
-                  className="cursor-pointer hover:bg-muted/20"
-                  title="Deliveries"
-                  value={summary.operations?.deliveries}
-                  subtitle="Ready for dispatch"
-                  rightContent={
-                    <ArrowUpRight className="h-4 w-4 text-muted-foreground/40 transition-transform duration-300 group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
-                  }
-                />
-              </div>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                <div
+                  onClick={() => router.push("/inventory/operations/receipts")}
+                  className="cursor-pointer border border-border bg-card p-5 transition-colors hover:bg-muted/40"
+                >
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <p className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">Receipts (GRN)</p>
+                      <p className="font-sans text-2xl font-medium tracking-tight mt-1 text-foreground">
+                        {summary.operations?.receipts ?? 0}
+                      </p>
+                      <p className="font-mono text-xs text-muted-foreground mt-1">Awaiting processing</p>
+                    </div>
+                    <ArrowRight className="h-4 w-4 text-muted-foreground" />
+                  </div>
+                </div>
 
-              <div onClick={() => router.push("/inventory/operations/manufacturing")}>
-                <StatCard
-                  className="cursor-pointer hover:bg-muted/20"
-                  title="Manufacturing"
-                  value={summary.operations?.manufacturing}
-                  subtitle="Orders awaiting production"
-                  rightContent={
-                    <ArrowUpRight className="h-4 w-4 text-muted-foreground/40 transition-transform duration-300 group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
-                  }
-                />
+                <div
+                  onClick={() => router.push("/inventory/operations/deliveries")}
+                  className="cursor-pointer border border-border bg-card p-5 transition-colors hover:bg-muted/40"
+                >
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <p className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">Deliveries</p>
+                      <p className="font-sans text-2xl font-medium tracking-tight mt-1 text-foreground">
+                        {summary.operations?.deliveries ?? 0}
+                      </p>
+                      <p className="font-mono text-xs text-muted-foreground mt-1">Ready for dispatch</p>
+                    </div>
+                    <ArrowRight className="h-4 w-4 text-muted-foreground" />
+                  </div>
+                </div>
+
+                <div
+                  onClick={() => router.push("/inventory/operations/manufacturing")}
+                  className="cursor-pointer border border-border bg-card p-5 transition-colors hover:bg-muted/40"
+                >
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <p className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">Manufacturing</p>
+                      <p className="font-sans text-2xl font-medium tracking-tight mt-1 text-foreground">
+                        {summary.operations?.manufacturing ?? 0}
+                      </p>
+                      <p className="font-mono text-xs text-muted-foreground mt-1">Orders in production</p>
+                    </div>
+                    <ArrowRight className="h-4 w-4 text-muted-foreground" />
+                  </div>
+                </div>
               </div>
             </div>
           </>
         ) : (
-          <div className="text-center py-12 text-muted-foreground">
+          <div className="text-center py-12 font-mono text-xs text-muted-foreground">
             No inventory data available
           </div>
         )}

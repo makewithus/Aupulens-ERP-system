@@ -120,31 +120,34 @@ export default function ManufacturingDashboard() {
     >
       <div className="p-4 sm:p-6 lg:p-8 space-y-6 min-w-0 max-w-full">
         {/* Page Header */}
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between pb-6 border-b border-border/40">
-          <div className="space-y-2">
-            <h1 className="text-2xl sm:text-4xl md:text-[56px] font-black tracking-tighter text-primary break-words leading-none">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between pb-6 border-b border-border">
+          <div className="space-y-1">
+            <span className="text-[11px] font-mono uppercase tracking-wider text-muted-foreground">
+              Shop Floor & Production
+            </span>
+            <h1 className="text-3xl font-normal tracking-[-0.05em] text-foreground">
               Manufacturing Operations
             </h1>
-            <p className="text-xs text-muted-foreground">
+            <p className="text-sm font-mono text-muted-foreground">
               Real-time shop floor execution, production order throughput, line utilization, and quality assurance.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <Button asChild size="sm" className="h-9 gap-1.5 font-bold shadow-sm">
+            <Button asChild size="sm">
               <Link href="/manufacturing/manufacturing">
-                <Plus className="w-3.5 h-3.5" />
+                <Plus className="w-3.5 h-3.5 mr-1" />
                 New Production Order
               </Link>
             </Button>
-            <Button asChild variant="outline" size="sm" className="h-9 gap-1.5 border-border/60">
+            <Button asChild variant="outline" size="sm">
               <Link href="/manufacturing/bom">
-                <FileText className="w-3.5 h-3.5" />
+                <FileText className="w-3.5 h-3.5 mr-1" />
                 Configure BoM
               </Link>
             </Button>
-            <Button asChild variant="outline" size="sm" className="h-9 gap-1.5 border-border/60">
+            <Button asChild variant="outline" size="sm">
               <Link href="/manufacturing/reports">
-                <BarChart3 className="w-3.5 h-3.5" />
+                <BarChart3 className="w-3.5 h-3.5 mr-1" />
                 Production Reports
               </Link>
             </Button>

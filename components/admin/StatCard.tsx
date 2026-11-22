@@ -50,19 +50,19 @@ export function StatCard({
   return (
     <Card
       className={cn(
-        "group overflow-hidden border-0 shadow-none transition-all duration-500",
+        "group overflow-hidden rounded-none border border-border bg-card shadow-none transition-all duration-300",
         className
       )}
     >
       <CardContent className="p-4 sm:p-6 relative">
         <div className="flex items-start justify-between gap-3 sm:gap-4 relative z-10">
-          <div className="min-w-0 flex-1 space-y-2 sm:space-y-4">
-            <p className="font-mono text-[11px] text-muted-foreground">
+          <div className="min-w-0 flex-1 space-y-2 sm:space-y-3">
+            <p className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
               {title}
             </p>
 
             <h2 className={cn(
-              "font-sans tabular-nums font-bold leading-none tracking-tighter transition-opacity duration-500 group-hover:opacity-80",
+              "font-sans tabular-nums font-medium leading-none tracking-[-0.05em] text-foreground transition-opacity duration-300 group-hover:opacity-80",
               valueSize,
             )}>
               {value}

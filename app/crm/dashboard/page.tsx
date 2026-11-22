@@ -98,46 +98,49 @@ export default function CRMDashboardPage() {
   return (
     <div className="p-4 sm:p-6 lg:p-8 space-y-6 max-w-7xl mx-auto">
       {/* Page Header */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between pb-6 border-b border-border/40">
-        <div className="space-y-2">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between pb-6 border-b border-border">
+        <div className="space-y-1">
           <div className="flex items-center gap-2">
-            <span className="px-2 py-0.5 text-[10px] tracking-wider uppercase font-mono font-semibold bg-blue-500/10 text-blue-400 border border-blue-500/20">
+            <span className="text-[11px] font-mono uppercase tracking-wider text-muted-foreground">
               Customer Intelligence
             </span>
-            <span className="px-2 py-0.5 text-[10px] tracking-wider uppercase font-mono font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+            <span className="text-[11px] font-mono uppercase tracking-wider text-muted-foreground/60">
+              ·
+            </span>
+            <span className="text-[11px] font-mono uppercase tracking-wider text-positive">
               Retention {retentionRate > 0 ? `${retentionRate}%` : "100%"}
             </span>
           </div>
-          <h1 className="text-2xl sm:text-4xl md:text-[56px] font-black tracking-tighter text-primary break-words leading-none">
+          <h1 className="text-3xl font-normal tracking-[-0.05em] text-foreground">
             CRM Executive Dashboard
           </h1>
-          <p className="text-xs text-muted-foreground">
+          <p className="text-sm font-mono text-muted-foreground">
             Enterprise customer telemetry tracking relationship pipeline velocity, win ratios, account health, and renewal security.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <Button asChild size="sm" className="h-9 gap-1.5 font-bold shadow-sm">
+          <Button asChild size="sm">
             <Link href="/crm/opportunities">
-              <Plus className="w-3.5 h-3.5" />
+              <Plus className="w-3.5 h-3.5 mr-1" />
               New Opportunity
             </Link>
           </Button>
-          <Button asChild variant="outline" size="sm" className="h-9 gap-1.5 border-border/60">
+          <Button asChild variant="outline" size="sm">
             <Link href="/crm/leads">
-              <Users className="w-3.5 h-3.5" />
+              <Users className="w-3.5 h-3.5 mr-1" />
               Lead Pipeline
             </Link>
           </Button>
-          <Button asChild variant="outline" size="sm" className="h-9 gap-1.5 border-border/60">
+          <Button asChild variant="outline" size="sm">
             <Link href="/crm/contracts">
-              <Calendar className="w-3.5 h-3.5" />
+              <Calendar className="w-3.5 h-3.5 mr-1" />
               Manage Renewals
             </Link>
           </Button>
-          <Button asChild variant="outline" size="sm" className="h-9 gap-1.5 border-border/60">
+          <Button asChild variant="outline" size="sm">
             <Link href="/crm/reports">
-              <BarChart3 className="w-3.5 h-3.5" />
+              <BarChart3 className="w-3.5 h-3.5 mr-1" />
               CRM Reports
             </Link>
           </Button>

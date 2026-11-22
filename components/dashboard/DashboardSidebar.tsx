@@ -119,7 +119,7 @@ export function DashboardSidebar({
         ) : sections.map((section, sectionIndex) => (
           <div key={sectionIndex} className="w-full flex flex-col gap-1 px-2">
             {section.title && !isCollapsed && (
-              <div className="mb-3 mt-4 first:mt-1 px-6 font-mono text-[10px] uppercase leading-none tracking-[0.32em] text-muted-foreground">
+              <div className="mb-2 mt-3 first:mt-1 px-4 font-mono text-[10px] uppercase leading-none tracking-normal text-tertiary-foreground">
                 {section.title}
               </div>
             )}
@@ -132,16 +132,18 @@ export function DashboardSidebar({
                   key={item.href}
                   href={item.disabled ? "#" : item.href}
                   prefetch={true}
+                  aria-current={isActive ? "page" : undefined}
                   className={cn(
-                    "group flex items-center transition-all duration-300",
-                    isCollapsed ? "justify-center py-3" : "gap-3 px-6 py-2.5",
+                    "group flex items-center transition-colors duration-150 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+                    isCollapsed ? "justify-center py-3" : "gap-3 px-4 py-2",
+                    isActive ? "bg-accent" : "hover:bg-accent/50",
                     item.disabled && "pointer-events-none opacity-40"
                   )}
                   title={isCollapsed ? item.title : undefined}
                 >
                   <Icon
                     className={cn(
-                      "h-4 w-4 transition-all duration-300 shrink-0",
+                      "h-4 w-4 transition-colors duration-150 shrink-0",
                       isActive
                         ? "text-foreground opacity-100"
                         : "text-muted-foreground group-hover:text-foreground"
@@ -149,25 +151,16 @@ export function DashboardSidebar({
                   />
 
                   {!isCollapsed && (
-                    <div className="flex flex-col">
+                    <div className="flex min-w-0 flex-col">
                       <span
                         className={cn(
-                          "relative w-fit max-w-[13rem] text-[25px] leading-[0.98] tracking-[-0.055em] transition-colors duration-300",
+                          "truncate font-mono text-[13px] leading-5 transition-colors duration-150",
                           isActive
-                            ? "text-foreground"
+                            ? "font-medium text-foreground"
                             : "text-muted-foreground group-hover:text-foreground"
                         )}
                       >
                         {item.title}
-
-                        <span
-                          className={cn(
-                            "absolute -bottom-2 left-0 h-0.5 bg-current transition-all duration-300",
-                            isActive
-                              ? "w-full opacity-100"
-                              : "w-0 group-hover:w-full opacity-40"
-                          )}
-                        />
                       </span>
 
                       {item.badge && (
@@ -183,7 +176,7 @@ export function DashboardSidebar({
               );
             })}
             {sectionIndex < sections.length - 1 && (
-              <Separator className="my-7 bg-border/80" />
+              <Separator className="my-3 bg-border/80" />
             )}
           </div>
         ))}

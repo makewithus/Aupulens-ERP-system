@@ -13,16 +13,15 @@ import {
   Truck,
   Users,
   PlusCircle,
-  Activity,
+  RefreshCw,
   ArrowRight,
+  DollarSign,
+  ShoppingCart,
+  FileText,
 } from "lucide-react";
 import { StatsRowSkeleton, FullPageLoadingSkeleton } from "@/components/ui/loading-skeletons";
 import { SalesVisualization } from "@/components/sales/SalesVisualization";
-import { useToast } from "@/components/ui/toast";
-import { StatCard } from "@/components/admin/StatCard";
-import { UsersGraph } from "@/components/admin/graphics/UsersGraph";
-import { ActivePulse } from "@/components/admin/graphics/ActivePulse";
-import { InactiveOrbit } from "@/components/admin/graphics/InactiveOrbit";
+import { StatCard as FinanceStatCard } from "@/components/finance/StatCard";
 
 interface SalesSummary {
   totalOrders: number;
@@ -39,7 +38,6 @@ interface SalesSummary {
 export default function SalesSummaryPage() {
   const { data: session, status } = useSession();
   const router = useRouter();
-  const { toast } = useToast();
   const [summary, setSummary] = useState<SalesSummary | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState("");
@@ -81,7 +79,7 @@ export default function SalesSummaryPage() {
     return <FullPageLoadingSkeleton />;
   }
 
-  if (isLoading) {
+  if (isLoading && !summary) {
     return (
       <DashboardLayout
         sidebarSections={salesSidebarConfig}
@@ -98,12 +96,7 @@ export default function SalesSummaryPage() {
         onSignOut={() => signOut({ callbackUrl: "/auth/sales" })}
       >
         <div className="space-y-6">
-          <div className="space-y-2">
-            <div className="h-8 w-48 bg-muted animate-pulse rounded" />
-            <div className="h-4 w-96 bg-muted animate-pulse rounded" />
-          </div>
           <StatsRowSkeleton count={4} />
-          <div className="h-96 w-full bg-muted animate-pulse rounded-xl" />
         </div>
       </DashboardLayout>
     );
@@ -126,11 +119,12 @@ export default function SalesSummaryPage() {
       onSignOut={() => signOut({ callbackUrl: "/auth/sales" })}
       onRefresh={fetchSummary}
     >
-      <div className="space-y-6">
-        {/* Header Section */}
-        <div className="flex flex-col md:flex-row md:items-end justify-between gap-6">
-          <div className="space-y-1">
-            <h1 className="text-4xl md:text-[56px] font-black tracking-tighter text-primary">
+      <div className="space-y-8 font-mono min-w-0 max-w-full">
+        {/* Header Section (UI Kit Pattern) */}
+        <div className="flex flex-col gap-4 border-b border-border pb-6 sm:flex-row sm:items-end sm:justify-between">
+          <div>
+            <p className="font-mono text-[11px] uppercase text-muted-foreground">Sales · Executive Overview</p>
+            <h1 className="mt-1 font-sans text-3xl tracking-[-0.05em] text-foreground">
               Good{" "}
               {new Date().getHours() < 12
                 ? "Morning"
@@ -139,8 +133,8 @@ export default function SalesSummaryPage() {
                   : "Evening"}
               , {session?.user?.name?.split(" ")[0] || "Team"}
             </h1>
-            <p className="text-muted-foreground text-sm">
-              Here is your sales performance overview for{" "}
+            <p className="mt-1 font-mono text-sm text-muted-foreground">
+              Sales performance overview for{" "}
               {new Date().toLocaleDateString("en-US", {
                 weekday: "long",
                 month: "long",
@@ -149,94 +143,106 @@ export default function SalesSummaryPage() {
               .
             </p>
           </div>
-          <Button
-            onClick={fetchSummary}
-            className="none-xl h-11 px-6 text-primary bg-tertiary border-secondary border-1 transition-all hover:bg-muted font-mono text-[12px] uppercase tracking-wider rounded-none cursor-pointer"
-          >
-            <Activity className="w-4 h-4 mr-2" />
-            Refresh Data
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              onClick={fetchSummary}
+              variant="outline"
+              size="sm"
+            >
+              <RefreshCw className="w-4 h-4 mr-1.5" />
+              Refresh Data
+            </Button>
+          </div>
         </div>
 
         {error && (
-          <div className="p-4 font-mono text-[11px] uppercase tracking-wider text-destructive bg-destructive/10 border border-destructive/20">
+          <div className="border border-(--negative)/40 bg-card p-4 font-mono text-sm text-(--negative-text)">
             {error}
           </div>
         )}
 
         {/* Stats Grid */}
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-1">
-          <StatCard
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <FinanceStatCard
             title="Total Revenue (30d)"
             value={`₹${summary?.totalRevenue?.toLocaleString("en-IN") ?? 0}`}
-            visual={<UsersGraph />}
-            subtitle={formatTrend(summary?.trends?.revenue)}
+            icon={DollarSign}
+            change={summary?.trends?.revenue !== undefined ? {
+              value: formatTrend(summary?.trends?.revenue) || "0%",
+              isPositive: (summary?.trends?.revenue || 0) >= 0,
+            } : undefined}
+            accentColor="success"
           />
-          <StatCard
+          <FinanceStatCard
             title="Orders (30d)"
             value={summary?.totalOrders ?? 0}
-            visual={<ActivePulse />}
-            subtitle={formatTrend(summary?.trends?.orders)}
+            icon={ShoppingCart}
+            change={summary?.trends?.orders !== undefined ? {
+              value: formatTrend(summary?.trends?.orders) || "0%",
+              isPositive: (summary?.trends?.orders || 0) >= 0,
+            } : undefined}
+            accentColor="primary"
           />
-          <StatCard
+          <FinanceStatCard
             title="Quotations (30d)"
             value={summary?.totalQuotations ?? 0}
-            visual={<UsersGraph />}
-            subtitle={formatTrend(summary?.trends?.quotations)}
+            icon={FileText}
+            change={summary?.trends?.quotations !== undefined ? {
+              value: formatTrend(summary?.trends?.quotations) || "0%",
+              isPositive: (summary?.trends?.quotations || 0) >= 0,
+            } : undefined}
+            accentColor="warning"
           />
-          <StatCard
+          <FinanceStatCard
             title="Deliveries Pending"
             value={summary?.deliveriesPending ?? 0}
-            visual={<InactiveOrbit />}
+            icon={Truck}
+            accentColor="muted"
           />
         </div>
 
-        <div className="space-y-1">
+        <div className="space-y-6">
           {/* Quick Actions Row */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-1">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             {[
               { title: "Create Quotation", description: "Draft a new proposal", icon: PlusCircle, href: "/sales/quotations" },
               { title: "New Customer", description: "Register a new client", icon: Users, href: "/sales/customers" },
               { title: "Process Delivery", description: "Manage logistics", icon: Truck, href: "/sales/delivery-challans" },
             ].map((action) => (
               <Link key={action.title} href={action.href}>
-                <Card className="group overflow-hidden border border-border/40 shadow-none rounded-none bg-background p-6 h-full transition-all duration-300 hover:border-primary/40">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-3">
-                      <action.icon className="h-5 w-5 text-muted-foreground" />
-                      <div>
-                        <p className="text-sm font-medium text-foreground">{action.title}</p>
-                        <p className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground mt-0.5">{action.description}</p>
-                      </div>
+                <div className="group border border-border bg-card p-5 h-full transition-colors hover:bg-muted/40 flex items-center justify-between">
+                  <div className="flex items-center gap-3">
+                    <action.icon className="h-5 w-5 text-muted-foreground" />
+                    <div>
+                      <p className="font-sans text-sm font-medium text-foreground">{action.title}</p>
+                      <p className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground mt-0.5">{action.description}</p>
                     </div>
-                    <ArrowRight className="h-4 w-4 text-muted-foreground/40 transition-transform duration-300 group-hover:translate-x-1" />
                   </div>
-                </Card>
+                  <ArrowRight className="h-4 w-4 text-muted-foreground transition-transform group-hover:translate-x-1" />
+                </div>
               </Link>
             ))}
           </div>
 
           {/* Main Chart Section */}
-          <Card className="border border-border/40 shadow-none rounded-none overflow-hidden">
-            <div className="p-1">
-              <SalesVisualization
-                title="Sales Performance Overview"
-                availableDataTypes={[
-                  { value: "orders_trend", label: "Orders Trend" },
-                  { value: "revenue_trend", label: "Revenue Trend" },
-                  {
-                    value: "quotation_to_order",
-                    label: "Orders vs Quotations",
-                  },
-                  {
-                    value: "status_breakdown",
-                    label: "Order Status Breakdown",
-                  },
-                ]}
-                defaultDataType="orders_trend"
-              />
-            </div>
-          </Card>
+          <div className="border border-border bg-card p-4">
+            <SalesVisualization
+              title="Sales Performance Overview"
+              availableDataTypes={[
+                { value: "orders_trend", label: "Orders Trend" },
+                { value: "revenue_trend", label: "Revenue Trend" },
+                {
+                  value: "quotation_to_order",
+                  label: "Orders vs Quotations",
+                },
+                {
+                  value: "status_breakdown",
+                  label: "Order Status Breakdown",
+                },
+              ]}
+              defaultDataType="orders_trend"
+            />
+          </div>
         </div>
       </div>
     </DashboardLayout>

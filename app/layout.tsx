@@ -39,7 +39,7 @@ export default async function RootLayout({
           }}
         />
       </head>
-      <body className={`${roboto.variable} ${robotoMono.variable} font-sans antialiased`}>
+      <body className={`${roboto.variable} ${robotoMono.variable} font-mono antialiased`}>
         <SessionProvider session={session} refetchOnWindowFocus={false}>
           <ThemeProvider>
             <ToastRoot>

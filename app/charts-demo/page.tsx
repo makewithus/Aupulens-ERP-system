@@ -368,6 +368,7 @@ export default function ChartsDemoPage() {
             defaultDataType="revenue-expenses"
             defaultChartType="bar"
             title="Finance Operational Analytics"
+            isDemo={true}
           />
         </section>
       </main>

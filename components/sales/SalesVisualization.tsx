@@ -14,51 +14,6 @@ interface SalesVisualizationProps {
   className?: string;
 }
 
-// ── Organic looking wave dummy data generators when DB is empty ──
-const getDummyData = (type: string, dateRangeStr: string) => {
-  const days = Number(dateRangeStr) || 30;
-  const data: any[] = [];
-
-  if (type.includes("status_breakdown") || type.includes("status")) {
-    return [
-      { name: "Draft", value: 18 },
-      { name: "Sent", value: 32 },
-      { name: "Posted", value: 76 },
-      { name: "Closed", value: 44 },
-      { name: "Cancelled", value: 9 },
-    ];
-  }
-
-  const from = new Date();
-  from.setDate(from.getDate() - days);
-
-  let seed = 1337;
-  function rng() {
-    seed = (seed * 16807 + 0) % 2147483647;
-    return (seed - 1) / 2147483646;
-  }
-
-  for (let i = 0; i <= days; i++) {
-    const d = new Date(from);
-    d.setDate(from.getDate() + i);
-    const dateStr = d.toISOString().slice(0, 10);
-
-    const cycle = Math.sin((i / days) * Math.PI * 2.5);
-    const baseOrders = Math.round(18 + cycle * 8 + rng() * 10);
-    const baseQuotations = Math.round(26 + cycle * 12 + rng() * 14);
-    const baseRevenue = Math.round(160000 + cycle * 60000 + rng() * 80000);
-
-    data.push({
-      date: dateStr,
-      orders: Math.max(2, baseOrders),
-      quotations: Math.max(4, baseQuotations),
-      revenue: Math.max(10000, baseRevenue),
-    });
-  }
-
-  return data;
-};
-
 const months = [
   "Jan",
   "Feb",
@@ -120,18 +75,16 @@ export function SalesVisualization({
       if (!res.ok) throw new Error("Failed to fetch visualization data");
       const result = await res.json();
       if (!result.data || result.data.length === 0) {
-        const dummy = getDummyData(selectedDataType, dateRange);
-        setVisualizationData(dummy);
-        setIsDemo(true);
+        setVisualizationData([]);
+        setIsDemo(false);
       } else {
         setVisualizationData(result.data);
         setIsDemo(false);
       }
     } catch (err) {
       console.error("Error fetching visualization:", err);
-      const dummy = getDummyData(selectedDataType, dateRange);
-      setVisualizationData(dummy);
-      setIsDemo(true);
+      setVisualizationData([]);
+      setIsDemo(false);
     } finally {
       setIsLoadingViz(false);
     }

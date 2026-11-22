@@ -249,7 +249,7 @@ export default function AdminDashboard() {
       >
         <div className="h-[60vh] flex flex-col items-center justify-center opacity-20">
           <Activity className="h-24 w-24 mb-4" />
-          <p className="text-xl font-black uppercase tracking-widest">
+          <p className="text-sm font-mono uppercase tracking-wider text-muted-foreground">
             Dashboard could not be loaded. Use refresh to retry.
           </p>
         </div>
@@ -279,10 +279,18 @@ export default function AdminDashboard() {
     >
       <div className="space-y-6">
 
-        <div className="space-y-1">
-          <h1 className="text-4xl md:text-[56px] font-black tracking-tighter text-primary">
-            System Overview
-          </h1>
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between pb-6 border-b border-border">
+          <div className="space-y-1">
+            <span className="text-[11px] font-mono uppercase tracking-wider text-muted-foreground">
+              Admin Console
+            </span>
+            <h1 className="text-3xl font-normal tracking-[-0.05em] text-foreground">
+              System Overview
+            </h1>
+            <p className="text-sm font-mono text-muted-foreground">
+              Cross-module telemetry, system health, and high-level enterprise metrics.
+            </p>
+          </div>
         </div>
 
         <BusinessHealthCard refreshKey={healthRefreshKey} />
