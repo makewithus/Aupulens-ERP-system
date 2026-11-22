@@ -109,13 +109,13 @@ export default function InventoryDashboardPage() {
           setStockMoves(moves);
           setRecentMovements(
             moves.slice(0, 6).map((m: any) => ({
-              id: m.name || m.reference || "MV-" + (m._id || "").slice(-5).toUpperCase(),
-              type: m.pickingType?.name || (m.locationDestId ? "Internal Transfer" : "Stock Movement"),
-              partner: m.partnerId?.name || "Internal Hub",
-              warehouse: m.warehouseId?.name || "Main Warehouse",
-              units: Array.isArray(m.lines) ? m.lines.reduce((s: number, l: any) => s + (l.demand || l.quantity || 1), 0) : 1,
-              time: m.scheduledDate ? new Date(m.scheduledDate).toLocaleDateString("en-IN") : "Recent",
-              status: m.state === "done" ? "Completed" : (m.state === "confirmed" ? "In-Transit" : "Draft"),
+              id: m.reference || (m._id ? "SM-" + m._id.slice(-6).toUpperCase() : "SM-MOVE"),
+              type: m.moveType === "incoming" ? "Inbound Receipt" : m.moveType === "outgoing" ? "Outbound Dispatch" : "Internal Transfer",
+              partner: m.partnerName || m.responsibleId?.name || "Warehouse Staff",
+              warehouse: m.sourceLocation?.warehouseId?.name || m.destinationLocation?.warehouseId?.name || "Main Warehouse",
+              units: `${Array.isArray(m.lines) ? m.lines.reduce((s: number, l: any) => s + (l.demand || l.quantity || 1), 0) : 1} Units`,
+              time: m.createdAt ? new Date(m.createdAt).toLocaleDateString("en-IN") : "Recent",
+              status: m.moveStatus ? m.moveStatus.charAt(0).toUpperCase() + m.moveStatus.slice(1) : "Done",
             }))
           );
         } else {
@@ -124,12 +124,12 @@ export default function InventoryDashboardPage() {
 
         // 3. Warehouses
         if (whRes.status === "fulfilled" && whRes.value) {
-          const whList = Array.isArray(whRes.value) ? whRes.value : whRes.value.items || [];
+          const whList = whRes.value.warehouses || whRes.value.items || (Array.isArray(whRes.value) ? whRes.value : []);
           setWarehouseCapacities(
             whList.map((w: any) => ({
               name: w.name || "Regional Hub",
               capacity: `${w.usedCapacity || 0} / ${w.totalCapacity || 1000} Pallets`,
-              used: w.totalCapacity ? Math.min(100, Math.round(((w.usedCapacity || 0) / w.totalCapacity) * 100)) : 45,
+              used: w.totalCapacity ? Math.min(100, Math.round(((w.usedCapacity || 0) / w.totalCapacity) * 100)) : 0,
               color: "var(--accent-blue)",
             }))
           );
@@ -137,27 +137,22 @@ export default function InventoryDashboardPage() {
 
         // 4. Alerts
         if (alertsRes.status === "fulfilled" && alertsRes.value) {
-          const alertItems = Array.isArray(alertsRes.value) ? alertsRes.value : alertsRes.value.items || [];
+          const alertItems = alertsRes.value.alerts || alertsRes.value.items || (Array.isArray(alertsRes.value) ? alertsRes.value : []);
           setCriticalStockAlerts(
             alertItems.slice(0, 5).map((a: any) => ({
-              sku: a.sku || a.code || "SKU-" + (a._id || "").slice(-4).toUpperCase(),
+              sku: a.itemCode || a.sku || a.code || "SKU-" + (a._id || "").slice(-4).toUpperCase(),
               name: a.name || a.productName || "Stock Item",
-              category: a.category?.name || "Raw Material",
-              onHand: a.onHand ?? a.qtyAvailable ?? 0,
-              safetyStock: a.minStock ?? a.safetyStock ?? 10,
-              unit: a.uom?.name || "Units",
+              category: typeof a.category === "string" ? a.category : (a.category?.name || "General"),
+              onHand: a.quantity ?? a.onHand ?? 0,
+              safetyStock: a.reorderLevel ?? a.minStock ?? a.safetyStock ?? 10,
+              unit: a.unit || a.uom?.name || "Units",
               leadDays: `${a.leadDays || 3}d`,
             }))
           );
         }
 
-        // 5. Category valuation breakdown
-        setValuationByCategory([
-          { name: "Finished Goods", value: 450000 },
-          { name: "Raw Materials", value: 280000 },
-          { name: "Packaging & Boxes", value: 95000 },
-          { name: "WIP Assembly", value: 140000 },
-        ]);
+        // 5. Category valuation breakdown (honest: defaults to empty if not computed yet)
+        setValuationByCategory([]);
       } catch (err) {
         console.error("Error loading inventory dashboard:", err);
       } finally {
