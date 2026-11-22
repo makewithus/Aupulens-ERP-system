@@ -1,10 +1,15 @@
 "use client";
 
 import React, { useEffect, useState, useMemo } from "react";
-import { Loader2 } from "lucide-react";
+import dynamic from "next/dynamic";
 import { useThemeStore } from "@/store/themeStore";
-import { TradingLineChart, LineDataPoint } from "@/components/charts/TradingLineChart";
+import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
+
+const AnalyticsExplorerChart = dynamic(
+  () => import("@/components/charts/AnalyticsExplorerChart").then((m) => m.AnalyticsExplorerChart),
+  { ssr: false, loading: () => <Skeleton className="h-[640px] w-full rounded-none" /> },
+);
 
 interface RevenueTrendPoint {
   monthKey: string;
@@ -48,33 +53,22 @@ export function RevenueTrendChart() {
       });
   }, []);
 
-  const chartData: LineDataPoint[] | undefined = useMemo(() => {
+  const explorerData = useMemo(() => {
     if (dailyPoints.length > 0) {
       return dailyPoints.map((p) => ({
         date: p.date,
         value: p.cumulativeValue,
-        open: Math.round(p.cumulativeValue * 0.99),
-        high: Math.round(p.cumulativeValue * 1.01),
-        low: Math.round(p.cumulativeValue * 0.985),
-        close: p.cumulativeValue,
-        label: new Date(p.date + "T00:00:00").toLocaleDateString("en-US", {
-          month: "short",
-          day: "numeric",
-        }),
+        inflow: p.dayValue,
       }));
     }
     if (points.length > 0) {
       return points.map((p) => ({
-        date: p.label,
+        date: p.monthKey.length === 7 ? `${p.monthKey}-01` : p.monthKey,
         value: p.cumulativeValue,
-        open: p.cumulativeValue,
-        high: p.cumulativeValue,
-        low: p.cumulativeValue,
-        close: p.cumulativeValue,
-        label: p.label,
+        inflow: p.monthValue,
       }));
     }
-    return undefined;
+    return [];
   }, [dailyPoints, points]);
 
   function fmtHeader(v: number) {
@@ -84,61 +78,40 @@ export function RevenueTrendChart() {
   }
 
   return (
-    <div
-      className={cn(
-        "rounded-lg border font-mono w-full relative transition-colors duration-200",
-        isDark ? "bg-[#0A0A0A] border-[#272727] text-[#F2F2F2]" : "bg-white border-[#e5e5e5] text-foreground"
-      )}
-    >
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 p-4 border-b border-[#272727]/60">
+    <div className="space-y-3 font-mono">
+      <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 pb-3 border-b border-border">
         <div>
           <div className="flex items-center gap-2">
-            <span className="w-2 h-2 rounded-full bg-[#8AE06C] animate-pulse"></span>
-            <h2 className="text-base font-semibold uppercase tracking-wider">
+            <span className="h-1.5 w-1.5 rounded-none bg-(--positive)" />
+            <h2 className="font-sans text-2xl tracking-[-0.05em] text-foreground">
               Cumulative Revenue Trend
             </h2>
-            <span className="text-[10px] uppercase font-mono px-1.5 py-0.5 rounded bg-[#8AE06C]/15 text-[#8AE06C] border border-[#8AE06C]/30">
+            <span className="text-[10px] uppercase font-mono px-1.5 py-0.5 rounded-none bg-(--positive)/10 text-(--positive) border border-(--positive)/30">
               Closed Won
             </span>
           </div>
-          <p className="text-[11px] text-[#757575] mt-0.5">
-            Closed Won deals accumulation over time · Continuous daily telemetry
+          <p className="mt-1 font-mono text-[13px] text-muted-foreground">
+            Interactive historical explorer. Scroll to zoom, drag to pan, use the navigator strip to jump through history.
           </p>
         </div>
         <div className="text-right">
-          <span className="text-[10px] text-[#757575] uppercase tracking-wider block">
+          <span className="text-[10px] text-muted-foreground uppercase tracking-wider block">
             Revenue (12 mo)
           </span>
-          <span className={`text-base font-bold ${isDark ? "text-[#8AE06C]" : "text-[#16A34A]"}`}>
+          <span className="text-lg font-medium text-(--positive) font-sans tabular-nums">
             {fmtHeader(totalRevenue)}
           </span>
         </div>
       </div>
 
-      <div className="p-3">
-        {loading ? (
-          <div className="flex items-center justify-center min-h-[440px] gap-2 text-[#757575] text-sm">
-            <Loader2 className="h-4 w-4 animate-spin text-[#8AE06C]" />
-            Loading revenue telemetry…
-          </div>
-        ) : (
-          <TradingLineChart
-            data={chartData}
-            valueKey="value"
-            dateKey="date"
-            metricLabel="Cumulative Revenue"
-            title="REVENUE TREND"
-            error={failed ? "Couldn't load the revenue trend. Please try again later." : null}
-            currencyPrefix="₹"
-            colorTheme="white"
-            height={440}
-            showTopStats={true}
-            showToolbar={true}
-            showMA={true}
-            isDark={isDark}
-          />
-        )}
-      </div>
+      <AnalyticsExplorerChart
+        defaultType="area"
+        data={explorerData}
+        metricLabel="Cumulative Revenue"
+        currencyPrefix="₹"
+        loading={loading}
+        error={failed ? "Couldn't load the revenue trend. Please try again later." : null}
+      />
     </div>
   );
 }

@@ -5,7 +5,7 @@ import {
   Area, AreaChart, Bar, CartesianGrid, ComposedChart, Line, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from "recharts";
 import {
-  addMonths, eachDayOfInterval, endOfMonth, endOfWeek, format, isSameDay, isSameMonth, startOfMonth, startOfWeek, subMonths, startOfDay,
+  addMonths, eachDayOfInterval, endOfMonth, endOfWeek, format, isSameDay, isSameMonth, isToday, startOfMonth, startOfWeek, subMonths, startOfDay,
 } from "date-fns";
 import {
   ArrowDown, ArrowUp, CalendarDays, ChartArea, ChartColumnStacked, ChartSpline, ChevronDown, ChevronLeft, ChevronRight,
@@ -38,6 +38,7 @@ export interface FlowDataPoint {
 export interface AnalyticsExplorerChartProps {
   defaultType?: ChartType;
   data?: FlowDataPoint[];
+  series?: Array<{ key: string; name: string; color: string }>;
   metricLabel?: string;
   currencyPrefix?: string;
   title?: string;
@@ -45,6 +46,7 @@ export interface AnalyticsExplorerChartProps {
   loading?: boolean;
   error?: string | null;
   isDemo?: boolean;
+  className?: string;
 }
 
 const ALL = FLOW_MODULES.map((m) => m.key) as ModuleKey[];
@@ -53,18 +55,61 @@ const compact = new Intl.NumberFormat("en", { notation: "compact", maximumFracti
 const full = new Intl.NumberFormat("en-IN");
 
 const PRESETS: { label: string; range: (end: number) => View }[] = [
-  { label: "Today", range: (e) => ({ from: e, to: e }) },
-  { label: "Yesterday", range: (e) => ({ from: e - DAY_MS, to: e - DAY_MS }) },
-  { label: "Last week", range: (e) => ({ from: e - 7 * DAY_MS, to: e }) },
-  { label: "Last month", range: (e) => ({ from: subMonths(e, 1).getTime(), to: e }) },
-  { label: "Last 3 months", range: (e) => ({ from: subMonths(e, 3).getTime(), to: e }) },
-  { label: "Last 6 months", range: (e) => ({ from: subMonths(e, 6).getTime(), to: e }) },
-  { label: "Last year", range: (e) => ({ from: subMonths(e, 12).getTime(), to: e }) },
+  {
+    label: "Today",
+    range: () => {
+      const today = startOfDay(new Date()).getTime();
+      return { from: today, to: today };
+    },
+  },
+  {
+    label: "Yesterday",
+    range: () => {
+      const yest = startOfDay(new Date()).getTime() - DAY_MS;
+      return { from: yest, to: yest };
+    },
+  },
+  {
+    label: "Last week",
+    range: (e) => {
+      const end = Math.max(e, startOfDay(new Date()).getTime());
+      return { from: end - 7 * DAY_MS, to: end };
+    },
+  },
+  {
+    label: "Last month",
+    range: (e) => {
+      const end = Math.max(e, startOfDay(new Date()).getTime());
+      return { from: subMonths(end, 1).getTime(), to: end };
+    },
+  },
+  {
+    label: "Last 3 months",
+    range: (e) => {
+      const end = Math.max(e, startOfDay(new Date()).getTime());
+      return { from: subMonths(end, 3).getTime(), to: end };
+    },
+  },
+  {
+    label: "Last 6 months",
+    range: (e) => {
+      const end = Math.max(e, startOfDay(new Date()).getTime());
+      return { from: subMonths(end, 6).getTime(), to: end };
+    },
+  },
+  {
+    label: "Last year",
+    range: (e) => {
+      const end = Math.max(e, startOfDay(new Date()).getTime());
+      return { from: subMonths(end, 12).getTime(), to: end };
+    },
+  },
 ];
 
 export function AnalyticsExplorerChart({
-  defaultType = "bar",
+  defaultType = "area",
   data,
+  series,
   metricLabel,
   currencyPrefix = "₹",
   title,
@@ -72,6 +117,7 @@ export function AnalyticsExplorerChart({
   loading = false,
   error = null,
   isDemo = false,
+  className,
 }: AnalyticsExplorerChartProps) {
   // If in loading state, show skeleton
   if (loading) {
@@ -99,7 +145,7 @@ export function AnalyticsExplorerChart({
     if (!data || data.length < 2) {
       return (
         <div className="border border-border bg-background p-16 text-center font-mono text-xs text-muted-foreground">
-          Not enough posted financial activity to chart yet
+          {metricLabel ? `Not enough ${metricLabel.toLowerCase()} data recorded to chart yet` : "Not enough data recorded to chart yet"}
         </div>
       );
     }
@@ -109,26 +155,31 @@ export function AnalyticsExplorerChart({
     <AnalyticsExplorerChartInner
       defaultType={defaultType}
       data={data}
+      series={series}
       metricLabel={metricLabel}
       currencyPrefix={currencyPrefix}
       title={title}
       isDemo={isDemo}
+      className={className}
     />
   );
 }
 
 function AnalyticsExplorerChartInner({
-  defaultType = "bar",
+  defaultType = "area",
   data,
+  series,
   metricLabel,
   currencyPrefix = "₹",
   title,
   isDemo = false,
+  className,
 }: AnalyticsExplorerChartProps) {
   const isCustomData = !isDemo && Boolean(data && data.length > 0);
 
   // If custom data, calculate range and rows from real points
   const customSeries = useMemo(() => {
+    if (series && series.length > 0) return series;
     if (!data || data.length === 0) return [];
     const sample = data[0];
     if (sample.inflow !== undefined || sample.outflow !== undefined) {
@@ -141,7 +192,7 @@ function AnalyticsExplorerChartInner({
     return [
       { key: "value", name: metricLabel || "Transactions", color: "#8AE06C" },
     ];
-  }, [data, metricLabel]);
+  }, [data, metricLabel, series]);
 
   // Fallback mock dataset ONLY used if isDemo is explicitly true (for /ui-kit reference page)
   const ds = useMemo(() => (isDemo ? generateFlowDataset() : null), [isDemo]);
@@ -153,23 +204,27 @@ function AnalyticsExplorerChartInner({
   const [dst, setDst] = useState(() => new Set(ALL));
   const [showSrc, setShowSrc] = useState(true);
   const [showDst, setShowDst] = useState(true);
+  const [hiddenKeys, setHiddenKeys] = useState<Set<string>>(() => new Set());
 
   // Bounds
   const { lo, hi } = useMemo(() => {
+    const todayMidnight = startOfDay(new Date()).getTime();
     if (isCustomData && data && data.length > 0) {
       const timestamps = data.map((d) => startOfDay(new Date(d.date)).getTime()).filter((t) => !isNaN(t)).sort((a, b) => a - b);
+      if (timestamps.length === 0) {
+        return { lo: todayMidnight - 30 * DAY_MS, hi: todayMidnight };
+      }
       const minT = timestamps[0];
       const maxT = timestamps[timestamps.length - 1];
-      if (maxT - minT < 7 * DAY_MS) {
-        return { lo: maxT - 30 * DAY_MS, hi: maxT };
-      }
-      return { lo: minT, hi: maxT };
+      // Bound MUST extend up to today so real-time status and Today date filter work seamlessly
+      const effectiveHi = Math.max(maxT, todayMidnight);
+      const effectiveLo = Math.min(minT, effectiveHi - 7 * DAY_MS);
+      return { lo: effectiveLo, hi: effectiveHi };
     }
     if (ds) {
       return { lo: ds.start, hi: ds.start + (ds.days - 1) * DAY_MS };
     }
-    const now = Date.now();
-    return { lo: now - 365 * DAY_MS, hi: now };
+    return { lo: todayMidnight - 365 * DAY_MS, hi: todayMidnight };
   }, [isCustomData, data, ds]);
 
   const defaultView = useMemo(() => {
@@ -181,52 +236,114 @@ function AnalyticsExplorerChartInner({
 
   const [view, setView] = useState<View>(defaultView);
 
+  // Keep view aligned with defaultView when date bounds change or data finishes loading
+  useEffect(() => {
+    setView(defaultView);
+  }, [defaultView]);
+
   // Aggregate rows
-  const rows: Array<{ t: number; total: number; [key: string]: any }> = useMemo(() => {
+  const rows: Array<{ t: number; total: number;[key: string]: any }> = useMemo(() => {
     if (isCustomData && data) {
-      const bucketMap = new Map<number, { t: number; total: number; [key: string]: number }>();
+      // 1. Accumulate real incoming data points into bucket map
+      const rawMap = new Map<number, { t: number; total: number;[key: string]: number }>();
       for (const d of data) {
         const rawT = new Date(d.date).getTime();
         if (isNaN(rawT)) continue;
         const bT = bucketStart(rawT, interval);
-        let row = bucketMap.get(bT);
+        let row = rawMap.get(bT);
         if (!row) {
           row = { t: bT, total: 0 };
           for (const s of customSeries) row[s.key] = 0;
-          bucketMap.set(bT, row);
+          rawMap.set(bT, row);
         }
-        if (d.inflow !== undefined || d.outflow !== undefined) {
-          const inf = d.inflow ?? d.value ?? 0;
-          const out = Math.abs(d.outflow ?? 0);
-          const net = d.net ?? (inf - out);
-          row.inflow = (row.inflow ?? 0) + inf;
-          row.outflow = (row.outflow ?? 0) + out;
-          row.net = (row.net ?? 0) + net;
-          row.total += inf;
+
+        let itemTotal = 0;
+        for (const s of customSeries) {
+          let val = 0;
+          if (s.key === "value") {
+            val = Number(d.value ?? d.inflow ?? d.count ?? d.total ?? 0) || 0;
+          } else if (s.key === "inflow") {
+            val = Number(d.inflow ?? d.value ?? 0) || 0;
+          } else if (s.key === "outflow") {
+            val = Math.abs(Number(d.outflow ?? 0) || 0);
+          } else if (s.key === "net") {
+            const inf = Number(d.inflow ?? d.value ?? 0) || 0;
+            const out = Math.abs(Number(d.outflow ?? 0) || 0);
+            val = Number(d.net ?? (inf - out)) || 0;
+          } else if (d[s.key] !== undefined) {
+            val = Number(d[s.key]) || 0;
+          }
+          row[s.key] = (row[s.key] ?? 0) + val;
+          itemTotal += val;
+        }
+
+        const primaryVal = Number(d.value ?? d.inflow ?? d.count ?? d.total ?? itemTotal) || 0;
+        if (!row.value && primaryVal) row.value = primaryVal;
+        if (!row.inflow && primaryVal) row.inflow = primaryVal;
+        row.total = (row.total ?? 0) + (itemTotal > 0 ? itemTotal : primaryVal);
+      }
+
+      // 2. Generate continuous timeline from lo to hi so X-axis has uniform physical calendar spacing
+      const continuousRows: Array<{ t: number; total: number;[key: string]: any }> = [];
+      const startT = bucketStart(lo, interval);
+      const endT = bucketStart(hi, interval);
+
+      let curr = new Date(startT);
+      const endD = new Date(endT);
+      const MAX_STEPS = 2000;
+      let steps = 0;
+
+      while (curr.getTime() <= endD.getTime() && steps < MAX_STEPS) {
+        steps++;
+        const t = curr.getTime();
+        const existing = rawMap.get(t);
+        if (existing) {
+          continuousRows.push(existing);
         } else {
-          const val = d.value ?? 0;
-          row.value = (row.value ?? 0) + val;
-          row.total += val;
+          const emptyRow: { t: number; total: number;[key: string]: any } = { t, total: 0 };
+          for (const s of customSeries) emptyRow[s.key] = 0;
+          continuousRows.push(emptyRow);
+        }
+
+        if (interval === "month") {
+          curr = startOfMonth(addMonths(curr, 1));
+        } else if (interval === "week") {
+          curr = new Date(curr.getTime() + 7 * DAY_MS);
+        } else {
+          curr = new Date(curr.getTime() + DAY_MS);
         }
       }
-      return Array.from(bucketMap.values()).sort((a, b) => a.t - b.t);
+
+      return continuousRows;
     }
     if (ds) {
       return aggregate(ds, interval, src, dst, showBy);
     }
     return [];
-  }, [isCustomData, data, customSeries, ds, interval, src, dst, showBy]);
+  }, [isCustomData, data, customSeries, ds, interval, src, dst, showBy, lo, hi]);
 
   const first = bucketStart(view.from, interval);
   const visible = useMemo(() => rows.filter((r) => r.t >= first && r.t <= view.to), [rows, first, view.to]);
-  const windowTotal: number = visible.reduce((a: number, r) => a + (r.total || 0), 0);
 
   const stacked = useMemo(() => {
     if (isCustomData) {
-      return customSeries;
+      return customSeries.filter((s) => !hiddenKeys.has(s.key));
     }
     return FLOW_MODULES.filter((m) => (showBy === "source" ? src : dst).has(m.key));
-  }, [isCustomData, customSeries, showBy, src, dst]);
+  }, [isCustomData, customSeries, hiddenKeys, showBy, src, dst]);
+
+  const windowTotal: number = useMemo(() => {
+    return visible.reduce((acc: number, r) => {
+      if (isCustomData && customSeries.length > 1) {
+        let rowSum = 0;
+        for (const s of stacked) {
+          rowSum += Number(r[s.key]) || 0;
+        }
+        return acc + rowSum;
+      }
+      return acc + (r.total || 0);
+    }, 0);
+  }, [visible, isCustomData, customSeries.length, stacked]);
 
   const ticks = useMemo(() => axisLabels(visible, view), [visible, view]);
   const min = minSpan(interval);
@@ -239,20 +356,25 @@ function AnalyticsExplorerChartInner({
     setDst(new Set(ALL));
     setShowSrc(true);
     setShowDst(true);
+    setHiddenKeys(new Set());
     setView(defaultView);
   };
 
   const zoom = (f: number, anchor = 0.5) => setView((v) => zoomView(v, f, anchor, lo, hi, min));
   const pan = (fraction: number) => setView((v) => panView(v, fraction, lo, hi, min));
 
-  // Wheel must be a native non-passive listener so the page doesn't scroll while zooming.
+  // Wheel must be a native non-passive listener on the container so the page doesn't scroll while zooming.
+  const containerRef = useRef<HTMLDivElement>(null);
   const plotRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    const el = plotRef.current;
+    const el = containerRef.current;
     if (!el) return;
     const onWheel = (e: WheelEvent) => {
+      // Prevent browser default page scrolling while interacting with the chart
       e.preventDefault();
-      const rect = el.getBoundingClientRect();
+      e.stopPropagation();
+      const plotEl = plotRef.current || el;
+      const rect = plotEl.getBoundingClientRect();
       const w = rect.width - Y_AXIS_W;
       if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
         const d = e.shiftKey ? e.deltaY : e.deltaX;
@@ -293,10 +415,26 @@ function AnalyticsExplorerChartInner({
   };
 
   return (
-    <div className="border border-border bg-background text-foreground">
+    <div
+      ref={containerRef}
+      style={{ overscrollBehavior: "contain", overscrollBehaviorY: "contain" }}
+      className={cn("border border-border bg-background text-foreground overscroll-contain", className)}
+    >
       {/* ── Toolbar ── */}
       <div className="flex flex-wrap items-stretch gap-y-3 border-b border-border px-4 py-4 sm:px-6">
-        <DateRangeControl view={view} lo={lo} hi={hi} defaultView={defaultView} onApply={(v) => setView(clampView(v, lo, hi, 0))} />
+        <DateRangeControl
+          view={view}
+          lo={lo}
+          hi={hi}
+          defaultView={defaultView}
+          onApply={(v) => {
+            const clamped = clampView(v, lo, hi, 0);
+            setView(clamped);
+            if (isSameDay(clamped.from, clamped.to) && interval !== "day") {
+              changeInterval("day");
+            }
+          }}
+        />
 
         {!isCustomData ? (
           <>
@@ -357,12 +495,35 @@ function AnalyticsExplorerChartInner({
             <div className="flex items-center gap-4 text-muted-foreground">
               <span className="flex shrink-0 items-center gap-1 border-r border-border pr-3">Series</span>
               <span className="flex flex-wrap gap-x-4 gap-y-1">
-                {stacked.map((m) => (
-                  <span key={m.key} className="flex items-center gap-1.5">
-                    <span className="h-2.5 w-2.5" style={{ background: m.color }} />
-                    {m.name}
-                  </span>
-                ))}
+                {customSeries.map((m) => {
+                  const isHidden = hiddenKeys.has(m.key);
+                  return (
+                    <button
+                      key={m.key}
+                      type="button"
+                      onClick={() => {
+                        if (customSeries.length <= 1) return;
+                        setHiddenKeys((prev) => {
+                          const next = new Set(prev);
+                          if (next.has(m.key)) {
+                            next.delete(m.key);
+                          } else {
+                            if (next.size >= customSeries.length - 1) return prev; // keep at least 1 series active
+                            next.add(m.key);
+                          }
+                          return next;
+                        });
+                      }}
+                      className={cn(
+                        "flex items-center gap-1.5 transition-all font-mono text-xs cursor-pointer",
+                        isHidden ? "opacity-30 line-through text-muted-foreground" : "text-foreground hover:opacity-80"
+                      )}
+                    >
+                      <span className="h-2.5 w-2.5" style={{ background: m.color }} />
+                      {m.name}
+                    </button>
+                  );
+                })}
               </span>
             </div>
           )}
@@ -370,7 +531,7 @@ function AnalyticsExplorerChartInner({
         <div className="flex shrink-0 items-center gap-3 whitespace-nowrap">
           <span className="text-muted-foreground">{metricLabel || "Total Volume"}</span>
           <span className="h-4 w-px bg-border" />
-          <span className="font-medium">{currencyPrefix} {full.format(windowTotal)}</span>
+          <span className="font-medium">{currencyPrefix ? `${currencyPrefix} ` : ""}{full.format(windowTotal)}</span>
         </div>
       </div>
 
@@ -386,15 +547,41 @@ function AnalyticsExplorerChartInner({
         onPointerUp={endDrag}
         onPointerCancel={endDrag}
         onDoubleClick={() => setView(defaultView)}
-        className="h-[420px] cursor-grab touch-none select-none px-2 pt-4 outline-none focus-visible:ring-1 focus-visible:ring-ring active:cursor-grabbing sm:px-4"
+        style={{ overscrollBehavior: "contain", overscrollBehaviorY: "contain" }}
+        className="h-[420px] cursor-grab touch-none select-none overscroll-contain px-2 pt-4 outline-none focus-visible:ring-1 focus-visible:ring-ring active:cursor-grabbing sm:px-4"
       >
         <ResponsiveContainer width="100%" height="100%">
-          <ComposedChart data={visible} margin={{ top: 8, right: 0, bottom: 0, left: 0 }} barCategoryGap={visible.length > 60 ? 1 : "20%"}>
+          <ComposedChart data={visible} margin={{ top: 8, right: 24, bottom: 16, left: 24 }} barCategoryGap={visible.length > 60 ? 1 : "20%"}>
             <CartesianGrid stroke="var(--border)" strokeDasharray="2 4" vertical={false} />
             <XAxis
-              dataKey="t" interval={0} tickLine={false} axisLine={false} tickMargin={12} height={36}
-              tick={{ fill: "var(--muted-foreground)", fontSize: 12, fontFamily: "var(--font-roboto-mono)" }}
-              tickFormatter={(t: number) => ticks.get(t) ?? ""}
+              dataKey="t"
+              interval={0}
+              tickLine={false}
+              axisLine={false}
+              tickMargin={12}
+              height={36}
+              tick={(props: any) => {
+                const { x, y, payload } = props;
+                const text = ticks.get(payload?.value);
+                if (!text) return null;
+                const containerW = plotRef.current?.clientWidth || 800;
+                const isNearLeft = x < 48;
+                const isNearRight = x > containerW - Y_AXIS_W - 48;
+                const textAnchor = isNearLeft ? "start" : isNearRight ? "end" : "middle";
+                const dx = isNearLeft ? 4 : isNearRight ? -4 : 0;
+                return (
+                  <text
+                    x={x + dx}
+                    y={y + 12}
+                    textAnchor={textAnchor}
+                    fill="var(--muted-foreground)"
+                    fontSize={12}
+                    fontFamily="var(--font-roboto-mono)"
+                  >
+                    {text}
+                  </text>
+                );
+              }}
             />
             <YAxis
               orientation="right" width={Y_AXIS_W} tickLine={false} axisLine={false} tickCount={7}
@@ -411,11 +598,29 @@ function AnalyticsExplorerChartInner({
               <Bar key={m.key} dataKey={m.key} stackId="s" fill={m.color} isAnimationActive={false} maxBarSize={120} />
             ))}
             {type === "area" && stacked.map((m) => (
-              <Area key={m.key} dataKey={m.key} stackId="s" type="monotone" stroke={m.color} fill={m.color} fillOpacity={0.35} strokeWidth={1} isAnimationActive={false} />
+              <Area
+                key={m.key}
+                dataKey={m.key}
+                stackId="s"
+                type="monotone"
+                stroke={m.color}
+                fill={m.color}
+                fillOpacity={0.35}
+                strokeWidth={1}
+                isAnimationActive={false}
+                dot={visible.length <= 1 ? { r: 5, fill: m.color } : false}
+              />
             ))}
             {type === "line" && (
-              <Line dataKey="total" type="linear" stroke="var(--foreground)" strokeWidth={1.5} dot={false}
-                activeDot={{ r: 3, fill: "var(--background)", stroke: "var(--foreground)" }} isAnimationActive={false} />
+              <Line
+                dataKey="total"
+                type="linear"
+                stroke="var(--foreground)"
+                strokeWidth={1.5}
+                dot={visible.length <= 1 ? { r: 5, fill: "var(--foreground)" } : false}
+                activeDot={{ r: 4, fill: "var(--background)", stroke: "var(--foreground)" }}
+                isAnimationActive={false}
+              />
             )}
           </ComposedChart>
         </ResponsiveContainer>
@@ -440,20 +645,85 @@ function AnalyticsExplorerChartInner({
   );
 }
 
-/** Pick ~10 calendar-aligned tick labels for the visible window. */
+/** Pick calendar-aligned tick labels for the visible window with guaranteed zero collision. */
 function axisLabels(rows: { t: number }[], view: View): Map<number, string> {
-  const span = view.to - view.from;
+  if (!rows.length) return new Map();
+  const span = Math.max(DAY_MS, view.to - view.from);
   const unit = span > 120 * DAY_MS ? "month" : span > 21 * DAY_MS ? "week" : "day";
   const fmt = unit === "month" ? "MMM ''yy" : "d MMM";
-  const candidates = rows.filter((r, i) => {
-    if (i === 0) return unit === "day";
-    const prev = new Date(rows[i - 1].t), cur = new Date(r.t);
-    if (unit === "month") return prev.getMonth() !== cur.getMonth();
-    if (unit === "week") return startOfWeek(prev).getTime() !== startOfWeek(cur).getTime();
-    return true;
-  });
-  const stride = Math.max(1, Math.ceil(candidates.length / 10));
-  return new Map(candidates.filter((_, i) => i % stride === 0).map((r) => [r.t, format(r.t, fmt)]));
+
+  // Filter candidates to strictly visible points
+  const visibleRows = rows.filter((r) => r.t >= view.from && r.t <= view.to);
+  const source = visibleRows.length > 0 ? visibleRows : rows;
+
+  if (source.length === 1) {
+    const singleMap = new Map<number, string>();
+    singleMap.set(source[0].t, format(source[0].t, "d MMM yyyy"));
+    return singleMap;
+  }
+
+  const candidates: { t: number }[] = [];
+  for (let i = 0; i < source.length; i++) {
+    const r = source[i];
+    if (i === 0 || i === source.length - 1) {
+      candidates.push(r);
+      continue;
+    }
+    const prev = new Date(source[i - 1].t), cur = new Date(r.t);
+    if (unit === "month" && prev.getMonth() !== cur.getMonth()) {
+      candidates.push(r);
+    } else if (unit === "week" && startOfWeek(prev).getTime() !== startOfWeek(cur).getTime()) {
+      candidates.push(r);
+    } else if (unit === "day") {
+      candidates.push(r);
+    }
+  }
+
+  // If calendar boundaries gave too few ticks, supplement with intermediate points from source
+  if (candidates.length < 4 && source.length >= 4) {
+    const step = Math.floor(source.length / 4);
+    for (let i = step; i < source.length - 1; i += step) {
+      if (!candidates.some((c) => c.t === source[i].t)) {
+        candidates.push(source[i]);
+      }
+    }
+    candidates.sort((a, b) => a.t - b.t);
+  }
+
+  if (!candidates.length) return new Map();
+
+  // Enforce minimum time distance between labels (~12% of span) to guarantee text never collides
+  const minGapMs = span * 0.12;
+  const picked: { t: number }[] = [];
+
+  for (let i = 0; i < candidates.length; i++) {
+    const cand = candidates[i];
+    if (picked.length === 0) {
+      picked.push(cand);
+    } else {
+      const last = picked[picked.length - 1];
+      if (cand.t - last.t >= minGapMs) {
+        picked.push(cand);
+      }
+    }
+  }
+
+  // Ensure the latest candidate is shown cleanly without colliding with any preceding tick
+  const lastCandidate = candidates[candidates.length - 1];
+  if (picked.length > 0 && lastCandidate.t !== picked[picked.length - 1].t) {
+    const lastPicked = picked[picked.length - 1];
+    if (lastCandidate.t - lastPicked.t >= minGapMs) {
+      picked.push(lastCandidate);
+    } else if (picked.length === 1 || lastCandidate.t - picked[picked.length - 2].t >= minGapMs) {
+      picked[picked.length - 1] = lastCandidate;
+    }
+  }
+
+  const result = new Map<number, string>();
+  for (const p of picked) {
+    result.set(p.t, format(p.t, fmt));
+  }
+  return result;
 }
 
 function FlowTooltip({ row, interval, series, showBy, isCustomData, currencyPrefix = "₹" }: {
@@ -465,14 +735,14 @@ function FlowTooltip({ row, interval, series, showBy, isCustomData, currencyPref
       <p className="mb-2 text-muted-foreground">{label}</p>
       <div className="flex justify-between gap-6">
         <span className="flex items-center gap-2 text-muted-foreground"><span className="h-2.5 w-2.5 bg-foreground" />Total:</span>
-        <span className="tabular-nums">{currencyPrefix} {full.format(row.total)}</span>
+        <span className="tabular-nums">{currencyPrefix ? `${currencyPrefix} ` : ""}{full.format(row.total)}</span>
       </div>
       {!isCustomData && <p className="mb-1 mt-2">{showBy === "source" ? "Source modules:" : "Destination modules:"}</p>}
       <ul className="mt-2 space-y-1">
         {series.map((m) => (
           <li key={m.key} className="flex justify-between gap-6">
             <span className="flex items-center gap-2 text-muted-foreground"><span className="h-2.5 w-2.5" style={{ background: m.color }} />{m.name}:</span>
-            <span className="tabular-nums">{row[m.key] !== undefined ? `${currencyPrefix} ${full.format(row[m.key])}` : "-"}</span>
+            <span className="tabular-nums">{row[m.key] !== undefined ? `${currencyPrefix ? `${currencyPrefix} ` : ""}${full.format(row[m.key])}` : "-"}</span>
           </li>
         ))}
       </ul>
@@ -592,7 +862,8 @@ function Navigator({ rows, view, lo, hi, onChange }: { rows: { t: number; total:
   return (
     <div className="px-4 pb-4 sm:px-6">
       <div
-        className="relative h-12 cursor-pointer touch-none select-none border border-border"
+        style={{ overscrollBehavior: "contain", overscrollBehaviorY: "contain" }}
+        className="relative h-12 cursor-pointer touch-none select-none border border-border overscroll-contain"
         onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={end} onPointerCancel={end}
         aria-hidden // keyboard users have the buttons and arrow keys above
       >
@@ -632,14 +903,28 @@ function DateRangeControl({ view, lo, hi, defaultView, onApply }: { view: View; 
     <Popover open={open} onOpenChange={openChange}>
       <PopoverTrigger className="flex items-center gap-3 pr-4 text-[15px] outline-none">
         <CalendarDays className="h-5 w-5 text-muted-foreground" />
-        <span className="border-b border-foreground/60 font-mono">{format(view.from, "MMM d, yyyy")} – {format(view.to, "MMM d, yyyy")}</span>
+        <span className="border-b border-foreground/60 font-mono">
+          {isSameDay(view.from, view.to)
+            ? format(view.from, "MMM d, yyyy")
+            : `${format(view.from, "MMM d, yyyy")} – ${format(view.to, "MMM d, yyyy")}`}
+        </span>
       </PopoverTrigger>
       <PopoverContent align="start" className="flex w-auto max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-none border-border bg-card p-0 font-mono sm:flex-row">
         <ul className="flex shrink-0 overflow-x-auto bg-background/40 sm:block sm:w-48">
           {[...PRESETS.map((p) => p.label), "Custom"].map((label) => (
             <li key={label}>
               <button type="button"
-                onClick={() => { setPreset(label); const p = PRESETS.find((x) => x.label === label); if (p) { const r = p.range(hi); setDraft(r); setMonth(startOfMonth(subMonths(r.to, 1))); } }}
+                onClick={() => {
+                  setPreset(label);
+                  const p = PRESETS.find((x) => x.label === label);
+                  if (p) {
+                    const r = p.range(hi);
+                    setDraft(r);
+                    setMonth(startOfMonth(r.to));
+                    setCustom({ from: format(r.from, "yyyy-MM-dd"), to: format(r.to, "yyyy-MM-dd") });
+                    apply(r); // Immediately apply preset on click
+                  }
+                }}
                 className={cn("flex w-full items-center justify-between whitespace-nowrap px-5 py-3.5 text-left text-sm", preset === label ? "bg-muted text-foreground" : "text-muted-foreground hover:text-foreground")}>
                 {label}{preset === label && <ChevronRight className="ml-3 hidden h-4 w-4 sm:block" />}
               </button>
@@ -716,17 +1001,22 @@ function MonthGrid({ month, draft, lo, hi, onPick, onPrev, onNext }: {
         {days.map((d) => {
           const t = d.getTime();
           const inMonth = isSameMonth(d, month);
+          const currentIsToday = isToday(d);
           const edge = (draft.from !== undefined && isSameDay(t, draft.from)) || (end !== undefined && isSameDay(t, end));
           const inRange = draft.from !== undefined && end !== undefined && t > draft.from && t < end;
           return (
             <button key={t} type="button" disabled={t < lo || t > hi} onClick={() => onPick(t)}
               className={cn(
-                "h-10 disabled:cursor-not-allowed disabled:opacity-30",
+                "h-10 relative disabled:cursor-not-allowed disabled:opacity-30",
                 !inMonth && "text-muted-foreground/50",
                 inRange && "bg-muted",
+                currentIsToday && !edge && "border border-purple-500 font-bold text-purple-400",
                 edge ? "bg-foreground text-background" : "hover:bg-muted",
               )}>
               {format(d, "d")}
+              {currentIsToday && !edge && (
+                <span className="absolute bottom-1 left-1/2 -translate-x-1/2 w-1 h-1 rounded-full bg-purple-500" />
+              )}
             </button>
           );
         })}

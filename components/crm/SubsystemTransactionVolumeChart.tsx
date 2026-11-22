@@ -322,19 +322,12 @@ export function SubsystemTransactionVolumeChart({ data: propData }: SubsystemTra
   }, [isDark]);
 
   return (
-    <div
-      className={cn(
-        "border p-4 sm:p-6 font-mono w-full relative flex flex-col transition-colors duration-200",
-        isDark
-          ? "bg-[#161616] border-[#272727] text-[#F2F2F2] shadow-md"
-          : "bg-white border-zinc-200 text-zinc-900 shadow-sm"
-      )}
-    >
+    <div className="border border-border bg-card rounded-none p-4 sm:p-6 font-mono w-full relative flex flex-col transition-colors duration-200 text-foreground">
       {/* Header bar with descriptive title and real-time feed badge */}
-      <div className="flex flex-col sm:flex-row justify-between sm:items-center gap-3 mb-5 border-b border-border/50 pb-4">
+      <div className="flex flex-col sm:flex-row justify-between sm:items-center gap-3 mb-5 border-b border-border pb-4">
         <div>
           <div className="flex items-center gap-2">
-            <span className="text-[11px] uppercase tracking-wider text-[#A77DFF] font-bold">
+            <span className="text-[11px] uppercase tracking-wider text-(--ai) font-medium">
               Subsystem Telemetry
             </span>
             <span className="text-[11px] text-muted-foreground">•</span>
@@ -342,15 +335,15 @@ export function SubsystemTransactionVolumeChart({ data: propData }: SubsystemTra
               Live Event Bus
             </span>
           </div>
-          <h3 className="text-base font-bold tracking-tight mt-0.5 text-foreground">
+          <h3 className="text-sm font-medium tracking-tight mt-0.5 text-foreground">
             Workflows & Transaction Volume by Module
           </h3>
-          <p className="text-xs text-muted-foreground mt-0.5 font-sans">
+          <p className="text-xs text-muted-foreground mt-0.5 font-mono">
             Real-time message broker volume across ERP microservices, database writes, and integration triggers.
           </p>
         </div>
-        <div className="flex items-center gap-2 self-start sm:self-auto px-3 py-1 bg-[#A77DFF]/10 border border-[#A77DFF]/30 text-[#A77DFF] text-[11px] uppercase font-bold tracking-wider">
-          <span className="w-2 h-2 rounded-full bg-[#8AE06C] animate-pulse"></span>
+        <div className="flex items-center gap-2 self-start sm:self-auto px-2.5 py-0.5 bg-(--ai)/10 border border-(--ai)/30 text-(--ai) text-[10px] uppercase font-mono">
+          <span className="h-1.5 w-1.5 rounded-none bg-(--positive)" />
           <span>100% Operational</span>
         </div>
       </div>
@@ -361,13 +354,13 @@ export function SubsystemTransactionVolumeChart({ data: propData }: SubsystemTra
           <canvas ref={canvasRef} className="block cursor-pointer w-full h-full max-w-[340px] max-h-[340px]"></canvas>
           <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 text-center pointer-events-none font-mono max-w-[190px]">
             <div
-              className="text-[10px] font-bold uppercase tracking-wider truncate mb-1"
-              style={{ color: centerColor || (isDark ? "#757575" : "#64748B") }}
+              className="text-[10px] font-medium uppercase tracking-wider truncate mb-1"
+              style={{ color: centerColor || (isDark ? "#757575" : "#6B6B6B") }}
             >
               {centerTitle}
             </div>
             <div
-              className="text-3xl md:text-4xl font-black tracking-tight"
+              className="text-3xl md:text-4xl font-medium tracking-tight text-foreground font-sans tabular-nums"
               style={{ color: centerColor || (isDark ? "#F2F2F2" : "#0F172A") }}
             >
               {centerVal}
@@ -435,9 +428,9 @@ export function SubsystemTransactionVolumeChart({ data: propData }: SubsystemTra
                 </div>
 
                 {/* Percentage Share Column */}
-                <div className="w-1/4 text-right font-bold tabular-nums">
+                <div className="w-1/4 text-right font-medium tabular-nums font-mono">
                   <span
-                    className="px-2 py-0.5 rounded text-[10px]"
+                    className="px-2 py-0.5 rounded-none text-[10px]"
                     style={{
                       backgroundColor: `${c.color}20`,
                       color: c.color,
@@ -454,26 +447,26 @@ export function SubsystemTransactionVolumeChart({ data: propData }: SubsystemTra
       </div>
 
       {/* Footer metrics bar for high-level comprehension */}
-      <div className="mt-5 pt-3 border-t border-border/40 grid grid-cols-2 sm:grid-cols-4 gap-4 text-xs">
+      <div className="mt-5 pt-3 border-t border-border grid grid-cols-2 sm:grid-cols-4 gap-4 text-xs font-mono">
         <div>
           <span className="text-[10px] uppercase text-muted-foreground block">Peak Channel</span>
-          <span className="font-bold text-[#A77DFF]">
+          <span className="font-medium text-(--ai)">
             {chains.filter((c) => c.value > 0).sort((a, b) => b.value - a.value)[0]?.name || "None"}
           </span>
         </div>
         <div>
           <span className="text-[10px] uppercase text-muted-foreground block">Average Throughput</span>
-          <span className="font-bold text-foreground">
+          <span className="font-medium text-foreground">
             {total > 0 ? `${Math.round(total / 30).toLocaleString()} txns / day` : "0 txns / day"}
           </span>
         </div>
         <div>
           <span className="text-[10px] uppercase text-muted-foreground block">Network Latency</span>
-          <span className="font-bold text-[#8AE06C]">18ms median</span>
+          <span className="font-medium text-(--positive)">18ms median</span>
         </div>
         <div>
           <span className="text-[10px] uppercase text-muted-foreground block">Payload Status</span>
-          <span className="font-bold text-foreground">
+          <span className="font-medium text-foreground">
             {total > 0 ? "Active Telemetry" : "Awaiting Events"}
           </span>
         </div>

@@ -1,32 +1,24 @@
 'use client';
 
 import { useEffect, useState, useCallback, useMemo } from 'react';
+import dynamic from 'next/dynamic';
 import { useSession, signOut } from 'next-auth/react';
 import { useRouter } from 'next/navigation';
+import Link from 'next/link';
 import { DashboardLayout } from '@/components/dashboard/DashboardLayout';
 import { adminSidebarConfig } from '@/config/sidebar/admin';
-import { ChevronDown } from 'lucide-react';
+import { ArrowLeft, RefreshCw } from 'lucide-react';
 import { useThemeStore } from '@/store/themeStore';
 import { AnalyticsPageSkeleton } from '@/components/ui/loading-skeletons';
 import { Button } from '@/components/ui/button';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
-import {
-  AreaChart,
-  Area,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip,
-  ResponsiveContainer,
-} from 'recharts';
-import { DailyBrickBarChart } from '@/components/charts/DailyBrickBarChart';
-import { TradingLineChart } from '@/components/charts/TradingLineChart';
+import { Card } from '@/components/ui/card';
+import { Skeleton } from '@/components/ui/skeleton';
+import { cn } from '@/lib/utils';
+
+const AnalyticsExplorerChart = dynamic(
+  () => import('@/components/charts/AnalyticsExplorerChart').then((m) => m.AnalyticsExplorerChart),
+  { ssr: false, loading: () => <Skeleton className="h-[640px] w-full rounded-none" /> },
+);
 
 type Tab = 'overview' | 'finance' | 'sales' | 'inventory' | 'manufacturing';
 
@@ -258,19 +250,25 @@ export default function AdminAnalytics() {
     }
   };
 
-  const dailySeedData = useMemo(() => {
-    const chartPoints = getChartData();
-    // No records: an empty series (honest empty state), never 30 invented zero days.
-    if (!chartPoints || chartPoints.length === 0) {
-      return [];
-    }
-    // One field per tab, matching the chart's metricLabel (labels[0]); never fall through to another metric on a zero (A-02).
+  const explorerData = useMemo(() => {
+    const points = getChartData();
+    if (!points || points.length === 0) return [];
     const key = TAB_VALUE_KEY[activeTab];
-    return chartPoints.map((p) => ({
-      date: p.time,
-      count: p.orders || p.production || (p.level ? 1 : 0),
-      value: Number(p[key]) || 0,
-    }));
+    return points.map((p) => {
+      const dateStr = p.time.length === 7 ? `${p.time}-01` : p.time;
+      if (activeTab === 'finance' || activeTab === 'overview') {
+        return {
+          date: dateStr,
+          value: Number(p[key]) || 0,
+          inflow: Number(p.revenue) || 0,
+          outflow: Number(p.expenses) || 0,
+        };
+      }
+      return {
+        date: dateStr,
+        value: Number(p[key]) || 0,
+      };
+    });
   }, [activeTab, analyticsData]);
 
   const getMetrics = () => {
@@ -403,213 +401,111 @@ export default function AdminAnalytics() {
       userEmail={session?.user?.email || ''}
       userRole={session?.user?.role}
       onSignOut={() => signOut({ callbackUrl: '/auth/admin' })}
+      onRefresh={fetchAnalyticsData}
       profilePath="/admin/profile"
     >
-      <div className="bg-background min-h-screen -m-4 sm:-m-6 lg:-m-8 p-4 sm:p-6 lg:p-8">
-        {/* Header */}
-        <div className="mb-6">
-          <h1 className="font-mono text-[11px] uppercase tracking-[0.18em] text-muted-foreground/60 mb-4">Charts & Analytics</h1>
+      <div className="space-y-8 font-mono min-w-0 max-w-full">
+        {/* Header Toolbar (matching UI Kit page header pattern) */}
+        <div className="flex flex-col gap-4 border-b border-border pb-6 sm:flex-row sm:items-end sm:justify-between">
+          <div>
+            <p className="font-mono text-[11px] uppercase text-muted-foreground">Admin · System Telemetry &amp; Analytics</p>
+            <h1 className="mt-1 font-sans text-3xl tracking-[-0.05em] text-foreground">System Analytics</h1>
+            <p className="mt-1 font-mono text-sm text-muted-foreground">
+              Cross-departmental telemetry, ledger run-rate, and resource throughput.
+            </p>
+          </div>
 
-          {/* Tabs */}
-          <div className="flex gap-8 border-b border-border/40">
-            {tabs.map((tab) => (
-              <button
-                key={tab.id}
-                onClick={() => setActiveTab(tab.id)}
-                className={`pb-3 font-mono text-[11px] uppercase tracking-wider transition-colors relative ${
-                  activeTab === tab.id
-                    ? 'text-foreground'
-                    : 'text-muted-foreground hover:text-foreground'
-                }`}
-              >
-                {tab.name}
-                {activeTab === tab.id && (
-                  <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-primary" />
-                )}
-              </button>
-            ))}
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              asChild
+              variant="outline"
+              size="sm"
+            >
+              <Link href="/admin/dashboard">
+                <ArrowLeft className="mr-1.5 h-4 w-4" />
+                Back to Dashboard
+              </Link>
+            </Button>
+            <Button
+              onClick={fetchAnalyticsData}
+              variant="outline"
+              size="sm"
+            >
+              <RefreshCw className={cn("mr-1.5 h-4 w-4", isLoading && "animate-spin")} />
+              Refresh
+            </Button>
           </div>
         </div>
 
-        {/* Filters Section */}
-        <div className="bg-card border border-border/40 rounded-none p-6 mb-6">
-          <div className="flex flex-wrap items-center gap-6 mb-6">
-            {/* Date Range */}
-            <div className="flex items-center gap-3">
-              <label className="text-xs text-muted-foreground">Date Range</label>
-              <Select value={dateRange} onValueChange={setDateRange}>
-                <SelectTrigger className="w-40 rounded-none border-border/40 bg-transparent text-foreground text-sm">
-                  <SelectValue placeholder="Pick a date" />
-                </SelectTrigger>
-                <SelectContent className="rounded-none border-border/40">
-                  <SelectItem value="today">Today</SelectItem>
-                  <SelectItem value="yesterday">Yesterday</SelectItem>
-                  <SelectItem value="last-7-days">Last 7 days</SelectItem>
-                  <SelectItem value="last-30-days">Last 30 days</SelectItem>
-                  <SelectItem value="last-90-days">Last 90 days</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-
-            {/* Source */}
-            <div className="flex items-center gap-3">
-              <label className="text-xs text-muted-foreground">Source</label>
-              <Select value={source} onValueChange={setSource}>
-                <SelectTrigger className="w-[180px] rounded-none border-border/40 bg-transparent text-foreground text-sm">
-                  <SelectValue placeholder="All Categories" />
-                </SelectTrigger>
-                <SelectContent className="rounded-none border-border/40">
-                  <SelectItem value="all-categories">All Categories</SelectItem>
-                  <SelectItem value="finance">Finance</SelectItem>
-                  <SelectItem value="sales">Sales</SelectItem>
-                  <SelectItem value="inventory">Inventory</SelectItem>
-                  <SelectItem value="manufacturing">Manufacturing</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-
-            {/* Destination */}
-            <div className="flex items-center gap-3">
-              <label className="text-xs text-muted-foreground">Destination</label>
-              <Select value={destination} onValueChange={setDestination}>
-                <SelectTrigger className="w-[180px] rounded-none border-border/40 bg-transparent text-foreground text-sm">
-                  <SelectValue placeholder="All Resources" />
-                </SelectTrigger>
-                <SelectContent className="rounded-none border-border/40">
-                  <SelectItem value="all-resources">All Resources</SelectItem>
-                  <SelectItem value="transactions">Transactions</SelectItem>
-                  <SelectItem value="orders">Orders</SelectItem>
-                  <SelectItem value="items">Items</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-
-            {/* Show by */}
-            <div className="flex items-center gap-3">
-              <label className="text-xs text-muted-foreground">Show by</label>
-              <Select value={showBy} onValueChange={setShowBy}>
-                <SelectTrigger className="w-40 rounded-none border-border/40 bg-transparent text-foreground text-sm">
-                  <SelectValue placeholder="Department" />
-                </SelectTrigger>
-                <SelectContent className="rounded-none border-border/40">
-                  <SelectItem value="department">Department</SelectItem>
-                  <SelectItem value="category">Category</SelectItem>
-                  <SelectItem value="type">Type</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-
-            {/* Interval */}
-            <div className="flex items-center gap-3">
-              <label className="text-xs text-muted-foreground">Interval</label>
-              <Select value={interval} onValueChange={setInterval}>
-                <SelectTrigger className="w-[120px] rounded-none border-border/40 bg-transparent text-foreground text-sm">
-                  <SelectValue placeholder="Day" />
-                </SelectTrigger>
-                <SelectContent className="rounded-none border-border/40">
-                  <SelectItem value="hour">Hour</SelectItem>
-                  <SelectItem value="day">Day</SelectItem>
-                  <SelectItem value="week">Week</SelectItem>
-                  <SelectItem value="month">Month</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-
-            {/* View Mode Toggle */}
-            <div className="flex items-center gap-1 border border-border/40 p-0.5 bg-background">
-              <button
-                type="button"
-                onClick={() => setChartMode('bar')}
-                className={`px-3 py-1 text-xs font-mono transition-colors ${
-                  chartMode === 'bar'
-                    ? 'bg-primary text-primary-foreground font-semibold'
-                    : 'text-muted-foreground hover:text-foreground'
-                }`}
-              >
-                Daily Bar (365D)
-              </button>
-              <button
-                type="button"
-                onClick={() => setChartMode('area')}
-                className={`px-3 py-1 text-xs font-mono transition-colors ${
-                  chartMode === 'area'
-                    ? 'bg-primary text-primary-foreground font-semibold'
-                    : 'text-muted-foreground hover:text-foreground'
-                }`}
-              >
-                Area Trend
-              </button>
-            </div>
-
-            <Button
-              variant="outline"
-              className="ml-auto rounded-none border-border/40 text-foreground hover:bg-white/5 text-sm"
-              onClick={fetchAnalyticsData}
+        {/* Department Tabs */}
+        <div className="flex gap-8 border-b border-border">
+          {tabs.map((tab) => (
+            <button
+              key={tab.id}
+              onClick={() => setActiveTab(tab.id)}
+              className={`pb-3 font-mono text-[11px] uppercase tracking-wider transition-colors relative ${
+                activeTab === tab.id
+                  ? 'text-foreground font-medium'
+                  : 'text-muted-foreground hover:text-foreground'
+              }`}
             >
-              Reset
-            </Button>
+              {tab.name}
+              {activeTab === tab.id && (
+                <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-foreground" />
+              )}
+            </button>
+          ))}
+        </div>
+
+        {/* Historical Explorer (canonical AnalyticsExplorerChart) */}
+        <div className="space-y-3">
+          <div className="border-b border-border pb-3">
+            <h2 className="font-sans text-2xl tracking-[-0.05em] text-foreground">
+              {activeTab === 'overview' ? 'Cross-System Operational Velocity' :
+               activeTab === 'finance' ? 'Consolidated Run-Rate & Cash Velocity' :
+               activeTab === 'sales' ? 'Order Intake & Revenue Conversion' :
+               activeTab === 'inventory' ? 'Stock Movement & Replenishment Velocity' :
+               'Production & Logistics Throughput'}
+            </h2>
+            <p className="mt-1 font-mono text-[13px] text-muted-foreground">
+              Interactive historical explorer. Scroll to zoom, drag to pan, use the navigator strip to jump through history.
+            </p>
           </div>
 
-          {/* Metrics Info */}
-          <div className="flex items-center gap-6 text-xs flex-wrap">
-            <div className="flex items-center gap-4">
-              <span className="text-muted-foreground">Department:</span>
-              <span className="text-foreground font-medium capitalize">{activeTab}</span>
-            </div>
-            <div className="flex items-center gap-4">
-              <span className="text-muted-foreground">{metrics.labels[0]}:</span>
-              <span className="text-foreground font-medium">
-                {formatValue(metrics.primary, activeTab === 'finance' || activeTab === 'overview')}
-              </span>
-            </div>
-            <div className="flex items-center gap-4">
-              <span className="text-muted-foreground">{metrics.labels[1]}:</span>
-              <span className="text-foreground font-medium">
-                {formatValue(metrics.secondary, activeTab === 'finance' && metrics.labels[1] === 'Total Revenue')}
-              </span>
-            </div>
-            <div className="flex items-center gap-4">
-              <span className="text-muted-foreground">{metrics.labels[2]}:</span>
-              <span className="text-foreground font-medium">
-                {formatValue(metrics.tertiary, activeTab === 'finance' || (activeTab === 'sales' && metrics.labels[2] === 'Avg Order Value'))}
-              </span>
-            </div>
-          </div>
+          <AnalyticsExplorerChart
+            key={activeTab}
+            defaultType="area"
+            data={explorerData}
+            metricLabel={metrics.labels[0]}
+            currencyPrefix={activeTab === 'finance' || activeTab === 'overview' ? '₹' : ''}
+            loading={isLoading && !analyticsData}
+            error={failedCharts[activeTab] ? `Couldn't load ${activeTab} analytics. Try refreshing.` : null}
+          />
+        </div>
 
-          {/* Additional Info */}
-          <div className="mt-3 text-xs text-muted-foreground">
-            Data source: {activeTab === 'finance' ? 'Transactions, Ledger, Invoices' : 
-                         activeTab === 'sales' ? 'Orders, Quotations, Delivery Challans' :
-                         activeTab === 'inventory' ? 'Stock Items, Warehouses, Batches' :
-                         activeTab === 'manufacturing' ? 'Shipments, Clearances, Freight' :
-                         'All Departments'}
-          </div>
-
-          {/* Chart */}
-          <div className="mt-6 bg-background rounded-none" style={{ height: '440px' }}>
-            {chartMode === 'bar' && dailySeedData.length === 0 ? (
-              <div role="status" className="flex h-full items-center justify-center text-sm text-muted-foreground">
-                No data for this period yet.
-              </div>
-            ) : chartMode === 'bar' ? (
-              <DailyBrickBarChart
-                data={dailySeedData}
-                metricLabel={metrics.labels[0]}
-                loading={isLoading}
-                error={failedCharts[activeTab] ? `Couldn't load ${activeTab === 'overview' ? 'finance' : activeTab} analytics. Try again later.` : null}
-                height="100%"
-              />
-            ) : (
-              <TradingLineChart
-                data={dailySeedData}
-                metricLabel={metrics.labels[0]}
-                loading={isLoading}
-                error={failedCharts[activeTab] ? `Couldn't load ${activeTab === 'overview' ? 'finance' : activeTab} analytics. Try again later.` : null}
-                title={`${activeTab.toUpperCase()} TRADING TREND`}
-                height="100%"
-              />
-            )}
-          </div>
+        {/* 3 Metric Summary Cards */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <Card className="rounded-none border-border bg-card p-6 font-mono">
+            <p className="text-[11px] uppercase tracking-wider text-muted-foreground">{metrics.labels[0]}</p>
+            <p className="mt-2 text-2xl font-medium tracking-tight text-foreground tabular-nums">
+              {formatValue(metrics.primary, activeTab === 'finance' || activeTab === 'overview')}
+            </p>
+            <p className="mt-1 text-xs text-muted-foreground">Primary metric throughput</p>
+          </Card>
+          <Card className="rounded-none border-border bg-card p-6 font-mono">
+            <p className="text-[11px] uppercase tracking-wider text-muted-foreground">{metrics.labels[1]}</p>
+            <p className="mt-2 text-2xl font-medium tracking-tight text-foreground tabular-nums">
+              {formatValue(metrics.secondary, activeTab === 'finance' && metrics.labels[1] === 'Total Revenue')}
+            </p>
+            <p className="mt-1 text-xs text-muted-foreground">Secondary operational volume</p>
+          </Card>
+          <Card className="rounded-none border-border bg-card p-6 font-mono">
+            <p className="text-[11px] uppercase tracking-wider text-muted-foreground">{metrics.labels[2]}</p>
+            <p className="mt-2 text-2xl font-medium tracking-tight text-foreground tabular-nums">
+              {formatValue(metrics.tertiary, activeTab === 'finance' || (activeTab === 'sales' && metrics.labels[2] === 'Avg Order Value'))}
+            </p>
+            <p className="mt-1 text-xs text-muted-foreground">Tertiary ledger variance</p>
+          </Card>
         </div>
       </div>
     </DashboardLayout>

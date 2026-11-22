@@ -34,6 +34,7 @@ import {
   type ProductionStatus,
 } from "@/lib/constants/statuses";
 
+
 interface ManufacturingSummary {
   demandForecast: number;
   inProduction: number;

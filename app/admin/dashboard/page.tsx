@@ -1,9 +1,12 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import dynamic from "next/dynamic";
 import { useSession, signOut } from "next-auth/react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { Card, CardContent } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
 import { DashboardLayout } from "@/components/dashboard/DashboardLayout";
 import { AuthSplash } from "@/components/dashboard/AuthSplash";
 import { adminSidebarConfig } from "@/config/sidebar/admin";
@@ -11,6 +14,8 @@ import {
   TrendingUp,
   TrendingDown,
   Activity,
+  BarChart3,
+  ArrowRight,
 } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { DashboardStats } from "@/components/admin/DashboardStats";
@@ -290,6 +295,14 @@ export default function AdminDashboard() {
             <p className="text-sm font-mono text-muted-foreground">
               Cross-module telemetry, system health, and high-level enterprise metrics.
             </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button asChild variant="outline" size="sm">
+              <Link href="/admin/analytics">
+                <BarChart3 className="mr-1.5 h-4 w-4" />
+                Cross-System Analytics
+              </Link>
+            </Button>
           </div>
         </div>
 

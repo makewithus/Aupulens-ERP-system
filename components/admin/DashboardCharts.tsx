@@ -72,21 +72,21 @@ export function DashboardCharts({
               <span className="text-[11px] uppercase tracking-[0.18em] text-muted-foreground">
                 Net Income
               </span>
-              <span className={cn("text-lg font-semibold", !profitAvailable ? "text-muted-foreground" : net >= 0 ? "text-emerald-400" : "text-rose-400")}>
+              <span className={cn("text-lg font-medium", !profitAvailable ? "text-muted-foreground" : net >= 0 ? "text-(--positive)" : "text-(--negative-text)")}>
                 {profitAvailable ? formatCurrency(net) : "Unavailable"}
               </span>
             </div>
 
-            <div className={cn("h-1.5 overflow-hidden rounded", isDark ? "bg-accent" : "bg-accent")}>
+            <div className="h-1.5 overflow-hidden rounded-none bg-muted">
               <div
-                className="h-full bg-emerald-500 transition-all duration-1000"
+                className="h-full bg-(--positive) transition-all duration-500"
                 style={{ width: `${Math.max(0, Math.min(100, margin ?? 0))}%` }}
               />
             </div>
 
             <div className="flex items-center justify-between text-[10px] text-muted-foreground">
               <span>Profit Margin</span>
-              <span className="font-semibold text-foreground">
+              <span className="font-medium text-foreground">
                 {margin === null ? "Unavailable" : `${margin.toFixed(1)}%`}
               </span>
             </div>
@@ -147,9 +147,9 @@ function RevenueCanvas({
     const yMax = hasData ? Math.ceil(maxVal / roundStep) * roundStep : 10000;
     const yTicks = hasData ? [0, yMax * 0.25, yMax * 0.5, yMax * 0.75, yMax] : [0, yMax * 0.5, yMax];
 
-    const lineColor = isDark ? "#FFFFFF" : "#0F172A";
-    const areaFillTop = isDark ? "rgba(255, 255, 255, 0.22)" : "rgba(15, 23, 42, 0.12)";
-    const areaFillBottom = isDark ? "rgba(255, 255, 255, 0.01)" : "rgba(15, 23, 42, 0.01)";
+    const lineColor = isDark ? "#F2F2F2" : "#0A0A0A";
+    const areaFillTop = isDark ? "rgba(242, 242, 242, 0.16)" : "rgba(10, 10, 10, 0.08)";
+    const areaFillBottom = isDark ? "rgba(242, 242, 242, 0.00)" : "rgba(10, 10, 10, 0.00)";
 
     function resize() {
       if (!canvas || !container) return;
@@ -193,14 +193,14 @@ function RevenueCanvas({
 
       yTicks.forEach((v) => {
         const y = cB - (v / yMax) * cH;
-        ctx.strokeStyle = isDark ? "rgba(255,255,255,0.06)" : "rgba(0,0,0,0.06)";
+        ctx.strokeStyle = isDark ? "#272727" : "#DCDCDC";
         ctx.lineWidth = 1;
         ctx.beginPath();
         ctx.moveTo(cL, y);
         ctx.lineTo(cR, y);
         ctx.stroke();
 
-        ctx.fillStyle = isDark ? "#666" : "#888";
+        ctx.fillStyle = isDark ? "#757575" : "#6B6B6B";
         if (v > 0 && hasData) {
           ctx.fillText(formatShortVal(v), cR, y - 6);
         }
@@ -212,7 +212,7 @@ function RevenueCanvas({
       ctx.font = isMobile ? '8.5px "Roboto Mono", monospace' : '9px "Roboto Mono", monospace';
       data.forEach((d, i) => {
         const x = cL + (i / Math.max(1, data.length - 1)) * cW;
-        ctx.fillStyle = isDark ? "#888" : "#666";
+        ctx.fillStyle = isDark ? "#757575" : "#6B6B6B";
         ctx.fillText(d.label, x, cB + (isMobile ? 8 : 10));
       });
 
@@ -317,7 +317,7 @@ function RevenueCanvas({
       }
 
       const d = data[idx];
-      tooltip.innerHTML = `<span class="text-muted-foreground font-mono text-[9px] uppercase tracking-wider block">${d.label} Revenue</span><span class="font-semibold text-emerald-600 dark:text-emerald-400 font-sans tabular-nums text-xs mt-0.5 block">${formatCurrency(
+      tooltip.innerHTML = `<span class="text-muted-foreground font-mono text-[9px] uppercase tracking-wider block">${d.label} Revenue</span><span class="font-medium text-(--positive) font-sans tabular-nums text-xs mt-0.5 block">${formatCurrency(
         d.revenue
       )}</span>`;
 
@@ -356,7 +356,7 @@ function RevenueCanvas({
       }
 
       const d = data[idx];
-      tooltip.innerHTML = `<span class="text-muted-foreground font-mono text-[9px] uppercase tracking-wider block">${d.label} Revenue</span><span class="font-semibold text-emerald-600 dark:text-emerald-400 font-sans tabular-nums text-xs mt-0.5 block">${formatCurrency(
+      tooltip.innerHTML = `<span class="text-muted-foreground font-mono text-[9px] uppercase tracking-wider block">${d.label} Revenue</span><span class="font-medium text-(--positive) font-sans tabular-nums text-xs mt-0.5 block">${formatCurrency(
         d.revenue
       )}</span>`;
 
@@ -403,8 +403,8 @@ function RevenueCanvas({
       <div
         ref={tooltipRef}
         className={cn(
-          "absolute pointer-events-none p-2 border font-mono text-[10px] shadow-lg rounded hidden z-10 backdrop-blur-sm",
-          isDark ? "bg-[#141414]/90 border-border text-white" : "bg-white/90 border-border text-foreground"
+          "absolute pointer-events-none p-2 border font-mono text-[10px] shadow-sm rounded-none hidden z-10",
+          isDark ? "bg-[#161616] border-border text-foreground" : "bg-card border-border text-foreground"
         )}
       ></div>
     </div>
@@ -475,14 +475,14 @@ function OrdersCanvas({ data, isDark }: { data: any[]; isDark: boolean }) {
 
       yTicks.forEach((v) => {
         const y = cB - (v / yMax) * cH;
-        ctx.strokeStyle = isDark ? "rgba(255,255,255,0.06)" : "rgba(0,0,0,0.06)";
+        ctx.strokeStyle = isDark ? "#272727" : "#DCDCDC";
         ctx.lineWidth = 1;
         ctx.beginPath();
         ctx.moveTo(cL, y);
         ctx.lineTo(cR, y);
         ctx.stroke();
 
-        ctx.fillStyle = isDark ? "#666" : "#888";
+        ctx.fillStyle = isDark ? "#757575" : "#6B6B6B";
         if (v > 0 && hasData) {
           ctx.fillText(Math.round(v).toString(), cR, y - 6);
         }
@@ -493,12 +493,12 @@ function OrdersCanvas({ data, isDark }: { data: any[]; isDark: boolean }) {
         ctx.font = isMobile ? '10px "Roboto Mono", monospace' : '11px "Roboto Mono", monospace';
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
-        ctx.fillStyle = isDark ? "rgba(255, 255, 255, 0.45)" : "rgba(15, 23, 42, 0.45)";
+        ctx.fillStyle = isDark ? "rgba(242, 242, 242, 0.45)" : "rgba(10, 10, 10, 0.45)";
         ctx.fillText("No order activity recorded in this period", (cL + cR) / 2, (cT + cB) / 2 - 10);
         ctx.restore();
       }
 
-      // Draw bars
+      // Draw bars - UI Kit flat discrete rectangular blocks
       const n = data.length;
       const groupWidth = cW / n;
       const barWidth = groupWidth * 0.48;
@@ -506,44 +506,27 @@ function OrdersCanvas({ data, isDark }: { data: any[]; isDark: boolean }) {
 
       data.forEach((d, i) => {
         const x = cL + i * groupWidth + gap;
-        const barH = d.orders > 0 ? (d.orders / yMax) * cH : 2.5;
+        const barH = d.orders > 0 ? (d.orders / yMax) * cH : 2;
         const y = cB - barH;
 
-        const grad = ctx.createLinearGradient(x, y, x, cB);
         if (d.orders === 0) {
-          grad.addColorStop(0, isDark ? "rgba(255, 255, 255, 0.15)" : "rgba(15, 23, 42, 0.12)");
-          grad.addColorStop(1, isDark ? "rgba(255, 255, 255, 0.05)" : "rgba(15, 23, 42, 0.04)");
+          ctx.fillStyle = isDark ? "rgba(242, 242, 242, 0.08)" : "rgba(10, 10, 10, 0.05)";
         } else if (isDark) {
-          grad.addColorStop(0, highlightIdx === i ? "#FFFFFF" : "#D3BDFF");
-          grad.addColorStop(0.3, highlightIdx === i ? "#D3BDFF" : "#B595FF");
-          grad.addColorStop(0.7, highlightIdx === i ? "#B595FF" : "#A77DFF");
-          grad.addColorStop(1, highlightIdx === i ? "#A77DFF" : "#7C3AED");
+          ctx.fillStyle = highlightIdx === i ? "#FFFFFF" : "#A77DFF";
         } else {
-          grad.addColorStop(0, highlightIdx === i ? "#B595FF" : "#9353E8");
-          grad.addColorStop(0.5, highlightIdx === i ? "#9353E8" : "#7C3AED");
-          grad.addColorStop(1, highlightIdx === i ? "#6E38D9" : "#5B21B6");
+          ctx.fillStyle = highlightIdx === i ? "#0A0A0A" : "#6B46C9";
         }
-        ctx.fillStyle = grad;
 
-        const r = Math.min(3, barWidth / 2);
-        ctx.beginPath();
-        ctx.moveTo(x, cB);
-        ctx.lineTo(x, y + r);
-        ctx.quadraticCurveTo(x, y, x + r, y);
-        ctx.lineTo(x + barWidth - r, y);
-        ctx.quadraticCurveTo(x + barWidth, y, x + barWidth, y + r);
-        ctx.lineTo(x + barWidth, cB);
-        ctx.closePath();
-        ctx.fill();
+        ctx.fillRect(x, y, barWidth, barH);
 
         // Numeric value directly on top of each bar
         ctx.save();
-        ctx.font = isMobile ? 'bold 9px "Roboto Mono", monospace' : 'bold 10px "Roboto Mono", monospace';
+        ctx.font = isMobile ? '500 8.5px "Roboto Mono", monospace' : '500 9.5px "Roboto Mono", monospace';
         ctx.textAlign = "center";
         ctx.textBaseline = "bottom";
         ctx.fillStyle = highlightIdx === i
-          ? (isDark ? "#ffffff" : "#0f172a")
-          : (isDark ? (d.orders > 0 ? "#f2f2f2" : "#71717a") : (d.orders > 0 ? "#1e293b" : "#94a3b8"));
+          ? (isDark ? "#FFFFFF" : "#0A0A0A")
+          : (isDark ? (d.orders > 0 ? "#F2F2F2" : "#757575") : (d.orders > 0 ? "#0A0A0A" : "#6B6B6B"));
         ctx.fillText(d.orders.toString(), x + barWidth / 2, y - 3);
         ctx.restore();
 
@@ -551,7 +534,7 @@ function OrdersCanvas({ data, isDark }: { data: any[]; isDark: boolean }) {
         ctx.font = isMobile ? '8.5px "Roboto Mono", monospace' : '9px "Roboto Mono", monospace';
         ctx.textAlign = "center";
         ctx.textBaseline = "top";
-        ctx.fillStyle = highlightIdx === i ? (isDark ? "#fff" : "#000") : isDark ? "#888" : "#666";
+        ctx.fillStyle = highlightIdx === i ? (isDark ? "#F2F2F2" : "#0A0A0A") : isDark ? "#757575" : "#6B6B6B";
         ctx.fillText(d.label, x + barWidth / 2, cB + (isMobile ? 8 : 10));
       });
     }
@@ -581,7 +564,7 @@ function OrdersCanvas({ data, isDark }: { data: any[]; isDark: boolean }) {
       }
 
       const d = data[idx];
-      tooltip.innerHTML = `<span class="text-muted-foreground font-mono text-[9px] uppercase tracking-wider block">${d.label} Orders</span><span class="font-semibold text-purple-600 dark:text-purple-400 font-mono text-xs mt-0.5 block"><span class="font-sans tabular-nums">${d.orders}</span> orders</span>`;
+      tooltip.innerHTML = `<span class="text-muted-foreground font-mono text-[9px] uppercase tracking-wider block">${d.label} Orders</span><span class="font-medium text-(--ai) font-mono text-xs mt-0.5 block"><span class="font-sans tabular-nums">${d.orders}</span> orders</span>`;
 
       tooltip.style.display = "block";
       const tipWidth = tooltip.offsetWidth || 110;
@@ -618,7 +601,7 @@ function OrdersCanvas({ data, isDark }: { data: any[]; isDark: boolean }) {
       }
 
       const d = data[idx];
-      tooltip.innerHTML = `<span class="text-muted-foreground font-mono text-[9px] uppercase tracking-wider block">${d.label} Orders</span><span class="font-semibold text-purple-600 dark:text-purple-400 font-mono text-xs mt-0.5 block"><span class="font-sans tabular-nums">${d.orders}</span> orders</span>`;
+      tooltip.innerHTML = `<span class="text-muted-foreground font-mono text-[9px] uppercase tracking-wider block">${d.label} Orders</span><span class="font-medium text-(--ai) font-mono text-xs mt-0.5 block"><span class="font-sans tabular-nums">${d.orders}</span> orders</span>`;
 
       tooltip.style.display = "block";
       const tipWidth = tooltip.offsetWidth || 110;
@@ -663,8 +646,8 @@ function OrdersCanvas({ data, isDark }: { data: any[]; isDark: boolean }) {
       <div
         ref={tooltipRef}
         className={cn(
-          "absolute pointer-events-none p-2 border font-mono text-[10px] shadow-lg rounded hidden z-10 backdrop-blur-sm",
-          isDark ? "bg-[#141414]/90 border-border text-white" : "bg-white/90 border-border text-foreground"
+          "absolute pointer-events-none p-2 border font-mono text-[10px] shadow-sm rounded-none hidden z-10",
+          isDark ? "bg-[#161616] border-border text-foreground" : "bg-card border-border text-foreground"
         )}
       ></div>
     </div>

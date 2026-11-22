@@ -225,7 +225,7 @@ export default function SalesSummaryPage() {
           </div>
 
           {/* Main Chart Section */}
-          <div className="border border-border bg-card p-4">
+          <div className="space-y-3 font-mono">
             <SalesVisualization
               title="Sales Performance Overview"
               availableDataTypes={[
@@ -233,7 +233,7 @@ export default function SalesSummaryPage() {
                 { value: "revenue_trend", label: "Revenue Trend" },
                 {
                   value: "quotation_to_order",
-                  label: "Orders vs Quotations",
+                  label: "Quotation → Order Conversion",
                 },
                 {
                   value: "status_breakdown",

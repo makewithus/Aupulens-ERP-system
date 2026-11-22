@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, useMemo } from "react";
+import dynamic from "next/dynamic";
 import { useSession, signOut } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
@@ -9,6 +10,7 @@ import { inventorySidebarConfig } from "@/config/sidebar/inventory";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { Skeleton } from "@/components/ui/skeleton";
 import {
   Table,
   TableHeader,
@@ -26,7 +28,6 @@ import {
   ArrowLeftRight,
   Boxes,
 } from "lucide-react";
-import { DailyBrickBarChart } from "@/components/charts/DailyBrickBarChart";
 import { businessDate } from "@/lib/accounting/reportDate";
 import { CanvasPieChart } from "@/components/inventory/CanvasCharts";
 import { useThemeStore } from "@/store/themeStore";
@@ -34,6 +35,11 @@ import { BRAND_ACCENT_PALETTE } from "@/lib/constants/brandColors";
 import { StatCard as FinanceStatCard } from "@/components/finance/StatCard";
 import { StatsRowSkeleton } from "@/components/ui/loading-skeletons";
 import { cachedFetch } from "@/lib/api/cachedFetch";
+
+const AnalyticsExplorerChart = dynamic(
+  () => import("@/components/charts/AnalyticsExplorerChart").then((m) => m.AnalyticsExplorerChart),
+  { ssr: false, loading: () => <Skeleton className="h-[420px] w-full rounded-none" /> },
+);
 
 export default function InventoryDashboardPage() {
   const { data: session } = useSession();
@@ -78,11 +84,12 @@ export default function InventoryDashboardPage() {
     async function loadInventoryData() {
       try {
         setIsLoading(true);
-        const [summaryRes, movesRes, whRes, alertsRes] = await Promise.allSettled([
+        const [summaryRes, movesRes, whRes, alertsRes, stockRes] = await Promise.allSettled([
           fetchJson("/api/inventory/summary"),
           fetchJson("/api/inventory/stock-moves"),
           fetchJson("/api/inventory/warehouse"),
           fetchJson("/api/inventory/alerts"),
+          fetchJson("/api/inventory/stock"),
         ]);
 
         if (!isMounted) return;
@@ -151,8 +158,23 @@ export default function InventoryDashboardPage() {
           );
         }
 
-        // 5. Category valuation breakdown (honest: defaults to empty if not computed yet)
-        setValuationByCategory([]);
+        // 5. Category valuation breakdown (computed from real catalog stock items if available)
+        if (stockRes.status === "fulfilled" && stockRes.value) {
+          const items = Array.isArray(stockRes.value) ? stockRes.value : stockRes.value.items || [];
+          if (items.length > 0) {
+            const catMap = new Map<string, number>();
+            for (const item of items) {
+              const cat = typeof item.category === "string" ? item.category : (item.category?.name || "General");
+              const val = Number(item.totalValue || ((item.quantity || 0) * (item.unitCost || 0))) || 0;
+              catMap.set(cat, (catMap.get(cat) || 0) + val);
+            }
+            setValuationByCategory(Array.from(catMap.entries()).map(([name, value]) => ({ name, value })));
+          } else {
+            setValuationByCategory([]);
+          }
+        } else {
+          setValuationByCategory([]);
+        }
       } catch (err) {
         console.error("Error loading inventory dashboard:", err);
       } finally {
@@ -284,40 +306,43 @@ export default function InventoryDashboardPage() {
           </div>
         )}
 
-        {/* Section 2: Visual Charts Grid */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          {/* Daily Goods Movement Throughput (DailyBrickBarChart) */}
-          <div className="lg:col-span-8">
-            <Card className="rounded-none border-border bg-card h-full flex flex-col">
-              <CardHeader className="p-5 border-b border-border flex flex-row items-center justify-between">
-                <div>
-                  <CardTitle className="font-sans text-lg tracking-[-0.05em] text-foreground">
-                    Daily Inbound vs Outbound Throughput
-                  </CardTitle>
-                  <p className="mt-1 font-mono text-[12px] text-muted-foreground">
-                    Throughput bricks indicating daily warehouse goods intake vs fulfillment dispatches.
-                  </p>
-                </div>
-                <span className="font-mono text-[11px] text-muted-foreground uppercase">
-                  Units Moved
-                </span>
-              </CardHeader>
-              <CardContent className="p-5">
-                <DailyBrickBarChart
-                  height={340}
-                  colorTheme="emerald"
-                  metricLabel="Stock Units Moved"
-                  data={dailyThroughputData}
-                  valueKey="count"
-                  loading={isLoading}
-                  error={movesError}
-                />
-              </CardContent>
-            </Card>
+        {/* Section 2: Visual Charts Grid (UI Kit Canonical Analytics Explorer) */}
+        <div className="space-y-4">
+          <div className="border-b border-border pb-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <p className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
+                Charts &amp; Analytics
+              </p>
+              <h2 className="mt-1 font-sans text-2xl tracking-[-0.05em] text-foreground">
+                Daily Goods Movement &amp; Throughput
+              </h2>
+              <p className="mt-1 font-mono text-[13px] text-muted-foreground">
+                Interactive historical explorer. Scroll to zoom, drag to pan, use the navigator strip to jump through history.
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <Button asChild variant="outline" size="sm">
+                <Link href="/inventory/analytics">
+                  Full Analytics
+                </Link>
+              </Button>
+            </div>
           </div>
 
+          <AnalyticsExplorerChart
+            defaultType="area"
+            data={dailyThroughputData.map((d) => ({ date: d.date, value: d.count }))}
+            metricLabel="Stock Units Moved"
+            currencyPrefix=""
+            loading={isLoading && dailyThroughputData.length === 0}
+            error={movesError}
+          />
+        </div>
+
+        {/* Section 3: Warehouse Capacity & Category Valuation Breakdown */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           {/* Category Valuation Breakdown (CanvasPieChart) */}
-          <div className="lg:col-span-4">
+          <div className="lg:col-span-5">
             <Card className="rounded-none border-border bg-card h-full flex flex-col justify-between">
               <CardHeader className="p-5 border-b border-border">
                 <CardTitle className="font-sans text-lg tracking-[-0.05em] text-foreground">
@@ -342,12 +367,9 @@ export default function InventoryDashboardPage() {
               </CardContent>
             </Card>
           </div>
-        </div>
 
-        {/* Section 3: Warehouse Hub Capacity & Critical Reorders */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           {/* Warehouse Capacities */}
-          <div className="lg:col-span-5">
+          <div className="lg:col-span-7">
             <Card className="rounded-none border-border bg-card h-full">
               <CardHeader className="p-5 border-b border-border">
                 <CardTitle className="font-sans text-lg tracking-[-0.05em] text-foreground">
@@ -386,28 +408,28 @@ export default function InventoryDashboardPage() {
               </CardContent>
             </Card>
           </div>
+        </div>
 
-          {/* Critical Stock Alerts Table */}
-          <div className="lg:col-span-7">
-            <Card className="rounded-none border-border bg-card h-full">
-              <CardHeader className="p-5 border-b border-border flex flex-row items-center justify-between">
-                <div>
-                  <CardTitle className="font-sans text-lg tracking-[-0.05em] text-foreground flex items-center gap-2">
-                    <AlertTriangle className="w-4 h-4 text-(--negative-text)" /> Critical Stockout Queue
-                  </CardTitle>
-                  <p className="mt-1 font-mono text-[12px] text-muted-foreground">
-                    Items falling below safety buffer thresholds.
-                  </p>
-                </div>
-                <Button
-                  asChild
-                  variant="outline"
-                  size="sm"
-                >
-                  <Link href="/inventory/alerts">All Alerts ({stats.lowStockCount})</Link>
-                </Button>
-              </CardHeader>
-              <CardContent className="p-0">
+        {/* Section 4: Critical Stock Alerts Table */}
+        <Card className="rounded-none border-border bg-card">
+          <CardHeader className="p-5 border-b border-border flex flex-row items-center justify-between">
+            <div>
+              <CardTitle className="font-sans text-lg tracking-[-0.05em] text-foreground flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 text-(--negative-text)" /> Critical Stockout Queue
+              </CardTitle>
+              <p className="mt-1 font-mono text-[12px] text-muted-foreground">
+                Items falling below safety buffer thresholds.
+              </p>
+            </div>
+            <Button
+              asChild
+              variant="outline"
+              size="sm"
+            >
+              <Link href="/inventory/alerts">All Alerts ({stats.lowStockCount})</Link>
+            </Button>
+          </CardHeader>
+          <CardContent className="p-0">
                 <Table>
                   <TableHeader>
                     <TableRow>
@@ -458,10 +480,8 @@ export default function InventoryDashboardPage() {
                 </Table>
               </CardContent>
             </Card>
-          </div>
-        </div>
 
-        {/* Section 4: Recent Movements & Receipts */}
+        {/* Section 5: Recent Movements & Receipts */}
         <Card className="rounded-none border-border bg-card">
           <CardHeader className="p-5 border-b border-border flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>

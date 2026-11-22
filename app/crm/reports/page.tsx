@@ -1,7 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { Download } from "lucide-react";
+import Link from "next/link";
+import { Download, ArrowLeft } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 import * as xlsx from "xlsx";
@@ -13,10 +14,8 @@ import { UpcomingRenewalsChart } from "@/components/crm/UpcomingRenewalsChart";
 import { SupportPerformanceChart } from "@/components/crm/SupportPerformanceChart";
 import { useThemeStore } from "@/store/themeStore";
 
-// Report types with a real data source wired up. "campaign" (ROI) and
-// "support" (case performance) have no aggregation endpoint built yet —
-// left out of this set rather than faking one, per QA_GAP_REPORT.md #25.
-const SUPPORTED_REPORTS = new Set(["pipeline", "revenue", "churn", "renewals"]);
+// Real data sources wired up across all CRM analytics & reports
+const SUPPORTED_REPORTS = new Set(["pipeline", "revenue", "campaign", "churn", "renewals", "support"]);
 
 function downloadBlob(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
@@ -106,6 +105,27 @@ export default function ReportsBuilderPage() {
           { Metric: "Renewal Pipeline Value (90 days)", Value: summary.renewalPipelineValue90Days },
         ];
         await rowsToFile(rows, `Renewals_Report_${new Date().toISOString().split("T")[0]}`, format);
+      } else if (reportType === "campaign") {
+        const res = await fetch("/api/crm/reports/roi-trend");
+        const json = await res.json();
+        const pts = json.data?.points || [];
+        const rows = pts.map((p: any) => ({
+          Date: p.date,
+          "Cumulative Budget": p.cumulativeBudget,
+          "Cumulative Revenue": p.cumulativeRevenue,
+          "ROI Percentage": `${p.roiPercentage}%`,
+        }));
+        await rowsToFile(rows, `Campaign_ROI_Report_${new Date().toISOString().split("T")[0]}`, format);
+      } else if (reportType === "support") {
+        const res = await fetch("/api/crm/reports/support-performance");
+        const json = await res.json();
+        const items = Array.isArray(json.data) ? json.data : [];
+        const rows = items.map((d: any) => ({
+          Channel: d.channel,
+          "Resolved Tickets": d.tickets,
+          "Avg Resolution Time (min)": d.time,
+        }));
+        await rowsToFile(rows, `Support_Performance_Report_${new Date().toISOString().split("T")[0]}`, format);
       }
       toast.success(`Report exported as ${format.toUpperCase()}`);
     } catch {
@@ -129,49 +149,69 @@ export default function ReportsBuilderPage() {
   ];
 
   return (
-    <div className="p-6 space-y-6 max-w-7xl mx-auto font-mono">
-      {/* Header section */}
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+    <div className="p-6 space-y-8 max-w-7xl mx-auto font-mono">
+      {/* Header Toolbar (matching UI Kit page header pattern) */}
+      <div className="flex flex-col gap-4 border-b border-border pb-6 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h1 className="text-4xl md:text-[56px] font-black tracking-tighter text-primary">
-            Report Builder
-          </h1>
+          <p className="font-mono text-[11px] uppercase text-muted-foreground">CRM · Reports &amp; Analytics</p>
+          <h1 className="mt-1 font-sans text-3xl tracking-[-0.05em] text-foreground">CRM Analytics &amp; Reports</h1>
+          <p className="mt-1 font-mono text-sm text-muted-foreground">
+            Pipeline velocity, churn prediction, and revenue retention analysis.
+          </p>
         </div>
-        <div className="flex gap-2">
-          <Button variant="outline" className="text-xs h-8" disabled={isExporting} onClick={() => handleExport("csv")}>
-            <Download className="w-3 h-3 mr-2" /> Export CSV
+
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            asChild
+            variant="outline"
+            size="sm"
+          >
+            <Link href="/crm/dashboard">
+              <ArrowLeft className="mr-1.5 h-4 w-4" />
+              Back to Dashboard
+            </Link>
           </Button>
-          <Button variant="outline" className="text-xs h-8" disabled={isExporting} onClick={() => handleExport("xlsx")}>
-            <Download className="w-3 h-3 mr-2" /> Export XLSX
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={isExporting}
+            onClick={() => handleExport("csv")}
+          >
+            <Download className="mr-1.5 h-4 w-4" />
+            Export CSV
           </Button>
-          <Button className="bg-primary text-xs h-8" onClick={handleSaveReport}>Save Report</Button>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={isExporting}
+            onClick={() => handleExport("xlsx")}
+          >
+            <Download className="mr-1.5 h-4 w-4" />
+            Export XLSX
+          </Button>
         </div>
       </div>
 
       {/* Horizontal tabs selector */}
-      <div className={`flex flex-wrap items-center gap-6 border-b pb-4 mb-2 ${
-        isDark ? "border-border" : "border-border"
-      }`}>
+      <div className="flex gap-8 border-b border-border overflow-x-auto">
         {reports.map((r) => (
-          <span key={r.id} className="flex items-center gap-2">
-            <button
-              onClick={() => setReportType(r.id)}
-              className={`cursor-pointer pb-1.5 relative transition-colors text-xs font-mono ${
-                reportType === r.id
-                  ? isDark
-                    ? "text-white after:content-[''] after:absolute after:left-0 after:bottom-[-6px] after:w-full after:h-[1px] after:bg-white font-medium"
-                    : "text-foreground after:content-[''] after:absolute after:left-0 after:bottom-[-6px] after:w-full after:h-[1px] after:bg-card font-semibold"
-                  : isDark
-                  ? "text-muted-foreground hover:text-foreground"
-                  : "text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              {r.name}
-            </button>
+          <button
+            key={r.id}
+            onClick={() => setReportType(r.id)}
+            className={`pb-3 font-mono text-[11px] uppercase tracking-wider transition-colors relative whitespace-nowrap flex items-center gap-2 ${
+              reportType === r.id
+                ? 'text-foreground font-medium'
+                : 'text-muted-foreground hover:text-foreground'
+            }`}
+          >
+            {r.name}
             {!SUPPORTED_REPORTS.has(r.id) && (
-              <span className="text-[10px] uppercase text-muted-foreground">Soon</span>
+              <span className="text-[9px] uppercase px-1 py-0.2 bg-muted text-muted-foreground border border-border">Soon</span>
             )}
-          </span>
+            {reportType === r.id && (
+              <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-foreground" />
+            )}
+          </button>
         ))}
       </div>
 

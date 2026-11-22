@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useState, useCallback, useMemo } from "react";
+import dynamic from "next/dynamic";
+import { Skeleton } from "@/components/ui/skeleton";
 import { cachedFetch } from "@/lib/api/cachedFetch";
 import { useSession, signOut } from "next-auth/react";
 import { useRouter } from "next/navigation";
@@ -38,6 +40,11 @@ import {
   BarChart3,
 } from "lucide-react";
 import { StatCard as FinanceStatCard } from "@/components/finance/StatCard";
+
+const AnalyticsExplorerChart = dynamic(
+  () => import("@/components/charts/AnalyticsExplorerChart").then((m) => m.AnalyticsExplorerChart),
+  { ssr: false, loading: () => <Skeleton className="h-[640px] w-full rounded-none" /> },
+);
 
 interface AgingBucket {
   label: string;
@@ -320,27 +327,37 @@ export default function FinanceSummaryPage() {
           </div>
         ) : null}
 
-        {/* ── 3. VISUAL TELEMETRY & ANALYTICS BANNER ── */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border border-border bg-card p-6">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center border border-(--positive)/40 bg-(--positive)/10 shrink-0">
-              <BarChart3 className="h-5 w-5 text-(--positive)" />
-            </div>
+        {/* ── 3. VISUAL TELEMETRY & ANALYTICS EXPLORER ── */}
+        <div className="space-y-3 font-mono">
+          <div className="border-b border-border pb-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
-              <p className="font-sans text-base font-normal tracking-[-0.05em] text-foreground">
-                Consolidated Financial Run-Rate & Timeline Explorer
+              <p className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
+                Charts &amp; Analytics
               </p>
-              <p className="mt-0.5 font-mono text-xs text-muted-foreground">
-                Interactive stock-chart style historical explorer with scroll-zoom, drag-pan, and navigator strip.
+              <h2 className="mt-1 font-sans text-2xl tracking-[-0.05em] text-foreground">
+                Consolidated Run-Rate &amp; Cash Velocity
+              </h2>
+              <p className="mt-1 font-mono text-[13px] text-muted-foreground">
+                Interactive historical explorer. Scroll to zoom, drag to pan, use the navigator strip to jump through history.
               </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <Button asChild variant="outline" size="sm">
+                <Link href="/finance/analytics">
+                  Full Analytics Explorer
+                  <ArrowRight className="ml-1.5 h-4 w-4" />
+                </Link>
+              </Button>
             </div>
           </div>
-          <Button asChild size="sm">
-            <Link href="/finance/analytics">
-              Open Explorer
-              <ArrowRight className="ml-1.5 h-4 w-4" />
-            </Link>
-          </Button>
+
+          <AnalyticsExplorerChart
+            defaultType="area"
+            data={summary?.revenueTimeline}
+            metricLabel="Financial Inflow"
+            loading={isLoading && !summary}
+            error={error}
+          />
         </div>
 
         {/* ── 5. SOLVENCY, LIQUIDITY & CAPITAL HEALTH MATRIX ── */}

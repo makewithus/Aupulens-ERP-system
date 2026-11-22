@@ -494,9 +494,9 @@ export function DailyBrickBarChart({
 
       const PAD = {
         top: 28,
-        right: showYAxis ? 56 : 14,
-        bottom: showXAxis ? 30 : 10,
-        left: 14,
+        right: showYAxis ? 56 : 18,
+        bottom: showXAxis ? 34 : 10,
+        left: 20,
       };
 
       const cL = PAD.left;
@@ -648,23 +648,44 @@ export function DailyBrickBarChart({
       }
 
       // ── 4. X-axis Date Labels ──
-      if (showXAxis) {
+      if (showXAxis && n > 0) {
         ctx.font = '10px "Roboto Mono", monospace';
         ctx.fillStyle = isDark ? "#888888" : "#666666";
-        ctx.textAlign = "center";
         ctx.textBaseline = "top";
 
-        // Labels sit on real bars, at least ~70px apart; the year is added when the range crosses one.
+        // Labels sit on real bars, edge-anchored to prevent clipping on zoom in / out
         const firstDate = visibleData[0]?.date;
         const lastDate = visibleData[n - 1]?.date;
-        let lastLabelX = -Infinity;
+        let lastLabelRight = -Infinity;
+
         for (let i = 0; i < n; i++) {
           const pt = visibleData[i];
           const x = cL + slot[i] * colWidth + barWidth / 2;
-          if (x - lastLabelX < 70) continue;
           const labelStr = (pt as any).bucketed ? String(pt.label) : axisLabel(pt.date, firstDate, lastDate, String(pt.date));
-          ctx.fillText(labelStr, x, cB + 8);
-          lastLabelX = x;
+
+          const textWidth = ctx.measureText(labelStr).width;
+          const half = textWidth / 2;
+          let drawX = x;
+          let align: CanvasTextAlign = "center";
+
+          if (x - half < cL + 4) {
+            align = "left";
+            drawX = cL + 4;
+          } else if (x + half > cR - 4) {
+            align = "right";
+            drawX = cR - 4;
+          }
+
+          const labelLeft = align === "left" ? drawX : align === "right" ? drawX - textWidth : drawX - half;
+          const labelRight = labelLeft + textWidth;
+
+          if (labelLeft < lastLabelRight + 12 && i !== n - 1) {
+            continue;
+          }
+
+          ctx.textAlign = align;
+          ctx.fillText(labelStr, drawX, cB + 8);
+          lastLabelRight = labelRight;
         }
       }
     },

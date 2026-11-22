@@ -1,6 +1,8 @@
 'use client';
 
 import { useEffect, useState, useCallback } from 'react';
+import dynamic from 'next/dynamic';
+import { Skeleton } from '@/components/ui/skeleton';
 import { useSession, signOut } from 'next-auth/react';
 import { useRouter } from 'next/navigation';
 import { DashboardLayout } from '@/components/dashboard/DashboardLayout';
@@ -16,8 +18,14 @@ import { UsersGraph } from '@/components/admin/graphics/UsersGraph';
 import { ActivePulse } from '@/components/admin/graphics/ActivePulse';
 import { InactiveOrbit } from '@/components/admin/graphics/InactiveOrbit';
 import { ManufacturingVisualization } from '@/components/manufacturing/ManufacturingVisualization';
+import { CanonicalCategoricalChart } from '@/components/charts/CanonicalCategoricalChart';
 import { toast } from 'sonner';
 import { axisLabel } from '@/lib/charts/timeRange';
+
+const AnalyticsExplorerChart = dynamic(
+  () => import('@/components/charts/AnalyticsExplorerChart').then((m) => m.AnalyticsExplorerChart),
+  { ssr: false, loading: () => <Skeleton className="h-[640px] w-full rounded-none" /> },
+);
 
 function downloadCsv(title: string, headers: string[], rows: (string | number)[][]) {
   const csv = [headers.join(','), ...rows.map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(','))].join('\n');
@@ -72,6 +80,9 @@ export default function ReportsPage() {
     avgTransitDays: 0,
     customsDelays: 0,
   });
+  const [shipmentsTrend, setShipmentsTrend] = useState<Array<{ date: string; value: number }>>([]);
+  const [statusDistribution, setStatusDistribution] = useState<Array<{ name: string; value: number }>>([]);
+  const [isAnalyticsLoading, setIsAnalyticsLoading] = useState(true);
 
   useEffect(() => {
     if (status === 'unauthenticated') {
@@ -100,6 +111,30 @@ export default function ReportsPage() {
         avgTransitDays: transitDays.length > 0 ? Math.round((transitDays.reduce((a, b) => a + b, 0) / transitDays.length) * 10) / 10 : 0,
         customsDelays,
       });
+
+      // Also fetch analytics for live canonical charts
+      try {
+        const analyticsRes = await fetch('/api/manufacturing/analytics');
+        if (analyticsRes.ok) {
+          const aData = await analyticsRes.json();
+          if (Array.isArray(aData.shipments)) {
+            setShipmentsTrend(aData.shipments.map((s: any) => ({
+              date: s.period || s.month,
+              value: s.count || 0,
+            })));
+          }
+          if (Array.isArray(aData.status)) {
+            setStatusDistribution(aData.status.map((st: any) => ({
+              name: st.name,
+              value: st.value || 0,
+            })));
+          }
+        }
+      } catch (err) {
+        console.error("Error loading manufacturing analytics:", err);
+      } finally {
+        setIsAnalyticsLoading(false);
+      }
     } catch {
       toast.error('Failed to load report stats');
     }
@@ -225,6 +260,38 @@ export default function ReportsPage() {
             visual={<InactiveOrbit />}
           />
         </div>
+
+        {/* ── Shipments Velocity & Freight Dispatch Trend (Canonical Explorer) ── */}
+        <div className="space-y-3 font-mono">
+          <div className="border-b border-border pb-3">
+            <h2 className="font-sans text-2xl tracking-[-0.05em] text-foreground">
+              Shipments Velocity &amp; Freight Dispatch Timeline
+            </h2>
+            <p className="mt-1 font-mono text-[13px] text-muted-foreground">
+              Interactive historical explorer for dispatched freight shipments across operating months. Scroll to zoom, drag to pan.
+            </p>
+          </div>
+
+          <AnalyticsExplorerChart
+            defaultType="area"
+            data={shipmentsTrend}
+            metricLabel="Shipments Dispatched"
+            currencyPrefix=""
+            loading={isAnalyticsLoading && shipmentsTrend.length === 0}
+          />
+        </div>
+
+        {/* ── Shipment Tracking Status Distribution (Canonical Categorical Explorer) ── */}
+        <CanonicalCategoricalChart
+          title="Shipment Tracking Status Breakdown"
+          subtitle="Real-time freight tracking lifecycle across customs and transport routes"
+          data={statusDistribution}
+          xAxisKey="name"
+          series={[{ key: "value", name: "Shipments", color: "#6CADF5", unit: " shipments" }]}
+          defaultType="area"
+          metricLabel="Total Shipments"
+          emptyMessage="No Shipment Status Data Available"
+        />
 
         <Card>
           <CardHeader>

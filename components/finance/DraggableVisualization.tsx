@@ -127,8 +127,7 @@ export function DraggableVisualization({
     <div
       ref={containerRef}
       className={cn(
-        'fixed border rounded-none shadow-2xl z-50 flex flex-col overflow-hidden transition-colors duration-200',
-        isDark ? 'bg-[#0A0A0A] border-[#272727] text-[#F2F2F2]' : 'bg-white border-[#e5e5e5] text-slate-900',
+        'fixed border border-border bg-card rounded-none shadow-2xl z-50 flex flex-col overflow-hidden transition-colors duration-200 text-foreground font-mono',
         isDragging && 'select-none cursor-move',
         isResizing && 'select-none',
         isMaximized && 'inset-4'
@@ -148,29 +147,28 @@ export function DraggableVisualization({
       {/* Header */}
       <div
         className={cn(
-          'flex items-center justify-between px-4 py-3 border-b select-none transition-colors',
-          isDark ? 'bg-[#161616] border-[#272727]' : 'bg-slate-50 border-slate-200',
+          'flex items-center justify-between px-4 py-3 border-b border-border bg-card select-none transition-colors',
           !isMaximized && 'cursor-move'
         )}
         onMouseDown={handleDragStart}
         style={{ userSelect: 'none', WebkitUserSelect: 'none' }}
       >
         <div className="flex items-center gap-2">
-          <div className="p-1.5 rounded-none bg-[#A77DFF]/15 text-[#A77DFF]">
+          <div className="p-1.5 rounded-none bg-(--ai)/15 text-(--ai)">
             {chartType === 'bar' ? (
               <BarChart3 className="h-4 w-4" />
             ) : (
               <LineChart className="h-4 w-4" />
             )}
           </div>
-          <h3 className="text-sm font-semibold">{title}</h3>
+          <h3 className="text-xs uppercase tracking-wider font-mono font-medium text-foreground">{title}</h3>
         </div>
 
         <div className="flex items-center gap-1">
           <Button
             variant="ghost"
             size="icon"
-            className="h-7 w-7 hover:bg-accent"
+            className="h-7 w-7 rounded-none hover:bg-muted"
             onClick={toggleMaximize}
           >
             {isMaximized ? (
@@ -182,7 +180,7 @@ export function DraggableVisualization({
           <Button
             variant="ghost"
             size="icon"
-            className="h-7 w-7 hover:bg-destructive/10 hover:text-destructive"
+            className="h-7 w-7 rounded-none hover:bg-destructive/10 hover:text-destructive"
             onClick={onClose}
           >
             <X className="h-3.5 w-3.5" />
@@ -191,7 +189,7 @@ export function DraggableVisualization({
       </div>
 
       {/* Content */}
-      <div className={cn("flex-1 p-4 overflow-auto flex flex-col justify-center", isDark ? "bg-[#0A0A0A]" : "bg-white")} style={{ minHeight: '320px' }}>
+      <div className="flex-1 p-4 overflow-auto flex flex-col justify-center bg-card" style={{ minHeight: '320px' }}>
         {!data || data.length === 0 ? (
           // Honest empty state: never draw generated or zero-filled bars in place of missing records.
           <div role="status" className="w-full min-h-[300px] flex items-center justify-center text-sm text-muted-foreground">

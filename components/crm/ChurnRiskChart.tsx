@@ -1,14 +1,23 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useMemo } from "react";
+import dynamic from "next/dynamic";
 import { Loader2 } from "lucide-react";
 import { useThemeStore } from "@/store/themeStore";
+import { Skeleton } from "@/components/ui/skeleton";
+import { cn } from "@/lib/utils";
+import type { CategoricalSeriesConfig } from "@/components/charts/CanonicalCategoricalChart";
 
-const DEMO_CHURN_COHORTS = [
-  { name: "Low Risk", value: 142, color: "#8AE06C" },
-  { name: "Medium Risk", value: 58, color: "#F1DF38" },
-  { name: "High Risk", value: 24, color: "#6CADF5" },
-  { name: "Critical Risk", value: 9, color: "#F56868" },
+const CanonicalCategoricalChart = dynamic(
+  () => import("@/components/charts/CanonicalCategoricalChart").then((m) => m.CanonicalCategoricalChart),
+  { ssr: false, loading: () => <Skeleton className="h-[360px] w-full rounded-none" /> },
+);
+
+const EMPTY_CHURN_COHORTS = [
+  { name: "Low Risk", value: 0, color: "#8AE06C" },
+  { name: "Medium Risk", value: 0, color: "#F1DF38" },
+  { name: "High Risk", value: 0, color: "#6CADF5" },
+  { name: "Critical Risk", value: 0, color: "#F56868" },
 ];
 
 export function ChurnRiskChart() {
@@ -16,17 +25,17 @@ export function ChurnRiskChart() {
   const isDark = theme !== "light";
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const [loading, setLoading] = useState(false);
-  const [cohorts, setCohorts] = useState<{ name: string; value: number; color: string }[]>(DEMO_CHURN_COHORTS);
-  const [centerVal, setCenterVal] = useState("233");
-  const [defaultCenterVal, setDefaultCenterVal] = useState("233");
+  const [loading, setLoading] = useState(true);
+  const [cohorts, setCohorts] = useState<{ name: string; value: number; color: string }[]>(EMPTY_CHURN_COHORTS);
+  const [centerVal, setCenterVal] = useState("0");
+  const [defaultCenterVal, setDefaultCenterVal] = useState("0");
   const [hoveredIdx, setHoveredIdx] = useState(-1);
 
   useEffect(() => {
     fetch("/api/crm/churn")
       .then((res) => res.json())
       .then((d) => {
-        if (d.success) {
+        if (d.success && d.data) {
           const s = d.data;
           const built = [
             { name: "Low Risk", value: s.low || 0, color: "#8AE06C" },
@@ -35,18 +44,27 @@ export function ChurnRiskChart() {
             { name: "Critical Risk", value: s.critical || 0, color: "#F56868" },
           ];
           const totalAccounts = built.reduce((sum, c) => sum + c.value, 0);
-          if (totalAccounts > 0) {
-            setCohorts(built);
-            setCenterVal(String(totalAccounts));
-            setDefaultCenterVal(String(totalAccounts));
-          }
+          setCohorts(built);
+          setCenterVal(String(totalAccounts));
+          setDefaultCenterVal(String(totalAccounts));
         }
         setLoading(false);
       })
       .catch(() => setLoading(false));
   }, []);
 
-  const total = cohorts.reduce((s, c) => s + c.value, 0) || 1;
+  const total = cohorts.reduce((s, c) => s + c.value, 0);
+
+  const chartData = useMemo(() => {
+    return cohorts.map((c) => ({
+      name: c.name,
+      accounts: c.value,
+    }));
+  }, [cohorts]);
+
+  const series: CategoricalSeriesConfig[] = useMemo(() => [
+    { key: "accounts", name: "Accounts", color: "#8AE06C", unit: " accounts" },
+  ], []);
 
   // Maintain refs for drawing to bypass state closure issues in animation frames
   const drawRef = useRef<(hIdx: number, progress: number) => void>(() => {});
@@ -55,12 +73,12 @@ export function ChurnRiskChart() {
 
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas) return;
+    if (!canvas || total === 0) return;
 
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
-    const size = 340;
+    const size = 260;
     const dpr = window.devicePixelRatio || 1;
     canvas.width = size * dpr;
     canvas.height = size * dpr;
@@ -70,8 +88,8 @@ export function ChurnRiskChart() {
 
     const cx = size / 2,
       cy = size / 2;
-    const outerR = 140,
-      innerR = 85;
+    const outerR = 105,
+      innerR = 65;
 
     let animProgress = 0;
     let animFrame: number;
@@ -102,12 +120,9 @@ export function ChurnRiskChart() {
         ctx.arc(cx, cy, innerR, endAngle, startAngle, true);
         ctx.closePath();
 
-        // Flat fill — no glow/radial gradient, matches the minimal palette
-        // used across the Reports page's line charts.
         ctx.fillStyle = isHovered ? c.color : hexToRgba(c.color, 0.85);
         ctx.fill();
 
-        // Thin separator between slices
         ctx.strokeStyle = isDark ? "#0a0a0a" : "#ffffff";
         ctx.lineWidth = 2;
         ctx.stroke();
@@ -119,7 +134,7 @@ export function ChurnRiskChart() {
     drawRef.current = drawDonut;
 
     function animateIn() {
-      animProgress += 0.025;
+      animProgress += 0.04;
       drawDonut(hoveredIdxRef.current, animProgress);
       if (animProgress < 1) {
         animFrame = requestAnimationFrame(animateIn);
@@ -183,84 +198,93 @@ export function ChurnRiskChart() {
       canvas.removeEventListener("mousemove", handleMouseMove);
       canvas.removeEventListener("mouseleave", handleMouseLeave);
     };
-  }, [isDark, cohorts, defaultCenterVal]);
+  }, [isDark, cohorts, defaultCenterVal, total]);
 
   return (
-    <div className={`rounded-lg p-6 font-mono w-full relative flex flex-col border ${
-      isDark ? "bg-[#0A0A0A] border-[#272727] text-[#F2F2F2]" : "bg-white border-[#e5e5e5] text-foreground"
-    }`}>
-      <div className="flex justify-between items-center gap-4 mb-4">
+    <div className="border border-border bg-card rounded-none p-6 font-mono w-full relative flex flex-col text-foreground space-y-6">
+      <div className="flex justify-between items-center gap-4 border-b border-border pb-3">
         <div>
-          <h3 className={`text-lg font-normal uppercase mt-0.5 ${isDark ? "text-[#F2F2F2]" : "text-foreground"}`}>
+          <h3 className="text-xs uppercase tracking-wider font-mono text-muted-foreground">
             Churn Risk Segments
           </h3>
-          <p className="text-[10px] text-[#757575] mt-0.5">Account health risk cohorts breakdown</p>
+          <p className="text-[11px] text-muted-foreground mt-0.5">Account health risk cohorts breakdown</p>
         </div>
       </div>
 
       {loading ? (
-        <div className="flex items-center justify-center flex-1 min-h-[340px] gap-2 text-[#757575] text-sm"><Loader2 className="h-4 w-4 animate-spin" /> Loading churn data…</div>
-      ) : total <= 1 && cohorts.every((c) => c.value === 0) ? (
-        <div className="flex items-center justify-center flex-1 min-h-[340px] text-sm text-[#757575]">No accounts scored for churn risk yet.</div>
+        <div className="flex items-center justify-center min-h-[360px] gap-2 text-muted-foreground text-sm">
+          <Loader2 className="h-4 w-4 animate-spin text-(--positive)" />
+          Loading churn telemetry…
+        </div>
+      ) : total === 0 ? (
+        <div className="flex items-center justify-center min-h-[360px] text-sm text-muted-foreground">
+          No accounts scored for churn risk yet.
+        </div>
       ) : (
-      <div className="flex flex-col lg:flex-row items-center justify-between gap-6 flex-1 min-h-[340px]">
-        {/* Canvas container with absolute-centered value */}
-        <div className="relative w-[340px] h-[340px] flex-shrink-0 mx-auto">
-          <canvas ref={canvasRef} className="block"></canvas>
-          <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 text-center pointer-events-none font-mono">
-            <div className={`text-2xl md:text-3xl font-medium tracking-tighter ${isDark ? "text-[#F2F2F2]" : "text-foreground"}`}>
-              {centerVal}
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
+          {/* Main Canonical Categorical Explorer Chart */}
+          <div className="xl:col-span-8">
+            <CanonicalCategoricalChart
+              defaultType="area"
+              data={chartData}
+              xAxisKey="name"
+              series={series}
+              metricLabel="Accounts at Risk"
+              unit=" accounts"
+              height={360}
+              loading={loading}
+            />
+          </div>
+
+          {/* Side Companion Donut Breakdown */}
+          <div className="xl:col-span-4 border border-border bg-muted/20 p-4 flex flex-col items-center justify-center">
+            <div className="relative w-[260px] h-[260px] flex-shrink-0 mx-auto">
+              <canvas ref={canvasRef} className="block"></canvas>
+              <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 text-center pointer-events-none font-mono">
+                <div className="text-2xl font-medium tracking-tight text-foreground font-sans tabular-nums">
+                  {centerVal}
+                </div>
+                <div className="text-[9px] text-muted-foreground uppercase tracking-widest mt-0.5">
+                  Active Accounts
+                </div>
+              </div>
             </div>
-            <div className="text-[9px] text-[#757575] uppercase tracking-widest mt-1">
-              Active Accounts
+
+            <div className="flex flex-col gap-1.5 text-xs text-muted-foreground w-full mt-4">
+              {cohorts.map((c, i) => {
+                const isHovered = hoveredIdx === i;
+                return (
+                  <div
+                    key={c.name}
+                    className={cn(
+                      "flex items-center justify-between py-1 px-2 transition-colors cursor-pointer rounded-none border border-border",
+                      isHovered ? "bg-muted text-foreground" : "bg-card text-foreground hover:bg-muted"
+                    )}
+                    onMouseEnter={() => {
+                      setHoveredIdx(i);
+                      setCenterVal(c.value.toString());
+                      drawRef.current(i, 1);
+                    }}
+                    onMouseLeave={() => {
+                      setHoveredIdx(-1);
+                      setCenterVal(defaultCenterVal);
+                      drawRef.current(-1, 1);
+                    }}
+                  >
+                    <div className="flex items-center gap-2">
+                      <span
+                        className="w-2 h-2 rounded-none inline-block flex-shrink-0"
+                        style={{ backgroundColor: c.color }}
+                      ></span>
+                      <span className="text-foreground text-[11px]">{c.name}</span>
+                    </div>
+                    <span className="text-muted-foreground font-mono text-[11px]">{c.value} accts</span>
+                  </div>
+                );
+              })}
             </div>
           </div>
         </div>
-
-        {/* Dynamic Legend */}
-        <div className="flex flex-col gap-2 text-xs text-[#757575] max-w-sm w-full mx-auto">
-          {cohorts.map((c, i) => {
-            const pct = ((c.value / total) * 100).toFixed(1);
-            const isHovered = hoveredIdx === i;
-            return (
-              <div
-                key={c.name}
-                className={`flex items-center justify-between py-1.5 px-2.5 transition-colors cursor-pointer rounded border ${
-                  isHovered
-                    ? isDark
-                      ? "bg-[#161616] border-[#525252] text-[#F2F2F2]"
-                      : "bg-[#f4f4f5] border-[#d4d4d8] text-foreground font-semibold"
-                    : isDark
-                    ? "bg-[#161616]/40 border-[#272727]/60 hover:border-[#525252]"
-                    : "bg-white border-[#e5e5e5] hover:bg-slate-50"
-                }`}
-                onMouseEnter={() => {
-                  setHoveredIdx(i);
-                  setCenterVal(c.value.toString());
-                  drawRef.current(i, 1);
-                }}
-                onMouseLeave={() => {
-                  setHoveredIdx(-1);
-                  setCenterVal(defaultCenterVal);
-                  drawRef.current(-1, 1);
-                }}
-              >
-                <div className="flex items-center gap-2">
-                  <span
-                    className="w-2.5 h-2.5 rounded-[1px] inline-block flex-shrink-0"
-                    style={{ backgroundColor: c.color }}
-                  ></span>
-                  <span className={isDark ? "text-[#F2F2F2]" : "text-[#1F2937]"}>{c.name}</span>
-                </div>
-                <div className="flex items-center gap-3">
-                  <span className="text-[#757575] font-mono text-[11px]">{c.value} accts</span>
-                  <span className={`font-semibold tabular-nums text-xs ${isDark ? "text-[#F2F2F2]" : "text-[#111827]"}`}>{pct}%</span>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      </div>
       )}
     </div>
   );

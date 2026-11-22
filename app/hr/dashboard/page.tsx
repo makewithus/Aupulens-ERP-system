@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useState, useMemo, useCallback } from "react";
+import dynamic from "next/dynamic";
+import { Skeleton } from "@/components/ui/skeleton";
 import { useSession } from "next-auth/react";
 import Link from "next/link";
 import { cachedFetch } from "@/lib/api/cachedFetch";
@@ -309,16 +311,16 @@ export default function HRDashboardPage() {
         {/* Headcount by Department Donut (CanvasPieChart with Top 5 Pagination) */}
         <div className="lg:col-span-5">
           <Card className="border border-border shadow-none rounded-none h-full flex flex-col justify-between bg-card">
-            <CardHeader className="p-5 border-b border-border/60 flex flex-row items-center justify-between">
+            <CardHeader className="p-5 border-b border-border flex flex-row items-center justify-between">
               <div>
-                <CardTitle className="text-base font-bold">
+                <CardTitle className="text-xs uppercase tracking-wider font-mono text-muted-foreground">
                   Headcount by Department
                 </CardTitle>
-                <p className="text-xs text-muted-foreground mt-0.5">
+                <p className="text-[11px] text-muted-foreground font-mono mt-0.5">
                   Top 5 teams displayed by default with pagination.
                 </p>
               </div>
-              <Badge variant="outline" className="font-mono text-[10px] px-2 py-0.5">
+              <Badge variant="outline" className="font-mono text-[10px] px-2 py-0.5 rounded-none border-border">
                 {departmentDistribution.length} Depts
               </Badge>
             </CardHeader>

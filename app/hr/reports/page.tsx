@@ -2,6 +2,7 @@
 import { cachedFetch } from "@/lib/api/cachedFetch";
 
 import { useEffect, useState, useCallback } from "react";
+import dynamic from "next/dynamic";
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import { usePageRefresh } from "@/lib/hooks/usePageRefresh";
@@ -20,7 +21,12 @@ import {
   Download,
   IndianRupee,
 } from "lucide-react";
-import { DailyBrickBarChart } from "@/components/charts/DailyBrickBarChart";
+import { CanonicalCategoricalChart } from "@/components/charts/CanonicalCategoricalChart";
+
+const AnalyticsExplorerChart = dynamic(
+  () => import("@/components/charts/AnalyticsExplorerChart").then((m) => m.AnalyticsExplorerChart),
+  { ssr: false, loading: () => <Skeleton className="h-[640px] w-full rounded-none" /> },
+);
 
 export default function HRReportsPage() {
   const { status } = useSession();
@@ -135,59 +141,42 @@ export default function HRReportsPage() {
               </Card>
             </div>
 
-            {/* Attendance & Shift Velocity Chart */}
+            {/* Attendance & Shift Velocity Chart (Canonical AnalyticsExplorerChart) */}
             {data?.dailyAttendance && data.dailyAttendance.length > 0 && (
-              <Card className="border-border/40">
-                <CardHeader className="pb-3 border-b border-border/40 flex flex-row items-center justify-between">
-                  <div>
-                    <CardTitle className="text-base font-bold flex items-center gap-2">
-                      <span className="w-2 h-2 rounded-full bg-[#8AE06C] animate-pulse" />
-                      Daily Shift Attendance & Active Check-In Velocity
-                    </CardTitle>
-                    <p className="text-xs text-muted-foreground mt-0.5">
-                      High-frequency time-clock tracking employee attendance consistency across factory & corporate divisions.
-                    </p>
-                  </div>
-                </CardHeader>
-                <CardContent className="p-5">
-                  <DailyBrickBarChart
-                    data={data.dailyAttendance}
-                    valueKey="count"
-                    height={320}
-                    colorTheme="emerald"
-                    metricLabel="Checked-In Staff"
-                    yAxisFormatter={(v) => (v >= 1000 ? `${(v / 1000).toFixed(0)}K` : v.toString())}
-                  />
-                </CardContent>
-              </Card>
+              <div className="space-y-3 font-mono">
+                <div className="border-b border-border pb-3">
+                  <h2 className="font-sans text-2xl tracking-[-0.05em] text-foreground">
+                    Daily Shift Attendance &amp; Active Check-In Velocity
+                  </h2>
+                  <p className="mt-1 font-mono text-[13px] text-muted-foreground">
+                    High-frequency time-clock tracking employee attendance consistency across factory &amp; corporate divisions. Scroll to zoom, drag to pan.
+                  </p>
+                </div>
+
+                <AnalyticsExplorerChart
+                  defaultType="area"
+                  data={data.dailyAttendance.map((d: any) => ({ date: d.date, value: d.count }))}
+                  metricLabel="Checked-In Staff"
+                  currencyPrefix=""
+                />
+              </div>
             )}
 
-            {/* Department Distribution */}
+            {/* Department Distribution (Canonical Categorical Explorer) */}
             {data?.departmentDistribution && data.departmentDistribution.length > 0 && (
-              <Card className="border-border/40">
-                <CardHeader className="pb-3">
-                  <CardTitle className="text-sm font-bold uppercase text-muted-foreground">Department Distribution</CardTitle>
-                </CardHeader>
-                <CardContent>
-                  <div className="space-y-3">
-                    {data.departmentDistribution.map((dept: any, idx: number) => {
-                      const maxCount = Math.max(...data.departmentDistribution.map((d: any) => d.count));
-                      const pct = maxCount > 0 ? (dept.count / maxCount) * 100 : 0;
-                      return (
-                        <div key={idx}>
-                          <div className="flex justify-between text-sm mb-1">
-                            <span className="font-medium">{dept.departmentName || dept._id || "Unassigned"}</span>
-                            <span className="text-muted-foreground">{dept.count}</span>
-                          </div>
-                          <div className="h-2 bg-muted rounded-full overflow-hidden">
-                            <div className="h-full bg-primary rounded-full" style={{ width: `${pct}%` }} />
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </CardContent>
-              </Card>
+              <CanonicalCategoricalChart
+                title="Department Headcount Distribution"
+                subtitle="Active staffing allocation across organizational divisions"
+                data={data.departmentDistribution.map((d: any) => ({
+                  department: d.departmentName || d._id || "Unassigned",
+                  count: d.count || 0,
+                }))}
+                xAxisKey="department"
+                series={[{ key: "count", name: "Employees", color: "#6CADF5", unit: " staff" }]}
+                defaultType="area"
+                metricLabel="Total Staff"
+                emptyMessage="No Department Records Found"
+              />
             )}
 
             {/* Report Cards */}

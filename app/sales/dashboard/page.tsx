@@ -32,6 +32,7 @@ import { StatsRowSkeleton } from "@/components/ui/loading-skeletons";
 import { BRAND_COLORS } from "@/lib/constants/brandColors";
 import { cn } from "@/lib/utils";
 import { cachedFetch } from "@/lib/api/cachedFetch";
+import { SalesVisualization } from "@/components/sales/SalesVisualization";
 
 const STAGE_TONE: Record<string, string> = {
   Paid: "border-(--positive)/40 text-(--positive)",
@@ -245,27 +246,24 @@ export default function SalesDashboardPage() {
           </div>
         )}
 
-        {/* ── 2. VISUAL TELEMETRY & ANALYTICS BANNER ── */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border border-border bg-card p-6">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center border border-(--accent-purple)/40 bg-(--accent-purple)/10 shrink-0">
-              <BarChart3 className="h-5 w-5 text-(--accent-purple)" />
-            </div>
-            <div>
-              <p className="font-sans text-base font-normal tracking-[-0.05em] text-foreground">
-                Consolidated Sales Velocity & Revenue Analytics
-              </p>
-              <p className="mt-0.5 font-mono text-xs text-muted-foreground">
-                Interactive timeline, daily order throughput, and status distribution charts.
-              </p>
-            </div>
-          </div>
-          <Button asChild size="sm">
-            <Link href="/sales/visualization">
-              View Visualizations
-              <ArrowRight className="ml-1.5 h-4 w-4" />
-            </Link>
-          </Button>
+        {/* ── 2. VISUAL TELEMETRY & ANALYTICS EXPLORER ── */}
+        <div className="space-y-3 font-mono">
+          <SalesVisualization
+            title="Sales Performance Overview"
+            availableDataTypes={[
+              { value: "orders_trend", label: "Orders Trend" },
+              { value: "revenue_trend", label: "Revenue Trend" },
+              {
+                value: "quotation_to_order",
+                label: "Quotation → Order Conversion",
+              },
+              {
+                value: "status_breakdown",
+                label: "Order Status Breakdown",
+              },
+            ]}
+            defaultDataType="orders_trend"
+          />
         </div>
 
         {/* ── 4. PIPELINE STAGE CONVERSION FUNNEL & RECENT ORDERS TABLE ── */}

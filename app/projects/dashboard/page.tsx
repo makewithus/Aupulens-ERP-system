@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useState, useMemo } from "react";
+import dynamic from "next/dynamic";
+import { Skeleton } from "@/components/ui/skeleton";
 import { useSession, signOut } from "next-auth/react";
 import Link from "next/link";
 import { DashboardLayout } from "@/components/dashboard/DashboardLayout";
@@ -24,13 +26,17 @@ import {
   Target,
   ShieldAlert,
 } from "lucide-react";
-import { DailyBrickBarChart } from "@/components/charts/DailyBrickBarChart";
 import { businessDate } from "@/lib/accounting/reportDate";
 import { CanvasPieChart } from "@/components/inventory/CanvasCharts";
 import { useThemeStore } from "@/store/themeStore";
 import { BRAND_COLORS, BRAND_ACCENT_PALETTE } from "@/lib/constants/brandColors";
 import { cn } from "@/lib/utils";
 import { cachedFetch } from "@/lib/api/cachedFetch";
+
+const AnalyticsExplorerChart = dynamic(
+  () => import("@/components/charts/AnalyticsExplorerChart").then((m) => m.AnalyticsExplorerChart),
+  { ssr: false, loading: () => <Skeleton className="h-[480px] w-full rounded-none" /> },
+);
 
 export default function ProjectsDashboardPage() {
   const { data: session } = useSession();
@@ -115,7 +121,7 @@ export default function ProjectsDashboardPage() {
               }))
             );
 
-            // Group creations / updates by date for daily deliverables timeline
+            // Group creations / updates by date for daily deliverables timeline (chronological order)
             const countsByDate = new Map<string, number>();
             for (const proj of projects) {
               const d = proj.createdAt || proj.updatedAt;
@@ -124,9 +130,10 @@ export default function ProjectsDashboardPage() {
               if (!dateStr) continue;
               countsByDate.set(dateStr, (countsByDate.get(dateStr) || 0) + 1);
             }
-            setDailyDeliverables(
-              Array.from(countsByDate.entries()).map(([date, count]) => ({ date, count }))
-            );
+            const sortedDeliverables = Array.from(countsByDate.entries())
+              .sort((a, b) => a[0].localeCompare(b[0]))
+              .map(([date, count]) => ({ date, count }));
+            setDailyDeliverables(sortedDeliverables);
           } else {
             setProjectPhaseDistribution([]);
             setCriticalProjectsList([]);
@@ -310,58 +317,45 @@ export default function ProjectsDashboardPage() {
         </div>
 
         {/* Section 2: Visual Charts Grid */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          {/* Sprint Velocity & Task Throughput (DailyBrickBarChart) */}
-          <div className="lg:col-span-8">
-            <Card
-              className={cn(
-                "border border-border/60 shadow-sm h-full",
-                isDark ? "bg-[#161616]" : "bg-card"
-              )}
-            >
-              <CardHeader className="p-5 border-b border-border/60 flex flex-row items-center justify-between">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+          {/* Sprint Velocity & Daily Deliverables Throughput (Financial Section Standard Canonical Explorer Graph) */}
+          <div className="lg:col-span-8 flex flex-col">
+            <div className="border border-border/60 bg-card rounded-none flex-1 flex flex-col justify-between overflow-hidden">
+              <div className="p-4 border-b border-border/60 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                 <div>
                   <div className="flex items-center gap-2">
                     <span className="w-2 h-2 rounded-full bg-[#A77DFF] animate-pulse" />
-                    <CardTitle className="text-base font-bold">
-                      Sprint Velocity & Daily Deliverables Throughput
-                    </CardTitle>
+                    <h3 className="text-base font-bold text-foreground">
+                      Sprint Velocity &amp; Daily Deliverables Throughput
+                    </h3>
                   </div>
                   <p className="text-xs text-muted-foreground mt-0.5">
                     Day-by-day sprint burnup tracking completed engineering deliverables vs scope additions.
                   </p>
                 </div>
-                <div className="flex items-center gap-3 text-[11px] font-mono">
-                  <div className="flex items-center gap-1.5">
-                    <span className="w-2.5 h-2.5 rounded-sm bg-[#A77DFF]" />
-                    <span className="text-muted-foreground">Deliverables</span>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <span className="w-2.5 h-2.5 rounded-sm bg-[#6CADF5]" />
-                    <span className="text-muted-foreground">Active Initiatives</span>
-                  </div>
-                </div>
-              </CardHeader>
-              <CardContent className="p-5">
-                <DailyBrickBarChart
-                  height={340}
-                  colorTheme="purple"
-                  metricLabel="Project Activity"
-                  data={dailyDeliverables}
-                  valueKey="count"
-                  loading={isLoading}
+              </div>
+              <div className="p-3 flex-1 flex flex-col justify-center">
+                <AnalyticsExplorerChart
+                  defaultType="area"
+                  data={dailyDeliverables.map((d: any) => ({
+                    date: d.date,
+                    value: d.count,
+                  }))}
+                  series={[{ key: "value", name: "Deliverables Completed", color: "#A77DFF" }]}
+                  metricLabel="Deliverables Completed"
+                  currencyPrefix=""
+                  loading={isLoading && dailyDeliverables.length === 0}
                   error={loadError}
-                  yAxisFormatter={(v) => `${v}`}
                 />
-              </CardContent>
-            </Card>
+              </div>
+            </div>
           </div>
 
           {/* Projects by Lifecycle Phase Donut (CanvasPieChart) */}
-          <div className="lg:col-span-4">
+          <div className="lg:col-span-4 flex flex-col">
             <Card
               className={cn(
-                "border border-border/60 shadow-sm h-full flex flex-col justify-between",
+                "border border-border/60 shadow-sm flex-1 flex flex-col justify-between",
                 isDark ? "bg-[#161616]" : "bg-card"
               )}
             >

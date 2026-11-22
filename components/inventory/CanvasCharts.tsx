@@ -48,7 +48,7 @@ function getBrickFill(
   brickIdx: number,
   totalBricks: number
 ): string {
-  const base = color || (isDark ? "#c084fc" : "#7c3aed");
+  const base = color || (isDark ? "#A77DFF" : "#6B46C9");
 
   // If deliberate monochrome / white
   if (base === "#ffffff" || base === "white" || base === "#fff") {
@@ -56,18 +56,18 @@ function getBrickFill(
       if (isHighlight) return "#ffffff";
       if (totalBricks > 6) {
         const rel = brickIdx / totalBricks;
-        if (rel >= 0.72 && rel <= 0.86) return "#71717a";
-        if (brickIdx % 7 === 4 && totalBricks > 10) return "#71717a";
+        if (rel >= 0.72 && rel <= 0.86) return "#757575";
+        if (brickIdx % 7 === 4 && totalBricks > 10) return "#757575";
       }
-      return "#d4d4d8";
+      return "#F2F2F2";
     } else {
-      if (isHighlight) return "#0f172a";
+      if (isHighlight) return "#0A0A0A";
       if (totalBricks > 6) {
         const rel = brickIdx / totalBricks;
-        if (rel >= 0.72 && rel <= 0.86) return "#64748b";
-        if (brickIdx % 7 === 4 && totalBricks > 10) return "#64748b";
+        if (rel >= 0.72 && rel <= 0.86) return "#6B6B6B";
+        if (brickIdx % 7 === 4 && totalBricks > 10) return "#6B6B6B";
       }
-      return "#334155";
+      return "#272727";
     }
   }
 
@@ -83,11 +83,10 @@ function getBrickFill(
     return base;
   } else {
     // In light mode: ensure high contrast!
-    if (isHighlight) return "#0f172a";
+    if (isHighlight) return "#0A0A0A";
     if (totalBricks > 6) {
       const rel = brickIdx / totalBricks;
-      // Image 2 contrasting dark brick mixture band in light mode
-      if (rel >= 0.72 && rel <= 0.86) return "#1e293b";
+      if (rel >= 0.72 && rel <= 0.86) return "#0A0A0A";
       if (brickIdx % 7 === 4 && totalBricks > 10) return adjustHexOpacity(base, 0.88);
     }
     return base;
@@ -100,18 +99,18 @@ export interface SeriesConfig {
   color: string;
 }
 
-// Default 10-module branding palette matching Image 5
+// Default 10-module branding palette matching Brandbook 2025
 export const BRAND_MODULE_PALETTE = [
-  "#7c3aed", // Finance
-  "#ef4444", // Supply Chain
-  "#3b82f6", // Inventory
-  "#f97316", // HR
-  "#eab308", // CRM
-  "#ec4899", // Warehouse Mgmt
-  "#a855f7", // Billing
-  "#10b981", // Sales & Order
-  "#1e3a8a", // Manufacturing
-  "#64748b", // Others
+  "#A77DFF", // Brand Purple (Finance / AI)
+  "#6CADF5", // Brand Blue (Inventory / Logistics)
+  "#8AE06C", // Brand Green (Sales / Orders)
+  "#F1DF38", // Brand Yellow (Manufacturing / Operations)
+  "#F56868", // Brand Red (Alerts / Churn)
+  "#B595FF", // Secondary Lavender
+  "#88C2FF", // Secondary Sky
+  "#F6E668", // Secondary Gold
+  "#757575", // Secondary Gray
+  "#525252", // Dark Gray
 ];
 
 // ── 1. CANVAS AREA CHART (LINE/AREA WITH GRADIENTS) ──
@@ -383,12 +382,7 @@ export function CanvasAreaChart({
       <canvas ref={canvasRef} className="absolute inset-0 block cursor-crosshair w-full h-full"></canvas>
       <div
         ref={tooltipRef}
-        className={cn(
-          "absolute pointer-events-none p-3 border font-mono text-[10px] shadow-lg rounded-none hidden z-10 backdrop-blur-md",
-          isDark
-            ? "bg-black/95 border-zinc-800 text-white shadow-2xl"
-            : "bg-white/95 border-slate-300 text-slate-900 shadow-xl"
-        )}
+        className="absolute pointer-events-none p-2.5 border border-border bg-card text-foreground font-mono text-[10px] shadow-sm rounded-none hidden z-10"
       ></div>
     </div>
   );
@@ -765,12 +759,7 @@ export function CanvasBarChart({
       <canvas ref={canvasRef} className="absolute inset-0 block cursor-crosshair w-full h-full"></canvas>
       <div
         ref={tooltipRef}
-        className={cn(
-          "absolute pointer-events-none p-3 border font-mono text-[10px] shadow-lg rounded-none hidden z-10 backdrop-blur-md",
-          isDark
-            ? "bg-black/95 border-zinc-800 text-white shadow-2xl"
-            : "bg-white/95 border-slate-300 text-slate-900 shadow-xl"
-        )}
+        className="absolute pointer-events-none p-2.5 border border-border bg-card text-foreground font-mono text-[10px] shadow-sm rounded-none hidden z-10"
       ></div>
     </div>
   );
@@ -1097,12 +1086,7 @@ export function CanvasPieChart({
         <canvas ref={canvasRef} className="absolute inset-0 block cursor-crosshair w-full h-full"></canvas>
         <div
           ref={tooltipRef}
-          className={cn(
-            "absolute pointer-events-none p-3 border font-mono text-[10px] shadow-lg rounded-none hidden z-10 backdrop-blur-md",
-            isDark
-              ? "bg-[#161616]/95 border-[#272727] text-white shadow-2xl"
-              : "bg-white/95 border-slate-300 text-slate-900 shadow-xl"
-          )}
+          className="absolute pointer-events-none p-2.5 border border-border bg-card text-foreground font-mono text-[10px] shadow-sm rounded-none hidden z-10"
         ></div>
       </div>
 
@@ -1567,12 +1551,7 @@ export function CanvasComposedChart({
       <canvas ref={canvasRef} className="absolute inset-0 block cursor-crosshair w-full h-full"></canvas>
       <div
         ref={tooltipRef}
-        className={cn(
-          "absolute pointer-events-none p-3 border font-mono text-[10px] shadow-lg rounded-none hidden z-10 backdrop-blur-md",
-          isDark
-            ? "bg-black/95 border-zinc-800 text-white shadow-2xl"
-            : "bg-white/95 border-slate-300 text-slate-900 shadow-xl"
-        )}
+        className="absolute pointer-events-none p-2.5 border border-border bg-card text-foreground font-mono text-[10px] shadow-sm rounded-none hidden z-10"
       ></div>
       </div>
     </div>

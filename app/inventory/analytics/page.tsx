@@ -1,6 +1,8 @@
 'use client';
 
 import { useEffect, useState, useCallback, useMemo } from 'react';
+import dynamic from 'next/dynamic';
+import Link from 'next/link';
 import { cachedFetch } from "@/lib/api/cachedFetch";
 import { useSession, signOut } from 'next-auth/react';
 import { useRouter } from 'next/navigation';
@@ -9,17 +11,27 @@ import { inventorySidebarConfig } from '@/config/sidebar/inventory';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { AnalyticsPageSkeleton } from '@/components/ui/loading-skeletons';
+import { Button } from '@/components/ui/button';
+import { Skeleton } from '@/components/ui/skeleton';
+import { ArrowLeft, RefreshCw } from 'lucide-react';
+import { cn } from '@/lib/utils';
 import {
-  CanvasBarChart,
   CanvasPieChart,
-  CanvasComposedChart,
 } from '@/components/inventory/CanvasCharts';
-import { DailyBrickBarChart } from '@/components/charts/DailyBrickBarChart';
 import { businessDate } from '@/lib/accounting/reportDate';
-import { TradingLineChart } from '@/components/charts/TradingLineChart';
 import { StatCard } from '@/components/admin/StatCard';
 import { ActivePulse } from '@/components/admin/graphics/ActivePulse';
 import { UsersGraph } from '@/components/admin/graphics/UsersGraph';
+
+const AnalyticsExplorerChart = dynamic(
+  () => import('@/components/charts/AnalyticsExplorerChart').then((m) => m.AnalyticsExplorerChart),
+  { ssr: false, loading: () => <Skeleton className="h-[640px] w-full rounded-none" /> },
+);
+
+const CanonicalCategoricalChart = dynamic(
+  () => import('@/components/charts/CanonicalCategoricalChart').then((m) => m.CanonicalCategoricalChart),
+  { ssr: false, loading: () => <Skeleton className="h-[320px] w-full rounded-none" /> },
+);
 
 interface Warehouse {
   _id: string;
@@ -61,41 +73,7 @@ interface Order {
   orderDate: string;
 }
 
-const COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899', '#14b8a6', '#f97316'];
-
-const DEMO_WAREHOUSES: Warehouse[] = [
-  { _id: 'wh-1', warehouseCode: 'MUM-01', name: 'Mumbai Central Hub', type: 'Distribution', capacity: 15000, currentUtilization: 11400, status: 'active' },
-  { _id: 'wh-2', warehouseCode: 'BHW-02', name: 'Bhiwandi Fulfillment Ctr', type: 'Fulfillment', capacity: 25000, currentUtilization: 19800, status: 'active' },
-  { _id: 'wh-3', warehouseCode: 'PUN-03', name: 'Pune Regional Depot', type: 'Depot', capacity: 8000, currentUtilization: 4900, status: 'active' },
-  { _id: 'wh-4', warehouseCode: 'AMD-04', name: 'Ahmedabad Logistics Park', type: 'Logistics', capacity: 12000, currentUtilization: 8200, status: 'active' },
-  { _id: 'wh-5', warehouseCode: 'BLR-05', name: 'Bengaluru South Facility', type: 'Distribution', capacity: 18000, currentUtilization: 14200, status: 'active' },
-];
-
-const DEMO_STOCK_ITEMS: StockItem[] = [
-  { _id: 'stk-1', itemCode: 'PRD-BEARING', name: 'Ball Bearing 6205', category: 'Mechanical Components', quantity: 3450, warehouse: 'Mumbai Central Hub', unitCost: 420, totalValue: 1449000 },
-  { _id: 'stk-2', itemCode: 'PRD-SOLAR5', name: 'Solar Inverter 5kW', category: 'Renewable & Power', quantity: 180, warehouse: 'Bhiwandi Fulfillment Ctr', unitCost: 42000, totalValue: 7560000 },
-  { _id: 'stk-3', itemCode: 'PRD-PKG', name: 'Industrial Film Roll', category: 'Packaging Materials', quantity: 1820, warehouse: 'Pune Regional Depot', unitCost: 850, totalValue: 1547000 },
-  { _id: 'stk-4', itemCode: 'PRD-RACK', name: 'Warehouse Pallet Rack', category: 'Storage Systems', quantity: 420, warehouse: 'Bhiwandi Fulfillment Ctr', unitCost: 9800, totalValue: 4116000 },
-  { _id: 'stk-5', itemCode: 'PRD-CHAIR', name: 'Ergonomic Task Chair', category: 'Commercial Furniture', quantity: 640, warehouse: 'Ahmedabad Logistics Park', unitCost: 6500, totalValue: 4160000 },
-  { _id: 'stk-6', itemCode: 'PRD-LUB', name: 'Gear Lubricant ISO 220', category: 'Chemicals & Consumables', quantity: 950, warehouse: 'Bengaluru South Facility', unitCost: 1200, totalValue: 1140000 },
-  { _id: 'stk-7', itemCode: 'PRD-MOTOR', name: 'Induction Motor 7.5HP', category: 'Electrical Equipment', quantity: 210, warehouse: 'Mumbai Central Hub', unitCost: 28500, totalValue: 5985000 },
-  { _id: 'stk-8', itemCode: 'PRD-VALVE', name: 'Control Solenoid Valve', category: 'Automation & Controls', quantity: 780, warehouse: 'Pune Regional Depot', unitCost: 3400, totalValue: 2652000 },
-];
-
-const DEMO_BATCHES: Batch[] = [
-  { _id: 'b-1', batchNumber: 'BAT-2026-001', warehouse: 'Mumbai Central Hub', quantity: 1200, status: 'active', expiryDate: '2028-01-15' },
-  { _id: 'b-2', batchNumber: 'BAT-2026-002', warehouse: 'Bhiwandi Fulfillment Ctr', quantity: 95, status: 'released', expiryDate: '2031-02-10' },
-  { _id: 'b-3', batchNumber: 'BAT-2026-003', warehouse: 'Pune Regional Depot', quantity: 800, status: 'active', expiryDate: '2027-03-01' },
-  { _id: 'b-4', batchNumber: 'BAT-2026-004', warehouse: 'Bengaluru South Facility', quantity: 240, status: 'quarantine', expiryDate: '2027-08-25' },
-];
-
-const DEMO_ORDERS: Order[] = [
-  { _id: 'ord-1', orderNumber: 'SO-2026-101', status: 'delivered', warehouse: 'Mumbai Central Hub', items: [{ itemCode: 'PRD-BEARING', quantity: 50 }], totalQuantity: 50, orderDate: '2026-03-01' },
-  { _id: 'ord-2', orderNumber: 'SO-2026-102', status: 'shipped', warehouse: 'Bhiwandi Fulfillment Ctr', items: [{ itemCode: 'PRD-SOLAR5', quantity: 4 }], totalQuantity: 4, orderDate: '2026-03-05' },
-  { _id: 'ord-3', orderNumber: 'SO-2026-103', status: 'fulfilled', warehouse: 'Pune Regional Depot', items: [{ itemCode: 'PRD-PKG', quantity: 25 }], totalQuantity: 25, orderDate: '2026-03-08' },
-  { _id: 'ord-4', orderNumber: 'SO-2026-104', status: 'processing', warehouse: 'Ahmedabad Logistics Park', items: [{ itemCode: 'PRD-CHAIR', quantity: 12 }], totalQuantity: 12, orderDate: '2026-03-11' },
-  { _id: 'ord-5', orderNumber: 'SO-2026-105', status: 'pending', warehouse: 'Bengaluru South Facility', items: [{ itemCode: 'PRD-MOTOR', quantity: 6 }], totalQuantity: 6, orderDate: '2026-03-12' },
-];
+const COLORS = ['#6CADF5', '#8AE06C', '#F1DF38', '#F56868', '#A77DFF', '#88C2FF', '#B595FF', '#F6E668'];
 
 export default function InventoryAnalyticsPage() {
   const { data: session, status } = useSession();
@@ -372,37 +350,75 @@ export default function InventoryAnalyticsPage() {
       onRefresh={fetchAllData}
       profilePath="/inventory/profile"
     >
-      <div className="space-y-6 min-w-0 w-full max-w-full">
-        {/* Header */}
-        <div className="flex flex-col xl:flex-row justify-between items-start xl:items-center gap-4">
+      <div className="space-y-8 font-mono min-w-0 w-full max-w-full">
+        {/* Header Toolbar (matching UI Kit page header pattern) */}
+        <div className="flex flex-col gap-4 border-b border-border pb-6 sm:flex-row sm:items-end sm:justify-between">
           <div>
-            <h1 className="text-2xl sm:text-3xl font-bold text-foreground dark:text-white break-words">Inventory Analytics</h1>
+            <p className="font-mono text-[11px] uppercase text-muted-foreground">Inventory · Analytics &amp; Visualizations</p>
+            <h1 className="mt-1 font-sans text-3xl tracking-[-0.05em] text-foreground">Inventory Analytics</h1>
+            <p className="mt-1 font-mono text-sm text-muted-foreground">
+              Stock movements, warehouse utilization, and supply chain velocity.
+            </p>
           </div>
-          <div className="flex flex-col sm:flex-row gap-3 w-full xl:w-auto">
-            <Select value={selectedWarehouse} onValueChange={setSelectedWarehouse}>
-              <SelectTrigger className="w-full sm:w-[200px] rounded-none">
-                <SelectValue placeholder="Select warehouse" />
-              </SelectTrigger>
-              <SelectContent className="rounded-none">
-                <SelectItem value="all" className="rounded-none">All Warehouses</SelectItem>
-                {warehouses.map(wh => (
-                  <SelectItem key={wh._id} value={wh.name} className="rounded-none">
-                    {wh.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <Select value={dateRange} onValueChange={setDateRange}>
-              <SelectTrigger className="w-full sm:w-[150px] rounded-none">
-                <SelectValue placeholder="Date range" />
-              </SelectTrigger>
-              <SelectContent className="rounded-none">
-                <SelectItem value="7" className="rounded-none">Last 7 days</SelectItem>
-                <SelectItem value="30" className="rounded-none">Last 30 days</SelectItem>
-                <SelectItem value="90" className="rounded-none">Last 90 days</SelectItem>
-              </SelectContent>
-            </Select>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              asChild
+              variant="outline"
+              size="sm"
+            >
+              <Link href="/inventory/summary">
+                <ArrowLeft className="mr-1.5 h-4 w-4" />
+                Back to Dashboard
+              </Link>
+            </Button>
+            <Button
+              onClick={fetchAllData}
+              variant="outline"
+              size="sm"
+            >
+              <RefreshCw className={cn("mr-1.5 h-4 w-4", isLoading && "animate-spin")} />
+              Refresh
+            </Button>
           </div>
+        </div>
+
+        {/* 1. Daily Throughput & Inventory Flow (Canonical AnalyticsExplorerChart) */}
+        <div className="space-y-3">
+          <div className="border-b border-border pb-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h2 className="font-sans text-2xl tracking-[-0.05em] text-foreground">
+                Daily Throughput &amp; Inventory Flow
+              </h2>
+              <p className="mt-1 font-mono text-[13px] text-muted-foreground">
+                Interactive historical explorer. Scroll to zoom, drag to pan, use the navigator strip to jump through history.
+              </p>
+            </div>
+            <div className="flex flex-col sm:flex-row gap-3 w-full sm:w-auto">
+              <Select value={selectedWarehouse} onValueChange={setSelectedWarehouse}>
+                <SelectTrigger className="w-full sm:w-[200px] rounded-none">
+                  <SelectValue placeholder="Select warehouse" />
+                </SelectTrigger>
+                <SelectContent className="rounded-none">
+                  <SelectItem value="all" className="rounded-none">All Warehouses</SelectItem>
+                  {warehouses.map(wh => (
+                    <SelectItem key={wh._id} value={wh.name} className="rounded-none">
+                      {wh.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+
+          <AnalyticsExplorerChart
+            defaultType="area"
+            data={dailyThroughputData.map((d) => ({ date: d.date, value: d.count }))}
+            metricLabel="Stock Movements"
+            currencyPrefix=""
+            loading={isLoading && dailyThroughputData.length === 0}
+            error={chartError}
+          />
         </div>
 
         {/* Stats Overview */}
@@ -436,75 +452,40 @@ export default function InventoryAnalyticsPage() {
           />
         </div>
 
-        {/* Daily Inventory & Throughput Timeline (365 Days) */}
-        <Card className="relative min-w-0 rounded-none shadow-none border-border/60">
-          <CardHeader className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4">
-            <div>
-              <CardTitle className="text-sm sm:text-base font-semibold font-mono uppercase tracking-wide leading-snug text-foreground">
-                Daily Throughput & Inventory Flow (365 Days)
-              </CardTitle>
-              <p className="text-xs text-muted-foreground mt-1">
-                Full 365-day timeline tracking each day individually with discrete segmented brick stacks
-              </p>
-            </div>
-          </CardHeader>
-          <CardContent className="h-[320px] sm:h-[280px] px-3 sm:px-6">
-            <DailyBrickBarChart
-              data={dailyThroughputData}
-              metricLabel="Movements"
-              valueKey="count"
-              height="100%"
-              error={chartError}
-            />
-          </CardContent>
-        </Card>
+        {/* Warehouse Utilization Overview (Canonical UI Kit Chart) */}
+        <CanonicalCategoricalChart
+          title="Warehouse Utilization Overview"
+          subtitle="Occupancy rate percentage across active logistics and depot hubs"
+          data={warehouseUtilizationData}
+          xAxisKey="warehouse"
+          series={[{ key: "utilization", name: "Utilization", color: "#6CADF5", unit: "%" }]}
+          defaultType="area"
+          metricLabel="Avg Utilization"
+          unit="%"
+          emptyMessage="No Warehouse Utilization Data"
+        />
 
-        {/* Warehouse Utilization Canvas Bar Chart */}
-        <Card className="relative min-w-0 rounded-none shadow-none border-border/60">
-          <CardHeader>
-            <CardTitle className="text-sm sm:text-base font-semibold font-mono uppercase tracking-wide leading-snug text-foreground">Warehouse Utilization Overview</CardTitle>
-          </CardHeader>
-          <CardContent className="h-[350px] min-w-0 px-3 sm:px-6">
-            {warehouseUtilizationData.length > 0 ? (
-              <CanvasBarChart
-                data={warehouseUtilizationData}
-                xAxisKey="warehouse"
-                series={[{ key: "utilization", name: "Utilization %", color: "#3b82f6" }]}
-                layout="vertical"
-              />
-            ) : (
-              <div className="flex items-center justify-center h-full text-muted-foreground text-sm font-mono">No Utilization Data</div>
-            )}
-          </CardContent>
-        </Card>
-
-        {/* Stock Levels by Warehouse - Composed Canvas Chart */}
-        <Card className="relative min-w-0 rounded-none shadow-none border-border/60">
-          <CardHeader>
-            <CardTitle className="text-sm sm:text-base font-semibold font-mono uppercase tracking-wide leading-snug text-foreground">Stock Levels by Warehouse</CardTitle>
-          </CardHeader>
-          <CardContent className="h-[350px] min-w-0 px-3 sm:px-6">
-            {stockByWarehouseData.length > 0 ? (
-              <CanvasComposedChart
-                data={stockByWarehouseData}
-                xAxisKey="warehouse"
-                barSeries={[
-                  { key: "totalItems", name: "Total Items", color: "#3b82f6" },
-                  { key: "totalQuantity", name: "Total Quantity", color: "#10b981" }
-                ]}
-                lineSeries={{ key: "totalValue", name: "Value (₹K)", color: "#f59e0b" }}
-              />
-            ) : (
-              <div className="flex items-center justify-center h-full text-muted-foreground text-sm font-mono">No Stock Levels Data</div>
-            )}
-          </CardContent>
-        </Card>
+        {/* Stock Levels by Warehouse (Canonical UI Kit Chart) */}
+        <CanonicalCategoricalChart
+          title="Stock Levels by Warehouse"
+          subtitle="Inventory balance, physical item counts, and valuation across warehouse hubs"
+          data={stockByWarehouseData}
+          xAxisKey="warehouse"
+          series={[
+            { key: "totalItems", name: "Total SKUs", color: "#6CADF5", unit: " items" },
+            { key: "totalQuantity", name: "Total Quantity", color: "#8AE06C", unit: " units" },
+            { key: "totalValue", name: "Valuation", color: "#F1DF38", unit: " ₹K" },
+          ]}
+          defaultType="area"
+          metricLabel="Stock Total"
+          emptyMessage="No Stock Levels Data"
+        />
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           {/* Stock by Category - Canvas Pie Chart */}
-          <Card className="relative min-w-0 rounded-none shadow-none border-border/60">
+          <Card className="relative min-w-0 rounded-none shadow-none border-border bg-card">
             <CardHeader>
-              <CardTitle className="text-sm sm:text-base font-semibold font-mono uppercase tracking-wide leading-snug text-foreground">Stock Distribution by Category</CardTitle>
+              <CardTitle className="text-xs uppercase tracking-wider font-mono text-muted-foreground">Stock Distribution by Category</CardTitle>
             </CardHeader>
             <CardContent className="min-w-0 px-3 sm:px-6">
               {categoryData.length > 0 ? (
@@ -521,9 +502,9 @@ export default function InventoryAnalyticsPage() {
           </Card>
 
           {/* Inventory Value Distribution - Canvas Pie Chart */}
-          <Card className="relative min-w-0 rounded-none shadow-none border-border/60">
+          <Card className="relative min-w-0 rounded-none shadow-none border-border bg-card">
             <CardHeader>
-              <CardTitle className="text-sm sm:text-base font-semibold font-mono uppercase tracking-wide leading-snug text-foreground">Inventory Value Distribution</CardTitle>
+              <CardTitle className="text-xs uppercase tracking-wider font-mono text-muted-foreground">Inventory Value Distribution</CardTitle>
             </CardHeader>
             <CardContent className="min-w-0 px-3 sm:px-6">
               {valueDistributionData.length > 0 ? (
@@ -540,109 +521,86 @@ export default function InventoryAnalyticsPage() {
           </Card>
         </div>
 
-        {/* Order Trends - Trading Line Chart with Zoom & Pan */}
-        <Card className="relative min-w-0 rounded-none shadow-none border-border/60">
-          <CardHeader>
-            <CardTitle className="text-sm sm:text-base font-semibold font-mono uppercase tracking-wide leading-snug text-foreground">Order Trends & Throughput Timeline</CardTitle>
-          </CardHeader>
-          <CardContent className="h-[480px] sm:h-[440px] min-h-0 min-w-0 p-0">
-            <TradingLineChart
-              key={dateRange}
-              initialDays={Number(dateRange)}
-              data={orderTrendsData}
-              xAxisKey="date"
-              valueKey="quantity"
-              metricLabel="Order Quantity"
-              title="ORDER VOLUME TREND"
-              currencyPrefix=""
-              height="100%"
-              error={chartError}
-            />
-          </CardContent>
-        </Card>
+        {/* Order Trends & Throughput Timeline (Canonical AnalyticsExplorerChart) */}
+        <div className="space-y-3">
+          <div className="border-b border-border pb-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h2 className="font-sans text-2xl tracking-[-0.05em] text-foreground">
+                Order Trends &amp; Throughput Timeline
+              </h2>
+              <p className="mt-1 font-mono text-[13px] text-muted-foreground">
+                Interactive historical explorer for order volume and dispatch cadence. Scroll to zoom, drag to pan.
+              </p>
+            </div>
+          </div>
 
-        {/* Top Items by Quantity - Horizontal Canvas Bar Chart */}
-        <Card className="relative min-w-0 rounded-none shadow-none border-border/60">
-          <CardHeader>
-            <CardTitle className="text-sm sm:text-base font-semibold font-mono uppercase tracking-wide leading-snug text-foreground">Top 10 Items by Quantity</CardTitle>
-          </CardHeader>
-          <CardContent className="h-[420px] min-w-0 px-3 sm:px-6">
-            {topItemsData.length > 0 ? (
-              <CanvasBarChart
-                data={topItemsData}
-                xAxisKey="name"
-                series={[
-                  { key: "quantity", name: "Quantity (units)", color: "#3b82f6" }
-                ]}
-                layout="horizontal"
-              />
-            ) : (
-              <div className="flex items-center justify-center h-full text-muted-foreground text-sm font-mono">No Top Items Data</div>
-            )}
-          </CardContent>
-        </Card>
-
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          {/* Order Status Distribution - Canvas Bar Chart */}
-          <Card className="relative min-w-0 rounded-none shadow-none border-border/60">
-            <CardHeader>
-              <CardTitle className="text-sm sm:text-base font-semibold font-mono uppercase tracking-wide leading-snug text-foreground">Order Status Distribution</CardTitle>
-            </CardHeader>
-            <CardContent className="h-[320px] min-w-0 px-3 sm:px-6">
-              {orderStatusData.length > 0 ? (
-                <CanvasBarChart
-                  data={orderStatusData}
-                  xAxisKey="status"
-                  series={[{ key: "count", name: "Orders", color: "#3b82f6" }]}
-                  layout="vertical"
-                />
-              ) : (
-                <div className="flex items-center justify-center h-full text-muted-foreground text-sm font-mono">No Order Status Data</div>
-              )}
-            </CardContent>
-          </Card>
-
-          {/* Batch Status Distribution - Canvas Bar Chart */}
-          <Card className="relative min-w-0 rounded-none shadow-none border-border/60">
-            <CardHeader>
-              <CardTitle className="text-sm sm:text-base font-semibold font-mono uppercase tracking-wide leading-snug text-foreground">Batch Status Distribution</CardTitle>
-            </CardHeader>
-            <CardContent className="h-[320px] min-w-0 px-3 sm:px-6">
-              {batchStatusData.length > 0 ? (
-                <CanvasBarChart
-                  data={batchStatusData}
-                  xAxisKey="status"
-                  series={[{ key: "count", name: "Batches", color: "#10b981" }]}
-                  layout="vertical"
-                />
-              ) : (
-                <div className="flex items-center justify-center h-full text-muted-foreground text-sm font-mono">No Batch Status Data</div>
-              )}
-            </CardContent>
-          </Card>
+          <AnalyticsExplorerChart
+            defaultType="area"
+            data={orderTrendsData.map((d) => ({ date: d.date, value: d.quantity }))}
+            metricLabel="Order Quantity"
+            currencyPrefix=""
+            title="Order Volume Trend"
+            loading={isLoading && orderTrendsData.length === 0}
+            error={chartError}
+          />
         </div>
 
-        {/* Warehouse Performance - Composed Canvas Chart */}
-        <Card className="relative min-w-0 rounded-none shadow-none border-border/60">
-          <CardHeader>
-            <CardTitle className="text-sm sm:text-base font-semibold font-mono uppercase tracking-wide leading-snug text-foreground">Warehouse Performance Overview</CardTitle>
-          </CardHeader>
-          <CardContent className="h-[350px] min-w-0 px-3 sm:px-6">
-            {warehousePerformanceData.length > 0 ? (
-              <CanvasComposedChart
-                data={warehousePerformanceData}
-                xAxisKey="warehouse"
-                barSeries={[
-                  { key: "orders", name: "Orders", color: "#3b82f6" },
-                  { key: "batches", name: "Batches", color: "#10b981" }
-                ]}
-                lineSeries={{ key: "utilization", name: "Utilization %", color: "#f59e0b" }}
-              />
-            ) : (
-              <div className="flex items-center justify-center h-full text-muted-foreground text-sm font-mono">No Warehouse Performance Data</div>
-            )}
-          </CardContent>
-        </Card>
+        {/* Top Items by Quantity (Canonical UI Kit Chart) */}
+        <CanonicalCategoricalChart
+          title="Top 10 Items by Quantity"
+          subtitle="Highest volume SKU items currently held in organization stock"
+          data={topItemsData}
+          xAxisKey="name"
+          series={[
+            { key: "quantity", name: "Quantity", color: "#6CADF5", unit: " units" },
+            { key: "value", name: "Valuation", color: "#F1DF38", unit: " ₹K" },
+          ]}
+          defaultType="area"
+          metricLabel="Top SKUs Total"
+          emptyMessage="No Top Items Data"
+        />
+
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          {/* Order Status Distribution (Canonical UI Kit Chart) */}
+          <CanonicalCategoricalChart
+            title="Order Status Distribution"
+            subtitle="Customer fulfillment lifecycle progression"
+            data={orderStatusData}
+            xAxisKey="status"
+            series={[{ key: "count", name: "Orders", color: "#6CADF5", unit: " orders" }]}
+            defaultType="area"
+            metricLabel="Total Orders"
+            emptyMessage="No Order Status Data"
+          />
+
+          {/* Batch Status Distribution (Canonical UI Kit Chart) */}
+          <CanonicalCategoricalChart
+            title="Batch Status Distribution"
+            subtitle="Inventory production lot compliance and release status"
+            data={batchStatusData}
+            xAxisKey="status"
+            series={[{ key: "count", name: "Batches", color: "#8AE06C", unit: " batches" }]}
+            defaultType="area"
+            metricLabel="Total Batches"
+            emptyMessage="No Batch Status Data"
+          />
+        </div>
+
+        {/* Warehouse Performance Overview (Canonical UI Kit Chart) */}
+        <CanonicalCategoricalChart
+          title="Warehouse Performance Overview"
+          subtitle="Dispatch order handling, active batches, and facility utilization rate"
+          data={warehousePerformanceData}
+          xAxisKey="warehouse"
+          series={[
+            { key: "orders", name: "Orders", color: "#6CADF5", unit: " orders" },
+            { key: "batches", name: "Batches", color: "#8AE06C", unit: " batches" },
+            { key: "utilization", name: "Utilization", color: "#F1DF38", unit: "%" },
+          ]}
+          defaultType="area"
+          metricLabel="Performance Total"
+          emptyMessage="No Warehouse Performance Data"
+        />
       </div>
     </DashboardLayout>
   );
