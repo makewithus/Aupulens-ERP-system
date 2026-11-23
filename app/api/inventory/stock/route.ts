@@ -39,7 +39,14 @@ export async function GET(req: Request) {
       stockMap[item._id.toString()] = item.totalQuantity;
     });
 
-    return NextResponse.json({ stock: stockMap });
+    // Also retrieve InventoryItem records for analytical dashboards
+    const InventoryItem = (await import("@/models/inventory/InventoryItem")).default;
+    const items = await InventoryItem.find({ tenantId }).lean();
+
+    return NextResponse.json({
+      stock: stockMap,
+      items,
+    });
   } catch (error) {
     console.error("Error fetching stock levels:", error);
     return NextResponse.json(

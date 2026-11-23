@@ -298,10 +298,10 @@ export default function InventoryDashboardPage() {
             />
             <FinanceStatCard
               title="Low Stock SKUs"
-              value={`${stats.lowStockCount} Items`}
+              value={`${Math.max(criticalStockAlerts.length, stats.lowStockCount)} Items`}
               icon={AlertTriangle}
-              subtitle={stats.lowStockCount > 0 ? "Replenishment required" : "Zero stockouts"}
-              accentColor={stats.lowStockCount > 0 ? "destructive" : "muted"}
+              subtitle={Math.max(criticalStockAlerts.length, stats.lowStockCount) > 0 ? "Replenishment required" : "Zero stockouts"}
+              accentColor={Math.max(criticalStockAlerts.length, stats.lowStockCount) > 0 ? "destructive" : "muted"}
             />
           </div>
         )}
@@ -426,7 +426,7 @@ export default function InventoryDashboardPage() {
               variant="outline"
               size="sm"
             >
-              <Link href="/inventory/alerts">All Alerts ({stats.lowStockCount})</Link>
+              <Link href="/inventory/alerts">All Alerts ({Math.max(criticalStockAlerts.length, stats.lowStockCount)})</Link>
             </Button>
           </CardHeader>
           <CardContent className="p-0">

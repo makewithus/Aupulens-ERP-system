@@ -383,6 +383,37 @@ export default function InventoryAnalyticsPage() {
           </div>
         </div>
 
+        {/* Stats Overview (KPI Cards at Top matching Screenshot 4) */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+          <StatCard
+            title="Total Warehouses"
+            value={warehouses.length}
+            subtitle={`${warehouses.filter(w => w.status === 'active').length} active`}
+            visual={<ActivePulse />}
+          />
+
+          <StatCard
+            title="Total Stock Items"
+            value={filteredStockItems.length}
+            subtitle={`${filteredStockItems.reduce((sum, item) => sum + (item.quantity || 0), 0).toLocaleString()} units`}
+            visual={<UsersGraph />}
+          />
+
+          <StatCard
+            title="Total Orders"
+            value={filteredOrders.length}
+            subtitle={`${filteredOrders.filter(o => o.status === 'pending').length} pending`}
+            visual={<ActivePulse />}
+          />
+
+          <StatCard
+            title="Inventory Value"
+            value={`₹${(filteredStockItems.reduce((sum, item) => sum + (item.totalValue || 0), 0) / 1000).toFixed(1)}K`}
+            subtitle={`Across ${filteredStockItems.length} items`}
+            visual={<UsersGraph />}
+          />
+        </div>
+
         {/* 1. Daily Throughput & Inventory Flow (Canonical AnalyticsExplorerChart) */}
         <div className="space-y-3">
           <div className="border-b border-border pb-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -418,37 +449,6 @@ export default function InventoryAnalyticsPage() {
             currencyPrefix=""
             loading={isLoading && dailyThroughputData.length === 0}
             error={chartError}
-          />
-        </div>
-
-        {/* Stats Overview */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-          <StatCard
-            title="Total Warehouses"
-            value={warehouses.length}
-            subtitle={`${warehouses.filter(w => w.status === 'active').length} active`}
-            visual={<ActivePulse />}
-          />
-
-          <StatCard
-            title="Total Stock Items"
-            value={filteredStockItems.length}
-            subtitle={`${filteredStockItems.reduce((sum, item) => sum + (item.quantity || 0), 0).toLocaleString()} units`}
-            visual={<UsersGraph />}
-          />
-
-          <StatCard
-            title="Total Orders"
-            value={filteredOrders.length}
-            subtitle={`${filteredOrders.filter(o => o.status === 'pending').length} pending`}
-            visual={<ActivePulse />}
-          />
-
-          <StatCard
-            title="Inventory Value"
-            value={`₹${(filteredStockItems.reduce((sum, item) => sum + (item.totalValue || 0), 0) / 1000).toFixed(1)}K`}
-            subtitle={`Across ${filteredStockItems.length} items`}
-            visual={<UsersGraph />}
           />
         </div>
 
