@@ -8,6 +8,10 @@ import InventoryItem from "../models/inventory/InventoryItem";
 import InventoryOrder from "../models/inventory/InventoryOrder";
 import User from "../models/auth/User";
 
+import Batch from "../models/inventory/Batch";
+
+const STATUSES = ["pending", "processing", "shipped", "delivered", "fulfilled"];
+
 const WAREHOUSE_CONFIGS = [
   { name: "Pune Regional Depot", code: "WH-PUN-01", capacity: 1000, utilization: 790 },
   { name: "Hyderabad Tech Depot", code: "WH-HYD-01", capacity: 1000, utilization: 650 },
@@ -95,8 +99,8 @@ async function seed() {
   }
   console.log("✓ Inventory stock items seeded across all 5 regional warehouses.");
 
-  // 3. Seed Inventory Orders across the past 90 days for daily throughput timeline
-  console.log("Upserting timeline orders for throughput...");
+  // 3. Seed Inventory Orders across the past 90 days with diverse lifecycle statuses
+  console.log("Upserting timeline orders with realistic statuses...");
   const now = Date.now();
   const DAY_MS = 86400000;
   for (let day = 89; day >= 0; day -= 2) {
@@ -105,6 +109,7 @@ async function seed() {
     const orderNumber = `ORD-THRU-${day + 1}`;
     const qty = 15 + ((day * 7) % 45);
     const amount = qty * 850;
+    const status = STATUSES[Math.floor(day / 2) % STATUSES.length];
 
     await InventoryOrder.findOneAndUpdate(
       { tenantId, orderNumber },
@@ -126,7 +131,7 @@ async function seed() {
             },
           ],
           totalAmount: amount,
-          status: "fulfilled",
+          status,
           warehouse: wh.name,
           createdBy: adminId,
           createdAt: oDate,
@@ -136,7 +141,37 @@ async function seed() {
       { upsert: true, new: true }
     );
   }
-  console.log("✓ Historical throughput orders seeded across the past 90 days.");
+  console.log("✓ Historical orders with balanced lifecycle statuses seeded.");
+
+  // 4. Seed Batches for Batch Status Distribution
+  console.log("Upserting inventory batches...");
+  const batchStatuses = ["active", "quarantine", "released"];
+  for (let bIdx = 0; bIdx < 12; bIdx++) {
+    const bNumber = `BAT-2026-${String(bIdx + 1).padStart(3, "0")}`;
+    const wh = WAREHOUSE_CONFIGS[bIdx % WAREHOUSE_CONFIGS.length];
+    const status = batchStatuses[bIdx % batchStatuses.length];
+    await Batch.findOneAndUpdate(
+      { tenantId, batchNumber: bNumber },
+      {
+        $set: {
+          tenantId,
+          batchNumber: bNumber,
+          lotNumber: `LOT-2026-${String(bIdx + 10).padStart(3, "0")}`,
+          itemCode: "OPT-LNS-001",
+          itemName: "Single Vision 1.56 AR Lens",
+          quantity: 200 + bIdx * 50,
+          manufactureDate: new Date(now - (bIdx * 10 + 5) * DAY_MS),
+          expiryDate: new Date(now + 365 * DAY_MS),
+          warehouse: wh.name,
+          status,
+          bondedWarehouse: false,
+          createdBy: adminId,
+        },
+      },
+      { upsert: true, new: true }
+    );
+  }
+  console.log("✓ Inventory batches seeded across active, quarantine, and released.");
 
   console.log("SUCCESS: All inventory telemetry and stock levels seeded successfully!");
   process.exit(0);

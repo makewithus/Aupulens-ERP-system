@@ -129,7 +129,8 @@ export default function InventoryAnalyticsPage() {
       }
       if (movesRes.ok) {
         const data = await movesRes.json();
-        setStockMoves(data.moves || []);
+        const moves = data.items || data.moves || (Array.isArray(data) ? data : []);
+        setStockMoves(moves);
       }
       if (!orderRes.ok || !movesRes.ok) setChartError("Couldn't load orders or stock movements. Try refreshing.");
     } catch (err) {
@@ -216,15 +217,15 @@ export default function InventoryAnalyticsPage() {
     }, [] as { name: string; value: number }[]);
   }, [filteredStockItems]);
 
-  // Order Status Distribution
+  // Order Status Distribution (display full lifecycle progression)
   const orderStatusData = useMemo(() => {
     return [
-      { status: 'Pending', count: filteredOrders.filter(o => o.status === 'pending').length },
+      { status: 'Pending', count: filteredOrders.filter(o => o.status === 'pending' || o.status === 'draft').length },
       { status: 'Processing', count: filteredOrders.filter(o => o.status === 'processing').length },
-      { status: 'Fulfilled', count: filteredOrders.filter(o => o.status === 'fulfilled').length },
       { status: 'Shipped', count: filteredOrders.filter(o => o.status === 'shipped').length },
       { status: 'Delivered', count: filteredOrders.filter(o => o.status === 'delivered').length },
-    ].filter(d => d.count > 0);
+      { status: 'Fulfilled', count: filteredOrders.filter(o => o.status === 'fulfilled' || o.status === 'posted' || o.status === 'done').length },
+    ];
   }, [filteredOrders]);
 
   // Batch Status Distribution
@@ -263,26 +264,24 @@ export default function InventoryAnalyticsPage() {
     });
   }, [filteredOrders]);
 
-  // Real Daily Throughput Data for DailyBrickBarChart
+  // Real Daily Throughput Data (consistent with Inventory Operational Dashboard)
   const dailyThroughputData = useMemo(() => {
-    const map = new Map<string, number>();
-    stockMoves.forEach((m) => {
-      const d = businessDate(m.scheduledDate || m.createdAt);
-      if (d) {
-        const linesCount = (m.lines || []).reduce((s: number, l: any) => s + (l.quantity || 1), 0);
-        map.set(d, (map.get(d) || 0) + linesCount);
-      }
-    });
-    filteredOrders.forEach((o) => {
-      const d = businessDate(o.orderDate || (o as any).createdAt);
-      if (d) {
-        map.set(d, (map.get(d) || 0) + (o.totalQuantity || 1));
-      }
-    });
-    return Array.from(map.entries())
+    if (!stockMoves || stockMoves.length === 0) return [];
+    const countsByDate = new Map<string, number>();
+    for (const move of stockMoves) {
+      const d = move.scheduledDate || move.createdAt;
+      if (!d) continue;
+      const dateStr = businessDate(d);
+      if (!dateStr) continue;
+      const totalUnits = Array.isArray(move.lines)
+        ? move.lines.reduce((s: number, l: any) => s + (l.demand || l.quantity || 1), 0)
+        : 1;
+      countsByDate.set(dateStr, (countsByDate.get(dateStr) || 0) + totalUnits);
+    }
+    return Array.from(countsByDate.entries())
       .map(([date, count]) => ({ date, count }))
       .sort((a, b) => a.date.localeCompare(b.date));
-  }, [stockMoves, filteredOrders]);
+  }, [stockMoves]);
 
   // Top Items by Quantity (Bar Chart)
   const topItemsData = useMemo(() => {
@@ -445,7 +444,7 @@ export default function InventoryAnalyticsPage() {
           <AnalyticsExplorerChart
             defaultType="area"
             data={dailyThroughputData.map((d) => ({ date: d.date, value: d.count }))}
-            metricLabel="Stock Movements"
+            metricLabel="Stock Units Moved"
             currencyPrefix=""
             loading={isLoading && dailyThroughputData.length === 0}
             error={chartError}
@@ -568,7 +567,7 @@ export default function InventoryAnalyticsPage() {
             data={orderStatusData}
             xAxisKey="status"
             series={[{ key: "count", name: "Orders", color: "#6CADF5", unit: " orders" }]}
-            defaultType="area"
+            defaultType="bar"
             metricLabel="Total Orders"
             emptyMessage="No Order Status Data"
           />

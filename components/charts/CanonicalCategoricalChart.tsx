@@ -231,13 +231,16 @@ export function CanonicalCategoricalChart({
   }, [data, view]);
 
   const visibleTickIndices = useMemo(() => {
-    if (visibleData.length <= 8) {
+    const total = visibleData.length;
+    if (total <= 1) return new Set([0]);
+    // Allow at most 5-6 ticks across the container to prevent any label collisions
+    const maxTicks = Math.min(total, Math.max(2, Math.min(5, Math.floor(750 / 140))));
+    if (total <= maxTicks) {
       return new Set(visibleData.map((_, i) => i));
     }
-    const maxTicks = 7;
     const set = new Set<number>();
     for (let s = 0; s < maxTicks; s++) {
-      set.add(Math.round((s * (visibleData.length - 1)) / (maxTicks - 1)));
+      set.add(Math.round((s * (total - 1)) / (maxTicks - 1)));
     }
     return set;
   }, [visibleData.length]);
@@ -494,8 +497,8 @@ export function CanonicalCategoricalChart({
                       text = format(parsed, "d MMM");
                     }
                   } catch { }
-                } else if (text.length > 20) {
-                  text = text.slice(0, 18) + "…";
+                } else if (text.length > 14) {
+                  text = text.slice(0, 12) + "…";
                 }
                 return (
                   <text
