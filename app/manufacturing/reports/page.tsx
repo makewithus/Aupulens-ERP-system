@@ -17,7 +17,6 @@ import { StatCard } from '@/components/admin/StatCard';
 import { UsersGraph } from '@/components/admin/graphics/UsersGraph';
 import { ActivePulse } from '@/components/admin/graphics/ActivePulse';
 import { InactiveOrbit } from '@/components/admin/graphics/InactiveOrbit';
-import { ManufacturingVisualization } from '@/components/manufacturing/ManufacturingVisualization';
 import { CanonicalCategoricalChart } from '@/components/charts/CanonicalCategoricalChart';
 import { toast } from 'sonner';
 import { axisLabel } from '@/lib/charts/timeRange';
@@ -187,22 +186,41 @@ export default function ReportsPage() {
   };
 
   const loadVisualizationData = async () => {
+    if (showVisualization) {
+      setShowVisualization(false);
+      return;
+    }
+
     try {
+      setIsAnalyticsLoading(true);
       const res = await fetch('/api/manufacturing/analytics');
       if (!res.ok) throw new Error(`manufacturing analytics ${res.status}`);
       const data = await res.json();
+
+      if (Array.isArray(data.shipments)) {
+        setShipmentsTrend(data.shipments.map((s: any) => ({
+          date: s.period || s.month,
+          value: s.count || 0,
+        })));
+      }
+      if (Array.isArray(data.status)) {
+        setStatusDistribution(data.status.map((st: any) => ({
+          name: st.name,
+          value: st.value || 0,
+        })));
+      }
+
       const chartData =
         selectedReport === 'shipments'
           ? (data.shipments || []).map((d: any, _i: number, all: any[]) => ({ name: axisLabel(d.period, all[0]?.period, all.at(-1)?.period, d.month), value: d.count }))
           : (data.status || []).map((d: any) => ({ name: d.name, value: d.value }));
 
-      if (chartData.length === 0) {
-        toast.info('No data yet for this report type');
-      }
       setVisualizationData(chartData);
       setShowVisualization(true);
     } catch {
       toast.error('Failed to load analytics data');
+    } finally {
+      setIsAnalyticsLoading(false);
     }
   };
 
@@ -261,38 +279,6 @@ export default function ReportsPage() {
           />
         </div>
 
-        {/* ── Shipments Velocity & Freight Dispatch Trend (Canonical Explorer) ── */}
-        <div className="space-y-3 font-mono">
-          <div className="border-b border-border pb-3">
-            <h2 className="font-sans text-2xl tracking-[-0.05em] text-foreground">
-              Shipments Velocity &amp; Freight Dispatch Timeline
-            </h2>
-            <p className="mt-1 font-mono text-[13px] text-muted-foreground">
-              Interactive historical explorer for dispatched freight shipments across operating months. Scroll to zoom, drag to pan.
-            </p>
-          </div>
-
-          <AnalyticsExplorerChart
-            defaultType="area"
-            data={shipmentsTrend}
-            metricLabel="Shipments Dispatched"
-            currencyPrefix=""
-            loading={isAnalyticsLoading && shipmentsTrend.length === 0}
-          />
-        </div>
-
-        {/* ── Shipment Tracking Status Distribution (Canonical Categorical Explorer) ── */}
-        <CanonicalCategoricalChart
-          title="Shipment Tracking Status Breakdown"
-          subtitle="Real-time freight tracking lifecycle across customs and transport routes"
-          data={statusDistribution}
-          xAxisKey="name"
-          series={[{ key: "value", name: "Shipments", color: "#6CADF5", unit: " shipments" }]}
-          defaultType="area"
-          metricLabel="Total Shipments"
-          emptyMessage="No Shipment Status Data Available"
-        />
-
         <Card>
           <CardHeader>
             <CardTitle>Generate Report</CardTitle>
@@ -328,24 +314,78 @@ export default function ReportsPage() {
               <Button
                 onClick={loadVisualizationData}
                 variant="outline"
-                className="w-full sm:w-auto border-blue-800 text-blue-800 hover:bg-blue-50 dark:hover:bg-blue-950"
+                className="w-full sm:w-auto border-blue-800 text-blue-800 hover:bg-blue-50 dark:hover:bg-blue-950 font-mono"
               >
                 <BarChart3 className="mr-2 h-4 w-4" />
-                View Analytics
+                {showVisualization ? 'Hide Analytics' : 'View Analytics'}
               </Button>
             </div>
           </CardContent>
         </Card>
 
-        <ManufacturingVisualization
-          isOpen={showVisualization}
-          onClose={() => setShowVisualization(false)}
-          data={visualizationData}
-          title={selectedReport === 'shipments' ? 'Shipments Over Time' : 'Shipment Status Distribution'}
-          chartType={selectedReport === 'shipments' ? 'line' : 'bar'}
-          xAxisKey="name"
-          dataKeys={[{ key: 'value', name: 'Count', color: '#ea580c' }]}
-        />
+        {/* ── On-Demand Canonical Analytics Section (Revealed when "View Analytics" is clicked) ── */}
+        {showVisualization && (
+          <div className="space-y-6 pt-2">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-border pb-3">
+              <div>
+                <p className="font-mono text-[11px] uppercase text-muted-foreground">Manufacturing · Visual Analytics</p>
+                <h2 className="font-sans text-2xl tracking-[-0.05em] text-foreground">
+                  {selectedReport === 'shipments'
+                    ? 'Shipments Velocity & Dispatch Timeline'
+                    : selectedReport === 'customs'
+                    ? 'Customs Clearance & Regulatory Status'
+                    : selectedReport === 'freight'
+                    ? 'Freight Provider Performance'
+                    : 'Shipment Tracking Status Breakdown'}
+                </h2>
+                <p className="mt-1 font-mono text-sm text-muted-foreground">
+                  {selectedReport === 'shipments'
+                    ? 'Interactive historical explorer tracking monthly dispatched freight shipments.'
+                    : 'Real-time lifecycle telemetry across customs and transport routes.'}
+                </p>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setShowVisualization(false)}
+                  className="font-mono text-xs"
+                >
+                  Hide Analytics
+                </Button>
+              </div>
+            </div>
+
+            {selectedReport === 'shipments' ? (
+              <AnalyticsExplorerChart
+                defaultType="area"
+                data={shipmentsTrend}
+                metricLabel="Shipments Dispatched"
+                currencyPrefix=""
+                loading={isAnalyticsLoading && shipmentsTrend.length === 0}
+              />
+            ) : (
+              <CanonicalCategoricalChart
+                title={
+                  selectedReport === 'customs'
+                    ? 'Customs Status Breakdown'
+                    : selectedReport === 'freight'
+                    ? 'Freight Route Distribution'
+                    : 'Shipment Tracking Status Breakdown'
+                }
+                subtitle="Real-time freight tracking lifecycle across customs and transport routes"
+                data={visualizationData.length > 0 ? visualizationData : statusDistribution}
+                xAxisKey="name"
+                series={[{ key: "value", name: "Shipments", color: "#6CADF5", unit: " shipments" }]}
+                defaultType="bar"
+                stackBars={false}
+                metricLabel="Total Shipments"
+                emptyMessage="No Shipment Status Data Available"
+              />
+            )}
+          </div>
+        )}
 
         <Dialog open={!!pendingReport} onOpenChange={(open) => !open && setPendingReport(null)}>
           <DialogContent className="sm:max-w-sm">

@@ -110,32 +110,32 @@ export const DOCUMENT_STATUS_COLORS: Record<
   { bg: string; text: string }
 > = {
   [DOCUMENT_STATUS.DRAFT]: {
-    bg: "bg-gray-100 dark:bg-gray-800",
-    text: "text-gray-600 dark:text-gray-400",
+    bg: "bg-muted/30 border-border/40",
+    text: "text-muted-foreground",
   },
   [DOCUMENT_STATUS.PENDING_APPROVAL]: {
-    bg: "bg-yellow-100 dark:bg-yellow-900",
-    text: "text-yellow-700 dark:text-yellow-300",
+    bg: "bg-yellow-500/15 border-yellow-500/30",
+    text: "text-yellow-800 dark:text-yellow-300",
   },
   [DOCUMENT_STATUS.APPROVED]: {
-    bg: "bg-blue-100 dark:bg-blue-900",
-    text: "text-blue-700 dark:text-blue-300",
+    bg: "bg-blue-500/15 border-blue-500/30",
+    text: "text-blue-800 dark:text-blue-300",
   },
   [DOCUMENT_STATUS.POSTED]: {
-    bg: "bg-green-100 dark:bg-green-900",
-    text: "text-green-700 dark:text-green-300",
+    bg: "bg-green-500/15 border-green-500/30",
+    text: "text-green-800 dark:text-green-300",
   },
   [DOCUMENT_STATUS.CLOSED]: {
-    bg: "bg-purple-100 dark:bg-purple-900",
-    text: "text-purple-700 dark:text-purple-300",
+    bg: "bg-purple-500/15 border-purple-500/30",
+    text: "text-purple-800 dark:text-purple-300",
   },
   [DOCUMENT_STATUS.REJECTED]: {
-    bg: "bg-red-100 dark:bg-red-900",
-    text: "text-red-700 dark:text-red-300",
+    bg: "bg-red-500/15 border-red-500/30",
+    text: "text-red-800 dark:text-red-300",
   },
   [DOCUMENT_STATUS.CANCELLED]: {
-    bg: "bg-orange-100 dark:bg-orange-900",
-    text: "text-orange-700 dark:text-orange-300",
+    bg: "bg-orange-500/15 border-orange-500/30",
+    text: "text-orange-800 dark:text-orange-300",
   },
 };
 
@@ -353,48 +353,48 @@ export const PRODUCTION_STATUS_COLORS: Record<
   { bg: string; text: string }
 > = {
   [PRODUCTION_STATUS.DEMAND_FORECAST]: {
-    bg: "bg-slate-100 dark:bg-slate-800",
-    text: "text-slate-600 dark:text-slate-400",
+    bg: "bg-slate-500/15 border-slate-500/30",
+    text: "text-slate-700 dark:text-slate-300",
   },
   [PRODUCTION_STATUS.PRODUCTION_ORDER]: {
-    bg: "bg-blue-100 dark:bg-blue-900",
-    text: "text-blue-700 dark:text-blue-300",
+    bg: "bg-blue-500/15 border-blue-500/30",
+    text: "text-blue-700 dark:text-blue-400",
   },
   [PRODUCTION_STATUS.MATERIAL_RESERVED]: {
-    bg: "bg-indigo-100 dark:bg-indigo-900",
-    text: "text-indigo-700 dark:text-indigo-300",
+    bg: "bg-indigo-500/15 border-indigo-500/30",
+    text: "text-indigo-700 dark:text-indigo-400",
   },
   [PRODUCTION_STATUS.MATERIAL_ISSUED]: {
-    bg: "bg-cyan-100 dark:bg-cyan-900",
-    text: "text-cyan-700 dark:text-cyan-300",
+    bg: "bg-cyan-500/15 border-cyan-500/30",
+    text: "text-cyan-700 dark:text-cyan-400",
   },
   [PRODUCTION_STATUS.IN_PRODUCTION]: {
-    bg: "bg-yellow-100 dark:bg-yellow-900",
-    text: "text-yellow-700 dark:text-yellow-300",
+    bg: "bg-yellow-500/15 border-yellow-500/30",
+    text: "text-yellow-800 dark:text-yellow-300",
   },
   [PRODUCTION_STATUS.QC_PENDING]: {
-    bg: "bg-amber-100 dark:bg-amber-900",
-    text: "text-amber-700 dark:text-amber-300",
+    bg: "bg-amber-500/15 border-amber-500/30",
+    text: "text-amber-800 dark:text-amber-300",
   },
   [PRODUCTION_STATUS.QC_PASSED]: {
-    bg: "bg-emerald-100 dark:bg-emerald-900",
-    text: "text-emerald-700 dark:text-emerald-300",
+    bg: "bg-emerald-500/15 border-emerald-500/30",
+    text: "text-emerald-800 dark:text-emerald-300",
   },
   [PRODUCTION_STATUS.QC_FAILED]: {
-    bg: "bg-red-100 dark:bg-red-900",
-    text: "text-red-700 dark:text-red-300",
+    bg: "bg-red-500/15 border-red-500/30",
+    text: "text-red-800 dark:text-red-300",
   },
   [PRODUCTION_STATUS.REWORK]: {
-    bg: "bg-orange-100 dark:bg-orange-900",
-    text: "text-orange-700 dark:text-orange-300",
+    bg: "bg-orange-500/15 border-orange-500/30",
+    text: "text-orange-800 dark:text-orange-300",
   },
   [PRODUCTION_STATUS.FINISHED]: {
-    bg: "bg-green-100 dark:bg-green-900",
-    text: "text-green-700 dark:text-green-300",
+    bg: "bg-green-500/15 border-green-500/30",
+    text: "text-green-800 dark:text-green-300",
   },
   [PRODUCTION_STATUS.CANCELLED]: {
-    bg: "bg-gray-100 dark:bg-gray-800",
-    text: "text-gray-500 dark:text-gray-500",
+    bg: "bg-gray-500/15 border-gray-500/30",
+    text: "text-gray-600 dark:text-gray-400",
   },
 };
 

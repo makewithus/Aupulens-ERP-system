@@ -33,6 +33,7 @@ import {
   PRODUCTION_STATUS_COLORS,
   type ProductionStatus,
 } from "@/lib/constants/statuses";
+import { cn } from "@/lib/utils";
 
 
 interface ManufacturingSummary {
@@ -339,11 +340,12 @@ export default function ManufacturingDashboard() {
               ) : (
                 <div className="space-y-3">
                   {summary.recentOrders.map((order) => {
-                    const ps = (order.productionStatus || "demand_forecast") as ProductionStatus;
+                    const ps = (order.productionStatus || order.status || "demand_forecast") as ProductionStatus;
                     const colors = PRODUCTION_STATUS_COLORS[ps] || {
-                      bg: "bg-muted/20",
+                      bg: "bg-muted/20 border-border/30",
                       text: "text-muted-foreground",
                     };
+                    const label = PRODUCTION_STATUS_LABELS[ps] || order.productionStatus || order.status || ps;
                     return (
                       <div
                         key={order._id || order.id}
@@ -364,9 +366,13 @@ export default function ManufacturingDashboard() {
                         </div>
                         <div className="flex items-center gap-4">
                           <span
-                            className={`inline-flex items-center px-2 py-0.5 text-[11px] font-mono font-medium ${colors.bg} ${colors.text} border border-border/30 rounded-none`}
+                            className={cn(
+                              "inline-flex items-center px-2 py-0.5 text-[11px] font-mono font-medium border rounded-none uppercase",
+                              colors.bg,
+                              colors.text
+                            )}
                           >
-                            {PRODUCTION_STATUS_LABELS[ps] || ps}
+                            {label}
                           </span>
                           <div className="text-xs text-muted-foreground font-mono w-20 text-right">
                             {order.date}
