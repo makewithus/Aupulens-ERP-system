@@ -74,11 +74,11 @@ export function DashboardSidebar({
     <aside
       className={cn(
         "hidden lg:flex shrink-0 flex-col border-r border-border/50 bg-background py-6 transition-all duration-300",
-        isCollapsed ? "w-20" : "w-72",
+        isCollapsed ? "w-16" : "w-56",
         className
       )}
     >
-      <div className={cn("flex items-center px-4 mb-2 shrink-0", isCollapsed ? "justify-center" : "justify-end")}>
+      <div className={cn("flex items-center px-3 mb-2 shrink-0", isCollapsed ? "justify-center" : "justify-end")}>
         <Button
           variant="ghost"
           size="icon"
@@ -117,9 +117,9 @@ export function DashboardSidebar({
             ))}
           </div>
         ) : sections.map((section, sectionIndex) => (
-          <div key={sectionIndex} className="w-full flex flex-col gap-1 px-2">
+          <div key={sectionIndex} className="w-full flex flex-col gap-1 px-1.5">
             {section.title && !isCollapsed && (
-              <div className="mb-2 mt-3 first:mt-1 px-4 font-mono text-[10px] uppercase leading-none tracking-normal text-tertiary-foreground">
+              <div className="mb-2 mt-3 first:mt-1 px-3 font-mono text-[10px] uppercase leading-none tracking-normal text-tertiary-foreground">
                 {section.title}
               </div>
             )}
@@ -135,7 +135,7 @@ export function DashboardSidebar({
                   aria-current={isActive ? "page" : undefined}
                   className={cn(
                     "group flex items-center transition-colors duration-150 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
-                    isCollapsed ? "justify-center py-3" : "gap-3 px-4 py-2",
+                    isCollapsed ? "justify-center py-3" : "gap-2.5 px-3 py-2",
                     isActive ? "bg-accent" : "hover:bg-accent/50",
                     item.disabled && "pointer-events-none opacity-40"
                   )}

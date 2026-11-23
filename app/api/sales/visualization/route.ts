@@ -52,7 +52,14 @@ export async function GET(req: NextRequest) {
     // revenue (excluding cancelled) — the three sources the AI Assistant
     // and RAG layer already read correctly (see docs/_context/MEMORY.md).
     const [orders, quotations, invoices] = await Promise.all([
-      SaleOrder.find({ tenantId, createdAt: { $gte: from }, ...REAL_ORDER_MATCH }).lean(),
+      SaleOrder.find({
+        tenantId,
+        $or: [
+          { createdAt: { $gte: from } },
+          { "header.dateOrder": { $gte: from } },
+        ],
+        ...REAL_ORDER_MATCH,
+      }).lean(),
       SalesQuotation.find({ tenantId, createdAt: { $gte: from } }).select("status createdAt").lean(),
       (SalesInvoice as any).find({ tenantId, invoiceDate: { $gte: from }, ...issuedInvoiceFilter() }).select("totalAmount invoiceDate createdAt").lean(),
     ]);
@@ -111,8 +118,9 @@ export async function GET(req: NextRequest) {
     }
 
     orders.forEach((o: any) => {
-      if (!o.createdAt) return;
-      const key = new Date(o.createdAt).toISOString().slice(0, 10);
+      const orderDate = o.createdAt || o.header?.dateOrder;
+      if (!orderDate) return;
+      const key = new Date(orderDate).toISOString().slice(0, 10);
       if (byDate[key]) byDate[key].orders += 1;
     });
 

@@ -32,7 +32,6 @@ import { StatsRowSkeleton } from "@/components/ui/loading-skeletons";
 import { BRAND_COLORS } from "@/lib/constants/brandColors";
 import { cn } from "@/lib/utils";
 import { cachedFetch } from "@/lib/api/cachedFetch";
-import { SalesVisualization } from "@/components/sales/SalesVisualization";
 
 const STAGE_TONE: Record<string, string> = {
   Paid: "border-(--positive)/40 text-(--positive)",
@@ -102,10 +101,22 @@ export default function SalesDashboardPage() {
             activeTenants: 1,
           });
 
-          // Pipeline stages
+          // Pipeline stages (Draft Quotations in Blue #6CADF5, Confirmed Orders in Green #8AE06C)
           setQ2cPipelineStages([
-            { name: "Draft Quotations", count: quotesCount, value: `₹${(quotesCount * aov).toLocaleString("en-IN")}`, percent: quotesCount > 0 ? 100 : 0, color: "var(--accent-blue)" },
-            { name: "Confirmed Orders", count: ordersCount, value: `₹${rev.toLocaleString("en-IN")}`, percent: convRate, color: "var(--positive)" },
+            {
+              name: "Draft Quotations",
+              count: quotesCount,
+              value: `₹${(quotesCount * aov).toLocaleString("en-IN")}`,
+              percent: quotesCount > 0 ? 100 : 0,
+              color: BRAND_COLORS.accent.blue,
+            },
+            {
+              name: "Confirmed Orders",
+              count: ordersCount,
+              value: `₹${rev.toLocaleString("en-IN")}`,
+              percent: convRate,
+              color: BRAND_COLORS.accent.green,
+            },
           ]);
 
           // Recent orders
@@ -246,26 +257,6 @@ export default function SalesDashboardPage() {
           </div>
         )}
 
-        {/* ── 2. VISUAL TELEMETRY & ANALYTICS EXPLORER ── */}
-        <div className="space-y-3 font-mono">
-          <SalesVisualization
-            title="Sales Performance Overview"
-            availableDataTypes={[
-              { value: "orders_trend", label: "Orders Trend" },
-              { value: "revenue_trend", label: "Revenue Trend" },
-              {
-                value: "quotation_to_order",
-                label: "Quotation → Order Conversion",
-              },
-              {
-                value: "status_breakdown",
-                label: "Order Status Breakdown",
-              },
-            ]}
-            defaultDataType="orders_trend"
-          />
-        </div>
-
         {/* ── 4. PIPELINE STAGE CONVERSION FUNNEL & RECENT ORDERS TABLE ── */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           {/* Q2C Pipeline Funnel */}
@@ -284,11 +275,11 @@ export default function SalesDashboardPage() {
                     <span className="text-muted-foreground">{stg.name}</span>
                     <span className="font-medium text-foreground">{stg.value}</span>
                   </div>
-                  <div className="w-full h-1.5 bg-muted">
+                  <div className="w-full h-1.5 bg-muted overflow-hidden">
                     <div
                       className="h-full transition-all duration-300"
                       style={{
-                        width: `${stg.percent}%`,
+                        width: `${Math.max(0, Math.min(100, stg.percent))}%`,
                         backgroundColor: stg.color,
                       }}
                     />
