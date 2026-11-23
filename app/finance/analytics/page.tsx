@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useMemo } from "react";
 import dynamic from "next/dynamic";
 import { cachedFetch } from "@/lib/api/cachedFetch";
 import { useSession, signOut } from "next-auth/react";
@@ -10,23 +10,24 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
-  BarChart3,
   PieChart as PieChartIcon,
   RefreshCw,
   ArrowLeft,
 } from "lucide-react";
 import { CanvasPieChart } from "@/components/inventory/CanvasCharts";
 import { useThemeStore } from "@/store/themeStore";
-import { BRAND_ACCENT_PALETTE } from "@/lib/constants/brandColors";
+import { BRAND_COLORS, BRAND_ACCENT_PALETTE } from "@/lib/constants/brandColors";
 import { cn } from "@/lib/utils";
 import Link from "next/link";
-import {
-  BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid,
-} from "recharts";
 
 const AnalyticsExplorerChart = dynamic(
   () => import("@/components/charts/AnalyticsExplorerChart").then((m) => m.AnalyticsExplorerChart),
   { ssr: false, loading: () => <Skeleton className="h-[640px] w-full rounded-none" /> },
+);
+
+const CanonicalCategoricalChart = dynamic(
+  () => import("@/components/charts/CanonicalCategoricalChart").then((m) => m.CanonicalCategoricalChart),
+  { ssr: false, loading: () => <Skeleton className="h-[420px] w-full rounded-none" /> },
 );
 
 export default function FinanceAnalyticsPage() {
@@ -67,6 +68,15 @@ export default function FinanceAnalyticsPage() {
       currency: "INR",
       maximumFractionDigits: 0,
     }).format(val || 0);
+
+  const monthlyPerformanceData = useMemo(() => {
+    if (!data?.monthlyPerformance || !Array.isArray(data.monthlyPerformance)) return [];
+    return data.monthlyPerformance.map((row: any) => ({
+      ...row,
+      revenue: Number(row.revenue ?? row.value ?? 0),
+      expenses: Number(row.expenses ?? 0),
+    }));
+  }, [data?.monthlyPerformance]);
 
   return (
     <DashboardLayout
@@ -139,96 +149,26 @@ export default function FinanceAnalyticsPage() {
         </div>
 
         {/* 2. Monthly Revenue Velocity & Operating Expense Allocation */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          {/* Monthly Velocity Bar Chart */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {/* Monthly Velocity Canonical Chart */}
           <div className="lg:col-span-7 xl:col-span-8">
-            <Card className="rounded-none border-border bg-card h-full flex flex-col">
-              <CardHeader className="pb-3 border-b border-border">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <BarChart3 className="h-4 w-4 text-(--positive)" />
-                      <CardTitle className="font-sans text-lg tracking-[-0.05em] text-foreground">
-                        Monthly Revenue & Ledger Throughput
-                      </CardTitle>
-                    </div>
-                    <p className="mt-1 font-mono text-[12px] text-muted-foreground">
-                      Periodic billing intake and cash realization.
-                    </p>
-                  </div>
-                  <span className="font-mono text-[11px] text-muted-foreground uppercase">
-                    Monthly Vol
-                  </span>
-                </div>
-              </CardHeader>
-              <CardContent className="p-4 flex-1">
-                {!isLoading && !loadError && !data?.monthlyPerformance?.length ? (
-                  <div className="text-center py-24 text-xs font-mono text-muted-foreground">
-                    No posted revenue or expenses to chart yet
-                  </div>
-                ) : (
-                  <div className="h-[320px] w-full pt-4">
-                    <ResponsiveContainer width="100%" height="100%">
-                      <BarChart
-                        data={data?.monthlyPerformance ?? []}
-                        margin={{ top: 8, right: 16, bottom: 0, left: 0 }}
-                      >
-                        <CartesianGrid stroke="var(--border)" strokeDasharray="2 4" vertical={false} />
-                        <XAxis
-                          dataKey="date"
-                          tickLine={false}
-                          axisLine={false}
-                          tick={{ fill: "var(--muted-foreground)", fontSize: 11, fontFamily: "var(--font-roboto-mono)" }}
-                        />
-                        <YAxis
-                          orientation="right"
-                          width={56}
-                          tickLine={false}
-                          axisLine={false}
-                          tick={{ fill: "var(--muted-foreground)", fontSize: 11, fontFamily: "var(--font-roboto-mono)" }}
-                          tickFormatter={(v: number) => `₹${(v / 1000).toFixed(0)}k`}
-                        />
-                        <Tooltip
-                          isAnimationActive={false}
-                          content={({ active, payload }) => {
-                            if (!active || !payload?.length) return null;
-                            const row = payload[0].payload;
-                            return (
-                              <div className="border border-border bg-card px-4 py-3 font-mono text-[13px] text-card-foreground">
-                                <p className="mb-2 text-muted-foreground">{row.date}</p>
-                                <div className="space-y-1">
-                                  <div className="flex justify-between gap-6">
-                                    <span className="flex items-center gap-2 text-muted-foreground">
-                                      <span className="h-2.5 w-2.5 bg-(--positive)" />Revenue:
-                                    </span>
-                                    <span className="tabular-nums">{formatCurrency(row.revenue ?? row.value ?? 0)}</span>
-                                  </div>
-                                  {row.expenses !== undefined && (
-                                    <div className="flex justify-between gap-6">
-                                      <span className="flex items-center gap-2 text-muted-foreground">
-                                        <span className="h-2.5 w-2.5 bg-(--negative-text)" />Expenses:
-                                      </span>
-                                      <span className="tabular-nums">{formatCurrency(row.expenses)}</span>
-                                    </div>
-                                  )}
-                                </div>
-                              </div>
-                            );
-                          }}
-                        />
-                        <Bar
-                          dataKey="value"
-                          fill="var(--positive)"
-                          radius={[0, 0, 0, 0]}
-                          maxBarSize={48}
-                          isAnimationActive={false}
-                        />
-                      </BarChart>
-                    </ResponsiveContainer>
-                  </div>
-                )}
-              </CardContent>
-            </Card>
+            <CanonicalCategoricalChart
+              title="Monthly Revenue & Ledger Throughput"
+              subtitle="Periodic billing intake and cash realization."
+              data={monthlyPerformanceData}
+              xAxisKey="date"
+              series={[
+                { key: "revenue", name: "Revenue", color: BRAND_COLORS.accent.green, unit: " ₹" },
+                { key: "expenses", name: "Expenses", color: BRAND_COLORS.accent.red, unit: " ₹" },
+              ]}
+              defaultType="bar"
+              stackBars={false}
+              metricLabel="Monthly Vol"
+              unit=" ₹"
+              emptyMessage="No posted revenue or expenses to chart yet"
+              loading={isLoading && !data}
+              error={loadError}
+            />
           </div>
 
           {/* Operating Expense Breakdown (Donut Chart) */}

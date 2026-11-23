@@ -55,6 +55,7 @@ export interface CanonicalCategoricalChartProps {
   xAxisKey: string;
   series: CategoricalSeriesConfig[];
   defaultType?: CategoricalChartType;
+  stackBars?: boolean;
   height?: number;
   metricLabel?: string;
   unit?: string;
@@ -107,6 +108,7 @@ export function CanonicalCategoricalChart({
   xAxisKey,
   series,
   defaultType = "area",
+  stackBars = true,
   height = 420,
   metricLabel,
   unit = "",
@@ -437,7 +439,7 @@ export function CanonicalCategoricalChart({
           <span className="text-muted-foreground">{metricLabel || "Total Volume"}</span>
           <span className="h-4 w-px bg-border" />
           <span className="font-medium text-foreground">
-            {full.format(Math.round(windowTotal))} {unit}
+            {full.format(Math.round(windowTotal))} {unit ? unit.trim() : ""}
           </span>
         </div>
       </div>
@@ -454,8 +456,15 @@ export function CanonicalCategoricalChart({
         onPointerUp={endDrag}
         onPointerCancel={endDrag}
         onDoubleClick={reset}
-        style={{ overscrollBehavior: "contain", overscrollBehaviorY: "contain" }}
-        className="h-[420px] cursor-grab touch-none select-none overscroll-contain px-2 pt-4 outline-none focus-visible:ring-1 focus-visible:ring-ring active:cursor-grabbing sm:px-4"
+        style={{
+          overscrollBehavior: "contain",
+          overscrollBehaviorY: "contain",
+          ...(height ? { height: `${height}px` } : {}),
+        }}
+        className={cn(
+          "cursor-grab touch-none select-none overscroll-contain px-2 pt-4 outline-none focus-visible:ring-1 focus-visible:ring-ring active:cursor-grabbing sm:px-4",
+          !height && "h-[420px]"
+        )}
       >
         <ResponsiveContainer width="100%" height="100%">
           <ComposedChart
@@ -527,8 +536,9 @@ export function CanonicalCategoricalChart({
                 fontFamily: "var(--font-roboto-mono)",
               }}
               tickFormatter={(v: number) => {
-                if (v >= 1000) return `${compact.format(v)}${unit}`;
-                return `${v}${unit}`;
+                const u = unit ? ` ${unit.trim()}` : "";
+                if (v >= 1000) return `${compact.format(v)}${u}`;
+                return `${v}${u}`;
               }}
             />
 
@@ -551,7 +561,7 @@ export function CanonicalCategoricalChart({
                             {s.name}:
                           </span>
                           <span className="tabular-nums font-medium text-foreground">
-                            {row[s.key] !== undefined ? `${full.format(row[s.key])} ${s.unit || unit}` : "-"}
+                            {row[s.key] !== undefined ? `${full.format(row[s.key])} ${(s.unit || unit || "").trim()}` : "-"}
                           </span>
                         </li>
                       ))}
@@ -600,7 +610,7 @@ export function CanonicalCategoricalChart({
                   dataKey={s.key}
                   name={s.name}
                   fill={s.color}
-                  stackId={activeSeries.length > 1 ? "s" : undefined}
+                  stackId={stackBars && activeSeries.length > 1 ? "s" : undefined}
                   maxBarSize={80}
                   isAnimationActive={false}
                 />
