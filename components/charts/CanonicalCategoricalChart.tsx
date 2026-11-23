@@ -121,6 +121,10 @@ export function CanonicalCategoricalChart({
   const [hiddenKeys, setHiddenKeys] = useState<Set<string>>(() => new Set());
   const uid = useId().replace(/:/g, "_");
 
+  useEffect(() => {
+    setType(defaultType);
+  }, [defaultType]);
+
   const lo = 0;
   const hi = Math.max(0, data.length - 1);
   const minSpan = Math.min(2, Math.max(1, data.length > 3 ? 2 : 1));
