@@ -54,6 +54,11 @@ const AnalyticsExplorerChart = dynamic(
   { ssr: false, loading: () => <Skeleton className="h-[640px] w-full rounded-none" /> },
 );
 
+const CanonicalCategoricalChart = dynamic(
+  () => import("@/components/charts/CanonicalCategoricalChart").then((m) => m.CanonicalCategoricalChart),
+  { ssr: false, loading: () => <Skeleton className="h-[420px] w-full rounded-none" /> },
+);
+
 const TOC = [
   ["brand", "Brandbook"],
   ["tokens", "Theme tokens"],
@@ -426,8 +431,30 @@ export default function UiKitPage() {
               <p className="font-mono text-[12px] text-muted-foreground">Charts &amp; Analytics</p>
               <UnderlineTabs value={analyticsTab} onChange={setAnalyticsTab} large />
             </div>
-            <Demo label="Analytics explorer" path="@/components/charts/AnalyticsExplorerChart · data/logic: @/lib/charts/flowExplorer">
+            <Demo label="Analytics explorer (Time-series)" path="@/components/charts/AnalyticsExplorerChart · data/logic: @/lib/charts/flowExplorer">
               <AnalyticsExplorerChart isDemo key={analyticsTab} defaultType={analyticsTab === "overview" ? "line" : analyticsTab === "flows" ? "area" : "bar"} />
+            </Demo>
+            <Demo label="Categorical explorer (Grouped / Sliced)" path="@/components/charts/CanonicalCategoricalChart">
+              <CanonicalCategoricalChart
+                title="Revenue vs Operating Expenses"
+                subtitle="Monthly financial throughput and capital allocation"
+                data={[
+                  { period: "Jun 2026", revenue: 840000, expenses: 510000 },
+                  { period: "Jul 2026", revenue: 920000, expenses: 580000 },
+                  { period: "Aug 2026", revenue: 1100000, expenses: 620000 },
+                  { period: "Sep 2026", revenue: 1450000, expenses: 730000 },
+                  { period: "Oct 2026", revenue: 1980000, expenses: 890000 },
+                  { period: "Nov 2026", revenue: 1650000, expenses: 810000 },
+                ]}
+                xAxisKey="period"
+                series={[
+                  { key: "revenue", name: "Revenue", color: "#8AE06C", unit: " ₹" },
+                  { key: "expenses", name: "Expenses", color: "#F56868", unit: " ₹" },
+                ]}
+                defaultType="area"
+                metricLabel="Total Volume"
+                unit=" ₹"
+              />
             </Demo>
           </Section>
         </main>
