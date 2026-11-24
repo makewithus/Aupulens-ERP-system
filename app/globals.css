@@ -749,3 +749,112 @@ html.lenis body {
   from { transform: scaleX(0); }
   to { transform: scaleX(1); }
 }
+
+/* ───────────────────────── Soothing Dropdown Animations ───────────────────────── */
+@keyframes dropdown-enter-bottom {
+  0% {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.98);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes dropdown-enter-top {
+  0% {
+    opacity: 0;
+    transform: translateY(6px) scale(0.98);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes dropdown-enter-left {
+  0% {
+    opacity: 0;
+    transform: translateX(6px) scale(0.98);
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+@keyframes dropdown-enter-right {
+  0% {
+    opacity: 0;
+    transform: translateX(-6px) scale(0.98);
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+@keyframes dropdown-exit {
+  0% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0.98);
+  }
+}
+
+/* Radix Popper Dropdown Containers */
+[data-radix-popper-content-wrapper] [data-state="open"] {
+  animation: dropdown-enter-bottom 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+[data-radix-popper-content-wrapper] [data-side="top"][data-state="open"] {
+  animation: dropdown-enter-top 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+[data-radix-popper-content-wrapper] [data-side="bottom"][data-state="open"] {
+  animation: dropdown-enter-bottom 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+[data-radix-popper-content-wrapper] [data-side="left"][data-state="open"] {
+  animation: dropdown-enter-left 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+[data-radix-popper-content-wrapper] [data-side="right"][data-state="open"] {
+  animation: dropdown-enter-right 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+[data-radix-popper-content-wrapper] [data-state="closed"] {
+  animation: dropdown-exit 130ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* Smooth soothing chevron indicator rotation on triggers */
+button[data-state="open"] > svg.lucide-chevron-down,
+button[data-state="open"] [data-radix-select-icon] > svg,
+[data-state="open"] > svg.lucide-chevron-down,
+[data-state="open"] > span > svg.lucide-chevron-down {
+  transform: rotate(180deg);
+}
+
+button > svg.lucide-chevron-down,
+[data-radix-select-icon] > svg,
+button > span > svg.lucide-chevron-down {
+  transition: transform 220ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* Soothing item hover/highlight transitions across all menus & options */
+[role="menuitem"],
+[role="option"],
+[cmdk-item] {
+  transition: background-color 150ms cubic-bezier(0.16, 1, 0.3, 1),
+              color 150ms cubic-bezier(0.16, 1, 0.3, 1),
+              transform 100ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+[role="menuitem"]:active,
+[role="option"]:active {
+  transform: scale(0.99);
+}
