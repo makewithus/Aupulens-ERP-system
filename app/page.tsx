@@ -1,41 +1,64 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useState, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
-import { ShimmerSkeleton } from "@/components/ui/loading-skeletons";
+import { Preloader } from "@/components/ui/Preloader";
 
 export default function Home() {
   const router = useRouter();
-
   const { data: session, status } = useSession();
+  const [alreadyBooted, setAlreadyBooted] = useState(false);
+  const [targetUrl, setTargetUrl] = useState<string | null>(null);
+  const [bootFinished, setBootFinished] = useState(false);
+  const redirectedRef = useRef(false);
+
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      const booted = sessionStorage.getItem("aupulens_booted") === "true";
+      if (booted) {
+        setAlreadyBooted(true);
+        setBootFinished(true);
+      }
+    }
+  }, []);
 
   useEffect(() => {
     if (status === "authenticated") {
       const role = session?.user?.role;
-      if (role === "master-admin") router.push("/master-admin");
-      else if (role === "admin") router.push("/admin/dashboard");
-      else if (role === "finance") router.push("/finance/summary");
-      else if (role === "sales") router.push("/sales/summary");
-      else if (role === "inventory") router.push("/inventory/dashboard");
-      else if (role === "manufacturing")
-        router.push("/manufacturing/dashboard");
-      else router.push("/auth");
+      let dest = "/auth";
+      if (role === "master-admin") dest = "/master-admin";
+      else if (role === "admin") dest = "/admin/dashboard";
+      else if (role === "finance") dest = "/finance/summary";
+      else if (role === "sales") dest = "/sales/summary";
+      else if (role === "inventory") dest = "/inventory/dashboard";
+      else if (role === "manufacturing") dest = "/manufacturing/dashboard";
+      setTargetUrl(dest);
     } else if (status === "unauthenticated") {
       router.push("/auth");
     }
   }, [status, session, router]);
 
-  return (
-    <div className="min-h-screen flex items-center justify-center bg-background">
-      <div className="space-y-4 w-full max-w-md px-6">
-        <ShimmerSkeleton className="h-12 w-3/4 mx-auto" />
-        <ShimmerSkeleton className="h-10 w-1/2 mx-auto" />
-        <div className="grid grid-cols-2 gap-4 mt-6">
-          <ShimmerSkeleton className="h-24" />
-          <ShimmerSkeleton className="h-24" />
-        </div>
+  useEffect(() => {
+    if (targetUrl && bootFinished && !redirectedRef.current) {
+      redirectedRef.current = true;
+      sessionStorage.setItem("aupulens_booted", "true");
+      router.replace(targetUrl);
+    }
+  }, [targetUrl, bootFinished, router]);
+
+  if (alreadyBooted) {
+    return (
+      <div className="fixed inset-0 z-[99999] flex items-center justify-center bg-[#0A0A0A]">
+        <div className="h-8 w-8 animate-spin rounded-full border-2 border-[#6CADF5] border-t-transparent" />
       </div>
-    </div>
+    );
+  }
+
+  return (
+    <Preloader
+      speedMs={25}
+      onComplete={() => setBootFinished(true)}
+    />
   );
 }

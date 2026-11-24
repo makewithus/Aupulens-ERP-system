@@ -20,6 +20,7 @@ import { toast } from "sonner";
 
 import { useTenantStore } from "@/store/useTenantStore";
 import { safeCallbackUrl } from "@/lib/auth/safeCallbackUrl";
+import { Preloader } from "@/components/ui/Preloader";
 
 export function SignInForm() {
   return (
@@ -42,6 +43,7 @@ function SignInFormContent() {
   const { tenantId } = useTenantStore();
 
   const [isLoading, setIsLoading] = useState(false);
+  const [isBooting, setIsBooting] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
   const handledAuthErrorRef = useRef<string | null>(null);
@@ -208,37 +210,11 @@ function SignInFormContent() {
         setError(errorMessage);
         toast.error(errorMessage);
       } else if (result?.ok) {
-        toast.success(
-          "Login successful! Redirecting..."
-        );
-
-        if (
-          typeof window !==
-          "undefined"
-        ) {
-          sessionStorage.setItem(
-            "session_active",
-            "true"
-          );
+        if (typeof window !== "undefined") {
+          sessionStorage.setItem("session_active", "true");
+          sessionStorage.setItem("aupulens_booted", "true");
         }
-
-        // Previously: awaited a second round trip (checkSession -> GET
-        // /api/auth/session) just to read the role client-side and pick a
-        // dashboard URL that duplicated middleware's own role->dashboard
-        // logic — the visible "stuck on the login screen, then redirects"
-        // pause between "Login successful" and actually leaving the page.
-        // signIn() above already set a valid session cookie by the time its
-        // promise resolves (the browser has stored the Set-Cookie from that
-        // request), so navigating straight to "/" lets middleware.ts, which
-        // runs server-side on the very next request with that cookie, send
-        // the user to their correct role dashboard in that one redirect —
-        // no extra client-side fetch, no duplicated routing table to keep in
-        // sync with middleware's.
-        //
-        // Land back where the user came from (e.g. /accept-invite) when a
-        // safe callbackUrl is present; otherwise let middleware route by role.
-        const safeCallback = getSafeCallbackUrl();
-        window.location.href = safeCallback ?? "/";
+        setIsBooting(true);
       }
     } catch {
       setError(
@@ -254,8 +230,21 @@ function SignInFormContent() {
   };
 
   return (
-    <form
-      onSubmit={handleSubmit}
+    <>
+      {isBooting && (
+        <Preloader
+          speedMs={25}
+          onComplete={() => {
+            if (typeof window !== "undefined") {
+              sessionStorage.setItem("aupulens_booted", "true");
+            }
+            const safeCallback = getSafeCallbackUrl();
+            window.location.href = safeCallback ?? "/";
+          }}
+        />
+      )}
+      <form
+        onSubmit={handleSubmit}
       className="space-y-6"
       autoComplete={isSessionExpired ? "off" : "on"}
       data-form-kind={isSessionExpired ? "expired-session-reauth" : "signin"}
@@ -412,5 +401,6 @@ function SignInFormContent() {
         </div>
       )}
     </form>
+    </>
   );
 }

@@ -16,8 +16,8 @@ const DEFAULT_BOOT_STEPS = [
   "Ready",
 ];
 
-const PX_COLS = 30;
-const PX_ROWS = 20; // 360×420 portrait box
+const PX_COLS = 60;
+const PX_ROWS = 36;
 const PX_RAMP = ["#0A0A0A", "#161616", "#272727", "#525252", "#757575", "#6CADF5", "#F2F2F2"];
 const SCAN_SPAN = 85;
 
@@ -41,7 +41,7 @@ const PIXELS = Array.from({ length: PX_COLS * PX_ROWS }, (_, i) => {
   return { color, at: scanAt(x, hash(i + 50_000)) };
 });
 
-const PX_GRID = "absolute inset-0 grid gap-px grid-cols-[repeat(30,minmax(0,1fr))] grid-rows-[repeat(20,minmax(0,1fr))]";
+const PX_GRID = "absolute inset-0 grid gap-px grid-cols-[repeat(60,minmax(0,1fr))] grid-rows-[repeat(36,minmax(0,1fr))]";
 
 export interface PreloaderProps {
   onComplete?: () => void;
@@ -49,48 +49,153 @@ export interface PreloaderProps {
   steps?: string[];
   className?: string;
   speedMs?: number;
+  fullScreen?: boolean;
 }
+
+const LOGO_RATIO = 890 / 228;
 
 export function Preloader({
   onComplete,
   showReplay = false,
   steps = DEFAULT_BOOT_STEPS,
   className,
-  speedMs = 35,
+  speedMs = 25,
+  fullScreen = true,
 }: PreloaderProps) {
   const [p, setP] = useState(0);
   const reduce = useReducedMotion();
   const shown = reduce ? 100 : p;
 
   useEffect(() => {
-    if (reduce) {
-      if (onComplete) onComplete();
-      return;
+    if (shown >= 100) {
+      // Pause briefly on 100% so the user clearly sees "Ready 100%" before exiting
+      const endTimer = setTimeout(() => {
+        if (onComplete) onComplete();
+      }, 500);
+      return () => clearTimeout(endTimer);
     }
-    if (p >= 100) {
-      if (onComplete) onComplete();
-      return;
-    }
-    const t = setTimeout(() => setP((v) => Math.min(100, v + 1)), speedMs);
+    const t = setTimeout(() => {
+      setP((prev) => Math.min(100, prev + 1));
+    }, speedMs);
     return () => clearTimeout(t);
-  }, [p, reduce, onComplete, speedMs]);
+  }, [p, shown, onComplete, speedMs]);
 
-  const stepIndex = Math.min(
-    steps.length - 1,
-    Math.floor((shown / 100) * (steps.length - 1))
-  );
+  const stepIndex =
+    shown >= 100
+      ? steps.length - 1
+      : Math.min(
+          steps.length - 1,
+          Math.floor((shown / 100) * (steps.length - 1))
+        );
   const step = steps[stepIndex] || "Ready";
 
+  if (fullScreen) {
+    return (
+      <div
+        className={cn(
+          "fixed inset-0 z-[999999] w-screen h-screen bg-[#0A0A0A] overflow-hidden select-none font-mono",
+          className
+        )}
+      >
+        {/* Full-screen background pixel sweep covering 100vw x 100vh */}
+        <div className="absolute inset-0 overflow-hidden pointer-events-none" aria-hidden>
+          <div
+            className={cn(PX_GRID, "scale-110")}
+            style={{ filter: "blur(14px)" }}
+          >
+            {PIXELS.map((px, i) => (
+              <div
+                key={i}
+                className="transition-colors duration-300"
+                style={{
+                  background:
+                    shown <= px.at
+                      ? "#0A0A0A"
+                      : shown - px.at < 3
+                      ? "#F2F2F2"
+                      : px.color,
+                }}
+              />
+            ))}
+          </div>
+          {/* Subtle gradient overlay to guarantee top & bottom typography contrast */}
+          <div className="absolute inset-0 bg-gradient-to-t from-[#0A0A0A]/85 via-transparent to-[#0A0A0A]/75 pointer-events-none" />
+        </div>
+
+        {/* Foreground Interface */}
+        <div className="relative z-10 flex flex-col justify-between w-full h-full p-6 sm:p-10 md:p-14 pointer-events-none">
+          {/* Top Brand Bar */}
+          <div className="flex items-center justify-between w-full border-b border-[#272727]/80 pb-5">
+            <div className="flex items-center gap-3">
+              <Image
+                src="/logo-white.png"
+                alt="Aupulens"
+                height={32}
+                width={Math.round(32 * LOGO_RATIO)}
+                className="h-[28px] sm:h-[32px] w-auto drop-shadow-md"
+                unoptimized
+                priority
+              />
+            </div>
+            <div className="flex items-center gap-3">
+              <span className="inline-block h-2 w-2 rounded-full bg-[#6CADF5] animate-pulse shadow-[0_0_8px_#6CADF5]" />
+              <p className="font-mono text-xs sm:text-sm uppercase tracking-wider text-[#A3A3A3] drop-shadow">
+                ERP · 2026.11
+              </p>
+            </div>
+          </div>
+
+          {/* Bottom Progress & Status Bar - Full Width */}
+          <div className="w-full space-y-4">
+            <div className="flex items-end justify-between gap-4 font-mono">
+              <div className="space-y-1">
+                <p className="text-[11px] uppercase tracking-wider text-[#757575]">Status</p>
+                <p className="text-sm sm:text-base text-[#F2F2F2] font-medium tracking-wide drop-shadow">
+                  {step}
+                </p>
+              </div>
+              <div className="text-right">
+                <p className="text-[11px] uppercase tracking-wider text-[#757575]">Progress</p>
+                <p className="tabular-nums text-xl sm:text-2xl text-[#F2F2F2] font-bold drop-shadow">
+                  {shown}%
+                </p>
+              </div>
+            </div>
+
+            <div
+              role="progressbar"
+              aria-label="Starting Aupulens"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={shown}
+              className="h-px w-full bg-[#272727] overflow-hidden"
+            >
+              <div
+                className="h-px bg-[#F2F2F2] transition-all duration-75 ease-out shadow-[0_0_8px_rgba(255,255,255,0.7)]"
+                style={{ width: `${shown}%` }}
+              />
+            </div>
+
+            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 pt-1 text-[11px] text-[#757575] font-mono">
+              <p>© 2026 Aupulens. Powering the planning systems.</p>
+              <p className="uppercase tracking-widest text-[#525252]">WORKSPACE BOOT SEQUENCE</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // Compact card fallback
   return (
     <div className={cn("space-y-3 font-mono", className)}>
       {showReplay && (
         <Button variant="outline" size="sm" onClick={() => setP(0)} className="font-mono text-xs">
-          <RotateCcw className="mr-1.5 h-3.5 w-3.5" /> Replay
+          <RotateCcw className="mr-1.5 h-4 w-4" /> Replay
         </Button>
       )}
       <div className="mx-auto w-full max-w-[360px] border border-[#272727] bg-[#0A0A0A] shadow-2xl">
-        <div className="relative h-[340px] sm:h-[380px] overflow-hidden border-b border-[#272727]" aria-hidden>
-          {/* Pixels reveal left → right, flash white, then settle */}
+        <div className="relative h-[420px] overflow-hidden border-b border-[#272727]" aria-hidden>
           <div className={cn(PX_GRID, "scale-110")} style={{ filter: "blur(6px)" }}>
             {PIXELS.map((px, i) => (
               <div
@@ -104,27 +209,25 @@ export function Preloader({
           </div>
         </div>
 
-        <div className="space-y-5 p-5">
+        <div className="space-y-6 p-6">
           <div className="flex items-end justify-between gap-4">
-            <div className="flex items-center">
-              <Image
-                src="/logo-white.png"
-                alt="Aupulens"
-                width={100}
-                height={26}
-                className="h-[24px] w-auto"
-                unoptimized
-              />
-            </div>
-            <p className="font-mono text-[10px] uppercase tracking-wider text-[#757575]">ERP · 2026.11</p>
+            <Image
+              src="/logo-white.png"
+              alt="Aupulens"
+              height={28}
+              width={Math.round(28 * LOGO_RATIO)}
+              className="h-[28px] w-auto"
+              unoptimized
+            />
+            <p className="font-mono text-[11px] uppercase text-[#757575]">ERP · 2026.11</p>
           </div>
 
           <div className="space-y-2">
-            <div className="flex justify-between gap-4 font-mono text-[11px]">
+            <div className="flex justify-between gap-4 font-mono text-[12px]">
               <span className="truncate text-[#757575]" aria-live="polite">
                 {step}
               </span>
-              <span className="tabular-nums text-[#F2F2F2] font-medium">{shown}%</span>
+              <span className="tabular-nums text-[#F2F2F2]">{shown}%</span>
             </div>
             <div
               role="progressbar"
@@ -134,11 +237,11 @@ export function Preloader({
               aria-valuenow={shown}
               className="h-px bg-[#272727]"
             >
-              <div className="h-px bg-[#F2F2F2] transition-all duration-75" style={{ width: `${shown}%` }} />
+              <div className="h-px bg-[#F2F2F2]" style={{ width: `${shown}%` }} />
             </div>
           </div>
 
-          <p className="font-mono text-[10px] text-[#525252]">
+          <p className="font-mono text-[11px] text-[#525252]">
             © 2026 Aupulens. Powering the planning systems.
           </p>
         </div>
@@ -146,4 +249,3 @@ export function Preloader({
     </div>
   );
 }
-
