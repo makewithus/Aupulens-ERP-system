@@ -3,6 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { Download, ArrowLeft } from "lucide-react";
+import { motion } from "framer-motion";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 import * as xlsx from "xlsx";
@@ -119,7 +120,11 @@ export default function ReportsBuilderPage() {
       } else if (reportType === "support") {
         const res = await fetch("/api/crm/reports/support-performance");
         const json = await res.json();
-        const items = Array.isArray(json.data) ? json.data : [];
+        const items = Array.isArray(json.data)
+          ? json.data
+          : Array.isArray(json.data?.channels)
+            ? json.data.channels
+            : [];
         const rows = items.map((d: any) => ({
           Channel: d.channel,
           "Resolved Tickets": d.tickets,
@@ -209,7 +214,11 @@ export default function ReportsBuilderPage() {
               <span className="text-[9px] uppercase px-1 py-0.2 bg-muted text-muted-foreground border border-border">Soon</span>
             )}
             {reportType === r.id && (
-              <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-foreground" />
+              <motion.span
+                layoutId="crm-reports-active-tab"
+                className="absolute inset-x-0 bottom-0 h-[2px] bg-foreground"
+                transition={{ type: "spring", stiffness: 450, damping: 36, mass: 0.7 }}
+              />
             )}
           </button>
         ))}

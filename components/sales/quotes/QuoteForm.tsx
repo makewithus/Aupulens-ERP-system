@@ -3,6 +3,7 @@
 import { useState, useEffect, useMemo } from "react";
 import { useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
+import { motion, AnimatePresence } from "framer-motion";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -473,62 +474,71 @@ export function QuoteForm({ initialValue, quoteId, quoteNumber }: QuoteFormProps
             </TableRow>
           </TableHeader>
           <TableBody>
-            {form.lineItems.map((li, i) => {
-              const computed = totals.computedLines[i];
-              return (
-                <TableRow key={i}>
-                  <TableCell>
-                    <div className="flex items-center gap-2">
-                      <GripVertical className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
+            <AnimatePresence initial={false}>
+              {form.lineItems.map((li, i) => {
+                const computed = totals.computedLines[i];
+                return (
+                  <motion.tr
+                    key={li.itemId ? `${li.itemId}-${i}` : i}
+                    initial={{ opacity: 0, y: -4 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, height: 0 }}
+                    transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+                    className="border-b border-border/40 transition-colors hover:bg-muted/50 data-[state=selected]:bg-muted"
+                  >
+                    <TableCell>
+                      <div className="flex items-center gap-2">
+                        <GripVertical className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
+                        <Input
+                          list={`items-list-${i}`}
+                          placeholder="Type or click to select an item."
+                          value={li.name}
+                          onChange={(e) => {
+                            const match = products.find((p: any) => p.header?.name === e.target.value);
+                            updateLine(i, {
+                              name: e.target.value,
+                              unitPrice: match ? match.tab_general_information?.list_price ?? li.unitPrice : li.unitPrice,
+                              taxRate: match ? match._taxRate ?? match.tab_general_information?.gstRate ?? li.taxRate : li.taxRate,
+                              itemId: match?._id,
+                              hsn: match ? match.tab_general_information?.hsnSacCode ?? li.hsn : li.hsn,
+                              gstTreatment: match ? match.tab_general_information?.gstTreatment ?? li.gstTreatment : li.gstTreatment,
+                              taxReference: match ? match.tab_general_information?.taxReference ?? li.taxReference : li.taxReference,
+                            });
+                          }}
+                        />
+                        <datalist id={`items-list-${i}`}>
+                          {products.map((p: any) => (
+                            <option key={p._id} value={p.header?.name} />
+                          ))}
+                        </datalist>
+                      </div>
+                    </TableCell>
+                    <TableCell>
                       <Input
-                        list={`items-list-${i}`}
-                        placeholder="Type or click to select an item."
-                        value={li.name}
-                        onChange={(e) => {
-                          const match = products.find((p: any) => p.header?.name === e.target.value);
-                          updateLine(i, {
-                            name: e.target.value,
-                            unitPrice: match ? match.tab_general_information?.list_price ?? li.unitPrice : li.unitPrice,
-                            taxRate: match ? match._taxRate ?? match.tab_general_information?.gstRate ?? li.taxRate : li.taxRate,
-                            itemId: match?._id,
-                            hsn: match ? match.tab_general_information?.hsnSacCode ?? li.hsn : li.hsn,
-                            gstTreatment: match ? match.tab_general_information?.gstTreatment ?? li.gstTreatment : li.gstTreatment,
-                            taxReference: match ? match.tab_general_information?.taxReference ?? li.taxReference : li.taxReference,
-                          });
-                        }}
+                        type="number"
+                        value={li.qty}
+                        onChange={(e) => updateLine(i, { qty: Number(e.target.value) })}
                       />
-                      <datalist id={`items-list-${i}`}>
-                        {products.map((p: any) => (
-                          <option key={p._id} value={p.header?.name} />
-                        ))}
-                      </datalist>
-                    </div>
-                  </TableCell>
-                  <TableCell>
-                    <Input
-                      type="number"
-                      value={li.qty}
-                      onChange={(e) => updateLine(i, { qty: Number(e.target.value) })}
-                    />
-                  </TableCell>
-                  <TableCell>
-                    <Input
-                      type="number"
-                      value={li.unitPrice}
-                      onChange={(e) => updateLine(i, { unitPrice: Number(e.target.value) })}
-                    />
-                  </TableCell>
-                  <TableCell className="text-right">
-                    {(computed?.lineTotal ?? 0).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
-                  </TableCell>
-                  <TableCell>
-                    <button onClick={() => removeLine(i)}>
-                      <Trash2 className="w-4 h-4 text-red-600" />
-                    </button>
-                  </TableCell>
-                </TableRow>
-              );
-            })}
+                    </TableCell>
+                    <TableCell>
+                      <Input
+                        type="number"
+                        value={li.unitPrice}
+                        onChange={(e) => updateLine(i, { unitPrice: Number(e.target.value) })}
+                      />
+                    </TableCell>
+                    <TableCell className="text-right">
+                      {(computed?.lineTotal ?? 0).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                    </TableCell>
+                    <TableCell>
+                      <button onClick={() => removeLine(i)}>
+                        <Trash2 className="w-4 h-4 text-red-600" />
+                      </button>
+                    </TableCell>
+                  </motion.tr>
+                );
+              })}
+            </AnimatePresence>
           </TableBody>
         </Table>
         </div>

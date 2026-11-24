@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { motion, AnimatePresence } from "framer-motion";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -76,15 +77,25 @@ export function AccountingSubNav() {
   const isActive = (matcher: string) => pathname?.startsWith(matcher);
 
   const tabClass = (active: boolean) =>
-    `pb-2 cursor-pointer transition-colors flex items-center gap-1 whitespace-nowrap shrink-0 ${
-      active ? "border-b-2 border-foreground font-semibold text-foreground" : "text-muted-foreground hover:text-muted-foreground"
+    `relative pb-2 cursor-pointer transition-colors flex items-center gap-1 whitespace-nowrap shrink-0 ${
+      active ? "font-semibold text-foreground" : "text-muted-foreground hover:text-foreground"
     }`;
 
+  const renderActiveIndicator = (active: boolean) =>
+    active ? (
+      <motion.span
+        layoutId="accounting-subnav-indicator"
+        className="absolute inset-x-0 bottom-0 h-[2px] bg-foreground"
+        transition={{ type: "spring", stiffness: 450, damping: 36, mass: 0.7 }}
+      />
+    ) : null;
+
   return (
-    <div className="flex space-x-6 border-b pb-2 overflow-x-auto [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
+    <div className="flex space-x-6 border-b pb-2 overflow-x-auto [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none] relative">
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <button type="button" className={tabClass(isActive("/finance/accounting/chart-of-accounts"))}>
+            {renderActiveIndicator(isActive("/finance/accounting/chart-of-accounts"))}
             Chart of Accounts <span className="text-xs align-middle">▾</span>
           </button>
         </DropdownMenuTrigger>
@@ -104,6 +115,7 @@ export function AccountingSubNav() {
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <button type="button" className={tabClass(isActive("/finance/accounting/journals"))}>
+            {renderActiveIndicator(isActive("/finance/accounting/journals"))}
             Journals <span className="text-xs align-middle">▾</span>
           </button>
         </DropdownMenuTrigger>
@@ -123,6 +135,7 @@ export function AccountingSubNav() {
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <button type="button" className={tabClass(isActive("/finance/accounting/banking"))}>
+            {renderActiveIndicator(isActive("/finance/accounting/banking"))}
             Banking <span className="text-xs align-middle">▾</span>
           </button>
         </DropdownMenuTrigger>
@@ -137,6 +150,7 @@ export function AccountingSubNav() {
       </DropdownMenu>
 
       <Link href="/finance/accounting/budgets" className={tabClass(isActive("/finance/accounting/budgets"))}>
+        {renderActiveIndicator(isActive("/finance/accounting/budgets"))}
         Budgets
       </Link>
 
@@ -144,6 +158,7 @@ export function AccountingSubNav() {
         href="/finance/accounting/transaction-locking"
         className={tabClass(isActive("/finance/accounting/transaction-locking"))}
       >
+        {renderActiveIndicator(isActive("/finance/accounting/transaction-locking"))}
         Transaction Locking
       </Link>
 
@@ -151,12 +166,14 @@ export function AccountingSubNav() {
         href="/finance/accounting/period-closing"
         className={tabClass(isActive("/finance/accounting/period-closing"))}
       >
+        {renderActiveIndicator(isActive("/finance/accounting/period-closing"))}
         Period Closing
       </Link>
 
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <button type="button" className={tabClass(isActive("/finance/accounting/setup"))}>
+            {renderActiveIndicator(isActive("/finance/accounting/setup"))}
             Setup <span className="text-xs align-middle">▾</span>
           </button>
         </DropdownMenuTrigger>
@@ -183,17 +200,30 @@ export function AccountingSubNav() {
                       e.stopPropagation();
                       toggleGroup(group.title);
                     }}
-                    className="w-full flex items-center gap-1.5 px-2 py-2 text-xs font-semibold text-muted-foreground hover:bg-muted/50 rounded-sm"
+                    className="w-full flex items-center justify-between px-2 py-2 text-xs font-semibold text-muted-foreground hover:bg-muted/50 rounded-sm cursor-pointer"
                   >
-                    {isCollapsed ? <ChevronRight className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
-                    {group.title}
+                    <span>{group.title}</span>
+                    <motion.span animate={{ rotate: isCollapsed ? -90 : 0 }} transition={{ duration: 0.2 }}>
+                      <ChevronDown className="h-3.5 w-3.5" />
+                    </motion.span>
                   </button>
-                  {!isCollapsed &&
-                    group.items.map((item) => (
-                      <DropdownMenuItem key={item.href} asChild className="cursor-pointer pl-8">
-                        <Link href={item.href}>{item.label}</Link>
-                      </DropdownMenuItem>
-                    ))}
+                  <AnimatePresence initial={false}>
+                    {!isCollapsed && (
+                      <motion.div
+                        initial={{ height: 0, opacity: 0 }}
+                        animate={{ height: "auto", opacity: 1 }}
+                        exit={{ height: 0, opacity: 0 }}
+                        transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
+                        className="overflow-hidden"
+                      >
+                        {group.items.map((item) => (
+                          <DropdownMenuItem key={item.href} asChild className="cursor-pointer pl-6">
+                            <Link href={item.href}>{item.label}</Link>
+                          </DropdownMenuItem>
+                        ))}
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
                 </div>
               );
             })}

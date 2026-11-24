@@ -36,7 +36,7 @@ export function ModuleTabs({
             key={module.id}
             onClick={() => onNavigate(module.href)}
             className={cn(
-              "group relative flex items-center py-3 transition-all duration-300",
+              "group relative flex items-center py-3 transition-all duration-300 cursor-pointer",
               isActive
                 ? "text-foreground"
                 : "text-muted-foreground/80 hover:text-foreground"
@@ -46,7 +46,7 @@ export function ModuleTabs({
               className={cn(
                 "relative text-[13px] xl:text-[14px] font-medium tracking-[-0.04em] transition-all duration-300",
                 isActive
-                  ? "opacity-100"
+                  ? "opacity-100 font-semibold"
                   : "opacity-100 group-hover:opacity-100"
               )}
             >

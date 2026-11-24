@@ -27,7 +27,7 @@ import {
   ShieldAlert,
 } from "lucide-react";
 import { businessDate } from "@/lib/accounting/reportDate";
-import { CanvasPieChart } from "@/components/inventory/CanvasCharts";
+import { CanonicalDonutChart } from "@/components/charts/CanonicalDonutChart";
 import { useThemeStore } from "@/store/themeStore";
 import { BRAND_COLORS, BRAND_ACCENT_PALETTE } from "@/lib/constants/brandColors";
 import { cn } from "@/lib/utils";
@@ -225,21 +225,20 @@ export default function ProjectsDashboardPage() {
           {/* Card 1: Active Projects */}
           <Card
             className={cn(
-              "border border-border/60 shadow-sm",
-              isDark ? "bg-[#161616]" : "bg-card"
+              "border border-border rounded-none bg-card shadow-none chart-animate-in chart-delay-1"
             )}
           >
             <CardContent className="p-5">
               <div className="flex items-center justify-between text-muted-foreground text-xs mb-2">
-                <span>Active Capital Projects</span>
-                <span className="p-1.5 bg-purple-500/10 text-purple-400 rounded border border-purple-500/20">
+                <span className="font-mono uppercase text-[11px] tracking-wider">Active Capital Projects</span>
+                <span className="p-1.5 bg-purple-500/10 text-purple-400 border border-purple-500/20">
                   <FolderKanban className="w-4 h-4" />
                 </span>
               </div>
-              <div className="text-2xl font-black tracking-tight text-foreground">
+              <div className="text-2xl font-bold tracking-tight text-foreground font-mono">
                 {stats.activeProjects} in execution
               </div>
-              <div className="flex items-center gap-1.5 mt-2 text-[11px] text-purple-400 font-semibold">
+              <div className="flex items-center gap-1.5 mt-2 text-[11px] text-purple-400 font-mono">
                 <TrendingUp className="w-3.5 h-3.5" />
                 <span>{stats.totalProjects} total across enterprise</span>
               </div>
@@ -249,21 +248,20 @@ export default function ProjectsDashboardPage() {
           {/* Card 2: Milestone On-Time Rate */}
           <Card
             className={cn(
-              "border border-border/60 shadow-sm",
-              isDark ? "bg-[#161616]" : "bg-card"
+              "border border-border rounded-none bg-card shadow-none chart-animate-in chart-delay-2"
             )}
           >
             <CardContent className="p-5">
               <div className="flex items-center justify-between text-muted-foreground text-xs mb-2">
-                <span>Milestone Delivery Rate</span>
-                <span className="p-1.5 bg-emerald-500/10 text-emerald-400 rounded border border-emerald-500/20">
+                <span className="font-mono uppercase text-[11px] tracking-wider">Milestone Delivery Rate</span>
+                <span className="p-1.5 bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
                   <CheckCircle2 className="w-4 h-4" />
                 </span>
               </div>
-              <div className="text-2xl font-black tracking-tight text-emerald-400">
+              <div className="text-2xl font-bold tracking-tight text-emerald-400 font-mono">
                 {stats.milestoneOnTimeRate}%
               </div>
-              <div className="flex items-center gap-1.5 mt-2 text-[11px] text-emerald-400 font-semibold">
+              <div className="flex items-center gap-1.5 mt-2 text-[11px] text-emerald-400 font-mono">
                 <span>Avg progress across portfolio: {stats.avgProgress}%</span>
               </div>
             </CardContent>
@@ -272,21 +270,20 @@ export default function ProjectsDashboardPage() {
           {/* Card 3: Budget Burn Rate */}
           <Card
             className={cn(
-              "border border-border/60 shadow-sm",
-              isDark ? "bg-[#161616]" : "bg-card"
+              "border border-border rounded-none bg-card shadow-none chart-animate-in chart-delay-3"
             )}
           >
             <CardContent className="p-5">
               <div className="flex items-center justify-between text-muted-foreground text-xs mb-2">
-                <span>Completed Velocity Points</span>
-                <span className="p-1.5 bg-blue-500/10 text-blue-400 rounded border border-blue-500/20">
+                <span className="font-mono uppercase text-[11px] tracking-wider">Completed Velocity Points</span>
+                <span className="p-1.5 bg-blue-500/10 text-blue-400 border border-blue-500/20">
                   <Target className="w-4 h-4" />
                 </span>
               </div>
-              <div className="text-2xl font-black tracking-tight text-foreground">
+              <div className="text-2xl font-bold tracking-tight text-foreground font-mono">
                 {stats.sprintVelocityPoints} pts
               </div>
-              <div className="flex items-center gap-1.5 mt-2 text-[11px] text-blue-400 font-semibold">
+              <div className="flex items-center gap-1.5 mt-2 text-[11px] text-blue-400 font-mono">
                 <span>Sprint completion telemetry</span>
               </div>
             </CardContent>
@@ -295,21 +292,20 @@ export default function ProjectsDashboardPage() {
           {/* Card 4: Critical Path Blockers */}
           <Card
             className={cn(
-              "border border-border/60 shadow-sm",
-              isDark ? "bg-[#161616]" : "bg-card"
+              "border border-border rounded-none bg-card shadow-none chart-animate-in chart-delay-4"
             )}
           >
             <CardContent className="p-5">
               <div className="flex items-center justify-between text-muted-foreground text-xs mb-2">
-                <span>Delivery Blockers & Risks</span>
-                <span className="p-1.5 bg-red-500/10 text-red-500 rounded border border-red-500/20">
+                <span className="font-mono uppercase text-[11px] tracking-wider">Delivery Blockers & Risks</span>
+                <span className="p-1.5 bg-red-500/10 text-red-500 border border-red-500/20">
                   <ShieldAlert className="w-4 h-4" />
                 </span>
               </div>
-              <div className="text-2xl font-black tracking-tight text-red-500">
+              <div className="text-2xl font-bold tracking-tight text-red-500 font-mono">
                 {stats.criticalPathBlockers} Blockers
               </div>
-              <div className="flex items-center gap-1.5 mt-2 text-[11px] text-red-400 font-semibold">
+              <div className="flex items-center gap-1.5 mt-2 text-[11px] text-red-400 font-mono">
                 <span>{stats.overdueTasksCount} overdue sprint deliverables</span>
               </div>
             </CardContent>
@@ -351,28 +347,24 @@ export default function ProjectsDashboardPage() {
             </div>
           </div>
 
-          {/* Projects by Lifecycle Phase Donut (CanvasPieChart) */}
+          {/* Projects by Lifecycle Phase Donut (CanonicalDonutChart) */}
           <div className="lg:col-span-4 flex flex-col">
-            <Card
-              className={cn(
-                "border border-border/60 shadow-sm flex-1 flex flex-col justify-between",
-                isDark ? "bg-[#161616]" : "bg-card"
-              )}
-            >
-              <CardHeader className="p-5 border-b border-border/60">
-                <CardTitle className="text-base font-bold">
+            <Card className="rounded-none border-border bg-card shadow-none flex-1 flex flex-col justify-between">
+              <CardHeader className="p-5 border-b border-border">
+                <CardTitle className="font-sans text-lg tracking-[-0.05em] text-foreground">
                   Projects by Phase
                 </CardTitle>
-                <p className="text-xs text-muted-foreground mt-0.5">
+                <p className="mt-1 font-mono text-[12px] text-muted-foreground">
                   Portfolio balance between planning, execution, and signoff stages.
                 </p>
               </CardHeader>
-              <CardContent className="p-5 flex-1 flex flex-col justify-center items-center">
+              <CardContent className="p-5 flex-1 flex flex-col justify-center">
                 {projectPhaseDistribution.length > 0 ? (
-                  <CanvasPieChart
+                  <CanonicalDonutChart
                     data={projectPhaseDistribution}
-                    title="Projects"
-                    colors={BRAND_ACCENT_PALETTE}
+                    totalLabel="Projects"
+                    currencyPrefix=""
+                    layout="stacked"
                   />
                 ) : (
                   <div className="py-12 text-center text-xs text-muted-foreground font-mono">

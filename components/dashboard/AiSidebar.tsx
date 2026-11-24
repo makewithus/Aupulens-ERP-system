@@ -1186,6 +1186,7 @@ export function AiSidebar({ onClose }: { onClose: () => void }) {
                 key={i}
                 className={cn(
                   "group relative flex gap-3 py-4 px-3 transition-colors duration-150 rounded border",
+                  msg.role === "assistant" && "chart-shimmer-border",
                   isDark
                     ? "border-neutral-900/50 hover:bg-neutral-900/20 hover:border-neutral-900"
                     : "border-neutral-100 hover:bg-neutral-50/50 hover:border-neutral-150"

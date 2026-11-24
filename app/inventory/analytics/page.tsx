@@ -15,9 +15,6 @@ import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { ArrowLeft, RefreshCw } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import {
-  CanvasPieChart,
-} from '@/components/inventory/CanvasCharts';
 import { businessDate } from '@/lib/accounting/reportDate';
 import { StatCard } from '@/components/admin/StatCard';
 import { ActivePulse } from '@/components/admin/graphics/ActivePulse';
@@ -31,6 +28,11 @@ const AnalyticsExplorerChart = dynamic(
 const CanonicalCategoricalChart = dynamic(
   () => import('@/components/charts/CanonicalCategoricalChart').then((m) => m.CanonicalCategoricalChart),
   { ssr: false, loading: () => <Skeleton className="h-[320px] w-full rounded-none" /> },
+);
+
+const CanonicalDonutChart = dynamic(
+  () => import('@/components/charts/CanonicalDonutChart').then((m) => m.CanonicalDonutChart),
+  { ssr: false, loading: () => <Skeleton className="h-[260px] w-full rounded-none" /> },
 );
 
 interface Warehouse {
@@ -481,40 +483,40 @@ export default function InventoryAnalyticsPage() {
         />
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          {/* Stock by Category - Canvas Pie Chart */}
+          {/* Stock by Category - Canonical Donut Chart */}
           <Card className="relative min-w-0 rounded-none shadow-none border-border bg-card">
-            <CardHeader>
+            <CardHeader className="pb-3 border-b border-border">
               <CardTitle className="text-xs uppercase tracking-wider font-mono text-muted-foreground">Stock Distribution by Category</CardTitle>
             </CardHeader>
-            <CardContent className="min-w-0 px-3 sm:px-6">
+            <CardContent className="min-w-0 p-4 sm:p-6">
               {categoryData.length > 0 ? (
-                <CanvasPieChart
+                <CanonicalDonutChart
                   data={categoryData}
-                  nameKey="name"
-                  valueKey="value"
-                  colors={COLORS}
+                  totalLabel="Total Units"
+                  currencyPrefix=""
+                  maxSlices={5}
                 />
               ) : (
-                <div className="flex items-center justify-center h-full text-muted-foreground text-sm font-mono">No Category Distribution Data</div>
+                <div className="flex items-center justify-center h-48 text-muted-foreground text-sm font-mono">No Category Distribution Data</div>
               )}
             </CardContent>
           </Card>
 
-          {/* Inventory Value Distribution - Canvas Pie Chart */}
+          {/* Inventory Value Distribution - Canonical Donut Chart */}
           <Card className="relative min-w-0 rounded-none shadow-none border-border bg-card">
-            <CardHeader>
+            <CardHeader className="pb-3 border-b border-border">
               <CardTitle className="text-xs uppercase tracking-wider font-mono text-muted-foreground">Inventory Value Distribution</CardTitle>
             </CardHeader>
-            <CardContent className="min-w-0 px-3 sm:px-6">
+            <CardContent className="min-w-0 p-4 sm:p-6">
               {valueDistributionData.length > 0 ? (
-                <CanvasPieChart
+                <CanonicalDonutChart
                   data={valueDistributionData}
-                  nameKey="name"
-                  valueKey="value"
-                  colors={COLORS}
+                  totalLabel="Total Valuation"
+                  currencyPrefix="₹"
+                  maxSlices={5}
                 />
               ) : (
-                <div className="flex items-center justify-center h-full text-muted-foreground text-sm font-mono">No Value Distribution Data</div>
+                <div className="flex items-center justify-center h-48 text-muted-foreground text-sm font-mono">No Value Distribution Data</div>
               )}
             </CardContent>
           </Card>

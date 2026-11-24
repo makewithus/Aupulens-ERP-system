@@ -2,9 +2,9 @@
 
 import { useEffect, useState, useCallback, useMemo } from "react";
 import dynamic from "next/dynamic";
+import { motion } from "framer-motion";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { CanvasPieChart } from "@/components/inventory/CanvasCharts";
 import { useThemeStore } from "@/store/themeStore";
 import { BRAND_ACCENT_PALETTE } from "@/lib/constants/brandColors";
 import { cn } from "@/lib/utils";
@@ -12,6 +12,11 @@ import { cn } from "@/lib/utils";
 const AnalyticsExplorerChart = dynamic(
   () => import("@/components/charts/AnalyticsExplorerChart").then((m) => m.AnalyticsExplorerChart),
   { ssr: false, loading: () => <Skeleton className="h-[640px] w-full rounded-none" /> },
+);
+
+const CanonicalDonutChart = dynamic(
+  () => import("@/components/charts/CanonicalDonutChart").then((m) => m.CanonicalDonutChart),
+  { ssr: false, loading: () => <Skeleton className="h-[260px] w-full rounded-none" /> },
 );
 
 type SalesTab = "orders_trend" | "revenue_trend" | "quotation_to_order" | "status_breakdown";
@@ -138,7 +143,16 @@ export function SalesVisualization({
           >
             {tab.name}
             {activeTab === tab.id && (
-              <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-foreground" />
+              <motion.span
+                layoutId="sales-visualization-active-tab"
+                className="absolute inset-x-0 bottom-0 h-[2px] bg-primary"
+                transition={{
+                  type: "spring",
+                  stiffness: 450,
+                  damping: 36,
+                  mass: 0.7,
+                }}
+              />
             )}
           </button>
         ))}
@@ -189,16 +203,14 @@ export function SalesVisualization({
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
             <div className="lg:col-span-6">
-              <Card className="rounded-none border-border bg-card p-6 h-full flex flex-col justify-center items-center min-h-[360px]">
+              <Card className="rounded-none border-border bg-card p-6 h-full flex flex-col justify-center">
                 {statusData.length > 0 ? (
-                  <CanvasPieChart
+                  <CanonicalDonutChart
                     data={statusData}
-                    nameKey="name"
-                    valueKey="value"
-                    colors={BRAND_ACCENT_PALETTE}
-                    isDark={isDark}
-                    pageSize={6}
-                    title="ORDER STATUS"
+                    totalLabel="Total Orders"
+                    currencyPrefix=""
+                    maxSlices={6}
+                    layout="stacked"
                   />
                 ) : (
                   <div className="text-center py-12 text-xs font-mono text-muted-foreground">

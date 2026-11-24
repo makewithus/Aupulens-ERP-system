@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, useCallback } from "react";
+import { motion } from "framer-motion";
 import { useSession, signOut } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import { DashboardLayout } from "@/components/dashboard/DashboardLayout";
@@ -544,38 +545,59 @@ export default function ItemsPage() {
     >
       <div className="p-4 sm:p-6 lg:p-8 space-y-6 min-w-0 max-w-full">
         {/* Tab Navigation */}
-        <div className="border-b flex items-center gap-0 overflow-x-auto w-full min-w-0 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        <div className="border-b flex items-center gap-0 overflow-x-auto w-full min-w-0 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden relative">
           <button
             onClick={() => setActiveTab("items")}
-            className={`flex items-center gap-1.5 px-4 py-3 text-sm font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 ${
+            className={`relative flex items-center gap-1.5 px-4 py-3 text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
               activeTab === "items"
-                ? "border-blue-600 text-blue-600"
-                : "border-transparent text-muted-foreground hover:text-foreground"
+                ? "text-blue-600 font-semibold"
+                : "text-muted-foreground hover:text-foreground"
             }`}
           >
+            {activeTab === "items" && (
+              <motion.span
+                layoutId="manufacturing-items-active-tab"
+                className="absolute inset-x-0 bottom-0 h-[2px] bg-blue-600"
+                transition={{ type: "spring", stiffness: 450, damping: 36, mass: 0.7 }}
+              />
+            )}
             <Package className="h-4 w-4" />
             Items
             {activeTab === "items" && <ChevronDown className="h-3 w-3" />}
           </button>
           <button
             onClick={() => setActiveTab("bom")}
-            className={`flex items-center gap-1.5 px-4 py-3 text-sm font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 ${
+            className={`relative flex items-center gap-1.5 px-4 py-3 text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
               activeTab === "bom"
-                ? "border-blue-600 text-blue-600"
-                : "border-transparent text-muted-foreground hover:text-foreground"
+                ? "text-blue-600 font-semibold"
+                : "text-muted-foreground hover:text-foreground"
             }`}
           >
+            {activeTab === "bom" && (
+              <motion.span
+                layoutId="manufacturing-items-active-tab"
+                className="absolute inset-x-0 bottom-0 h-[2px] bg-blue-600"
+                transition={{ type: "spring", stiffness: 450, damping: 36, mass: 0.7 }}
+              />
+            )}
             <FileText className="h-4 w-4" />
             Bill of Materials
           </button>
           <button
             onClick={() => setActiveTab("coupons")}
-            className={`flex items-center gap-1.5 px-4 py-3 text-sm font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 ${
+            className={`relative flex items-center gap-1.5 px-4 py-3 text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
               activeTab === "coupons"
-                ? "border-blue-600 text-blue-600"
-                : "border-transparent text-muted-foreground hover:text-foreground"
+                ? "text-blue-600 font-semibold"
+                : "text-muted-foreground hover:text-foreground"
             }`}
           >
+            {activeTab === "coupons" && (
+              <motion.span
+                layoutId="manufacturing-items-active-tab"
+                className="absolute inset-x-0 bottom-0 h-[2px] bg-blue-600"
+                transition={{ type: "spring", stiffness: 450, damping: 36, mass: 0.7 }}
+              />
+            )}
             <Tag className="h-4 w-4" />
             Coupons
           </button>

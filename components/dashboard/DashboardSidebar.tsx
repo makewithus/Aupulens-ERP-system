@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
+import { motion } from 'framer-motion';
 import { cn } from '@/lib/utils';
 import { LucideIcon, ChevronLeft, ChevronRight } from 'lucide-react';
 import { Separator } from '@/components/ui/separator';
@@ -134,16 +135,23 @@ export function DashboardSidebar({
                   prefetch={true}
                   aria-current={isActive ? "page" : undefined}
                   className={cn(
-                    "group flex items-center transition-colors duration-150 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+                    "relative group flex items-center transition-colors duration-150 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
                     isCollapsed ? "justify-center py-3" : "gap-2.5 px-3 py-2",
-                    isActive ? "bg-accent" : "hover:bg-accent/50",
+                    isActive ? "text-foreground" : "hover:bg-accent/50 text-muted-foreground hover:text-foreground",
                     item.disabled && "pointer-events-none opacity-40"
                   )}
                   title={isCollapsed ? item.title : undefined}
                 >
+                  {isActive && (
+                    <motion.span
+                      layoutId="sidebar-active-indicator"
+                      className="absolute inset-0 bg-accent z-0"
+                      transition={{ type: "spring", stiffness: 450, damping: 36, mass: 0.7 }}
+                    />
+                  )}
                   <Icon
                     className={cn(
-                      "h-4 w-4 transition-colors duration-150 shrink-0",
+                      "h-4 w-4 transition-colors duration-150 shrink-0 relative z-10",
                       isActive
                         ? "text-foreground opacity-100"
                         : "text-muted-foreground group-hover:text-foreground"
@@ -151,7 +159,7 @@ export function DashboardSidebar({
                   />
 
                   {!isCollapsed && (
-                    <div className="flex min-w-0 flex-col">
+                    <div className="flex min-w-0 flex-col relative z-10">
                       <span
                         className={cn(
                           "truncate font-mono text-[13px] leading-5 transition-colors duration-150",

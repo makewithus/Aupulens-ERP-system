@@ -162,36 +162,46 @@ export default function ManufacturingDashboard() {
         ) : (
           <div className="space-y-1">
             <div className="grid grid-cols-1 gap-1 sm:grid-cols-2 lg:grid-cols-5">
-              <StatCard
-                title="Planning & Demand"
-                value={summary.demandForecast}
-                subtitle="Orders to Plan"
-                visual={<UsersGraph />}
-              />
-              <StatCard
-                title="In Production"
-                value={summary.inProduction}
-                subtitle="Reserved / Issued / In Work"
-                visual={<ActivePulse />}
-              />
-              <StatCard
-                title="QC Pending"
-                value={summary.qcPending}
-                subtitle="Awaiting Quality Check"
-                visual={<UsersGraph />}
-              />
-              <StatCard
-                title="Rework"
-                value={summary.rework}
-                subtitle="QC Failed / Rework Queue"
-                visual={<InactiveOrbit />}
-              />
-              <StatCard
-                title="Finished Goods"
-                value={summary.finished}
-                subtitle="Completed Orders"
-                visual={<ActivePulse />}
-              />
+              <div className="chart-animate-in chart-delay-1">
+                <StatCard
+                  title="Planning & Demand"
+                  value={summary.demandForecast}
+                  subtitle="Orders to Plan"
+                  visual={<UsersGraph />}
+                />
+              </div>
+              <div className="chart-animate-in chart-delay-2">
+                <StatCard
+                  title="In Production"
+                  value={summary.inProduction}
+                  subtitle="Reserved / Issued / In Work"
+                  visual={<ActivePulse />}
+                />
+              </div>
+              <div className="chart-animate-in chart-delay-3">
+                <StatCard
+                  title="QC Pending"
+                  value={summary.qcPending}
+                  subtitle="Awaiting Quality Check"
+                  visual={<UsersGraph />}
+                />
+              </div>
+              <div className="chart-animate-in chart-delay-4">
+                <StatCard
+                  title="Rework"
+                  value={summary.rework}
+                  subtitle="QC Failed / Rework Queue"
+                  visual={<InactiveOrbit />}
+                />
+              </div>
+              <div className="chart-animate-in chart-delay-5">
+                <StatCard
+                  title="Finished Goods"
+                  value={summary.finished}
+                  subtitle="Completed Orders"
+                  visual={<ActivePulse />}
+                />
+              </div>
             </div>
 
             <div className="grid grid-cols-1 gap-1 sm:grid-cols-2 lg:grid-cols-4 pt-1">

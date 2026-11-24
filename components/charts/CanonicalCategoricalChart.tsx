@@ -589,18 +589,31 @@ export function CanonicalCategoricalChart({
             {activeSeries.map((s) => {
               if (type === "area") {
                 return (
-                  <Area
-                    key={s.key}
-                    type="monotone"
-                    dataKey={s.key}
-                    name={s.name}
-                    stroke={s.color}
-                    fill={`url(#cat-grad-${uid}-${s.key})`}
-                    fillOpacity={1}
-                    strokeWidth={1.5}
-                    stackId={activeSeries.length > 1 ? "s" : undefined}
-                    isAnimationActive={false}
-                  />
+                  <g key={s.key}>
+                    {visibleData.length === 1 && (
+                      <Bar
+                        dataKey={s.key}
+                        name={s.name}
+                        fill={s.color}
+                        opacity={0.35}
+                        barSize={48}
+                        isAnimationActive={false}
+                      />
+                    )}
+                    <Area
+                      type="monotone"
+                      dataKey={s.key}
+                      name={s.name}
+                      stroke={s.color}
+                      fill={`url(#cat-grad-${uid}-${s.key})`}
+                      fillOpacity={1}
+                      strokeWidth={1.5}
+                      stackId={activeSeries.length > 1 ? "s" : undefined}
+                      isAnimationActive={false}
+                      dot={visibleData.length <= 3 ? { r: 5, fill: s.color, stroke: "var(--card)", strokeWidth: 2 } : false}
+                      activeDot={{ r: 7 }}
+                    />
+                  </g>
                 );
               }
               if (type === "line") {

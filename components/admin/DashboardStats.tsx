@@ -37,6 +37,7 @@ export function DashboardStats({
         title="Revenue · Posted"
         value={formatCurrency(summary.finance.totalRevenue)}
         subtitle={`${formatCurrency(summary.finance.revenueCurrentMonth)} this month`}
+        className="chart-animate-in chart-delay-1"
         rightContent={
           <div
             className={`${revenueIndicator.bg} ${revenueIndicator.color} flex items-center gap-1 px-2 py-1 text-[10px] font-medium`}
@@ -64,6 +65,7 @@ export function DashboardStats({
         title="Orders"
         value={summary.sales.totalOrders}
         subtitle={`${summary.sales.ordersCurrentMonth} this month`}
+        className="chart-animate-in chart-delay-2"
         rightContent={
           <div
             className={`${ordersIndicator.bg} ${ordersIndicator.color} flex items-center gap-1 px-2 py-1 text-[10px] font-medium`}
@@ -78,24 +80,28 @@ export function DashboardStats({
         title="Customers"
         value={summary.sales.totalCustomers}
         subtitle={`+${summary.sales.newCustomersThisMonth} this month`}
+        className="chart-animate-in chart-delay-3"
       />}
 
       {has("inventory") && <StatCard
         title="Products"
         value={summary.inventory.totalProducts}
         subtitle={`${summary.inventory.publishedProducts} published · ${summary.inventory.draftProducts} draft`}
+        className="chart-animate-in chart-delay-4"
       />}
 
       {has("manufacturing") && <StatCard
         title="Manufacturing"
         value={summary.manufacturing.totalManufacturingOrders}
         subtitle="Production & Assembly"
+        className="chart-animate-in chart-delay-5"
       />}
 
       {has("admin") && <StatCard
         title="Users"
         value={summary.users.totalUsers}
         subtitle={`${summary.users.activeUsers} active · ${summary.users.inactiveUsers} inactive`}
+        className="chart-animate-in chart-delay-6"
       />}
     </div>
   );

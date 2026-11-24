@@ -428,7 +428,19 @@ export default function BankingLandingPage() {
                         <TableCell className="capitalize">{a.accountType.replace("_", " ")}</TableCell>
                         <TableCell>{a.currency}</TableCell>
                         <TableCell>{a.bankName || "-"}</TableCell>
-                        <TableCell className="capitalize">{a.connectionStatus}</TableCell>
+                        <TableCell className="capitalize">
+                          <div className="flex items-center gap-2">
+                            {a.connectionStatus === "connected" || a.connectionStatus === "active" || a.connectionStatus === "syncing" ? (
+                              <span className="relative flex h-2 w-2">
+                                <span className="absolute inset-0 rounded-full bg-(--positive) chart-beacon" />
+                                <span className="relative h-2 w-2 rounded-full bg-(--positive)" />
+                              </span>
+                            ) : (
+                              <span className="h-2 w-2 rounded-full bg-muted-foreground/40" />
+                            )}
+                            <span>{a.connectionStatus || "Connected"}</span>
+                          </div>
+                        </TableCell>
                         <TableCell>
                           <ChevronRight className="h-4 w-4 text-muted-foreground" />
                         </TableCell>

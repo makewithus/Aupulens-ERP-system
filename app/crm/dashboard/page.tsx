@@ -165,24 +165,28 @@ export default function CRMDashboardPage() {
             value={formatCurrency(totalPipelineValue)}
             visual={<UsersGraph />}
             subtitle="Total open pipeline"
+            className="chart-animate-in chart-delay-1"
           />
           <StatCard
             title="Active Deals"
             value={activeDeals}
             visual={<ActivePulse />}
             subtitle="Currently in progress"
+            className="chart-animate-in chart-delay-2"
           />
           <StatCard
             title="Won"
             value={wonDeals}
             visual={<UsersGraph />}
             subtitle="Closed successfully"
+            className="chart-animate-in chart-delay-3"
           />
           <StatCard
             title="Lost"
             value={lostDeals}
             visual={<InactiveOrbit />}
             subtitle="Closed lost"
+            className="chart-animate-in chart-delay-4"
           />
         </div>
       )}

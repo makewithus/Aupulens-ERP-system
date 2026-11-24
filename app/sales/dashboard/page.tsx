@@ -206,54 +206,62 @@ export default function SalesDashboardPage() {
           <StatsRowSkeleton count={4} />
         ) : (
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            <FinanceStatCard
-              title="Net Sales Revenue"
-              value={
-                salesKPIs.netRevenue >= 10000000
-                  ? `₹${(salesKPIs.netRevenue / 10000000).toFixed(2)} Cr`
-                  : `₹${salesKPIs.netRevenue.toLocaleString("en-IN")}`
-              }
-              icon={DollarSign}
-              change={{
-                value: `${salesKPIs.revenueGrowthMoM >= 0 ? "+" : ""}${salesKPIs.revenueGrowthMoM.toFixed(1)}%`,
-                isPositive: salesKPIs.revenueGrowthMoM >= 0,
-              }}
-              accentColor="success"
-            />
-            <FinanceStatCard
-              title="Active Q2C Pipeline"
-              value={
-                salesKPIs.openPipelineValue >= 10000000
-                  ? `₹${(salesKPIs.openPipelineValue / 10000000).toFixed(2)} Cr`
-                  : `₹${salesKPIs.openPipelineValue.toLocaleString("en-IN")}`
-              }
-              icon={TrendingUp}
-              change={{
-                value: `${salesKPIs.openQuotesCount} quotes`,
-                isPositive: salesKPIs.openQuotesCount > 0,
-              }}
-              accentColor="warning"
-            />
-            <FinanceStatCard
-              title="Average Order Value"
-              value={`₹${salesKPIs.averageOrderValue.toLocaleString("en-IN")}`}
-              icon={ShoppingCart}
-              change={{
-                value: `${salesKPIs.aovChange >= 0 ? "+" : ""}${salesKPIs.aovChange.toFixed(1)}%`,
-                isPositive: salesKPIs.aovChange >= 0,
-              }}
-              accentColor="primary"
-            />
-            <FinanceStatCard
-              title="Q2C Conversion Rate"
-              value={`${salesKPIs.q2cConversionRate}%`}
-              icon={Percent}
-              change={{
-                value: "Win Rate",
-                isPositive: salesKPIs.q2cConversionRate >= 50,
-              }}
-              accentColor="muted"
-            />
+            <div className="chart-animate-in chart-delay-1">
+              <FinanceStatCard
+                title="Net Sales Revenue"
+                value={
+                  salesKPIs.netRevenue >= 10000000
+                    ? `₹${(salesKPIs.netRevenue / 10000000).toFixed(2)} Cr`
+                    : `₹${salesKPIs.netRevenue.toLocaleString("en-IN")}`
+                }
+                icon={DollarSign}
+                change={{
+                  value: `${salesKPIs.revenueGrowthMoM >= 0 ? "+" : ""}${salesKPIs.revenueGrowthMoM.toFixed(1)}%`,
+                  isPositive: salesKPIs.revenueGrowthMoM >= 0,
+                }}
+                accentColor="success"
+              />
+            </div>
+            <div className="chart-animate-in chart-delay-2">
+              <FinanceStatCard
+                title="Active Q2C Pipeline"
+                value={
+                  salesKPIs.openPipelineValue >= 10000000
+                    ? `₹${(salesKPIs.openPipelineValue / 10000000).toFixed(2)} Cr`
+                    : `₹${salesKPIs.openPipelineValue.toLocaleString("en-IN")}`
+                }
+                icon={TrendingUp}
+                change={{
+                  value: `${salesKPIs.openQuotesCount} quotes`,
+                  isPositive: salesKPIs.openQuotesCount > 0,
+                }}
+                accentColor="warning"
+              />
+            </div>
+            <div className="chart-animate-in chart-delay-3">
+              <FinanceStatCard
+                title="Average Order Value"
+                value={`₹${salesKPIs.averageOrderValue.toLocaleString("en-IN")}`}
+                icon={ShoppingCart}
+                change={{
+                  value: `${salesKPIs.aovChange >= 0 ? "+" : ""}${salesKPIs.aovChange.toFixed(1)}%`,
+                  isPositive: salesKPIs.aovChange >= 0,
+                }}
+                accentColor="primary"
+              />
+            </div>
+            <div className="chart-animate-in chart-delay-4">
+              <FinanceStatCard
+                title="Q2C Conversion Rate"
+                value={`${salesKPIs.q2cConversionRate}%`}
+                icon={Percent}
+                change={{
+                  value: "Win Rate",
+                  isPositive: salesKPIs.q2cConversionRate >= 50,
+                }}
+                accentColor="muted"
+              />
+            </div>
           </div>
         )}
 
@@ -301,7 +309,11 @@ export default function SalesDashboardPage() {
                   <span className="font-sans text-base tracking-[-0.05em] text-foreground">
                     Recent Enterprise Sales Orders
                   </span>
-                  <Badge variant="outline" className="border-(--positive)/40 text-(--positive)">
+                  <Badge variant="outline" className="border-(--positive)/40 text-(--positive) flex items-center gap-1.5 font-mono text-[11px]">
+                    <span className="relative flex h-2 w-2">
+                      <span className="absolute inset-0 rounded-full bg-(--positive) chart-beacon" />
+                      <span className="relative h-2 w-2 rounded-full bg-(--positive)" />
+                    </span>
                     Live Feed
                   </Badge>
                 </div>

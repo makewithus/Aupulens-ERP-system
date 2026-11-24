@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useCallback, useMemo } from 'react';
 import dynamic from 'next/dynamic';
+import { motion } from 'framer-motion';
 import { useSession, signOut } from 'next-auth/react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
@@ -443,7 +444,7 @@ export default function AdminAnalytics() {
             <button
               key={tab.id}
               onClick={() => setActiveTab(tab.id)}
-              className={`pb-3 font-mono text-[11px] uppercase tracking-wider transition-colors relative ${
+              className={`pb-3 font-mono text-[11px] uppercase tracking-wider transition-colors relative cursor-pointer ${
                 activeTab === tab.id
                   ? 'text-foreground font-medium'
                   : 'text-muted-foreground hover:text-foreground'
@@ -451,7 +452,16 @@ export default function AdminAnalytics() {
             >
               {tab.name}
               {activeTab === tab.id && (
-                <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-foreground" />
+                <motion.span
+                  layoutId="admin-analytics-active-tab"
+                  className="absolute inset-x-0 bottom-0 h-[2px] bg-primary"
+                  transition={{
+                    type: "spring",
+                    stiffness: 450,
+                    damping: 36,
+                    mass: 0.7,
+                  }}
+                />
               )}
             </button>
           ))}

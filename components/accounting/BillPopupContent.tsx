@@ -3,6 +3,7 @@
 import { computeBillTotals } from "@/lib/accounting/billMath";
 import { INDIAN_STATES } from "@/lib/constants/indianStates";
 import React, { useState, useEffect } from "react";
+import { motion, AnimatePresence } from "framer-motion";
 import {
   Receipt,
   Building,
@@ -258,12 +259,12 @@ export default function BillPopupContent({
         {/* Main Content */}
         <div className="col-span-12 lg:col-span-8 space-y-6">
           <div className="border-b">
-            <div className="flex gap-8">
+            <div className="flex gap-8 relative">
               {["general", "lines", "other", "chatter"].map((tab) => (
                 <button
                   key={tab}
                   onClick={() => setActiveTab(tab)}
-                  className={`pb-4 text-[10px] font-black uppercase tracking-widest transition-all relative ${
+                  className={`pb-4 text-[10px] font-black uppercase tracking-widest transition-all relative cursor-pointer ${
                     activeTab === tab
                       ? "text-primary"
                       : "text-muted-foreground opacity-40 hover:opacity-100"
@@ -271,7 +272,11 @@ export default function BillPopupContent({
                 >
                   {tab}
                   {activeTab === tab && (
-                    <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-primary animate-in fade-in slide-in-from-left-2" />
+                    <motion.span
+                      layoutId="bill-popup-active-tab"
+                      className="absolute bottom-0 left-0 right-0 h-0.5 bg-primary"
+                      transition={{ type: "spring", stiffness: 450, damping: 36, mass: 0.7 }}
+                    />
                   )}
                 </button>
               ))}
@@ -427,90 +432,99 @@ export default function BillPopupContent({
                       </TableRow>
                     </TableHeader>
                     <TableBody className="divide-y-2 border-primary/5">
-                      {(formData.invoiceLines || []).map(
-                        (line: any, idx: number) => (
-                          <TableRow key={idx} className="group hover:bg-muted/40">
-                            <TableCell className="p-2 w-48">
-                              <SelectSearchAdd
-                                items={products}
-                                value={line.productId}
-                                onValueChange={(v) =>
-                                  updateLine(idx, "productId", v)
-                                }
-                                keyField="_id"
-                                labelField="header.name"
-                                className="border-none shadow-none bg-transparent hover:bg-primary/5 h-10 font-bold uppercase text-[11px]"
-                              />
-                            </TableCell>
-                            <TableCell className="p-2">
-                              <Input
-                                value={line.name}
-                                onChange={(e) =>
-                                  updateLine(idx, "name", e.target.value)
-                                }
-                                className="border-none shadow-none bg-transparent h-10 text-[11px]"
-                              />
-                            </TableCell>
-                            <TableCell className="p-2 w-20">
-                              <Input
-                                type="number"
-                                value={line.quantity}
-                                onChange={(e) =>
-                                  updateLine(
-                                    idx,
-                                    "quantity",
-                                    parseFloat(e.target.value),
-                                  )
-                                }
-                                className="border-none shadow-none bg-transparent text-center h-10 font-black"
-                              />
-                            </TableCell>
-                            <TableCell className="p-2 w-32">
-                              <Input
-                                type="number"
-                                value={line.priceUnit}
-                                onChange={(e) =>
-                                  updateLine(
-                                    idx,
-                                    "priceUnit",
-                                    parseFloat(e.target.value),
-                                  )
-                                }
-                                className="border-none shadow-none bg-transparent text-right h-10 font-black"
-                              />
-                            </TableCell>
-                            <TableCell className="p-4 text-right font-black font-sans tabular-nums text-[11px]">
-                              ₹ {line.priceSubtotal?.toLocaleString()}
-                            </TableCell>
-                            <TableCell><Input aria-label="Line GST rate" type="number" min="0" max="100" step="0.01" disabled={isViewOnly} value={line.taxRate ?? 0} onChange={(e) => updateLine(idx, "taxRate", Number(e.target.value))} /></TableCell>
-                            <TableCell><Input aria-label="Supplier HSN/SAC" disabled={isViewOnly} value={line.hsnSacCode || ""} onChange={(e) => updateLine(idx, "hsnSacCode", e.target.value)} placeholder="HSN/SAC" /></TableCell>
-                            <TableCell>
-                              <Select disabled={isViewOnly} value={line.gstTreatment || "taxable"} onValueChange={(v) => updateLine(idx, "gstTreatment", v)}>
-                                <SelectTrigger><SelectValue /></SelectTrigger>
-                                <SelectContent>
-                                  <SelectItem value="taxable">Taxable</SelectItem>
-                                  <SelectItem value="exempt">Exempt</SelectItem>
-                                  <SelectItem value="nil">Nil</SelectItem>
-                                  <SelectItem value="non-gst">Non GST</SelectItem>
-                                  <SelectItem value="out-of-scope">Out of scope</SelectItem>
-                                </SelectContent>
-                              </Select>
-                            </TableCell>
-                            {!isViewOnly && (
-                              <TableCell className="p-2 opacity-0 group-hover:opacity-100 transition-opacity">
-                                <Button
-                                  variant="ghost"
-                                  size="icon"
-                                  onClick={() => removeLine(idx)}
-                                  className="text-red-500 hover:bg-red-50"
-                                >
-                                  <Trash2 className="h-4 w-4" />
-                                </Button>
+                      <AnimatePresence initial={false}>
+                        {(formData.invoiceLines || []).map(
+                          (line: any, idx: number) => (
+                            <motion.tr
+                              key={line.productId ? `${line.productId}-${idx}` : idx}
+                              initial={{ opacity: 0, y: -4 }}
+                              animate={{ opacity: 1, y: 0 }}
+                              exit={{ opacity: 0, height: 0 }}
+                              transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+                              className="group hover:bg-muted/40"
+                            >
+                              <TableCell className="p-2 w-48">
+                                <SelectSearchAdd
+                                  items={products}
+                                  value={line.productId}
+                                  onValueChange={(v) =>
+                                    updateLine(idx, "productId", v)
+                                  }
+                                  keyField="_id"
+                                  labelField="header.name"
+                                  className="border-none shadow-none bg-transparent hover:bg-primary/5 h-10 font-bold uppercase text-[11px]"
+                                />
                               </TableCell>
-                            )}
-                          </TableRow>
-                        ),
-                      )}
+                              <TableCell className="p-2">
+                                <Input
+                                  value={line.name}
+                                  onChange={(e) =>
+                                    updateLine(idx, "name", e.target.value)
+                                  }
+                                  className="border-none shadow-none bg-transparent h-10 text-[11px]"
+                                />
+                              </TableCell>
+                              <TableCell className="p-2 w-20">
+                                <Input
+                                  type="number"
+                                  value={line.quantity}
+                                  onChange={(e) =>
+                                    updateLine(
+                                      idx,
+                                      "quantity",
+                                      parseFloat(e.target.value),
+                                    )
+                                  }
+                                  className="border-none shadow-none bg-transparent text-center h-10 font-black"
+                                />
+                              </TableCell>
+                              <TableCell className="p-2 w-32">
+                                <Input
+                                  type="number"
+                                  value={line.priceUnit}
+                                  onChange={(e) =>
+                                    updateLine(
+                                      idx,
+                                      "priceUnit",
+                                      parseFloat(e.target.value),
+                                    )
+                                  }
+                                  className="border-none shadow-none bg-transparent text-right h-10 font-black"
+                                />
+                              </TableCell>
+                              <TableCell className="p-4 text-right font-black font-sans tabular-nums text-[11px]">
+                                ₹ {line.priceSubtotal?.toLocaleString()}
+                              </TableCell>
+                              <TableCell><Input aria-label="Line GST rate" type="number" min="0" max="100" step="0.01" disabled={isViewOnly} value={line.taxRate ?? 0} onChange={(e) => updateLine(idx, "taxRate", Number(e.target.value))} /></TableCell>
+                              <TableCell><Input aria-label="Supplier HSN/SAC" disabled={isViewOnly} value={line.hsnSacCode || ""} onChange={(e) => updateLine(idx, "hsnSacCode", e.target.value)} placeholder="HSN/SAC" /></TableCell>
+                              <TableCell>
+                                <Select disabled={isViewOnly} value={line.gstTreatment || "taxable"} onValueChange={(v) => updateLine(idx, "gstTreatment", v)}>
+                                  <SelectTrigger><SelectValue /></SelectTrigger>
+                                  <SelectContent>
+                                    <SelectItem value="taxable">Taxable</SelectItem>
+                                    <SelectItem value="exempt">Exempt</SelectItem>
+                                    <SelectItem value="nil">Nil</SelectItem>
+                                    <SelectItem value="non-gst">Non GST</SelectItem>
+                                    <SelectItem value="out-of-scope">Out of scope</SelectItem>
+                                  </SelectContent>
+                                </Select>
+                              </TableCell>
+                              {!isViewOnly && (
+                                <TableCell className="p-2 opacity-0 group-hover:opacity-100 transition-opacity">
+                                  <Button
+                                    variant="ghost"
+                                    size="icon"
+                                    onClick={() => removeLine(idx)}
+                                    className="text-red-500 hover:bg-red-50"
+                                  >
+                                    <Trash2 className="h-4 w-4" />
+                                  </Button>
+                                </TableCell>
+                              )}
+                            </motion.tr>
+                          ),
+                        )}
+                      </AnimatePresence>
                     </TableBody>
                   </Table>
                   {!isViewOnly && (

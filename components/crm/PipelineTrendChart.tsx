@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState, useMemo } from "react";
 import dynamic from "next/dynamic";
+import { motion } from "framer-motion";
 import { Loader2 } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
@@ -148,25 +149,39 @@ export function PipelineTrendChart() {
             type="button"
             onClick={() => setIsAdvanced(false)}
             className={cn(
-              "px-3 py-1 rounded-none transition-all font-mono text-xs cursor-pointer",
+              "relative px-3 py-1 rounded-none transition-all font-mono text-xs cursor-pointer",
               !isAdvanced
-                ? "bg-card text-foreground font-medium shadow-xs"
+                ? "text-foreground font-medium"
                 : "text-muted-foreground hover:text-foreground"
             )}
           >
-            Overview Line
+            {!isAdvanced && (
+              <motion.span
+                layoutId="pipeline-mode-indicator"
+                className="absolute inset-0 bg-card shadow-xs"
+                transition={{ type: "spring", stiffness: 450, damping: 36, mass: 0.7 }}
+              />
+            )}
+            <span className="relative z-10">Overview Line</span>
           </button>
           <button
             type="button"
             onClick={() => setIsAdvanced(true)}
             className={cn(
-              "px-3 py-1 rounded-none transition-all font-mono text-xs cursor-pointer",
+              "relative px-3 py-1 rounded-none transition-all font-mono text-xs cursor-pointer",
               isAdvanced
-                ? "bg-card text-foreground font-medium shadow-xs"
+                ? "text-foreground font-medium"
                 : "text-muted-foreground hover:text-foreground"
             )}
           >
-            By Stage Breakdown
+            {isAdvanced && (
+              <motion.span
+                layoutId="pipeline-mode-indicator"
+                className="absolute inset-0 bg-card shadow-xs"
+                transition={{ type: "spring", stiffness: 450, damping: 36, mass: 0.7 }}
+              />
+            )}
+            <span className="relative z-10">By Stage Breakdown</span>
           </button>
         </div>
       </div>

@@ -25,7 +25,7 @@ import {
   ShieldCheck,
   CalendarCheck,
 } from "lucide-react";
-import { CanvasPieChart } from "@/components/inventory/CanvasCharts";
+import { CanonicalDonutChart } from "@/components/charts/CanonicalDonutChart";
 import { StatCard } from "@/components/finance/StatCard";
 import { useThemeStore } from "@/store/themeStore";
 import { BRAND_COLORS, BRAND_ACCENT_PALETTE } from "@/lib/constants/brandColors";
@@ -182,6 +182,7 @@ export default function HRDashboardPage() {
       {/* 4 Primary HR KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <StatCard
+          className="chart-animate-in chart-delay-1"
           title="Total Workforce"
           value={`${hrStats.totalEmployees} Members`}
           icon={Users}
@@ -189,6 +190,7 @@ export default function HRDashboardPage() {
           subtitle={`${hrStats.onboardingEmployees} currently onboarding`}
         />
         <StatCard
+          className="chart-animate-in chart-delay-2"
           title="Today's Attendance Rate"
           value={`${hrStats.todayAttendanceRate}%`}
           icon={CalendarCheck}
@@ -196,6 +198,7 @@ export default function HRDashboardPage() {
           subtitle={`${hrStats.presentToday} checked in · ${hrStats.onLeaveToday} on leave`}
         />
         <StatCard
+          className="chart-animate-in chart-delay-3"
           title="Monthly Payroll Disbursement"
           value={formatCurrency(hrStats.monthlyNetPayroll)}
           icon={DollarSign}
@@ -203,6 +206,7 @@ export default function HRDashboardPage() {
           subtitle={`Gross: ${formatCurrency(hrStats.monthlyGrossPayroll)}`}
         />
         <StatCard
+          className="chart-animate-in chart-delay-4"
           title="30-Day Attrition Rate"
           value={`${hrStats.attritionRate}%`}
           icon={ShieldCheck}
@@ -324,13 +328,13 @@ export default function HRDashboardPage() {
                 {departmentDistribution.length} Depts
               </Badge>
             </CardHeader>
-            <CardContent className="p-5 flex-1 flex flex-col justify-center items-center">
+            <CardContent className="p-5 flex-1 flex flex-col justify-center">
               {departmentDistribution.length > 0 ? (
-                <CanvasPieChart
+                <CanonicalDonutChart
                   data={departmentDistribution}
-                  title="Staff"
-                  pageSize={5}
-                  colors={BRAND_ACCENT_PALETTE}
+                  totalLabel="Staff"
+                  currencyPrefix=""
+                  layout="stacked"
                 />
               ) : (
                 <div className="h-[220px] flex items-center justify-center text-xs font-mono text-muted-foreground">

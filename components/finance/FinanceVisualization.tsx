@@ -21,6 +21,7 @@ import {
 } from 'recharts';
 import { DailyBrickBarChart } from '@/components/charts/DailyBrickBarChart';
 import { TradingLineChart } from '@/components/charts/TradingLineChart';
+import { CanonicalDonutChart } from '@/components/charts/CanonicalDonutChart';
 
 import { useThemeStore } from '@/store/themeStore';
 import { cn } from '@/lib/utils';
@@ -273,44 +274,16 @@ export function FinanceVisualization({
         ) : (
           <div className="w-full">
             {selectedChartType === 'pie' ? (
-              <div style={{ height: '384px' }}>
-                <ResponsiveContainer width="100%" height={384} minWidth={300} minHeight={384}>
-                  <PieChart>
-                    <Pie
-                      data={displayData}
-                      cx="50%"
-                      cy="50%"
-                      labelLine={true}
-                      label={(entry: Record<string, unknown>) => {
-                        const name = entry.name as string || 'Unknown';
-                        const percent = typeof entry.percent === 'number' ? entry.percent : 0;
-                        return `${name}: ${(percent * 100).toFixed(1)}%`;
-                      }}
-                      outerRadius={140}
-                      innerRadius={60}
-                      fill="#8884d8"
-                      dataKey="value"
-                      paddingAngle={2}
-                    >
-                      {displayData.map((_, index) => (
-                        <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
-                      ))}
-                    </Pie>
-                    <Tooltip 
-                      formatter={(value: number) => `₹${value.toLocaleString('en-IN')}`}
-                      contentStyle={{ 
-                        backgroundColor: isDark ? '#161616' : '#ffffff',
-                        borderColor: isDark ? '#272727' : '#e5e5e5',
-                        color: isDark ? '#F2F2F2' : '#0f172a',
-                        borderRadius: '0px',
-                        fontFamily: 'monospace',
-                        fontSize: '11px',
-                        boxShadow: '0 10px 15px -3px rgba(0, 0, 0, 0.4)',
-                      }}
-                    />
-                    <Legend />
-                  </PieChart>
-                </ResponsiveContainer>
+              <div className="py-2">
+                <CanonicalDonutChart
+                  data={displayData.map((d) => ({
+                    name: String(d.name || d.date || 'Unknown'),
+                    value: Number(d.value || 0),
+                  }))}
+                  totalLabel="Allocation"
+                  currencyPrefix="₹"
+                  layout="grid"
+                />
               </div>
             ) : selectedChartType === 'line' ? (
               <div className="w-full min-h-[440px]">

@@ -14,7 +14,6 @@ import {
   RefreshCw,
   ArrowLeft,
 } from "lucide-react";
-import { CanvasPieChart } from "@/components/inventory/CanvasCharts";
 import { useThemeStore } from "@/store/themeStore";
 import { BRAND_COLORS, BRAND_ACCENT_PALETTE } from "@/lib/constants/brandColors";
 import { cn } from "@/lib/utils";
@@ -28,6 +27,11 @@ const AnalyticsExplorerChart = dynamic(
 const CanonicalCategoricalChart = dynamic(
   () => import("@/components/charts/CanonicalCategoricalChart").then((m) => m.CanonicalCategoricalChart),
   { ssr: false, loading: () => <Skeleton className="h-[420px] w-full rounded-none" /> },
+);
+
+const CanonicalDonutChart = dynamic(
+  () => import("@/components/charts/CanonicalDonutChart").then((m) => m.CanonicalDonutChart),
+  { ssr: false, loading: () => <Skeleton className="h-[260px] w-full rounded-none" /> },
 );
 
 export default function FinanceAnalyticsPage() {
@@ -192,16 +196,14 @@ export default function FinanceAnalyticsPage() {
                   </span>
                 </div>
               </CardHeader>
-              <CardContent className="p-4 flex-1 flex flex-col justify-center items-center min-h-[320px]">
+              <CardContent className="p-4 flex-1 flex flex-col justify-center">
                 {data?.expenseBreakdown && data.expenseBreakdown.length > 0 ? (
-                  <CanvasPieChart
+                  <CanonicalDonutChart
                     data={data.expenseBreakdown}
-                    nameKey="name"
-                    valueKey="value"
-                    colors={BRAND_ACCENT_PALETTE}
-                    isDark={isDark}
-                    pageSize={5}
-                    title="TOTAL OPEX"
+                    totalLabel="Total OpEx"
+                    currencyPrefix="₹"
+                    maxSlices={5}
+                    layout="stacked"
                   />
                 ) : (
                   <div className="text-center py-12 text-xs font-mono text-muted-foreground">

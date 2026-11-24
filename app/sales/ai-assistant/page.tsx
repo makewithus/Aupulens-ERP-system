@@ -699,7 +699,7 @@ export default function SalesAIAssistant() {
                     className={`max-w-[70%] rounded-lg px-4 py-3 ${
                       message.role === 'user'
                         ? 'bg-primary text-primary-foreground'
-                        : 'bg-muted text-foreground'
+                        : 'bg-muted text-foreground chart-shimmer-border'
                     }`}
                   >
                     {message.isLoading ? (

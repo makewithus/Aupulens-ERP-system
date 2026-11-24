@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo } from "react";
+import { motion, AnimatePresence } from "framer-motion";
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -258,7 +259,7 @@ export function SaleOrderPopupContent({
 
       {/* Tabs */}
       <div className="space-y-4">
-        <div className="flex border-b overflow-x-auto whitespace-nowrap scrollbar-hide">
+        <div className="flex border-b overflow-x-auto whitespace-nowrap scrollbar-hide relative">
           {[
             { id: "lines", label: "Order Lines", icon: Tag },
             { id: "info", label: "Other Info", icon: Info },
@@ -268,12 +269,19 @@ export function SaleOrderPopupContent({
               key={tab.id}
               type="button"
               onClick={() => setActiveTab(tab.id)}
-              className={`px-4 py-2 text-sm font-medium transition-colors border-b-2 capitalize flex items-center gap-2 ${
+              className={`relative px-4 py-2 text-sm font-medium transition-colors capitalize flex items-center gap-2 cursor-pointer ${
                 activeTab === tab.id
-                  ? "border-blue-600 text-blue-600"
-                  : "border-transparent text-muted-foreground hover:text-foreground"
+                  ? "text-blue-600 font-semibold"
+                  : "text-muted-foreground hover:text-foreground"
               }`}
             >
+              {activeTab === tab.id && (
+                <motion.span
+                  layoutId="sale-order-popup-active-tab"
+                  className="absolute inset-x-0 bottom-0 h-[2px] bg-blue-600"
+                  transition={{ type: "spring", stiffness: 450, damping: 36, mass: 0.7 }}
+                />
+              )}
               <tab.icon className="w-4 h-4" />
               {tab.label}
             </button>
@@ -299,95 +307,101 @@ export function SaleOrderPopupContent({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border">
-                    {formData.orderLines.map((line: any, idx: number) => (
-                      <tr
-                        key={idx}
-                        className="hover:bg-muted/30 transition-colors"
-                      >
-                        <td className="px-3 py-2">
-                          <SelectSearchAdd
-                            items={products.map((p: any) => ({
-                              value: p._id,
-                              label: p.header.name,
-                              badge: `${p.inventoryQty || 0} in stock`,
-                            }))}
-                            value={line.productId}
-                            onValueChange={(v) =>
-                              handleLineChange(idx, "productId", v)
-                            }
-                            placeholder="Select Product..."
-                            onAddClick={onAddProduct}
-                            className="w-[200px]"
-                          />
-                        </td>
-                        <td className="px-3 py-2">
-                          <Input
-                            value={line.name}
-                            onChange={(e) =>
-                              handleLineChange(idx, "name", e.target.value)
-                            }
-                            className="bg-transparent border-none focus-visible:ring-0 px-0 h-auto"
-                          />
-                        </td>
-                        <td className="px-3 py-2">
-                          <Input
-                            type="number"
-                            value={line.productQty}
-                            onChange={(e) =>
-                              handleLineChange(
-                                idx,
-                                "productQty",
-                                parseFloat(e.target.value),
-                              )
-                            }
-                            className="text-right h-8"
-                          />
-                        </td>
-                        <td className="px-3 py-2">
-                          <Input
-                            type="number"
-                            value={line.priceUnit}
-                            onChange={(e) =>
-                              handleLineChange(
-                                idx,
-                                "priceUnit",
-                                parseFloat(e.target.value),
-                              )
-                            }
-                            className="text-right h-8"
-                          />
-                        </td>
-                        <td className="px-3 py-2">
-                          <Input
-                            type="number"
-                            value={line.discount}
-                            onChange={(e) =>
-                              handleLineChange(
-                                idx,
-                                "discount",
-                                parseFloat(e.target.value),
-                              )
-                            }
-                            className="text-right h-8"
-                          />
-                        </td>
-                        <td className="px-3 py-2 text-right font-medium text-sm">
-                          {formatCurrency(line.priceSubtotal)}
-                        </td>
-                        {!isViewOnly && (
-                          <td className="px-3 py-2 text-right">
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              className="h-7 w-7 text-muted-foreground hover:text-red-600"
-                              onClick={() => handleRemoveLine(idx)}
-                            >
-                              <Trash2 className="h-4 w-4" />
-                            </Button>
+                    <AnimatePresence initial={false}>
+                      {formData.orderLines.map((line: any, idx: number) => (
+                        <motion.tr
+                          key={line.productId ? `${line.productId}-${idx}` : idx}
+                          initial={{ opacity: 0, y: -4 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          exit={{ opacity: 0, height: 0 }}
+                          transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+                          className="hover:bg-muted/30 transition-colors"
+                        >
+                          <td className="px-3 py-2">
+                            <SelectSearchAdd
+                              items={products.map((p: any) => ({
+                                value: p._id,
+                                label: p.header.name,
+                                badge: `${p.inventoryQty || 0} in stock`,
+                              }))}
+                              value={line.productId}
+                              onValueChange={(v) =>
+                                handleLineChange(idx, "productId", v)
+                              }
+                              placeholder="Select Product..."
+                              onAddClick={onAddProduct}
+                              className="w-[200px]"
+                            />
                           </td>
-                        )}
-                      </tr>
-                    ))}
+                          <td className="px-3 py-2">
+                            <Input
+                              value={line.name}
+                              onChange={(e) =>
+                                handleLineChange(idx, "name", e.target.value)
+                              }
+                              className="bg-transparent border-none focus-visible:ring-0 px-0 h-auto"
+                            />
+                          </td>
+                          <td className="px-3 py-2">
+                            <Input
+                              type="number"
+                              value={line.productQty}
+                              onChange={(e) =>
+                                handleLineChange(
+                                  idx,
+                                  "productQty",
+                                  parseFloat(e.target.value),
+                                )
+                              }
+                              className="text-right h-8"
+                            />
+                          </td>
+                          <td className="px-3 py-2">
+                            <Input
+                              type="number"
+                              value={line.priceUnit}
+                              onChange={(e) =>
+                                handleLineChange(
+                                  idx,
+                                  "priceUnit",
+                                  parseFloat(e.target.value),
+                                )
+                              }
+                              className="text-right h-8"
+                            />
+                          </td>
+                          <td className="px-3 py-2">
+                            <Input
+                              type="number"
+                              value={line.discount}
+                              onChange={(e) =>
+                                handleLineChange(
+                                  idx,
+                                  "discount",
+                                  parseFloat(e.target.value),
+                                )
+                              }
+                              className="text-right h-8"
+                            />
+                          </td>
+                          <td className="px-3 py-2 text-right font-medium text-sm">
+                            {formatCurrency(line.priceSubtotal)}
+                          </td>
+                          {!isViewOnly && (
+                            <td className="px-3 py-2 text-right">
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                className="h-7 w-7 text-muted-foreground hover:text-red-600"
+                                onClick={() => handleRemoveLine(idx)}
+                              >
+                                <Trash2 className="h-4 w-4" />
+                              </Button>
+                            </td>
+                          )}
+                        </motion.tr>
+                      ))}
+                    </AnimatePresence>
                   </tbody>
                 </table>
               </div>

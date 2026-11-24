@@ -29,7 +29,7 @@ import {
   Boxes,
 } from "lucide-react";
 import { businessDate } from "@/lib/accounting/reportDate";
-import { CanvasPieChart } from "@/components/inventory/CanvasCharts";
+import { CanonicalDonutChart } from "@/components/charts/CanonicalDonutChart";
 import { useThemeStore } from "@/store/themeStore";
 import { BRAND_ACCENT_PALETTE } from "@/lib/constants/brandColors";
 import { StatCard as FinanceStatCard } from "@/components/finance/StatCard";
@@ -275,34 +275,42 @@ export default function InventoryDashboardPage() {
           <StatsRowSkeleton count={4} />
         ) : (
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            <FinanceStatCard
-              title="Inventory Valuation"
-              value={formatCurrency(stats.totalValuation)}
-              icon={Package}
-              subtitle="Asset balance"
-              accentColor="success"
-            />
-            <FinanceStatCard
-              title="Active SKU Catalog"
-              value={stats.activeSKUs.toLocaleString()}
-              icon={Boxes}
-              subtitle={`${stats.skuStockRate}% fulfillment rate`}
-              accentColor="primary"
-            />
-            <FinanceStatCard
-              title="Warehouse Hubs"
-              value={`${warehouseCapacities.length} Active`}
-              icon={Warehouse}
-              subtitle="Facility network"
-              accentColor="warning"
-            />
-            <FinanceStatCard
-              title="Low Stock SKUs"
-              value={`${Math.max(criticalStockAlerts.length, stats.lowStockCount)} Items`}
-              icon={AlertTriangle}
-              subtitle={Math.max(criticalStockAlerts.length, stats.lowStockCount) > 0 ? "Replenishment required" : "Zero stockouts"}
-              accentColor={Math.max(criticalStockAlerts.length, stats.lowStockCount) > 0 ? "destructive" : "muted"}
-            />
+            <div className="chart-animate-in chart-delay-1">
+              <FinanceStatCard
+                title="Inventory Valuation"
+                value={formatCurrency(stats.totalValuation)}
+                icon={Package}
+                subtitle="Asset balance"
+                accentColor="success"
+              />
+            </div>
+            <div className="chart-animate-in chart-delay-2">
+              <FinanceStatCard
+                title="Active SKU Catalog"
+                value={stats.activeSKUs.toLocaleString()}
+                icon={Boxes}
+                subtitle={`${stats.skuStockRate}% fulfillment rate`}
+                accentColor="primary"
+              />
+            </div>
+            <div className="chart-animate-in chart-delay-3">
+              <FinanceStatCard
+                title="Warehouse Hubs"
+                value={`${warehouseCapacities.length} Active`}
+                icon={Warehouse}
+                subtitle="Facility network"
+                accentColor="warning"
+              />
+            </div>
+            <div className="chart-animate-in chart-delay-4">
+              <FinanceStatCard
+                title="Low Stock SKUs"
+                value={`${Math.max(criticalStockAlerts.length, stats.lowStockCount)} Items`}
+                icon={AlertTriangle}
+                subtitle={Math.max(criticalStockAlerts.length, stats.lowStockCount) > 0 ? "Replenishment required" : "Zero stockouts"}
+                accentColor={Math.max(criticalStockAlerts.length, stats.lowStockCount) > 0 ? "destructive" : "muted"}
+              />
+            </div>
           </div>
         )}
 
@@ -352,12 +360,13 @@ export default function InventoryDashboardPage() {
                   Portfolio balance across stock categories.
                 </p>
               </CardHeader>
-              <CardContent className="p-5 flex-1 flex flex-col justify-center items-center">
+              <CardContent className="p-5 flex-1 flex flex-col justify-center">
                 {valuationByCategory.some((d) => d.value > 0) ? (
-                  <CanvasPieChart
+                  <CanonicalDonutChart
                     data={valuationByCategory}
-                    title="Stock Portfolio"
-                    colors={BRAND_ACCENT_PALETTE}
+                    totalLabel="Valuation"
+                    currencyPrefix="₹"
+                    layout="stacked"
                   />
                 ) : (
                   <div className="py-12 text-center text-xs text-muted-foreground font-mono">

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { motion } from "framer-motion";
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
@@ -430,7 +431,7 @@ export function CustomerPopupContent({
 
         {/* Tabs */}
         <div className="space-y-4">
-          <div className="flex border-b overflow-x-auto whitespace-nowrap scrollbar-hide">
+          <div className="flex border-b overflow-x-auto whitespace-nowrap scrollbar-hide relative">
             {[
               { id: "address", label: "Address" },
               { id: "sales", label: "Sales & Purchase" },
@@ -440,12 +441,19 @@ export function CustomerPopupContent({
                 key={tab.id}
                 type="button"
                 onClick={() => setActiveTab(tab.id)}
-                className={`px-4 py-2 text-sm font-medium transition-colors border-b-2 capitalize ${
+                className={`relative px-4 py-2 text-sm font-medium transition-colors capitalize cursor-pointer ${
                   activeTab === tab.id
-                    ? "border-blue-600 text-blue-600"
-                    : "border-transparent text-muted-foreground hover:text-foreground"
+                    ? "text-blue-600 font-semibold"
+                    : "text-muted-foreground hover:text-foreground"
                 }`}
               >
+                {activeTab === tab.id && (
+                  <motion.span
+                    layoutId="customer-popup-active-tab"
+                    className="absolute inset-x-0 bottom-0 h-[2px] bg-blue-600"
+                    transition={{ type: "spring", stiffness: 450, damping: 36, mass: 0.7 }}
+                  />
+                )}
                 {tab.label}
               </button>
             ))}

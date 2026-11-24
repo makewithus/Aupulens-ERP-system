@@ -293,6 +293,7 @@ export default function FinanceSummaryPage() {
                 isPositive: summary.revenue.change >= 0,
               }}
               accentColor="success"
+              className="chart-animate-in chart-delay-1"
             />
             <FinanceStatCard
               title="Operating Expenses"
@@ -303,6 +304,7 @@ export default function FinanceSummaryPage() {
                 isPositive: summary.expenses.change <= 0,
               }}
               accentColor="destructive"
+              className="chart-animate-in chart-delay-2"
             />
             <FinanceStatCard
               title="Net Operating Income"
@@ -313,6 +315,7 @@ export default function FinanceSummaryPage() {
                 isPositive: summary.netIncome.change >= 0,
               }}
               accentColor="warning"
+              className="chart-animate-in chart-delay-3"
             />
             <FinanceStatCard
               title="Operating Cash Flow"
@@ -323,6 +326,7 @@ export default function FinanceSummaryPage() {
                 isPositive: summary.cashFlow.change >= 0,
               }}
               accentColor="primary"
+              className="chart-animate-in chart-delay-4"
             />
           </div>
         ) : null}
@@ -373,7 +377,7 @@ export default function FinanceSummaryPage() {
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             {/* Working Capital */}
-            <div className="border border-border bg-card p-5">
+            <div className="border border-border bg-card p-5 chart-animate-in chart-delay-1">
               <div className="flex justify-between items-start">
                 <span className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
                   Net Working Capital
@@ -390,7 +394,7 @@ export default function FinanceSummaryPage() {
             </div>
 
             {/* Current Ratio */}
-            <div className="border border-border bg-card p-5">
+            <div className="border border-border bg-card p-5 chart-animate-in chart-delay-2">
               <div className="flex justify-between items-start">
                 <span className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
                   Current Liquidity Ratio
@@ -416,7 +420,7 @@ export default function FinanceSummaryPage() {
             </div>
 
             {/* Cash Runway */}
-            <div className="border border-border bg-card p-5">
+            <div className="border border-border bg-card p-5 chart-animate-in chart-delay-3">
               <div className="flex justify-between items-start">
                 <span className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
                   Effective Cash Runway
@@ -433,7 +437,7 @@ export default function FinanceSummaryPage() {
             </div>
 
             {/* Operating Margin */}
-            <div className="border border-border bg-card p-5">
+            <div className="border border-border bg-card p-5 chart-animate-in chart-delay-4">
               <div className="flex justify-between items-start">
                 <span className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
                   Operating Profit Margin

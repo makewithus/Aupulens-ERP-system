@@ -38,6 +38,7 @@ import {
 } from 'recharts';
 import { DailyBrickBarChart, generate365DailyData } from '@/components/charts/DailyBrickBarChart';
 import { TradingLineChart } from '@/components/charts/TradingLineChart';
+import { CanonicalDonutChart } from '@/components/charts/CanonicalDonutChart';
 
 // Type Definitions
 interface AnalyticsData {
@@ -404,26 +405,14 @@ export default function AdminAnalytics() {
                 onRefresh={() => refreshGraph('sales-products')}
                 isRefreshing={refreshing['sales-products']}
               >
-                <ResponsiveContainer width="100%" height="100%">
-                  <PieChart>
-                    <Pie
-                      data={analyticsData.sales.topProducts}
-                      cx="50%"
-                      cy="50%"
-                      labelLine={false}
-                      label={(entry: any) => entry.name}
-                      outerRadius={120}
-                      fill="#8884d8"
-                      dataKey="value"
-                    >
-                      {analyticsData.sales.topProducts.map((_, index) => (
-                        <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
-                      ))}
-                    </Pie>
-                    <Tooltip />
-                    <Legend />
-                  </PieChart>
-                </ResponsiveContainer>
+                <div className="h-full w-full overflow-y-auto">
+                  <CanonicalDonutChart
+                    data={analyticsData.sales.topProducts}
+                    totalLabel="Total Units"
+                    currencyPrefix=""
+                    layout="stacked"
+                  />
+                </div>
               </GraphCard>
             </ResizablePanel>
           </ResizablePanelGroup>
@@ -513,26 +502,14 @@ export default function AdminAnalytics() {
                 onRefresh={() => refreshGraph('manufacturing-status')}
                 isRefreshing={refreshing['manufacturing-status']}
               >
-                <ResponsiveContainer width="100%" height="100%">
-                  <PieChart>
-                    <Pie
-                      data={analyticsData.manufacturing.status}
-                      cx="50%"
-                      cy="50%"
-                      labelLine={false}
-                      label={(entry: any) => `${entry.name}: ${entry.value}`}
-                      outerRadius={120}
-                      fill="#8884d8"
-                      dataKey="value"
-                    >
-                      {analyticsData.manufacturing.status.map((_, index) => (
-                        <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
-                      ))}
-                    </Pie>
-                    <Tooltip />
-                    <Legend />
-                  </PieChart>
-                </ResponsiveContainer>
+                <div className="h-full w-full overflow-y-auto">
+                  <CanonicalDonutChart
+                    data={analyticsData.manufacturing.status}
+                    totalLabel="Total Orders"
+                    currencyPrefix=""
+                    layout="stacked"
+                  />
+                </div>
               </GraphCard>
             </ResizablePanel>
           </ResizablePanelGroup>
@@ -634,26 +611,14 @@ export default function AdminAnalytics() {
             )}
 
             {expandedGraph === 'sales-products' && (
-              <ResponsiveContainer width="100%" height="100%">
-                <PieChart>
-                  <Pie
-                    data={analyticsData.sales.topProducts}
-                    cx="50%"
-                    cy="50%"
-                    labelLine={false}
-                    label={(entry: any) => `${entry.name}: ${entry.value}`}
-                    outerRadius={150}
-                    fill="#8884d8"
-                    dataKey="value"
-                  >
-                    {analyticsData.sales.topProducts.map((_, index) => (
-                      <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
-                    ))}
-                  </Pie>
-                  <Tooltip />
-                  <Legend />
-                </PieChart>
-              </ResponsiveContainer>
+              <div className="w-full h-full p-4 flex items-center justify-center">
+                <CanonicalDonutChart
+                  data={analyticsData.sales.topProducts}
+                  totalLabel="Total Units"
+                  currencyPrefix=""
+                  layout="grid"
+                />
+              </div>
             )}
 
             {expandedGraph === 'inventory-stock' && (
@@ -695,26 +660,14 @@ export default function AdminAnalytics() {
             )}
 
             {expandedGraph === 'manufacturing-status' && (
-              <ResponsiveContainer width="100%" height="100%">
-                <PieChart>
-                  <Pie
-                    data={analyticsData.manufacturing.status}
-                    cx="50%"
-                    cy="50%"
-                    labelLine={false}
-                    label={(entry: any) => `${entry.name}: ${entry.value}`}
-                    outerRadius={150}
-                    fill="#8884d8"
-                    dataKey="value"
-                  >
-                    {analyticsData.manufacturing.status.map((_, index) => (
-                      <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
-                    ))}
-                  </Pie>
-                  <Tooltip />
-                  <Legend />
-                </PieChart>
-              </ResponsiveContainer>
+              <div className="w-full h-full p-4 flex items-center justify-center">
+                <CanonicalDonutChart
+                  data={analyticsData.manufacturing.status}
+                  totalLabel="Total Orders"
+                  currencyPrefix=""
+                  layout="grid"
+                />
+              </div>
             )}
 
             {expandedGraph === 'users-activity' && (

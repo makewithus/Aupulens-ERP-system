@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
+import { motion } from "framer-motion";
 import { DashboardLayout } from "@/components/dashboard/DashboardLayout";
 import { adminSidebarConfig } from "@/config/sidebar/admin";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -472,35 +473,56 @@ export default function CustomerBillingPortal() {
             </p>
           </div>
 
-          <div className="inline-flex items-center p-1 bg-muted/60 rounded-xl border">
+          <div className="inline-flex items-center p-1 bg-muted/60 rounded-xl border relative">
             <button
               onClick={() => setActiveTab("plans")}
-              className={`px-4 py-2 text-xs font-semibold rounded-lg transition-all ${
+              className={`relative px-4 py-2 text-xs font-semibold rounded-lg transition-all ${
                 activeTab === "plans"
-                  ? "bg-background text-foreground shadow-sm"
+                  ? "text-foreground"
                   : "text-muted-foreground hover:text-foreground"
               }`}
             >
+              {activeTab === "plans" && (
+                <motion.span
+                  layoutId="admin-billing-active-tab"
+                  className="absolute inset-0 bg-background shadow-xs rounded-lg -z-10"
+                  transition={{ type: "spring", stiffness: 450, damping: 36, mass: 0.7 }}
+                />
+              )}
               Plans & Upgrades
             </button>
             <button
               onClick={() => setActiveTab("invoices")}
-              className={`px-4 py-2 text-xs font-semibold rounded-lg transition-all ${
+              className={`relative px-4 py-2 text-xs font-semibold rounded-lg transition-all ${
                 activeTab === "invoices"
-                  ? "bg-background text-foreground shadow-sm"
+                  ? "text-foreground"
                   : "text-muted-foreground hover:text-foreground"
               }`}
             >
+              {activeTab === "invoices" && (
+                <motion.span
+                  layoutId="admin-billing-active-tab"
+                  className="absolute inset-0 bg-background shadow-xs rounded-lg -z-10"
+                  transition={{ type: "spring", stiffness: 450, damping: 36, mass: 0.7 }}
+                />
+              )}
               Invoices & Receipts
             </button>
             <button
               onClick={() => setActiveTab("history")}
-              className={`px-4 py-2 text-xs font-semibold rounded-lg transition-all ${
+              className={`relative px-4 py-2 text-xs font-semibold rounded-lg transition-all ${
                 activeTab === "history"
-                  ? "bg-background text-foreground shadow-sm"
+                  ? "text-foreground"
                   : "text-muted-foreground hover:text-foreground"
               }`}
             >
+              {activeTab === "history" && (
+                <motion.span
+                  layoutId="admin-billing-active-tab"
+                  className="absolute inset-0 bg-background shadow-xs rounded-lg -z-10"
+                  transition={{ type: "spring", stiffness: 450, damping: 36, mass: 0.7 }}
+                />
+              )}
               Billing History
             </button>
           </div>

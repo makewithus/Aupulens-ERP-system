@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { motion } from "framer-motion";
 import {
   FileText,
   Calendar,
@@ -174,18 +175,25 @@ export function ExpensePopupContent({
         {/* Main Form Area */}
         <div className="col-span-12 lg:col-span-8 space-y-6">
           <div className="space-y-6">
-            <div className="flex border-b overflow-x-auto whitespace-nowrap scrollbar-hide gap-1">
+            <div className="flex border-b overflow-x-auto whitespace-nowrap scrollbar-hide gap-1 relative">
               {tabs.map((tab) => (
                 <button
                   key={tab.id}
                   type="button"
                   onClick={() => setActiveTab(tab.id)}
-                  className={`px-4 py-2 text-xs font-black uppercase tracking-widest transition-colors border-b-2 flex items-center gap-2 ${
+                  className={`relative px-4 py-2 text-xs font-black uppercase tracking-widest transition-colors flex items-center gap-2 cursor-pointer ${
                     activeTab === tab.id
-                      ? "border-primary text-primary bg-primary/5"
-                      : "border-transparent text-muted-foreground hover:text-foreground hover:bg-muted/50"
+                      ? "text-primary bg-primary/5"
+                      : "text-muted-foreground hover:text-foreground hover:bg-muted/50"
                   }`}
                 >
+                  {activeTab === tab.id && (
+                    <motion.span
+                      layoutId="expense-popup-active-tab"
+                      className="absolute inset-x-0 bottom-0 h-[2px] bg-primary"
+                      transition={{ type: "spring", stiffness: 450, damping: 36, mass: 0.7 }}
+                    />
+                  )}
                   <tab.icon className="h-3 w-3" />
                   {tab.label}
                 </button>
