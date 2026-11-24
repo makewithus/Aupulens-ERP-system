@@ -158,13 +158,13 @@ export default function FinanceAnalyticsPage() {
               data={monthlyPerformanceData}
               xAxisKey="date"
               series={[
-                { key: "revenue", name: "Revenue", color: BRAND_COLORS.accent.green, unit: " ₹" },
-                { key: "expenses", name: "Expenses", color: BRAND_COLORS.accent.red, unit: " ₹" },
+                { key: "revenue", name: "Revenue", color: BRAND_COLORS.accent.green },
+                { key: "expenses", name: "Expenses", color: BRAND_COLORS.accent.red },
               ]}
               defaultType="area"
               stackBars={true}
               metricLabel="Monthly Vol"
-              unit=" ₹"
+              currencyPrefix="₹"
               emptyMessage="No posted revenue or expenses to chart yet"
               loading={isLoading && !data}
               error={loadError}

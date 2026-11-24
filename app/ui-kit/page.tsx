@@ -448,12 +448,12 @@ export default function UiKitPage() {
                 ]}
                 xAxisKey="period"
                 series={[
-                  { key: "revenue", name: "Revenue", color: "#8AE06C", unit: " ₹" },
-                  { key: "expenses", name: "Expenses", color: "#F56868", unit: " ₹" },
+                  { key: "revenue", name: "Revenue", color: "#8AE06C" },
+                  { key: "expenses", name: "Expenses", color: "#F56868" },
                 ]}
                 defaultType="area"
                 metricLabel="Total Volume"
-                unit=" ₹"
+                currencyPrefix="₹"
               />
             </Demo>
           </Section>

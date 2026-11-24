@@ -58,6 +58,7 @@ export interface CanonicalCategoricalChartProps {
   stackBars?: boolean;
   height?: number;
   metricLabel?: string;
+  currencyPrefix?: string;
   unit?: string;
   loading?: boolean;
   error?: string | null;
@@ -111,6 +112,7 @@ export function CanonicalCategoricalChart({
   stackBars = true,
   height = 420,
   metricLabel,
+  currencyPrefix,
   unit = "",
   loading = false,
   error = null,
@@ -120,6 +122,9 @@ export function CanonicalCategoricalChart({
   const [type, setType] = useState<CategoricalChartType>(defaultType);
   const [hiddenKeys, setHiddenKeys] = useState<Set<string>>(() => new Set());
   const uid = useId().replace(/:/g, "_");
+
+  const effectiveCurrency = currencyPrefix || (unit.trim() === "₹" ? "₹" : undefined);
+  const effectiveUnit = unit.trim() === "₹" ? "" : unit.trim();
 
   useEffect(() => {
     setType(defaultType);
@@ -443,7 +448,9 @@ export function CanonicalCategoricalChart({
           <span className="text-muted-foreground">{metricLabel || "Total Volume"}</span>
           <span className="h-4 w-px bg-border" />
           <span className="font-medium text-foreground">
-            {full.format(Math.round(windowTotal))} {unit ? unit.trim() : ""}
+            {effectiveCurrency ? `${effectiveCurrency} ` : ""}
+            {full.format(Math.round(windowTotal))}
+            {effectiveUnit ? ` ${effectiveUnit}` : ""}
           </span>
         </div>
       </div>
@@ -539,11 +546,7 @@ export function CanonicalCategoricalChart({
                 fontSize: 12,
                 fontFamily: "var(--font-roboto-mono)",
               }}
-              tickFormatter={(v: number) => {
-                const u = unit ? ` ${unit.trim()}` : "";
-                if (v >= 1000) return `${compact.format(v)}${u}`;
-                return `${v}${u}`;
-              }}
+              tickFormatter={(v: number) => compact.format(v)}
             />
 
             <Tooltip
@@ -558,17 +561,24 @@ export function CanonicalCategoricalChart({
                       {label || row[xAxisKey]}
                     </p>
                     <ul className="space-y-1">
-                      {activeSeries.map((s) => (
-                        <li key={s.key} className="flex justify-between items-center gap-6">
-                          <span className="flex items-center gap-2 text-muted-foreground">
-                            <span className="h-2.5 w-2.5" style={{ background: s.color }} />
-                            {s.name}:
-                          </span>
-                          <span className="tabular-nums font-medium text-foreground">
-                            {row[s.key] !== undefined ? `${full.format(row[s.key])} ${(s.unit || unit || "").trim()}` : "-"}
-                          </span>
-                        </li>
-                      ))}
+                      {activeSeries.map((s) => {
+                        const sUnit = (s.unit || "").trim();
+                        const isCur = effectiveCurrency || sUnit === "₹";
+                        const itemUnit = isCur ? "" : sUnit || effectiveUnit;
+                        return (
+                          <li key={s.key} className="flex justify-between items-center gap-6">
+                            <span className="flex items-center gap-2 text-muted-foreground">
+                              <span className="h-2.5 w-2.5" style={{ background: s.color }} />
+                              {s.name}:
+                            </span>
+                            <span className="tabular-nums font-medium text-foreground">
+                              {row[s.key] !== undefined
+                                ? `${isCur ? "₹ " : ""}${full.format(row[s.key])}${itemUnit ? ` ${itemUnit}` : ""}`
+                                : "-"}
+                            </span>
+                          </li>
+                        );
+                      })}
                     </ul>
                   </div>
                 );
