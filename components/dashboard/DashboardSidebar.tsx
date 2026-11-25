@@ -74,35 +74,31 @@ export function DashboardSidebar({
   return (
     <aside
       className={cn(
-        "hidden lg:flex shrink-0 flex-col border-r border-border/50 bg-background py-6 transition-all duration-300",
-        isCollapsed ? "w-16" : "w-56",
+        "hidden lg:flex shrink-0 flex-col border-r border-border/50 bg-background transition-all duration-300",
+        isCollapsed ? "w-16 pt-3 pb-4" : "w-56 py-4",
         className
       )}
     >
-      <div className={cn("flex items-center px-3 mb-2 shrink-0", isCollapsed ? "justify-center" : "justify-end")}>
+      <div className={cn("flex items-center shrink-0 mb-2", isCollapsed ? "w-full justify-center px-0" : "justify-end px-3")}>
         <Button
           variant="ghost"
           size="icon"
           onClick={onToggleCollapse}
-          className="
-            h-8
-            w-8
-            rounded-none
-            text-muted-foreground
-            hover:bg-transparent
-            hover:text-foreground
-          "
+          className={cn(
+            "h-8 w-8 rounded-none text-muted-foreground hover:bg-accent/40 hover:text-foreground transition-colors flex items-center justify-center p-0",
+            isCollapsed && "mx-auto"
+          )}
           title={isCollapsed ? "Expand sidebar" : "Collapse sidebar"}
         >
           {isCollapsed ? (
-            <ChevronRight className="h-4 w-4" />
+            <ChevronRight className="h-4 w-4 -ml-0.5" />
           ) : (
             <ChevronLeft className="h-4 w-4" />
           )}
         </Button>
       </div>
 
-      <div ref={scrollContainerRef} className="flex-1 w-full overflow-y-auto youtube-scrollbar flex flex-col gap-2 pr-1">
+      <div ref={scrollContainerRef} className={cn("flex-1 w-full overflow-y-auto youtube-scrollbar flex flex-col gap-2", isCollapsed ? "pr-0" : "pr-1")}>
         {isLoading ? (
           <div aria-label="Loading navigation" aria-busy="true" className="w-full px-2 animate-pulse">
             {[0, 1, 2].map((group) => (

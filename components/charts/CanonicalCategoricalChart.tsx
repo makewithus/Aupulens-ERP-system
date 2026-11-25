@@ -64,6 +64,7 @@ export interface CanonicalCategoricalChartProps {
   error?: string | null;
   emptyMessage?: string;
   className?: string;
+  headerAction?: ReactNode;
 }
 
 const Y_AXIS_W = 56;
@@ -118,6 +119,7 @@ export function CanonicalCategoricalChart({
   error = null,
   emptyMessage = "No data recorded to chart yet",
   className,
+  headerAction,
 }: CanonicalCategoricalChartProps) {
   const [type, setType] = useState<CategoricalChartType>(defaultType);
   const [hiddenKeys, setHiddenKeys] = useState<Set<string>>(() => new Set());
@@ -329,6 +331,13 @@ export function CanonicalCategoricalChart({
             </span>
           </span>
         </div>
+
+        {/* Optional Custom Header Action (e.g. Metric/Tab switcher) */}
+        {headerAction && (
+          <div className="flex items-center border-border px-2 sm:px-4 sm:border-l">
+            {headerAction}
+          </div>
+        )}
 
         {/* Series Filter Dropdown */}
         <div className="flex items-start gap-4 border-border px-4 sm:border-l sm:first:border-l-0">

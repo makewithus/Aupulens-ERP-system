@@ -66,7 +66,7 @@ function AutoLoginContent() {
                 case "admin": return "/admin/dashboard";
                 case "master-admin": return "/master-admin";
                 case "finance": return "/finance/summary";
-                case "sales": return "/sales/summary";
+                case "sales": return "/sales/dashboard";
                 case "crm": return "/crm/dashboard";
                 case "inventory": return "/inventory/dashboard";
                 case "manufacturing": return "/manufacturing/dashboard";

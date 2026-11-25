@@ -36,7 +36,7 @@ export default function InventoryPage() {
       companyName="Aupulens"
       dashboardTitle="Inventory Dashboard"
       pageName="Inventory"
-      breadcrumbs={[{ label: "Dashboard", href: "/inventory/summary" }]}
+      breadcrumbs={[{ label: "Dashboard", href: "/inventory/dashboard" }]}
       userName={session?.user?.name || "User"}
       userEmail={session?.user?.email || ""}
       userRole={session?.user?.role || "inventory"}

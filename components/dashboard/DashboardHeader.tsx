@@ -101,12 +101,12 @@ const MODULES = [
   {
     id: "sales",
     title: "Sales",
-    href: "/sales/pipeline",
+    href: "/sales/dashboard",
   },
   {
     id: "inventory",
     title: "Inventory",
-    href: "/inventory/summary",
+    href: "/inventory/dashboard",
   },
   {
     id: "finance",

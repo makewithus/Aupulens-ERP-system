@@ -178,9 +178,12 @@ export async function GET() {
       const monthEnd = businessMonthStart(i - 1, now);
       return { monthStart, monthEnd };
     });
-    const revenueByMonth = new Map<string, number>(
-      revenueByMonthRows.map((row: any) => [row.date, Number(row.revenue) || 0]),
-    );
+    const revenueByMonth = new Map<string, number>();
+    for (const row of revenueByMonthRows) {
+      const val = Number((row as any).revenue) || 0;
+      if ((row as any).period) revenueByMonth.set((row as any).period, val);
+      if ((row as any).date) revenueByMonth.set((row as any).date, val);
+    }
 
     const ordersByMonth = await Promise.all(
       monthRanges.map(({ monthStart, monthEnd }) =>
@@ -231,7 +234,7 @@ export async function GET() {
       chartData.push({
         month: monthNames[month],
         period, // YYYY-MM (IST), additive: lets the chart show the year when the window crosses one
-        revenue: revenueByMonth.get(monthNames[month]) ?? 0,
+        revenue: revenueByMonth.get(period) ?? revenueByMonth.get(monthNames[month]) ?? 0,
         orders: ordersByMonth[5 - i],
       });
     }

@@ -30,7 +30,7 @@ export default function Home() {
       if (role === "master-admin") dest = "/master-admin";
       else if (role === "admin") dest = "/admin/dashboard";
       else if (role === "finance") dest = "/finance/summary";
-      else if (role === "sales") dest = "/sales/summary";
+      else if (role === "sales") dest = "/sales/dashboard";
       else if (role === "inventory") dest = "/inventory/dashboard";
       else if (role === "manufacturing") dest = "/manufacturing/dashboard";
       setTargetUrl(dest);

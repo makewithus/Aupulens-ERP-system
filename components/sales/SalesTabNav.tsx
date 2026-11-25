@@ -3,6 +3,8 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { ChevronDown } from "lucide-react";
+import { motion } from "framer-motion";
+import { cn } from "@/lib/utils";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -56,21 +58,38 @@ export function SalesTabNav() {
   const pathname = usePathname();
 
   return (
-    <div className="flex w-full min-w-0 max-w-full items-stretch gap-1 border-b overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+    <nav
+      aria-label="Sales Navigation Tabs"
+      className="flex w-full min-w-0 max-w-full items-stretch gap-1 border-b border-border/60 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+    >
       {SALES_TABS.map((tab) => {
         const isActive = pathname === tab.href || pathname?.startsWith(tab.href + "/");
-        const activeClasses = isActive
-          ? "border-blue-600 text-blue-600"
-          : "border-transparent text-muted-foreground hover:text-foreground";
 
         if (!tab.dropdown) {
           return (
             <Link
               key={tab.key}
               href={tab.href}
-              className={`flex h-11 items-center px-4 text-sm font-medium border-b-2 -mb-px whitespace-nowrap transition-colors ${activeClasses}`}
+              className={cn(
+                "group relative flex h-11 items-center px-4 text-sm font-medium whitespace-nowrap transition-colors duration-200",
+                isActive
+                  ? "text-blue-500 font-semibold"
+                  : "text-muted-foreground hover:text-foreground hover:bg-muted/30"
+              )}
             >
-              {tab.label}
+              <span className="relative z-10">{tab.label}</span>
+              {isActive && (
+                <motion.div
+                  layoutId="sales-tab-nav-indicator"
+                  className="absolute inset-x-0 bottom-0 h-[2px] bg-blue-500 rounded-full z-20"
+                  transition={{
+                    type: "spring",
+                    stiffness: 450,
+                    damping: 36,
+                    mass: 0.7,
+                  }}
+                />
+              )}
             </Link>
           );
         }
@@ -78,24 +97,29 @@ export function SalesTabNav() {
         return (
           <div
             key={tab.key}
-            className={`flex h-11 items-center border-b-2 -mb-px whitespace-nowrap transition-colors ${activeClasses}`}
+            className={cn(
+              "group relative flex h-11 items-center whitespace-nowrap transition-colors duration-200",
+              isActive
+                ? "text-blue-500 font-semibold"
+                : "text-muted-foreground hover:text-foreground hover:bg-muted/30"
+            )}
           >
             <Link
               href={tab.href}
-              className="flex h-full items-center pl-4 pr-1 text-sm font-medium"
+              className="flex h-full items-center pl-4 pr-1 text-sm font-medium relative z-10"
             >
               {tab.label}
             </Link>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <button
-                  className="flex h-full items-center justify-center pl-1 pr-3 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+                  className="group/trigger relative z-10 flex h-full items-center justify-center pl-1 pr-3 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
                   aria-label={`${tab.label} options`}
                 >
-                  <ChevronDown className="h-3.5 w-3.5" />
+                  <ChevronDown className="h-3.5 w-3.5 opacity-70 group-hover/trigger:opacity-100 transition-transform duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] group-data-[state=open]/trigger:rotate-180" />
                 </button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="start">
+              <DropdownMenuContent align="start" className="min-w-[180px]">
                 {tab.dropdown.map((item) => (
                   <DropdownMenuItem key={item.href + item.label} asChild>
                     <Link href={item.href}>{item.label}</Link>
@@ -103,9 +127,22 @@ export function SalesTabNav() {
                 ))}
               </DropdownMenuContent>
             </DropdownMenu>
+
+            {isActive && (
+              <motion.div
+                layoutId="sales-tab-nav-indicator"
+                className="absolute inset-x-0 bottom-0 h-[2px] bg-blue-500 rounded-full z-20"
+                transition={{
+                  type: "spring",
+                  stiffness: 450,
+                  damping: 36,
+                  mass: 0.7,
+                }}
+              />
+            )}
           </div>
         );
       })}
-    </div>
+    </nav>
   );
 }

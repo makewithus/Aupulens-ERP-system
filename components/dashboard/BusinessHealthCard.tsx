@@ -9,13 +9,13 @@ export function BusinessHealthCardSkeleton() {
   return (
     <Card className="overflow-hidden border-0 shadow-none animate-pulse">
       {/* Header Skeleton */}
-      <div className="border-b border-border/40 px-8 py-6 flex items-center justify-between">
+      <div className="border-b border-border/40 px-4 sm:px-8 py-4 sm:py-6 flex items-center justify-between">
         <Skeleton className="h-6 w-[200px]" />
         <Skeleton className="h-3.5 w-[80px]" />
       </div>
 
       {/* Content Skeleton */}
-      <CardContent className="p-8 sm:p-10 space-y-6">
+      <CardContent className="p-4 sm:p-8 md:p-10 space-y-6">
         {/* Summary text skeleton */}
         <div className="space-y-2">
           <Skeleton className="h-4 w-full" />
@@ -85,8 +85,8 @@ export function BusinessHealthCard({ refreshKey = 0 }: { refreshKey?: number }) 
   return (
     <Card className="group overflow-hidden border-0 shadow-none transition-all duration-500">
       {/* Header */}
-      <div className="border-b border-border/40 px-8 py-6 flex items-center justify-between">
-        <h2 className="text-[22px] font-medium tracking-[-0.04em] text-foreground">
+      <div className="border-b border-border/40 px-4 sm:px-8 py-4 sm:py-6 flex items-center justify-between">
+        <h2 className="text-[20px] sm:text-[22px] font-medium tracking-[-0.04em] text-foreground">
           AI Business Health
         </h2>
         <span className="font-mono text-[10px] text-muted-foreground/60">
@@ -94,7 +94,7 @@ export function BusinessHealthCard({ refreshKey = 0 }: { refreshKey?: number }) 
         </span>
       </div>
 
-      <CardContent className="p-8 sm:p-10">
+      <CardContent className="p-4 sm:p-8 md:p-10">
         <p className="text-sm text-foreground/90 leading-relaxed mb-6">
           {insufficientSnapshot ? "The last scheduled summary had insufficient activity. Current figures are shown below; the AI summary will update after the next successful scheduled analysis." : data.summary}
         </p>

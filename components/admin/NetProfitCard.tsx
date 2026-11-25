@@ -25,7 +25,7 @@ export function NetProfitCard({
     <Card className="overflow-hidden border-0 shadow-none">
       {/* Header */}
       <div
-        className={`border-b border-border/40 px-8 py-6 ${
+        className={`border-b border-border/40 px-4 sm:px-8 py-4 sm:py-6 ${
           !profitAvailable ? "bg-muted/20" : isProfit ? "bg-emerald-500/5" : "bg-rose-500/5"
         }`}
       >

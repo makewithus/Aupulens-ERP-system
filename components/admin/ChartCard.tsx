@@ -20,7 +20,7 @@ export function ChartCard({
   return (
     <Card
       className={cn(
-        "overflow-hidden rounded-none border border-border bg-card shadow-none font-mono",
+        "overflow-hidden rounded-none border border-border bg-card shadow-none font-mono h-full flex flex-col justify-between",
         className
       )}
     >
@@ -41,7 +41,7 @@ export function ChartCard({
       </div>
 
       {/* Chart */}
-      <CardContent className="p-3 sm:p-6 pt-2">
+      <CardContent className="p-3 sm:p-6 pt-2 flex-1 flex flex-col justify-between">
         {children}
       </CardContent>
     </Card>
