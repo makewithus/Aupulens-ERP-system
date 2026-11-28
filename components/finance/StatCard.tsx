@@ -9,6 +9,7 @@ interface StatCardProps {
   change?: {
     value: string;
     isPositive: boolean;
+    label?: string | null;
   };
   icon: LucideIcon;
   accentColor?: "primary" | "success" | "warning" | "destructive" | "muted";
@@ -99,9 +100,11 @@ export function StatCard({
               >
                 {change.value}
               </span>
-              <span className="text-[10px] text-muted-foreground">
-                vs Last Month
-              </span>
+              {(change.label === undefined ? "vs Last Month" : change.label) ? (
+                <span className="text-[10px] text-muted-foreground">
+                  {change.label === undefined ? "vs Last Month" : change.label}
+                </span>
+              ) : null}
             </div>
           )}
         </div>

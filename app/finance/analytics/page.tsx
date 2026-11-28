@@ -165,9 +165,9 @@ export default function FinanceAnalyticsPage() {
                 { key: "revenue", name: "Revenue", color: BRAND_COLORS.accent.green },
                 { key: "expenses", name: "Expenses", color: BRAND_COLORS.accent.red },
               ]}
-              defaultType="area"
+              defaultType="bar"
               stackBars={true}
-              metricLabel="Monthly Vol"
+              metricLabel="Revenue & Expenses"
               currencyPrefix="₹"
               emptyMessage="No posted revenue or expenses to chart yet"
               loading={isLoading && !data}

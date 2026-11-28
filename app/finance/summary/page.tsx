@@ -40,6 +40,11 @@ import {
   BarChart3,
 } from "lucide-react";
 import { StatCard as FinanceStatCard } from "@/components/finance/StatCard";
+import {
+  getWorkingCapitalBadge,
+  getCashRunwayBadge,
+  getOperatingMarginBadge,
+} from "@/lib/finance/solvencyBadges";
 
 const AnalyticsExplorerChart = dynamic(
   () => import("@/components/charts/AnalyticsExplorerChart").then((m) => m.AnalyticsExplorerChart),
@@ -377,21 +382,26 @@ export default function FinanceSummaryPage() {
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             {/* Working Capital */}
-            <div className="border border-border bg-card p-5 chart-animate-in chart-delay-1">
-              <div className="flex justify-between items-start">
-                <span className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
-                  Net Working Capital
-                </span>
-                <span className="h-2 w-2 rounded-full bg-(--positive)" />
-              </div>
-              <div className="mt-3 font-mono text-2xl font-medium tabular-nums text-(--positive)">
-                {summary?.matrices?.workingCapital == null ? "No data" : formatCompactCurrency(summary.matrices.workingCapital)}
-              </div>
-              <div className="mt-3 flex items-center justify-between text-xs text-muted-foreground">
-                <span>Receivables less Payables</span>
-                <Badge variant="outline" className="border-(--positive)/40 text-(--positive)">Solvent</Badge>
-              </div>
-            </div>
+            {(() => {
+              const wcBadge = getWorkingCapitalBadge(summary?.matrices?.workingCapital);
+              return (
+                <div className="border border-border bg-card p-5 chart-animate-in chart-delay-1">
+                  <div className="flex justify-between items-start">
+                    <span className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
+                      Net Working Capital
+                    </span>
+                    <span className="h-2 w-2 rounded-full bg-(--positive)" />
+                  </div>
+                  <div className={cn("mt-3 font-mono text-2xl font-medium tabular-nums", wcBadge.valueClassName)}>
+                    {summary?.matrices?.workingCapital == null ? "No data" : formatCompactCurrency(summary.matrices.workingCapital)}
+                  </div>
+                  <div className="mt-3 flex items-center justify-between text-xs text-muted-foreground">
+                    <span>Receivables less Payables</span>
+                    <Badge variant="outline" className={wcBadge.className}>{wcBadge.label}</Badge>
+                  </div>
+                </div>
+              );
+            })()}
 
             {/* Current Ratio */}
             <div className="border border-border bg-card p-5 chart-animate-in chart-delay-2">
@@ -401,7 +411,7 @@ export default function FinanceSummaryPage() {
                 </span>
                 <span className="h-2 w-2 rounded-full bg-(--accent-blue)" />
               </div>
-              <div className="mt-3 font-mono text-2xl font-medium tabular-nums text-(--accent-blue)">
+              <div className={cn("mt-3 font-mono text-2xl font-medium tabular-nums", summary?.matrices?.currentRatio == null ? "text-muted-foreground" : "text-(--accent-blue)")}>
                 {summary?.matrices?.currentRatio == null ? "No data" : `${summary.matrices.currentRatio.toFixed(2)}x`}
               </div>
               <div className="mt-3 flex items-center justify-between text-xs text-muted-foreground">
@@ -409,9 +419,11 @@ export default function FinanceSummaryPage() {
                 <Badge
                   variant="outline"
                   className={
-                    (summary?.matrices?.currentRatio || 0) >= 1.5
-                      ? "border-(--positive)/40 text-(--positive)"
-                      : "border-(--warning)/40 text-(--warning)"
+                    summary?.matrices?.currentRatio == null
+                      ? "border-border text-muted-foreground"
+                      : summary.matrices.currentRatio >= 1.5
+                        ? "border-(--positive)/40 text-(--positive)"
+                        : "border-(--warning)/40 text-(--warning)"
                   }
                 >
                   {summary?.matrices?.currentRatio == null ? "No data" : summary.matrices.currentRatio >= 1.5 ? "Healthy" : "Watch"}
@@ -420,38 +432,48 @@ export default function FinanceSummaryPage() {
             </div>
 
             {/* Cash Runway */}
-            <div className="border border-border bg-card p-5 chart-animate-in chart-delay-3">
-              <div className="flex justify-between items-start">
-                <span className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
-                  Effective Cash Runway
-                </span>
-                <span className="h-2 w-2 rounded-full bg-(--accent-purple)" />
-              </div>
-              <div className="mt-3 font-mono text-2xl font-medium tabular-nums text-(--accent-purple)">
-                {summary?.matrices?.cashRunway == null ? "No data" : `${summary.matrices.cashRunway.toFixed(1)} Months`}
-              </div>
-              <div className="mt-3 flex items-center justify-between text-xs text-muted-foreground">
-                <span>Liquid: {summary?.matrices?.effectiveCash == null ? "No data" : formatCompactCurrency(summary.matrices.effectiveCash)}</span>
-                <Badge variant="outline" className="border-(--accent-purple)/40 text-(--accent-purple)">Run-Rate</Badge>
-              </div>
-            </div>
+            {(() => {
+              const runwayBadge = getCashRunwayBadge(summary?.matrices?.cashRunway);
+              return (
+                <div className="border border-border bg-card p-5 chart-animate-in chart-delay-3">
+                  <div className="flex justify-between items-start">
+                    <span className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
+                      Effective Cash Runway
+                    </span>
+                    <span className="h-2 w-2 rounded-full bg-(--accent-purple)" />
+                  </div>
+                  <div className={cn("mt-3 font-mono text-2xl font-medium tabular-nums", runwayBadge.valueClassName)}>
+                    {summary?.matrices?.cashRunway == null ? "No data" : `${summary.matrices.cashRunway.toFixed(1)} Months`}
+                  </div>
+                  <div className="mt-3 flex items-center justify-between text-xs text-muted-foreground">
+                    <span>Liquid: {summary?.matrices?.effectiveCash == null ? "No data" : formatCompactCurrency(summary.matrices.effectiveCash)}</span>
+                    <Badge variant="outline" className={runwayBadge.className}>{runwayBadge.label}</Badge>
+                  </div>
+                </div>
+              );
+            })()}
 
             {/* Operating Margin */}
-            <div className="border border-border bg-card p-5 chart-animate-in chart-delay-4">
-              <div className="flex justify-between items-start">
-                <span className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
-                  Operating Profit Margin
-                </span>
-                <span className="h-2 w-2 rounded-full bg-(--warning)" />
-              </div>
-              <div className="mt-3 font-mono text-2xl font-medium tabular-nums text-(--warning)">
-                {summary?.matrices?.operatingMargin == null ? "No data" : `${summary.matrices.operatingMargin.toFixed(1)}%`}
-              </div>
-              <div className="mt-3 flex items-center justify-between text-xs text-muted-foreground">
-                <span>EBITDA: {summary?.matrices?.ebitda == null ? "No data" : formatCompactCurrency(summary.matrices.ebitda)}</span>
-                <Badge variant="outline" className="border-(--warning)/40 text-(--warning)">Profitable</Badge>
-              </div>
-            </div>
+            {(() => {
+              const marginBadge = getOperatingMarginBadge(summary?.matrices?.operatingMargin);
+              return (
+                <div className="border border-border bg-card p-5 chart-animate-in chart-delay-4">
+                  <div className="flex justify-between items-start">
+                    <span className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
+                      Operating Profit Margin
+                    </span>
+                    <span className="h-2 w-2 rounded-full bg-(--warning)" />
+                  </div>
+                  <div className={cn("mt-3 font-mono text-2xl font-medium tabular-nums", marginBadge.valueClassName)}>
+                    {summary?.matrices?.operatingMargin == null ? "No data" : `${summary.matrices.operatingMargin.toFixed(1)}%`}
+                  </div>
+                  <div className="mt-3 flex items-center justify-between text-xs text-muted-foreground">
+                    <span>EBITDA: {summary?.matrices?.ebitda == null ? "No data" : formatCompactCurrency(summary.matrices.ebitda)}</span>
+                    <Badge variant="outline" className={marginBadge.className}>{marginBadge.label}</Badge>
+                  </div>
+                </div>
+              );
+            })()}
           </div>
         </div>
 
