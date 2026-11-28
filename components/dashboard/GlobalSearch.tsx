@@ -138,7 +138,7 @@ export function GlobalSearch({
           className="
             h-9
             w-full
-            lg:w-48
+            lg:w-36
             xl:w-64
             rounded-none
             border-border/60

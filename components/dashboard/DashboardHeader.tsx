@@ -355,7 +355,7 @@ export function DashboardHeader({
       <div className="px-3 sm:px-4 lg:px-6 xl:px-8">
         <div className="flex min-w-0 items-center justify-between gap-0 py-2 sm:h-20 sm:gap-2 sm:py-0">
           {/* LEFT SECTION: logo + module + top links */}
-          <div className="flex min-w-0 flex-1 items-center gap-1 sm:gap-3 lg:gap-8">
+          <div className="flex min-w-0 flex-1 items-center gap-1 sm:gap-3 lg:gap-4 xl:gap-8">
             {/* Mobile navigation is the primary route switcher below lg. */}
             <div className="shrink-0 lg:hidden">
               <Button
