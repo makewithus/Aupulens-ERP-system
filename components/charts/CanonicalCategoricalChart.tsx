@@ -8,6 +8,7 @@ import {
   CartesianGrid,
   ComposedChart,
   Line,
+  ReferenceLine,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -48,6 +49,58 @@ export interface CategoricalSeriesConfig {
   unit?: string;
 }
 
+export interface CanonicalChartStackConfig {
+  hasNegative: boolean;
+  stackOffset: "sign" | "none";
+  areaBaseValue: 0 | undefined;
+  seriesStackId: "s" | undefined;
+  showZeroReferenceLine: boolean;
+}
+
+const MONOCHROME_LINE_PALETTE = [
+  "var(--foreground)",
+  "#A3A3A3",
+  "#737373",
+  "#525252",
+] as const;
+
+export function resolveMonochromeLineStroke(seriesIndex: number): string {
+  return MONOCHROME_LINE_PALETTE[seriesIndex % MONOCHROME_LINE_PALETTE.length];
+}
+
+/** Resolve stacking and baseline settings so negative values render below zero without altering positive stacked charts. */
+export function resolveCanonicalChartStackConfig(
+  visibleData: Record<string, unknown>[],
+  activeSeries: Pick<CategoricalSeriesConfig, "key">[],
+  stackBars: boolean,
+): CanonicalChartStackConfig {
+  const hasNegative = visibleData.some((row) =>
+    activeSeries.some((s) => (Number(row[s.key]) || 0) < 0),
+  );
+  return {
+    hasNegative,
+    stackOffset: stackBars && hasNegative ? "sign" : "none",
+    areaBaseValue: !stackBars || hasNegative ? 0 : undefined,
+    seriesStackId: stackBars && activeSeries.length > 1 ? "s" : undefined,
+    showZeroReferenceLine: hasNegative,
+  };
+}
+
+/** Determine which categorical tick indices fit without overlap inside the current plot width. */
+export function computeVisibleTickIndices(total: number, plotWidth: number): Set<number> {
+  if (total <= 1) return new Set([0]);
+  const innerWidth = Math.max(240, plotWidth - Y_AXIS_W - 64);
+  const maxTicks = Math.min(total, Math.max(2, Math.floor(innerWidth / 88)));
+  if (total <= maxTicks) {
+    return new Set(Array.from({ length: total }, (_, i) => i));
+  }
+  const set = new Set<number>();
+  for (let s = 0; s < maxTicks; s++) {
+    set.add(Math.round((s * (total - 1)) / (maxTicks - 1)));
+  }
+  return set;
+}
+
 export interface CanonicalCategoricalChartProps {
   title?: string;
   subtitle?: string;
@@ -58,6 +111,7 @@ export interface CanonicalCategoricalChartProps {
   stackBars?: boolean;
   height?: number;
   metricLabel?: string;
+  metricAggregation?: "sum" | "avg";
   currencyPrefix?: string;
   unit?: string;
   loading?: boolean;
@@ -113,6 +167,7 @@ export function CanonicalCategoricalChart({
   stackBars = true,
   height = 420,
   metricLabel,
+  metricAggregation = "sum",
   currencyPrefix,
   unit = "",
   loading = false,
@@ -146,6 +201,20 @@ export function CanonicalCategoricalChart({
 
   const containerRef = useRef<HTMLDivElement>(null);
   const plotRef = useRef<HTMLDivElement>(null);
+  const [plotWidth, setPlotWidth] = useState(960);
+
+  useEffect(() => {
+    const el = plotRef.current;
+    if (!el) return;
+    const update = () => {
+      if (el.clientWidth > 0) setPlotWidth(el.clientWidth);
+    };
+    update();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   // Wheel zoom with native non-passive listener to prevent parent page scrolling
   useEffect(() => {
@@ -243,31 +312,28 @@ export function CanonicalCategoricalChart({
     return data.slice(start, end);
   }, [data, view]);
 
-  const visibleTickIndices = useMemo(() => {
-    const total = visibleData.length;
-    if (total <= 1) return new Set([0]);
-    // Allow at most 5-6 ticks across the container to prevent any label collisions
-    const maxTicks = Math.min(total, Math.max(2, Math.min(5, Math.floor(750 / 140))));
-    if (total <= maxTicks) {
-      return new Set(visibleData.map((_, i) => i));
-    }
-    const set = new Set<number>();
-    for (let s = 0; s < maxTicks; s++) {
-      set.add(Math.round((s * (total - 1)) / (maxTicks - 1)));
-    }
-    return set;
-  }, [visibleData.length]);
+  const visibleTickIndices = useMemo(
+    () => computeVisibleTickIndices(visibleData.length, plotWidth),
+    [visibleData.length, plotWidth],
+  );
 
-  // Window total volume
+  // Window total or average across visible rows
   const windowTotal = useMemo(() => {
-    return visibleData.reduce((acc, row) => {
+    if (visibleData.length === 0) return 0;
+    const sum = visibleData.reduce((acc, row) => {
       let rowSum = 0;
       for (const s of activeSeries) {
         rowSum += Number(row[s.key]) || 0;
       }
       return acc + rowSum;
     }, 0);
-  }, [visibleData, activeSeries]);
+    return metricAggregation === "avg" ? sum / visibleData.length : sum;
+  }, [visibleData, activeSeries, metricAggregation]);
+
+  const stackConfig = useMemo(
+    () => resolveCanonicalChartStackConfig(visibleData, activeSeries, stackBars),
+    [visibleData, activeSeries, stackBars],
+  );
 
   // Loading state
   if (loading) {
@@ -489,7 +555,8 @@ export function CanonicalCategoricalChart({
         <ResponsiveContainer width="100%" height="100%">
           <ComposedChart
             data={visibleData}
-            margin={{ top: 8, right: 28, bottom: 24, left: 28 }}
+            stackOffset={stackConfig.stackOffset}
+            margin={{ top: 8, right: 24, bottom: 24, left: 40 }}
             barCategoryGap={visibleData.length > 8 ? 2 : "20%"}
           >
             <defs>
@@ -509,15 +576,11 @@ export function CanonicalCategoricalChart({
               axisLine={false}
               interval={0}
               height={44}
+              padding={type === "bar" ? { left: 10, right: 10 } : { left: 32, right: 32 }}
               tick={(props: any) => {
-                const { x, y, payload, index, visibleTicksCount } = props;
+                const { x, y, payload, index } = props;
                 if (!payload || payload.value === undefined || payload.value === null) return null;
                 if (visibleTickIndices && !visibleTickIndices.has(index)) return null;
-                const total = typeof visibleTicksCount === "number" && visibleTicksCount > 0 ? visibleTicksCount : visibleData.length;
-                const isFirst = index === 0 && total > 1;
-                const isLast = index === total - 1 && total > 1;
-                const textAnchor = isFirst ? "start" : isLast ? "end" : "middle";
-                const dx = isFirst ? 4 : isLast ? -4 : 0;
                 let text = String(payload.value);
                 if (/^\d{4}-\d{2}-\d{2}$/.test(text)) {
                   try {
@@ -531,9 +594,9 @@ export function CanonicalCategoricalChart({
                 }
                 return (
                   <text
-                    x={x + dx}
-                    y={y + 14}
-                    textAnchor={textAnchor}
+                    x={x}
+                    y={y + 16}
+                    textAnchor="middle"
                     fill="var(--muted-foreground)"
                     fontSize={11}
                     fontFamily="var(--font-roboto-mono)"
@@ -557,6 +620,10 @@ export function CanonicalCategoricalChart({
               }}
               tickFormatter={(v: number) => compact.format(v)}
             />
+
+            {stackConfig.showZeroReferenceLine && (
+              <ReferenceLine y={0} stroke="var(--border)" strokeWidth={1} />
+            )}
 
             <Tooltip
               isAnimationActive={false}
@@ -595,7 +662,7 @@ export function CanonicalCategoricalChart({
             />
 
             {/* Type rendering */}
-            {activeSeries.map((s) => {
+            {activeSeries.map((s, seriesIndex) => {
               if (type === "area") {
                 return (
                   <g key={s.key}>
@@ -613,11 +680,12 @@ export function CanonicalCategoricalChart({
                       type="monotone"
                       dataKey={s.key}
                       name={s.name}
+                      baseValue={stackConfig.areaBaseValue}
                       stroke={s.color}
                       fill={`url(#cat-grad-${uid}-${s.key})`}
                       fillOpacity={1}
                       strokeWidth={1.5}
-                      stackId={activeSeries.length > 1 ? "s" : undefined}
+                      stackId={stackConfig.seriesStackId}
                       isAnimationActive={false}
                       dot={visibleData.length <= 3 ? { r: 5, fill: s.color, stroke: "var(--card)", strokeWidth: 2 } : false}
                       activeDot={{ r: 7 }}
@@ -626,16 +694,17 @@ export function CanonicalCategoricalChart({
                 );
               }
               if (type === "line") {
+                const lineStroke = resolveMonochromeLineStroke(seriesIndex);
                 return (
                   <Line
                     key={s.key}
-                    type="monotone"
+                    type="linear"
                     dataKey={s.key}
                     name={s.name}
-                    stroke={s.color}
-                    strokeWidth={2}
-                    dot={{ r: 3, fill: s.color }}
-                    activeDot={{ r: 5 }}
+                    stroke={lineStroke}
+                    strokeWidth={1.5}
+                    dot={visibleData.length <= 1 ? { r: 5, fill: lineStroke } : false}
+                    activeDot={{ r: 4, fill: "var(--background)", stroke: lineStroke }}
                     isAnimationActive={false}
                   />
                 );
@@ -646,7 +715,7 @@ export function CanonicalCategoricalChart({
                   dataKey={s.key}
                   name={s.name}
                   fill={s.color}
-                  stackId={stackBars && activeSeries.length > 1 ? "s" : undefined}
+                  stackId={stackConfig.seriesStackId}
                   maxBarSize={80}
                   isAnimationActive={false}
                 />

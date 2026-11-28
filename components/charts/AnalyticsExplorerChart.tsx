@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import {
-  Area, AreaChart, Bar, CartesianGrid, ComposedChart, Line, ResponsiveContainer, Tooltip, XAxis, YAxis,
+  Area, AreaChart, Bar, CartesianGrid, ComposedChart, Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from "recharts";
 import {
   addMonths, eachDayOfInterval, endOfMonth, endOfWeek, format, isSameDay, isSameMonth, isToday, startOfMonth, startOfWeek, subMonths, startOfDay,
@@ -53,6 +53,122 @@ const ALL = FLOW_MODULES.map((m) => m.key) as ModuleKey[];
 const Y_AXIS_W = 56; // keep in sync with <YAxis width>; used to map pointer x → plot fraction
 const compact = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
 const full = new Intl.NumberFormat("en-IN");
+
+function formatCurrencyValue(value: number, currencyPrefix = ""): string {
+  const formatted = full.format(Math.abs(value));
+  if (!currencyPrefix) return value < 0 ? `-${formatted}` : formatted;
+  return value < 0 ? `-${currencyPrefix} ${formatted}` : `${currencyPrefix} ${formatted}`;
+}
+
+export function resolveCustomSeries(
+  data?: FlowDataPoint[],
+  series?: Array<{ key: string; name: string; color: string }>,
+  metricLabel?: string,
+): Array<{ key: string; name: string; color: string }> {
+  if (series && series.length > 0) return series;
+  if (!data || data.length === 0) return [];
+  const sample = data[0];
+  // Only treat as multi-series cash/flow when outflow or net actually exists;
+  // single-series callers that pass `inflow` alongside `value` (e.g. CRM ROI/Revenue)
+  // must stay single-series instead of inventing empty Outflow/Net Flow rows.
+  if (sample.outflow !== undefined || sample.net !== undefined) {
+    const inferred: Array<{ key: string; name: string; color: string }> = [
+      { key: "inflow", name: "Inflow", color: "#8AE06C" },
+    ];
+    if (sample.outflow !== undefined) {
+      inferred.push({ key: "outflow", name: "Outflow", color: "#F56868" });
+    }
+    if (sample.net !== undefined) {
+      inferred.push({ key: "net", name: "Net Flow", color: "#6CADF5" });
+    }
+    return inferred;
+  }
+  return [
+    { key: "value", name: metricLabel || "Transactions", color: "#8AE06C" },
+  ];
+}
+
+export function isDerivedCashFlowSeries(series: ReadonlyArray<{ key: string }>): boolean {
+  const keys = new Set(series.map((s) => s.key));
+  return keys.has("inflow") && keys.has("net");
+}
+
+export function computeCustomBucketRow(
+  d: FlowDataPoint,
+  customSeries: ReadonlyArray<{ key: string }>,
+  existing?: { t: number; total: number; navActivity?: number; [key: string]: number | undefined },
+  bucketTimestamp = 0,
+): { t: number; total: number; navActivity?: number; [key: string]: number | undefined } {
+  const cashFlow = isDerivedCashFlowSeries(customSeries);
+  const row: { t: number; total: number; navActivity?: number; [key: string]: number | undefined } =
+    existing ?? { t: bucketTimestamp, total: 0, ...(cashFlow ? { navActivity: 0 } : {}) };
+  if (!existing) {
+    for (const s of customSeries) row[s.key] = 0;
+  }
+
+  let nonDerivedSum = 0;
+  for (const s of customSeries) {
+    let val = 0;
+    if (s.key === "value") {
+      val = Number(d.value ?? d.inflow ?? d.count ?? d.total ?? 0) || 0;
+    } else if (s.key === "inflow") {
+      val = Number(d.inflow ?? d.value ?? 0) || 0;
+    } else if (s.key === "outflow") {
+      val = Math.abs(Number(d.outflow ?? 0) || 0);
+    } else if (s.key === "net") {
+      const inf = Number(d.inflow ?? d.value ?? 0) || 0;
+      const out = Math.abs(Number(d.outflow ?? 0) || 0);
+      val = Number(d.net ?? (inf - out)) || 0;
+    } else if (d[s.key] !== undefined) {
+      val = Number(d[s.key]) || 0;
+    }
+    row[s.key] = (row[s.key] ?? 0) + val;
+    if (s.key !== "net") {
+      nonDerivedSum += val;
+    }
+  }
+
+  if (cashFlow) {
+    const inf = Number(row.inflow) || 0;
+    const out = Number(row.outflow) || 0;
+    row.net = inf - out;
+    row.total = row.net;
+    row.navActivity = inf + out;
+  } else {
+    const primaryVal = Number(d.value ?? d.inflow ?? d.count ?? d.total ?? nonDerivedSum) || 0;
+    if (!row.value && primaryVal) row.value = primaryVal;
+    if (!row.inflow && primaryVal) row.inflow = primaryVal;
+    row.total = (row.total ?? 0) + (nonDerivedSum !== 0 ? nonDerivedSum : primaryVal);
+  }
+  return row;
+}
+
+export function computeCustomWindowTotal(
+  visible: ReadonlyArray<Record<string, any>>,
+  customSeries: ReadonlyArray<{ key: string }>,
+  activeSeries: ReadonlyArray<{ key: string }>,
+): number {
+  const cashFlow = isDerivedCashFlowSeries(customSeries);
+  if (cashFlow) {
+    const activeKeys = new Set(activeSeries.map((s) => s.key));
+    const targetKey = activeKeys.has("inflow")
+      ? "inflow"
+      : activeKeys.has("outflow")
+      ? "outflow"
+      : "net";
+    return visible.reduce((acc, r) => acc + (Number(r[targetKey]) || 0), 0);
+  }
+  if (customSeries.length > 1) {
+    return visible.reduce((acc, r) => {
+      let rowSum = 0;
+      for (const s of activeSeries) {
+        rowSum += Number(r[s.key]) || 0;
+      }
+      return acc + rowSum;
+    }, 0);
+  }
+  return visible.reduce((acc, r) => acc + (Number(r.total) || 0), 0);
+}
 
 const PRESETS: { label: string; range: (end: number) => View }[] = [
   {
@@ -178,21 +294,14 @@ function AnalyticsExplorerChartInner({
   const isCustomData = !isDemo && Boolean(data && data.length > 0);
 
   // If custom data, calculate range and rows from real points
-  const customSeries = useMemo(() => {
-    if (series && series.length > 0) return series;
-    if (!data || data.length === 0) return [];
-    const sample = data[0];
-    if (sample.inflow !== undefined || sample.outflow !== undefined) {
-      return [
-        { key: "inflow", name: "Inflow", color: "#8AE06C" },
-        { key: "outflow", name: "Outflow", color: "#F56868" },
-        { key: "net", name: "Net Flow", color: "#6CADF5" },
-      ];
-    }
-    return [
-      { key: "value", name: metricLabel || "Transactions", color: "#8AE06C" },
-    ];
-  }, [data, metricLabel, series]);
+  const customSeries = useMemo(
+    () => resolveCustomSeries(data, series, metricLabel),
+    [data, metricLabel, series],
+  );
+  const isCashFlow = useMemo(
+    () => isCustomData && isDerivedCashFlowSeries(customSeries),
+    [isCustomData, customSeries],
+  );
 
   // Fallback mock dataset ONLY used if isDemo is explicitly true (for /ui-kit reference page)
   const ds = useMemo(() => (isDemo ? generateFlowDataset() : null), [isDemo]);
@@ -242,49 +351,20 @@ function AnalyticsExplorerChartInner({
   }, [defaultView]);
 
   // Aggregate rows
-  const rows: Array<{ t: number; total: number;[key: string]: any }> = useMemo(() => {
+  const rows: Array<{ t: number; total: number; navActivity?: number; [key: string]: any }> = useMemo(() => {
     if (isCustomData && data) {
       // 1. Accumulate real incoming data points into bucket map
-      const rawMap = new Map<number, { t: number; total: number;[key: string]: number }>();
+      const rawMap = new Map<number, { t: number; total: number; navActivity?: number; [key: string]: number | undefined }>();
       for (const d of data) {
         const rawT = new Date(d.date).getTime();
         if (isNaN(rawT)) continue;
         const bT = bucketStart(rawT, interval);
-        let row = rawMap.get(bT);
-        if (!row) {
-          row = { t: bT, total: 0 };
-          for (const s of customSeries) row[s.key] = 0;
-          rawMap.set(bT, row);
-        }
-
-        let itemTotal = 0;
-        for (const s of customSeries) {
-          let val = 0;
-          if (s.key === "value") {
-            val = Number(d.value ?? d.inflow ?? d.count ?? d.total ?? 0) || 0;
-          } else if (s.key === "inflow") {
-            val = Number(d.inflow ?? d.value ?? 0) || 0;
-          } else if (s.key === "outflow") {
-            val = Math.abs(Number(d.outflow ?? 0) || 0);
-          } else if (s.key === "net") {
-            const inf = Number(d.inflow ?? d.value ?? 0) || 0;
-            const out = Math.abs(Number(d.outflow ?? 0) || 0);
-            val = Number(d.net ?? (inf - out)) || 0;
-          } else if (d[s.key] !== undefined) {
-            val = Number(d[s.key]) || 0;
-          }
-          row[s.key] = (row[s.key] ?? 0) + val;
-          itemTotal += val;
-        }
-
-        const primaryVal = Number(d.value ?? d.inflow ?? d.count ?? d.total ?? itemTotal) || 0;
-        if (!row.value && primaryVal) row.value = primaryVal;
-        if (!row.inflow && primaryVal) row.inflow = primaryVal;
-        row.total = (row.total ?? 0) + (itemTotal > 0 ? itemTotal : primaryVal);
+        const row = computeCustomBucketRow(d, customSeries, rawMap.get(bT), bT);
+        rawMap.set(bT, row);
       }
 
       // 2. Generate continuous timeline from lo to hi so X-axis has uniform physical calendar spacing
-      const continuousRows: Array<{ t: number; total: number;[key: string]: any }> = [];
+      const continuousRows: Array<{ t: number; total: number; navActivity?: number; [key: string]: any }> = [];
       const startT = bucketStart(lo, interval);
       const endT = bucketStart(hi, interval);
 
@@ -300,7 +380,11 @@ function AnalyticsExplorerChartInner({
         if (existing) {
           continuousRows.push(existing);
         } else {
-          const emptyRow: { t: number; total: number;[key: string]: any } = { t, total: 0 };
+          const emptyRow: { t: number; total: number; navActivity?: number; [key: string]: any } = {
+            t,
+            total: 0,
+            ...(isCashFlow ? { navActivity: 0 } : {}),
+          };
           for (const s of customSeries) emptyRow[s.key] = 0;
           continuousRows.push(emptyRow);
         }
@@ -320,7 +404,7 @@ function AnalyticsExplorerChartInner({
       return aggregate(ds, interval, src, dst, showBy);
     }
     return [];
-  }, [isCustomData, data, customSeries, ds, interval, src, dst, showBy, lo, hi]);
+  }, [isCustomData, isCashFlow, data, customSeries, ds, interval, src, dst, showBy, lo, hi]);
 
   const first = bucketStart(view.from, interval);
   const visible = useMemo(() => rows.filter((r) => r.t >= first && r.t <= view.to), [rows, first, view.to]);
@@ -333,17 +417,21 @@ function AnalyticsExplorerChartInner({
   }, [isCustomData, customSeries, hiddenKeys, showBy, src, dst]);
 
   const windowTotal: number = useMemo(() => {
-    return visible.reduce((acc: number, r) => {
-      if (isCustomData && customSeries.length > 1) {
-        let rowSum = 0;
-        for (const s of stacked) {
-          rowSum += Number(r[s.key]) || 0;
-        }
-        return acc + rowSum;
-      }
-      return acc + (r.total || 0);
-    }, 0);
-  }, [visible, isCustomData, customSeries.length, stacked]);
+    if (isCustomData) {
+      return computeCustomWindowTotal(visible, customSeries, stacked);
+    }
+    return visible.reduce((acc: number, r) => acc + (r.total || 0), 0);
+  }, [visible, isCustomData, customSeries, stacked]);
+
+  const hasNegative = useMemo(
+    () =>
+      visible.some(
+        (r) =>
+          stacked.some((s) => (Number(r[s.key]) || 0) < 0) ||
+          (!isCustomData && (Number(r.total) || 0) < 0),
+      ),
+    [visible, stacked, isCustomData],
+  );
 
   const ticks = useMemo(() => axisLabels(visible, view), [visible, view]);
   const min = minSpan(interval);
@@ -519,7 +607,10 @@ function AnalyticsExplorerChartInner({
                         isHidden ? "opacity-30 line-through text-muted-foreground" : "text-foreground hover:opacity-80"
                       )}
                     >
-                      <span className="h-2.5 w-2.5" style={{ background: m.color }} />
+                      <span
+                        className="h-2.5 w-2.5"
+                        style={{ background: type === "line" && customSeries.length === 1 ? "var(--foreground)" : m.color }}
+                      />
                       {m.name}
                     </button>
                   );
@@ -531,7 +622,7 @@ function AnalyticsExplorerChartInner({
         <div className="flex shrink-0 items-center gap-3 whitespace-nowrap">
           <span className="text-muted-foreground">{metricLabel || "Total Volume"}</span>
           <span className="h-4 w-px bg-border" />
-          <span className="font-medium">{currencyPrefix ? `${currencyPrefix} ` : ""}{full.format(windowTotal)}</span>
+          <span className="font-medium">{formatCurrencyValue(windowTotal, currencyPrefix)}</span>
         </div>
       </div>
 
@@ -551,7 +642,12 @@ function AnalyticsExplorerChartInner({
         className="h-[420px] cursor-grab touch-none select-none overscroll-contain px-2 pt-4 outline-none focus-visible:ring-1 focus-visible:ring-ring active:cursor-grabbing sm:px-4"
       >
         <ResponsiveContainer width="100%" height="100%">
-          <ComposedChart data={visible} margin={{ top: 8, right: 24, bottom: 16, left: 24 }} barCategoryGap={visible.length > 60 ? 1 : "20%"}>
+          <ComposedChart
+            data={visible}
+            stackOffset={type === "bar" && (isCashFlow || hasNegative) ? "sign" : "none"}
+            margin={{ top: 8, right: 24, bottom: 16, left: 24 }}
+            barCategoryGap={visible.length > 60 ? 1 : "20%"}
+          >
             <CartesianGrid stroke="var(--border)" strokeDasharray="2 4" vertical={false} />
             <XAxis
               dataKey="t"
@@ -588,32 +684,67 @@ function AnalyticsExplorerChartInner({
               tick={{ fill: "var(--muted-foreground)", fontSize: 12, fontFamily: "var(--font-roboto-mono)" }}
               tickFormatter={(v: number) => compact.format(v)}
             />
+            {(hasNegative || isCashFlow) && (
+              <ReferenceLine y={0} stroke="var(--border)" strokeWidth={1} />
+            )}
             <Tooltip
               isAnimationActive={false}
               cursor={type === "line" ? { stroke: "var(--muted-foreground)", strokeWidth: 1 } : { fill: "var(--muted)", opacity: 0.4 }}
               content={({ active, payload }) => active && payload?.length
-                ? <FlowTooltip row={payload[0].payload} interval={interval} series={stacked} showBy={showBy} isCustomData={isCustomData} currencyPrefix={currencyPrefix} /> : null}
+                ? <FlowTooltip row={payload[0].payload} interval={interval} series={stacked} showBy={showBy} isCustomData={isCustomData} isCashFlow={isCashFlow} currencyPrefix={currencyPrefix} /> : null}
             />
-            {type === "bar" && stacked.map((m) => (
-              <Bar key={m.key} dataKey={m.key} stackId="s" fill={m.color} isAnimationActive={false} maxBarSize={120} />
-            ))}
-            {type === "area" && stacked.map((m) => (
-              <Area
-                key={m.key}
-                dataKey={m.key}
-                stackId="s"
-                type="monotone"
-                stroke={m.color}
-                fill={m.color}
-                fillOpacity={0.35}
-                strokeWidth={1}
-                isAnimationActive={false}
-                dot={visible.length <= 1 ? { r: 5, fill: m.color } : false}
-              />
-            ))}
+            {type === "bar" && (
+              stacked.map((m) => (
+                <Bar
+                  key={m.key}
+                  dataKey={m.key}
+                  name={m.name}
+                  stackId="s"
+                  fill={m.color}
+                  isAnimationActive={false}
+                  maxBarSize={120}
+                />
+              ))
+            )}
+            {type === "area" && (
+              isCashFlow ? (
+                stacked.map((m) => (
+                  <Area
+                    key={m.key}
+                    dataKey={m.key}
+                    name={m.name}
+                    baseValue={0}
+                    type="monotone"
+                    stroke={m.color}
+                    fill={m.color}
+                    fillOpacity={m.key === "outflow" ? 0.22 : m.key === "net" ? 0.25 : 0.3}
+                    strokeWidth={1.25}
+                    isAnimationActive={false}
+                    dot={visible.length <= 1 ? { r: 4, fill: m.color } : false}
+                    activeDot={{ r: 4, fill: "var(--background)", stroke: m.color }}
+                  />
+                ))
+              ) : (
+                stacked.map((m) => (
+                  <Area
+                    key={m.key}
+                    dataKey={m.key}
+                    stackId="s"
+                    type="monotone"
+                    stroke={m.color}
+                    fill={m.color}
+                    fillOpacity={0.35}
+                    strokeWidth={1}
+                    isAnimationActive={false}
+                    dot={visible.length <= 1 ? { r: 5, fill: m.color } : false}
+                  />
+                ))
+              )
+            )}
             {type === "line" && (
               <Line
-                dataKey="total"
+                dataKey={isCustomData && stacked.length === 1 ? stacked[0].key : "total"}
+                name={isCustomData && stacked.length === 1 ? stacked[0].name : metricLabel || "Total"}
                 type="linear"
                 stroke="var(--foreground)"
                 strokeWidth={1.5}
@@ -640,7 +771,7 @@ function AnalyticsExplorerChartInner({
           Scroll to zoom · drag or ←/→ to move · Shift+scroll to pan · double-click to reset
         </p>
       </div>
-      <Navigator rows={rows} view={view} lo={lo} hi={hi} onChange={(v) => setView(clampView(v, lo, hi, min))} />
+      <Navigator rows={rows} view={view} lo={lo} hi={hi} dataKey={isCashFlow ? "navActivity" : "total"} onChange={(v) => setView(clampView(v, lo, hi, min))} />
     </div>
   );
 }
@@ -726,23 +857,25 @@ function axisLabels(rows: { t: number }[], view: View): Map<number, string> {
   return result;
 }
 
-function FlowTooltip({ row, interval, series, showBy, isCustomData, currencyPrefix = "₹" }: {
-  row: Record<string, number>; interval: Interval; series: readonly { key: string; name: string; color: string }[]; showBy: ShowBy; isCustomData?: boolean; currencyPrefix?: string;
+function FlowTooltip({ row, interval, series, showBy, isCustomData, isCashFlow, currencyPrefix = "₹" }: {
+  row: Record<string, number>; interval: Interval; series: readonly { key: string; name: string; color: string }[]; showBy: ShowBy; isCustomData?: boolean; isCashFlow?: boolean; currencyPrefix?: string;
 }) {
   const label = interval === "month" ? format(row.t, "MMMM yyyy") : interval === "week" ? `Week of ${format(row.t, "d MMMM yyyy")}` : format(row.t, "d MMMM yyyy");
   return (
     <div className="min-w-[240px] border border-border bg-card px-4 py-3 font-mono text-[13px] text-card-foreground">
       <p className="mb-2 text-muted-foreground">{label}</p>
-      <div className="flex justify-between gap-6">
-        <span className="flex items-center gap-2 text-muted-foreground"><span className="h-2.5 w-2.5 bg-foreground" />Total:</span>
-        <span className="tabular-nums">{currencyPrefix ? `${currencyPrefix} ` : ""}{full.format(row.total)}</span>
-      </div>
+      {!isCashFlow && (
+        <div className="flex justify-between gap-6">
+          <span className="flex items-center gap-2 text-muted-foreground"><span className="h-2.5 w-2.5 bg-foreground" />Total:</span>
+          <span className="tabular-nums">{formatCurrencyValue(Number(row.total) || 0, currencyPrefix)}</span>
+        </div>
+      )}
       {!isCustomData && <p className="mb-1 mt-2">{showBy === "source" ? "Source modules:" : "Destination modules:"}</p>}
       <ul className="mt-2 space-y-1">
         {series.map((m) => (
           <li key={m.key} className="flex justify-between gap-6">
             <span className="flex items-center gap-2 text-muted-foreground"><span className="h-2.5 w-2.5" style={{ background: m.color }} />{m.name}:</span>
-            <span className="tabular-nums">{row[m.key] !== undefined ? `${currencyPrefix ? `${currencyPrefix} ` : ""}${full.format(row[m.key])}` : "-"}</span>
+            <span className="tabular-nums">{row[m.key] !== undefined ? formatCurrencyValue(Number(row[m.key]) || 0, currencyPrefix) : "-"}</span>
           </li>
         ))}
       </ul>
@@ -831,7 +964,7 @@ function NavButton({ label, onClick, children }: { label: string; onClick: () =>
 }
 
 /** Overview strip of the full history with a draggable / resizable window, like a stock-chart navigator. */
-function Navigator({ rows, view, lo, hi, onChange }: { rows: { t: number; total: number }[]; view: View; lo: number; hi: number; onChange: (v: View) => void }) {
+function Navigator({ rows, view, lo, hi, dataKey = "total", onChange }: { rows: { t: number; total: number; [key: string]: any }[]; view: View; lo: number; hi: number; dataKey?: string; onChange: (v: View) => void }) {
   const range = hi - lo || 1;
   const left = ((view.from - lo) / range) * 100;
   const width = Math.max(((view.to - view.from) / range) * 100, 0.5);
@@ -869,7 +1002,7 @@ function Navigator({ rows, view, lo, hi, onChange }: { rows: { t: number; total:
       >
         <ResponsiveContainer width="100%" height="100%">
           <AreaChart data={rows} margin={{ top: 4, right: 0, bottom: 0, left: 0 }}>
-            <Area dataKey="total" type="linear" stroke="var(--muted-foreground)" fill="var(--muted-foreground)" fillOpacity={0.15} strokeWidth={1} isAnimationActive={false} />
+            <Area dataKey={dataKey} type="linear" stroke="var(--muted-foreground)" fill="var(--muted-foreground)" fillOpacity={0.15} strokeWidth={1} isAnimationActive={false} />
           </AreaChart>
         </ResponsiveContainer>
         <div data-role="move" className="absolute inset-y-0 cursor-grab border-x border-foreground/60 bg-foreground/10 active:cursor-grabbing" style={{ left: `${left}%`, width: `${width}%` }}>
