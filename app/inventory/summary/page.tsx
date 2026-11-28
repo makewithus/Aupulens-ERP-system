@@ -97,7 +97,7 @@ export default function InventorySummaryPage() {
       dashboardTitle="Inventory Dashboard"
       pageName="Inventory Summary"
       breadcrumbs={[
-        { label: "Dashboard", href: "/inventory/summary" },
+        { label: "Dashboard", href: "/inventory/dashboard" },
         { label: "Summary" },
       ]}
       userName={session?.user?.name || ""}

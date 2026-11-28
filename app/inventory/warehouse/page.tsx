@@ -183,7 +183,7 @@ function WarehousePageInner() {
       dashboardTitle="Inventory Dashboard"
       pageName="Warehouses"
       breadcrumbs={[
-        { label: "Dashboard", href: "/inventory/summary" },
+        { label: "Dashboard", href: "/inventory/dashboard" },
         { label: "Warehouses" },
       ]}
       userName={session?.user?.name || "User"}

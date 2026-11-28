@@ -524,7 +524,7 @@ function OrdersPageInner() {
       dashboardTitle="Inventory Dashboard"
       pageName="Order Fulfillment"
       breadcrumbs={[
-        { label: "Dashboard", href: "/inventory/summary" },
+        { label: "Dashboard", href: "/inventory/dashboard" },
         { label: "Orders" },
       ]}
       profilePath="/inventory/profile"

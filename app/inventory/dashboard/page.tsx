@@ -28,7 +28,9 @@ import {
   ArrowLeftRight,
   Boxes,
 } from "lucide-react";
-import { businessDate } from "@/lib/accounting/reportDate";
+import { buildStockMoveThroughput, STOCK_MOVE_THROUGHPUT_SERIES } from "@/lib/inventory/stockMoveThroughput";
+import { buildInventoryCategoryDonuts } from "@/lib/inventory/categoryDonut";
+import { computeSkuStockRate, selectInventoryStockItems } from "@/lib/inventory/stockFallback";
 import { CanonicalDonutChart } from "@/components/charts/CanonicalDonutChart";
 import { useThemeStore } from "@/store/themeStore";
 import { BRAND_ACCENT_PALETTE } from "@/lib/constants/brandColors";
@@ -50,11 +52,22 @@ export default function InventoryDashboardPage() {
   const [isLoading, setIsLoading] = useState(true);
 
   // Live Module Parameters for Inventory
-  const [stats, setStats] = useState({
+  const [stats, setStats] = useState<{
+    totalValuation: number;
+    valuationChange: number;
+    activeSKUs: number;
+    skuStockRate: number | null;
+    warehouseCapacity: number;
+    lowStockCount: number;
+    outOfStockCount: number;
+    stockTurnoverRatio: number;
+    inboundToday: number;
+    outboundToday: number;
+  }>({
     totalValuation: 0,
     valuationChange: 0,
     activeSKUs: 0,
-    skuStockRate: 0,
+    skuStockRate: null,
     warehouseCapacity: 0,
     lowStockCount: 0,
     outOfStockCount: 0,
@@ -106,7 +119,7 @@ export default function InventoryDashboardPage() {
             lowStockCount: lowStock,
             inboundToday: s.operations?.receipts || 0,
             outboundToday: s.operations?.deliveries || 0,
-            skuStockRate: totalItems > 0 ? Math.round(((totalItems - lowStock) / totalItems) * 100) : 100,
+            skuStockRate: computeSkuStockRate(totalItems, lowStock),
           }));
         }
 
@@ -158,17 +171,11 @@ export default function InventoryDashboardPage() {
           );
         }
 
-        // 5. Category valuation breakdown (computed from real catalog stock items if available)
+        // 5. Category valuation breakdown (exclusively from canonical Product + Stock catalog items)
         if (stockRes.status === "fulfilled" && stockRes.value) {
-          const items = Array.isArray(stockRes.value) ? stockRes.value : stockRes.value.items || [];
+          const items = selectInventoryStockItems(stockRes.value);
           if (items.length > 0) {
-            const catMap = new Map<string, number>();
-            for (const item of items) {
-              const cat = typeof item.category === "string" ? item.category : (item.category?.name || "General");
-              const val = Number(item.totalValue || ((item.quantity || 0) * (item.unitCost || 0))) || 0;
-              catMap.set(cat, (catMap.get(cat) || 0) + val);
-            }
-            setValuationByCategory(Array.from(catMap.entries()).map(([name, value]) => ({ name, value })));
+            setValuationByCategory(buildInventoryCategoryDonuts(items).valuationSlices);
           } else {
             setValuationByCategory([]);
           }
@@ -185,24 +192,10 @@ export default function InventoryDashboardPage() {
     return () => { isMounted = false; };
   }, []);
 
-  const dailyThroughputData = useMemo(() => {
-    if (!stockMoves || stockMoves.length === 0) return [];
-    const countsByDate = new Map<string, number>();
-    for (const move of stockMoves) {
-      const d = move.scheduledDate || move.createdAt;
-      if (!d) continue;
-      const dateStr = businessDate(d);
-      if (!dateStr) continue;
-      const totalUnits = Array.isArray(move.lines)
-        ? move.lines.reduce((s: number, l: any) => s + (l.demand || l.quantity || 1), 0)
-        : 1;
-      countsByDate.set(dateStr, (countsByDate.get(dateStr) || 0) + totalUnits);
-    }
-    return Array.from(countsByDate.entries()).map(([date, count]) => ({
-      date,
-      count,
-    }));
-  }, [stockMoves]);
+  const dailyThroughputData = useMemo(
+    () => buildStockMoveThroughput(stockMoves),
+    [stockMoves],
+  );
 
   const formatCurrency = (val: number) => {
     return new Intl.NumberFormat("en-IN", {
@@ -289,7 +282,7 @@ export default function InventoryDashboardPage() {
                 title="Active SKU Catalog"
                 value={stats.activeSKUs.toLocaleString()}
                 icon={Boxes}
-                subtitle={`${stats.skuStockRate}% fulfillment rate`}
+                subtitle={stats.skuStockRate == null ? "No catalog SKUs" : `${stats.skuStockRate}% fulfillment rate`}
                 accentColor="primary"
               />
             </div>
@@ -339,7 +332,8 @@ export default function InventoryDashboardPage() {
 
           <AnalyticsExplorerChart
             defaultType="area"
-            data={dailyThroughputData.map((d) => ({ date: d.date, value: d.count }))}
+            data={dailyThroughputData}
+            series={[...STOCK_MOVE_THROUGHPUT_SERIES]}
             metricLabel="Stock Units Moved"
             currencyPrefix=""
             loading={isLoading && dailyThroughputData.length === 0}
@@ -366,6 +360,7 @@ export default function InventoryDashboardPage() {
                     data={valuationByCategory}
                     totalLabel="Valuation"
                     currencyPrefix="₹"
+                    maxSlices={5}
                     layout="stacked"
                   />
                 ) : (

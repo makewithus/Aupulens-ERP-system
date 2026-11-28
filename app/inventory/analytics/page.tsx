@@ -16,6 +16,11 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { ArrowLeft, RefreshCw } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { businessDate } from '@/lib/accounting/reportDate';
+import { buildStockMoveThroughput, STOCK_MOVE_THROUGHPUT_SERIES } from '@/lib/inventory/stockMoveThroughput';
+import { selectInventoryStockItems } from '@/lib/inventory/stockFallback';
+import { buildInventoryCategoryDonuts } from '@/lib/inventory/categoryDonut';
+import { buildStockByWarehouseData, buildWarehouseFilterNames } from '@/lib/inventory/warehouseStockView';
+import { normalizeWarehouseName } from '@/lib/inventory/warehouseNormalization';
 import { StatCard } from '@/components/admin/StatCard';
 import { ActivePulse } from '@/components/admin/graphics/ActivePulse';
 import { UsersGraph } from '@/components/admin/graphics/UsersGraph';
@@ -47,6 +52,7 @@ interface Warehouse {
 
 interface StockItem {
   _id: string;
+  productId?: string;
   itemCode: string;
   name: string;
   category: string;
@@ -119,7 +125,7 @@ export default function InventoryAnalyticsPage() {
       }
       if (stockRes.ok) {
         const data = await stockRes.json();
-        setStockItems(data.items || []);
+        setStockItems(selectInventoryStockItems(data));
       }
       if (batchRes.ok) {
         const data = await batchRes.json();
@@ -153,7 +159,7 @@ export default function InventoryAnalyticsPage() {
   const filteredStockItems = useMemo(() => {
     return selectedWarehouse === 'all' 
       ? (stockItems || []) 
-      : (stockItems || []).filter(item => item?.warehouse === selectedWarehouse);
+      : (stockItems || []).filter(item => normalizeWarehouseName(item?.warehouse) === selectedWarehouse);
   }, [stockItems, selectedWarehouse]);
   
   const filteredBatches = useMemo(() => {
@@ -179,45 +185,22 @@ export default function InventoryAnalyticsPage() {
     }));
   }, [warehouses]);
 
-  // Stock Levels by Warehouse (Composed Chart)
-  const stockByWarehouseData = useMemo(() => {
-    return (warehouses || []).map(wh => {
-      const whStock = (stockItems || []).filter(item => item?.warehouse === wh.name);
-      return {
-        warehouse: wh.name,
-        totalItems: whStock.length,
-        totalQuantity: whStock.reduce((sum, item) => sum + (item.quantity || 0), 0),
-        totalValue: Math.round(whStock.reduce((sum, item) => sum + (item.totalValue || 0), 0) / 1000), // In thousands
-      };
-    });
-  }, [warehouses, stockItems]);
+  const availableWarehouseNames = useMemo(
+    () => buildWarehouseFilterNames(warehouses, stockItems),
+    [warehouses, stockItems],
+  );
 
-  // Stock by Category (Pie Chart)
-  const categoryData = useMemo(() => {
-    return filteredStockItems.reduce((acc, item) => {
-      const existing = acc.find(c => c.name === item.category);
-      if (existing) {
-        existing.value += item.quantity || 0;
-        existing.count += 1;
-      } else {
-        acc.push({ name: item.category || 'Other', value: item.quantity || 0, count: 1 });
-      }
-      return acc;
-    }, [] as { name: string; value: number; count: number }[]);
-  }, [filteredStockItems]);
+  // Stock Levels by Warehouse (Canonical Product + Stock across configured & Main Warehouse)
+  const stockByWarehouseData = useMemo(
+    () => buildStockByWarehouseData(warehouses, stockItems),
+    [warehouses, stockItems],
+  );
 
-  // Inventory Value Distribution (Pie Chart)
-  const valueDistributionData = useMemo(() => {
-    return filteredStockItems.reduce((acc, item) => {
-      const existing = acc.find(c => c.name === item.category);
-      if (existing) {
-        existing.value += Math.round(item.totalValue || 0);
-      } else {
-        acc.push({ name: item.category || 'Other', value: Math.round(item.totalValue || 0) });
-      }
-      return acc;
-    }, [] as { name: string; value: number }[]);
-  }, [filteredStockItems]);
+  // Stock & Value by Category (consistent category colors, signed sums, positive-only donut slices)
+  const { quantitySlices: categoryData, valuationSlices: valueDistributionData } = useMemo(
+    () => buildInventoryCategoryDonuts(filteredStockItems),
+    [filteredStockItems],
+  );
 
   // Order Status Distribution (display full lifecycle progression)
   const orderStatusData = useMemo(() => {
@@ -266,36 +249,44 @@ export default function InventoryAnalyticsPage() {
     });
   }, [filteredOrders]);
 
-  // Real Daily Throughput Data (consistent with Inventory Operational Dashboard)
-  const dailyThroughputData = useMemo(() => {
-    if (!stockMoves || stockMoves.length === 0) return [];
-    const countsByDate = new Map<string, number>();
-    for (const move of stockMoves) {
-      const d = move.scheduledDate || move.createdAt;
-      if (!d) continue;
-      const dateStr = businessDate(d);
-      if (!dateStr) continue;
-      const totalUnits = Array.isArray(move.lines)
-        ? move.lines.reduce((s: number, l: any) => s + (l.demand || l.quantity || 1), 0)
-        : 1;
-      countsByDate.set(dateStr, (countsByDate.get(dateStr) || 0) + totalUnits);
-    }
-    return Array.from(countsByDate.entries())
-      .map(([date, count]) => ({ date, count }))
-      .sort((a, b) => a.date.localeCompare(b.date));
-  }, [stockMoves]);
+  // Real Daily Throughput Data (executed moves, scoped to selectedWarehouse, broken out by moveType)
+  const dailyThroughputData = useMemo(
+    () => buildStockMoveThroughput(stockMoves, selectedWarehouse),
+    [stockMoves, selectedWarehouse],
+  );
 
-  // Top Items by Quantity (Bar Chart)
+  // Deduplicated unique SKUs for signed KPIs and positive-only Top 10 presentation
+  const uniqueStockItems = useMemo(() => {
+    const byKey = new Map<string, { name: string; quantity: number; totalValue: number }>();
+    for (const item of filteredStockItems) {
+      const key = item.productId || item.itemCode || item.name;
+      const existing = byKey.get(key);
+      if (existing) {
+        existing.quantity += Number(item.quantity) || 0;
+        existing.totalValue += Number(item.totalValue) || 0;
+      } else {
+        byKey.set(key, {
+          name: item.name,
+          quantity: Number(item.quantity) || 0,
+          totalValue: Number(item.totalValue) || 0,
+        });
+      }
+    }
+    return Array.from(byKey.values());
+  }, [filteredStockItems]);
+
+  // Top Items by Quantity (Positive-only chart presentation)
   const topItemsData = useMemo(() => {
-    return [...filteredStockItems]
-      .sort((a, b) => (b.quantity || 0) - (a.quantity || 0))
+    return uniqueStockItems
+      .filter((item) => item.quantity > 0)
+      .sort((a, b) => b.quantity - a.quantity)
       .slice(0, 10)
       .map(item => ({
         name: item.name,
-        quantity: item.quantity || 0,
-        value: Math.round((item.totalValue || 0) / 1000), // In thousands
+        quantity: item.quantity,
+        value: Math.round(item.totalValue / 1000), // In thousands
       }));
-  }, [filteredStockItems]);
+  }, [uniqueStockItems]);
 
   // Warehouse Performance (Composed Chart)
   const warehousePerformanceData = useMemo(() => {
@@ -320,7 +311,7 @@ export default function InventoryAnalyticsPage() {
         dashboardTitle="Inventory Dashboard"
         pageName="Analytics & Visualization"
         breadcrumbs={[
-          { label: 'Dashboard', href: '/inventory/summary' },
+          { label: 'Dashboard', href: '/inventory/dashboard' },
           { label: 'Analytics' }
         ]}
         userName={session?.user?.name || ''}
@@ -341,7 +332,7 @@ export default function InventoryAnalyticsPage() {
       dashboardTitle="Inventory Dashboard"
       pageName="Analytics & Visualization"
       breadcrumbs={[
-        { label: 'Dashboard', href: '/inventory/summary' },
+        { label: 'Dashboard', href: '/inventory/dashboard' },
         { label: 'Analytics' }
       ]}
       userName={session?.user?.name || ''}
@@ -368,7 +359,7 @@ export default function InventoryAnalyticsPage() {
               variant="outline"
               size="sm"
             >
-              <Link href="/inventory/summary">
+              <Link href="/inventory/dashboard">
                 <ArrowLeft className="mr-1.5 h-4 w-4" />
                 Back to Dashboard
               </Link>
@@ -395,8 +386,8 @@ export default function InventoryAnalyticsPage() {
 
           <StatCard
             title="Total Stock Items"
-            value={filteredStockItems.length}
-            subtitle={`${filteredStockItems.reduce((sum, item) => sum + (item.quantity || 0), 0).toLocaleString()} units`}
+            value={uniqueStockItems.length}
+            subtitle={uniqueStockItems.length === 0 ? 'No catalog SKUs' : `${uniqueStockItems.reduce((sum, item) => sum + item.quantity, 0).toLocaleString()} units`}
             visual={<UsersGraph />}
           />
 
@@ -409,8 +400,8 @@ export default function InventoryAnalyticsPage() {
 
           <StatCard
             title="Inventory Value"
-            value={`₹${(filteredStockItems.reduce((sum, item) => sum + (item.totalValue || 0), 0) / 1000).toFixed(1)}K`}
-            subtitle={`Across ${filteredStockItems.length} items`}
+            value={`₹${(uniqueStockItems.reduce((sum, item) => sum + item.totalValue, 0) / 1000).toFixed(1)}K`}
+            subtitle={uniqueStockItems.length === 0 ? 'No inventory data' : `Across ${uniqueStockItems.length} items`}
             visual={<UsersGraph />}
           />
         </div>
@@ -433,9 +424,9 @@ export default function InventoryAnalyticsPage() {
                 </SelectTrigger>
                 <SelectContent className="rounded-none">
                   <SelectItem value="all" className="rounded-none">All Warehouses</SelectItem>
-                  {warehouses.map(wh => (
-                    <SelectItem key={wh._id} value={wh.name} className="rounded-none">
-                      {wh.name}
+                  {availableWarehouseNames.map(whName => (
+                    <SelectItem key={whName} value={whName} className="rounded-none">
+                      {whName}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -445,7 +436,8 @@ export default function InventoryAnalyticsPage() {
 
           <AnalyticsExplorerChart
             defaultType="area"
-            data={dailyThroughputData.map((d) => ({ date: d.date, value: d.count }))}
+            data={dailyThroughputData}
+            series={[...STOCK_MOVE_THROUGHPUT_SERIES]}
             metricLabel="Stock Units Moved"
             currencyPrefix=""
             loading={isLoading && dailyThroughputData.length === 0}
@@ -460,8 +452,9 @@ export default function InventoryAnalyticsPage() {
           data={warehouseUtilizationData}
           xAxisKey="warehouse"
           series={[{ key: "utilization", name: "Utilization", color: "#6CADF5", unit: "%" }]}
-          defaultType="area"
+          defaultType="bar"
           metricLabel="Avg Utilization"
+          metricAggregation="avg"
           unit="%"
           emptyMessage="No Warehouse Utilization Data"
         />
@@ -477,9 +470,9 @@ export default function InventoryAnalyticsPage() {
             { key: "totalQuantity", name: "Total Quantity", color: "#8AE06C", unit: " units" },
             { key: "totalValue", name: "Valuation", color: "#F1DF38", unit: " ₹K" },
           ]}
-          defaultType="area"
+          defaultType="bar"
           metricLabel="Stock Total"
-          emptyMessage="No Stock Levels Data"
+          emptyMessage="No inventory data"
         />
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -556,7 +549,7 @@ export default function InventoryAnalyticsPage() {
             { key: "quantity", name: "Quantity", color: "#6CADF5", unit: " units" },
             { key: "value", name: "Valuation", color: "#F1DF38", unit: " ₹K" },
           ]}
-          defaultType="area"
+          defaultType="bar"
           metricLabel="Top SKUs Total"
           emptyMessage="No Top Items Data"
         />
@@ -581,7 +574,7 @@ export default function InventoryAnalyticsPage() {
             data={batchStatusData}
             xAxisKey="status"
             series={[{ key: "count", name: "Batches", color: "#8AE06C", unit: " batches" }]}
-            defaultType="area"
+            defaultType="bar"
             metricLabel="Total Batches"
             emptyMessage="No Batch Status Data"
           />
@@ -598,7 +591,7 @@ export default function InventoryAnalyticsPage() {
             { key: "batches", name: "Batches", color: "#8AE06C", unit: " batches" },
             { key: "utilization", name: "Utilization", color: "#F1DF38", unit: "%" },
           ]}
-          defaultType="area"
+          defaultType="bar"
           metricLabel="Performance Total"
           emptyMessage="No Warehouse Performance Data"
         />

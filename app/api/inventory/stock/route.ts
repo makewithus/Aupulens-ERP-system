@@ -8,6 +8,11 @@ import Product from "@/models/inventory/Product"; // Ensure Product model is reg
 import Warehouse from "@/models/inventory/Warehouse";
 import { checkNegativeStockGuard } from "@/lib/inventory/stockGuard";
 import { EFFECTIVE_QUANTITY, NOT_RESERVED } from "@/lib/inventory/stockQuantity";
+import {
+  DEFAULT_WAREHOUSE_NAME,
+  mergeWarehouseStockRows,
+  NORMALIZED_WAREHOUSE_EXPR,
+} from "@/lib/inventory/warehouseNormalization";
 
 export async function GET(req: Request) {
   try {
@@ -36,16 +41,112 @@ export async function GET(req: Request) {
     // { "prodId": 50, ... }
     const stockMap: Record<string, number> = {};
     stockLevels.forEach((item) => {
-      stockMap[item._id.toString()] = item.totalQuantity;
+      if (item._id) {
+        stockMap[item._id.toString()] = item.totalQuantity;
+      }
     });
 
-    // Also retrieve InventoryItem records for analytical dashboards
+    // Aggregate warehouse breakdown + catalog products for consistent Stock Tracking & Analytics
     const InventoryItem = (await import("@/models/inventory/InventoryItem")).default;
-    const items = await InventoryItem.find({ tenantId }).lean();
+    const [items, products, stockByWarehouse] = await Promise.all([
+      InventoryItem.find({ tenantId }).lean(),
+      Product.find({ tenantId }).lean(),
+      Stock.aggregate([
+        { $match: { tenantId, ...NOT_RESERVED } },
+        {
+          $addFields: {
+            normalizedWarehouse: NORMALIZED_WAREHOUSE_EXPR,
+          },
+        },
+        {
+          $group: {
+            _id: {
+              product: "$product",
+              warehouse: "$normalizedWarehouse",
+            },
+            quantity: { $sum: EFFECTIVE_QUANTITY },
+          },
+        },
+      ]),
+    ]);
+
+    const invByCode = new Map<string, any>();
+    for (const inv of items as any[]) {
+      if (inv.itemCode) invByCode.set(String(inv.itemCode), inv);
+    }
+
+    const whRowsByProduct = mergeWarehouseStockRows(stockByWarehouse as any[]);
+
+    const TYPE_LABELS: Record<string, string> = {
+      consu: "Consumable",
+      combo: "Combo",
+      storable: "Storable",
+    };
+
+    const catalogItems: Array<{
+      _id: string;
+      productId: string;
+      itemCode: string;
+      name: string;
+      category: string;
+      quantity: number;
+      warehouse: string;
+      unitCost: number;
+      totalValue: number;
+      hasStockRecords: boolean;
+    }> = [];
+
+    for (const prod of products as any[]) {
+      const pType = prod.tab_general_information?.type;
+      if (pType === "service") continue;
+
+      const pid = String(prod._id);
+      const itemCode = String(prod.tab_general_information?.default_code || pid);
+      const linkedInv = invByCode.get(itemCode);
+      const category =
+        (linkedInv?.category && linkedInv.category !== "General" ? linkedInv.category : null) ||
+        TYPE_LABELS[pType] ||
+        "General";
+      const unitCost = Math.max(0, Number(prod.tab_general_information?.standard_price) || 0);
+      const whRows = whRowsByProduct.get(pid);
+
+      if (whRows && whRows.length > 0) {
+        for (const wr of whRows) {
+          const qty = Number(wr.quantity) || 0;
+          catalogItems.push({
+            _id: `${pid}:${wr.warehouse}`,
+            productId: pid,
+            itemCode,
+            name: prod.header?.name || "Unnamed Product",
+            category,
+            quantity: qty,
+            warehouse: wr.warehouse,
+            unitCost,
+            totalValue: qty === 0 ? 0 : qty * unitCost,
+            hasStockRecords: true,
+          });
+        }
+      } else {
+        const qty = Number(stockMap[pid] ?? 0) || 0;
+        catalogItems.push({
+          _id: pid,
+          productId: pid,
+          itemCode,
+          name: prod.header?.name || "Unnamed Product",
+          category,
+          quantity: qty,
+          warehouse: DEFAULT_WAREHOUSE_NAME,
+          unitCost,
+          totalValue: qty === 0 ? 0 : qty * unitCost,
+          hasStockRecords: false,
+        });
+      }
+    }
 
     return NextResponse.json({
       stock: stockMap,
       items,
+      catalogItems,
     });
   } catch (error) {
     console.error("Error fetching stock levels:", error);

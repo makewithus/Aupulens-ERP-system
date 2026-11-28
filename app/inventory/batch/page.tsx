@@ -374,7 +374,7 @@ function BatchLotPageInner() {
       dashboardTitle="Inventory Dashboard"
       pageName="Batch & Lot Tracking"
       breadcrumbs={[
-        { label: 'Dashboard', href: '/inventory/summary' },
+        { label: 'Dashboard', href: '/inventory/dashboard' },
         { label: 'Batch & Lot' }
       ]}
       profilePath="/inventory/profile"

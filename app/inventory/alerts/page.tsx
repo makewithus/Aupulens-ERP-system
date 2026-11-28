@@ -161,7 +161,7 @@ function AlertsPageInner() {
       dashboardTitle="Inventory Dashboard"
       pageName="Reorder Alerts"
       breadcrumbs={[
-        { label: 'Dashboard', href: '/inventory/summary' },
+        { label: 'Dashboard', href: '/inventory/dashboard' },
         { label: 'Alerts' },
       ]}
       userName={session?.user?.name || ''}

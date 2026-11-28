@@ -378,7 +378,7 @@ function StockMovesPageInner() {
       dashboardTitle="Inventory"
       pageName="Stock Moves"
       breadcrumbs={[
-        { label: "Inventory", href: "/inventory/summary" },
+        { label: "Inventory", href: "/inventory/dashboard" },
         { label: "Stock Moves" },
       ]}
       userName={session?.user?.name || "User"}

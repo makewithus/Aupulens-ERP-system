@@ -449,7 +449,7 @@ export default function ReportsPage() {
       dashboardTitle="Inventory Dashboard"
       pageName="Reports"
       breadcrumbs={[
-        { label: 'Dashboard', href: '/inventory/summary' },
+        { label: 'Dashboard', href: '/inventory/dashboard' },
         { label: 'Reports' },
       ]}
       userName={session?.user?.name || ''}
