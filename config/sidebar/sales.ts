@@ -17,6 +17,7 @@ import {
   CreditCard,
   Palette,
   CalendarDays,
+  TrendingUp,
 } from "lucide-react";
 import { SidebarSection } from "@/components/dashboard/DashboardSidebar";
 
@@ -105,9 +106,9 @@ export const salesSidebarConfig: SidebarSection[] = [
     title: "Analytics",
     items: [
       {
-        title: "Dashboard",
+        title: "Executive Summary",
         href: "/sales/summary",
-        icon: LayoutDashboard,
+        icon: TrendingUp,
       },
       {
         title: "Visualization",

@@ -45,7 +45,12 @@ export async function GET(req: NextRequest) {
     await connectDB();
     const [total, items] = await Promise.all([
       SaleOrder.countDocuments(query),
-      SaleOrder.find(query).sort({ createdAt: -1 }).skip(skip).limit(limit).lean(),
+      SaleOrder.find(query)
+        .populate("header.partnerId", "header contact_details")
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(limit)
+        .lean(),
     ]);
 
     return NextResponse.json({ items, total, page, totalPages: Math.ceil(total / limit) });

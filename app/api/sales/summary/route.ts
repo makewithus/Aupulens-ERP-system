@@ -7,7 +7,7 @@ import SaleOrder from "@/models/sales/SaleOrder";
 import SalesQuotation from "@/models/sales/SalesQuotation";
 import { SalesInvoice } from "@/models/sales/SalesInvoice";
 import DeliveryChallan from "@/models/sales/DeliveryChallan";
-import { DOCUMENT_STATUS } from "@/lib/constants/statuses";
+import { DOCUMENT_STATUS, QUOTE_STATUS } from "@/lib/constants/statuses";
 
 function calculateTrend(current: number, previous: number): number | null {
   if (previous === 0) return current > 0 ? 100 : 0;
@@ -62,6 +62,9 @@ export async function GET() {
       currentInvoiceAgg,
       prevInvoiceAgg,
       pendingDC,
+      openPipelineAgg,
+      currentOrderAovAgg,
+      prevOrderAovAgg,
     ] = await Promise.all([
       SaleOrder.countDocuments({ tenantId, createdAt: { $gte: last30Days }, ...REAL_ORDER_MATCH }),
       SaleOrder.countDocuments({ tenantId, createdAt: { $gte: prev30Days, $lt: last30Days }, ...REAL_ORDER_MATCH }),
@@ -76,20 +79,44 @@ export async function GET() {
         { $group: { _id: null, total: { $sum: "$totalAmount" } } },
       ]),
       DeliveryChallan.countDocuments({ status: DOCUMENT_STATUS.DRAFT, tenantId }),
+      (SalesQuotation as any).aggregate([
+        {
+          $match: {
+            tenantId,
+            createdAt: { $gte: last30Days },
+            status: { $nin: [QUOTE_STATUS.INVOICED, QUOTE_STATUS.REJECTED] },
+          },
+        },
+        { $group: { _id: null, total: { $sum: { $ifNull: ["$totalAmount", 0] } } } },
+      ]),
+      SaleOrder.aggregate([
+        { $match: { tenantId, createdAt: { $gte: last30Days }, ...REAL_ORDER_MATCH } },
+        { $group: { _id: null, avg: { $avg: { $ifNull: ["$totals.amountTotal", 0] } } } },
+      ]),
+      SaleOrder.aggregate([
+        { $match: { tenantId, createdAt: { $gte: prev30Days, $lt: last30Days }, ...REAL_ORDER_MATCH } },
+        { $group: { _id: null, avg: { $avg: { $ifNull: ["$totals.amountTotal", 0] } } } },
+      ]),
     ]);
 
     const currentRevenue = currentInvoiceAgg[0]?.total || 0;
     const prevRevenue = prevInvoiceAgg[0]?.total || 0;
+    const openPipelineValue = Math.round(openPipelineAgg[0]?.total || 0);
+    const currentAov = Math.round(currentOrderAovAgg[0]?.avg || 0);
+    const prevAov = Math.round(prevOrderAovAgg[0]?.avg || 0);
 
     return NextResponse.json({
       totalOrders: currentOrders,
       totalQuotations: currentQuotes,
       totalRevenue: currentRevenue,
+      openPipelineValue,
+      averageOrderValue: currentAov,
       deliveriesPending: pendingDC,
       trends: {
         revenue: calculateTrend(currentRevenue, prevRevenue),
         orders: calculateTrend(currentOrders, prevOrders),
         quotations: calculateTrend(currentQuotes, prevQuotes),
+        aov: calculateTrend(currentAov, prevAov),
       },
     });
   } catch (error) {

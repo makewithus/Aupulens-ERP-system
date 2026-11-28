@@ -53,6 +53,8 @@ export function SalesVisualization({
     Array<{ date: string; orders: number; revenue: number; quotations: number }>
   >([]);
   const [statusData, setStatusData] = useState<Array<{ name: string; value: number }>>([]);
+  const [orderStatuses, setOrderStatuses] = useState<Array<{ name: string; value: number }>>([]);
+  const [quotationStatuses, setQuotationStatuses] = useState<Array<{ name: string; value: number }>>([]);
 
   const fetchData = useCallback(async () => {
     try {
@@ -75,6 +77,8 @@ export function SalesVisualization({
       if (statusRes.ok) {
         const json = await statusRes.json();
         setStatusData(Array.isArray(json.data) ? json.data : []);
+        setOrderStatuses(Array.isArray(json.orderStatuses) ? json.orderStatuses : []);
+        setQuotationStatuses(Array.isArray(json.quotationStatuses) ? json.quotationStatuses : []);
       }
     } catch (err) {
       console.error("Error fetching sales visualization:", err);
@@ -96,7 +100,7 @@ export function SalesVisualization({
       return trendData.map((d) => ({
         date: d.date,
         value: d.revenue,
-        inflow: d.revenue,
+        revenue: d.revenue,
       }));
     }
 
@@ -104,8 +108,8 @@ export function SalesVisualization({
       return trendData.map((d) => ({
         date: d.date,
         value: d.orders,
-        inflow: d.orders,
-        outflow: d.quotations,
+        orders: d.orders,
+        quotations: d.quotations,
       }));
     }
 
@@ -113,8 +117,22 @@ export function SalesVisualization({
     return trendData.map((d) => ({
       date: d.date,
       value: d.orders,
+      orders: d.orders,
     }));
   }, [trendData, activeTab]);
+
+  const explorerSeries = useMemo(() => {
+    if (activeTab === "revenue_trend") {
+      return [{ key: "revenue", name: "Invoiced Revenue", color: "#8AE06C" }];
+    }
+    if (activeTab === "quotation_to_order") {
+      return [
+        { key: "orders", name: "Confirmed Orders", color: "#8AE06C" },
+        { key: "quotations", name: "Quotations", color: "#6CADF5" },
+      ];
+    }
+    return [{ key: "orders", name: "Confirmed Orders", color: "#6CADF5" }];
+  }, [activeTab]);
 
   const tabs = useMemo(() => {
     if (availableDataTypes && availableDataTypes.length > 0) {
@@ -178,11 +196,12 @@ export function SalesVisualization({
             key={activeTab}
             defaultType="area"
             data={explorerData}
+            series={explorerSeries}
             metricLabel={
               activeTab === "revenue_trend"
                 ? "Invoiced Revenue"
                 : activeTab === "quotation_to_order"
-                ? "Confirmed Orders"
+                ? "Orders & Quotations"
                 : "Orders Placed"
             }
             currencyPrefix={activeTab === "revenue_trend" ? "₹" : ""}
@@ -194,10 +213,10 @@ export function SalesVisualization({
         <div className="space-y-3">
           <div className="border-b border-border pb-3">
             <h2 className="font-sans text-2xl tracking-[-0.05em] text-foreground">
-              Order Status Distribution
+              Order &amp; Quotation Status Distribution
             </h2>
             <p className="mt-1 font-mono text-[13px] text-muted-foreground">
-              Lifecycle state breakdown across all orders and quotations.
+              Separated lifecycle state breakdown across confirmed orders and quotations.
             </p>
           </div>
 
@@ -207,7 +226,7 @@ export function SalesVisualization({
                 {statusData.length > 0 ? (
                   <CanonicalDonutChart
                     data={statusData}
-                    totalLabel="Total Orders"
+                    totalLabel="Orders & Quotes"
                     currencyPrefix=""
                     maxSlices={6}
                     layout="stacked"
@@ -227,27 +246,82 @@ export function SalesVisualization({
                     Status Volume Ledger
                   </CardTitle>
                 </CardHeader>
-                <CardContent className="p-0 pt-4 space-y-3">
-                  {statusData.map((item, idx) => (
-                    <div
-                      key={item.name}
-                      className="flex items-center justify-between border-b border-border/40 pb-2 text-xs"
-                    >
-                      <span className="flex items-center gap-2 text-muted-foreground capitalize">
-                        <span
-                          className="h-2 w-2 rounded-none"
-                          style={{
-                            backgroundColor:
-                              BRAND_ACCENT_PALETTE[idx % BRAND_ACCENT_PALETTE.length],
-                          }}
-                        />
-                        {item.name.replace(/_/g, " ")}
-                      </span>
-                      <span className="tabular-nums font-medium text-foreground">
-                        {item.value.toLocaleString()}
-                      </span>
-                    </div>
-                  ))}
+                <CardContent className="p-0 pt-4 space-y-4">
+                  {(orderStatuses.length > 0 || quotationStatuses.length > 0) ? (
+                    <>
+                      {orderStatuses.length > 0 && (
+                        <div className="space-y-2">
+                          <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Orders</p>
+                          {orderStatuses.map((item, idx) => (
+                            <div
+                              key={`order-${item.name}`}
+                              className="flex items-center justify-between border-b border-border/40 pb-2 text-xs"
+                            >
+                              <span className="flex items-center gap-2 text-muted-foreground capitalize">
+                                <span
+                                  className="h-2 w-2 rounded-none"
+                                  style={{
+                                    backgroundColor:
+                                      BRAND_ACCENT_PALETTE[idx % BRAND_ACCENT_PALETTE.length],
+                                  }}
+                                />
+                                {item.name.replace(/_/g, " ")}
+                              </span>
+                              <span className="tabular-nums font-medium text-foreground">
+                                {item.value.toLocaleString()}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                      {quotationStatuses.length > 0 && (
+                        <div className="space-y-2">
+                          <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Quotations</p>
+                          {quotationStatuses.map((item, idx) => (
+                            <div
+                              key={`quote-${item.name}`}
+                              className="flex items-center justify-between border-b border-border/40 pb-2 text-xs"
+                            >
+                              <span className="flex items-center gap-2 text-muted-foreground capitalize">
+                                <span
+                                  className="h-2 w-2 rounded-none"
+                                  style={{
+                                    backgroundColor:
+                                      BRAND_ACCENT_PALETTE[(orderStatuses.length + idx) % BRAND_ACCENT_PALETTE.length],
+                                  }}
+                                />
+                                {item.name.replace(/_/g, " ")}
+                              </span>
+                              <span className="tabular-nums font-medium text-foreground">
+                                {item.value.toLocaleString()}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </>
+                  ) : (
+                    statusData.map((item, idx) => (
+                      <div
+                        key={item.name}
+                        className="flex items-center justify-between border-b border-border/40 pb-2 text-xs"
+                      >
+                        <span className="flex items-center gap-2 text-muted-foreground capitalize">
+                          <span
+                            className="h-2 w-2 rounded-none"
+                            style={{
+                              backgroundColor:
+                                BRAND_ACCENT_PALETTE[idx % BRAND_ACCENT_PALETTE.length],
+                            }}
+                          />
+                          {item.name.replace(/_/g, " ")}
+                        </span>
+                        <span className="tabular-nums font-medium text-foreground">
+                          {item.value.toLocaleString()}
+                        </span>
+                      </div>
+                    ))
+                  )}
                 </CardContent>
               </Card>
             </div>

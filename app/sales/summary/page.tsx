@@ -170,6 +170,7 @@ export default function SalesSummaryPage() {
             change={summary?.trends?.revenue !== undefined ? {
               value: formatTrend(summary?.trends?.revenue) || "0%",
               isPositive: (summary?.trends?.revenue || 0) >= 0,
+              label: null,
             } : undefined}
             accentColor="success"
           />
@@ -180,6 +181,7 @@ export default function SalesSummaryPage() {
             change={summary?.trends?.orders !== undefined ? {
               value: formatTrend(summary?.trends?.orders) || "0%",
               isPositive: (summary?.trends?.orders || 0) >= 0,
+              label: null,
             } : undefined}
             accentColor="primary"
           />
@@ -190,6 +192,7 @@ export default function SalesSummaryPage() {
             change={summary?.trends?.quotations !== undefined ? {
               value: formatTrend(summary?.trends?.quotations) || "0%",
               isPositive: (summary?.trends?.quotations || 0) >= 0,
+              label: null,
             } : undefined}
             accentColor="warning"
           />

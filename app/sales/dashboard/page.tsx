@@ -28,6 +28,7 @@ import {
   Percent,
 } from "lucide-react";
 import { StatCard as FinanceStatCard } from "@/components/finance/StatCard";
+import { mapRecentSaleOrder } from "@/lib/sales/recentOrderDisplay";
 import { StatsRowSkeleton } from "@/components/ui/loading-skeletons";
 import { BRAND_COLORS } from "@/lib/constants/brandColors";
 import { cn } from "@/lib/utils";
@@ -76,9 +77,8 @@ export default function SalesDashboardPage() {
           }
         };
 
-        const [summaryRes, analyticsRes, ordersRes] = await Promise.all([
+        const [summaryRes, ordersRes] = await Promise.all([
           fetchJson("/api/sales/summary"),
-          fetchJson("/api/sales/analytics"),
           fetchJson("/api/sales/orders?limit=5"),
         ]);
 
@@ -86,16 +86,19 @@ export default function SalesDashboardPage() {
           const rev = summaryRes?.totalRevenue || 0;
           const ordersCount = summaryRes?.totalOrders || 0;
           const quotesCount = summaryRes?.totalQuotations || 0;
-          const aov = ordersCount > 0 ? Math.round(rev / ordersCount) : 0;
+          const openPipeline = summaryRes?.openPipelineValue || 0;
+          const aov = typeof summaryRes?.averageOrderValue === "number"
+            ? summaryRes.averageOrderValue
+            : (ordersCount > 0 ? Math.round(rev / ordersCount) : 0);
           const convRate = quotesCount > 0 ? Math.min(100, Math.round((ordersCount / quotesCount) * 100)) : (ordersCount > 0 ? 100 : 0);
 
           setSalesKPIs({
             netRevenue: rev,
             revenueGrowthMoM: summaryRes?.trends?.revenue || 0,
-            openPipelineValue: 0,
+            openPipelineValue: openPipeline,
             openQuotesCount: quotesCount,
             averageOrderValue: aov,
-            aovChange: summaryRes?.trends?.orders || 0,
+            aovChange: typeof summaryRes?.trends?.aov === "number" ? summaryRes.trends.aov : 0,
             q2cConversionRate: convRate,
             activeSubscriptionsARR: 0,
             activeTenants: 1,
@@ -106,7 +109,7 @@ export default function SalesDashboardPage() {
             {
               name: "Draft Quotations",
               count: quotesCount,
-              value: `₹${(quotesCount * aov).toLocaleString("en-IN")}`,
+              value: `₹${openPipeline.toLocaleString("en-IN")}`,
               percent: quotesCount > 0 ? 100 : 0,
               color: BRAND_COLORS.accent.blue,
             },
@@ -121,14 +124,7 @@ export default function SalesDashboardPage() {
 
           // Recent orders
           if (ordersRes?.items && Array.isArray(ordersRes.items)) {
-            setRecentOrders(ordersRes.items.map((ord: any) => ({
-              id: ord.name || ord.code || (ord._id ? `SO-${ord._id.slice(-6).toUpperCase()}` : "SO-NEW"),
-              customer: ord.partnerId?.name || ord.customerName || "Customer",
-              amount: ord.totals?.amountTotal || ord.totalAmount || 0,
-              stage: ord.status === "sale" || ord.status === "done" ? "Accepted" : (ord.status === "invoiced" ? "Invoiced" : "Draft"),
-              date: ord.createdAt ? new Date(ord.createdAt).toLocaleDateString("en-IN") : "Recent",
-              status: ord.status || "Pending",
-            })));
+            setRecentOrders(ordersRes.items.map(mapRecentSaleOrder));
           } else {
             setRecentOrders([]);
           }
@@ -208,7 +204,7 @@ export default function SalesDashboardPage() {
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
             <div className="chart-animate-in chart-delay-1">
               <FinanceStatCard
-                title="Net Sales Revenue"
+                title="Sales Revenue (30d)"
                 value={
                   salesKPIs.netRevenue >= 10000000
                     ? `₹${(salesKPIs.netRevenue / 10000000).toFixed(2)} Cr`
@@ -218,13 +214,14 @@ export default function SalesDashboardPage() {
                 change={{
                   value: `${salesKPIs.revenueGrowthMoM >= 0 ? "+" : ""}${salesKPIs.revenueGrowthMoM.toFixed(1)}%`,
                   isPositive: salesKPIs.revenueGrowthMoM >= 0,
+                  label: "vs prior 30d",
                 }}
                 accentColor="success"
               />
             </div>
             <div className="chart-animate-in chart-delay-2">
               <FinanceStatCard
-                title="Active Q2C Pipeline"
+                title="Active Q2C Pipeline (30d)"
                 value={
                   salesKPIs.openPipelineValue >= 10000000
                     ? `₹${(salesKPIs.openPipelineValue / 10000000).toFixed(2)} Cr`
@@ -234,18 +231,20 @@ export default function SalesDashboardPage() {
                 change={{
                   value: `${salesKPIs.openQuotesCount} quotes`,
                   isPositive: salesKPIs.openQuotesCount > 0,
+                  label: null,
                 }}
                 accentColor="warning"
               />
             </div>
             <div className="chart-animate-in chart-delay-3">
               <FinanceStatCard
-                title="Average Order Value"
+                title="Average Order Value (30d)"
                 value={`₹${salesKPIs.averageOrderValue.toLocaleString("en-IN")}`}
                 icon={ShoppingCart}
                 change={{
                   value: `${salesKPIs.aovChange >= 0 ? "+" : ""}${salesKPIs.aovChange.toFixed(1)}%`,
                   isPositive: salesKPIs.aovChange >= 0,
+                  label: "vs prior 30d",
                 }}
                 accentColor="primary"
               />
@@ -258,6 +257,7 @@ export default function SalesDashboardPage() {
                 change={{
                   value: "Win Rate",
                   isPositive: salesKPIs.q2cConversionRate >= 50,
+                  label: null,
                 }}
                 accentColor="muted"
               />

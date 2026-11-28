@@ -90,19 +90,23 @@ export async function GET(req: NextRequest) {
     }
 
     if (type.includes("status_breakdown")) {
-      const statusCounts: Record<string, number> = {};
+      const orderStatusCounts: Record<string, number> = {};
       orders.forEach((o: any) => {
-        const status = o.salesOrderStatus || o.status;
-        statusCounts[status] = (statusCounts[status] || 0) + 1;
+        const status = o.salesOrderStatus || o.status || "draft";
+        orderStatusCounts[status] = (orderStatusCounts[status] || 0) + 1;
       });
+      const quotationStatusCounts: Record<string, number> = {};
       quotations.forEach((q: any) => {
-        statusCounts[q.status] = (statusCounts[q.status] || 0) + 1;
+        const status = q.status || "draft";
+        quotationStatusCounts[status] = (quotationStatusCounts[status] || 0) + 1;
       });
-      const pie = Object.entries(statusCounts).map(([name, value]) => ({
-        name,
-        value,
-      }));
-      return NextResponse.json({ data: pie });
+      const orderStatuses = Object.entries(orderStatusCounts).map(([name, value]) => ({ name, value }));
+      const quotationStatuses = Object.entries(quotationStatusCounts).map(([name, value]) => ({ name, value }));
+      const pie = [
+        ...orderStatuses.map(({ name, value }) => ({ name: `Order · ${name}`, value })),
+        ...quotationStatuses.map(({ name, value }) => ({ name: `Quote · ${name}`, value })),
+      ];
+      return NextResponse.json({ data: pie, orderStatuses, quotationStatuses });
     }
 
     // Default Trend Analysis (orders_trend, revenue_trend, quotation_to_order)
