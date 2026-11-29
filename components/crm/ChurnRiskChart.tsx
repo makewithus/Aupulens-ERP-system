@@ -4,6 +4,7 @@ import { useEffect, useState, useMemo } from "react";
 import dynamic from "next/dynamic";
 import { Loader2 } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
+import { cachedFetch } from "@/lib/api/cachedFetch";
 import type { CategoricalSeriesConfig } from "@/components/charts/CanonicalCategoricalChart";
 
 const CanonicalCategoricalChart = dynamic(
@@ -28,7 +29,7 @@ export function ChurnRiskChart() {
   const [cohorts, setCohorts] = useState<{ name: string; value: number; color: string }[]>(EMPTY_CHURN_COHORTS);
 
   useEffect(() => {
-    fetch("/api/crm/churn")
+    cachedFetch("/api/crm/churn")
       .then((res) => res.json())
       .then((d) => {
         if (d.success && d.data) {

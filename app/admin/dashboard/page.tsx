@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import dynamic from "next/dynamic";
 import { useSession, signOut } from "next-auth/react";
 import { useRouter } from "next/navigation";
@@ -30,7 +30,7 @@ import { DashboardMetrics } from "@/components/admin/DashboardMetrics";
 import { NetProfitCard } from "@/components/admin/NetProfitCard";
 import { DashboardCharts } from "@/components/admin/DashboardCharts";
 import { BusinessHealthCard, BusinessHealthCardSkeleton } from "@/components/dashboard/BusinessHealthCard";
-import { cachedFetch } from "@/lib/api/cachedFetch";
+import { cachedFetch, peekCachedJson } from "@/lib/api/cachedFetch";
 import { useEnabledModules } from "@/components/dashboard/hooks/useEnabledModules";
 
 interface DashboardSummary {
@@ -84,6 +84,15 @@ export default function AdminDashboard() {
   const [isLoading, setIsLoading] = useState(true);
   const { enabledModules, loaded: enabledModulesLoaded } = useEnabledModules(session?.user?.role === "admin");
   const visibleModules = enabledModulesLoaded ? (enabledModules ?? ["admin"]) : ["admin"];
+  const useClientLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
+
+  useClientLayoutEffect(() => {
+    const cached = peekCachedJson<{ summary?: DashboardSummary }>("/api/admin/dashboard");
+    if (cached?.summary) {
+      setSummary(cached.summary);
+      setIsLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
     if (status === "unauthenticated") {
@@ -101,12 +110,15 @@ export default function AdminDashboard() {
   }, [status, session, router]);
 
   const fetchDashboardData = async (forceRefresh = false) => {
-    setIsLoading(true);
+    const hasWarm = !forceRefresh && Boolean(peekCachedJson<{ summary?: DashboardSummary }>("/api/admin/dashboard")?.summary);
+    if (!hasWarm) {
+      setIsLoading(true);
+    }
     try {
       const res = await cachedFetch(
         "/api/admin/dashboard",
         undefined,
-        forceRefresh ? { force: true } : { ttl: 60_000 },
+        forceRefresh ? { force: true } : { ttl: 180_000 },
       );
       // A 401/403 here means the session is actually invalid even if the client
       // session state hasn't flipped yet — go to login instead of showing stale
@@ -118,7 +130,9 @@ export default function AdminDashboard() {
       if (res.ok) {
         const data = await res.json();
         setSummary(data.summary);
-        setHealthRefreshKey((key) => key + 1);
+        if (forceRefresh) {
+          setHealthRefreshKey((key) => key + 1);
+        }
       } else {
         setSummary(null);
       }

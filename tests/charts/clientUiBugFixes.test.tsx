@@ -421,15 +421,21 @@ describe("Client fix #11: Borderless UserNav trigger click state & real module w
     expect(adminDashSrc).not.toContain("noCache: true");
   });
 
-  it("uses two-stage non-contending warmup, fast Preloader timing, and cached shared shell hooks", () => {
+  it("uses full-module wave warmup with real Preloader pacing, zero-skeleton cache hydration, readable dark badges, and balanced Admin/Manufacturing grids", () => {
     const cacheSrc = readSource("lib/api/cachedFetch.ts");
     expect(cacheSrc).toContain("__aupulensFetchCache");
-    expect(cacheSrc).toContain("DEFAULT_TTL = 90_000");
+    expect(cacheSrc).toContain("DEFAULT_TTL = 180_000");
+    expect(cacheSrc).toContain("peekCachedJson");
 
     const warmupSrc = readSource("lib/boot/warmupWorkspace.ts");
     expect(warmupSrc).toContain("resolveLandingModuleKey");
-    expect(warmupSrc).toContain("runStaggeredBackgroundWarmup");
-    expect(warmupSrc).toContain("maxWaitMs = 4500");
+    expect(warmupSrc).toContain("runWaveWarmup");
+    expect(warmupSrc).toContain("maxWaitMs = 15000");
+    expect(warmupSrc).toContain('"/finance/summary"');
+    expect(warmupSrc).not.toContain('"/finance/dashboard"');
+    expect(warmupSrc).toContain('"/api/crm/health"');
+    expect(warmupSrc).toContain('"/api/sales/visualization?type=orders_trend&dateRange=365"');
+    expect(warmupSrc).toContain("onProgress");
 
     const switcherSrc = readSource("components/dashboard/WorkspaceSwitcher.tsx");
     expect(switcherSrc).toContain("cachedFetch");
@@ -437,11 +443,24 @@ describe("Client fix #11: Borderless UserNav trigger click state & real module w
 
     const modulesHookSrc = readSource("components/dashboard/hooks/useEnabledModules.ts");
     expect(modulesHookSrc).toContain("cachedFetch");
+    expect(modulesHookSrc).toContain("peekCachedJson");
     expect(modulesHookSrc).not.toContain('{ cache: "no-store" }');
 
     const preloaderSrc = readSource("components/ui/Preloader.tsx");
-    expect(preloaderSrc).toContain("speedMs = 12");
-    expect(readSource("components/auth/SignInForm.tsx")).toContain("speedMs={12}");
-    expect(readSource("app/page.tsx")).toContain("speedMs={12}");
+    expect(preloaderSrc).toContain("speedMs = 40");
+    expect(preloaderSrc).toContain("progress = null");
+    expect(readSource("components/auth/SignInForm.tsx")).toContain("speedMs={40}");
+    expect(readSource("app/page.tsx")).toContain("speedMs={40}");
+
+    const adminDashSrc = readSource("app/admin/dashboard/page.tsx");
+    expect(adminDashSrc).toContain("if (forceRefresh)");
+    expect(adminDashSrc).toContain("peekCachedJson");
+
+    const statusesSrc = readSource("lib/constants/statuses.ts");
+    expect(statusesSrc).not.toMatch(/dark:bg-(green|emerald|lime|blue|sky|cyan|indigo|teal|red|rose|amber|yellow|orange|purple|violet|pink)-(700|800|900|950)\b/);
+
+    const mfgDashSrc = readSource("app/manufacturing/dashboard/page.tsx");
+    expect(mfgDashSrc).toContain("lg:grid-cols-3");
+    expect(mfgDashSrc).not.toContain("lg:grid-cols-5");
   });
 });

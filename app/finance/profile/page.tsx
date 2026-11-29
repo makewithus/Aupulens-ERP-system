@@ -240,11 +240,11 @@ export default function FinanceProfilePage() {
                     {profile?.role ? profile.role.charAt(0).toUpperCase() + profile.role.slice(1) : ''}
                   </Badge>
                   <Badge
-                    variant={profile?.status === 'active' ? 'default' : 'secondary'}
+                    variant="outline"
                     className={
                       profile?.status === 'active'
-                        ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900 dark:text-emerald-100'
-                        : 'bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-100'
+                        ? 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 border-emerald-500/30'
+                        : 'bg-red-500/15 text-red-700 dark:text-red-300 border-red-500/30'
                     }
                   >
                     {profile?.status === 'active' ? 'Active' : 'Inactive'}

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useState } from "react";
 import { useSession, signOut } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
@@ -31,7 +31,7 @@ import {
 } from "lucide-react";
 import { StatsRowSkeleton, FullPageLoadingSkeleton } from "@/components/ui/loading-skeletons";
 import { StatCard } from "@/components/admin/StatCard";
-import { cachedFetch } from "@/lib/api/cachedFetch";
+import { cachedFetch, peekCachedJson } from "@/lib/api/cachedFetch";
 import {
   PRODUCTION_STATUS_LABELS,
   PRODUCTION_STATUS_COLORS,
@@ -72,36 +72,52 @@ export default function ManufacturingDashboard() {
     recentOrders: [],
   });
 
+  const applySummaryPayload = useCallback((data: any) => {
+    const stats = data?.stats || {};
+    const sum = data?.summary || {};
+    const recent = data?.recentOrders || [];
+
+    setSummary({
+      demandForecast: sum.demandForecast ?? stats.demandForecast ?? 0,
+      inProduction: sum.inProduction ?? stats.inProduction ?? 0,
+      qcPending: sum.qcPending ?? stats.qcPending ?? 0,
+      rework: sum.rework ?? stats.rework ?? 0,
+      finished: sum.finished ?? stats.finished ?? 0,
+      totalBoms: sum.totalBoms ?? stats.totalBoms ?? 0,
+      totalProducts: sum.totalProducts ?? stats.totalProducts ?? 0,
+      totalOrders: stats.totalOrders ?? 0,
+      totalShipments: stats.totalShipments ?? 0,
+      oee: stats.oee ?? 0,
+      recentOrders: recent,
+    });
+  }, []);
+
+  const useClientLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
+
+  useClientLayoutEffect(() => {
+    const cached = peekCachedJson("/api/manufacturing/summary");
+    if (cached) {
+      applySummaryPayload(cached);
+      setIsLoading(false);
+    }
+  }, [applySummaryPayload]);
+
   const fetchSummary = useCallback(async () => {
+    const hasWarm = Boolean(peekCachedJson("/api/manufacturing/summary"));
     try {
-      setIsLoading(true);
+      if (!hasWarm) {
+        setIsLoading(true);
+      }
       const res = await cachedFetch("/api/manufacturing/summary");
       if (!res.ok) throw new Error("Failed to load manufacturing summary");
       const data = await res.json();
-
-      const stats = data.stats || {};
-      const sum = data.summary || {};
-      const recent = data.recentOrders || [];
-
-      setSummary({
-        demandForecast: sum.demandForecast ?? stats.demandForecast ?? 0,
-        inProduction: sum.inProduction ?? stats.inProduction ?? 0,
-        qcPending: sum.qcPending ?? stats.qcPending ?? 0,
-        rework: sum.rework ?? stats.rework ?? 0,
-        finished: sum.finished ?? stats.finished ?? 0,
-        totalBoms: sum.totalBoms ?? stats.totalBoms ?? 0,
-        totalProducts: sum.totalProducts ?? stats.totalProducts ?? 0,
-        totalOrders: stats.totalOrders ?? 0,
-        totalShipments: stats.totalShipments ?? 0,
-        oee: stats.oee ?? 0,
-        recentOrders: recent,
-      });
+      applySummaryPayload(data);
     } catch (err) {
       console.error("Error fetching manufacturing summary:", err);
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [applySummaryPayload]);
 
   useEffect(() => {
     fetchSummary();
@@ -160,87 +176,135 @@ export default function ManufacturingDashboard() {
           </DashboardActionGroup>
         </div>
 
-        {/* Top Operational Status KPIs */}
+        {/* Top Operational Status KPIs (balanced 3×3 grid consistent with canonical StatCard) */}
         {isLoading ? (
-          <StatsRowSkeleton count={5} />
+          <StatsRowSkeleton count={6} />
         ) : (
-          <div className="space-y-4">
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5 items-stretch">
-              <div className="chart-animate-in chart-delay-1 h-full">
-                <StatCard
-                  title="Planning & Demand"
-                  value={summary.demandForecast}
-                  subtitle="Orders to Plan"
-                  icon={Clock}
-                  iconTone="info"
-                />
-              </div>
-              <div className="chart-animate-in chart-delay-2 h-full">
-                <StatCard
-                  title="In Production"
-                  value={summary.inProduction}
-                  subtitle="Reserved / Issued / In Work"
-                  icon={Factory}
-                  iconTone="warning"
-                />
-              </div>
-              <div className="chart-animate-in chart-delay-3 h-full">
-                <StatCard
-                  title="QC Pending"
-                  value={summary.qcPending}
-                  subtitle="Awaiting Quality Check"
-                  icon={CheckCircle}
-                  iconTone="purple"
-                />
-              </div>
-              <div className="chart-animate-in chart-delay-4 h-full">
-                <StatCard
-                  title="Rework"
-                  value={summary.rework}
-                  subtitle="QC Failed / Rework Queue"
-                  icon={RotateCcw}
-                  iconTone="destructive"
-                />
-              </div>
-              <div className="chart-animate-in chart-delay-5 h-full">
-                <StatCard
-                  title="Finished Goods"
-                  value={summary.finished}
-                  subtitle="Completed Orders"
-                  icon={TrendingUp}
-                  iconTone="success"
-                />
-              </div>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 auto-rows-fr items-stretch">
+            <div className="chart-animate-in chart-delay-1 h-full">
+              <StatCard
+                title="Planning & Demand"
+                value={summary.demandForecast}
+                subtitle="Orders to Plan"
+                icon={Clock}
+                iconTone="info"
+                bottomRight={
+                  <span className="border border-sky-500/25 bg-sky-500/10 text-sky-400 inline-flex items-center px-2 py-0.5 font-mono text-[11px] font-medium whitespace-nowrap">
+                    Queued
+                  </span>
+                }
+              />
             </div>
-
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4 items-stretch">
+            <div className="chart-animate-in chart-delay-2 h-full">
+              <StatCard
+                title="In Production"
+                value={summary.inProduction}
+                subtitle="Reserved / Issued / In Work"
+                icon={Factory}
+                iconTone="warning"
+                bottomRight={
+                  <span className="border border-amber-500/25 bg-amber-500/10 text-amber-500 inline-flex items-center px-2 py-0.5 font-mono text-[11px] font-medium whitespace-nowrap">
+                    Active
+                  </span>
+                }
+              />
+            </div>
+            <div className="chart-animate-in chart-delay-3 h-full">
+              <StatCard
+                title="QC Pending"
+                value={summary.qcPending}
+                subtitle="Awaiting Quality Check"
+                icon={CheckCircle}
+                iconTone="purple"
+                bottomRight={
+                  <span className="border border-purple-500/25 bg-purple-500/10 text-purple-400 inline-flex items-center px-2 py-0.5 font-mono text-[11px] font-medium whitespace-nowrap">
+                    Inspection
+                  </span>
+                }
+              />
+            </div>
+            <div className="chart-animate-in chart-delay-4 h-full">
+              <StatCard
+                title="Rework"
+                value={summary.rework}
+                subtitle="QC Failed / Rework Queue"
+                icon={RotateCcw}
+                iconTone="destructive"
+                bottomRight={
+                  <span className="border border-red-500/25 bg-red-500/10 text-red-500 inline-flex items-center px-2 py-0.5 font-mono text-[11px] font-medium whitespace-nowrap">
+                    Hold
+                  </span>
+                }
+              />
+            </div>
+            <div className="chart-animate-in chart-delay-5 h-full">
+              <StatCard
+                title="Finished Goods"
+                value={summary.finished}
+                subtitle="Completed Orders"
+                icon={TrendingUp}
+                iconTone="success"
+                bottomRight={
+                  <span className="border border-emerald-500/25 bg-emerald-500/10 text-emerald-500 inline-flex items-center px-2 py-0.5 font-mono text-[11px] font-medium whitespace-nowrap">
+                    Ready
+                  </span>
+                }
+              />
+            </div>
+            <div className="chart-animate-in chart-delay-6 h-full">
               <StatCard
                 title="Bill of Materials"
                 value={summary.totalBoms}
                 subtitle="Active BOM Recipes"
                 icon={FileText}
                 iconTone="info"
+                bottomRight={
+                  <span className="border border-sky-500/25 bg-sky-500/10 text-sky-400 inline-flex items-center px-2 py-0.5 font-mono text-[11px] font-medium whitespace-nowrap">
+                    Recipes
+                  </span>
+                }
               />
+            </div>
+            <div className="chart-animate-in chart-delay-4 h-full">
               <StatCard
                 title="Products Catalog"
                 value={summary.totalProducts}
                 subtitle="Finished & Sub-assemblies"
                 icon={Package}
                 iconTone="purple"
+                bottomRight={
+                  <span className="border border-purple-500/25 bg-purple-500/10 text-purple-400 inline-flex items-center px-2 py-0.5 font-mono text-[11px] font-medium whitespace-nowrap">
+                    SKUs
+                  </span>
+                }
               />
+            </div>
+            <div className="chart-animate-in chart-delay-5 h-full">
               <StatCard
                 title="Active Shipments"
                 value={summary.totalShipments}
                 subtitle="Freight & Dispatch Orders"
                 icon={Truck}
                 iconTone="warning"
+                bottomRight={
+                  <span className="border border-amber-500/25 bg-amber-500/10 text-amber-500 inline-flex items-center px-2 py-0.5 font-mono text-[11px] font-medium whitespace-nowrap">
+                    Dispatch
+                  </span>
+                }
               />
+            </div>
+            <div className="chart-animate-in chart-delay-6 h-full">
               <StatCard
                 title="OEE Benchmark"
                 value={summary.oee > 0 ? `${summary.oee}%` : "0%"}
                 subtitle="Shop Floor Telemetry"
                 icon={BarChart3}
                 iconTone="success"
+                bottomRight={
+                  <span className="border border-emerald-500/25 bg-emerald-500/10 text-emerald-500 inline-flex items-center px-2 py-0.5 font-mono text-[11px] font-medium whitespace-nowrap">
+                    Efficiency
+                  </span>
+                }
               />
             </div>
           </div>

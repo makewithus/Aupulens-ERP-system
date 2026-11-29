@@ -12,6 +12,7 @@ export default function Home() {
   const [alreadyBooted, setAlreadyBooted] = useState(false);
   const [targetUrl, setTargetUrl] = useState<string | null>(null);
   const [bootFinished, setBootFinished] = useState(false);
+  const [bootProgress, setBootProgress] = useState(0);
   const [warmupPromise, setWarmupPromise] = useState<Promise<void> | null>(null);
   const redirectedRef = useRef(false);
 
@@ -30,7 +31,14 @@ export default function Home() {
       const role = session?.user?.role;
       const dest = getDefaultDashboardForRole(role);
       setTargetUrl(dest);
-      setWarmupPromise(warmupWorkspace({ role, router, callbackUrl: dest }));
+      setWarmupPromise(
+        warmupWorkspace({
+          role,
+          router,
+          callbackUrl: dest,
+          onProgress: (pct) => setBootProgress(pct),
+        })
+      );
     } else if (status === "unauthenticated") {
       router.push("/auth");
     }
@@ -54,7 +62,8 @@ export default function Home() {
 
   return (
     <Preloader
-      speedMs={12}
+      speedMs={40}
+      progress={bootProgress}
       waitForReady={warmupPromise}
       onComplete={() => setBootFinished(true)}
     />

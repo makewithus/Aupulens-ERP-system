@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useMemo } from "react";
+import { useCallback, useEffect, useLayoutEffect, useState, useMemo } from "react";
 import { useSession, signOut } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
@@ -39,7 +39,7 @@ import { mapRecentSaleOrder } from "@/lib/sales/recentOrderDisplay";
 import { StatsRowSkeleton } from "@/components/ui/loading-skeletons";
 import { BRAND_COLORS } from "@/lib/constants/brandColors";
 import { cn } from "@/lib/utils";
-import { cachedFetch } from "@/lib/api/cachedFetch";
+import { cachedFetch, peekCachedJson } from "@/lib/api/cachedFetch";
 
 const STAGE_TONE: Record<string, string> = {
   Paid: "border-(--positive)/40 text-(--positive)",
@@ -70,11 +70,72 @@ export default function SalesDashboardPage() {
   const [recentOrders, setRecentOrders] = useState<any[]>([]);
   const [q2cPipelineStages, setQ2cPipelineStages] = useState<any[]>([]);
 
+  const applySalesPayload = useCallback((summaryRes: any, ordersRes: any) => {
+    const rev = summaryRes?.totalRevenue || 0;
+    const ordersCount = summaryRes?.totalOrders || 0;
+    const quotesCount = summaryRes?.totalQuotations || 0;
+    const openPipeline = summaryRes?.openPipelineValue || 0;
+    const aov = typeof summaryRes?.averageOrderValue === "number"
+      ? summaryRes.averageOrderValue
+      : (ordersCount > 0 ? Math.round(rev / ordersCount) : 0);
+    const convRate = quotesCount > 0 ? Math.min(100, Math.round((ordersCount / quotesCount) * 100)) : (ordersCount > 0 ? 100 : 0);
+
+    setSalesKPIs({
+      netRevenue: rev,
+      revenueGrowthMoM: summaryRes?.trends?.revenue || 0,
+      openPipelineValue: openPipeline,
+      openQuotesCount: quotesCount,
+      averageOrderValue: aov,
+      aovChange: typeof summaryRes?.trends?.aov === "number" ? summaryRes.trends.aov : 0,
+      q2cConversionRate: convRate,
+      activeSubscriptionsARR: 0,
+      activeTenants: 1,
+    });
+
+    // Pipeline stages (Draft Quotations in Blue #6CADF5, Confirmed Orders in Green #8AE06C)
+    setQ2cPipelineStages([
+      {
+        name: "Draft Quotations",
+        count: quotesCount,
+        value: `₹${openPipeline.toLocaleString("en-IN")}`,
+        percent: quotesCount > 0 ? 100 : 0,
+        color: BRAND_COLORS.accent.blue,
+      },
+      {
+        name: "Confirmed Orders",
+        count: ordersCount,
+        value: `₹${rev.toLocaleString("en-IN")}`,
+        percent: convRate,
+        color: BRAND_COLORS.accent.green,
+      },
+    ]);
+
+    if (ordersRes?.items && Array.isArray(ordersRes.items)) {
+      setRecentOrders(ordersRes.items.map(mapRecentSaleOrder));
+    } else {
+      setRecentOrders([]);
+    }
+  }, []);
+
+  const useClientLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
+
+  useClientLayoutEffect(() => {
+    const cachedSummary = peekCachedJson("/api/sales/summary");
+    const cachedOrders = peekCachedJson("/api/sales/orders?limit=5");
+    if (cachedSummary || cachedOrders) {
+      applySalesPayload(cachedSummary, cachedOrders);
+      setIsLoading(false);
+    }
+  }, [applySalesPayload]);
+
   useEffect(() => {
     let isMounted = true;
     async function loadSalesDashboard() {
+      const hasWarm = Boolean(peekCachedJson("/api/sales/summary"));
       try {
-        setIsLoading(true);
+        if (!hasWarm) {
+          setIsLoading(true);
+        }
         const fetchJson = async (url: string) => {
           try {
             const r = await cachedFetch(url);
@@ -90,51 +151,7 @@ export default function SalesDashboardPage() {
         ]);
 
         if (isMounted) {
-          const rev = summaryRes?.totalRevenue || 0;
-          const ordersCount = summaryRes?.totalOrders || 0;
-          const quotesCount = summaryRes?.totalQuotations || 0;
-          const openPipeline = summaryRes?.openPipelineValue || 0;
-          const aov = typeof summaryRes?.averageOrderValue === "number"
-            ? summaryRes.averageOrderValue
-            : (ordersCount > 0 ? Math.round(rev / ordersCount) : 0);
-          const convRate = quotesCount > 0 ? Math.min(100, Math.round((ordersCount / quotesCount) * 100)) : (ordersCount > 0 ? 100 : 0);
-
-          setSalesKPIs({
-            netRevenue: rev,
-            revenueGrowthMoM: summaryRes?.trends?.revenue || 0,
-            openPipelineValue: openPipeline,
-            openQuotesCount: quotesCount,
-            averageOrderValue: aov,
-            aovChange: typeof summaryRes?.trends?.aov === "number" ? summaryRes.trends.aov : 0,
-            q2cConversionRate: convRate,
-            activeSubscriptionsARR: 0,
-            activeTenants: 1,
-          });
-
-          // Pipeline stages (Draft Quotations in Blue #6CADF5, Confirmed Orders in Green #8AE06C)
-          setQ2cPipelineStages([
-            {
-              name: "Draft Quotations",
-              count: quotesCount,
-              value: `₹${openPipeline.toLocaleString("en-IN")}`,
-              percent: quotesCount > 0 ? 100 : 0,
-              color: BRAND_COLORS.accent.blue,
-            },
-            {
-              name: "Confirmed Orders",
-              count: ordersCount,
-              value: `₹${rev.toLocaleString("en-IN")}`,
-              percent: convRate,
-              color: BRAND_COLORS.accent.green,
-            },
-          ]);
-
-          // Recent orders
-          if (ordersRes?.items && Array.isArray(ordersRes.items)) {
-            setRecentOrders(ordersRes.items.map(mapRecentSaleOrder));
-          } else {
-            setRecentOrders([]);
-          }
+          applySalesPayload(summaryRes, ordersRes);
         }
       } catch (err) {
         console.error("Failed to load sales dashboard:", err);
@@ -144,7 +161,7 @@ export default function SalesDashboardPage() {
     }
     loadSalesDashboard();
     return () => { isMounted = false; };
-  }, []);
+  }, [applySalesPayload]);
 
   return (
     <DashboardLayout
@@ -241,7 +258,7 @@ export default function SalesDashboardPage() {
                 change={{
                   value: `${salesKPIs.openQuotesCount} quotes`,
                   isPositive: salesKPIs.openQuotesCount > 0,
-                  label: null,
+                  label: "Open pipeline",
                 }}
                 accentColor="warning"
               />
@@ -267,7 +284,7 @@ export default function SalesDashboardPage() {
                 change={{
                   value: "Win Rate",
                   isPositive: salesKPIs.q2cConversionRate >= 50,
-                  label: null,
+                  label: "Quote-to-Order",
                 }}
                 accentColor="muted"
               />

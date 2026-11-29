@@ -20,14 +20,14 @@
  * exactly as with `fetch` — a true drop-in.
  */
 
-type Entry = { res: Response; ts: number };
+type Entry = { res: Response; ts: number; parsed?: unknown };
 const globalCacheStore = globalThis as typeof globalThis & {
   __aupulensFetchCache?: Map<string, Entry>;
   __aupulensFetchInflight?: Map<string, Promise<Response>>;
 };
 const cache = (globalCacheStore.__aupulensFetchCache ??= new Map<string, Entry>());
 const inflight = (globalCacheStore.__aupulensFetchInflight ??= new Map<string, Promise<Response>>());
-const DEFAULT_TTL = 90_000; // 90s: fresh window before a background revalidate
+const DEFAULT_TTL = 180_000; // 3m: fresh window before a background revalidate
 
 function urlString(input: RequestInfo | URL): string {
   if (typeof input === "string") return input;
@@ -60,14 +60,35 @@ export function invalidateCache(url?: string) {
 async function networkLoad(url: string, init?: RequestInit): Promise<Response> {
   let p = inflight.get(url);
   if (!p) {
-    p = fetch(url, init).then((res) => {
-      if (res.ok) cache.set(url, { res: res.clone(), ts: Date.now() });
+    p = fetch(url, init).then(async (res) => {
+      if (res.ok) {
+        let parsed: unknown;
+        const ct = res.headers.get("content-type") || "";
+        if (ct.includes("application/json")) {
+          try {
+            parsed = await res.clone().json();
+          } catch {
+            // Non-JSON or streamed body; clone stays valid for caller
+          }
+        }
+        cache.set(url, { res: res.clone(), ts: Date.now(), parsed });
+      }
       return res;
     });
     inflight.set(url, p);
     void p.catch(() => {}).finally(() => inflight.delete(url));
   }
   return p;
+}
+
+/**
+ * Synchronously read an already-cached JSON payload from memory so client
+ * dashboards can hydrate on frame 0 with zero loading-skeleton flash.
+ */
+export function peekCachedJson<T = unknown>(url: string): T | null {
+  const cached = cache.get(url);
+  if (!cached || cached.parsed === undefined) return null;
+  return cached.parsed as T;
 }
 
 export async function cachedFetch(

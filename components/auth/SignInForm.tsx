@@ -63,6 +63,7 @@ function SignInFormContent() {
 
   const [isLoading, setIsLoading] = useState(false);
   const [isBooting, setIsBooting] = useState(false);
+  const [bootProgress, setBootProgress] = useState(0);
   const [warmupPromise, setWarmupPromise] = useState<Promise<void> | null>(null);
   const bootTargetRef = useRef<string | null>(null);
   const [showPassword, setShowPassword] = useState(false);
@@ -213,14 +214,20 @@ function SignInFormContent() {
         }
         const safeCallback = getSafeCallbackUrl();
         bootTargetRef.current = safeCallback ?? "/admin/dashboard";
+        setBootProgress(5);
         const warmup = (async () => {
           try {
             const freshSession = await getSession();
             const role = freshSession?.user?.role;
             const resolvedTarget = safeCallback ?? getDefaultDashboardForRole(role);
             bootTargetRef.current = resolvedTarget;
-            router.refresh();
-            await warmupWorkspace({ role, router, callbackUrl: resolvedTarget });
+            void router.refresh();
+            await warmupWorkspace({
+              role,
+              router,
+              callbackUrl: resolvedTarget,
+              onProgress: (pct) => setBootProgress(pct),
+            });
           } catch {
             // Best-effort warmup only; navigation still proceeds cleanly.
           }
@@ -245,7 +252,8 @@ function SignInFormContent() {
     <>
       {isBooting && (
         <Preloader
-          speedMs={12}
+          speedMs={40}
+          progress={bootProgress}
           waitForReady={warmupPromise}
           onComplete={() => {
             if (typeof window !== "undefined") {

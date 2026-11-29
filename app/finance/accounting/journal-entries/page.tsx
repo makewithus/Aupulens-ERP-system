@@ -449,6 +449,7 @@ export default function JournalEntriesPage() {
                               </Badge>
                               <Badge
                                 className={`${VOUCHER_STATUS_COLORS[item.voucherStatus as VoucherStatus]?.bg} ${VOUCHER_STATUS_COLORS[item.voucherStatus as VoucherStatus]?.text} capitalize text-[10px]`}
+                                variant="outline"
                               >
                                 {VOUCHER_STATUS_LABELS[item.voucherStatus as VoucherStatus] || item.voucherStatus}
                               </Badge>

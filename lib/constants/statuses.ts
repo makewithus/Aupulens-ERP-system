@@ -466,28 +466,28 @@ export const VOUCHER_TYPE_COLORS: Record<
   { bg: string; text: string }
 > = {
   [VOUCHER_TYPE.PAYMENT]: {
-    bg: "bg-red-100 dark:bg-red-900",
+    bg: "bg-red-500/15 border-red-500/30",
     text: "text-red-700 dark:text-red-300",
   },
   [VOUCHER_TYPE.RECEIPT]: {
-    bg: "bg-green-100 dark:bg-green-900",
-    text: "text-green-700 dark:text-green-300",
+    bg: "bg-green-500/15 border-green-500/30",
+    text: "text-green-800 dark:text-green-300",
   },
   [VOUCHER_TYPE.CONTRA]: {
-    bg: "bg-cyan-100 dark:bg-cyan-900",
-    text: "text-cyan-700 dark:text-cyan-300",
+    bg: "bg-cyan-500/15 border-cyan-500/30",
+    text: "text-cyan-800 dark:text-cyan-300",
   },
   [VOUCHER_TYPE.JOURNAL]: {
-    bg: "bg-blue-100 dark:bg-blue-900",
-    text: "text-blue-700 dark:text-blue-300",
+    bg: "bg-blue-500/15 border-blue-500/30",
+    text: "text-blue-800 dark:text-blue-300",
   },
   [VOUCHER_TYPE.SALES]: {
-    bg: "bg-emerald-100 dark:bg-emerald-900",
-    text: "text-emerald-700 dark:text-emerald-300",
+    bg: "bg-emerald-500/15 border-emerald-500/30",
+    text: "text-emerald-800 dark:text-emerald-300",
   },
   [VOUCHER_TYPE.PURCHASE]: {
-    bg: "bg-amber-100 dark:bg-amber-900",
-    text: "text-amber-700 dark:text-amber-300",
+    bg: "bg-amber-500/15 border-amber-500/30",
+    text: "text-amber-800 dark:text-amber-300",
   },
 };
 
@@ -556,32 +556,32 @@ export const VOUCHER_STATUS_COLORS: Record<
   { bg: string; text: string }
 > = {
   [VOUCHER_STATUS.DRAFT]: {
-    bg: "bg-gray-100 dark:bg-gray-800",
-    text: "text-gray-600 dark:text-gray-400",
+    bg: "bg-muted/40 border-border/50",
+    text: "text-muted-foreground",
   },
   [VOUCHER_STATUS.VALIDATED]: {
-    bg: "bg-indigo-100 dark:bg-indigo-900",
-    text: "text-indigo-700 dark:text-indigo-300",
+    bg: "bg-indigo-500/15 border-indigo-500/30",
+    text: "text-indigo-800 dark:text-indigo-300",
   },
   [VOUCHER_STATUS.PENDING_APPROVAL]: {
-    bg: "bg-yellow-100 dark:bg-yellow-900",
-    text: "text-yellow-700 dark:text-yellow-300",
+    bg: "bg-yellow-500/15 border-yellow-500/30",
+    text: "text-yellow-800 dark:text-yellow-300",
   },
   [VOUCHER_STATUS.APPROVED]: {
-    bg: "bg-blue-100 dark:bg-blue-900",
-    text: "text-blue-700 dark:text-blue-300",
+    bg: "bg-blue-500/15 border-blue-500/30",
+    text: "text-blue-800 dark:text-blue-300",
   },
   [VOUCHER_STATUS.POSTED]: {
-    bg: "bg-green-100 dark:bg-green-900",
-    text: "text-green-700 dark:text-green-300",
+    bg: "bg-green-500/15 border-green-500/30",
+    text: "text-green-800 dark:text-green-300",
   },
   [VOUCHER_STATUS.REJECTED]: {
-    bg: "bg-red-100 dark:bg-red-900",
+    bg: "bg-red-500/15 border-red-500/30",
     text: "text-red-700 dark:text-red-300",
   },
   [VOUCHER_STATUS.CANCELLED]: {
-    bg: "bg-orange-100 dark:bg-orange-900",
-    text: "text-orange-700 dark:text-orange-300",
+    bg: "bg-orange-500/15 border-orange-500/30",
+    text: "text-orange-800 dark:text-orange-300",
   },
 };
 
@@ -663,28 +663,28 @@ export const PERIOD_CLOSING_STATUS_COLORS: Record<
   { bg: string; text: string }
 > = {
   [PERIOD_CLOSING_STATUS.OPEN]: {
-    bg: "bg-green-100 dark:bg-green-900",
-    text: "text-green-700 dark:text-green-300",
+    bg: "bg-green-500/15 border-green-500/30",
+    text: "text-green-800 dark:text-green-300",
   },
   [PERIOD_CLOSING_STATUS.LOCKED]: {
-    bg: "bg-yellow-100 dark:bg-yellow-900",
-    text: "text-yellow-700 dark:text-yellow-300",
+    bg: "bg-yellow-500/15 border-yellow-500/30",
+    text: "text-yellow-800 dark:text-yellow-300",
   },
   [PERIOD_CLOSING_STATUS.ACCRUALS_POSTED]: {
-    bg: "bg-blue-100 dark:bg-blue-900",
-    text: "text-blue-700 dark:text-blue-300",
+    bg: "bg-blue-500/15 border-blue-500/30",
+    text: "text-blue-800 dark:text-blue-300",
   },
   [PERIOD_CLOSING_STATUS.RECONCILED]: {
-    bg: "bg-indigo-100 dark:bg-indigo-900",
-    text: "text-indigo-700 dark:text-indigo-300",
+    bg: "bg-indigo-500/15 border-indigo-500/30",
+    text: "text-indigo-800 dark:text-indigo-300",
   },
   [PERIOD_CLOSING_STATUS.CLOSED]: {
-    bg: "bg-purple-100 dark:bg-purple-900",
-    text: "text-purple-700 dark:text-purple-300",
+    bg: "bg-purple-500/15 border-purple-500/30",
+    text: "text-purple-800 dark:text-purple-300",
   },
   [PERIOD_CLOSING_STATUS.STATEMENTS_GENERATED]: {
-    bg: "bg-emerald-100 dark:bg-emerald-900",
-    text: "text-emerald-700 dark:text-emerald-300",
+    bg: "bg-emerald-500/15 border-emerald-500/30",
+    text: "text-emerald-800 dark:text-emerald-300",
   },
 };
 
@@ -798,52 +798,52 @@ export const Q2C_STATUS_COLORS: Record<
   { bg: string; text: string }
 > = {
   [Q2C_STATUS.LEAD]: {
-    bg: "bg-slate-100 dark:bg-slate-800",
-    text: "text-slate-600 dark:text-slate-400",
+    bg: "bg-muted/40 border-border/50",
+    text: "text-muted-foreground",
   },
   [Q2C_STATUS.OPPORTUNITY]: {
-    bg: "bg-blue-100 dark:bg-blue-900",
-    text: "text-blue-700 dark:text-blue-300",
+    bg: "bg-blue-500/15 border-blue-500/30",
+    text: "text-blue-800 dark:text-blue-300",
   },
   [Q2C_STATUS.PRICE_APPLIED]: {
-    bg: "bg-indigo-100 dark:bg-indigo-900",
-    text: "text-indigo-700 dark:text-indigo-300",
+    bg: "bg-indigo-500/15 border-indigo-500/30",
+    text: "text-indigo-800 dark:text-indigo-300",
   },
   [Q2C_STATUS.QUOTE_GENERATED]: {
-    bg: "bg-cyan-100 dark:bg-cyan-900",
-    text: "text-cyan-700 dark:text-cyan-300",
+    bg: "bg-cyan-500/15 border-cyan-500/30",
+    text: "text-cyan-800 dark:text-cyan-300",
   },
   [Q2C_STATUS.DISCOUNT_APPROVAL]: {
-    bg: "bg-yellow-100 dark:bg-yellow-900",
-    text: "text-yellow-700 dark:text-yellow-300",
+    bg: "bg-yellow-500/15 border-yellow-500/30",
+    text: "text-yellow-800 dark:text-yellow-300",
   },
   [Q2C_STATUS.QUOTE_ACCEPTED]: {
-    bg: "bg-emerald-100 dark:bg-emerald-900",
-    text: "text-emerald-700 dark:text-emerald-300",
+    bg: "bg-emerald-500/15 border-emerald-500/30",
+    text: "text-emerald-800 dark:text-emerald-300",
   },
   [Q2C_STATUS.SALES_ORDER]: {
-    bg: "bg-green-100 dark:bg-green-900",
-    text: "text-green-700 dark:text-green-300",
+    bg: "bg-green-500/15 border-green-500/30",
+    text: "text-green-800 dark:text-green-300",
   },
   [Q2C_STATUS.FULFILLMENT]: {
-    bg: "bg-amber-100 dark:bg-amber-900",
-    text: "text-amber-700 dark:text-amber-300",
+    bg: "bg-amber-500/15 border-amber-500/30",
+    text: "text-amber-800 dark:text-amber-300",
   },
   [Q2C_STATUS.INVOICE_POSTED]: {
-    bg: "bg-purple-100 dark:bg-purple-900",
-    text: "text-purple-700 dark:text-purple-300",
+    bg: "bg-purple-500/15 border-purple-500/30",
+    text: "text-purple-800 dark:text-purple-300",
   },
   [Q2C_STATUS.REVENUE_RECOGNIZED]: {
-    bg: "bg-teal-100 dark:bg-teal-900",
-    text: "text-teal-700 dark:text-teal-300",
+    bg: "bg-teal-500/15 border-teal-500/30",
+    text: "text-teal-800 dark:text-teal-300",
   },
   [Q2C_STATUS.LOST]: {
-    bg: "bg-red-100 dark:bg-red-900",
+    bg: "bg-red-500/15 border-red-500/30",
     text: "text-red-700 dark:text-red-300",
   },
   [Q2C_STATUS.CANCELLED]: {
-    bg: "bg-gray-100 dark:bg-gray-800",
-    text: "text-gray-500 dark:text-gray-500",
+    bg: "bg-muted/40 border-border/50",
+    text: "text-muted-foreground",
   },
 };
 
@@ -939,32 +939,32 @@ export const STOCK_MOVE_STATUS_COLORS: Record<
   { bg: string; text: string }
 > = {
   [STOCK_MOVE_STATUS.REQUESTED]: {
-    bg: "bg-slate-100 dark:bg-slate-800",
-    text: "text-slate-600 dark:text-slate-400",
+    bg: "bg-muted/40 border-border/50",
+    text: "text-muted-foreground",
   },
   [STOCK_MOVE_STATUS.SOURCE_VALIDATED]: {
-    bg: "bg-blue-100 dark:bg-blue-900",
-    text: "text-blue-700 dark:text-blue-300",
+    bg: "bg-blue-500/15 border-blue-500/30",
+    text: "text-blue-800 dark:text-blue-300",
   },
   [STOCK_MOVE_STATUS.DESTINATION_ASSIGNED]: {
-    bg: "bg-indigo-100 dark:bg-indigo-900",
-    text: "text-indigo-700 dark:text-indigo-300",
+    bg: "bg-indigo-500/15 border-indigo-500/30",
+    text: "text-indigo-800 dark:text-indigo-300",
   },
   [STOCK_MOVE_STATUS.MOVE_EXECUTED]: {
-    bg: "bg-amber-100 dark:bg-amber-900",
-    text: "text-amber-700 dark:text-amber-300",
+    bg: "bg-amber-500/15 border-amber-500/30",
+    text: "text-amber-800 dark:text-amber-300",
   },
   [STOCK_MOVE_STATUS.VALUATION_UPDATED]: {
-    bg: "bg-emerald-100 dark:bg-emerald-900",
-    text: "text-emerald-700 dark:text-emerald-300",
+    bg: "bg-emerald-500/15 border-emerald-500/30",
+    text: "text-emerald-800 dark:text-emerald-300",
   },
   [STOCK_MOVE_STATUS.ACCOUNTING_CREATED]: {
-    bg: "bg-green-100 dark:bg-green-900",
-    text: "text-green-700 dark:text-green-300",
+    bg: "bg-green-500/15 border-green-500/30",
+    text: "text-green-800 dark:text-green-300",
   },
   [STOCK_MOVE_STATUS.CANCELLED]: {
-    bg: "bg-gray-100 dark:bg-gray-800",
-    text: "text-gray-500 dark:text-gray-500",
+    bg: "bg-muted/40 border-border/50",
+    text: "text-muted-foreground",
   },
 };
 
@@ -1042,32 +1042,32 @@ export const EMPLOYEE_LIFECYCLE_STATUS_COLORS: Record<
   { bg: string; text: string }
 > = {
   [EMPLOYEE_LIFECYCLE_STATUS.CANDIDATE]: {
-    bg: "bg-blue-100 dark:bg-blue-900",
-    text: "text-blue-700 dark:text-blue-300",
+    bg: "bg-blue-500/15 border-blue-500/30",
+    text: "text-blue-800 dark:text-blue-300",
   },
   [EMPLOYEE_LIFECYCLE_STATUS.ONBOARDING]: {
-    bg: "bg-cyan-100 dark:bg-cyan-900",
-    text: "text-cyan-700 dark:text-cyan-300",
+    bg: "bg-cyan-500/15 border-cyan-500/30",
+    text: "text-cyan-800 dark:text-cyan-300",
   },
   [EMPLOYEE_LIFECYCLE_STATUS.ACTIVE]: {
-    bg: "bg-green-100 dark:bg-green-900",
-    text: "text-green-700 dark:text-green-300",
+    bg: "bg-green-500/15 border-green-500/30",
+    text: "text-green-800 dark:text-green-300",
   },
   [EMPLOYEE_LIFECYCLE_STATUS.ON_NOTICE]: {
-    bg: "bg-amber-100 dark:bg-amber-900",
-    text: "text-amber-700 dark:text-amber-300",
+    bg: "bg-amber-500/15 border-amber-500/30",
+    text: "text-amber-800 dark:text-amber-300",
   },
   [EMPLOYEE_LIFECYCLE_STATUS.EXIT_INITIATED]: {
-    bg: "bg-orange-100 dark:bg-orange-900",
-    text: "text-orange-700 dark:text-orange-300",
+    bg: "bg-orange-500/15 border-orange-500/30",
+    text: "text-orange-800 dark:text-orange-300",
   },
   [EMPLOYEE_LIFECYCLE_STATUS.CLEARANCE]: {
-    bg: "bg-red-100 dark:bg-red-900",
+    bg: "bg-red-500/15 border-red-500/30",
     text: "text-red-700 dark:text-red-300",
   },
   [EMPLOYEE_LIFECYCLE_STATUS.EXITED]: {
-    bg: "bg-gray-100 dark:bg-gray-800",
-    text: "text-gray-500 dark:text-gray-500",
+    bg: "bg-muted/40 border-border/50",
+    text: "text-muted-foreground",
   },
 };
 
@@ -1146,40 +1146,40 @@ export const PAYROLL_STATUS_COLORS: Record<
   { bg: string; text: string }
 > = {
   [PAYROLL_STATUS.DRAFT]: {
-    bg: "bg-slate-100 dark:bg-slate-800",
-    text: "text-slate-600 dark:text-slate-400",
+    bg: "bg-muted/40 border-border/50",
+    text: "text-muted-foreground",
   },
   [PAYROLL_STATUS.ATTENDANCE_LOCKED]: {
-    bg: "bg-blue-100 dark:bg-blue-900",
-    text: "text-blue-700 dark:text-blue-300",
+    bg: "bg-blue-500/15 border-blue-500/30",
+    text: "text-blue-800 dark:text-blue-300",
   },
   [PAYROLL_STATUS.COMPUTED]: {
-    bg: "bg-indigo-100 dark:bg-indigo-900",
-    text: "text-indigo-700 dark:text-indigo-300",
+    bg: "bg-indigo-500/15 border-indigo-500/30",
+    text: "text-indigo-800 dark:text-indigo-300",
   },
   [PAYROLL_STATUS.REVIEWED]: {
-    bg: "bg-purple-100 dark:bg-purple-900",
-    text: "text-purple-700 dark:text-purple-300",
+    bg: "bg-purple-500/15 border-purple-500/30",
+    text: "text-purple-800 dark:text-purple-300",
   },
   [PAYROLL_STATUS.APPROVED]: {
-    bg: "bg-emerald-100 dark:bg-emerald-900",
-    text: "text-emerald-700 dark:text-emerald-300",
+    bg: "bg-emerald-500/15 border-emerald-500/30",
+    text: "text-emerald-800 dark:text-emerald-300",
   },
   [PAYROLL_STATUS.DISBURSED]: {
-    bg: "bg-green-100 dark:bg-green-900",
-    text: "text-green-700 dark:text-green-300",
+    bg: "bg-green-500/15 border-green-500/30",
+    text: "text-green-800 dark:text-green-300",
   },
   [PAYROLL_STATUS.POSTED_TO_GL]: {
-    bg: "bg-teal-100 dark:bg-teal-900",
-    text: "text-teal-700 dark:text-teal-300",
+    bg: "bg-teal-500/15 border-teal-500/30",
+    text: "text-teal-800 dark:text-teal-300",
   },
   [PAYROLL_STATUS.REJECTED]: {
-    bg: "bg-red-100 dark:bg-red-900",
+    bg: "bg-red-500/15 border-red-500/30",
     text: "text-red-700 dark:text-red-300",
   },
   [PAYROLL_STATUS.CANCELLED]: {
-    bg: "bg-gray-100 dark:bg-gray-800",
-    text: "text-gray-500 dark:text-gray-500",
+    bg: "bg-muted/40 border-border/50",
+    text: "text-muted-foreground",
   },
 };
 
@@ -1216,20 +1216,20 @@ export const LEAVE_STATUS_COLORS: Record<
   { bg: string; text: string }
 > = {
   [LEAVE_STATUS.PENDING]: {
-    bg: "bg-amber-100 dark:bg-amber-900",
-    text: "text-amber-700 dark:text-amber-300",
+    bg: "bg-amber-500/15 border-amber-500/30",
+    text: "text-amber-800 dark:text-amber-300",
   },
   [LEAVE_STATUS.APPROVED]: {
-    bg: "bg-green-100 dark:bg-green-900",
-    text: "text-green-700 dark:text-green-300",
+    bg: "bg-green-500/15 border-green-500/30",
+    text: "text-green-800 dark:text-green-300",
   },
   [LEAVE_STATUS.REJECTED]: {
-    bg: "bg-red-100 dark:bg-red-900",
+    bg: "bg-red-500/15 border-red-500/30",
     text: "text-red-700 dark:text-red-300",
   },
   [LEAVE_STATUS.CANCELLED]: {
-    bg: "bg-gray-100 dark:bg-gray-800",
-    text: "text-gray-500 dark:text-gray-500",
+    bg: "bg-muted/40 border-border/50",
+    text: "text-muted-foreground",
   },
 };
 
@@ -1261,28 +1261,28 @@ export const ATTENDANCE_STATUS_COLORS: Record<
   { bg: string; text: string }
 > = {
   [ATTENDANCE_STATUS.PRESENT]: {
-    bg: "bg-green-100 dark:bg-green-900",
-    text: "text-green-700 dark:text-green-300",
+    bg: "bg-green-500/15 border-green-500/30",
+    text: "text-green-800 dark:text-green-300",
   },
   [ATTENDANCE_STATUS.ABSENT]: {
-    bg: "bg-red-100 dark:bg-red-900",
+    bg: "bg-red-500/15 border-red-500/30",
     text: "text-red-700 dark:text-red-300",
   },
   [ATTENDANCE_STATUS.HALF_DAY]: {
-    bg: "bg-amber-100 dark:bg-amber-900",
-    text: "text-amber-700 dark:text-amber-300",
+    bg: "bg-amber-500/15 border-amber-500/30",
+    text: "text-amber-800 dark:text-amber-300",
   },
   [ATTENDANCE_STATUS.ON_LEAVE]: {
-    bg: "bg-blue-100 dark:bg-blue-900",
-    text: "text-blue-700 dark:text-blue-300",
+    bg: "bg-blue-500/15 border-blue-500/30",
+    text: "text-blue-800 dark:text-blue-300",
   },
   [ATTENDANCE_STATUS.HOLIDAY]: {
-    bg: "bg-purple-100 dark:bg-purple-900",
-    text: "text-purple-700 dark:text-purple-300",
+    bg: "bg-purple-500/15 border-purple-500/30",
+    text: "text-purple-800 dark:text-purple-300",
   },
   [ATTENDANCE_STATUS.WEEK_OFF]: {
-    bg: "bg-slate-100 dark:bg-slate-800",
-    text: "text-slate-600 dark:text-slate-400",
+    bg: "bg-muted/40 border-border/50",
+    text: "text-muted-foreground",
   },
 };
 // --------------- Organization Tier ---------------------------
@@ -2507,24 +2507,24 @@ export const PLATFORM_SEVERITY_COLORS: Record<
   { bg: string; text: string }
 > = {
   [PLATFORM_SEVERITY.INFO]: {
-    bg: "bg-blue-100 dark:bg-blue-900",
-    text: "text-blue-700 dark:text-blue-300",
+    bg: "bg-blue-500/15 border-blue-500/30",
+    text: "text-blue-800 dark:text-blue-300",
   },
   [PLATFORM_SEVERITY.WARNING]: {
-    bg: "bg-amber-100 dark:bg-amber-900",
-    text: "text-amber-700 dark:text-amber-300",
+    bg: "bg-amber-500/15 border-amber-500/30",
+    text: "text-amber-800 dark:text-amber-300",
   },
   [PLATFORM_SEVERITY.ERROR]: {
-    bg: "bg-orange-100 dark:bg-orange-900",
-    text: "text-orange-700 dark:text-orange-300",
+    bg: "bg-orange-500/15 border-orange-500/30",
+    text: "text-orange-800 dark:text-orange-300",
   },
   [PLATFORM_SEVERITY.CRITICAL]: {
-    bg: "bg-red-100 dark:bg-red-900",
+    bg: "bg-red-500/15 border-red-500/30",
     text: "text-red-700 dark:text-red-300",
   },
   [PLATFORM_SEVERITY.SECURITY]: {
-    bg: "bg-purple-100 dark:bg-purple-900",
-    text: "text-purple-700 dark:text-purple-300",
+    bg: "bg-purple-500/15 border-purple-500/30",
+    text: "text-purple-800 dark:text-purple-300",
   },
 };
 

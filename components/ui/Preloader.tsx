@@ -50,7 +50,9 @@ export interface PreloaderProps {
   className?: string;
   speedMs?: number;
   fullScreen?: boolean;
-  /** Optional promise to await around 94% before completing to 100%, keeping modules warming behind the loader. */
+  /** Optional real-time completion percentage (0-100) from boot warmup. */
+  progress?: number | null;
+  /** Optional promise to await before completing to 100%, keeping modules warming behind the loader. */
   waitForReady?: Promise<unknown> | null;
 }
 
@@ -61,8 +63,9 @@ export function Preloader({
   showReplay = false,
   steps = DEFAULT_BOOT_STEPS,
   className,
-  speedMs = 12,
+  speedMs = 40,
   fullScreen = true,
+  progress = null,
   waitForReady = null,
 }: PreloaderProps) {
   const [p, setP] = useState(0);
@@ -90,24 +93,50 @@ export function Preloader({
 
   useEffect(() => {
     if (shown >= 100 && readySettled) {
-      // Pause briefly on 100% so the user clearly sees "Ready 100%" before exiting
+      // Brief pause on 100% so "Ready 100%" registers cleanly before entering the warmed workspace
       const endTimer = setTimeout(() => {
         if (onComplete) onComplete();
-      }, 150);
+      }, 120);
       return () => clearTimeout(endTimer);
     }
-    if (!readySettled && shown >= 94) {
+
+    const progressCap = readySettled ? 100 : 95;
+    if (!readySettled && shown >= progressCap) {
       return;
     }
+
+    const realTarget =
+      progress !== null && Number.isFinite(progress)
+        ? Math.min(95, Math.max(0, Math.round(progress)))
+        : 0;
+
+    // Continuously ease forward without freezing at early milestones (e.g. 15%);
+    // accelerate toward real warmup progress whenever network calls complete ahead.
+    const tickDelay = readySettled
+      ? Math.max(16, Math.round(speedMs * 0.5))
+      : shown < realTarget
+        ? Math.max(24, Math.round(speedMs * 0.7))
+        : shown < 65
+          ? speedMs
+          : shown < 85
+            ? Math.round(speedMs * 2.5)
+            : Math.round(speedMs * 5);
+
     const t = setTimeout(() => {
       setP((prev) => {
-        const cap = readySettled ? 100 : 94;
-        const step = readySettled ? (prev >= 90 ? 4 : 2) : 1;
-        return Math.min(cap, prev + step);
+        if (prev >= progressCap) return prev;
+        const step = readySettled
+          ? prev >= 92
+            ? 3
+            : 2
+          : prev < realTarget
+            ? Math.min(2, realTarget - prev)
+            : 1;
+        return Math.min(progressCap, prev + step);
       });
-    }, speedMs);
+    }, tickDelay);
     return () => clearTimeout(t);
-  }, [p, shown, readySettled, onComplete, speedMs]);
+  }, [p, shown, progress, readySettled, onComplete, speedMs]);
 
   const stepIndex =
     shown >= 100

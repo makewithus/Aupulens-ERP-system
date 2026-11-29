@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import { useSession } from "next-auth/react";
 import { normalizeModuleList, type TenantModuleKey } from "@/lib/modules/visibility";
-import { cachedFetch } from "@/lib/api/cachedFetch";
+import { cachedFetch, peekCachedJson } from "@/lib/api/cachedFetch";
 
 const cachedModules = new Map<string, TenantModuleKey[]>();
 const inflight = new Map<string, Promise<TenantModuleKey[]>>();
@@ -82,8 +82,9 @@ export function useEnabledModules(shouldLoad: boolean) {
   const tenantId = session?.user?.tenantId;
   const [modules, setModules] = useState<TenantModuleKey[] | null>(null);
   const [loaded, setLoaded] = useState(!shouldLoad);
+  const useClientLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
-  useEffect(() => {
+  useClientLayoutEffect(() => {
     if (!shouldLoad) {
       setModules(null);
       setLoaded(true);
@@ -93,7 +94,15 @@ export function useEnabledModules(shouldLoad: boolean) {
     if (!tenantId) return;
 
     let cancelled = false;
-    const priorModules = readCachedModules(tenantId);
+    const priorModules =
+      readCachedModules(tenantId) ??
+      (() => {
+        const warmSettings = peekCachedJson<any>("/api/admin/org-settings");
+        const fromWarm = normalizeModuleList(
+          warmSettings?.data?.settings?.enabledModules ?? warmSettings?.data?.entitlements?.modules
+        );
+        return fromWarm.length ? fromWarm : null;
+      })();
     if (priorModules) {
       setModules(priorModules);
       setLoaded(true);

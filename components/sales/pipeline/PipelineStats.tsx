@@ -29,6 +29,11 @@ export function PipelineStats({
         icon={DollarSign}
         iconTone="success"
         subtitle="Total open pipeline"
+        bottomRight={
+          <span className="border border-emerald-500/25 bg-emerald-500/10 text-emerald-500 inline-flex items-center px-2 py-0.5 font-mono text-[11px] font-medium whitespace-nowrap">
+            Open
+          </span>
+        }
       />
       <StatCard
         title="Active Deals"
@@ -36,6 +41,11 @@ export function PipelineStats({
         icon={TrendingUp}
         iconTone="info"
         subtitle="Currently in progress"
+        bottomRight={
+          <span className="border border-sky-500/25 bg-sky-500/10 text-sky-400 inline-flex items-center px-2 py-0.5 font-mono text-[11px] font-medium whitespace-nowrap">
+            In Flight
+          </span>
+        }
       />
       <StatCard
         title="Won"
@@ -43,6 +53,11 @@ export function PipelineStats({
         icon={CheckCircle2}
         iconTone="purple"
         subtitle="Closed successfully"
+        bottomRight={
+          <span className="border border-purple-500/25 bg-purple-500/10 text-purple-400 inline-flex items-center px-2 py-0.5 font-mono text-[11px] font-medium whitespace-nowrap">
+            Closed Won
+          </span>
+        }
       />
       <StatCard
         title="Lost"
@@ -50,6 +65,11 @@ export function PipelineStats({
         icon={XCircle}
         iconTone="destructive"
         subtitle="Closed lost"
+        bottomRight={
+          <span className="border border-red-500/25 bg-red-500/10 text-red-500 inline-flex items-center px-2 py-0.5 font-mono text-[11px] font-medium whitespace-nowrap">
+            Closed Lost
+          </span>
+        }
       />
     </div>
   );

@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useState, useCallback, useMemo } from "react";
+import { useEffect, useLayoutEffect, useState, useCallback, useMemo } from "react";
 import dynamic from "next/dynamic";
 import { Skeleton } from "@/components/ui/skeleton";
-import { cachedFetch } from "@/lib/api/cachedFetch";
+import { cachedFetch, peekCachedJson } from "@/lib/api/cachedFetch";
 import { useSession, signOut } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
@@ -169,10 +169,22 @@ export default function FinanceSummaryPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState("");
   const [summary, setSummary] = useState<FinanceSummary | null>(null);
+  const useClientLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
+
+  useClientLayoutEffect(() => {
+    const cached = peekCachedJson<{ summary?: FinanceSummary }>("/api/finance/summary");
+    if (cached?.summary) {
+      setSummary(cached.summary);
+      setIsLoading(false);
+    }
+  }, []);
 
   const fetchSummary = useCallback(async () => {
+    const hasWarm = Boolean(peekCachedJson<{ summary?: FinanceSummary }>("/api/finance/summary")?.summary);
     try {
-      setIsLoading(true);
+      if (!hasWarm) {
+        setIsLoading(true);
+      }
       const res = await cachedFetch("/api/finance/summary");
       if (!res.ok) throw new Error("Failed to fetch summary");
       const data = await res.json();

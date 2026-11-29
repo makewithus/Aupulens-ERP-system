@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useLayoutEffect, useState, useCallback } from "react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import {
@@ -21,7 +21,7 @@ import {
   TableRow,
   TableCell,
 } from "@/components/shared/Table";
-import { cachedFetch } from "@/lib/api/cachedFetch";
+import { cachedFetch, peekCachedJson } from "@/lib/api/cachedFetch";
 import {
   Plus,
   Users,
@@ -47,6 +47,30 @@ export default function CRMDashboardPage() {
   const [expansionData, setExpansionData] = useState<any>(null);
   const [highValueDeals, setHighValueDeals] = useState<any[]>([]);
 
+  const applyPayload = useCallback((pipe: any, health: any, churn: any, renewal: any, exp: any, opps: any) => {
+    if (pipe?.success) setPipelineData(pipe.data);
+    if (health?.success) setHealthData(health.data);
+    if (churn?.success) setChurnData(churn.data);
+    if (renewal?.success) setRenewalData(renewal.data);
+    if (exp?.success) setExpansionData(exp.data);
+    if (opps?.data) setHighValueDeals(opps.data.slice(0, 5));
+  }, []);
+
+  const useClientLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
+
+  useClientLayoutEffect(() => {
+    const pipe = peekCachedJson("/api/crm/pipeline/analytics");
+    const health = peekCachedJson("/api/crm/health");
+    const churn = peekCachedJson("/api/crm/churn");
+    const renewal = peekCachedJson("/api/crm/renewals");
+    const exp = peekCachedJson("/api/crm/expansion");
+    const opps = peekCachedJson("/api/crm/opportunities?limit=5");
+    if (pipe || health || churn || renewal || exp || opps) {
+      applyPayload(pipe, health, churn, renewal, exp, opps);
+      setLoading(false);
+    }
+  }, [applyPayload]);
+
   const fetchJson = async (url: string) => {
     try {
       const res = await cachedFetch(url);
@@ -57,8 +81,11 @@ export default function CRMDashboardPage() {
   };
 
   const loadData = useCallback(async () => {
+    const hasWarm = Boolean(peekCachedJson("/api/crm/pipeline/analytics"));
     try {
-      setLoading(true);
+      if (!hasWarm) {
+        setLoading(true);
+      }
       const [pipe, health, churn, renewal, exp, opps] = await Promise.all([
         fetchJson("/api/crm/pipeline/analytics"),
         fetchJson("/api/crm/health"),
@@ -68,18 +95,13 @@ export default function CRMDashboardPage() {
         fetchJson("/api/crm/opportunities?limit=5"),
       ]);
 
-      if (pipe?.success) setPipelineData(pipe.data);
-      if (health?.success) setHealthData(health.data);
-      if (churn?.success) setChurnData(churn.data);
-      if (renewal?.success) setRenewalData(renewal.data);
-      if (exp?.success) setExpansionData(exp.data);
-      if (opps?.data) setHighValueDeals(opps.data.slice(0, 5));
+      applyPayload(pipe, health, churn, renewal, exp, opps);
     } catch (err) {
       console.error("Error loading CRM dashboard:", err);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [applyPayload]);
 
   useEffect(() => {
     loadData();
@@ -174,6 +196,11 @@ export default function CRMDashboardPage() {
             iconTone="success"
             subtitle="Total open pipeline"
             className="chart-animate-in chart-delay-1"
+            bottomRight={
+              <span className="border border-emerald-500/25 bg-emerald-500/10 text-emerald-500 inline-flex items-center px-2 py-0.5 font-mono text-[11px] font-medium whitespace-nowrap">
+                Open
+              </span>
+            }
           />
           <StatCard
             title="Active Deals"
@@ -182,6 +209,11 @@ export default function CRMDashboardPage() {
             iconTone="info"
             subtitle="Currently in progress"
             className="chart-animate-in chart-delay-2"
+            bottomRight={
+              <span className="border border-sky-500/25 bg-sky-500/10 text-sky-400 inline-flex items-center px-2 py-0.5 font-mono text-[11px] font-medium whitespace-nowrap">
+                In Flight
+              </span>
+            }
           />
           <StatCard
             title="Won"
@@ -190,6 +222,11 @@ export default function CRMDashboardPage() {
             iconTone="purple"
             subtitle="Closed successfully"
             className="chart-animate-in chart-delay-3"
+            bottomRight={
+              <span className="border border-purple-500/25 bg-purple-500/10 text-purple-400 inline-flex items-center px-2 py-0.5 font-mono text-[11px] font-medium whitespace-nowrap">
+                Closed Won
+              </span>
+            }
           />
           <StatCard
             title="Lost"
@@ -198,6 +235,11 @@ export default function CRMDashboardPage() {
             iconTone="destructive"
             subtitle="Closed lost"
             className="chart-animate-in chart-delay-4"
+            bottomRight={
+              <span className="border border-red-500/25 bg-red-500/10 text-red-500 inline-flex items-center px-2 py-0.5 font-mono text-[11px] font-medium whitespace-nowrap">
+                Closed Lost
+              </span>
+            }
           />
         </div>
       )}

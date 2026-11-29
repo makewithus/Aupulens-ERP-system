@@ -15,6 +15,7 @@ interface StatCardProps {
   accentColor?: "primary" | "success" | "warning" | "destructive" | "muted";
   className?: string;
   subtitle?: string;
+  bottomRight?: React.ReactNode;
 }
 
 const ACCENT_TO_TONE: Record<NonNullable<StatCardProps["accentColor"]>, StatCardIconTone> = {
@@ -37,6 +38,7 @@ export function StatCard({
   accentColor = "primary",
   className,
   subtitle,
+  bottomRight,
 }: StatCardProps) {
   return (
     <AdminStatCard
@@ -46,6 +48,7 @@ export function StatCard({
       change={change}
       icon={icon}
       iconTone={ACCENT_TO_TONE[accentColor]}
+      bottomRight={bottomRight}
       className={className}
     />
   );

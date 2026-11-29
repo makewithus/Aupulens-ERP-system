@@ -25,10 +25,15 @@ const MODULE_WARM_TARGETS: Record<string, WarmTarget> = {
   },
   sales: {
     routes: ["/sales/dashboard"],
-    apis: ["/api/sales/summary", "/api/sales/orders?limit=5"],
+    apis: [
+      "/api/sales/summary",
+      "/api/sales/orders?limit=5",
+      "/api/sales/visualization?type=orders_trend&dateRange=365",
+      "/api/sales/visualization?type=status_breakdown&dateRange=365",
+    ],
   },
   finance: {
-    routes: ["/finance/dashboard"],
+    routes: ["/finance/summary"],
     apis: ["/api/finance/summary"],
   },
   inventory: {
@@ -51,7 +56,14 @@ const MODULE_WARM_TARGETS: Record<string, WarmTarget> = {
   },
   crm: {
     routes: ["/crm/dashboard"],
-    apis: ["/api/crm/pipeline/analytics"],
+    apis: [
+      "/api/crm/pipeline/analytics",
+      "/api/crm/health",
+      "/api/crm/churn",
+      "/api/crm/renewals",
+      "/api/crm/expansion",
+      "/api/crm/opportunities?limit=5",
+    ],
   },
   project: {
     routes: ["/projects/dashboard"],
@@ -86,7 +98,7 @@ export function getDefaultDashboardForRole(role?: string | null): string {
   const map: Record<string, string> = {
     admin: "/admin/dashboard",
     sales: "/sales/dashboard",
-    finance: "/finance/dashboard",
+    finance: "/finance/summary",
     inventory: "/inventory/dashboard",
     manufacturing: "/manufacturing/dashboard",
     hr: "/hr/dashboard",
@@ -112,44 +124,47 @@ function resolveLandingModuleKey(
   return permittedModules[0] || "admin";
 }
 
-async function runStaggeredBackgroundWarmup(
+async function runWaveWarmup(
   urls: string[],
-  batchSize = 3
+  batchSize: number,
+  onStepCompleted: () => void
 ): Promise<void> {
-  if (typeof window === "undefined" || urls.length === 0) return;
   for (let i = 0; i < urls.length; i += batchSize) {
     const batch = urls.slice(i, i + batchSize);
     await Promise.allSettled(
       batch.map((url) =>
-        cachedFetch(url, undefined, { ttl: 120_000 }).catch(() => undefined)
+        cachedFetch(url, undefined, { ttl: 300_000 })
+          .catch(() => undefined)
+          .finally(onStepCompleted)
       )
     );
-    if (i + batchSize < urls.length) {
-      await new Promise((resolve) => setTimeout(resolve, 60));
-    }
   }
 }
 
 /**
- * Two-stage boot warmup executed behind the Preloader:
- * 1) Critical Path (awaited up to maxWaitMs): prefetches permitted module routes
- *    and loads shared shell endpoints + the target landing module's APIs without
- *    saturating browser HTTP/Mongo connection limits.
- * 2) Background Staggered Warmup: primes remaining modules in small 3-request
- *    waves into the in-memory `cachedFetch` store so module tab switching is instant.
+ * Full-workspace boot warmup executed behind the Preloader:
+ * 1) Prefetches the landing route + every permitted module route immediately.
+ * 2) Loads shared shell + landing APIs first, then warms every remaining permitted
+ *    module's API endpoints in balanced 4-request waves (populating cachedFetch
+ *    with parsed JSON) before resolving so modules appear immediately after exit.
+ * 3) Reports granular 0..100 progress via `onProgress` so the Preloader moves steadily
+ *    with actual system readiness rather than jumping to 100% and stalling.
  */
 export function warmupWorkspace({
   role,
   router,
   callbackUrl,
-  maxWaitMs = 4500,
+  maxWaitMs = 15000,
+  onProgress,
 }: {
   role?: string | null;
   router?: RouterPrefetchLike | null;
   callbackUrl?: string | null;
   maxWaitMs?: number;
+  onProgress?: (percent: number) => void;
 }): Promise<void> {
   if (typeof window === "undefined") {
+    onProgress?.(100);
     return Promise.resolve();
   }
 
@@ -198,23 +213,36 @@ export function warmupWorkspace({
     }
   }
 
-  const criticalRequests = Array.from(criticalApiSet).map((url) =>
-    cachedFetch(url, undefined, { ttl: 120_000 }).catch(() => undefined)
-  );
+  const orderedApis = [
+    ...Array.from(criticalApiSet),
+    ...Array.from(secondaryApiSet),
+  ];
+
+  const totalSteps = Math.max(1, orderedApis.length);
+  let completedSteps = 0;
+
+  onProgress?.(8);
+  const handleStep = () => {
+    completedSteps += 1;
+    const pct = Math.min(98, Math.round((completedSteps / totalSteps) * 96) + 4);
+    onProgress?.(pct);
+  };
+
+  const primaryUrls = Array.from(criticalApiSet);
+  const secondaryUrls = Array.from(secondaryApiSet);
+
+  const allModulesWarm = (async () => {
+    await runWaveWarmup(primaryUrls, primaryUrls.length || 1, handleStep);
+    await runWaveWarmup(secondaryUrls, 4, handleStep);
+    onProgress?.(100);
+  })();
 
   const timeoutPromise = new Promise<void>((resolve) => {
-    setTimeout(resolve, maxWaitMs);
+    setTimeout(() => {
+      onProgress?.(100);
+      resolve();
+    }, maxWaitMs);
   });
 
-  const criticalReady = Promise.race([
-    Promise.allSettled(criticalRequests).then(() => undefined),
-    timeoutPromise,
-  ]);
-
-  const backgroundUrls = Array.from(secondaryApiSet);
-  void criticalReady.then(() => {
-    void runStaggeredBackgroundWarmup(backgroundUrls, 3);
-  });
-
-  return criticalReady;
+  return Promise.race([allModulesWarm, timeoutPromise]);
 }

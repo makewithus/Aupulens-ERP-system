@@ -1,10 +1,10 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import { Card, CardContent } from "@/components/ui/card";
 import { hasBusinessHealthActivity } from "@/lib/admin/businessHealthActivity";
 import { Skeleton } from "@/components/ui/skeleton";
-import { cachedFetch } from "@/lib/api/cachedFetch";
+import { cachedFetch, peekCachedJson } from "@/lib/api/cachedFetch";
 
 export function BusinessHealthCardSkeleton() {
   return (
@@ -64,13 +64,27 @@ export function BusinessHealthCardSkeleton() {
 export function BusinessHealthCard({ refreshKey = 0 }: { refreshKey?: number }) {
   const [data, setData] = useState<any>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const useClientLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
+
+  useClientLayoutEffect(() => {
+    if (refreshKey === 0) {
+      const cached = peekCachedJson<{ success?: boolean; data?: any }>("/api/admin/business-health");
+      if (cached) {
+        setData(cached.success ? cached.data : null);
+        setIsLoading(false);
+      }
+    }
+  }, [refreshKey]);
 
   useEffect(() => {
-    setIsLoading(true);
+    const hasWarm = refreshKey === 0 && Boolean(peekCachedJson("/api/admin/business-health"));
+    if (!hasWarm) {
+      setIsLoading(true);
+    }
     cachedFetch(
       "/api/admin/business-health",
       undefined,
-      refreshKey > 0 ? { force: true } : { ttl: 60_000 },
+      refreshKey > 0 ? { force: true } : { ttl: 180_000 },
     )
       .then((res) => res.json())
       .then((d) => {

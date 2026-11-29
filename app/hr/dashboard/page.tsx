@@ -1,11 +1,11 @@
 "use client";
 
-import { useEffect, useState, useMemo, useCallback } from "react";
+import { useEffect, useLayoutEffect, useState, useMemo, useCallback } from "react";
 import dynamic from "next/dynamic";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useSession } from "next-auth/react";
 import Link from "next/link";
-import { cachedFetch } from "@/lib/api/cachedFetch";
+import { cachedFetch, peekCachedJson } from "@/lib/api/cachedFetch";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import {
@@ -46,10 +46,24 @@ export default function HRDashboardPage() {
   const [summaryData, setSummaryData] = useState<any>(null);
   const [pendingLeavesList, setPendingLeavesList] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const useClientLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
+
+  useClientLayoutEffect(() => {
+    const cachedSummary = peekCachedJson<any>("/api/hr/summary");
+    const cachedLeave = peekCachedJson<any>("/api/hr/leave?status=pending&limit=5");
+    if (cachedSummary || cachedLeave) {
+      if (cachedSummary) setSummaryData(cachedSummary);
+      if (cachedLeave) setPendingLeavesList(cachedLeave.leaveRequests || cachedLeave.leaves || []);
+      setIsLoading(false);
+    }
+  }, []);
 
   const fetchHRData = useCallback(async () => {
+    const hasWarm = Boolean(peekCachedJson("/api/hr/summary"));
     try {
-      setIsLoading(true);
+      if (!hasWarm) {
+        setIsLoading(true);
+      }
       const [sumRes, leaveRes] = await Promise.all([
         cachedFetch("/api/hr/summary"),
         cachedFetch("/api/hr/leave?status=pending&limit=5"),
@@ -195,6 +209,11 @@ export default function HRDashboardPage() {
           icon={Users}
           accentColor="primary"
           subtitle={`${hrStats.onboardingEmployees} currently onboarding`}
+          bottomRight={
+            <span className="border border-sky-500/25 bg-sky-500/10 text-sky-400 inline-flex items-center px-2 py-0.5 font-mono text-[11px] font-medium whitespace-nowrap">
+              {hrStats.activeEmployees} active
+            </span>
+          }
         />
         <StatCard
           className="chart-animate-in chart-delay-2"
@@ -203,6 +222,11 @@ export default function HRDashboardPage() {
           icon={CalendarCheck}
           accentColor="success"
           subtitle={`${hrStats.presentToday} checked in · ${hrStats.onLeaveToday} on leave`}
+          bottomRight={
+            <span className="border border-emerald-500/25 bg-emerald-500/10 text-emerald-500 inline-flex items-center px-2 py-0.5 font-mono text-[11px] font-medium whitespace-nowrap">
+              Today
+            </span>
+          }
         />
         <StatCard
           className="chart-animate-in chart-delay-3"
@@ -211,6 +235,11 @@ export default function HRDashboardPage() {
           icon={DollarSign}
           accentColor="primary"
           subtitle={`Gross: ${formatCurrency(hrStats.monthlyGrossPayroll)}`}
+          bottomRight={
+            <span className="border border-sky-500/25 bg-sky-500/10 text-sky-400 inline-flex items-center px-2 py-0.5 font-mono text-[11px] font-medium whitespace-nowrap">
+              Net Pay
+            </span>
+          }
         />
         <StatCard
           className="chart-animate-in chart-delay-4"
@@ -219,6 +248,11 @@ export default function HRDashboardPage() {
           icon={ShieldCheck}
           accentColor="warning"
           subtitle={`${hrStats.pendingLeavesCount} pending approvals · ${hrStats.exitedLast30Days} departed`}
+          bottomRight={
+            <span className="border border-amber-500/25 bg-amber-500/10 text-amber-500 inline-flex items-center px-2 py-0.5 font-mono text-[11px] font-medium whitespace-nowrap">
+              30d Rate
+            </span>
+          }
         />
       </div>
 

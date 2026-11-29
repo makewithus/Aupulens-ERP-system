@@ -65,7 +65,7 @@ export function TypeToConfirm({
           <DialogTitle>{title}</DialogTitle>
         </DialogHeader>
         <div className="space-y-4">
-          <p className="text-sm text-amber-700 dark:text-amber-300 border border-amber-300 bg-amber-50 dark:bg-amber-950 rounded-md p-3">
+          <p className="text-sm text-amber-800 dark:text-amber-300 border border-amber-500/30 bg-amber-500/15 rounded-md p-3">
             {consequence}
           </p>
           <div className="space-y-1">

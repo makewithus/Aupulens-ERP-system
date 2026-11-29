@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useMemo } from "react";
+import { useCallback, useEffect, useLayoutEffect, useState, useMemo } from "react";
 import dynamic from "next/dynamic";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useSession, signOut } from "next-auth/react";
@@ -38,7 +38,7 @@ import { CanonicalDonutChart } from "@/components/charts/CanonicalDonutChart";
 import { useThemeStore } from "@/store/themeStore";
 import { BRAND_COLORS, BRAND_ACCENT_PALETTE } from "@/lib/constants/brandColors";
 import { cn } from "@/lib/utils";
-import { cachedFetch } from "@/lib/api/cachedFetch";
+import { cachedFetch, peekCachedJson } from "@/lib/api/cachedFetch";
 
 const AnalyticsExplorerChart = dynamic(
   () => import("@/components/charts/AnalyticsExplorerChart").then((m) => m.AnalyticsExplorerChart),
@@ -74,80 +74,96 @@ export default function ProjectsDashboardPage() {
   const [dailyDeliverables, setDailyDeliverables] = useState<any[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
 
+  const applyProjectsPayload = useCallback((json: any) => {
+    setLoadError(json?.success ? null : "Couldn't load projects. Try refreshing.");
+    if (json?.success && Array.isArray(json.data)) {
+      const projects = json.data;
+      const total = projects.length;
+      const active = projects.filter((p: any) => p.status === "in_progress" || p.status === "active").length;
+      const planning = projects.filter((p: any) => p.status === "planning").length;
+      const onHold = projects.filter((p: any) => p.status === "on_hold").length;
+      const completed = projects.filter((p: any) => p.status === "completed").length;
+      const avgProg = total > 0 ? Math.round(projects.reduce((acc: number, p: any) => acc + (p.progress || 0), 0) / total) : 0;
+
+      setStats({
+        totalProjects: total,
+        activeProjects: active,
+        planningProjects: planning,
+        onHoldProjects: onHold,
+        milestoneOnTimeRate: total > 0 ? 100 : 0,
+        avgProgress: avgProg,
+        totalBudgetAllocated: 0,
+        totalBudgetConsumed: 0,
+        budgetUtilization: 0,
+        overdueTasksCount: 0,
+        criticalPathBlockers: 0,
+        sprintVelocityPoints: completed * 10,
+      });
+
+      if (total > 0) {
+        setProjectPhaseDistribution([
+          { name: "Active Execution", value: active },
+          { name: "Planning & Scoping", value: planning },
+          { name: "On Hold", value: onHold },
+          { name: "Completed", value: completed },
+        ].filter((p) => p.value > 0));
+
+        setCriticalProjectsList(
+          projects.slice(0, 5).map((p: any) => ({
+            id: p._id?.slice(-8).toUpperCase() || "PRJ",
+            name: p.name,
+            lead: p.ownerId?.name || "Project Lead",
+            progress: p.progress || 0,
+            budgetConsumed: "Configured",
+            milestone: p.status || "Active",
+            dueDate: p.dueDate ? new Date(p.dueDate).toLocaleDateString() : "Ongoing",
+            status: p.status === "completed" ? "Completed" : p.status === "in_progress" ? "On Schedule" : "In Review",
+            color: p.status === "completed" ? BRAND_COLORS.accent.green : BRAND_COLORS.accent.blue,
+          }))
+        );
+
+        const countsByDate = new Map<string, number>();
+        for (const proj of projects) {
+          const d = proj.createdAt || proj.updatedAt;
+          if (!d) continue;
+          const dateStr = businessDate(d);
+          if (!dateStr) continue;
+          countsByDate.set(dateStr, (countsByDate.get(dateStr) || 0) + 1);
+        }
+        const sortedDeliverables = Array.from(countsByDate.entries())
+          .sort((a, b) => a[0].localeCompare(b[0]))
+          .map(([date, count]) => ({ date, count }));
+        setDailyDeliverables(sortedDeliverables);
+      } else {
+        setProjectPhaseDistribution([]);
+        setCriticalProjectsList([]);
+        setCriticalSprintTasks([]);
+        setDailyDeliverables([]);
+      }
+    }
+  }, []);
+
+  const useClientLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
+
+  useClientLayoutEffect(() => {
+    const cached = peekCachedJson("/api/projects");
+    if (cached) {
+      applyProjectsPayload(cached);
+      setIsLoading(false);
+    }
+  }, [applyProjectsPayload]);
+
   useEffect(() => {
     let isMounted = true;
     async function loadProjects() {
+      const hasWarm = Boolean(peekCachedJson("/api/projects"));
       try {
-        setIsLoading(true);
+        if (!hasWarm) {
+          setIsLoading(true);
+        }
         const res = await cachedFetch("/api/projects");
         const json = res.ok ? await res.json() : null;
-        if (isMounted) setLoadError(json?.success ? null : "Couldn't load projects. Try refreshing.");
-        if (json?.success && Array.isArray(json.data) && isMounted) {
-          const projects = json.data;
-          const total = projects.length;
-          const active = projects.filter((p: any) => p.status === "in_progress" || p.status === "active").length;
-          const planning = projects.filter((p: any) => p.status === "planning").length;
-          const onHold = projects.filter((p: any) => p.status === "on_hold").length;
-          const completed = projects.filter((p: any) => p.status === "completed").length;
-          const avgProg = total > 0 ? Math.round(projects.reduce((acc: number, p: any) => acc + (p.progress || 0), 0) / total) : 0;
-
-          setStats({
-            totalProjects: total,
-            activeProjects: active,
-            planningProjects: planning,
-            onHoldProjects: onHold,
-            milestoneOnTimeRate: total > 0 ? 100 : 0,
-            avgProgress: avgProg,
-            totalBudgetAllocated: 0,
-            totalBudgetConsumed: 0,
-            budgetUtilization: 0,
-            overdueTasksCount: 0,
-            criticalPathBlockers: 0,
-            sprintVelocityPoints: completed * 10,
-          });
-
-          if (total > 0) {
-            setProjectPhaseDistribution([
-              { name: "Active Execution", value: active },
-              { name: "Planning & Scoping", value: planning },
-              { name: "On Hold", value: onHold },
-              { name: "Completed", value: completed },
-            ].filter((p) => p.value > 0));
-
-            setCriticalProjectsList(
-              projects.slice(0, 5).map((p: any) => ({
-                id: p._id?.slice(-8).toUpperCase() || "PRJ",
-                name: p.name,
-                lead: p.ownerId?.name || "Project Lead",
-                progress: p.progress || 0,
-                budgetConsumed: "Configured",
-                milestone: p.status || "Active",
-                dueDate: p.dueDate ? new Date(p.dueDate).toLocaleDateString() : "Ongoing",
-                status: p.status === "completed" ? "Completed" : p.status === "in_progress" ? "On Schedule" : "In Review",
-                color: p.status === "completed" ? BRAND_COLORS.accent.green : BRAND_COLORS.accent.blue,
-              }))
-            );
-
-            // Group creations / updates by date for daily deliverables timeline (chronological order)
-            const countsByDate = new Map<string, number>();
-            for (const proj of projects) {
-              const d = proj.createdAt || proj.updatedAt;
-              if (!d) continue;
-              const dateStr = businessDate(d);
-              if (!dateStr) continue;
-              countsByDate.set(dateStr, (countsByDate.get(dateStr) || 0) + 1);
-            }
-            const sortedDeliverables = Array.from(countsByDate.entries())
-              .sort((a, b) => a[0].localeCompare(b[0]))
-              .map(([date, count]) => ({ date, count }));
-            setDailyDeliverables(sortedDeliverables);
-          } else {
-            setProjectPhaseDistribution([]);
-            setCriticalProjectsList([]);
-            setCriticalSprintTasks([]);
-            setDailyDeliverables([]);
-          }
-        }
+        if (isMounted) applyProjectsPayload(json);
       } catch (err) {
         console.error("Failed to load projects dashboard:", err);
         if (isMounted) setLoadError("Couldn't load projects. Try refreshing.");
@@ -157,7 +173,7 @@ export default function ProjectsDashboardPage() {
     }
     loadProjects();
     return () => { isMounted = false; };
-  }, []);
+  }, [applyProjectsPayload]);
 
   const formatCurrency = (val: number) => {
     return new Intl.NumberFormat("en-IN", {
@@ -240,6 +256,11 @@ export default function ProjectsDashboardPage() {
               subtitle={`${stats.totalProjects} total across enterprise`}
               icon={FolderKanban}
               iconTone="purple"
+              bottomRight={
+                <span className="border border-purple-500/25 bg-purple-500/10 text-purple-400 inline-flex items-center px-2 py-0.5 font-mono text-[11px] font-medium whitespace-nowrap">
+                  Portfolio
+                </span>
+              }
             />
           </div>
           <div className="chart-animate-in chart-delay-2 h-full">
@@ -249,6 +270,11 @@ export default function ProjectsDashboardPage() {
               subtitle={`Avg progress across portfolio: ${stats.avgProgress}%`}
               icon={CheckCircle2}
               iconTone="success"
+              bottomRight={
+                <span className="border border-emerald-500/25 bg-emerald-500/10 text-emerald-500 inline-flex items-center px-2 py-0.5 font-mono text-[11px] font-medium whitespace-nowrap">
+                  On Time
+                </span>
+              }
             />
           </div>
           <div className="chart-animate-in chart-delay-3 h-full">
@@ -258,6 +284,11 @@ export default function ProjectsDashboardPage() {
               subtitle="Sprint completion telemetry"
               icon={Target}
               iconTone="info"
+              bottomRight={
+                <span className="border border-sky-500/25 bg-sky-500/10 text-sky-400 inline-flex items-center px-2 py-0.5 font-mono text-[11px] font-medium whitespace-nowrap">
+                  Velocity
+                </span>
+              }
             />
           </div>
           <div className="chart-animate-in chart-delay-4 h-full">
@@ -267,6 +298,17 @@ export default function ProjectsDashboardPage() {
               subtitle={`${stats.overdueTasksCount} overdue sprint deliverables`}
               icon={ShieldAlert}
               iconTone={stats.criticalPathBlockers > 0 ? "destructive" : "muted"}
+              bottomRight={
+                <span
+                  className={
+                    stats.criticalPathBlockers > 0
+                      ? "border border-red-500/25 bg-red-500/10 text-red-500 inline-flex items-center px-2 py-0.5 font-mono text-[11px] font-medium whitespace-nowrap"
+                      : "border border-emerald-500/25 bg-emerald-500/10 text-emerald-500 inline-flex items-center px-2 py-0.5 font-mono text-[11px] font-medium whitespace-nowrap"
+                  }
+                >
+                  {stats.criticalPathBlockers > 0 ? "Risk" : "Clear"}
+                </span>
+              }
             />
           </div>
         </div>

@@ -93,12 +93,12 @@ export function StatCard({
   return (
     <Card
       className={cn(
-        "group h-full flex flex-col overflow-hidden rounded-none border border-border bg-card shadow-none transition-all duration-300",
+        "group h-full flex flex-col overflow-hidden rounded-none border border-border bg-card shadow-none transition-all duration-300 hover:border-foreground/25",
         className
       )}
     >
       <CardContent className="p-5 sm:p-6 relative flex-1 flex flex-col justify-between gap-2">
-        <div>
+        <div className="flex-1 flex flex-col justify-between">
           <div className="flex items-start justify-between gap-3 sm:gap-4 relative z-10">
             <div className="min-w-0 flex-1 space-y-2">
               <p className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
@@ -122,9 +122,9 @@ export function StatCard({
           </div>
 
           {(subtitle || bottomRight) && (
-            <div className="mt-2 flex items-center justify-between gap-2 relative z-10">
+            <div className="mt-3 pt-2.5 border-t border-border/40 flex items-center justify-between gap-2 relative z-10">
               {subtitle ? (
-                <p className="text-sm text-muted-foreground truncate min-w-0" title={subtitle}>
+                <p className="font-mono text-xs text-muted-foreground truncate min-w-0" title={subtitle}>
                   {subtitle}
                 </p>
               ) : (
@@ -135,10 +135,22 @@ export function StatCard({
           )}
 
           {change && (
-            <div className="flex items-center gap-2 pt-2 flex-wrap relative z-10">
+            <div
+              className={cn(
+                "flex items-center justify-between gap-2 relative z-10",
+                !(subtitle || bottomRight) && "mt-3 pt-2.5 border-t border-border/40"
+              )}
+            >
+              {(change.label === undefined ? "vs Last Month" : change.label) ? (
+                <span className="font-mono text-xs text-muted-foreground truncate min-w-0">
+                  {change.label === undefined ? "vs Last Month" : change.label}
+                </span>
+              ) : (
+                <span />
+              )}
               <span
                 className={cn(
-                  "font-mono text-[11px] font-semibold px-1.5 py-0.5 rounded-none",
+                  "shrink-0 inline-flex items-center border border-current/25 font-mono text-[11px] font-medium px-2 py-0.5 rounded-none whitespace-nowrap",
                   change.isPositive
                     ? "bg-emerald-500/15 text-emerald-500"
                     : "bg-red-500/15 text-red-500"
@@ -146,11 +158,6 @@ export function StatCard({
               >
                 {change.value}
               </span>
-              {(change.label === undefined ? "vs Last Month" : change.label) ? (
-                <span className="font-mono text-[11px] text-muted-foreground">
-                  {change.label === undefined ? "vs Last Month" : change.label}
-                </span>
-              ) : null}
             </div>
           )}
         </div>

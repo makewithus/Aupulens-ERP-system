@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useState, useCallback, useMemo } from "react";
+import { useEffect, useLayoutEffect, useState, useCallback, useMemo } from "react";
 import dynamic from "next/dynamic";
 import { motion } from "framer-motion";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useThemeStore } from "@/store/themeStore";
 import { BRAND_ACCENT_PALETTE } from "@/lib/constants/brandColors";
+import { cachedFetch, peekCachedJson } from "@/lib/api/cachedFetch";
 import { cn } from "@/lib/utils";
 
 const AnalyticsExplorerChart = dynamic(
@@ -56,15 +57,34 @@ export function SalesVisualization({
   const [orderStatuses, setOrderStatuses] = useState<Array<{ name: string; value: number }>>([]);
   const [quotationStatuses, setQuotationStatuses] = useState<Array<{ name: string; value: number }>>([]);
 
+  const useClientLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
+
+  useClientLayoutEffect(() => {
+    const cachedTrend = peekCachedJson<any>("/api/sales/visualization?type=orders_trend&dateRange=365");
+    const cachedStatus = peekCachedJson<any>("/api/sales/visualization?type=status_breakdown&dateRange=365");
+    if (cachedTrend || cachedStatus) {
+      if (cachedTrend) setTrendData(Array.isArray(cachedTrend.data) ? cachedTrend.data : []);
+      if (cachedStatus) {
+        setStatusData(Array.isArray(cachedStatus.data) ? cachedStatus.data : []);
+        setOrderStatuses(Array.isArray(cachedStatus.orderStatuses) ? cachedStatus.orderStatuses : []);
+        setQuotationStatuses(Array.isArray(cachedStatus.quotationStatuses) ? cachedStatus.quotationStatuses : []);
+      }
+      setIsLoading(false);
+    }
+  }, []);
+
   const fetchData = useCallback(async () => {
+    const hasWarm = Boolean(peekCachedJson("/api/sales/visualization?type=orders_trend&dateRange=365"));
     try {
-      setIsLoading(true);
+      if (!hasWarm) {
+        setIsLoading(true);
+      }
       setLoadError(null);
 
       // Fetch 365 days of authentic sales telemetry
       const [trendRes, statusRes] = await Promise.all([
-        fetch("/api/sales/visualization?type=orders_trend&dateRange=365"),
-        fetch("/api/sales/visualization?type=status_breakdown&dateRange=365"),
+        cachedFetch("/api/sales/visualization?type=orders_trend&dateRange=365"),
+        cachedFetch("/api/sales/visualization?type=status_breakdown&dateRange=365"),
       ]);
 
       if (trendRes.ok) {

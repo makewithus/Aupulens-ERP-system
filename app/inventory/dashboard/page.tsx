@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useMemo } from "react";
+import { useCallback, useEffect, useLayoutEffect, useState, useMemo } from "react";
 import dynamic from "next/dynamic";
 import { useSession, signOut } from "next-auth/react";
 import { useRouter } from "next/navigation";
@@ -37,7 +37,7 @@ import { useThemeStore } from "@/store/themeStore";
 import { BRAND_ACCENT_PALETTE } from "@/lib/constants/brandColors";
 import { StatCard } from "@/components/admin/StatCard";
 import { StatsRowSkeleton } from "@/components/ui/loading-skeletons";
-import { cachedFetch } from "@/lib/api/cachedFetch";
+import { cachedFetch, peekCachedJson } from "@/lib/api/cachedFetch";
 
 const AnalyticsExplorerChart = dynamic(
   () => import("@/components/charts/AnalyticsExplorerChart").then((m) => m.AnalyticsExplorerChart),
@@ -84,6 +84,99 @@ export default function InventoryDashboardPage() {
   const [stockMoves, setStockMoves] = useState<any[]>([]);
   const [movesError, setMovesError] = useState<string | null>(null);
 
+  const applyInventoryPayload = useCallback((
+    summaryVal: any,
+    movesVal: any,
+    whVal: any,
+    alertsVal: any,
+    stockVal: any,
+  ) => {
+    if (summaryVal?.summary) {
+      const s = summaryVal.summary;
+      const totalItems = s.totalItems?.current || 0;
+      const lowStock = s.lowStock?.current || 0;
+      setStats((prev) => ({
+        ...prev,
+        totalValuation: s.totalValue?.current || 0,
+        activeSKUs: totalItems,
+        lowStockCount: lowStock,
+        inboundToday: s.operations?.receipts || 0,
+        outboundToday: s.operations?.deliveries || 0,
+        skuStockRate: computeSkuStockRate(totalItems, lowStock),
+      }));
+    }
+
+    if (movesVal) {
+      const moves = Array.isArray(movesVal) ? movesVal : movesVal.items || [];
+      setStockMoves(moves);
+      setRecentMovements(
+        moves.slice(0, 6).map((m: any) => ({
+          id: m.reference || (m._id ? "SM-" + m._id.slice(-6).toUpperCase() : "SM-MOVE"),
+          type: m.moveType === "incoming" ? "Inbound Receipt" : m.moveType === "outgoing" ? "Outbound Dispatch" : "Internal Transfer",
+          partner: m.partnerName || m.responsibleId?.name || "Warehouse Staff",
+          warehouse: m.sourceLocation?.warehouseId?.name || m.destinationLocation?.warehouseId?.name || "Main Warehouse",
+          units: `${Array.isArray(m.lines) ? m.lines.reduce((s: number, l: any) => s + (l.demand || l.quantity || 1), 0) : 1} Units`,
+          time: m.createdAt ? new Date(m.createdAt).toLocaleDateString("en-IN") : "Recent",
+          status: m.moveStatus ? m.moveStatus.charAt(0).toUpperCase() + m.moveStatus.slice(1) : "Done",
+        }))
+      );
+    } else if (movesVal === null) {
+      setMovesError("Failed to load dock moves");
+    }
+
+    if (whVal) {
+      const whList = whVal.warehouses || whVal.items || (Array.isArray(whVal) ? whVal : []);
+      setWarehouseCapacities(
+        whList.map((w: any) => ({
+          name: w.name || "Regional Hub",
+          capacity: `${w.usedCapacity || 0} / ${w.totalCapacity || 1000} Pallets`,
+          used: w.totalCapacity ? Math.min(100, Math.round(((w.usedCapacity || 0) / w.totalCapacity) * 100)) : 0,
+          color: "var(--accent-blue)",
+        }))
+      );
+    }
+
+    if (alertsVal) {
+      const alertItems = alertsVal.alerts || alertsVal.items || (Array.isArray(alertsVal) ? alertsVal : []);
+      setCriticalStockAlerts(
+        alertItems.slice(0, 5).map((a: any) => ({
+          sku: a.itemCode || a.sku || a.code || "SKU-" + (a._id || "").slice(-4).toUpperCase(),
+          name: a.name || a.productName || "Stock Item",
+          category: typeof a.category === "string" ? a.category : (a.category?.name || "General"),
+          onHand: a.quantity ?? a.onHand ?? 0,
+          safetyStock: a.reorderLevel ?? a.minStock ?? a.safetyStock ?? 10,
+          unit: a.unit || a.uom?.name || "Units",
+          leadDays: `${a.leadDays || 3}d`,
+        }))
+      );
+    }
+
+    if (stockVal) {
+      const items = selectInventoryStockItems(stockVal);
+      if (items.length > 0) {
+        setValuationByCategory(buildInventoryCategoryDonuts(items).valuationSlices);
+      } else {
+        setValuationByCategory([]);
+      }
+    } else {
+      setValuationByCategory([]);
+    }
+  }, []);
+
+  const useClientLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
+
+  useClientLayoutEffect(() => {
+    const summaryVal = peekCachedJson("/api/inventory/summary");
+    const movesVal = peekCachedJson("/api/inventory/stock-moves");
+    const whVal = peekCachedJson("/api/inventory/warehouse");
+    const alertsVal = peekCachedJson("/api/inventory/alerts");
+    const stockVal = peekCachedJson("/api/inventory/stock");
+    if (summaryVal || movesVal || whVal || alertsVal || stockVal) {
+      applyInventoryPayload(summaryVal, movesVal ?? undefined, whVal, alertsVal, stockVal);
+      setIsLoading(false);
+    }
+  }, [applyInventoryPayload]);
+
   useEffect(() => {
     let isMounted = true;
     async function fetchJson(url: string) {
@@ -96,8 +189,11 @@ export default function InventoryDashboardPage() {
     }
 
     async function loadInventoryData() {
+      const hasWarm = Boolean(peekCachedJson("/api/inventory/summary"));
       try {
-        setIsLoading(true);
+        if (!hasWarm) {
+          setIsLoading(true);
+        }
         const [summaryRes, movesRes, whRes, alertsRes, stockRes] = await Promise.allSettled([
           fetchJson("/api/inventory/summary"),
           fetchJson("/api/inventory/stock-moves"),
@@ -108,81 +204,13 @@ export default function InventoryDashboardPage() {
 
         if (!isMounted) return;
 
-        // 1. Summary
-        if (summaryRes.status === "fulfilled" && summaryRes.value?.summary) {
-          const s = summaryRes.value.summary;
-          const totalItems = s.totalItems?.current || 0;
-          const lowStock = s.lowStock?.current || 0;
-          setStats((prev) => ({
-            ...prev,
-            totalValuation: s.totalValue?.current || 0,
-            activeSKUs: totalItems,
-            lowStockCount: lowStock,
-            inboundToday: s.operations?.receipts || 0,
-            outboundToday: s.operations?.deliveries || 0,
-            skuStockRate: computeSkuStockRate(totalItems, lowStock),
-          }));
-        }
-
-        // 2. Stock Moves
-        if (movesRes.status === "fulfilled" && movesRes.value) {
-          const moves = Array.isArray(movesRes.value) ? movesRes.value : movesRes.value.items || [];
-          setStockMoves(moves);
-          setRecentMovements(
-            moves.slice(0, 6).map((m: any) => ({
-              id: m.reference || (m._id ? "SM-" + m._id.slice(-6).toUpperCase() : "SM-MOVE"),
-              type: m.moveType === "incoming" ? "Inbound Receipt" : m.moveType === "outgoing" ? "Outbound Dispatch" : "Internal Transfer",
-              partner: m.partnerName || m.responsibleId?.name || "Warehouse Staff",
-              warehouse: m.sourceLocation?.warehouseId?.name || m.destinationLocation?.warehouseId?.name || "Main Warehouse",
-              units: `${Array.isArray(m.lines) ? m.lines.reduce((s: number, l: any) => s + (l.demand || l.quantity || 1), 0) : 1} Units`,
-              time: m.createdAt ? new Date(m.createdAt).toLocaleDateString("en-IN") : "Recent",
-              status: m.moveStatus ? m.moveStatus.charAt(0).toUpperCase() + m.moveStatus.slice(1) : "Done",
-            }))
-          );
-        } else {
-          setMovesError("Failed to load dock moves");
-        }
-
-        // 3. Warehouses
-        if (whRes.status === "fulfilled" && whRes.value) {
-          const whList = whRes.value.warehouses || whRes.value.items || (Array.isArray(whRes.value) ? whRes.value : []);
-          setWarehouseCapacities(
-            whList.map((w: any) => ({
-              name: w.name || "Regional Hub",
-              capacity: `${w.usedCapacity || 0} / ${w.totalCapacity || 1000} Pallets`,
-              used: w.totalCapacity ? Math.min(100, Math.round(((w.usedCapacity || 0) / w.totalCapacity) * 100)) : 0,
-              color: "var(--accent-blue)",
-            }))
-          );
-        }
-
-        // 4. Alerts
-        if (alertsRes.status === "fulfilled" && alertsRes.value) {
-          const alertItems = alertsRes.value.alerts || alertsRes.value.items || (Array.isArray(alertsRes.value) ? alertsRes.value : []);
-          setCriticalStockAlerts(
-            alertItems.slice(0, 5).map((a: any) => ({
-              sku: a.itemCode || a.sku || a.code || "SKU-" + (a._id || "").slice(-4).toUpperCase(),
-              name: a.name || a.productName || "Stock Item",
-              category: typeof a.category === "string" ? a.category : (a.category?.name || "General"),
-              onHand: a.quantity ?? a.onHand ?? 0,
-              safetyStock: a.reorderLevel ?? a.minStock ?? a.safetyStock ?? 10,
-              unit: a.unit || a.uom?.name || "Units",
-              leadDays: `${a.leadDays || 3}d`,
-            }))
-          );
-        }
-
-        // 5. Category valuation breakdown (exclusively from canonical Product + Stock catalog items)
-        if (stockRes.status === "fulfilled" && stockRes.value) {
-          const items = selectInventoryStockItems(stockRes.value);
-          if (items.length > 0) {
-            setValuationByCategory(buildInventoryCategoryDonuts(items).valuationSlices);
-          } else {
-            setValuationByCategory([]);
-          }
-        } else {
-          setValuationByCategory([]);
-        }
+        applyInventoryPayload(
+          summaryRes.status === "fulfilled" ? summaryRes.value : null,
+          movesRes.status === "fulfilled" ? movesRes.value : null,
+          whRes.status === "fulfilled" ? whRes.value : null,
+          alertsRes.status === "fulfilled" ? alertsRes.value : null,
+          stockRes.status === "fulfilled" ? stockRes.value : null,
+        );
       } catch (err) {
         console.error("Error loading inventory dashboard:", err);
       } finally {
@@ -191,7 +219,7 @@ export default function InventoryDashboardPage() {
     }
     loadInventoryData();
     return () => { isMounted = false; };
-  }, []);
+  }, [applyInventoryPayload]);
 
   const dailyThroughputData = useMemo(
     () => buildStockMoveThroughput(stockMoves),
@@ -279,6 +307,11 @@ export default function InventoryDashboardPage() {
                 icon={Package}
                 iconTone="success"
                 subtitle="Asset balance"
+                bottomRight={
+                  <span className="border border-emerald-500/25 bg-emerald-500/10 text-emerald-500 inline-flex items-center px-2 py-0.5 font-mono text-[11px] font-medium whitespace-nowrap">
+                    On Hand
+                  </span>
+                }
               />
             </div>
             <div className="chart-animate-in chart-delay-2 h-full">
@@ -288,6 +321,11 @@ export default function InventoryDashboardPage() {
                 icon={Boxes}
                 iconTone="info"
                 subtitle={stats.skuStockRate == null ? "No catalog SKUs" : `${stats.skuStockRate}% fulfillment rate`}
+                bottomRight={
+                  <span className="border border-sky-500/25 bg-sky-500/10 text-sky-400 inline-flex items-center px-2 py-0.5 font-mono text-[11px] font-medium whitespace-nowrap">
+                    {stats.skuStockRate == null ? "0%" : `${stats.skuStockRate}%`}
+                  </span>
+                }
               />
             </div>
             <div className="chart-animate-in chart-delay-3 h-full">
@@ -297,6 +335,11 @@ export default function InventoryDashboardPage() {
                 icon={Warehouse}
                 iconTone="warning"
                 subtitle="Facility network"
+                bottomRight={
+                  <span className="border border-amber-500/25 bg-amber-500/10 text-amber-500 inline-flex items-center px-2 py-0.5 font-mono text-[11px] font-medium whitespace-nowrap">
+                    Network
+                  </span>
+                }
               />
             </div>
             <div className="chart-animate-in chart-delay-4 h-full">
@@ -306,6 +349,17 @@ export default function InventoryDashboardPage() {
                 icon={AlertTriangle}
                 iconTone={Math.max(criticalStockAlerts.length, stats.lowStockCount) > 0 ? "destructive" : "muted"}
                 subtitle={Math.max(criticalStockAlerts.length, stats.lowStockCount) > 0 ? "Replenishment required" : "Zero stockouts"}
+                bottomRight={
+                  <span
+                    className={
+                      Math.max(criticalStockAlerts.length, stats.lowStockCount) > 0
+                        ? "border border-red-500/25 bg-red-500/10 text-red-500 inline-flex items-center px-2 py-0.5 font-mono text-[11px] font-medium whitespace-nowrap"
+                        : "border border-emerald-500/25 bg-emerald-500/10 text-emerald-500 inline-flex items-center px-2 py-0.5 font-mono text-[11px] font-medium whitespace-nowrap"
+                    }
+                  >
+                    {Math.max(criticalStockAlerts.length, stats.lowStockCount) > 0 ? "Alert" : "Healthy"}
+                  </span>
+                }
               />
             </div>
           </div>

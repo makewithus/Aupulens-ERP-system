@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import dynamic from "next/dynamic";
 import { Skeleton } from "@/components/ui/skeleton";
+import { cachedFetch } from "@/lib/api/cachedFetch";
 import type { CategoricalSeriesConfig } from "@/components/charts/CanonicalCategoricalChart";
 
 const CanonicalCategoricalChart = dynamic(
@@ -33,7 +34,7 @@ export function UpcomingRenewalsChart() {
   const [summary, setSummary] = useState<RenewalSummary>(EMPTY_RENEWAL_SUMMARY);
 
   useEffect(() => {
-    fetch("/api/crm/renewals")
+    cachedFetch("/api/crm/renewals")
       .then((res) => res.json())
       .then((d) => {
         if (d.success && d.data) {
