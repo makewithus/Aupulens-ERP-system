@@ -1,8 +1,6 @@
 'use client';
 
 import { useEffect, useState, useCallback } from 'react';
-import dynamic from 'next/dynamic';
-import { Skeleton } from '@/components/ui/skeleton';
 import { useSession, signOut } from 'next-auth/react';
 import { useRouter } from 'next/navigation';
 import { DashboardLayout } from '@/components/dashboard/DashboardLayout';
@@ -19,12 +17,7 @@ import { ActivePulse } from '@/components/admin/graphics/ActivePulse';
 import { InactiveOrbit } from '@/components/admin/graphics/InactiveOrbit';
 import { CanonicalCategoricalChart } from '@/components/charts/CanonicalCategoricalChart';
 import { toast } from 'sonner';
-import { axisLabel } from '@/lib/charts/timeRange';
-
-const AnalyticsExplorerChart = dynamic(
-  () => import('@/components/charts/AnalyticsExplorerChart').then((m) => m.AnalyticsExplorerChart),
-  { ssr: false, loading: () => <Skeleton className="h-[640px] w-full rounded-none" /> },
-);
+import { buildMonthlyShipmentsChartData } from '@/lib/manufacturing/reportTransform';
 
 function downloadCsv(title: string, headers: string[], rows: (string | number)[][]) {
   const csv = [headers.join(','), ...rows.map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(','))].join('\n');
@@ -79,7 +72,7 @@ export default function ReportsPage() {
     avgTransitDays: 0,
     customsDelays: 0,
   });
-  const [shipmentsTrend, setShipmentsTrend] = useState<Array<{ date: string; value: number }>>([]);
+  const [shipmentsTrend, setShipmentsTrend] = useState<Array<{ name: string; value: number }>>([]);
   const [statusDistribution, setStatusDistribution] = useState<Array<{ name: string; value: number }>>([]);
   const [isAnalyticsLoading, setIsAnalyticsLoading] = useState(true);
 
@@ -117,10 +110,7 @@ export default function ReportsPage() {
         if (analyticsRes.ok) {
           const aData = await analyticsRes.json();
           if (Array.isArray(aData.shipments)) {
-            setShipmentsTrend(aData.shipments.map((s: any) => ({
-              date: s.period || s.month,
-              value: s.count || 0,
-            })));
+            setShipmentsTrend(buildMonthlyShipmentsChartData(aData.shipments));
           }
           if (Array.isArray(aData.status)) {
             setStatusDistribution(aData.status.map((st: any) => ({
@@ -198,10 +188,7 @@ export default function ReportsPage() {
       const data = await res.json();
 
       if (Array.isArray(data.shipments)) {
-        setShipmentsTrend(data.shipments.map((s: any) => ({
-          date: s.period || s.month,
-          value: s.count || 0,
-        })));
+        setShipmentsTrend(buildMonthlyShipmentsChartData(data.shipments));
       }
       if (Array.isArray(data.status)) {
         setStatusDistribution(data.status.map((st: any) => ({
@@ -212,7 +199,7 @@ export default function ReportsPage() {
 
       const chartData =
         selectedReport === 'shipments'
-          ? (data.shipments || []).map((d: any, _i: number, all: any[]) => ({ name: axisLabel(d.period, all[0]?.period, all.at(-1)?.period, d.month), value: d.count }))
+          ? buildMonthlyShipmentsChartData(data.shipments || [])
           : (data.status || []).map((d: any) => ({ name: d.name, value: d.value }));
 
       setVisualizationData(chartData);
@@ -358,12 +345,17 @@ export default function ReportsPage() {
             </div>
 
             {selectedReport === 'shipments' ? (
-              <AnalyticsExplorerChart
-                defaultType="area"
-                data={shipmentsTrend}
+              <CanonicalCategoricalChart
+                title="Shipments Dispatched"
+                subtitle="Monthly shipment volume across active logistics periods"
+                data={visualizationData.length > 0 ? visualizationData : shipmentsTrend}
+                xAxisKey="name"
+                series={[{ key: "value", name: "Shipments", color: "#6CADF5", unit: " shipments" }]}
+                defaultType="bar"
+                stackBars={false}
                 metricLabel="Shipments Dispatched"
-                currencyPrefix=""
-                loading={isAnalyticsLoading && shipmentsTrend.length === 0}
+                loading={isAnalyticsLoading && shipmentsTrend.length === 0 && visualizationData.length === 0}
+                emptyMessage="No Shipments Dispatched Data Available"
               />
             ) : (
               <CanonicalCategoricalChart

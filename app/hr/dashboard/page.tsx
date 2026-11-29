@@ -312,7 +312,7 @@ export default function HRDashboardPage() {
           </Card>
         </div>
 
-        {/* Headcount by Department Donut (CanvasPieChart with Top 5 Pagination) */}
+        {/* Headcount by Department Donut (CanonicalDonutChart) */}
         <div className="lg:col-span-5">
           <Card className="border border-border shadow-none rounded-none h-full flex flex-col justify-between bg-card">
             <CardHeader className="p-5 border-b border-border flex flex-row items-center justify-between">
@@ -321,7 +321,7 @@ export default function HRDashboardPage() {
                   Headcount by Department
                 </CardTitle>
                 <p className="text-[11px] text-muted-foreground font-mono mt-0.5">
-                  Top 5 teams displayed by default with pagination.
+                  Top departments shown with remaining teams grouped under Others.
                 </p>
               </div>
               <Badge variant="outline" className="font-mono text-[10px] px-2 py-0.5 rounded-none border-border">

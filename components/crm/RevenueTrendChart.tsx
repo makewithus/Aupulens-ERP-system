@@ -108,6 +108,7 @@ export function RevenueTrendChart() {
         defaultType="area"
         data={explorerData}
         metricLabel="Cumulative Revenue"
+        metricAggregation="latest"
         currencyPrefix="₹"
         loading={loading}
         error={failed ? "Couldn't load the revenue trend. Please try again later." : null}

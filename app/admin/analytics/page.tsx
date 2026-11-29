@@ -15,6 +15,10 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/utils';
+import {
+  buildAdminFinanceChartData,
+  buildAdminSalesChartData,
+} from '@/lib/admin/analyticsTransform';
 
 const AnalyticsExplorerChart = dynamic(
   () => import('@/components/charts/AnalyticsExplorerChart').then((m) => m.AnalyticsExplorerChart),
@@ -125,27 +129,17 @@ export default function AdminAnalytics() {
         manufacturing: !manufacturingAnalytics,
       });
 
-      // Transform finance data for charts - Real API data only
-      let financeChartData: ChartDataPoint[] = [];
-      if (financeAnalytics?.revenue && financeAnalytics.revenue.length > 0) {
-        financeChartData = financeAnalytics.revenue.map((rev: any, idx: number) => ({
-          // period (YYYY-MM, IST) carries the year, so the chart spaces and labels months correctly.
-          time: rev.period ?? rev.month,
-          revenue: rev.amount,
-          expenses: financeAnalytics?.expenses?.[idx]?.amount || 0,
-          profit: rev.amount - (financeAnalytics?.expenses?.[idx]?.amount || 0),
-        }));
-      }
+      // Transform finance data for charts - match strictly by period/month key (explicit 0s for missing months)
+      const financeChartData: ChartDataPoint[] = buildAdminFinanceChartData(
+        financeAnalytics?.revenue ?? [],
+        financeAnalytics?.expenses ?? [],
+      );
 
-      // Transform sales data for charts - Real API data only
-      let salesChartData: ChartDataPoint[] = [];
-      if (salesAnalytics?.orders && salesAnalytics.orders.length > 0) {
-        salesChartData = salesAnalytics.orders.map((order: any, idx: number) => ({
-          time: order.period ?? order.month,
-          orders: order.count,
-          revenue: salesAnalytics?.revenue?.[idx]?.amount || 0,
-        }));
-      }
+      // Transform sales data for charts - match strictly by period/month key (explicit 0s for missing months)
+      const salesChartData: ChartDataPoint[] = buildAdminSalesChartData(
+        salesAnalytics?.orders ?? [],
+        salesAnalytics?.revenue ?? [],
+      );
 
       // Transform inventory data for charts - Real API data only
       let inventoryChartData: ChartDataPoint[] = [];
@@ -261,8 +255,8 @@ export default function AdminAnalytics() {
         return {
           date: dateStr,
           value: Number(p[key]) || 0,
-          inflow: Number(p.revenue) || 0,
-          outflow: Number(p.expenses) || 0,
+          revenue: Number(p.revenue) || 0,
+          expenses: Number(p.expenses) || 0,
         };
       }
       return {
@@ -486,6 +480,15 @@ export default function AdminAnalytics() {
             key={activeTab}
             defaultType="area"
             data={explorerData}
+            series={
+              activeTab === 'finance' || activeTab === 'overview'
+                ? [
+                    { key: 'revenue', name: 'Revenue', color: '#8AE06C' },
+                    { key: 'expenses', name: 'Expenses', color: '#F56868' },
+                  ]
+                : undefined
+            }
+            primaryMetricKey={activeTab === 'finance' || activeTab === 'overview' ? 'revenue' : undefined}
             metricLabel={metrics.labels[0]}
             currencyPrefix={activeTab === 'finance' || activeTab === 'overview' ? '₹' : ''}
             loading={isLoading && !analyticsData}

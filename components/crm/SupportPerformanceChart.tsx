@@ -6,6 +6,7 @@ import { Loader2, CheckCircle2, Clock, AlertTriangle, ShieldCheck, Headphones } 
 import { motion } from "framer-motion";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
+import { CanonicalCategoricalChart } from "@/components/charts/CanonicalCategoricalChart";
 
 const AnalyticsExplorerChart = dynamic(
   () => import("@/components/charts/AnalyticsExplorerChart").then((m) => m.AnalyticsExplorerChart),
@@ -49,6 +50,51 @@ const CHANNEL_COLORS = [
   "#88C2FF", // Sky
   "#757575", // Secondary Grey
 ];
+
+export const SUPPORT_THROUGHPUT_SERIES = [
+  { key: "inflow", name: "Incoming Tickets", color: "#6CADF5" },
+  { key: "resolved", name: "Resolved Tickets", color: "#A77DFF" },
+];
+
+/** Build support telemetry points without clobbering resolved counts or omitting channel keys on fallback. */
+export function buildSupportExplorerData(
+  timelineData: ReadonlyArray<TimelinePoint>,
+  channelsData: ReadonlyArray<SupportChannelData>,
+  todayDate = new Date().toISOString().split("T")[0],
+): Array<{ date: string; value: number; inflow: number; resolved: number; [key: string]: any }> {
+  if (timelineData.length > 0) {
+    return timelineData.map((p) => {
+      const incoming = Number(p.inflow ?? p.tickets ?? 0) || 0;
+      const resolved = Number(p.resolved ?? 0) || 0;
+      return {
+        ...p,
+        date: p.date,
+        inflow: incoming,
+        resolved,
+        value: resolved,
+      };
+    });
+  }
+
+  if (channelsData.length === 0) {
+    return [];
+  }
+
+  const totalTickets = channelsData.reduce((acc, c) => acc + (Number(c.tickets) || 0), 0);
+  const channelFields: Record<string, number> = {};
+  for (const c of channelsData) {
+    channelFields[c.channel] = (channelFields[c.channel] || 0) + (Number(c.tickets) || 0);
+  }
+  return [
+    {
+      date: todayDate,
+      value: totalTickets,
+      inflow: totalTickets,
+      resolved: 0,
+      ...channelFields,
+    },
+  ];
+}
 
 export function SupportPerformanceChart() {
   const [viewMode, setViewMode] = useState<"throughput" | "channels">("throughput");
@@ -96,11 +142,8 @@ export function SupportPerformanceChart() {
       });
   }, []);
 
-  // Primary Throughput series (Resolved Tickets vs Incoming Cases)
-  const throughputSeries = useMemo(() => [
-    { key: "resolved", name: "Resolved Tickets", color: "#A77DFF" },
-    { key: "inflow", name: "Incoming Tickets", color: "#6CADF5" },
-  ], []);
+  // Primary Throughput series (Incoming Cases vs Resolved Tickets)
+  const throughputSeries = useMemo(() => SUPPORT_THROUGHPUT_SERIES, []);
 
   // Category Channel series
   const channelSeries = useMemo(() => {
@@ -112,32 +155,10 @@ export function SupportPerformanceChart() {
   }, [channelsData]);
 
   // Chart data formatted for AnalyticsExplorerChart
-  const explorerChartData = useMemo(() => {
-    if (timelineData.length > 0) {
-      return timelineData.map((p) => ({
-        date: p.date,
-        value: p.resolved > 0 ? p.resolved : (p.value || 0),
-        resolved: p.resolved > 0 ? p.resolved : (p.value || 0),
-        inflow: p.inflow || 0,
-        outflow: p.outflow || 0,
-        net: p.net || 0,
-        ...p,
-      }));
-    }
-    // Fallback if only channel summaries are present
-    const today = new Date().toISOString().split("T")[0];
-    const totalTickets = channelsData.reduce((acc, c) => acc + (c.tickets || 0), 0);
-    return [
-      {
-        date: today,
-        value: totalTickets,
-        resolved: totalTickets,
-        inflow: totalTickets,
-        outflow: totalTickets,
-        net: 0,
-      },
-    ];
-  }, [timelineData, channelsData]);
+  const explorerChartData = useMemo(
+    () => buildSupportExplorerData(timelineData, channelsData),
+    [timelineData, channelsData],
+  );
 
   return (
     <div className="border border-border bg-card rounded-none font-mono w-full relative transition-colors duration-200">
@@ -259,12 +280,24 @@ export function SupportPerformanceChart() {
         </div>
       ) : viewMode === "throughput" ? (
         <AnalyticsExplorerChart
-          defaultType="area"
+          defaultType="line"
           data={explorerChartData}
           series={throughputSeries}
-          metricLabel="Tickets"
+          primaryMetricKey="inflow"
+          metricLabel="Incoming Tickets"
           loading={loading}
           error={null}
+          className="border-t-0 border-x-0 border-b-0"
+        />
+      ) : timelineData.length === 0 && channelsData.length > 0 ? (
+        <CanonicalCategoricalChart
+          data={channelsData}
+          xAxisKey="channel"
+          series={[{ key: "tickets", name: "Tickets", color: "#6CADF5" }]}
+          defaultType="bar"
+          stackBars={false}
+          metricLabel="Channel Tickets"
+          emptyMessage="No support channel data recorded yet."
           className="border-t-0 border-x-0 border-b-0"
         />
       ) : (
@@ -272,7 +305,8 @@ export function SupportPerformanceChart() {
           defaultType="bar"
           data={explorerChartData}
           series={channelSeries.length > 0 ? channelSeries : throughputSeries}
-          metricLabel="Tickets"
+          primaryMetricKey={channelSeries.length > 0 ? undefined : "inflow"}
+          metricLabel={channelSeries.length > 0 ? "Channel Tickets" : "Incoming Tickets"}
           loading={loading}
           error={null}
           className="border-t-0 border-x-0 border-b-0"

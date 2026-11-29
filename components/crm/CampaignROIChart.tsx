@@ -101,7 +101,9 @@ export function CampaignROIChart() {
             defaultType="area"
             data={explorerData}
             metricLabel="ROI Percentage"
+            metricAggregation="latest"
             currencyPrefix=""
+            valueSuffix="%"
             loading={loading}
             error={failed ? "Couldn't load the ROI trend. Please try again later." : null}
           />
