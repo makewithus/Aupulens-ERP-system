@@ -6,7 +6,7 @@ import {
   CanonicalCategoricalChart,
   computeVisibleTickIndices,
   resolveCanonicalChartStackConfig,
-  resolveMonochromeLineStroke,
+  resolveCategoricalLineStroke,
 } from "@/components/charts/CanonicalCategoricalChart";
 
 const SERIES = [
@@ -151,16 +151,18 @@ describe("CanonicalCategoricalChart negative balance & shared consumer regressio
     expect(Array.from(computeVisibleTickIndices(5, 560))).toEqual([0, 1, 2, 3, 4]);
   });
 
-  it("enforces pure UI Kit white/gray monochrome strokes on line charts across Explorer and Categorical charts", () => {
-    expect(resolveMonochromeLineStroke(0)).toBe("var(--foreground)");
-    expect(resolveMonochromeLineStroke(1)).toBe("#A3A3A3");
+  it("uses pure white/gray line for single series and distinct series colors for multi-series line charts", () => {
+    expect(resolveCategoricalLineStroke("#6CADF5", 1)).toBe("var(--foreground)");
+    expect(resolveCategoricalLineStroke("#6CADF5", 2)).toBe("#6CADF5");
+    expect(resolveCategoricalLineStroke("#F1DF38", 2)).toBe("#F1DF38");
     const explorerSrc = readFileSync(join(process.cwd(), "components/charts/AnalyticsExplorerChart.tsx"), "utf8");
     const lineSection = explorerSrc.slice(
       explorerSrc.indexOf('{type === "line" &&'),
       explorerSrc.indexOf("</ComposedChart>"),
     );
     expect(lineSection).toContain('stroke="var(--foreground)"');
-    expect(lineSection).not.toContain("stroke={m.color}");
+    expect(lineSection).toContain("isCustomData && stacked.length > 1");
+    expect(lineSection).toContain("stroke={m.color}");
   });
 });
 

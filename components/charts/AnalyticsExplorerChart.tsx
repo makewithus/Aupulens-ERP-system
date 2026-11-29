@@ -40,7 +40,10 @@ export interface AnalyticsExplorerChartProps {
   data?: FlowDataPoint[];
   series?: Array<{ key: string; name: string; color: string }>;
   metricLabel?: string;
+  metricAggregation?: "sum" | "latest";
+  primaryMetricKey?: string;
   currencyPrefix?: string;
+  valueSuffix?: string;
   title?: string;
   flowTimeframes?: boolean;
   loading?: boolean;
@@ -96,16 +99,38 @@ export function isDerivedCashFlowSeries(series: ReadonlyArray<{ key: string }>):
 export function computeCustomBucketRow(
   d: FlowDataPoint,
   customSeries: ReadonlyArray<{ key: string }>,
-  existing?: { t: number; total: number; navActivity?: number; [key: string]: number | undefined },
+  existing?: { t: number; total: number; navActivity?: number; __latestT?: number; [key: string]: number | undefined },
   bucketTimestamp = 0,
-): { t: number; total: number; navActivity?: number; [key: string]: number | undefined } {
+  metricAggregation: "sum" | "latest" = "sum",
+  pointTimestamp?: number,
+): { t: number; total: number; navActivity?: number; __latestT?: number; [key: string]: number | undefined } {
   const cashFlow = isDerivedCashFlowSeries(customSeries);
-  const row: { t: number; total: number; navActivity?: number; [key: string]: number | undefined } =
-    existing ?? { t: bucketTimestamp, total: 0, ...(cashFlow ? { navActivity: 0 } : {}) };
+  const ptT =
+    pointTimestamp !== undefined && !Number.isNaN(pointTimestamp)
+      ? pointTimestamp
+      : d.date
+      ? new Date(d.date).getTime()
+      : bucketTimestamp;
+  const effectivePtT = Number.isNaN(ptT) ? bucketTimestamp : ptT;
+
+  if (
+    metricAggregation === "latest" &&
+    existing &&
+    existing.__latestT !== undefined &&
+    effectivePtT < existing.__latestT
+  ) {
+    return existing;
+  }
+
+  const row: { t: number; total: number; navActivity?: number; __latestT?: number; [key: string]: number | undefined } =
+    existing
+      ? { ...existing }
+      : { t: bucketTimestamp, total: 0, ...(cashFlow ? { navActivity: 0 } : {}) };
   if (!existing) {
     for (const s of customSeries) row[s.key] = 0;
   }
 
+  const isLatestMode = metricAggregation === "latest";
   let nonDerivedSum = 0;
   for (const s of customSeries) {
     let val = 0;
@@ -122,10 +147,14 @@ export function computeCustomBucketRow(
     } else if (d[s.key] !== undefined) {
       val = Number(d[s.key]) || 0;
     }
-    row[s.key] = (row[s.key] ?? 0) + val;
+    row[s.key] = isLatestMode ? val : (row[s.key] ?? 0) + val;
     if (s.key !== "net") {
       nonDerivedSum += val;
     }
+  }
+
+  if (isLatestMode) {
+    row.__latestT = effectivePtT;
   }
 
   if (cashFlow) {
@@ -136,27 +165,129 @@ export function computeCustomBucketRow(
     row.navActivity = inf + out;
   } else {
     const primaryVal = Number(d.value ?? d.inflow ?? d.count ?? d.total ?? nonDerivedSum) || 0;
-    if (!row.value && primaryVal) row.value = primaryVal;
-    if (!row.inflow && primaryVal) row.inflow = primaryVal;
-    row.total = (row.total ?? 0) + (nonDerivedSum !== 0 ? nonDerivedSum : primaryVal);
+    if (isLatestMode) {
+      if (!customSeries.some((s) => s.key === "value")) row.value = primaryVal;
+      if (!customSeries.some((s) => s.key === "inflow")) row.inflow = primaryVal;
+      row.total = nonDerivedSum !== 0 ? nonDerivedSum : primaryVal;
+    } else {
+      if (!row.value && primaryVal) row.value = primaryVal;
+      if (!row.inflow && primaryVal) row.inflow = primaryVal;
+      row.total = (row.total ?? 0) + (nonDerivedSum !== 0 ? nonDerivedSum : primaryVal);
+    }
   }
   return row;
+}
+
+export function resolveCustomHeaderMetric(
+  customSeries: ReadonlyArray<{ key: string; name: string }>,
+  activeSeries: ReadonlyArray<{ key: string; name: string }>,
+  metricLabel?: string,
+  primaryMetricKey?: string,
+): { label: string; hasActiveSeries: boolean } {
+  if (customSeries.length > 0 && activeSeries.length === 0) {
+    return { label: "No Active Series", hasActiveSeries: false };
+  }
+  const activeKeys = new Set(activeSeries.map((s) => s.key));
+  const cashFlow = isDerivedCashFlowSeries(customSeries);
+
+  if (cashFlow) {
+    if (activeKeys.has("inflow")) {
+      return {
+        label: metricLabel || activeSeries.find((s) => s.key === "inflow")?.name || "Inflow",
+        hasActiveSeries: true,
+      };
+    }
+    if (activeKeys.has("outflow")) {
+      return {
+        label: activeSeries.find((s) => s.key === "outflow")?.name || "Outflow",
+        hasActiveSeries: true,
+      };
+    }
+    return {
+      label: activeSeries.find((s) => s.key === "net")?.name || "Net Flow",
+      hasActiveSeries: true,
+    };
+  }
+
+  if (primaryMetricKey) {
+    if (activeKeys.has(primaryMetricKey)) {
+      const primary = activeSeries.find((s) => s.key === primaryMetricKey);
+      return { label: metricLabel || primary?.name || "Total Volume", hasActiveSeries: true };
+    }
+    if (activeSeries.length === 1) {
+      return { label: activeSeries[0].name, hasActiveSeries: true };
+    }
+    return {
+      label: activeSeries.map((s) => s.name).join(" + "),
+      hasActiveSeries: true,
+    };
+  }
+
+  if (customSeries.length > 1) {
+    if (activeSeries.length === 1) {
+      return { label: activeSeries[0].name, hasActiveSeries: true };
+    }
+    if (activeSeries.length < customSeries.length) {
+      return { label: activeSeries.map((s) => s.name).join(" + "), hasActiveSeries: true };
+    }
+  }
+
+  return {
+    label: metricLabel || customSeries[0]?.name || "Total Volume",
+    hasActiveSeries: activeSeries.length > 0,
+  };
 }
 
 export function computeCustomWindowTotal(
   visible: ReadonlyArray<Record<string, any>>,
   customSeries: ReadonlyArray<{ key: string }>,
   activeSeries: ReadonlyArray<{ key: string }>,
+  metricAggregation: "sum" | "latest" = "sum",
+  primaryMetricKey?: string,
 ): number {
+  if (visible.length === 0 || (customSeries.length > 0 && activeSeries.length === 0)) return 0;
+  const activeKeys = new Set(activeSeries.map((s) => s.key));
   const cashFlow = isDerivedCashFlowSeries(customSeries);
+
+  if (metricAggregation === "latest") {
+    let latestRow: Record<string, any> | undefined;
+    for (let i = visible.length - 1; i >= 0; i--) {
+      if (!visible[i].__syntheticGap) {
+        latestRow = visible[i];
+        break;
+      }
+    }
+    if (!latestRow) return 0;
+    if (cashFlow) {
+      const targetKey = activeKeys.has("inflow")
+        ? "inflow"
+        : activeKeys.has("outflow")
+        ? "outflow"
+        : "net";
+      return Number(latestRow[targetKey]) || 0;
+    }
+    if (primaryMetricKey && activeKeys.has(primaryMetricKey)) {
+      return Number(latestRow[primaryMetricKey]) || 0;
+    }
+    if (activeSeries.length === 1) {
+      return Number(latestRow[activeSeries[0].key] ?? latestRow.total) || 0;
+    }
+    if (customSeries.length === 1) {
+      return Number(latestRow[customSeries[0].key] ?? latestRow.total) || 0;
+    }
+    return activeSeries.reduce((acc, s) => acc + (Number(latestRow[s.key]) || 0), 0);
+  }
+
   if (cashFlow) {
-    const activeKeys = new Set(activeSeries.map((s) => s.key));
     const targetKey = activeKeys.has("inflow")
       ? "inflow"
       : activeKeys.has("outflow")
       ? "outflow"
       : "net";
     return visible.reduce((acc, r) => acc + (Number(r[targetKey]) || 0), 0);
+  }
+  if (primaryMetricKey && activeKeys.has(primaryMetricKey)) {
+    return visible.reduce((acc, r) => acc + (Number(r[primaryMetricKey]) || 0), 0);
   }
   if (customSeries.length > 1) {
     return visible.reduce((acc, r) => {
@@ -227,7 +358,10 @@ export function AnalyticsExplorerChart({
   data,
   series,
   metricLabel,
+  metricAggregation = "sum",
+  primaryMetricKey,
   currencyPrefix = "₹",
+  valueSuffix,
   title,
   flowTimeframes,
   loading = false,
@@ -273,7 +407,10 @@ export function AnalyticsExplorerChart({
       data={data}
       series={series}
       metricLabel={metricLabel}
+      metricAggregation={metricAggregation}
+      primaryMetricKey={primaryMetricKey}
       currencyPrefix={currencyPrefix}
+      valueSuffix={valueSuffix}
       title={title}
       isDemo={isDemo}
       className={className}
@@ -286,7 +423,10 @@ function AnalyticsExplorerChartInner({
   data,
   series,
   metricLabel,
+  metricAggregation = "sum",
+  primaryMetricKey,
   currencyPrefix = "₹",
+  valueSuffix,
   title,
   isDemo = false,
   className,
@@ -359,7 +499,7 @@ function AnalyticsExplorerChartInner({
         const rawT = new Date(d.date).getTime();
         if (isNaN(rawT)) continue;
         const bT = bucketStart(rawT, interval);
-        const row = computeCustomBucketRow(d, customSeries, rawMap.get(bT), bT);
+        const row = computeCustomBucketRow(d, customSeries, rawMap.get(bT), bT, metricAggregation, rawT);
         rawMap.set(bT, row);
       }
 
@@ -380,9 +520,10 @@ function AnalyticsExplorerChartInner({
         if (existing) {
           continuousRows.push(existing);
         } else {
-          const emptyRow: { t: number; total: number; navActivity?: number; [key: string]: any } = {
+          const emptyRow: { t: number; total: number; navActivity?: number; __syntheticGap?: boolean; [key: string]: any } = {
             t,
             total: 0,
+            __syntheticGap: true,
             ...(isCashFlow ? { navActivity: 0 } : {}),
           };
           for (const s of customSeries) emptyRow[s.key] = 0;
@@ -404,7 +545,7 @@ function AnalyticsExplorerChartInner({
       return aggregate(ds, interval, src, dst, showBy);
     }
     return [];
-  }, [isCustomData, isCashFlow, data, customSeries, ds, interval, src, dst, showBy, lo, hi]);
+  }, [isCustomData, isCashFlow, data, customSeries, ds, interval, src, dst, showBy, lo, hi, metricAggregation]);
 
   const first = bucketStart(view.from, interval);
   const visible = useMemo(() => rows.filter((r) => r.t >= first && r.t <= view.to), [rows, first, view.to]);
@@ -416,12 +557,31 @@ function AnalyticsExplorerChartInner({
     return FLOW_MODULES.filter((m) => (showBy === "source" ? src : dst).has(m.key));
   }, [isCustomData, customSeries, hiddenKeys, showBy, src, dst]);
 
-  const windowTotal: number = useMemo(() => {
+  const headerMetric = useMemo(() => {
     if (isCustomData) {
-      return computeCustomWindowTotal(visible, customSeries, stacked);
+      return resolveCustomHeaderMetric(customSeries, stacked, metricLabel, primaryMetricKey);
+    }
+    return {
+      label: stacked.length === 0 ? "No Active Series" : metricLabel || "Total Volume",
+      hasActiveSeries: stacked.length > 0,
+    };
+  }, [isCustomData, customSeries, stacked, metricLabel, primaryMetricKey]);
+
+  const windowTotal: number = useMemo(() => {
+    if (!headerMetric.hasActiveSeries) return 0;
+    if (isCustomData) {
+      return computeCustomWindowTotal(visible, customSeries, stacked, metricAggregation, primaryMetricKey);
+    }
+    if (metricAggregation === "latest") {
+      for (let i = visible.length - 1; i >= 0; i--) {
+        if (!visible[i].__syntheticGap) {
+          return Number(visible[i].total) || 0;
+        }
+      }
+      return 0;
     }
     return visible.reduce((acc: number, r) => acc + (r.total || 0), 0);
-  }, [visible, isCustomData, customSeries, stacked]);
+  }, [headerMetric.hasActiveSeries, visible, isCustomData, customSeries, stacked, metricAggregation, primaryMetricKey]);
 
   const hasNegative = useMemo(
     () =>
@@ -596,7 +756,6 @@ function AnalyticsExplorerChartInner({
                           if (next.has(m.key)) {
                             next.delete(m.key);
                           } else {
-                            if (next.size >= customSeries.length - 1) return prev; // keep at least 1 series active
                             next.add(m.key);
                           }
                           return next;
@@ -620,9 +779,13 @@ function AnalyticsExplorerChartInner({
           )}
         </div>
         <div className="flex shrink-0 items-center gap-3 whitespace-nowrap">
-          <span className="text-muted-foreground">{metricLabel || "Total Volume"}</span>
+          <span className="text-muted-foreground">{headerMetric.label}</span>
           <span className="h-4 w-px bg-border" />
-          <span className="font-medium">{formatCurrencyValue(windowTotal, currencyPrefix)}</span>
+          <span className="font-medium">
+            {headerMetric.hasActiveSeries
+              ? `${formatCurrencyValue(windowTotal, currencyPrefix)}${valueSuffix || ""}`
+              : "—"}
+          </span>
         </div>
       </div>
 
@@ -641,6 +804,11 @@ function AnalyticsExplorerChartInner({
         style={{ overscrollBehavior: "contain", overscrollBehaviorY: "contain" }}
         className="h-[420px] cursor-grab touch-none select-none overscroll-contain px-2 pt-4 outline-none focus-visible:ring-1 focus-visible:ring-ring active:cursor-grabbing sm:px-4"
       >
+        {!headerMetric.hasActiveSeries ? (
+          <div className="flex h-full items-center justify-center font-mono text-xs text-muted-foreground">
+            No active series selected. Toggle a series above to display chart data.
+          </div>
+        ) : (
         <ResponsiveContainer width="100%" height="100%">
           <ComposedChart
             data={visible}
@@ -742,19 +910,36 @@ function AnalyticsExplorerChartInner({
               )
             )}
             {type === "line" && (
-              <Line
-                dataKey={isCustomData && stacked.length === 1 ? stacked[0].key : "total"}
-                name={isCustomData && stacked.length === 1 ? stacked[0].name : metricLabel || "Total"}
-                type="linear"
-                stroke="var(--foreground)"
-                strokeWidth={1.5}
-                dot={visible.length <= 1 ? { r: 5, fill: "var(--foreground)" } : false}
-                activeDot={{ r: 4, fill: "var(--background)", stroke: "var(--foreground)" }}
-                isAnimationActive={false}
-              />
+              isCustomData && stacked.length > 1 ? (
+                stacked.map((m) => (
+                  <Line
+                    key={m.key}
+                    dataKey={m.key}
+                    name={m.name}
+                    type="linear"
+                    stroke={m.color}
+                    strokeWidth={1.5}
+                    dot={visible.length <= 1 ? { r: 5, fill: m.color } : false}
+                    activeDot={{ r: 4, fill: "var(--background)", stroke: m.color }}
+                    isAnimationActive={false}
+                  />
+                ))
+              ) : (
+                <Line
+                  dataKey={isCustomData && stacked.length === 1 ? stacked[0].key : "total"}
+                  name={isCustomData && stacked.length === 1 ? stacked[0].name : metricLabel || "Total"}
+                  type="linear"
+                  stroke="var(--foreground)"
+                  strokeWidth={1.5}
+                  dot={visible.length <= 1 ? { r: 5, fill: "var(--foreground)" } : false}
+                  activeDot={{ r: 4, fill: "var(--background)", stroke: "var(--foreground)" }}
+                  isAnimationActive={false}
+                />
+              )
             )}
           </ComposedChart>
         </ResponsiveContainer>
+        )}
       </div>
 
       {/* ── Stock-style navigation: buttons + overview navigator ── */}

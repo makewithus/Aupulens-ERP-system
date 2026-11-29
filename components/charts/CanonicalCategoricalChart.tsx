@@ -57,15 +57,12 @@ export interface CanonicalChartStackConfig {
   showZeroReferenceLine: boolean;
 }
 
-const MONOCHROME_LINE_PALETTE = [
-  "var(--foreground)",
-  "#A3A3A3",
-  "#737373",
-  "#525252",
-] as const;
-
-export function resolveMonochromeLineStroke(seriesIndex: number): string {
-  return MONOCHROME_LINE_PALETTE[seriesIndex % MONOCHROME_LINE_PALETTE.length];
+/** Single-series line charts stay UI Kit monochrome white/gray; multi-series lines use each series color for visual distinction. */
+export function resolveCategoricalLineStroke(
+  seriesColor: string,
+  activeSeriesCount: number,
+): string {
+  return activeSeriesCount > 1 ? seriesColor : "var(--foreground)";
 }
 
 /** Resolve stacking and baseline settings so negative values render below zero without altering positive stacked charts. */
@@ -662,7 +659,7 @@ export function CanonicalCategoricalChart({
             />
 
             {/* Type rendering */}
-            {activeSeries.map((s, seriesIndex) => {
+            {activeSeries.map((s) => {
               if (type === "area") {
                 return (
                   <g key={s.key}>
@@ -694,7 +691,7 @@ export function CanonicalCategoricalChart({
                 );
               }
               if (type === "line") {
-                const lineStroke = resolveMonochromeLineStroke(seriesIndex);
+                const lineStroke = resolveCategoricalLineStroke(s.color, activeSeries.length);
                 return (
                   <Line
                     key={s.key}
