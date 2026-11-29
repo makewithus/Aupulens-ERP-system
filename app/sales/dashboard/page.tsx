@@ -8,6 +8,13 @@ import { DashboardLayout } from "@/components/dashboard/DashboardLayout";
 import { salesSidebarConfig } from "@/config/sidebar/sales";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import {
+  DashboardActionGroup,
+  DASHBOARD_ACTION_BUTTON_CLASS,
+  PAGE_EYEBROW_CLASS,
+  PAGE_SUBTITLE_CLASS,
+  PAGE_TITLE_CLASS,
+} from "@/components/dashboard/DashboardActionGroup";
 import { Badge } from "@/components/ui/badge";
 import {
   Table,
@@ -153,24 +160,25 @@ export default function SalesDashboardPage() {
     >
       <div className="space-y-8 font-mono min-w-0 max-w-full">
         {/* Header with KPI Title & Quick Action Buttons (UI Kit Pattern) */}
-        <div className="flex flex-col gap-4 border-b border-border pb-6 sm:flex-row sm:items-end sm:justify-between">
-          <div>
-            <p className="font-mono text-[11px] uppercase text-muted-foreground">Sales · Operations</p>
-            <h1 className="mt-1 font-sans text-3xl tracking-[-0.05em] text-foreground">
+        <div className="flex flex-col gap-5 border-b border-border pb-6 xl:flex-row xl:items-center xl:justify-between">
+          <div className="min-w-0 flex-1 max-w-xl">
+            <p className={PAGE_EYEBROW_CLASS}>Sales · Operations</p>
+            <h1 className={PAGE_TITLE_CLASS}>
               Sales Operational Dashboard
             </h1>
-            <p className="mt-1 font-mono text-sm text-muted-foreground">
+            <p className={PAGE_SUBTITLE_CLASS}>
               Live enterprise telemetry tracking sales bookings, pipeline conversion velocity, and customer billing.
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <DashboardActionGroup count={3}>
             <Button
               asChild
               size="sm"
+              className={DASHBOARD_ACTION_BUTTON_CLASS}
             >
               <Link href="/sales/quotes">
-                <Plus className="mr-1.5 h-4 w-4" />
+                <Plus className="h-3.5 w-3.5 shrink-0" />
                 New Quotation
               </Link>
             </Button>
@@ -178,9 +186,10 @@ export default function SalesDashboardPage() {
               asChild
               variant="outline"
               size="sm"
+              className={DASHBOARD_ACTION_BUTTON_CLASS}
             >
               <Link href="/sales/orders">
-                <ShoppingCart className="mr-1.5 h-4 w-4 text-(--accent-blue)" />
+                <ShoppingCart className="h-3.5 w-3.5 shrink-0 text-(--accent-blue)" />
                 View Orders
               </Link>
             </Button>
@@ -188,21 +197,22 @@ export default function SalesDashboardPage() {
               asChild
               variant="outline"
               size="sm"
+              className={DASHBOARD_ACTION_BUTTON_CLASS}
             >
               <Link href="/sales/visualization">
-                <BarChart3 className="mr-1.5 h-4 w-4 text-(--accent-purple)" />
+                <BarChart3 className="h-3.5 w-3.5 shrink-0 text-(--accent-purple)" />
                 Visualizations
               </Link>
             </Button>
-          </div>
+          </DashboardActionGroup>
         </div>
 
         {/* ── 1. CORE KPI STAT CARDS (UI Kit Stat Cards Row) ── */}
         {isLoading ? (
           <StatsRowSkeleton count={4} />
         ) : (
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            <div className="chart-animate-in chart-delay-1">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4 items-stretch">
+            <div className="chart-animate-in chart-delay-1 h-full">
               <FinanceStatCard
                 title="Sales Revenue (30d)"
                 value={
@@ -219,7 +229,7 @@ export default function SalesDashboardPage() {
                 accentColor="success"
               />
             </div>
-            <div className="chart-animate-in chart-delay-2">
+            <div className="chart-animate-in chart-delay-2 h-full">
               <FinanceStatCard
                 title="Active Q2C Pipeline (30d)"
                 value={
@@ -236,7 +246,7 @@ export default function SalesDashboardPage() {
                 accentColor="warning"
               />
             </div>
-            <div className="chart-animate-in chart-delay-3">
+            <div className="chart-animate-in chart-delay-3 h-full">
               <FinanceStatCard
                 title="Average Order Value (30d)"
                 value={`₹${salesKPIs.averageOrderValue.toLocaleString("en-IN")}`}
@@ -249,7 +259,7 @@ export default function SalesDashboardPage() {
                 accentColor="primary"
               />
             </div>
-            <div className="chart-animate-in chart-delay-4">
+            <div className="chart-animate-in chart-delay-4 h-full">
               <FinanceStatCard
                 title="Q2C Conversion Rate"
                 value={`${salesKPIs.q2cConversionRate}%`}

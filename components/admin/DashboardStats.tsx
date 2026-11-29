@@ -2,6 +2,12 @@
 
 import {
   ArrowUp,
+  DollarSign,
+  ShoppingCart,
+  Users,
+  Package,
+  Factory,
+  UserCheck,
 } from "lucide-react";
 
 import { StatCard } from "./StatCard";
@@ -32,11 +38,13 @@ export function DashboardStats({
   const has = (module: string) => enabledModules.includes(module);
 
   return (
-    <div className="grid grid-cols-1 gap-1 md:grid-cols-2 lg:grid-cols-3">
+    <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3 items-stretch">
       {has("finance") && <StatCard
         title="Revenue · Posted"
         value={formatCurrency(summary.finance.totalRevenue)}
         subtitle={`${formatCurrency(summary.finance.revenueCurrentMonth)} this month`}
+        icon={DollarSign}
+        iconTone="success"
         className="chart-animate-in chart-delay-1"
         rightContent={
           <div
@@ -65,6 +73,8 @@ export function DashboardStats({
         title="Orders"
         value={summary.sales.totalOrders}
         subtitle={`${summary.sales.ordersCurrentMonth} this month`}
+        icon={ShoppingCart}
+        iconTone="info"
         className="chart-animate-in chart-delay-2"
         rightContent={
           <div
@@ -80,6 +90,8 @@ export function DashboardStats({
         title="Customers"
         value={summary.sales.totalCustomers}
         subtitle={`+${summary.sales.newCustomersThisMonth} this month`}
+        icon={Users}
+        iconTone="purple"
         className="chart-animate-in chart-delay-3"
       />}
 
@@ -87,6 +99,8 @@ export function DashboardStats({
         title="Products"
         value={summary.inventory.totalProducts}
         subtitle={`${summary.inventory.publishedProducts} published · ${summary.inventory.draftProducts} draft`}
+        icon={Package}
+        iconTone="warning"
         className="chart-animate-in chart-delay-4"
       />}
 
@@ -94,6 +108,8 @@ export function DashboardStats({
         title="Manufacturing"
         value={summary.manufacturing.totalManufacturingOrders}
         subtitle="Production & Assembly"
+        icon={Factory}
+        iconTone="info"
         className="chart-animate-in chart-delay-5"
       />}
 
@@ -101,6 +117,8 @@ export function DashboardStats({
         title="Users"
         value={summary.users.totalUsers}
         subtitle={`${summary.users.activeUsers} active · ${summary.users.inactiveUsers} inactive`}
+        icon={UserCheck}
+        iconTone="success"
         className="chart-animate-in chart-delay-6"
       />}
     </div>

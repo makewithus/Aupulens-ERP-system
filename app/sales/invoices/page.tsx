@@ -168,7 +168,7 @@ function SalesInvoicesLandingPageInner() {
 
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 sm:gap-6 min-w-0">
           <div className="space-y-1">
-            <h1 className={`${SALES_PAGE_TITLE_CLASS} text-2xl sm:text-3xl`}>
+            <h1 className={SALES_PAGE_TITLE_CLASS}>
               Invoices
             </h1>
           </div>

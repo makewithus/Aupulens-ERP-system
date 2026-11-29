@@ -8,6 +8,13 @@ import Link from "next/link";
 import { cachedFetch } from "@/lib/api/cachedFetch";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import {
+  DashboardActionGroup,
+  DASHBOARD_ACTION_BUTTON_CLASS,
+  PAGE_EYEBROW_CLASS,
+  PAGE_SUBTITLE_CLASS,
+  PAGE_TITLE_CLASS,
+} from "@/components/dashboard/DashboardActionGroup";
 import { Badge } from "@/components/ui/badge";
 import {
   Users,
@@ -142,45 +149,45 @@ export default function HRDashboardPage() {
   };
 
   return (
-    <div className="p-4 sm:p-6 lg:p-8 space-y-6 min-w-0 max-w-full font-mono">
+    <div className="space-y-6 min-w-0 max-w-full font-mono">
       {/* Page Header */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between pb-6 border-b border-border">
-        <div className="space-y-1">
-          <span className="text-[11px] font-mono uppercase tracking-wider text-muted-foreground">
+      <div className="flex flex-col gap-5 pb-6 border-b border-border xl:flex-row xl:items-center xl:justify-between">
+        <div className="min-w-0 flex-1 max-w-xl space-y-1">
+          <span className={PAGE_EYEBROW_CLASS}>
             Workforce Intelligence
           </span>
-          <h1 className="text-3xl font-normal tracking-[-0.05em] text-foreground">
+          <h1 className={PAGE_TITLE_CLASS}>
             HR & Workforce Dashboard
           </h1>
-          <p className="text-sm font-mono text-muted-foreground">
+          <p className={PAGE_SUBTITLE_CLASS}>
             Real-time human capital analytics tracking headcount, daily shift attendance, payroll disbursement, and leave approvals.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <Button asChild size="sm">
+        <DashboardActionGroup count={3}>
+          <Button asChild size="sm" className={DASHBOARD_ACTION_BUTTON_CLASS}>
             <Link href="/hr/employees">
-              <UserPlus className="w-3.5 h-3.5 mr-1" />
+              <UserPlus className="h-3.5 w-3.5 shrink-0" />
               Add Employee
             </Link>
           </Button>
-          <Button asChild variant="outline" size="sm">
+          <Button asChild variant="outline" size="sm" className={DASHBOARD_ACTION_BUTTON_CLASS}>
             <Link href="/hr/payroll">
-              <DollarSign className="w-3.5 h-3.5 mr-1" />
+              <DollarSign className="h-3.5 w-3.5 shrink-0" />
               Run Payroll
             </Link>
           </Button>
-          <Button asChild variant="outline" size="sm">
+          <Button asChild variant="outline" size="sm" className={DASHBOARD_ACTION_BUTTON_CLASS}>
             <Link href="/hr/leave">
-              <Calendar className="w-3.5 h-3.5 mr-1" />
+              <Calendar className="h-3.5 w-3.5 shrink-0" />
               Leave Approvals
             </Link>
           </Button>
-        </div>
+        </DashboardActionGroup>
       </div>
 
       {/* 4 Primary HR KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-stretch">
         <StatCard
           className="chart-animate-in chart-delay-1"
           title="Total Workforce"
@@ -215,94 +222,94 @@ export default function HRDashboardPage() {
         />
       </div>
 
-      {/* Section 2: Operational Flow & Headcount by Department */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Quick Actions & Operational Controls */}
-        <div className="lg:col-span-7">
-          <Card className="border border-border shadow-none rounded-none h-full flex flex-col justify-between bg-card">
+      {/* Section 2 & 3: Balanced Two-Column Operational & Queue Layout */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* Left Column: Compact Quick Operations + Pending Leave Approvals stacked naturally */}
+        <div className="lg:col-span-7 flex flex-col gap-6">
+          <Card className="border border-border shadow-none rounded-none bg-card">
             <CardHeader className="p-5 border-b border-border/60">
-              <CardTitle className="text-base font-bold">Quick Operations & Actions</CardTitle>
+              <CardTitle className="text-base font-semibold tracking-tight">Quick Operations & Actions</CardTitle>
               <p className="text-xs text-muted-foreground mt-0.5">
                 Core employee lifecycles, attendance logging, leave approvals, and analytics.
               </p>
             </CardHeader>
-            <CardContent className="p-5 space-y-3">
+            <CardContent className="p-5 space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <Link
                   href="/hr/onboarding"
-                  className="p-3 border border-border/40 hover:bg-muted/30 transition-colors group flex items-center justify-between"
+                  className="p-3.5 border border-border/50 hover:bg-muted/30 transition-colors group flex items-center justify-between"
                 >
-                  <div className="flex items-center gap-3">
-                    <div className="w-8 h-8 rounded-none bg-blue-500/10 border border-blue-500/20 flex items-center justify-center">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-9 h-9 shrink-0 rounded-none bg-blue-500/10 border border-blue-500/20 flex items-center justify-center">
                       <UserPlus className="w-4 h-4 text-blue-400" />
                     </div>
-                    <div>
+                    <div className="min-w-0">
                       <div className="font-semibold text-xs text-foreground">Onboard Staff</div>
-                      <div className="text-[10px] text-muted-foreground">New employee profile</div>
+                      <div className="text-[11px] text-muted-foreground">New employee profile</div>
                     </div>
                   </div>
-                  <ArrowRight className="w-4 h-4 text-muted-foreground group-hover:translate-x-1 transition-transform" />
+                  <ArrowRight className="w-4 h-4 shrink-0 text-muted-foreground group-hover:translate-x-1 transition-transform" />
                 </Link>
 
                 <Link
                   href="/hr/attendance"
-                  className="p-3 border border-border/40 hover:bg-muted/30 transition-colors group flex items-center justify-between"
+                  className="p-3.5 border border-border/50 hover:bg-muted/30 transition-colors group flex items-center justify-between"
                 >
-                  <div className="flex items-center gap-3">
-                    <div className="w-8 h-8 rounded-none bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-9 h-9 shrink-0 rounded-none bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center">
                       <CalendarCheck className="w-4 h-4 text-emerald-400" />
                     </div>
-                    <div>
+                    <div className="min-w-0">
                       <div className="font-semibold text-xs text-foreground">Attendance</div>
-                      <div className="text-[10px] text-muted-foreground">Shifts & time clock</div>
+                      <div className="text-[11px] text-muted-foreground">Shifts &amp; time clock</div>
                     </div>
                   </div>
-                  <ArrowRight className="w-4 h-4 text-muted-foreground group-hover:translate-x-1 transition-transform" />
+                  <ArrowRight className="w-4 h-4 shrink-0 text-muted-foreground group-hover:translate-x-1 transition-transform" />
                 </Link>
 
                 <Link
                   href="/hr/leave"
-                  className="p-3 border border-border/40 hover:bg-muted/30 transition-colors group flex items-center justify-between"
+                  className="p-3.5 border border-border/50 hover:bg-muted/30 transition-colors group flex items-center justify-between"
                 >
-                  <div className="flex items-center gap-3">
-                    <div className="w-8 h-8 rounded-none bg-yellow-500/10 border border-yellow-500/20 flex items-center justify-center">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-9 h-9 shrink-0 rounded-none bg-yellow-500/10 border border-yellow-500/20 flex items-center justify-center">
                       <Calendar className="w-4 h-4 text-yellow-400" />
                     </div>
-                    <div>
+                    <div className="min-w-0">
                       <div className="font-semibold text-xs text-foreground">Leave Requests</div>
-                      <div className="text-[10px] text-muted-foreground">{hrStats.pendingLeavesCount} pending sign-off</div>
+                      <div className="text-[11px] text-muted-foreground">{hrStats.pendingLeavesCount} pending sign-off</div>
                     </div>
                   </div>
-                  <ArrowRight className="w-4 h-4 text-muted-foreground group-hover:translate-x-1 transition-transform" />
+                  <ArrowRight className="w-4 h-4 shrink-0 text-muted-foreground group-hover:translate-x-1 transition-transform" />
                 </Link>
 
                 <Link
                   href="/hr/payroll"
-                  className="p-3 border border-border/40 hover:bg-muted/30 transition-colors group flex items-center justify-between"
+                  className="p-3.5 border border-border/50 hover:bg-muted/30 transition-colors group flex items-center justify-between"
                 >
-                  <div className="flex items-center gap-3">
-                    <div className="w-8 h-8 rounded-none bg-purple-500/10 border border-purple-500/20 flex items-center justify-center">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-9 h-9 shrink-0 rounded-none bg-purple-500/10 border border-purple-500/20 flex items-center justify-center">
                       <DollarSign className="w-4 h-4 text-purple-400" />
                     </div>
-                    <div>
+                    <div className="min-w-0">
                       <div className="font-semibold text-xs text-foreground">Payroll Runs</div>
-                      <div className="text-[10px] text-muted-foreground">Salary disbursements</div>
+                      <div className="text-[11px] text-muted-foreground">Salary disbursements</div>
                     </div>
                   </div>
-                  <ArrowRight className="w-4 h-4 text-muted-foreground group-hover:translate-x-1 transition-transform" />
+                  <ArrowRight className="w-4 h-4 shrink-0 text-muted-foreground group-hover:translate-x-1 transition-transform" />
                 </Link>
               </div>
 
               {/* Attendance Velocity Banner linking to HR Reports */}
-              <div className="p-3.5 border border-border/40 bg-muted/10 flex items-center justify-between gap-3 mt-2">
-                <div className="flex items-center gap-2.5">
+              <div className="p-3.5 border border-border/40 bg-muted/10 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 min-w-0">
                   <span className="w-2 h-2 rounded-full bg-positive animate-pulse shrink-0" />
                   <div className="text-xs">
                     <span className="font-semibold text-foreground">Shift Attendance Velocity: </span>
-                    <span className="text-muted-foreground">Daily check-ins & overtime metrics visualized.</span>
+                    <span className="text-muted-foreground">Daily check-ins &amp; overtime metrics visualized.</span>
                   </div>
                 </div>
-                <Button asChild size="sm" variant="outline" className="text-xs font-mono h-8 border-border/60 shrink-0">
+                <Button asChild size="sm" variant="outline" className="text-xs font-mono h-8 border-border/60 shrink-0 rounded-none">
                   <Link href="/hr/reports">
                     View in Reports <ArrowRight className="w-3.5 h-3.5 ml-1" />
                   </Link>
@@ -310,47 +317,9 @@ export default function HRDashboardPage() {
               </div>
             </CardContent>
           </Card>
-        </div>
 
-        {/* Headcount by Department Donut (CanonicalDonutChart) */}
-        <div className="lg:col-span-5">
-          <Card className="border border-border shadow-none rounded-none h-full flex flex-col justify-between bg-card">
-            <CardHeader className="p-5 border-b border-border flex flex-row items-center justify-between">
-              <div>
-                <CardTitle className="text-xs uppercase tracking-wider font-mono text-muted-foreground">
-                  Headcount by Department
-                </CardTitle>
-                <p className="text-[11px] text-muted-foreground font-mono mt-0.5">
-                  Top departments shown with remaining teams grouped under Others.
-                </p>
-              </div>
-              <Badge variant="outline" className="font-mono text-[10px] px-2 py-0.5 rounded-none border-border">
-                {departmentDistribution.length} Depts
-              </Badge>
-            </CardHeader>
-            <CardContent className="p-5 flex-1 flex flex-col justify-center">
-              {departmentDistribution.length > 0 ? (
-                <CanonicalDonutChart
-                  data={departmentDistribution}
-                  totalLabel="Staff"
-                  currencyPrefix=""
-                  layout="stacked"
-                />
-              ) : (
-                <div className="h-[220px] flex items-center justify-center text-xs font-mono text-muted-foreground">
-                  No department distribution records
-                </div>
-              )}
-            </CardContent>
-          </Card>
-        </div>
-      </div>
-
-      {/* Section 3: Pending Leave Approvals & Recent Onboardings Queue */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Pending Leave Approvals */}
-        <div className="lg:col-span-6">
-          <Card className="border border-border shadow-none rounded-none h-full bg-card">
+          {/* Pending Leave Approvals Queue paired directly beneath Quick Operations */}
+          <Card className="border border-border shadow-none rounded-none bg-card">
             <CardHeader className="p-5 border-b border-border/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <CardTitle className="text-base font-bold flex items-center gap-2">
@@ -364,7 +333,7 @@ export default function HRDashboardPage() {
                 asChild
                 variant="outline"
                 size="sm"
-                className="text-xs font-mono h-8 border-border/60 self-start sm:self-auto"
+                className="text-xs font-mono h-8 border-border/60 self-start sm:self-auto rounded-none"
               >
                 <Link href="/hr/leave">All Leaves ({hrStats.pendingLeavesCount})</Link>
               </Button>
@@ -422,13 +391,43 @@ export default function HRDashboardPage() {
           </Card>
         </div>
 
-        {/* Recent Onboardings Queue */}
-        <div className="lg:col-span-6">
-          <Card className="border border-border shadow-none rounded-none h-full bg-card">
+        {/* Right Column: Headcount Donut + Recent Hires & Onboarding Pipeline stacked naturally */}
+        <div className="lg:col-span-5 flex flex-col gap-6">
+          <Card className="border border-border shadow-none rounded-none flex flex-col justify-between bg-card">
+            <CardHeader className="p-5 border-b border-border flex flex-row items-center justify-between">
+              <div>
+                <CardTitle className="text-xs uppercase tracking-wider font-mono text-muted-foreground">
+                  Headcount by Department
+                </CardTitle>
+                <p className="text-[11px] text-muted-foreground font-mono mt-0.5">
+                  Top departments shown with remaining teams grouped under Others.
+                </p>
+              </div>
+              <Badge variant="outline" className="font-mono text-[10px] px-2 py-0.5 rounded-none border-border">
+                {departmentDistribution.length} Depts
+              </Badge>
+            </CardHeader>
+            <CardContent className="p-5 flex-1 flex flex-col justify-center">
+              {departmentDistribution.length > 0 ? (
+                <CanonicalDonutChart
+                  data={departmentDistribution}
+                  totalLabel="Staff"
+                  currencyPrefix=""
+                  layout="stacked"
+                />
+              ) : (
+                <div className="h-[220px] flex items-center justify-center text-xs font-mono text-muted-foreground">
+                  No department distribution records
+                </div>
+              )}
+            </CardContent>
+          </Card>
+
+          <Card className="border border-border shadow-none rounded-none bg-card">
             <CardHeader className="p-5 border-b border-border/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <CardTitle className="text-base font-bold flex items-center gap-2">
-                  <UserPlus className="w-4 h-4 text-positive" /> Recent Hires & Onboarding Pipeline
+                  <UserPlus className="w-4 h-4 text-positive" /> Recent Hires &amp; Onboarding Pipeline
                 </CardTitle>
                 <p className="text-xs text-muted-foreground mt-0.5">
                   New talent joined across enterprise departments within the last 14 days.
@@ -438,14 +437,14 @@ export default function HRDashboardPage() {
                 asChild
                 variant="outline"
                 size="sm"
-                className="text-xs font-mono h-8 border-border/60 self-start sm:self-auto"
+                className="text-xs font-mono h-8 border-border/60 self-start sm:self-auto rounded-none"
               >
                 <Link href="/hr/onboarding">View Pipeline</Link>
               </Button>
             </CardHeader>
             <CardContent className="p-0">
               <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs font-mono min-w-[500px] whitespace-nowrap">
+                <table className="w-full text-left text-xs font-mono min-w-[420px] whitespace-nowrap">
                   <thead className="border-b border-border/60 text-muted-foreground bg-muted/20 whitespace-nowrap">
                     <tr>
                       <th className="p-3 pl-5">Member / Role</th>

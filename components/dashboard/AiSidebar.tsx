@@ -997,7 +997,7 @@ export function AiSidebar({ onClose }: { onClose: () => void }) {
         isDark ? "border-neutral-900 bg-neutral-950/80 text-neutral-400" : "border-neutral-200 bg-white/80 text-neutral-600"
       )}>
         <div className="flex items-center gap-2">
-          <h2 className={cn("font-semibold text-xs tracking-wider uppercase", isDark ? "text-neutral-400" : "text-neutral-600")}>Aupulens AI</h2>
+          <h2 className={cn("font-semibold text-xs tracking-wider uppercase", isDark ? "text-neutral-400" : "text-neutral-600")}>Lens AI</h2>
         </div>
         <div className="flex items-center gap-1">
           <button
@@ -1061,7 +1061,7 @@ export function AiSidebar({ onClose }: { onClose: () => void }) {
               "p-1.5 rounded transition-colors cursor-pointer",
               isDark ? "text-neutral-500 hover:text-white hover:bg-neutral-900" : "text-neutral-500 hover:text-neutral-800 hover:bg-neutral-100"
             )}
-            title="Open Full Screen Aupulens AI"
+            title="Open Full Screen Lens AI"
           >
             <Maximize2 className="w-3.5 h-3.5" />
           </button>
@@ -1134,7 +1134,7 @@ export function AiSidebar({ onClose }: { onClose: () => void }) {
             <div className={cn("rounded border p-3 space-y-2", isDark ? "border-neutral-800" : "border-neutral-200")}>
               <div className="text-xs font-medium">Remember a fact</div>
               <input value={memoryLabel} onChange={(e) => setMemoryLabel(e.target.value)} maxLength={100} placeholder="Label, e.g. Migration project" className={cn("w-full rounded border px-2.5 py-2 text-xs outline-none", isDark ? "bg-neutral-950 border-neutral-800" : "bg-white border-neutral-200")} />
-              <textarea value={memoryValue} onChange={(e) => setMemoryValue(e.target.value)} maxLength={2000} rows={3} placeholder="A non-sensitive fact you want Aupulens AI to remember" className={cn("w-full resize-y rounded border px-2.5 py-2 text-xs outline-none", isDark ? "bg-neutral-950 border-neutral-800" : "bg-white border-neutral-200")} />
+              <textarea value={memoryValue} onChange={(e) => setMemoryValue(e.target.value)} maxLength={2000} rows={3} placeholder="A non-sensitive fact you want Lens AI to remember" className={cn("w-full resize-y rounded border px-2.5 py-2 text-xs outline-none", isDark ? "bg-neutral-950 border-neutral-800" : "bg-white border-neutral-200")} />
               <button disabled={memoryBusy || !memoryLabel.trim() || !memoryValue.trim()} onClick={() => void saveMemory()} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-blue-600 text-white text-xs disabled:opacity-50"><Check className="w-3 h-3" /> Save memory</button>
               <p className="text-[10px] text-neutral-500">Do not save passwords, API keys, credentials, or private financial details.</p>
             </div>

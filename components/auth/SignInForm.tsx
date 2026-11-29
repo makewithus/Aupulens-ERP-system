@@ -22,6 +22,24 @@ import { useTenantStore } from "@/store/useTenantStore";
 import { safeCallbackUrl } from "@/lib/auth/safeCallbackUrl";
 import { Preloader } from "@/components/ui/Preloader";
 
+const AUTH_ERROR_MESSAGES: Record<string, string> = {
+  Configuration: "Invalid email, password, or organization domain.",
+  CredentialsSignin: "Invalid email or password.",
+  AccessDenied: "Access denied. You do not have permission to log in here.",
+  Verification: "Verification failed. The link may have expired or already been used.",
+  OAuthSignin: "The authentication provider could not be started.",
+  OAuthCallback: "The authentication provider returned an error.",
+  OAuthCreateAccount: "Could not create your account through the third-party provider.",
+  EmailSignin: "The verification email could not be sent.",
+  SessionRequired: "Please sign in to access this page.",
+  SessionExpired: "Your session has expired. Please sign in again.",
+  Default: "Invalid email, password, or organization domain.",
+};
+
+function resolveAuthErrorMessage(code: string): string {
+  return AUTH_ERROR_MESSAGES[code] || (code === "Configuration" ? AUTH_ERROR_MESSAGES.Default : code);
+}
+
 export function SignInForm() {
   return (
     <Suspense fallback={
@@ -109,39 +127,15 @@ function SignInFormContent() {
 
     if (errorParam && handledAuthErrorRef.current !== errorParam) {
       handledAuthErrorRef.current = errorParam;
-      const errorMap: Record<string, string> = {
-        Configuration:
-          "Invalid email, password, or organization domain.",
-        CredentialsSignin:
-          "Invalid email or password.",
-        AccessDenied:
-          "Access denied. You do not have permission to log in here.",
-        Verification:
-          "Verification failed. The link may have expired or already been used.",
-        OAuthSignin:
-          "The authentication provider could not be started.",
-        OAuthCallback:
-          "The authentication provider returned an error.",
-        OAuthCreateAccount:
-          "Could not create your account through the third-party provider.",
-        EmailSignin:
-          "The verification email could not be sent.",
-        SessionRequired:
-          "Please sign in to access this page.",
-        SessionExpired:
-          "Your session has expired. Please sign in again.",
-        Default:
-          "Invalid email, password, or organization domain.",
-      };
-
-      const message =
-        errorMap[errorParam] ||
-        errorMap.Default;
+      const message = AUTH_ERROR_MESSAGES[errorParam] || AUTH_ERROR_MESSAGES.Default;
 
       setError(message);
       toast.error(message);
 
-      if (typeof window !== "undefined" && errorParam === "SessionExpired") {
+      if (
+        typeof window !== "undefined" &&
+        (errorParam === "SessionExpired" || errorParam === "SessionRequired")
+      ) {
         const cleanUrl = new URL(window.location.href);
         cleanUrl.searchParams.delete("error");
         window.history.replaceState({}, "", `${cleanUrl.pathname}${cleanUrl.search}${cleanUrl.hash}`);
@@ -185,6 +179,8 @@ function SignInFormContent() {
         (document.getElementById(passwordInputId) as HTMLInputElement | null)?.value ||
         "";
 
+      const targetCallbackUrl = getSafeCallbackUrl() ?? "/";
+
       const result = await signIn(
         "credentials",
         {
@@ -194,18 +190,16 @@ function SignInFormContent() {
             tenantId || "default",
           portal:
             window.location.pathname,
+          callbackUrl: targetCallbackUrl,
           redirect: false,
         }
       );
 
-      if (result?.error) {
+      if (result?.error && (!result?.ok || result.error !== "SessionRequired")) {
         const errorMessage =
-          result.error ===
-            "CredentialsSignin" ||
-          result.error ===
-            "Configuration"
-            ? "Invalid email, password, or organization domain."
-            : result.error;
+          result.error === "CredentialsSignin" || result.error === "Configuration"
+            ? AUTH_ERROR_MESSAGES.Default
+            : resolveAuthErrorMessage(result.error);
 
         setError(errorMessage);
         toast.error(errorMessage);

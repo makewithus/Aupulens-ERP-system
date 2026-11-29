@@ -1,14 +1,43 @@
 "use client";
 
 import React from "react";
+import type { LucideIcon } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
+
+export type StatCardIconTone =
+  | "primary"
+  | "success"
+  | "info"
+  | "warning"
+  | "destructive"
+  | "purple"
+  | "muted";
+
+const ICON_TONE_CLASSES: Record<StatCardIconTone, string> = {
+  primary: "border-primary/30 bg-primary/10 text-primary",
+  success: "border-emerald-500/30 bg-emerald-500/10 text-emerald-500",
+  info: "border-sky-500/30 bg-sky-500/10 text-sky-400",
+  warning: "border-amber-500/30 bg-amber-500/10 text-amber-500",
+  destructive: "border-red-500/30 bg-red-500/10 text-red-500",
+  purple: "border-purple-500/30 bg-purple-500/10 text-purple-400",
+  muted: "border-border bg-muted/50 text-muted-foreground",
+};
+
+export interface StatCardChange {
+  value: string;
+  isPositive: boolean;
+  label?: string | null;
+}
 
 interface StatCardProps {
   title: string;
   value: React.ReactNode;
   subtitle?: string;
+  change?: StatCardChange;
   visual?: React.ReactNode;
+  icon?: LucideIcon;
+  iconTone?: StatCardIconTone;
   rightContent?: React.ReactNode;
   footer?: React.ReactNode;
   className?: string;
@@ -18,24 +47,25 @@ export function StatCard({
   title,
   value,
   subtitle,
+  change,
   visual,
+  icon: Icon,
+  iconTone = "primary",
   rightContent,
   footer,
   className,
 }: StatCardProps) {
-  // Adaptive font: shrink a LITTLE as the value gets longer so big ₹ amounts fit
-  // fully on one line — never truncated with "…" and never split mid-number.
-  // Caps are conservative so it fits even in the narrow 4-column pipeline tiles.
+  // Keep KPI value typography uniform across all cards on a row so short values ("11")
+  // and formatted currency amounts ("₹88,11,700") share the same balanced scale and equal card height;
+  // only step down slightly for unusually wide strings (> 14 chars).
   const valueLen =
     typeof value === "string" ? value.length : typeof value === "number" ? String(value).length : 0;
   const valueSize =
-    valueLen > 12
+    valueLen > 16
       ? "text-xl sm:text-2xl"
-      : valueLen > 9
-      ? "text-2xl sm:text-3xl"
-      : valueLen > 6
-      ? "text-3xl sm:text-4xl"
-      : "text-4xl sm:text-5xl";
+      : valueLen > 13
+      ? "text-2xl sm:text-[26px]"
+      : "text-2xl sm:text-[30px]";
 
   const renderedVisual =
     React.isValidElement(visual) && rightContent
@@ -47,22 +77,33 @@ export function StatCard({
         })
       : visual;
 
+  const iconNode = Icon ? (
+    <div
+      className={cn(
+        "flex h-9 w-9 shrink-0 items-center justify-center rounded-none border",
+        ICON_TONE_CLASSES[iconTone]
+      )}
+    >
+      <Icon className="h-[18px] w-[18px]" aria-hidden="true" />
+    </div>
+  ) : null;
+
   return (
     <Card
       className={cn(
-        "group overflow-hidden rounded-none border border-border bg-card shadow-none transition-all duration-300",
+        "group h-full flex flex-col overflow-hidden rounded-none border border-border bg-card shadow-none transition-all duration-300",
         className
       )}
     >
-      <CardContent className="p-4 sm:p-6 relative">
+      <CardContent className="p-5 sm:p-6 relative flex-1 flex flex-col justify-between">
         <div className="flex items-start justify-between gap-3 sm:gap-4 relative z-10">
-          <div className="min-w-0 flex-1 space-y-2 sm:space-y-3">
+          <div className="min-w-0 flex-1 space-y-2">
             <p className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
               {title}
             </p>
 
             <h2 className={cn(
-              "font-sans tabular-nums font-medium leading-none tracking-[-0.05em] text-foreground transition-opacity duration-300 group-hover:opacity-80",
+              "font-sans tabular-nums font-medium leading-[1.15] tracking-[-0.04em] text-foreground transition-opacity duration-300 group-hover:opacity-80 min-h-[2.15rem] flex items-center",
               valueSize,
             )}>
               {value}
@@ -73,10 +114,31 @@ export function StatCard({
                 {subtitle}
               </p>
             )}
+
+            {change && (
+              <div className="flex items-center gap-2 pt-0.5 flex-wrap">
+                <span
+                  className={cn(
+                    "font-mono text-[11px] font-semibold px-1.5 py-0.5 rounded-none",
+                    change.isPositive
+                      ? "bg-emerald-500/15 text-emerald-500"
+                      : "bg-red-500/15 text-red-500"
+                  )}
+                >
+                  {change.value}
+                </span>
+                {(change.label === undefined ? "vs Last Month" : change.label) ? (
+                  <span className="font-mono text-[11px] text-muted-foreground">
+                    {change.label === undefined ? "vs Last Month" : change.label}
+                  </span>
+                ) : null}
+              </div>
+            )}
           </div>
 
-          {rightContent && (
-            <div className="flex flex-col items-end gap-4 relative z-10">
+          {(iconNode || rightContent) && (
+            <div className="flex flex-col items-end gap-2 relative z-10 shrink-0">
+              {iconNode}
               {rightContent}
             </div>
           )}

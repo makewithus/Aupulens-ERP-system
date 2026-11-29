@@ -107,7 +107,7 @@ export function aggregate(
 export interface View { from: number; to: number }
 
 export function minSpan(interval: Interval): number {
-  return (interval === "month" ? 90 : interval === "week" ? 28 : 7) * DAY_MS;
+  return (interval === "month" ? 45 : interval === "week" ? 14 : 7) * DAY_MS;
 }
 
 /** Keep a view inside the data bounds without changing its span (unless the span itself is too big). */

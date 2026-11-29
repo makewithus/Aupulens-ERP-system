@@ -3,12 +3,16 @@
 import { useEffect, useState, useCallback } from "react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
+import {
+  DashboardActionGroup,
+  DASHBOARD_ACTION_BUTTON_CLASS,
+  PAGE_EYEBROW_CLASS,
+  PAGE_SUBTITLE_CLASS,
+  PAGE_TITLE_CLASS,
+} from "@/components/dashboard/DashboardActionGroup";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { StatCard } from "@/components/admin/StatCard";
-import { ActivePulse } from "@/components/admin/graphics/ActivePulse";
-import { InactiveOrbit } from "@/components/admin/graphics/InactiveOrbit";
-import { UsersGraph } from "@/components/admin/graphics/UsersGraph";
 import {
   TableContainer,
   TableHead,
@@ -28,6 +32,9 @@ import {
   AlertCircle,
   Briefcase,
   ShieldAlert,
+  DollarSign,
+  CheckCircle2,
+  XCircle,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -96,10 +103,10 @@ export default function CRMDashboardPage() {
   const totalChurnRisk = (churnData?.high || 0) + (churnData?.critical || 0);
 
   return (
-    <div className="p-4 sm:p-6 lg:p-8 space-y-6 max-w-7xl mx-auto">
+    <div className="space-y-6 min-w-0 max-w-full">
       {/* Page Header */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between pb-6 border-b border-border">
-        <div className="space-y-1">
+      <div className="flex flex-col gap-5 pb-6 border-b border-border xl:flex-row xl:items-center xl:justify-between">
+        <div className="min-w-0 flex-1 max-w-xl space-y-1">
           <div className="flex items-center gap-2">
             <span className="text-[11px] font-mono uppercase tracking-wider text-muted-foreground">
               Customer Intelligence
@@ -111,40 +118,40 @@ export default function CRMDashboardPage() {
               Retention {retentionRate > 0 ? `${retentionRate}%` : "100%"}
             </span>
           </div>
-          <h1 className="text-3xl font-normal tracking-[-0.05em] text-foreground">
+          <h1 className={PAGE_TITLE_CLASS}>
             CRM Executive Dashboard
           </h1>
-          <p className="text-sm font-mono text-muted-foreground">
+          <p className={PAGE_SUBTITLE_CLASS}>
             Enterprise customer telemetry tracking relationship pipeline velocity, win ratios, account health, and renewal security.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <Button asChild size="sm">
+        <DashboardActionGroup count={4}>
+          <Button asChild size="sm" className={DASHBOARD_ACTION_BUTTON_CLASS}>
             <Link href="/crm/opportunities">
-              <Plus className="w-3.5 h-3.5 mr-1" />
+              <Plus className="h-3.5 w-3.5 shrink-0" />
               New Opportunity
             </Link>
           </Button>
-          <Button asChild variant="outline" size="sm">
+          <Button asChild variant="outline" size="sm" className={DASHBOARD_ACTION_BUTTON_CLASS}>
             <Link href="/crm/leads">
-              <Users className="w-3.5 h-3.5 mr-1" />
+              <Users className="h-3.5 w-3.5 shrink-0" />
               Lead Pipeline
             </Link>
           </Button>
-          <Button asChild variant="outline" size="sm">
+          <Button asChild variant="outline" size="sm" className={DASHBOARD_ACTION_BUTTON_CLASS}>
             <Link href="/crm/contracts">
-              <Calendar className="w-3.5 h-3.5 mr-1" />
+              <Calendar className="h-3.5 w-3.5 shrink-0" />
               Manage Renewals
             </Link>
           </Button>
-          <Button asChild variant="outline" size="sm">
+          <Button asChild variant="outline" size="sm" className={DASHBOARD_ACTION_BUTTON_CLASS}>
             <Link href="/crm/reports">
-              <BarChart3 className="w-3.5 h-3.5 mr-1" />
+              <BarChart3 className="h-3.5 w-3.5 shrink-0" />
               CRM Reports
             </Link>
           </Button>
-        </div>
+        </DashboardActionGroup>
       </div>
 
       {/* Top 4 StatCards - Matching Image 4 & PipelineStats Reference */}
@@ -159,32 +166,36 @@ export default function CRMDashboardPage() {
           ))}
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-1">
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 items-stretch">
           <StatCard
             title="Pipeline Value"
             value={formatCurrency(totalPipelineValue)}
-            visual={<UsersGraph />}
+            icon={DollarSign}
+            iconTone="success"
             subtitle="Total open pipeline"
             className="chart-animate-in chart-delay-1"
           />
           <StatCard
             title="Active Deals"
             value={activeDeals}
-            visual={<ActivePulse />}
+            icon={Briefcase}
+            iconTone="info"
             subtitle="Currently in progress"
             className="chart-animate-in chart-delay-2"
           />
           <StatCard
             title="Won"
             value={wonDeals}
-            visual={<UsersGraph />}
+            icon={CheckCircle2}
+            iconTone="purple"
             subtitle="Closed successfully"
             className="chart-animate-in chart-delay-3"
           />
           <StatCard
             title="Lost"
             value={lostDeals}
-            visual={<InactiveOrbit />}
+            icon={XCircle}
+            iconTone="destructive"
             subtitle="Closed lost"
             className="chart-animate-in chart-delay-4"
           />

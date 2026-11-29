@@ -1,7 +1,5 @@
+import { DollarSign, TrendingUp, CheckCircle2, XCircle } from "lucide-react";
 import { StatCard } from "@/components/admin/StatCard";
-import { UsersGraph } from "@/components/admin/graphics/UsersGraph";
-import { ActivePulse } from "@/components/admin/graphics/ActivePulse";
-import { InactiveOrbit } from "@/components/admin/graphics/InactiveOrbit";
 
 interface PipelineStatsProps {
   totalValue: number;
@@ -24,29 +22,33 @@ export function PipelineStats({
     }).format(val);
 
   return (
-    <div className="grid grid-cols-1 md:grid-cols-4 gap-1">
+    <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 items-stretch">
       <StatCard
         title="Pipeline Value"
         value={formatCurrency(totalValue)}
-        visual={<UsersGraph />}
+        icon={DollarSign}
+        iconTone="success"
         subtitle="Total open pipeline"
       />
       <StatCard
         title="Active Deals"
         value={activeDeals}
-        visual={<ActivePulse />}
+        icon={TrendingUp}
+        iconTone="info"
         subtitle="Currently in progress"
       />
       <StatCard
         title="Won"
         value={wonDeals}
-        visual={<UsersGraph />}
+        icon={CheckCircle2}
+        iconTone="purple"
         subtitle="Closed successfully"
       />
       <StatCard
         title="Lost"
         value={lostDeals}
-        visual={<InactiveOrbit />}
+        icon={XCircle}
+        iconTone="destructive"
         subtitle="Closed lost"
       />
     </div>

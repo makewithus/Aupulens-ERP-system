@@ -2,17 +2,36 @@
 
 import { useState, useEffect } from "react";
 import { Sparkles, AlertTriangle, TrendingUp, UserX, Database, Crosshair } from "lucide-react";
+import { StatCard, type StatCardIconTone } from "@/components/admin/StatCard";
+import {
+  PAGE_EYEBROW_CLASS,
+  PAGE_SUBTITLE_CLASS,
+  PAGE_TITLE_CLASS,
+} from "@/components/dashboard/DashboardActionGroup";
 
-function AIWidget({ title, value, sub, icon: Icon, alert = false }: any) {
+function AIWidget({
+  title,
+  value,
+  sub,
+  icon,
+  iconTone = "purple",
+  alert = false,
+}: {
+  title: string;
+  value: React.ReactNode;
+  sub?: string;
+  icon: any;
+  iconTone?: StatCardIconTone;
+  alert?: boolean;
+}) {
   return (
-    <div className={`bg-card border ${alert ? 'border-red-900/50' : 'border-border'} rounded-lg p-5`}>
-      <div className="flex justify-between items-start mb-2">
-        <h3 className="text-sm font-semibold text-muted-foreground">{title}</h3>
-        {Icon && <Icon className={`w-4 h-4 ${alert ? 'text-red-500' : 'text-indigo-400'}`} />}
-      </div>
-      <div className="text-3xl font-bold font-sans tabular-nums tracking-tight">{value}</div>
-      <p className="text-xs text-muted-foreground mt-2">{sub}</p>
-    </div>
+    <StatCard
+      title={title}
+      value={value}
+      subtitle={sub}
+      icon={icon}
+      iconTone={alert ? "destructive" : iconTone}
+    />
   );
 }
 
@@ -34,13 +53,14 @@ export default function AIDashboard() {
   }, []);
 
   return (
-    <div className="p-6 space-y-6 max-w-7xl mx-auto">
-      <div>
-        <h1 className="text-3xl font-bold flex items-center gap-2">
-          <Sparkles className="w-8 h-8 text-indigo-400" />
+    <div className="space-y-6 max-w-7xl mx-auto">
+      <div className="border-b border-border pb-6">
+        <p className={PAGE_EYEBROW_CLASS}>CRM · Lens AI Intelligence</p>
+        <h1 className={`${PAGE_TITLE_CLASS} flex items-center gap-2.5`}>
+          <Sparkles className="w-7 h-7 text-indigo-400 shrink-0" />
           AI Control Center
         </h1>
-        <p className="text-muted-foreground mt-1">High-level predictive analytics and system intelligence overview.</p>
+        <p className={PAGE_SUBTITLE_CLASS}>High-level predictive analytics and system intelligence overview.</p>
       </div>
 
       {loading ? (
@@ -49,12 +69,13 @@ export default function AIDashboard() {
         <div className="text-muted-foreground text-sm">Could not load analytics.</div>
       ) : (
         <>
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 items-stretch">
             <AIWidget
               title="At-Risk Deals"
               value={data.atRiskDeals.count}
               sub={`${formatCurrency(data.atRiskDeals.pipelineValue)} Pipeline Risk`}
               icon={AlertTriangle}
+              iconTone="warning"
               alert={data.atRiskDeals.count > 0}
             />
             <AIWidget
@@ -62,6 +83,7 @@ export default function AIDashboard() {
               value={data.highChurnAccounts.count}
               sub={data.highChurnAccounts.count > 0 ? "Immediate attention needed" : "No accounts flagged"}
               icon={UserX}
+              iconTone="muted"
               alert={data.highChurnAccounts.count > 0}
             />
             <AIWidget
@@ -69,12 +91,14 @@ export default function AIDashboard() {
               value={`${data.forecast.confidencePercent}%`}
               sub={`${formatCurrency(data.forecast.weightedPipeline)} weighted of ${formatCurrency(data.forecast.totalPipeline)} open pipeline`}
               icon={TrendingUp}
+              iconTone="success"
             />
             <AIWidget
               title="Data Health"
               value={`${data.dataHealth.healthPercent}%`}
               sub={`${data.dataHealth.missingFieldCount} Missing Key Fields across ${data.dataHealth.totalRecords} leads`}
               icon={Database}
+              iconTone="info"
             />
           </div>
 

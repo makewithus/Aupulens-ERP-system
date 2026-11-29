@@ -139,7 +139,8 @@ export function GlobalSearch({
             h-9
             w-full
             lg:w-36
-            xl:w-64
+            xl:w-44
+            2xl:w-64
             rounded-none
             border-border/60
             bg-muted/50

@@ -12,6 +12,7 @@ import { ArrowLeft, RefreshCw } from 'lucide-react';
 import { useThemeStore } from '@/store/themeStore';
 import { AnalyticsPageSkeleton } from '@/components/ui/loading-skeletons';
 import { Button } from '@/components/ui/button';
+import { DashboardActionGroup, DASHBOARD_ACTION_BUTTON_CLASS, PAGE_EYEBROW_CLASS, PAGE_SUBTITLE_CLASS, PAGE_TITLE_CLASS } from '@/components/dashboard/DashboardActionGroup';
 import { Card } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/utils';
@@ -401,23 +402,24 @@ export default function AdminAnalytics() {
     >
       <div className="space-y-8 font-mono min-w-0 max-w-full">
         {/* Header Toolbar (matching UI Kit page header pattern) */}
-        <div className="flex flex-col gap-4 border-b border-border pb-6 sm:flex-row sm:items-end sm:justify-between">
-          <div>
-            <p className="font-mono text-[11px] uppercase text-muted-foreground">Admin · System Telemetry &amp; Analytics</p>
-            <h1 className="mt-1 font-sans text-3xl tracking-[-0.05em] text-foreground">System Analytics</h1>
-            <p className="mt-1 font-mono text-sm text-muted-foreground">
+        <div className="flex flex-col gap-4 border-b border-border pb-6 lg:flex-row lg:items-center lg:justify-between">
+          <div className="min-w-0 max-w-2xl">
+            <p className={PAGE_EYEBROW_CLASS}>Admin · System Telemetry &amp; Analytics</p>
+            <h1 className={PAGE_TITLE_CLASS}>System Analytics</h1>
+            <p className={PAGE_SUBTITLE_CLASS}>
               Cross-departmental telemetry, ledger run-rate, and resource throughput.
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <DashboardActionGroup count={2}>
             <Button
               asChild
               variant="outline"
               size="sm"
+              className={DASHBOARD_ACTION_BUTTON_CLASS}
             >
               <Link href="/admin/dashboard">
-                <ArrowLeft className="mr-1.5 h-4 w-4" />
+                <ArrowLeft className="h-3.5 w-3.5 shrink-0" />
                 Back to Dashboard
               </Link>
             </Button>
@@ -425,11 +427,12 @@ export default function AdminAnalytics() {
               onClick={fetchAnalyticsData}
               variant="outline"
               size="sm"
+              className={DASHBOARD_ACTION_BUTTON_CLASS}
             >
-              <RefreshCw className={cn("mr-1.5 h-4 w-4", isLoading && "animate-spin")} />
+              <RefreshCw className={cn("h-3.5 w-3.5 shrink-0", isLoading && "animate-spin")} />
               Refresh
             </Button>
-          </div>
+          </DashboardActionGroup>
         </div>
 
         {/* Department Tabs */}

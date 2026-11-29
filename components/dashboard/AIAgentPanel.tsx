@@ -43,7 +43,7 @@ export function AIAgentPanel() {
       id: "welcome",
       role: "assistant",
       content:
-        "Hi! I'm Aupulens AI — your intelligent ERP assistant. Ask me anything about your financials, invoices, inventory, or team.",
+        "Hi! I'm Lens AI — your intelligent ERP assistant. Ask me anything about your financials, invoices, inventory, or team.",
       timestamp: new Date(),
     },
   ]);
@@ -174,7 +174,7 @@ export function AIAgentPanel() {
             {/* Title */}
             <div className="flex-1 min-w-0">
               <p className="text-[13px] font-semibold text-foreground leading-none">
-                Aupulens AI
+                Lens AI
               </p>
               <p className="text-[11px] text-emerald-500 font-medium mt-0.5">
                 ● Online · Ready to help

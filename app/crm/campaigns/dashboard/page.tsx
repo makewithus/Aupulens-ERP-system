@@ -6,23 +6,48 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
+import { StatCard, type StatCardIconTone } from "@/components/admin/StatCard";
+import {
+  DashboardActionGroup,
+  DASHBOARD_ACTION_BUTTON_CLASS,
+  PAGE_EYEBROW_CLASS,
+  PAGE_SUBTITLE_CLASS,
+  PAGE_TITLE_CLASS,
+} from "@/components/dashboard/DashboardActionGroup";
 
-function MetricCard({ title, value, sub, icon: Icon, colorClass, loading }: any) {
-  return (
-    <div className="bg-card border border-border rounded-lg p-5">
-      <div className="flex justify-between items-start mb-2">
-        <h3 className="text-sm font-semibold text-muted-foreground">{title}</h3>
-        {Icon && <Icon className={`w-4 h-4 ${colorClass || "text-muted-foreground"}`} />}
+function MetricCard({
+  title,
+  value,
+  sub,
+  icon,
+  iconTone = "info",
+  loading,
+}: {
+  title: string;
+  value: React.ReactNode;
+  sub?: string;
+  icon: any;
+  iconTone?: StatCardIconTone;
+  loading?: boolean;
+}) {
+  if (loading) {
+    return (
+      <div className="bg-card border border-border rounded-none p-5 sm:p-6 h-full">
+        <Skeleton className="h-3.5 w-24 mb-4" />
+        <Skeleton className="h-8 w-28 mb-2" />
+        <Skeleton className="h-3.5 w-32" />
       </div>
-      {loading ? (
-        <div className="h-8 w-24 bg-accent animate-pulse rounded mt-1"></div>
-      ) : (
-        <div className={`text-3xl font-bold font-sans tabular-nums tracking-tight ${colorClass || "text-foreground"}`}>
-          {value}
-        </div>
-      )}
-      <p className="text-xs text-muted-foreground mt-2 min-h-[16px]">{sub}</p>
-    </div>
+    );
+  }
+  return (
+    <StatCard
+      title={title}
+      value={value}
+      subtitle={sub}
+      icon={icon}
+      iconTone={iconTone}
+    />
   );
 }
 
@@ -43,49 +68,52 @@ export default function CampaignDashboardPage() {
   }, []);
 
   return (
-    <div className="p-6 space-y-6 max-w-7xl mx-auto">
-      <div className="flex justify-between items-center">
-        <div>
-          <h1 className="text-3xl font-bold tracking-tight">Campaign Analytics</h1>
-          <p className="text-muted-foreground text-sm mt-1">Global marketing performance, ROI, and attribution.</p>
+    <div className="space-y-6 max-w-7xl mx-auto">
+      <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between border-b border-border pb-6">
+        <div className="min-w-0 max-w-2xl">
+          <p className={PAGE_EYEBROW_CLASS}>CRM · Campaigns</p>
+          <h1 className={PAGE_TITLE_CLASS}>Campaign Analytics</h1>
+          <p className={PAGE_SUBTITLE_CLASS}>Global marketing performance, ROI, and attribution.</p>
         </div>
-        <div className="flex gap-2">
-           <Button variant="outline" asChild><Link href="/crm/campaigns">Manage Campaigns</Link></Button>
-        </div>
+        <DashboardActionGroup count={1}>
+           <Button variant="outline" size="sm" asChild className={DASHBOARD_ACTION_BUTTON_CLASS}>
+             <Link href="/crm/campaigns">Manage Campaigns</Link>
+           </Button>
+        </DashboardActionGroup>
       </div>
 
       {/* Top level KPIs */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-        <MetricCard 
-          title="Total Budget Spend" 
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 items-stretch">
+        <MetricCard
+          title="Total Budget Spend"
           value={`₹${(globalROI?.totalBudget || 0).toLocaleString()}`}
           sub={`${reports?.overview?.activeCampaigns || 0} active campaigns`}
           icon={DollarSign}
-          colorClass="text-foreground"
+          iconTone="warning"
           loading={loading}
         />
-        <MetricCard 
-          title="Total Attributed Revenue" 
+        <MetricCard
+          title="Total Attributed Revenue"
           value={`₹${(globalROI?.totalRevenue || 0).toLocaleString()}`}
           sub="Closed Won + Contracts"
           icon={TrendingUp}
-          colorClass="text-green-400"
+          iconTone="success"
           loading={loading}
         />
-        <MetricCard 
-          title="Global ROI %" 
+        <MetricCard
+          title="Global ROI %"
           value={`${globalROI?.roiPercentage > 0 ? '+' : ''}${(globalROI?.roiPercentage || 0).toFixed(1)}%`}
           sub="Return on marketing spend"
           icon={Activity}
-          colorClass={globalROI?.roiPercentage >= 0 ? "text-green-400" : "text-red-400"}
+          iconTone={globalROI?.roiPercentage >= 0 ? "success" : "destructive"}
           loading={loading}
         />
-        <MetricCard 
-          title="Total Attributed Leads" 
+        <MetricCard
+          title="Total Attributed Leads"
           value={(globalROI?.totalLeads || 0).toLocaleString()}
           sub={`${globalROI?.totalOpps || 0} Opportunities generated`}
           icon={Users}
-          colorClass="text-blue-400"
+          iconTone="info"
           loading={loading}
         />
       </div>

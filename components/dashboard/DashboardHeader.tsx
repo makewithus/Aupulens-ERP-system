@@ -11,7 +11,7 @@ import {
   ShieldCheck,
   Users,
   Menu,
-  ChevronLeft,
+  ArrowLeft,
   FolderKanban,
 } from "lucide-react";
 
@@ -355,7 +355,7 @@ export function DashboardHeader({
       <div className="px-3 sm:px-4 lg:px-6 xl:px-8">
         <div className="flex min-w-0 items-center justify-between gap-0 py-2 sm:h-20 sm:gap-2 sm:py-0">
           {/* LEFT SECTION: logo + module + top links */}
-          <div className="flex min-w-0 flex-1 items-center gap-1 sm:gap-3 lg:gap-4 xl:gap-8">
+          <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2.5 lg:gap-3 xl:gap-5">
             {/* Mobile navigation is the primary route switcher below lg. */}
             <div className="shrink-0 lg:hidden">
               <Button
@@ -381,17 +381,21 @@ export function DashboardHeader({
               />
             </Link>
 
-            {/* Back — so users don't have to return to a dashboard to move around. */}
-            <Button
-              type="button"
-              size="icon"
-              variant="ghost"
-              onClick={handleBack}
-              title="Go back"
-              className="hidden h-9 w-9 shrink-0 rounded-none sm:inline-flex"
-            >
-              <ChevronLeft className="h-4 w-4" />
-            </Button>
+            {/* Minimal borderless Back navigation cue integrated cleanly with the header rail */}
+            <div className="hidden sm:flex shrink-0 items-center border-l border-border/50 pl-2.5 xl:pl-3.5">
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={handleBack}
+                aria-label="Go back to previous page"
+                title="Go back to previous page"
+                className="group inline-flex h-8 w-8 lg:w-8 xl:w-auto shrink-0 items-center justify-center gap-1.5 rounded-none px-0 sm:px-1.5 lg:px-0 xl:px-2 font-mono text-xs tracking-wide text-muted-foreground transition-colors hover:bg-transparent hover:text-foreground focus-visible:text-foreground"
+              >
+                <ArrowLeft className="h-3.5 w-3.5 shrink-0 transition-transform duration-150 group-hover:-translate-x-0.5" />
+                <span className="hidden sm:inline lg:hidden xl:inline">Back</span>
+              </Button>
+            </div>
 
             {/* Module Dropdown and Top-Links (desktop) - superseded by ModuleTabs below */}
             {/* <div className="hidden lg:flex items-center gap-1">
@@ -540,16 +544,6 @@ export function DashboardHeader({
 
           </div>
         </div>
-
-        <div className="flex min-w-0 items-center gap-2 border-t border-border/20 py-1.5 text-xs lg:hidden">
-          <span className="shrink-0 font-medium text-foreground">{dashboardTitle}</span>
-          {(pageName || breadcrumbs?.[breadcrumbs.length - 1]?.label) && <>
-            <span aria-hidden="true" className="text-muted-foreground/50">/</span>
-            <span className="min-w-0 truncate text-muted-foreground">{pageName || breadcrumbs?.[breadcrumbs.length - 1]?.label}</span>
-          </>}
-        </div>
-
-        {/* Mobile breadcrumbs removed */}
       </div>
 
       {/* Bottom gradient line */}

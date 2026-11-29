@@ -235,7 +235,7 @@ function CustomersPageInner() {
         <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 sm:gap-6 min-w-0">
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <button className={`flex items-center gap-3 ${SALES_PAGE_TITLE_CLASS} max-w-full truncate text-2xl sm:text-3xl`}>
+              <button className={`flex items-center gap-3 ${SALES_PAGE_TITLE_CLASS} max-w-full truncate`}>
                 {activeView?.name || "All Customers"} <ChevronDown className="w-8 h-8 opacity-50 transition-transform duration-200" />
               </button>
             </DropdownMenuTrigger>

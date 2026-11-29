@@ -9,6 +9,7 @@ import { DashboardLayout } from "@/components/dashboard/DashboardLayout";
 import { inventorySidebarConfig } from "@/config/sidebar/inventory";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { DashboardActionGroup, DASHBOARD_ACTION_BUTTON_CLASS, PAGE_EYEBROW_CLASS, PAGE_SUBTITLE_CLASS, PAGE_TITLE_CLASS, SECTION_TITLE_CLASS } from "@/components/dashboard/DashboardActionGroup";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
@@ -34,7 +35,7 @@ import { computeSkuStockRate, selectInventoryStockItems } from "@/lib/inventory/
 import { CanonicalDonutChart } from "@/components/charts/CanonicalDonutChart";
 import { useThemeStore } from "@/store/themeStore";
 import { BRAND_ACCENT_PALETTE } from "@/lib/constants/brandColors";
-import { StatCard as FinanceStatCard } from "@/components/finance/StatCard";
+import { StatCard } from "@/components/admin/StatCard";
 import { StatsRowSkeleton } from "@/components/ui/loading-skeletons";
 import { cachedFetch } from "@/lib/api/cachedFetch";
 
@@ -219,24 +220,25 @@ export default function InventoryDashboardPage() {
     >
       <div className="space-y-8 font-mono min-w-0 max-w-full">
         {/* Header Bar (UI Kit Pattern) */}
-        <div className="flex flex-col gap-4 border-b border-border pb-6 sm:flex-row sm:items-end sm:justify-between">
-          <div>
-            <p className="font-mono text-[11px] uppercase text-muted-foreground">Inventory · Operations</p>
-            <h1 className="mt-1 font-sans text-3xl tracking-[-0.05em] text-foreground">
+        <div className="flex flex-col gap-5 border-b border-border pb-6 xl:flex-row xl:items-center xl:justify-between">
+          <div className="min-w-0 flex-1 max-w-xl">
+            <p className={PAGE_EYEBROW_CLASS}>Inventory · Operations</p>
+            <h1 className={PAGE_TITLE_CLASS}>
               Inventory Operational Dashboard
             </h1>
-            <p className="mt-1 font-mono text-sm text-muted-foreground">
+            <p className={PAGE_SUBTITLE_CLASS}>
               Live enterprise parameters tracking valuation, warehouse capacity, and stockout prevention.
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <DashboardActionGroup count={3}>
             <Button
               asChild
               size="sm"
+              className={DASHBOARD_ACTION_BUTTON_CLASS}
             >
               <Link href="/inventory/operations/receipts">
-                <Plus className="mr-1.5 h-4 w-4" />
+                <Plus className="h-3.5 w-3.5 shrink-0" />
                 Inward Receipt (GRN)
               </Link>
             </Button>
@@ -244,9 +246,10 @@ export default function InventoryDashboardPage() {
               asChild
               variant="outline"
               size="sm"
+              className={DASHBOARD_ACTION_BUTTON_CLASS}
             >
               <Link href="/inventory/operations/deliveries">
-                <Truck className="mr-1.5 h-4 w-4 text-(--accent-blue)" />
+                <Truck className="h-3.5 w-3.5 shrink-0 text-(--accent-blue)" />
                 Dispatch Delivery
               </Link>
             </Button>
@@ -254,54 +257,55 @@ export default function InventoryDashboardPage() {
               asChild
               variant="outline"
               size="sm"
+              className={DASHBOARD_ACTION_BUTTON_CLASS}
             >
               <Link href="/inventory/stock-moves">
-                <ArrowLeftRight className="mr-1.5 h-4 w-4 text-(--accent-purple)" />
+                <ArrowLeftRight className="h-3.5 w-3.5 shrink-0 text-(--accent-purple)" />
                 Stock Moves
               </Link>
             </Button>
-          </div>
+          </DashboardActionGroup>
         </div>
 
         {/* 4 Primary Inventory KPI Stat Cards */}
         {isLoading ? (
           <StatsRowSkeleton count={4} />
         ) : (
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            <div className="chart-animate-in chart-delay-1">
-              <FinanceStatCard
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4 items-stretch">
+            <div className="chart-animate-in chart-delay-1 h-full">
+              <StatCard
                 title="Inventory Valuation"
                 value={formatCurrency(stats.totalValuation)}
                 icon={Package}
+                iconTone="success"
                 subtitle="Asset balance"
-                accentColor="success"
               />
             </div>
-            <div className="chart-animate-in chart-delay-2">
-              <FinanceStatCard
+            <div className="chart-animate-in chart-delay-2 h-full">
+              <StatCard
                 title="Active SKU Catalog"
                 value={stats.activeSKUs.toLocaleString()}
                 icon={Boxes}
+                iconTone="info"
                 subtitle={stats.skuStockRate == null ? "No catalog SKUs" : `${stats.skuStockRate}% fulfillment rate`}
-                accentColor="primary"
               />
             </div>
-            <div className="chart-animate-in chart-delay-3">
-              <FinanceStatCard
+            <div className="chart-animate-in chart-delay-3 h-full">
+              <StatCard
                 title="Warehouse Hubs"
                 value={`${warehouseCapacities.length} Active`}
                 icon={Warehouse}
+                iconTone="warning"
                 subtitle="Facility network"
-                accentColor="warning"
               />
             </div>
-            <div className="chart-animate-in chart-delay-4">
-              <FinanceStatCard
+            <div className="chart-animate-in chart-delay-4 h-full">
+              <StatCard
                 title="Low Stock SKUs"
                 value={`${Math.max(criticalStockAlerts.length, stats.lowStockCount)} Items`}
                 icon={AlertTriangle}
+                iconTone={Math.max(criticalStockAlerts.length, stats.lowStockCount) > 0 ? "destructive" : "muted"}
                 subtitle={Math.max(criticalStockAlerts.length, stats.lowStockCount) > 0 ? "Replenishment required" : "Zero stockouts"}
-                accentColor={Math.max(criticalStockAlerts.length, stats.lowStockCount) > 0 ? "destructive" : "muted"}
               />
             </div>
           </div>
@@ -311,13 +315,13 @@ export default function InventoryDashboardPage() {
         <div className="space-y-4">
           <div className="border-b border-border pb-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
-              <p className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
+              <p className={PAGE_EYEBROW_CLASS}>
                 Charts &amp; Analytics
               </p>
-              <h2 className="mt-1 font-sans text-2xl tracking-[-0.05em] text-foreground">
+              <h2 className={SECTION_TITLE_CLASS}>
                 Daily Goods Movement &amp; Throughput
               </h2>
-              <p className="mt-1 font-mono text-[13px] text-muted-foreground">
+              <p className="mt-1 font-mono text-sm text-muted-foreground">
                 Interactive historical explorer. Scroll to zoom, drag to pan, use the navigator strip to jump through history.
               </p>
             </div>

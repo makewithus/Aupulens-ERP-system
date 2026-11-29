@@ -593,7 +593,7 @@ function AnalyticsExplorerChartInner({
     [visible, stacked, isCustomData],
   );
 
-  const ticks = useMemo(() => axisLabels(visible, view), [visible, view]);
+  const ticks = useMemo(() => axisLabels(visible, view, interval), [visible, view, interval]);
   const min = minSpan(interval);
 
   const reset = () => {
@@ -882,14 +882,14 @@ function AnalyticsExplorerChartInner({
                     dataKey={m.key}
                     name={m.name}
                     baseValue={0}
-                    type="monotone"
+                    type="linear"
                     stroke={m.color}
                     fill={m.color}
-                    fillOpacity={m.key === "outflow" ? 0.22 : m.key === "net" ? 0.25 : 0.3}
-                    strokeWidth={1.25}
+                    fillOpacity={m.key === "outflow" ? 0.14 : m.key === "net" ? 0.14 : 0.16}
+                    strokeWidth={1.75}
                     isAnimationActive={false}
-                    dot={visible.length <= 1 ? { r: 4, fill: m.color } : false}
-                    activeDot={{ r: 4, fill: "var(--background)", stroke: m.color }}
+                    dot={visible.length <= 16 ? { r: 3.5, fill: m.color, stroke: "var(--background)", strokeWidth: 1.5 } : false}
+                    activeDot={{ r: 4.5, fill: "var(--background)", stroke: m.color, strokeWidth: 2 }}
                   />
                 ))
               ) : (
@@ -898,13 +898,13 @@ function AnalyticsExplorerChartInner({
                     key={m.key}
                     dataKey={m.key}
                     stackId="s"
-                    type="monotone"
+                    type="linear"
                     stroke={m.color}
                     fill={m.color}
-                    fillOpacity={0.35}
-                    strokeWidth={1}
+                    fillOpacity={0.28}
+                    strokeWidth={1.5}
                     isAnimationActive={false}
-                    dot={visible.length <= 1 ? { r: 5, fill: m.color } : false}
+                    dot={visible.length <= 16 ? { r: 3.5, fill: m.color, stroke: "var(--background)", strokeWidth: 1.5 } : false}
                   />
                 ))
               )
@@ -919,8 +919,8 @@ function AnalyticsExplorerChartInner({
                     type="linear"
                     stroke={m.color}
                     strokeWidth={1.5}
-                    dot={visible.length <= 1 ? { r: 5, fill: m.color } : false}
-                    activeDot={{ r: 4, fill: "var(--background)", stroke: m.color }}
+                    dot={visible.length <= 16 ? { r: 3.5, fill: m.color, stroke: "var(--background)", strokeWidth: 1.5 } : false}
+                    activeDot={{ r: 4.5, fill: "var(--background)", stroke: m.color }}
                     isAnimationActive={false}
                   />
                 ))
@@ -931,8 +931,8 @@ function AnalyticsExplorerChartInner({
                   type="linear"
                   stroke="var(--foreground)"
                   strokeWidth={1.5}
-                  dot={visible.length <= 1 ? { r: 5, fill: "var(--foreground)" } : false}
-                  activeDot={{ r: 4, fill: "var(--background)", stroke: "var(--foreground)" }}
+                  dot={visible.length <= 16 ? { r: 3.5, fill: "var(--foreground)", stroke: "var(--background)", strokeWidth: 1.5 } : false}
+                  activeDot={{ r: 4.5, fill: "var(--background)", stroke: "var(--foreground)" }}
                   isAnimationActive={false}
                 />
               )
@@ -961,11 +961,20 @@ function AnalyticsExplorerChartInner({
   );
 }
 
-/** Pick calendar-aligned tick labels for the visible window with guaranteed zero collision. */
-function axisLabels(rows: { t: number }[], view: View): Map<number, string> {
+/** Pick calendar-aligned tick labels for the visible window respecting the active Day/Week/Month interval. */
+export function axisLabels(rows: { t: number }[], view: View, interval: Interval = "day"): Map<number, string> {
   if (!rows.length) return new Map();
   const span = Math.max(DAY_MS, view.to - view.from);
-  const unit = span > 120 * DAY_MS ? "month" : span > 21 * DAY_MS ? "week" : "day";
+  const unit: Interval =
+    interval === "month"
+      ? "month"
+      : interval === "week"
+      ? "week"
+      : span > 120 * DAY_MS
+      ? "month"
+      : span > 21 * DAY_MS
+      ? "week"
+      : "day";
   const fmt = unit === "month" ? "MMM ''yy" : "d MMM";
 
   // Filter candidates to strictly visible points
@@ -974,24 +983,28 @@ function axisLabels(rows: { t: number }[], view: View): Map<number, string> {
 
   if (source.length === 1) {
     const singleMap = new Map<number, string>();
-    singleMap.set(source[0].t, format(source[0].t, "d MMM yyyy"));
+    singleMap.set(source[0].t, interval === "month" ? format(source[0].t, "MMM yyyy") : format(source[0].t, "d MMM yyyy"));
     return singleMap;
   }
 
   const candidates: { t: number }[] = [];
-  for (let i = 0; i < source.length; i++) {
-    const r = source[i];
-    if (i === 0 || i === source.length - 1) {
-      candidates.push(r);
-      continue;
-    }
-    const prev = new Date(source[i - 1].t), cur = new Date(r.t);
-    if (unit === "month" && prev.getMonth() !== cur.getMonth()) {
-      candidates.push(r);
-    } else if (unit === "week" && startOfWeek(prev).getTime() !== startOfWeek(cur).getTime()) {
-      candidates.push(r);
-    } else if (unit === "day") {
-      candidates.push(r);
+  if (interval === "month" && source.length <= 12) {
+    candidates.push(...source);
+  } else {
+    for (let i = 0; i < source.length; i++) {
+      const r = source[i];
+      if (i === 0 || i === source.length - 1) {
+        candidates.push(r);
+        continue;
+      }
+      const prev = new Date(source[i - 1].t), cur = new Date(r.t);
+      if (unit === "month" && (prev.getMonth() !== cur.getMonth() || prev.getFullYear() !== cur.getFullYear())) {
+        candidates.push(r);
+      } else if (unit === "week" && startOfWeek(prev).getTime() !== startOfWeek(cur).getTime()) {
+        candidates.push(r);
+      } else if (unit === "day") {
+        candidates.push(r);
+      }
     }
   }
 
@@ -1008,8 +1021,8 @@ function axisLabels(rows: { t: number }[], view: View): Map<number, string> {
 
   if (!candidates.length) return new Map();
 
-  // Enforce minimum time distance between labels (~12% of span) to guarantee text never collides
-  const minGapMs = span * 0.12;
+  // Enforce minimum time distance between labels so text never collides
+  const minGapMs = span * (interval === "month" ? 0.05 : interval === "week" ? 0.09 : 0.12);
   const picked: { t: number }[] = [];
 
   for (let i = 0; i < candidates.length; i++) {
@@ -1045,7 +1058,12 @@ function axisLabels(rows: { t: number }[], view: View): Map<number, string> {
 function FlowTooltip({ row, interval, series, showBy, isCustomData, isCashFlow, currencyPrefix = "₹" }: {
   row: Record<string, number>; interval: Interval; series: readonly { key: string; name: string; color: string }[]; showBy: ShowBy; isCustomData?: boolean; isCashFlow?: boolean; currencyPrefix?: string;
 }) {
-  const label = interval === "month" ? format(row.t, "MMMM yyyy") : interval === "week" ? `Week of ${format(row.t, "d MMMM yyyy")}` : format(row.t, "d MMMM yyyy");
+  const label =
+    interval === "month"
+      ? format(row.t, "MMMM yyyy")
+      : interval === "week"
+      ? `${format(row.t, "d MMM")} – ${format(endOfWeek(row.t), "d MMM yyyy")}`
+      : format(row.t, "d MMMM yyyy");
   return (
     <div className="min-w-[240px] border border-border bg-card px-4 py-3 font-mono text-[13px] text-card-foreground">
       <p className="mb-2 text-muted-foreground">{label}</p>
@@ -1300,11 +1318,61 @@ function Footer({ onClear, onReset, onDone, doneLabel, disabled }: { onClear: ()
   );
 }
 
+export interface MonthGridDayState {
+  inMonth: boolean;
+  isToday: boolean;
+  isEdge: boolean;
+  isInRange: boolean;
+  isDisabled: boolean;
+}
+
+/** Keep each calendar cell scoped strictly to its own month so a date never appears or highlights twice across dual calendars. */
+export function resolveMonthGridDayState(
+  day: Date,
+  month: Date,
+  draft: { from?: number; to?: number },
+  lo: number,
+  hi: number,
+): MonthGridDayState {
+  if (!isSameMonth(day, month)) {
+    return {
+      inMonth: false,
+      isToday: false,
+      isEdge: false,
+      isInRange: false,
+      isDisabled: true,
+    };
+  }
+  const t = startOfDay(day).getTime();
+  const fromDay = draft.from !== undefined ? startOfDay(draft.from).getTime() : undefined;
+  const toRaw = draft.to ?? draft.from;
+  const toDay = toRaw !== undefined ? startOfDay(toRaw).getTime() : undefined;
+  const loDay = startOfDay(lo).getTime();
+  const hiDay = startOfDay(hi).getTime();
+
+  const isEdge =
+    (fromDay !== undefined && isSameDay(t, fromDay)) ||
+    (toDay !== undefined && isSameDay(t, toDay));
+  const isInRange =
+    fromDay !== undefined &&
+    toDay !== undefined &&
+    !isEdge &&
+    t > Math.min(fromDay, toDay) &&
+    t < Math.max(fromDay, toDay);
+
+  return {
+    inMonth: true,
+    isToday: isToday(day),
+    isEdge,
+    isInRange,
+    isDisabled: t < loDay || t > hiDay,
+  };
+}
+
 function MonthGrid({ month, draft, lo, hi, onPick, onPrev, onNext }: {
   month: Date; draft: { from?: number; to?: number }; lo: number; hi: number; onPick: (t: number) => void; onPrev?: () => void; onNext?: () => void;
 }) {
   const days = eachDayOfInterval({ start: startOfWeek(startOfMonth(month)), end: endOfWeek(endOfMonth(month)) });
-  const end = draft.to ?? draft.from;
   return (
     <div className="w-[300px]">
       <div className="mb-3 flex h-9 items-center">
@@ -1317,22 +1385,21 @@ function MonthGrid({ month, draft, lo, hi, onPick, onPrev, onNext }: {
       </div>
       <div className="grid grid-cols-7 gap-y-1 text-center text-sm">
         {days.map((d) => {
-          const t = d.getTime();
-          const inMonth = isSameMonth(d, month);
-          const currentIsToday = isToday(d);
-          const edge = (draft.from !== undefined && isSameDay(t, draft.from)) || (end !== undefined && isSameDay(t, end));
-          const inRange = draft.from !== undefined && end !== undefined && t > draft.from && t < end;
+          const t = startOfDay(d).getTime();
+          const state = resolveMonthGridDayState(d, month, draft, lo, hi);
+          if (!state.inMonth) {
+            return <span key={t} aria-hidden="true" className="h-10" />;
+          }
           return (
-            <button key={t} type="button" disabled={t < lo || t > hi} onClick={() => onPick(t)}
+            <button key={t} type="button" disabled={state.isDisabled} onClick={() => onPick(t)}
               className={cn(
                 "h-10 relative disabled:cursor-not-allowed disabled:opacity-30",
-                !inMonth && "text-muted-foreground/50",
-                inRange && "bg-muted",
-                currentIsToday && !edge && "border border-purple-500 font-bold text-purple-400",
-                edge ? "bg-foreground text-background" : "hover:bg-muted",
+                state.isInRange && "bg-muted",
+                state.isToday && !state.isEdge && "border border-purple-500 font-bold text-purple-400",
+                state.isEdge ? "bg-foreground text-background" : "hover:bg-muted",
               )}>
               {format(d, "d")}
-              {currentIsToday && !edge && (
+              {state.isToday && !state.isEdge && (
                 <span className="absolute bottom-1 left-1/2 -translate-x-1/2 w-1 h-1 rounded-full bg-purple-500" />
               )}
             </button>

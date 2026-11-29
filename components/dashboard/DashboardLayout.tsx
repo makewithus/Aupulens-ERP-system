@@ -5,8 +5,10 @@ import { ReactNode, useMemo, useState, useRef, useEffect } from "react";
 import { signOut } from "next-auth/react";
 import { usePathname } from "next/navigation";
 import { DashboardHeader, BreadcrumbItem } from "./DashboardHeader";
+import { DashboardBreadcrumbs } from "./DashboardBreadcrumbs";
 import { DashboardSidebar } from "./DashboardSidebar";
 import { AiSidebar } from "./AiSidebar";
+import { buildDashboardBreadcrumbs } from "@/lib/navigation/breadcrumbs";
 import { cn } from "@/lib/utils";
 import { clearAllStores } from "@/store/authStore";
 import { useAiChatStore } from "@/store/aiChatStore";
@@ -67,6 +69,18 @@ export function DashboardLayout({
   );
   const sections = visibleSections;
   const profile = profilePath || profileHref;
+  const resolvedBreadcrumbs = useMemo(
+    () =>
+      buildDashboardBreadcrumbs({
+        pathname: pathname || "/",
+        sidebarSections: sections,
+        explicitBreadcrumbs: breadcrumbs,
+        dashboardTitle,
+        pageName,
+        userRole,
+      }),
+    [pathname, sections, breadcrumbs, dashboardTitle, pageName, userRole],
+  );
   // Pages that live under a shared module `layout.tsx` (this component
   // mounted once, not per-page) can't pass `onRefresh` as a prop — they
   // register it via usePageRefresh() instead. A directly-passed prop always
@@ -238,10 +252,11 @@ export function DashboardLayout({
             className,
           )}
         >
+          <DashboardBreadcrumbs items={resolvedBreadcrumbs} />
 
           <div
             ref={contentRef}
-            className="min-w-0 w-full p-3 pb-[max(1rem,env(safe-area-inset-bottom))] sm:p-4 md:p-6 lg:p-8"
+            className="min-w-0 w-full px-3 pt-2.5 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:px-4 sm:pt-3 md:px-6 lg:px-8"
           >
             {children}
           </div>

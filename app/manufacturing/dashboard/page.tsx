@@ -9,6 +9,13 @@ import { manufacturingSidebarConfig } from "@/config/sidebar/manufacturing";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import {
+  DashboardActionGroup,
+  DASHBOARD_ACTION_BUTTON_CLASS,
+  PAGE_EYEBROW_CLASS,
+  PAGE_SUBTITLE_CLASS,
+  PAGE_TITLE_CLASS,
+} from "@/components/dashboard/DashboardActionGroup";
+import {
   Factory,
   Package,
   FileText,
@@ -24,9 +31,6 @@ import {
 } from "lucide-react";
 import { StatsRowSkeleton, FullPageLoadingSkeleton } from "@/components/ui/loading-skeletons";
 import { StatCard } from "@/components/admin/StatCard";
-import { UsersGraph } from "@/components/admin/graphics/UsersGraph";
-import { ActivePulse } from "@/components/admin/graphics/ActivePulse";
-import { InactiveOrbit } from "@/components/admin/graphics/InactiveOrbit";
 import { cachedFetch } from "@/lib/api/cachedFetch";
 import {
   PRODUCTION_STATUS_LABELS,
@@ -120,114 +124,123 @@ export default function ManufacturingDashboard() {
       onRefresh={fetchSummary}
       profilePath="/manufacturing/profile"
     >
-      <div className="p-4 sm:p-6 lg:p-8 space-y-6 min-w-0 max-w-full">
+      <div className="space-y-6 min-w-0 max-w-full">
         {/* Page Header */}
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between pb-6 border-b border-border">
-          <div className="space-y-1">
-            <span className="text-[11px] font-mono uppercase tracking-wider text-muted-foreground">
+        <div className="flex flex-col gap-5 pb-6 border-b border-border xl:flex-row xl:items-center xl:justify-between">
+          <div className="min-w-0 flex-1 max-w-xl space-y-1">
+            <span className={PAGE_EYEBROW_CLASS}>
               Shop Floor & Production
             </span>
-            <h1 className="text-3xl font-normal tracking-[-0.05em] text-foreground">
+            <h1 className={PAGE_TITLE_CLASS}>
               Manufacturing Operations
             </h1>
-            <p className="text-sm font-mono text-muted-foreground">
+            <p className={PAGE_SUBTITLE_CLASS}>
               Real-time shop floor execution, production order throughput, line utilization, and quality assurance.
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <Button asChild size="sm">
+          <DashboardActionGroup count={3}>
+            <Button asChild size="sm" className={DASHBOARD_ACTION_BUTTON_CLASS}>
               <Link href="/manufacturing/manufacturing">
-                <Plus className="w-3.5 h-3.5 mr-1" />
+                <Plus className="h-3.5 w-3.5 shrink-0" />
                 New Production Order
               </Link>
             </Button>
-            <Button asChild variant="outline" size="sm">
+            <Button asChild variant="outline" size="sm" className={DASHBOARD_ACTION_BUTTON_CLASS}>
               <Link href="/manufacturing/bom">
-                <FileText className="w-3.5 h-3.5 mr-1" />
+                <FileText className="h-3.5 w-3.5 shrink-0" />
                 Configure BoM
               </Link>
             </Button>
-            <Button asChild variant="outline" size="sm">
+            <Button asChild variant="outline" size="sm" className={DASHBOARD_ACTION_BUTTON_CLASS}>
               <Link href="/manufacturing/reports">
-                <BarChart3 className="w-3.5 h-3.5 mr-1" />
+                <BarChart3 className="h-3.5 w-3.5 shrink-0" />
                 Production Reports
               </Link>
             </Button>
-          </div>
+          </DashboardActionGroup>
         </div>
 
         {/* Top Operational Status KPIs */}
         {isLoading ? (
           <StatsRowSkeleton count={5} />
         ) : (
-          <div className="space-y-1">
-            <div className="grid grid-cols-1 gap-1 sm:grid-cols-2 lg:grid-cols-5">
-              <div className="chart-animate-in chart-delay-1">
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5 items-stretch">
+              <div className="chart-animate-in chart-delay-1 h-full">
                 <StatCard
                   title="Planning & Demand"
                   value={summary.demandForecast}
                   subtitle="Orders to Plan"
-                  visual={<UsersGraph />}
+                  icon={Clock}
+                  iconTone="info"
                 />
               </div>
-              <div className="chart-animate-in chart-delay-2">
+              <div className="chart-animate-in chart-delay-2 h-full">
                 <StatCard
                   title="In Production"
                   value={summary.inProduction}
                   subtitle="Reserved / Issued / In Work"
-                  visual={<ActivePulse />}
+                  icon={Factory}
+                  iconTone="warning"
                 />
               </div>
-              <div className="chart-animate-in chart-delay-3">
+              <div className="chart-animate-in chart-delay-3 h-full">
                 <StatCard
                   title="QC Pending"
                   value={summary.qcPending}
                   subtitle="Awaiting Quality Check"
-                  visual={<UsersGraph />}
+                  icon={CheckCircle}
+                  iconTone="purple"
                 />
               </div>
-              <div className="chart-animate-in chart-delay-4">
+              <div className="chart-animate-in chart-delay-4 h-full">
                 <StatCard
                   title="Rework"
                   value={summary.rework}
                   subtitle="QC Failed / Rework Queue"
-                  visual={<InactiveOrbit />}
+                  icon={RotateCcw}
+                  iconTone="destructive"
                 />
               </div>
-              <div className="chart-animate-in chart-delay-5">
+              <div className="chart-animate-in chart-delay-5 h-full">
                 <StatCard
                   title="Finished Goods"
                   value={summary.finished}
                   subtitle="Completed Orders"
-                  visual={<ActivePulse />}
+                  icon={TrendingUp}
+                  iconTone="success"
                 />
               </div>
             </div>
 
-            <div className="grid grid-cols-1 gap-1 sm:grid-cols-2 lg:grid-cols-4 pt-1">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4 items-stretch">
               <StatCard
                 title="Bill of Materials"
                 value={summary.totalBoms}
                 subtitle="Active BOM Recipes"
-                visual={<UsersGraph />}
+                icon={FileText}
+                iconTone="info"
               />
               <StatCard
                 title="Products Catalog"
                 value={summary.totalProducts}
                 subtitle="Finished & Sub-assemblies"
-                visual={<UsersGraph />}
+                icon={Package}
+                iconTone="purple"
               />
               <StatCard
                 title="Active Shipments"
                 value={summary.totalShipments}
                 subtitle="Freight & Dispatch Orders"
-                visual={<ActivePulse />}
+                icon={Truck}
+                iconTone="warning"
               />
               <StatCard
                 title="OEE Benchmark"
                 value={summary.oee > 0 ? `${summary.oee}%` : "0%"}
                 subtitle="Shop Floor Telemetry"
-                visual={<ActivePulse />}
+                icon={BarChart3}
+                iconTone="success"
               />
             </div>
           </div>

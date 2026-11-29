@@ -7,6 +7,13 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import {
+  DashboardActionGroup,
+  DASHBOARD_ACTION_BUTTON_CLASS,
+  PAGE_EYEBROW_CLASS,
+  PAGE_SUBTITLE_CLASS,
+  PAGE_TITLE_CLASS,
+} from "@/components/dashboard/DashboardActionGroup";
 import { DashboardLayout } from "@/components/dashboard/DashboardLayout";
 import { AuthSplash } from "@/components/dashboard/AuthSplash";
 import { adminSidebarConfig } from "@/config/sidebar/admin";
@@ -284,26 +291,26 @@ export default function AdminDashboard() {
     >
       <div className="space-y-6">
 
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between pb-6 border-b border-border">
-          <div className="space-y-1">
-            <span className="text-[11px] font-mono uppercase tracking-wider text-muted-foreground">
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between pb-6 border-b border-border">
+          <div className="min-w-0 max-w-2xl space-y-1">
+            <span className={PAGE_EYEBROW_CLASS}>
               Admin Console
             </span>
-            <h1 className="text-3xl font-normal tracking-[-0.05em] text-foreground">
+            <h1 className={PAGE_TITLE_CLASS}>
               System Overview
             </h1>
-            <p className="text-sm font-mono text-muted-foreground">
+            <p className={PAGE_SUBTITLE_CLASS}>
               Cross-module telemetry, system health, and high-level enterprise metrics.
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <Button asChild variant="outline" size="sm">
+          <DashboardActionGroup count={1}>
+            <Button asChild variant="outline" size="sm" className={DASHBOARD_ACTION_BUTTON_CLASS}>
               <Link href="/admin/analytics">
-                <BarChart3 className="mr-1.5 h-4 w-4" />
+                <BarChart3 className="h-3.5 w-3.5 shrink-0" />
                 Cross-System Analytics
               </Link>
             </Button>
-          </div>
+          </DashboardActionGroup>
         </div>
 
         <BusinessHealthCard refreshKey={healthRefreshKey} />

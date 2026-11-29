@@ -12,6 +12,13 @@ import { financeSidebarConfig } from "@/config/sidebar/finance";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import {
+  DashboardActionGroup,
+  DASHBOARD_ACTION_BUTTON_CLASS,
+  PAGE_EYEBROW_CLASS,
+  PAGE_SUBTITLE_CLASS,
+  PAGE_TITLE_CLASS,
+} from "@/components/dashboard/DashboardActionGroup";
+import {
   Table,
   TableHeader,
   TableBody,
@@ -216,24 +223,25 @@ export default function FinanceSummaryPage() {
     >
       <div className="space-y-8 font-mono min-w-0 max-w-full">
         {/* ── 1. HEADER & QUICK ACTION TOOLBAR (UI Kit Page Header pattern) ── */}
-        <div className="flex flex-col gap-4 border-b border-border pb-6 sm:flex-row sm:items-end sm:justify-between">
-          <div>
-            <p className="font-mono text-[11px] uppercase text-muted-foreground">Finance · Executive Overview</p>
-            <h1 className="mt-1 font-sans text-3xl tracking-[-0.05em] text-foreground">
+        <div className="flex flex-col gap-5 border-b border-border pb-6 xl:flex-row xl:items-center xl:justify-between">
+          <div className="min-w-0 flex-1 max-w-xl">
+            <p className={PAGE_EYEBROW_CLASS}>Finance · Executive Overview</p>
+            <h1 className={PAGE_TITLE_CLASS}>
               Financial Intelligence Dashboard
             </h1>
-            <p className="mt-1 font-mono text-sm text-muted-foreground">
+            <p className={PAGE_SUBTITLE_CLASS}>
               Consolidated financial run-rate, cash flow dynamics, liquidity ratios, and real-time ledger intelligence.
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <DashboardActionGroup count={5}>
             <Button
               asChild
               size="sm"
+              className={DASHBOARD_ACTION_BUTTON_CLASS}
             >
               <Link href="/finance/accounting/journal-entries">
-                <Plus className="mr-1.5 h-4 w-4" />
+                <Plus className="h-3.5 w-3.5 shrink-0" />
                 New Journal Voucher
               </Link>
             </Button>
@@ -241,9 +249,10 @@ export default function FinanceSummaryPage() {
               asChild
               variant="outline"
               size="sm"
+              className={DASHBOARD_ACTION_BUTTON_CLASS}
             >
               <Link href="/finance/accounting/bank-reconciliation">
-                <Landmark className="mr-1.5 h-4 w-4 text-(--accent-blue)" />
+                <Landmark className="h-3.5 w-3.5 shrink-0 text-(--accent-blue)" />
                 Bank Reconciliation
               </Link>
             </Button>
@@ -251,19 +260,21 @@ export default function FinanceSummaryPage() {
               asChild
               variant="outline"
               size="sm"
+              className={DASHBOARD_ACTION_BUTTON_CLASS}
             >
               <Link href="/finance/accounting/profit-loss">
-                <Scale className="mr-1.5 h-4 w-4 text-(--accent-purple)" />
-                Profit & Loss
+                <Scale className="h-3.5 w-3.5 shrink-0 text-(--accent-purple)" />
+                Profit &amp; Loss
               </Link>
             </Button>
             <Button
               asChild
               variant="outline"
               size="sm"
+              className={DASHBOARD_ACTION_BUTTON_CLASS}
             >
               <Link href="/finance/analytics">
-                <BarChart3 className="mr-1.5 h-4 w-4 text-(--positive)" />
+                <BarChart3 className="h-3.5 w-3.5 shrink-0 text-(--positive)" />
                 Analytics Explorer
               </Link>
             </Button>
@@ -271,11 +282,14 @@ export default function FinanceSummaryPage() {
               onClick={fetchSummary}
               variant="outline"
               size="sm"
+              aria-label="Refresh ledger data"
               title="Refresh ledger data"
+              className={cn(DASHBOARD_ACTION_BUTTON_CLASS, "xl:w-9 xl:px-0")}
             >
-              <RefreshCw className={cn("h-4 w-4", isLoading && "animate-spin")} />
+              <RefreshCw className={cn("h-3.5 w-3.5 shrink-0", isLoading && "animate-spin")} />
+              <span className="xl:hidden">Refresh</span>
             </Button>
-          </div>
+          </DashboardActionGroup>
         </div>
 
         {error && (
@@ -288,7 +302,7 @@ export default function FinanceSummaryPage() {
         {isLoading ? (
           <StatsRowSkeleton count={4} />
         ) : summary ? (
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4 items-stretch">
             <FinanceStatCard
               title="Revenue (30D)"
               value={formatCurrency(summary.revenue.current)}

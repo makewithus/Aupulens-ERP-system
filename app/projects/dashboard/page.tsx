@@ -8,7 +8,14 @@ import Link from "next/link";
 import { DashboardLayout } from "@/components/dashboard/DashboardLayout";
 import { projectsSidebarConfig } from "@/config/sidebar/projects";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { StatCard } from "@/components/admin/StatCard";
 import { Button } from "@/components/ui/button";
+import {
+  DashboardActionGroup,
+  DASHBOARD_ACTION_BUTTON_CLASS,
+  PAGE_SUBTITLE_CLASS,
+  PAGE_TITLE_CLASS,
+} from "@/components/dashboard/DashboardActionGroup";
 import { Badge } from "@/components/ui/badge";
 import {
   FolderKanban,
@@ -172,10 +179,10 @@ export default function ProjectsDashboardPage() {
       userRole={session?.user?.role}
       onSignOut={() => signOut({ callbackUrl: "/auth/admin" })}
     >
-      <div className="p-4 sm:p-6 lg:p-8 space-y-8 min-w-0 max-w-full font-mono">
+      <div className="space-y-8 min-w-0 max-w-full font-mono">
         {/* Header Bar */}
-        <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 border-b border-border/60 pb-6">
-          <div>
+        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 border-b border-border/60 pb-6">
+          <div className="min-w-0 max-w-2xl">
             <div className="flex items-center gap-2 mb-2">
               <span className="px-2.5 py-0.5 text-[10px] tracking-wider uppercase font-semibold bg-purple-500/10 text-purple-400 border border-purple-500/20">
                 Portfolio Governance
@@ -184,22 +191,25 @@ export default function ProjectsDashboardPage() {
                 On-Time 91.8%
               </span>
             </div>
-            <h1 className="text-2xl sm:text-3xl md:text-4xl font-extrabold tracking-tight text-foreground">
+            <h1 className={PAGE_TITLE_CLASS}>
               Projects & Deliverables Dashboard
             </h1>
-            <p className="text-xs text-muted-foreground mt-1">
+            <p className={PAGE_SUBTITLE_CLASS}>
               Cross-enterprise capital project delivery tracking milestone velocity, budget burn, sprint output, and risk blockers.
             </p>
           </div>
 
-          <div className="flex items-center gap-2">
+          <DashboardActionGroup count={2}>
             <Button
               asChild
               size="sm"
-              className="text-xs font-mono h-9 gap-1.5 bg-[#A77DFF] hover:bg-[#966be8] text-[#0A0A0A] font-bold shadow-sm"
+              className={cn(
+                DASHBOARD_ACTION_BUTTON_CLASS,
+                "bg-[#A77DFF] hover:bg-[#966be8] text-[#0A0A0A] font-bold shadow-sm"
+              )}
             >
               <Link href="/projects">
-                <Plus className="w-3.5 h-3.5" />
+                <Plus className="h-3.5 w-3.5 shrink-0" />
                 New Project
               </Link>
             </Button>
@@ -208,108 +218,57 @@ export default function ProjectsDashboardPage() {
               variant="outline"
               size="sm"
               className={cn(
-                "text-xs font-mono h-9 gap-1.5 border-border/70",
+                DASHBOARD_ACTION_BUTTON_CLASS,
+                "border-border/70",
                 isDark ? "bg-[#161616] text-[#F2F2F2] hover:bg-[#272727]" : "bg-white text-zinc-800 hover:bg-zinc-100"
               )}
             >
               <Link href="/projects">
-                <FolderKanban className="w-3.5 h-3.5" />
+                <FolderKanban className="h-3.5 w-3.5 shrink-0" />
                 All Projects
               </Link>
             </Button>
-          </div>
+          </DashboardActionGroup>
         </div>
 
         {/* 4 Primary Project KPI Cards */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          {/* Card 1: Active Projects */}
-          <Card
-            className={cn(
-              "border border-border rounded-none bg-card shadow-none chart-animate-in chart-delay-1"
-            )}
-          >
-            <CardContent className="p-5">
-              <div className="flex items-center justify-between text-muted-foreground text-xs mb-2">
-                <span className="font-mono uppercase text-[11px] tracking-wider">Active Capital Projects</span>
-                <span className="p-1.5 bg-purple-500/10 text-purple-400 border border-purple-500/20">
-                  <FolderKanban className="w-4 h-4" />
-                </span>
-              </div>
-              <div className="text-2xl font-bold tracking-tight text-foreground font-mono">
-                {stats.activeProjects} in execution
-              </div>
-              <div className="flex items-center gap-1.5 mt-2 text-[11px] text-purple-400 font-mono">
-                <TrendingUp className="w-3.5 h-3.5" />
-                <span>{stats.totalProjects} total across enterprise</span>
-              </div>
-            </CardContent>
-          </Card>
-
-          {/* Card 2: Milestone On-Time Rate */}
-          <Card
-            className={cn(
-              "border border-border rounded-none bg-card shadow-none chart-animate-in chart-delay-2"
-            )}
-          >
-            <CardContent className="p-5">
-              <div className="flex items-center justify-between text-muted-foreground text-xs mb-2">
-                <span className="font-mono uppercase text-[11px] tracking-wider">Milestone Delivery Rate</span>
-                <span className="p-1.5 bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                  <CheckCircle2 className="w-4 h-4" />
-                </span>
-              </div>
-              <div className="text-2xl font-bold tracking-tight text-emerald-400 font-mono">
-                {stats.milestoneOnTimeRate}%
-              </div>
-              <div className="flex items-center gap-1.5 mt-2 text-[11px] text-emerald-400 font-mono">
-                <span>Avg progress across portfolio: {stats.avgProgress}%</span>
-              </div>
-            </CardContent>
-          </Card>
-
-          {/* Card 3: Budget Burn Rate */}
-          <Card
-            className={cn(
-              "border border-border rounded-none bg-card shadow-none chart-animate-in chart-delay-3"
-            )}
-          >
-            <CardContent className="p-5">
-              <div className="flex items-center justify-between text-muted-foreground text-xs mb-2">
-                <span className="font-mono uppercase text-[11px] tracking-wider">Completed Velocity Points</span>
-                <span className="p-1.5 bg-blue-500/10 text-blue-400 border border-blue-500/20">
-                  <Target className="w-4 h-4" />
-                </span>
-              </div>
-              <div className="text-2xl font-bold tracking-tight text-foreground font-mono">
-                {stats.sprintVelocityPoints} pts
-              </div>
-              <div className="flex items-center gap-1.5 mt-2 text-[11px] text-blue-400 font-mono">
-                <span>Sprint completion telemetry</span>
-              </div>
-            </CardContent>
-          </Card>
-
-          {/* Card 4: Critical Path Blockers */}
-          <Card
-            className={cn(
-              "border border-border rounded-none bg-card shadow-none chart-animate-in chart-delay-4"
-            )}
-          >
-            <CardContent className="p-5">
-              <div className="flex items-center justify-between text-muted-foreground text-xs mb-2">
-                <span className="font-mono uppercase text-[11px] tracking-wider">Delivery Blockers & Risks</span>
-                <span className="p-1.5 bg-red-500/10 text-red-500 border border-red-500/20">
-                  <ShieldAlert className="w-4 h-4" />
-                </span>
-              </div>
-              <div className="text-2xl font-bold tracking-tight text-red-500 font-mono">
-                {stats.criticalPathBlockers} Blockers
-              </div>
-              <div className="flex items-center gap-1.5 mt-2 text-[11px] text-red-400 font-mono">
-                <span>{stats.overdueTasksCount} overdue sprint deliverables</span>
-              </div>
-            </CardContent>
-          </Card>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-stretch">
+          <div className="chart-animate-in chart-delay-1 h-full">
+            <StatCard
+              title="Active Capital Projects"
+              value={`${stats.activeProjects} in execution`}
+              subtitle={`${stats.totalProjects} total across enterprise`}
+              icon={FolderKanban}
+              iconTone="purple"
+            />
+          </div>
+          <div className="chart-animate-in chart-delay-2 h-full">
+            <StatCard
+              title="Milestone Delivery Rate"
+              value={`${stats.milestoneOnTimeRate}%`}
+              subtitle={`Avg progress across portfolio: ${stats.avgProgress}%`}
+              icon={CheckCircle2}
+              iconTone="success"
+            />
+          </div>
+          <div className="chart-animate-in chart-delay-3 h-full">
+            <StatCard
+              title="Completed Velocity Points"
+              value={`${stats.sprintVelocityPoints} pts`}
+              subtitle="Sprint completion telemetry"
+              icon={Target}
+              iconTone="info"
+            />
+          </div>
+          <div className="chart-animate-in chart-delay-4 h-full">
+            <StatCard
+              title="Delivery Blockers & Risks"
+              value={`${stats.criticalPathBlockers} Blockers`}
+              subtitle={`${stats.overdueTasksCount} overdue sprint deliverables`}
+              icon={ShieldAlert}
+              iconTone={stats.criticalPathBlockers > 0 ? "destructive" : "muted"}
+            />
+          </div>
         </div>
 
         {/* Section 2: Visual Charts Grid */}

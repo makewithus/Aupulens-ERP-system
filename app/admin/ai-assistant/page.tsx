@@ -553,7 +553,7 @@ export default function AIAssistant() {
         sidebarSections={adminSidebarConfig}
         companyName="Aupulens"
         dashboardTitle="Admin Dashboard"
-        pageName="Aupulens AI"
+        pageName="Lens AI"
         profilePath="/admin/profile"
         userName="Admin"
         userEmail=""
@@ -586,10 +586,10 @@ export default function AIAssistant() {
       sidebarSections={adminSidebarConfig}
       companyName="Aupulens"
       dashboardTitle="Admin Dashboard"
-      pageName="Aupulens AI"
+      pageName="Lens AI"
       breadcrumbs={[
         { label: "Dashboard", href: "/admin/dashboard" },
-        { label: "Aupulens AI" },
+        { label: "Lens AI" },
       ]}
       userName={session?.user?.name || ""}
       userEmail={session?.user?.email || ""}

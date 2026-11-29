@@ -8,6 +8,7 @@ import { DashboardLayout } from "@/components/dashboard/DashboardLayout";
 import { salesSidebarConfig } from "@/config/sidebar/sales";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { DashboardActionGroup, DASHBOARD_ACTION_BUTTON_CLASS, PAGE_EYEBROW_CLASS, PAGE_TITLE_CLASS } from "@/components/dashboard/DashboardActionGroup";
 import Link from "next/link";
 import {
   Truck,
@@ -121,10 +122,10 @@ export default function SalesSummaryPage() {
     >
       <div className="space-y-8 font-mono min-w-0 max-w-full">
         {/* Header Section (UI Kit Pattern) */}
-        <div className="flex flex-col gap-4 border-b border-border pb-6 sm:flex-row sm:items-end sm:justify-between">
-          <div>
-            <p className="font-mono text-[11px] uppercase text-muted-foreground">Sales · Executive Overview</p>
-            <h1 className="mt-1 font-sans text-3xl tracking-[-0.05em] text-foreground">
+        <div className="flex flex-col gap-4 border-b border-border pb-6 lg:flex-row lg:items-center lg:justify-between">
+          <div className="min-w-0 max-w-2xl">
+            <p className={PAGE_EYEBROW_CLASS}>Sales · Executive Overview</p>
+            <h1 className={PAGE_TITLE_CLASS}>
               Good{" "}
               {new Date().getHours() < 12
                 ? "Morning"
@@ -143,16 +144,17 @@ export default function SalesSummaryPage() {
               .
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
+          <DashboardActionGroup count={1}>
             <Button
               onClick={fetchSummary}
               variant="outline"
               size="sm"
+              className={DASHBOARD_ACTION_BUTTON_CLASS}
             >
-              <RefreshCw className="w-4 h-4 mr-1.5" />
+              <RefreshCw className="h-3.5 w-3.5 shrink-0" />
               Refresh Data
             </Button>
-          </div>
+          </DashboardActionGroup>
         </div>
 
         {error && (
@@ -162,7 +164,7 @@ export default function SalesSummaryPage() {
         )}
 
         {/* Stats Grid */}
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4 items-stretch">
           <FinanceStatCard
             title="Total Revenue (30d)"
             value={`₹${summary?.totalRevenue?.toLocaleString("en-IN") ?? 0}`}

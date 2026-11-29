@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Download, ArrowLeft } from "lucide-react";
 import { motion } from "framer-motion";
 import { Button } from "@/components/ui/button";
+import { DashboardActionGroup, DASHBOARD_ACTION_BUTTON_CLASS, PAGE_EYEBROW_CLASS, PAGE_SUBTITLE_CLASS, PAGE_TITLE_CLASS } from "@/components/dashboard/DashboardActionGroup";
 import { toast } from "sonner";
 import * as xlsx from "xlsx";
 import { PipelineTrendChart } from "@/components/crm/PipelineTrendChart";
@@ -154,25 +155,26 @@ export default function ReportsBuilderPage() {
   ];
 
   return (
-    <div className="p-6 space-y-8 max-w-7xl mx-auto font-mono">
+    <div className="space-y-8 max-w-7xl mx-auto font-mono">
       {/* Header Toolbar (matching UI Kit page header pattern) */}
-      <div className="flex flex-col gap-4 border-b border-border pb-6 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <p className="font-mono text-[11px] uppercase text-muted-foreground">CRM · Reports &amp; Analytics</p>
-          <h1 className="mt-1 font-sans text-3xl tracking-[-0.05em] text-foreground">CRM Analytics &amp; Reports</h1>
-          <p className="mt-1 font-mono text-sm text-muted-foreground">
+      <div className="flex flex-col gap-5 border-b border-border pb-6 xl:flex-row xl:items-center xl:justify-between">
+        <div className="min-w-0 flex-1 max-w-xl">
+          <p className={PAGE_EYEBROW_CLASS}>CRM · Reports &amp; Analytics</p>
+          <h1 className={PAGE_TITLE_CLASS}>CRM Analytics &amp; Reports</h1>
+          <p className={PAGE_SUBTITLE_CLASS}>
             Pipeline velocity, churn prediction, and revenue retention analysis.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <DashboardActionGroup count={3}>
           <Button
             asChild
             variant="outline"
             size="sm"
+            className={DASHBOARD_ACTION_BUTTON_CLASS}
           >
             <Link href="/crm/dashboard">
-              <ArrowLeft className="mr-1.5 h-4 w-4" />
+              <ArrowLeft className="h-3.5 w-3.5 shrink-0" />
               Back to Dashboard
             </Link>
           </Button>
@@ -181,8 +183,9 @@ export default function ReportsBuilderPage() {
             size="sm"
             disabled={isExporting}
             onClick={() => handleExport("csv")}
+            className={DASHBOARD_ACTION_BUTTON_CLASS}
           >
-            <Download className="mr-1.5 h-4 w-4" />
+            <Download className="h-3.5 w-3.5 shrink-0" />
             Export CSV
           </Button>
           <Button
@@ -190,11 +193,12 @@ export default function ReportsBuilderPage() {
             size="sm"
             disabled={isExporting}
             onClick={() => handleExport("xlsx")}
+            className={DASHBOARD_ACTION_BUTTON_CLASS}
           >
-            <Download className="mr-1.5 h-4 w-4" />
+            <Download className="h-3.5 w-3.5 shrink-0" />
             Export XLSX
           </Button>
-        </div>
+        </DashboardActionGroup>
       </div>
 
       {/* Horizontal tabs selector */}
