@@ -39,7 +39,7 @@ export default function SupportDashboard() {
   if (failed || !data) {
     return (
       <div className="p-6 space-y-4">
-        <h1 className="text-2xl font-bold">Support Operations Dashboard</h1>
+        <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.04em] text-foreground">Support Operations Dashboard</h1>
         <div className="border border-border p-8 text-center space-y-3">
           <p className="text-sm text-muted-foreground">We couldn&apos;t load the support dashboard right now.</p>
           <Button variant="outline" onClick={() => window.location.reload()}>Try again</Button>
@@ -50,7 +50,7 @@ export default function SupportDashboard() {
 
   return (
     <div className="p-6 space-y-6">
-      <h1 className="text-2xl font-bold">Support Operations Dashboard</h1>
+      <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.04em] text-foreground">Support Operations Dashboard</h1>
 
       <div className="grid grid-cols-5 gap-4">
         <div className="bg-card border border-border p-4 rounded-lg">

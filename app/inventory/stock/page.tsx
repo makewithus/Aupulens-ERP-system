@@ -335,7 +335,7 @@ function StockTrackingPageInner() {
         {/* Page Header */}
         <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
           <div>
-            <h1 className="text-2xl sm:text-4xl md:text-[56px] font-black tracking-tighter text-primary break-words">Stock Tracking</h1>
+            <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.04em] text-foreground">Stock Tracking</h1>
             <p className="mt-1 text-sm text-muted-foreground">
               {pagination.total} {pagination.total === 1 ? "product" : "products"} total
             </p>

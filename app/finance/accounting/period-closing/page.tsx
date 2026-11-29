@@ -46,6 +46,7 @@ import {
   FileSpreadsheet,
   ArrowRight,
   Search,
+  CalendarRange,
 } from "lucide-react";
 import {
   PERIOD_CLOSING_STATUS,
@@ -55,8 +56,6 @@ import {
   type PeriodClosingStatus,
 } from "@/lib/constants/statuses";
 import { StatCard } from "@/components/admin/StatCard";
-import { UsersGraph } from "@/components/admin/graphics/UsersGraph";
-import { ActivePulse } from "@/components/admin/graphics/ActivePulse";
 
 const STEP_ICONS: Record<string, any> = {
   open: Unlock,
@@ -305,7 +304,7 @@ export default function PeriodClosingPage() {
         {/* Header Toolbar */}
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-6">
           <div className="space-y-1">
-            <h1 className="text-4xl md:text-[56px] font-black tracking-tighter text-primary">
+            <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.04em] text-foreground">
               Period Closing
             </h1>
           </div>
@@ -317,28 +316,32 @@ export default function PeriodClosingPage() {
           </Button>
         </div>
 
-        {/* Stats banner matching Employee styles */}
-        <div className="space-y-1">
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-1">
+        {/* Stats banner matching unified KPI card style */}
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 md:grid-cols-4 gap-4 items-stretch">
             <StatCard
               title="Total Closed Records"
               value={kpis.total}
-              visual={<UsersGraph />}
+              icon={CalendarRange}
+              iconTone="info"
             />
             <StatCard
               title="Open Fiscal Periods"
               value={kpis.open}
-              visual={<ActivePulse />}
+              icon={Unlock}
+              iconTone="warning"
             />
             <StatCard
               title="Reconciled Periods"
               value={kpis.reconciled}
-              visual={<UsersGraph />}
+              icon={CheckCircle2}
+              iconTone="purple"
             />
             <StatCard
               title="Fully Closed Periods"
               value={kpis.closed}
-              visual={<ActivePulse />}
+              icon={Lock}
+              iconTone="success"
             />
           </div>
 

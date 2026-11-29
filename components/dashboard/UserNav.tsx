@@ -11,7 +11,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Badge } from "@/components/ui/badge";
-import { LogOut, Shield, User, ChevronDown } from "lucide-react";
+import { LogOut, Shield, ShieldCheck, User, ChevronDown } from "lucide-react";
 import { cn } from "@/lib/utils";
 import Link from "next/link";
 
@@ -21,6 +21,7 @@ interface UserNavProps {
   userRole?: string;
   onSignOut?: () => void;
   profilePath?: string;
+  adminHref?: string;
 }
 
 export function UserNav({
@@ -29,6 +30,7 @@ export function UserNav({
   userRole,
   onSignOut,
   profilePath,
+  adminHref,
 }: UserNavProps) {
   const getInitials = (name: string) => {
     return name
@@ -54,11 +56,13 @@ export function UserNav({
         <Button
           variant="ghost"
           className={cn(
-            "relative h-8 sm:h-10 gap-1 sm:gap-2 rounded-none px-1.5 sm:px-2 hover:bg-accent/50",
-            "transition-all duration-200 hover:shadow-sm",
+            "relative h-8 sm:h-9 gap-1.5 rounded-full px-1.5 sm:px-2",
+            "hover:bg-accent/50 data-[state=open]:bg-accent/60",
+            "outline-none focus:outline-none focus-visible:outline-none focus-visible:ring-0 focus-visible:border-transparent",
+            "transition-colors duration-200 cursor-pointer",
           )}
         >
-          <Avatar className="h-7 w-7 sm:h-8 sm:w-8 ring-2 ring-border/50 hover:ring-primary/50 transition-all duration-200">
+          <Avatar className="h-7 w-7 sm:h-8 sm:w-8 ring-1 ring-border/70 transition-colors duration-200">
             <AvatarFallback className="bg-linear-to-br from-primary to-primary/80 text-primary-foreground text-xs font-semibold">
               {getInitials(userName)}
             </AvatarFallback>
@@ -102,6 +106,28 @@ export function UserNav({
         </DropdownMenuLabel>
 
         <DropdownMenuSeparator className="my-2 bg-border/60" />
+
+        {adminHref && (
+          <DropdownMenuItem asChild>
+            <Link
+              href={adminHref}
+              className={cn(
+                "cursor-pointer rounded-none px-3 py-2",
+                "hover:bg-accent transition-colors duration-200",
+                "group",
+              )}
+            >
+              <div className="flex items-center justify-between w-full">
+                <div className="flex items-center gap-2">
+                  <div className="p-1.5 rounded-none bg-muted group-hover:bg-primary/10 transition-colors">
+                    <ShieldCheck className="h-3.5 w-3.5 text-muted-foreground group-hover:text-primary transition-colors" />
+                  </div>
+                  <span className="text-sm font-medium">Admin</span>
+                </div>
+              </div>
+            </Link>
+          </DropdownMenuItem>
+        )}
 
         <DropdownMenuItem asChild>
           <Link

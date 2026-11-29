@@ -242,7 +242,7 @@ export default function LeavePage() {
     <>
       <div className="p-4 sm:p-6 lg:p-8 space-y-6 sm:space-y-8 min-w-0 max-w-full">
         <div>
-          <h1 className="text-2xl sm:text-4xl md:text-[56px] font-black tracking-tighter text-primary break-words">Leave Requests</h1>
+          <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.04em] text-foreground">Leave Requests</h1>
           <p className="text-sm text-muted-foreground mt-1">Manage employee leave applications</p>
         </div>
 

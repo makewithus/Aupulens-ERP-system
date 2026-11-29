@@ -58,7 +58,7 @@ export default function ImportCenterPage() {
       {/* Page Header */}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between pb-6 border-b border-border/40">
         <div className="space-y-2">
-          <h1 className="text-3xl md:text-[56px] font-black tracking-tighter text-primary leading-none">
+          <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.04em] text-foreground">
             Data Import Center
           </h1>
 

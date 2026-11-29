@@ -20,8 +20,6 @@ import { toast } from "sonner";
 import { sanitizeEmployeePayload, validateEmployee } from "@/lib/hr/employeeValidation";
 import { useAiPrefill } from "@/lib/hooks/useAiPrefill";
 import { StatCard } from "@/components/admin/StatCard";
-import { UsersGraph } from "@/components/admin/graphics/UsersGraph";
-import { ActivePulse } from "@/components/admin/graphics/ActivePulse";
 import { EmployeeTable } from "@/components/hr/EmployeesTable";
 
 interface Employee {
@@ -344,7 +342,7 @@ export default function EmployeesPage() {
       <div className="p-4 sm:p-6 lg:p-8 space-y-6 min-w-0 max-w-full">
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 sm:gap-6">
           <div className="space-y-1">
-            <h1 className="text-2xl sm:text-4xl md:text-[56px] font-black tracking-tighter text-primary break-words">
+            <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.04em] text-foreground">
               Employee Directory
             </h1>
           </div>
@@ -358,29 +356,33 @@ export default function EmployeesPage() {
         </div>
 
         <div className="space-y-4 sm:space-y-6">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-stretch">
             <StatCard
               title="Total Employees"
               value={stats.total}
-              visual={<UsersGraph/>}
+              icon={UsersIcon}
+              iconTone="info"
             />
 
             <StatCard
               title="Active Employees"
               value={stats.active}
-              visual={<ActivePulse/>}
+              icon={UserCheck}
+              iconTone="success"
             />
 
             <StatCard
               title="Linked to User"
               value={stats.linked}
-              visual={<UsersGraph/>}
+              icon={Link2}
+              iconTone="purple"
             />
 
             <StatCard
               title="No User Account"
               value={stats.unlinked}
-              visual={<UsersGraph/>}
+              icon={UserX}
+              iconTone={stats.unlinked > 0 ? "warning" : "muted"}
             />
           </div>
 

@@ -132,7 +132,7 @@ export default function OnlinePaymentSettingsPage() {
 
         <div className="flex items-center justify-between">
           <div>
-            <h1 className="text-4xl md:text-[56px] font-black tracking-tighter text-primary flex items-center gap-3">
+            <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.04em] text-foreground flex items-center gap-3">
               <CreditCard className="w-8 h-8 text-muted-foreground/60" /> Online Payments
             </h1>
             <p className="text-sm text-muted-foreground mt-1">

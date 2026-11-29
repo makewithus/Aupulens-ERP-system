@@ -37,8 +37,9 @@ import { ModuleTabs } from "./ModuleTabs";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { moduleForHref, normalizeModuleKey } from "@/lib/modules/visibility";
 import { useEnabledModules } from "@/components/dashboard/hooks/useEnabledModules";
+import { warmupWorkspace } from "@/lib/boot/warmupWorkspace";
 
-// Master Admin Module Switching
+// Master Admin Module Switching (Admin lives in UserNav menu rather than header tabs)
 const MASTER_MODULES = [
   {
     id: "sales",
@@ -50,12 +51,6 @@ const MASTER_MODULES = [
     landingHref: "/sales/customers",
   },
   {
-    id: "inventory",
-    title: "Inventory",
-    icon: Package,
-    config: inventorySidebarConfig,
-  },
-  {
     id: "finance",
     title: "Finance",
     icon: DollarSign,
@@ -63,6 +58,12 @@ const MASTER_MODULES = [
     // Selecting the module jumps straight into Chart of Accounts instead of
     // just previewing the sidebar sections.
     landingHref: "/finance/accounting",
+  },
+  {
+    id: "inventory",
+    title: "Inventory",
+    icon: Package,
+    config: inventorySidebarConfig,
   },
   {
     id: "manufacturing",
@@ -75,12 +76,6 @@ const MASTER_MODULES = [
     title: "HR",
     icon: Users,
     config: hrSidebarConfig,
-  },
-  {
-    id: "admin",
-    title: "Admin",
-    icon: ShieldCheck,
-    config: adminSidebarConfig,
   },
   {
     id: "crm",
@@ -104,14 +99,14 @@ const MODULES = [
     href: "/sales/dashboard",
   },
   {
-    id: "inventory",
-    title: "Inventory",
-    href: "/inventory/dashboard",
-  },
-  {
     id: "finance",
     title: "Finance",
     href: "/finance/summary",
+  },
+  {
+    id: "inventory",
+    title: "Inventory",
+    href: "/inventory/dashboard",
   },
   {
     id: "manufacturing",
@@ -122,11 +117,6 @@ const MODULES = [
     id: "hr",
     title: "HR",
     href: "/hr/dashboard",
-  },
-  {
-    id: "admin",
-    title: "Admin",
-    href: "/admin/dashboard",
   },
   {
     id: "crm",
@@ -308,7 +298,7 @@ export function DashboardHeader({
           dashboardTitle?.toLowerCase().includes(m.id) ||
           pathname.includes(`/${m.id}`),
       );
-      setPreviewModuleId(currentMod?.id || availableModules[0]?.id || "admin");
+      setPreviewModuleId(currentMod?.id || availableModules[0]?.id || "sales");
     }
   }, [activeUserRole, dashboardTitle, pathname, visibleMasterModules]);
 
@@ -340,8 +330,15 @@ export function DashboardHeader({
   }, []);
 
   const activeModule =
-  visibleModules.find((m) => pathname.startsWith(`/${m.id}`))?.id ??
-  "admin";
+    visibleModules.find((m) => pathname.startsWith(`/${m.id}`))?.id ?? "";
+
+  useEffect(() => {
+    if (!activeUserRole) return;
+    const timer = window.setTimeout(() => {
+      void warmupWorkspace({ role: activeUserRole, router });
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [activeUserRole, router]);
 
   return (
     <header
@@ -517,6 +514,7 @@ export function DashboardHeader({
                 activeModule={activeModule}
                 isLoading={shouldFilterModules && !enabledModulesLoaded}
                 onNavigate={(href) => router.push(href)}
+                onPrefetch={(href) => router.prefetch(href)}
               />
             )}
           </div>
@@ -535,6 +533,11 @@ export function DashboardHeader({
               userEmail={userEmail}
               userRole={userRole}
               profilePath={profilePath}
+              adminHref={
+                activeUserRole === "master-admin" || activeUserRole === "admin"
+                  ? "/admin/dashboard"
+                  : undefined
+              }
               onSignOut={handleSignOut}
             />
 

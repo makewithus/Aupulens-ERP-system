@@ -12,7 +12,7 @@ export default function SubscriptionInactivePage() {
           <ShieldAlert className="h-7 w-7 text-destructive" />
         </div>
         <div className="space-y-2">
-          <h1 className="text-2xl font-bold text-foreground">
+          <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.04em] text-foreground text-foreground">
             Subscription Inactive
           </h1>
           <p className="text-muted-foreground">

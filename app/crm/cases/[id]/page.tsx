@@ -98,7 +98,7 @@ export default function CaseDetailPage(props: { params: Promise<{ id: string }> 
     <div className="p-6 space-y-6">
       <div className="flex flex-col md:flex-row justify-between md:items-center bg-card p-6 rounded-lg border border-border gap-4">
         <div>
-          <h1 className="text-3xl font-bold flex items-center gap-3">
+          <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.04em] text-foreground flex items-center gap-3">
             {data.case_number} - {data.title}
           </h1>
           <div className="flex items-center gap-2 mt-2">

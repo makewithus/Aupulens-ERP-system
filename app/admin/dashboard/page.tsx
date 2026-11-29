@@ -100,10 +100,14 @@ export default function AdminDashboard() {
     }
   }, [status, session, router]);
 
-  const fetchDashboardData = async () => {
+  const fetchDashboardData = async (forceRefresh = false) => {
     setIsLoading(true);
     try {
-      const res = await cachedFetch("/api/admin/dashboard", { cache: "no-store" }, { noCache: true });
+      const res = await cachedFetch(
+        "/api/admin/dashboard",
+        undefined,
+        forceRefresh ? { force: true } : { ttl: 60_000 },
+      );
       // A 401/403 here means the session is actually invalid even if the client
       // session state hasn't flipped yet — go to login instead of showing stale
       // dashboard chrome.
@@ -286,7 +290,7 @@ export default function AdminDashboard() {
       userEmail={session?.user?.email || ""}
       userRole={session?.user?.role}
       onSignOut={() => signOut({ callbackUrl: "/auth/admin" })}
-      onRefresh={fetchDashboardData}
+      onRefresh={() => fetchDashboardData(true)}
       profilePath="/admin/profile"
     >
       <div className="space-y-6">

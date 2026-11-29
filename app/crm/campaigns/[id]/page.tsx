@@ -82,7 +82,7 @@ export default function CampaignDetailPage(props: { params: Promise<{ id: string
           <div>
             <div className="flex items-center gap-3 mb-2">
               <Megaphone className="w-8 h-8 text-purple-500" />
-              <h1 className="text-3xl font-bold tracking-tight">{data.campaign_name}</h1>
+              <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.04em] text-foreground">{data.campaign_name}</h1>
               <Badge className={STATUS_COLOR[data.status]}>{data.status}</Badge>
               <Badge variant="outline" className="font-mono text-muted-foreground border-border bg-background">
                 {data.campaign_code}

@@ -27,7 +27,7 @@ export default function ExecutiveCommandCenter() {
   return (
     <div className="p-6 space-y-6 max-w-7xl mx-auto">
       <div>
-        <h1 className="text-3xl font-bold flex items-center gap-2">
+        <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.04em] text-foreground flex items-center gap-2">
           <Target className="w-8 h-8 text-blue-500" /> Executive Command Center
         </h1>
         <p className="text-muted-foreground mt-1">Real-time revenue intelligence, forecast accuracy, and enterprise health.</p>

@@ -119,7 +119,7 @@ export default function NewPaymentViewPage() {
       userEmail={session?.user?.email ?? ""}
     >
       <div className="max-w-4xl mx-auto p-6 space-y-8">
-        <h1 className="text-4xl md:text-[56px] font-black tracking-tighter text-primary">New View</h1>
+        <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.04em] text-foreground">New View</h1>
 
         <div className="flex items-end gap-4 max-w-lg">
           <div className="flex-1 space-y-1.5">

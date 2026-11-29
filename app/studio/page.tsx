@@ -158,7 +158,7 @@ export default function StudioPage() {
     <div className="max-w-6xl mx-auto">
       <div className="mb-6 flex items-start justify-between">
         <div>
-          <h1 className="text-2xl font-bold flex items-center gap-2"><WorkflowIcon className="h-6 w-6 text-fuchsia-500" /> Aupulens Studio</h1>
+          <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.04em] text-foreground flex items-center gap-2"><WorkflowIcon className="h-6 w-6 text-fuchsia-500" /> Aupulens Studio</h1>
           <p className="text-sm text-muted-foreground mt-1">Build automations: trigger → conditions → actions. Test them, then enable to run on live events.</p>
         </div>
         <button onClick={() => setDraft(blankWF())} className="inline-flex items-center gap-1 rounded-md bg-fuchsia-600 hover:bg-fuchsia-700 text-white px-3 py-2 text-sm font-medium">

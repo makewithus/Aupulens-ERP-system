@@ -81,7 +81,7 @@ export default function PaymentDetailPage({ params }: { params: Promise<{ id: st
           <>
             <div className="flex items-center justify-between">
               <div>
-                <h1 className="text-3xl font-black tracking-tighter text-primary">{payment.paymentNumber}</h1>
+                <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.04em] text-foreground">{payment.paymentNumber}</h1>
                 <p className="text-sm text-muted-foreground mt-1">
                   {payment.customerId?.header?.displayName || payment.customerId?.header?.name}
                 </p>

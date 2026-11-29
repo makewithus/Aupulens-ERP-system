@@ -39,6 +39,7 @@ interface StatCardProps {
   icon?: LucideIcon;
   iconTone?: StatCardIconTone;
   rightContent?: React.ReactNode;
+  bottomRight?: React.ReactNode;
   footer?: React.ReactNode;
   className?: string;
 }
@@ -52,6 +53,7 @@ export function StatCard({
   icon: Icon,
   iconTone = "primary",
   rightContent,
+  bottomRight,
   footer,
   className,
 }: StatCardProps) {
@@ -95,51 +97,60 @@ export function StatCard({
         className
       )}
     >
-      <CardContent className="p-5 sm:p-6 relative flex-1 flex flex-col justify-between">
-        <div className="flex items-start justify-between gap-3 sm:gap-4 relative z-10">
-          <div className="min-w-0 flex-1 space-y-2">
-            <p className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
-              {title}
-            </p>
-
-            <h2 className={cn(
-              "font-sans tabular-nums font-medium leading-[1.15] tracking-[-0.04em] text-foreground transition-opacity duration-300 group-hover:opacity-80 min-h-[2.15rem] flex items-center",
-              valueSize,
-            )}>
-              {value}
-            </h2>
-
-            {subtitle && (
-              <p className="text-sm text-muted-foreground truncate" title={subtitle}>
-                {subtitle}
+      <CardContent className="p-5 sm:p-6 relative flex-1 flex flex-col justify-between gap-2">
+        <div>
+          <div className="flex items-start justify-between gap-3 sm:gap-4 relative z-10">
+            <div className="min-w-0 flex-1 space-y-2">
+              <p className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
+                {title}
               </p>
-            )}
 
-            {change && (
-              <div className="flex items-center gap-2 pt-0.5 flex-wrap">
-                <span
-                  className={cn(
-                    "font-mono text-[11px] font-semibold px-1.5 py-0.5 rounded-none",
-                    change.isPositive
-                      ? "bg-emerald-500/15 text-emerald-500"
-                      : "bg-red-500/15 text-red-500"
-                  )}
-                >
-                  {change.value}
-                </span>
-                {(change.label === undefined ? "vs Last Month" : change.label) ? (
-                  <span className="font-mono text-[11px] text-muted-foreground">
-                    {change.label === undefined ? "vs Last Month" : change.label}
-                  </span>
-                ) : null}
+              <h2 className={cn(
+                "font-sans tabular-nums font-medium leading-[1.15] tracking-[-0.04em] text-foreground transition-opacity duration-300 group-hover:opacity-80 min-h-[2.15rem] flex items-center",
+                valueSize,
+              )}>
+                {value}
+              </h2>
+            </div>
+
+            {(iconNode || rightContent) && (
+              <div className="flex items-center gap-2 relative z-10 shrink-0">
+                {rightContent}
+                {iconNode}
               </div>
             )}
           </div>
 
-          {(iconNode || rightContent) && (
-            <div className="flex flex-col items-end gap-2 relative z-10 shrink-0">
-              {iconNode}
-              {rightContent}
+          {(subtitle || bottomRight) && (
+            <div className="mt-2 flex items-center justify-between gap-2 relative z-10">
+              {subtitle ? (
+                <p className="text-sm text-muted-foreground truncate min-w-0" title={subtitle}>
+                  {subtitle}
+                </p>
+              ) : (
+                <span />
+              )}
+              {bottomRight && <div className="shrink-0">{bottomRight}</div>}
+            </div>
+          )}
+
+          {change && (
+            <div className="flex items-center gap-2 pt-2 flex-wrap relative z-10">
+              <span
+                className={cn(
+                  "font-mono text-[11px] font-semibold px-1.5 py-0.5 rounded-none",
+                  change.isPositive
+                    ? "bg-emerald-500/15 text-emerald-500"
+                    : "bg-red-500/15 text-red-500"
+                )}
+              >
+                {change.value}
+              </span>
+              {(change.label === undefined ? "vs Last Month" : change.label) ? (
+                <span className="font-mono text-[11px] text-muted-foreground">
+                  {change.label === undefined ? "vs Last Month" : change.label}
+                </span>
+              ) : null}
             </div>
           )}
         </div>

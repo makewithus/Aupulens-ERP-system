@@ -4,6 +4,7 @@ import { useEffect, useState, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
 import { Preloader } from "@/components/ui/Preloader";
+import { getDefaultDashboardForRole, warmupWorkspace } from "@/lib/boot/warmupWorkspace";
 
 export default function Home() {
   const router = useRouter();
@@ -11,6 +12,7 @@ export default function Home() {
   const [alreadyBooted, setAlreadyBooted] = useState(false);
   const [targetUrl, setTargetUrl] = useState<string | null>(null);
   const [bootFinished, setBootFinished] = useState(false);
+  const [warmupPromise, setWarmupPromise] = useState<Promise<void> | null>(null);
   const redirectedRef = useRef(false);
 
   useEffect(() => {
@@ -26,14 +28,9 @@ export default function Home() {
   useEffect(() => {
     if (status === "authenticated") {
       const role = session?.user?.role;
-      let dest = "/auth";
-      if (role === "master-admin") dest = "/master-admin";
-      else if (role === "admin") dest = "/admin/dashboard";
-      else if (role === "finance") dest = "/finance/summary";
-      else if (role === "sales") dest = "/sales/dashboard";
-      else if (role === "inventory") dest = "/inventory/dashboard";
-      else if (role === "manufacturing") dest = "/manufacturing/dashboard";
+      const dest = getDefaultDashboardForRole(role);
       setTargetUrl(dest);
+      setWarmupPromise(warmupWorkspace({ role, router, callbackUrl: dest }));
     } else if (status === "unauthenticated") {
       router.push("/auth");
     }
@@ -57,7 +54,8 @@ export default function Home() {
 
   return (
     <Preloader
-      speedMs={25}
+      speedMs={12}
+      waitForReady={warmupPromise}
       onComplete={() => setBootFinished(true)}
     />
   );

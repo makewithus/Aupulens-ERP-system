@@ -187,7 +187,7 @@ export default function ActivityLogsPage() {
       >
         <div className="space-y-6">
           <div>
-            <h1 className="text-3xl font-bold text-foreground dark:text-white">Activity Logs</h1>
+            <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.04em] text-foreground">Activity Logs</h1>
             <p className="mt-2 text-muted-foreground dark:text-muted-foreground">
               Monitor all user activities across the system
             </p>
@@ -222,7 +222,7 @@ export default function ActivityLogsPage() {
     >
       <div className="p-4 sm:p-6 lg:p-8 space-y-6 min-w-0 max-w-full">
         <div>
-          <h1 className="text-3xl sm:text-4xl font-black tracking-tighter text-foreground break-words">Activity Logs</h1>
+          <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.04em] text-foreground">Activity Logs</h1>
           <p className="mt-2 text-muted-foreground dark:text-muted-foreground">
             Monitor all user activities across the system
           </p>

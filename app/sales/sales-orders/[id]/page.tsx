@@ -106,7 +106,7 @@ export default function SalesOrderDetailPage() {
           <>
             <div className="flex items-center justify-between">
               <div>
-                <h1 className="text-3xl font-black tracking-tighter text-primary">{order.header?.name}</h1>
+                <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.04em] text-foreground">{order.header?.name}</h1>
                 <p className="text-sm text-muted-foreground mt-1">
                   {order.header?.partnerId?.header?.displayName || order.header?.partnerId?.header?.name}
                 </p>

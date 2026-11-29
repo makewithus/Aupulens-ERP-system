@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useSession } from "next-auth/react";
 import { Building2, Check, ChevronDown } from "lucide-react";
+import { cachedFetch } from "@/lib/api/cachedFetch";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -41,7 +42,7 @@ export function WorkspaceSwitcher({ mobileFullWidth = false }: { mobileFullWidth
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    fetch("/api/auth/my-workspaces")
+    cachedFetch("/api/auth/my-workspaces", undefined, { ttl: 120_000 })
       .then((res) => res.json())
       .then((data) => {
         if (data.success) setWorkspaces(data.data);

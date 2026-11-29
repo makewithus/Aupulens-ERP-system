@@ -21,9 +21,13 @@
  */
 
 type Entry = { res: Response; ts: number };
-const cache = new Map<string, Entry>();
-const inflight = new Map<string, Promise<Response>>();
-const DEFAULT_TTL = 30_000; // 30s: fresh window before a background revalidate
+const globalCacheStore = globalThis as typeof globalThis & {
+  __aupulensFetchCache?: Map<string, Entry>;
+  __aupulensFetchInflight?: Map<string, Promise<Response>>;
+};
+const cache = (globalCacheStore.__aupulensFetchCache ??= new Map<string, Entry>());
+const inflight = (globalCacheStore.__aupulensFetchInflight ??= new Map<string, Promise<Response>>());
+const DEFAULT_TTL = 90_000; // 90s: fresh window before a background revalidate
 
 function urlString(input: RequestInfo | URL): string {
   if (typeof input === "string") return input;

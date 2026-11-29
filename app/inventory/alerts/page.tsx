@@ -31,11 +31,12 @@ import {
   Search,
   Truck,
   CheckCircle2,
-  AlertCircle
+  AlertCircle,
+  AlertTriangle,
+  PackageX,
+  DollarSign,
 } from 'lucide-react';
 import { StatCard } from '@/components/admin/StatCard';
-import { UsersGraph } from '@/components/admin/graphics/UsersGraph';
-import { ActivePulse } from '@/components/admin/graphics/ActivePulse';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useSyncStateFromSearchParams } from "@/lib/hooks/useSyncStateFromSearchParams";
 
@@ -174,7 +175,7 @@ function AlertsPageInner() {
         {/* Header Toolbar */}
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
           <div className="space-y-1">
-            <h1 className="text-2xl sm:text-4xl md:text-[56px] font-black tracking-tighter text-primary break-words">
+            <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.04em] text-foreground">
               Reorder Alerts
             </h1>
           </div>
@@ -189,28 +190,32 @@ function AlertsPageInner() {
           </Button>
         </div>
 
-        {/* HR-style Stats Cards Banner */}
-        <div className="space-y-1">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-1">
+        {/* Unified plain-border KPI cards with colorful icons */}
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-stretch">
             <StatCard
               title="Active Alerts"
               value={kpis.total}
-              visual={<UsersGraph />}
+              icon={AlertCircle}
+              iconTone={kpis.total > 0 ? "warning" : "muted"}
             />
             <StatCard
               title="Out of Stock"
               value={kpis.outOfStock}
-              visual={<ActivePulse />}
+              icon={PackageX}
+              iconTone={kpis.outOfStock > 0 ? "destructive" : "muted"}
             />
             <StatCard
               title="Critical Warnings"
               value={kpis.critical}
-              visual={<UsersGraph />}
+              icon={AlertTriangle}
+              iconTone={kpis.critical > 0 ? "destructive" : "muted"}
             />
             <StatCard
               title="Restock Valuation"
               value={`₹${kpis.totalValuation.toLocaleString('en-IN', { maximumFractionDigits: 0 })}`}
-              visual={<ActivePulse />}
+              icon={DollarSign}
+              iconTone="success"
             />
           </div>
 

@@ -267,6 +267,22 @@ describe("Client fix #7: Uniform plain-border KPI cards with colorful icons acro
     "app/crm/campaigns/dashboard/page.tsx",
     "app/crm/ai/dashboard/page.tsx",
     "components/admin/DashboardStats.tsx",
+    "app/inventory/analytics/page.tsx",
+    "app/admin/users/page.tsx",
+    "app/crm/pipeline/page.tsx",
+    "app/finance/accounting/chart-of-accounts/page.tsx",
+    "app/finance/accounting/period-closing/page.tsx",
+    "app/hr/departments/page.tsx",
+    "app/hr/employees/page.tsx",
+    "app/hr/performance/page.tsx",
+    "app/inventory/alerts/page.tsx",
+    "app/inventory/batch/page.tsx",
+    "app/inventory/orders/page.tsx",
+    "app/inventory/operations/deliveries/page.tsx",
+    "app/inventory/operations/manufacturing/page.tsx",
+    "app/inventory/operations/receipts/page.tsx",
+    "app/manufacturing/air-freight/page.tsx",
+    "app/manufacturing/reports/page.tsx",
   ])("%s uses plain StatCard with colorful icons and zero wireframe SVG animations", (file) => {
     const src = readSource(file);
     expect(src).toContain("StatCard");
@@ -316,5 +332,116 @@ describe("Client fix #9: SignInForm does not trap SessionRequired error on crede
     expect(src).toContain('errorParam === "SessionRequired"');
     expect(src).toContain("resolveAuthErrorMessage(result.error)");
     expect(src).toContain('result.error !== "SessionRequired"');
+  });
+});
+
+describe("Client fix #10: Header module order, Admin in UserNav menu, Admin % badge placement, and global heading scale", () => {
+  it("orders header tabs as Sales, Finance, Inventory first and removes Admin from header tabs into UserNav", () => {
+    const headerSrc = readSource("components/dashboard/DashboardHeader.tsx");
+    const modulesMatch = headerSrc.match(/const MODULES = \[([\s\S]*?)\];/);
+    expect(modulesMatch).toBeTruthy();
+    const modulesBlock = modulesMatch![1];
+    const salesPos = modulesBlock.indexOf('id: "sales"');
+    const financePos = modulesBlock.indexOf('id: "finance"');
+    const inventoryPos = modulesBlock.indexOf('id: "inventory"');
+    expect(salesPos).toBeGreaterThan(-1);
+    expect(financePos).toBeGreaterThan(salesPos);
+    expect(inventoryPos).toBeGreaterThan(financePos);
+    expect(modulesBlock).not.toContain('id: "admin"');
+    expect(headerSrc).toContain('? "/admin/dashboard"');
+
+    const userNavSrc = readSource("components/dashboard/UserNav.tsx");
+    expect(userNavSrc).toContain("adminHref");
+    expect(userNavSrc).toContain(">Admin<");
+  });
+
+  it("places Admin KPI % trend badges in the bottom-right corner aligned with subtitle and distributes Financial Health evenly", () => {
+    const statCardSrc = readSource("components/admin/StatCard.tsx");
+    expect(statCardSrc).toContain("bottomRight");
+
+    const statsSrc = readSource("components/admin/DashboardStats.tsx");
+    expect(statsSrc).toContain("auto-rows-fr items-stretch");
+    expect(statsSrc).toContain("bottomRight={");
+
+    const chartsSrc = readSource("components/admin/DashboardCharts.tsx");
+    expect(chartsSrc).toContain("divide-y divide-border/50");
+    expect(chartsSrc).not.toContain("justify-between font-mono space-y-6");
+  });
+
+  it.each([
+    "app/admin/users/page.tsx",
+    "app/crm/pipeline/page.tsx",
+    "app/finance/accounting/chart-of-accounts/page.tsx",
+    "app/hr/employees/page.tsx",
+    "app/inventory/stock/page.tsx",
+    "app/sales/products/page.tsx",
+  ])("%s uses normalized canonical display typography without legacy 56px/font-black titles", (file) => {
+    const src = readSource(file);
+    const h1Tags = src.match(/<h1\b[^>]*>/g) ?? [];
+    expect(h1Tags.length).toBeGreaterThan(0);
+    for (const tag of h1Tags) {
+      expect(tag).not.toContain("md:text-[56px]");
+      expect(tag).not.toContain("font-black");
+    }
+    expect(src).toContain("text-3xl sm:text-4xl font-normal");
+  });
+});
+
+describe("Client fix #11: Borderless UserNav trigger click state & real module warmup behind Preloader", () => {
+  it("removes harsh focus-visible ring square from UserNav avatar trigger button", () => {
+    const src = readSource("components/dashboard/UserNav.tsx");
+    expect(src).toContain("focus-visible:ring-0");
+    expect(src).toContain("focus-visible:outline-none");
+  });
+
+  it("warms module routes and dashboard APIs in cachedFetch behind Preloader before showing workspace", () => {
+    const preloaderSrc = readSource("components/ui/Preloader.tsx");
+    expect(preloaderSrc).toContain("waitForReady");
+    expect(preloaderSrc).toContain("readySettled");
+
+    const warmupSrc = readSource("lib/boot/warmupWorkspace.ts");
+    expect(warmupSrc).toContain('"/api/admin/dashboard"');
+    expect(warmupSrc).toContain('"/api/sales/summary"');
+    expect(warmupSrc).toContain('"/api/finance/summary"');
+    expect(warmupSrc).toContain('"/api/inventory/summary"');
+    expect(warmupSrc).toContain('"/api/hr/summary"');
+    expect(warmupSrc).toContain("router?.prefetch");
+
+    const signInSrc = readSource("components/auth/SignInForm.tsx");
+    expect(signInSrc).toContain("warmupWorkspace");
+    expect(signInSrc).toContain("waitForReady={warmupPromise}");
+    expect(signInSrc).toContain("router.replace(");
+    expect(signInSrc).not.toContain("window.location.href = safeCallback");
+
+    const homeSrc = readSource("app/page.tsx");
+    expect(homeSrc).toContain("warmupWorkspace");
+    expect(homeSrc).toContain("waitForReady={warmupPromise}");
+
+    const adminDashSrc = readSource("app/admin/dashboard/page.tsx");
+    expect(adminDashSrc).not.toContain("noCache: true");
+  });
+
+  it("uses two-stage non-contending warmup, fast Preloader timing, and cached shared shell hooks", () => {
+    const cacheSrc = readSource("lib/api/cachedFetch.ts");
+    expect(cacheSrc).toContain("__aupulensFetchCache");
+    expect(cacheSrc).toContain("DEFAULT_TTL = 90_000");
+
+    const warmupSrc = readSource("lib/boot/warmupWorkspace.ts");
+    expect(warmupSrc).toContain("resolveLandingModuleKey");
+    expect(warmupSrc).toContain("runStaggeredBackgroundWarmup");
+    expect(warmupSrc).toContain("maxWaitMs = 4500");
+
+    const switcherSrc = readSource("components/dashboard/WorkspaceSwitcher.tsx");
+    expect(switcherSrc).toContain("cachedFetch");
+    expect(switcherSrc).not.toContain('fetch("/api/auth/my-workspaces")');
+
+    const modulesHookSrc = readSource("components/dashboard/hooks/useEnabledModules.ts");
+    expect(modulesHookSrc).toContain("cachedFetch");
+    expect(modulesHookSrc).not.toContain('{ cache: "no-store" }');
+
+    const preloaderSrc = readSource("components/ui/Preloader.tsx");
+    expect(preloaderSrc).toContain("speedMs = 12");
+    expect(readSource("components/auth/SignInForm.tsx")).toContain("speedMs={12}");
+    expect(readSource("app/page.tsx")).toContain("speedMs={12}");
   });
 });

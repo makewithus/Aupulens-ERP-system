@@ -53,7 +53,7 @@ export default function ContactDetailsPage(props: { params: Promise<{ id: string
             {contact.first_name[0]}{contact.last_name[0]}
           </div>
           <div>
-            <h1 className="text-3xl font-bold flex items-center gap-3 flex-wrap">
+            <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.04em] text-foreground flex items-center gap-3 flex-wrap">
               {contact.first_name} {contact.last_name}
               {contact.is_decision_maker && <Badge className="bg-purple-600">Decision Maker</Badge>}
               {contact.is_primary && <Badge className="bg-blue-600">Primary Contact</Badge>}

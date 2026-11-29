@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useState, useEffect, Suspense, useMemo, useRef } from "react";
-import { signIn, getProviders } from "next-auth/react";
+import { signIn, getProviders, getSession } from "next-auth/react";
 
 type OAuthProvider = NonNullable<Awaited<ReturnType<typeof getProviders>>>[string];
 import { useRouter, useSearchParams } from "next/navigation";
@@ -21,6 +21,7 @@ import { toast } from "sonner";
 import { useTenantStore } from "@/store/useTenantStore";
 import { safeCallbackUrl } from "@/lib/auth/safeCallbackUrl";
 import { Preloader } from "@/components/ui/Preloader";
+import { getDefaultDashboardForRole, warmupWorkspace } from "@/lib/boot/warmupWorkspace";
 
 const AUTH_ERROR_MESSAGES: Record<string, string> = {
   Configuration: "Invalid email, password, or organization domain.",
@@ -62,6 +63,8 @@ function SignInFormContent() {
 
   const [isLoading, setIsLoading] = useState(false);
   const [isBooting, setIsBooting] = useState(false);
+  const [warmupPromise, setWarmupPromise] = useState<Promise<void> | null>(null);
+  const bootTargetRef = useRef<string | null>(null);
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
   const handledAuthErrorRef = useRef<string | null>(null);
@@ -208,6 +211,21 @@ function SignInFormContent() {
           sessionStorage.setItem("session_active", "true");
           sessionStorage.setItem("aupulens_booted", "true");
         }
+        const safeCallback = getSafeCallbackUrl();
+        bootTargetRef.current = safeCallback ?? "/admin/dashboard";
+        const warmup = (async () => {
+          try {
+            const freshSession = await getSession();
+            const role = freshSession?.user?.role;
+            const resolvedTarget = safeCallback ?? getDefaultDashboardForRole(role);
+            bootTargetRef.current = resolvedTarget;
+            router.refresh();
+            await warmupWorkspace({ role, router, callbackUrl: resolvedTarget });
+          } catch {
+            // Best-effort warmup only; navigation still proceeds cleanly.
+          }
+        })();
+        setWarmupPromise(warmup);
         setIsBooting(true);
       }
     } catch {
@@ -227,13 +245,14 @@ function SignInFormContent() {
     <>
       {isBooting && (
         <Preloader
-          speedMs={25}
+          speedMs={12}
+          waitForReady={warmupPromise}
           onComplete={() => {
             if (typeof window !== "undefined") {
               sessionStorage.setItem("aupulens_booted", "true");
             }
             const safeCallback = getSafeCallbackUrl();
-            window.location.href = safeCallback ?? "/";
+            router.replace(bootTargetRef.current ?? safeCallback ?? "/");
           }}
         />
       )}

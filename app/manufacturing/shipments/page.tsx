@@ -339,7 +339,7 @@ export default function ShipmentsPage() {
       <div className="p-4 sm:p-6 lg:p-8 space-y-6 min-w-0 max-w-full">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
-            <h1 className="text-xl sm:text-2xl font-bold tracking-tight">Shipments</h1>
+            <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.04em] text-foreground">Shipments</h1>
             <p className="text-sm text-muted-foreground">Manage and track all shipments</p>
           </div>
           <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">

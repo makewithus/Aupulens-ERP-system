@@ -60,7 +60,7 @@ export default function AiStudioPage() {
       <div className="p-6 max-w-3xl space-y-6">
         <div className="flex items-center justify-between">
           <div>
-            <h1 className="text-2xl font-bold flex items-center gap-2">
+            <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.04em] text-foreground flex items-center gap-2">
               <Sparkles className="h-6 w-6 text-indigo-500" /> AI Studio
             </h1>
             <p className="text-sm text-muted-foreground mt-1">AI usage, cost allowance, and monitoring for this workspace.</p>

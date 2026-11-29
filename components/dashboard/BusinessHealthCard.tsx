@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { Card, CardContent } from "@/components/ui/card";
 import { hasBusinessHealthActivity } from "@/lib/admin/businessHealthActivity";
 import { Skeleton } from "@/components/ui/skeleton";
+import { cachedFetch } from "@/lib/api/cachedFetch";
 
 export function BusinessHealthCardSkeleton() {
   return (
@@ -66,7 +67,11 @@ export function BusinessHealthCard({ refreshKey = 0 }: { refreshKey?: number }) 
 
   useEffect(() => {
     setIsLoading(true);
-    fetch("/api/admin/business-health", { cache: "no-store" })
+    cachedFetch(
+      "/api/admin/business-health",
+      undefined,
+      refreshKey > 0 ? { force: true } : { ttl: 60_000 },
+    )
       .then((res) => res.json())
       .then((d) => {
         setData(d.success ? d.data : null);

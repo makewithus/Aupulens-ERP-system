@@ -38,7 +38,7 @@ export default function AutomationsPage() {
     <div className="p-6 space-y-6 max-w-7xl mx-auto">
       <div className="flex justify-between items-start">
         <div>
-          <h1 className="text-2xl font-bold flex items-center gap-2">
+          <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.04em] text-foreground flex items-center gap-2">
             <Zap className="w-6 h-6 text-yellow-500" />
             Automation Engine
           </h1>

@@ -117,7 +117,7 @@ export default function CurrencyAdjustmentsPage() {
         <AccountingSubNav />
 
         <div className="flex justify-between items-center">
-          <h1 className="text-2xl font-bold">Base Currency Adjustments</h1>
+          <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.04em] text-foreground">Base Currency Adjustments</h1>
           <div className="flex items-center gap-2">
             <Button variant="outline" size="sm" onClick={() => setAccountantsOpen(true)}>
               <Users className="h-4 w-4 mr-2" /> Find Accountants

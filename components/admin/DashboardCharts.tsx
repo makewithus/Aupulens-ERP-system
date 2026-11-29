@@ -78,37 +78,33 @@ export function DashboardCharts({
           subtitle="All time · Posted revenue, costs & net income"
           className="lg:col-span-1"
         >
-          <div className="flex h-full flex-col justify-between font-mono space-y-6">
-            <div className="space-y-6">
-              <div>
-                <p className="text-[10px] uppercase tracking-[0.22em] text-muted-foreground">
-                  Revenue
-                </p>
-                <p className="mt-1 font-sans tabular-nums text-3xl font-bold tracking-tighter text-foreground">
-                  {formatCurrency(revenue)}
-                </p>
-              </div>
-
-              <div className="h-px bg-accent/60" />
-
-              <div>
-                <p className="text-[10px] uppercase tracking-[0.22em] text-muted-foreground">
-                  Expenses
-                </p>
-                <p className="mt-1 font-sans tabular-nums text-2xl font-semibold tracking-tight text-foreground">
-                  {formatCurrency(expenses)}
-                </p>
-              </div>
+          <div className="flex h-full flex-col divide-y divide-border/50 font-mono">
+            <div className="flex-1 flex flex-col justify-center py-4 first:pt-1">
+              <p className="text-[10px] uppercase tracking-[0.22em] text-muted-foreground">
+                Revenue
+              </p>
+              <p className="mt-1.5 font-sans tabular-nums text-3xl font-medium tracking-[-0.04em] text-foreground">
+                {formatCurrency(revenue)}
+              </p>
             </div>
 
-            <div className="space-y-4 pt-4 border-t border-border/40">
-              <div className="flex items-center justify-between">
+            <div className="flex-1 flex flex-col justify-center py-4">
+              <p className="text-[10px] uppercase tracking-[0.22em] text-muted-foreground">
+                Expenses
+              </p>
+              <p className="mt-1.5 font-sans tabular-nums text-2xl sm:text-[28px] font-medium tracking-[-0.04em] text-foreground">
+                {formatCurrency(expenses)}
+              </p>
+            </div>
+
+            <div className="flex-1 flex flex-col justify-center gap-3.5 py-4 last:pb-1">
+              <div className="flex items-center justify-between gap-2">
                 <span className="text-[11px] uppercase tracking-[0.18em] text-muted-foreground">
                   Net Income
                 </span>
                 <span
                   className={cn(
-                    "text-lg font-medium",
+                    "font-sans tabular-nums text-xl sm:text-2xl font-medium tracking-[-0.03em]",
                     !profitAvailable
                       ? "text-muted-foreground"
                       : net >= 0
@@ -127,7 +123,7 @@ export function DashboardCharts({
                 />
               </div>
 
-              <div className="flex items-center justify-between text-[10px] text-muted-foreground">
+              <div className="flex items-center justify-between text-[11px] text-muted-foreground">
                 <span>Profit Margin</span>
                 <span className="font-medium text-foreground">
                   {margin === null ? "Unavailable" : `${margin.toFixed(1)}%`}

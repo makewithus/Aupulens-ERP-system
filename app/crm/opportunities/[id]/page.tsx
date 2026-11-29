@@ -51,7 +51,7 @@ export default function OpportunityDetailPage(props: { params: Promise<{ id: str
     <div className="p-6 space-y-6">
       <div className="flex justify-between items-center bg-card p-6 rounded-lg border border-border">
         <div>
-          <h1 className="text-3xl font-bold flex items-center gap-3">
+          <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.04em] text-foreground flex items-center gap-3">
             {opp.deal_name}
             <Badge variant="outline">{opp.stage}</Badge>
             {opp.dynamicRisk && (

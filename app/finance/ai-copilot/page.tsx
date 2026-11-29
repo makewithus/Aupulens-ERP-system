@@ -65,7 +65,7 @@ export default function FinanceAiCopilotPage() {
       <div className="mx-auto max-w-4xl space-y-6 p-1">
         {/* Header */}
         <div className="space-y-1">
-          <h1 className="flex items-center gap-2 text-2xl font-bold tracking-tight">
+          <h1 className="flex items-center gap-2 font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.04em] text-foreground">
             <Sparkles className="h-6 w-6 text-primary" /> Finance AI Copilot
           </h1>
           <p className="text-sm text-muted-foreground">Anomaly detection across your invoices, plus AI-drafted payment reminders.</p>

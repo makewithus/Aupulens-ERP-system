@@ -123,7 +123,7 @@ export default function ActivityLogsPage() {
     >
       <div className="p-4 sm:p-6 lg:p-8 space-y-6 min-w-0 max-w-full">
         <div>
-          <h1 className="text-xl sm:text-3xl font-bold text-foreground">Activity Logs</h1>
+          <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.04em] text-foreground">Activity Logs</h1>
           <p className="mt-1 sm:mt-2 text-sm text-muted-foreground">
             Track recent shipment, customs, freight-provider, HS code, and document activity
           </p>

@@ -92,7 +92,7 @@ export default function OrgStructurePage() {
   return (
     <DashboardLayout {...layoutProps}>
     <div className="max-w-6xl mx-auto">
-      <h1 className="text-2xl font-bold flex items-center gap-2 mb-1"><Building2 className="h-6 w-6 text-indigo-500" /> Organization Structure</h1>
+      <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.04em] text-foreground flex items-center gap-2 mb-1"><Building2 className="h-6 w-6 text-indigo-500" /> Organization Structure</h1>
       <p className="text-sm text-muted-foreground mb-6">8-level hierarchy with inherited localization and consolidated reporting.</p>
 
       <div className="grid grid-cols-1 lg:grid-cols-[1fr_320px] gap-6">

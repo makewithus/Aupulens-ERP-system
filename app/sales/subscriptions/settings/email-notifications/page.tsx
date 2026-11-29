@@ -59,7 +59,7 @@ export default function EmailNotificationsSettingsPage() {
       userEmail={session?.user?.email ?? ""}
     >
       <div className="p-6 max-w-3xl mx-auto space-y-6">
-        <h1 className="text-4xl md:text-[56px] font-black tracking-tighter text-primary">Email Notifications</h1>
+        <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.04em] text-foreground">Email Notifications</h1>
         <p className="text-sm text-muted-foreground">
           Choose which subscription lifecycle events send an email to the customer, and customize each template.
         </p>

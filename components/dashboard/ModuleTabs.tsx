@@ -13,6 +13,7 @@ interface ModuleTabsProps {
   modules: Module[];
   activeModule: string;
   onNavigate: (href: string) => void;
+  onPrefetch?: (href: string) => void;
   isLoading?: boolean;
 }
 
@@ -20,6 +21,7 @@ export function ModuleTabs({
   modules,
   activeModule,
   onNavigate,
+  onPrefetch,
   isLoading = false,
 }: ModuleTabsProps) {
   return (
@@ -35,6 +37,8 @@ export function ModuleTabs({
           <button
             key={module.id}
             onClick={() => onNavigate(module.href)}
+            onMouseEnter={() => onPrefetch?.(module.href)}
+            onFocus={() => onPrefetch?.(module.href)}
             className={cn(
               "group relative flex shrink-0 whitespace-nowrap items-center py-3 transition-all duration-300 cursor-pointer",
               isActive

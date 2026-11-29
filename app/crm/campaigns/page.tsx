@@ -255,7 +255,7 @@ function CampaignsPageInner() {
       {/* Header */}
       <div className="flex justify-between items-start">
         <div>
-          <h1 className="text-2xl font-bold">Campaigns</h1>
+          <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.04em] text-foreground">Campaigns</h1>
           <p className="text-sm text-muted-foreground mt-1">
             Manage marketing campaigns, budgets, and track ROI.
           </p>

@@ -33,7 +33,7 @@ export default function Account360Page(props: { params: Promise<{ id: string }> 
     <div className="p-6 space-y-6">
       <div className="flex justify-between items-center bg-card p-6 rounded-lg border border-border">
         <div>
-          <h1 className="text-3xl font-bold flex items-center gap-3 flex-wrap">
+          <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.04em] text-foreground flex items-center gap-3 flex-wrap">
             {account.company_name}
             {account.type && (
               <span className="text-sm px-3 py-1 font-normal uppercase tracking-wider border border-border text-foreground flex items-center">

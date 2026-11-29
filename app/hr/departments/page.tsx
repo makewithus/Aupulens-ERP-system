@@ -35,10 +35,11 @@ import {
   Eye,
   Edit,
   Building2,
+  CheckCircle2,
+  PauseCircle,
+  Users,
 } from "lucide-react";
 import { StatCard } from "@/components/admin/StatCard";
-import { UsersGraph } from "@/components/admin/graphics/UsersGraph";
-import { ActivePulse } from "@/components/admin/graphics/ActivePulse";
 
 interface Department {
   _id: string;
@@ -202,7 +203,7 @@ export default function DepartmentsPage() {
       <div className="p-4 sm:p-6 lg:p-8 space-y-6 min-w-0 max-w-full">
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 sm:gap-6">
           <div className="space-y-1 min-w-0">
-            <h1 className="text-3xl sm:text-4xl md:text-[56px] font-black tracking-tighter text-primary break-words">
+            <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.04em] text-foreground">
               Department Directory
             </h1>
           </div>
@@ -215,29 +216,33 @@ export default function DepartmentsPage() {
           </Button>
         </div>
         
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-stretch">
             <StatCard
               title="Total Departments"
               value={totalDepts}
-              visual={<UsersGraph/>}
+              icon={Building2}
+              iconTone="info"
             />
 
             <StatCard
               title="Active Departments"
               value={activeDepts}
-              visual={<ActivePulse/>}
+              icon={CheckCircle2}
+              iconTone="success"
             />
 
             <StatCard
-              title="Inactive Departments" 
+              title="Inactive Departments"
               value={inactiveDepts}
-              visual={<UsersGraph/>}
+              icon={PauseCircle}
+              iconTone={inactiveDepts > 0 ? "warning" : "muted"}
             />
 
             <StatCard
               title="Assigned Employees"
               value={totalEmployeesInDepts}
-              visual={<UsersGraph/>}
+              icon={Users}
+              iconTone="purple"
             />
           </div>
 

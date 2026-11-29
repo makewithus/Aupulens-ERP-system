@@ -38,7 +38,7 @@ export function DashboardStats({
   const has = (module: string) => enabledModules.includes(module);
 
   return (
-    <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3 items-stretch">
+    <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3 auto-rows-fr items-stretch">
       {has("finance") && <StatCard
         title="Revenue · Posted"
         value={formatCurrency(summary.finance.totalRevenue)}
@@ -46,13 +46,13 @@ export function DashboardStats({
         icon={DollarSign}
         iconTone="success"
         className="chart-animate-in chart-delay-1"
-        rightContent={
-          <div
-            className={`${revenueIndicator.bg} ${revenueIndicator.color} flex items-center gap-1 px-2 py-1 text-[10px] font-medium`}
+        bottomRight={
+          <span
+            className={`${revenueIndicator.bg} ${revenueIndicator.color} inline-flex items-center gap-1 px-2 py-0.5 font-mono text-[11px] font-medium whitespace-nowrap`}
           >
-            <revenueIndicator.icon className="h-3 w-3" />
-            {Math.abs(summary.finance.revenueChange).toFixed(1)}%
-          </div>
+            <revenueIndicator.icon className="h-3 w-3 shrink-0" />
+            <span>{Math.abs(summary.finance.revenueChange).toFixed(1)}%</span>
+          </span>
         }
         footer={
           summary.finance.totalRevenue === 0 ? (
@@ -76,13 +76,13 @@ export function DashboardStats({
         icon={ShoppingCart}
         iconTone="info"
         className="chart-animate-in chart-delay-2"
-        rightContent={
-          <div
-            className={`${ordersIndicator.bg} ${ordersIndicator.color} flex items-center gap-1 px-2 py-1 text-[10px] font-medium`}
+        bottomRight={
+          <span
+            className={`${ordersIndicator.bg} ${ordersIndicator.color} inline-flex items-center gap-1 px-2 py-0.5 font-mono text-[11px] font-medium whitespace-nowrap`}
           >
-            <ordersIndicator.icon className="h-3 w-3" />
-            {Math.abs(summary.sales.ordersChange).toFixed(1)}%
-          </div>
+            <ordersIndicator.icon className="h-3 w-3 shrink-0" />
+            <span>{Math.abs(summary.sales.ordersChange).toFixed(1)}%</span>
+          </span>
         }
       />}
 

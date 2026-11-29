@@ -51,8 +51,6 @@ import { DraggableVisualization } from "@/components/finance/DraggableVisualizat
 import { DateRangeFilter } from "@/components/shared/DateRangeFilter";
 import { StatCard } from "@/components/admin/StatCard";
 import { friendlyError } from "@/lib/errors/friendlyError";
-import { UsersGraph } from "@/components/admin/graphics/UsersGraph";
-import { ActivePulse } from "@/components/admin/graphics/ActivePulse";
 import { useSyncStateFromSearchParams } from "@/lib/hooks/useSyncStateFromSearchParams";
 
 interface OrderItem {
@@ -538,7 +536,7 @@ function OrdersPageInner() {
         {/* Header Toolbar */}
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
           <div className="space-y-1">
-            <h1 className="text-2xl sm:text-4xl md:text-[56px] font-black tracking-tighter text-primary break-words">
+            <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.04em] text-foreground">
               Order Fulfillment Tracking
             </h1>
           </div>
@@ -851,28 +849,32 @@ function OrdersPageInner() {
           </div>
         </div>
 
-        {/* Stats banner matching Employee styles */}
-        <div className="space-y-1">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-1">
+        {/* Stats banner matching unified KPI cards */}
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-stretch">
             <StatCard
               title="Total Orders"
               value={kpis.total}
-              visual={<UsersGraph />}
+              icon={ShoppingCart}
+              iconTone="info"
             />
             <StatCard
               title="Pending Orders"
               value={kpis.pending}
-              visual={<ActivePulse />}
+              icon={Clock}
+              iconTone="warning"
             />
             <StatCard
               title="Processing Orders"
               value={kpis.processing}
-              visual={<UsersGraph />}
+              icon={Package}
+              iconTone="purple"
             />
             <StatCard
               title="Delivered Orders"
               value={kpis.delivered}
-              visual={<ActivePulse />}
+              icon={CheckCircle2}
+              iconTone="success"
             />
           </div>
 

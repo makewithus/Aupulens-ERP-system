@@ -135,7 +135,7 @@ export default function DocIntelPage() {
     >
     <div className="max-w-6xl mx-auto">
       <div className="mb-6">
-        <h1 className="text-2xl font-bold flex items-center gap-2">
+        <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.04em] text-foreground flex items-center gap-2">
           <ScanText className="h-6 w-6 text-violet-500" /> Document Intelligence
         </h1>
         <p className="text-sm text-muted-foreground mt-1">

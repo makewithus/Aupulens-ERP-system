@@ -91,7 +91,7 @@ export default function SubscriptionDetailPage() {
           <>
             <div className="flex items-center justify-between">
               <div>
-                <h1 className="text-3xl font-black tracking-tighter text-primary">{sub.number}</h1>
+                <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.04em] text-foreground">{sub.number}</h1>
                 <p className="text-sm text-muted-foreground mt-1">
                   {sub.customerId?.header?.displayName || sub.customerId?.header?.name}
                 </p>

@@ -285,7 +285,7 @@ function PurchaseOrdersPageInner() {
     >
       <div className="space-y-6">
         <div>
-          <h1 className="text-3xl font-black uppercase tracking-tighter text-primary">
+          <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.04em] text-foreground">
             Purchase Orders
           </h1>
           <p className="text-sm font-bold text-muted-foreground uppercase opacity-60">

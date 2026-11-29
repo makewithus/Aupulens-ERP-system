@@ -229,7 +229,7 @@ export default function QuoteDetailPage(props: {
         <div className="flex justify-between items-start gap-4 flex-wrap">
           <div>
             <div className="flex items-center gap-3 flex-wrap">
-              <h1 className="text-2xl font-bold font-mono">{data.quote_number}</h1>
+              <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.04em] text-foreground font-mono">{data.quote_number}</h1>
               <Badge variant="secondary">V{data.version}</Badge>
               <span
                 className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${statusClass}`}

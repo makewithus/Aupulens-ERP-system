@@ -128,7 +128,7 @@ export default function RemindersSettingsPage() {
       userEmail={session?.user?.email ?? ""}
     >
       <div className="p-6 max-w-4xl mx-auto space-y-6">
-        <h1 className="text-4xl md:text-[56px] font-black tracking-tighter text-primary">Reminders</h1>
+        <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.04em] text-foreground">Reminders</h1>
 
         <div className="flex items-center gap-4 border-b border-border/40">
           {(["invoice", "bill"] as const).map((t) => (

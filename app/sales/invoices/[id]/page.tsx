@@ -122,7 +122,7 @@ export default function InvoiceDetailPage() {
           <div className="flex items-center gap-3">
             <Link href="/sales/invoices"><Button variant="ghost" size="icon" className="rounded-none hover:bg-white/5"><ArrowLeft className="w-5 h-5" /></Button></Link>
             <div>
-              <h1 className="text-3xl font-black tracking-tighter text-primary">{invoice.number}</h1>
+              <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.04em] text-foreground">{invoice.number}</h1>
               <Badge className={`rounded-none border-0 bg-transparent px-0 font-mono text-[11px] uppercase tracking-[0.12em] hover:bg-transparent shadow-none ${statusColors[invoice.status] || "text-muted-foreground"}`}>
                 {invoice.status.replace("_", " ")}
               </Badge>

@@ -88,7 +88,7 @@ export default function DocumentNotesPage() {
     >
       <div className="p-6 max-w-4xl mx-auto space-y-6">
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-6">
-          <h1 className="text-4xl md:text-[56px] font-black tracking-tighter text-primary">Document Notes</h1>
+          <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.04em] text-foreground">Document Notes</h1>
           <Button className="font-mono text-[11px] uppercase tracking-wider" onClick={() => setDialogOpen(true)}><Plus className="w-4 h-4 mr-2" /> New {docLabel} {kind === "notes" ? "Notes" : "Terms"}</Button>
         </div>
 

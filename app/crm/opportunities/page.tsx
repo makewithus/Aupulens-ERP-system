@@ -272,7 +272,7 @@ function OpportunitiesPageInner() {
       {/* Header */}
       <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between pb-2">
         <div className="shrink-0">
-          <h1 className="text-2xl sm:text-4xl md:text-[56px] font-black tracking-tighter text-primary break-words">
+          <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.04em] text-foreground">
             Opportunity Management
           </h1>
         </div>

@@ -115,7 +115,7 @@ export default function LeadDetailPage(props: { params: Promise<{ id: string }> 
     <div className="p-6">
       <div className="flex justify-between items-center mb-6">
         <div>
-          <h1 className="text-2xl font-bold flex items-center gap-3">
+          <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.04em] text-foreground flex items-center gap-3">
             {lead.lead_name}
             <Badge>{lead.status}</Badge>
             <Badge className="bg-green-600">Score: {lead.lead_score}</Badge>

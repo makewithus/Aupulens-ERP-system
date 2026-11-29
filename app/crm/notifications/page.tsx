@@ -32,7 +32,7 @@ export default function NotificationCenter() {
     <div className="p-6 max-w-4xl mx-auto space-y-6">
       <div className="flex justify-between items-center">
         <div>
-          <h1 className="text-3xl font-bold flex items-center gap-2">
+          <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.04em] text-foreground flex items-center gap-2">
             <Bell className="w-8 h-8 text-yellow-500" /> Notification Center
           </h1>
         </div>

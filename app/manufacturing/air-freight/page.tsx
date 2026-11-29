@@ -16,10 +16,8 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { DateRangeFilter } from '@/components/shared/DateRangeFilter';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
-import { Loader2, Plane, Plus, BarChart3, Clock, MapPin, Pencil, Trash2, Sparkles } from 'lucide-react';
+import { Loader2, Plane, Plus, BarChart3, Clock, MapPin, Pencil, Trash2, Sparkles, Package } from 'lucide-react';
 import { StatCard } from '@/components/admin/StatCard';
-import { UsersGraph } from '@/components/admin/graphics/UsersGraph';
-import { ActivePulse } from '@/components/admin/graphics/ActivePulse';
 import { ManufacturingVisualization } from '@/components/manufacturing/ManufacturingVisualization';
 import { useToast } from '@/components/ui/use-toast';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
@@ -343,7 +341,7 @@ export default function AirFreightPage() {
       <div className="p-4 sm:p-6 lg:p-8 space-y-6 min-w-0 max-w-full">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
-            <h1 className="text-xl sm:text-3xl font-bold text-foreground dark:text-white">Air Freight</h1>
+            <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.04em] text-foreground">Air Freight</h1>
             <p className="mt-1 sm:mt-2 text-sm text-muted-foreground dark:text-muted-foreground">
               Manage air cargo and flight schedules
             </p>
@@ -390,30 +388,34 @@ export default function AirFreightPage() {
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-stretch">
           <StatCard
             title="Active Flights"
             value={airFreights.length}
             subtitle="Currently scheduled"
-            visual={<UsersGraph />}
+            icon={Plane}
+            iconTone="info"
           />
           <StatCard
             title="In Transit"
             value={airFreights.filter(f => f.status === 'in-transit').length}
             subtitle="En route"
-            visual={<ActivePulse />}
+            icon={MapPin}
+            iconTone="success"
           />
           <StatCard
             title="Total Cargo"
             value={`${airFreights.reduce((sum, f) => sum + f.cargo, 0)} kg`}
             subtitle="Current shipments"
-            visual={<UsersGraph />}
+            icon={Package}
+            iconTone="purple"
           />
           <StatCard
             title="Avg Transit Time"
             value="8.5 hrs"
             subtitle="Last 30 days"
-            visual={<UsersGraph />}
+            icon={Clock}
+            iconTone="warning"
           />
         </div>
 

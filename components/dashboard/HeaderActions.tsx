@@ -17,6 +17,7 @@ interface HeaderActionsProps {
   userRole?: string;
 
   profilePath?: string;
+  adminHref?: string;
   onSignOut: () => void;
 }
 
@@ -28,6 +29,7 @@ export function HeaderActions({
   userEmail,
   userRole,
   profilePath,
+  adminHref,
   onSignOut,
 }: HeaderActionsProps) {
   return (
@@ -39,9 +41,9 @@ export function HeaderActions({
         onClick={onRefresh}
         disabled={isRefreshing}
         className={cn(
-          "hidden h-9 w-9 rounded-none transition-all duration-200 sm:inline-flex",
-          "hover:bg-accent hover:shadow-sm hover:scale-105",
-          "disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100"
+          "hidden h-9 w-9 rounded-full transition-colors duration-200 sm:inline-flex",
+          "hover:bg-accent/60 outline-none focus:outline-none focus-visible:outline-none focus-visible:ring-0",
+          "disabled:opacity-50 disabled:cursor-not-allowed"
         )}
         title="Refresh page"
       >
@@ -59,7 +61,7 @@ export function HeaderActions({
         variant="ghost"
         size="icon"
         onClick={onToggleAi}
-        className="h-8 w-8 sm:h-9 sm:w-9 rounded-none transition-all duration-200 hover:bg-accent hover:shadow-sm hover:scale-105"
+        className="h-8 w-8 sm:h-9 sm:w-9 rounded-full transition-colors duration-200 hover:bg-accent/60 outline-none focus:outline-none focus-visible:outline-none focus-visible:ring-0"
         title="Lens AI"
       >
         <Sparkles className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-muted-foreground transition-all duration-300 hover:text-primary" />
@@ -73,6 +75,7 @@ export function HeaderActions({
           userRole={userRole}
           onSignOut={onSignOut}
           profilePath={profilePath}
+          adminHref={adminHref}
         />
       )}
     </div>

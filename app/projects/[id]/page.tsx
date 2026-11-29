@@ -94,7 +94,7 @@ export default function ProjectDetailPage(props: { params: Promise<{ id: string 
       <div className="p-6 max-w-2xl space-y-6">
         <div className="flex justify-between items-start">
           <div>
-            <h1 className="text-2xl font-bold">{project.name}</h1>
+            <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.04em] text-foreground">{project.name}</h1>
             {project.ownerId?.name && (
               <p className="text-sm text-muted-foreground mt-1">Owner: {project.ownerId.name}</p>
             )}

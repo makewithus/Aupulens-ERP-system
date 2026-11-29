@@ -13,13 +13,12 @@ import { Button } from "@/components/ui/button";
 import {
   Users as UsersIcon,
   UserPlus,
+  UserCheck,
+  UserX,
 } from "lucide-react";
 import { getUserRoleOption } from "@/lib/admin/roleModules";
 import { AddUserDialog } from "@/components/admin/AddUserDialog";
 import { EditUserDialog } from "@/components/admin/EditUserDialog";
-import { UsersGraph } from "@/components/admin/graphics/UsersGraph";
-import { ActivePulse } from "@/components/admin/graphics/ActivePulse";
-import { InactiveOrbit } from "@/components/admin/graphics/InactiveOrbit";
 import { useSyncStateFromSearchParams } from "@/lib/hooks/useSyncStateFromSearchParams";
 
 interface User {
@@ -225,7 +224,7 @@ function UsersPageInner() {
         {/* Header Section */}
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 sm:gap-6">
           <div className="space-y-1">
-            <h1 className="text-3xl sm:text-4xl md:text-[56px] font-black tracking-tighter text-primary break-words">
+            <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.04em] text-foreground">
               User Directory
             </h1>
           </div>
@@ -240,25 +239,28 @@ function UsersPageInner() {
 
         <div className="space-y-4">
         {/* Stats Cards */}
-        <div className="grid grid-cols-1 gap-3 sm:gap-4 sm:grid-cols-3">          
+        <div className="grid grid-cols-1 gap-3 sm:gap-4 sm:grid-cols-3 items-stretch">
           <StatCard
             title="Total Users"
             value={stats.total}
-            visual={<UsersGraph/>}
+            icon={UsersIcon}
+            iconTone="info"
             subtitle="Registered users"
           />
 
           <StatCard
             title="Active Users"
             value={stats.active}
-            visual={<ActivePulse/>}
+            icon={UserCheck}
+            iconTone="success"
             subtitle="Currently active"
           />
 
           <StatCard
             title="Inactive Users"
             value={stats.inactive}
-            visual={<InactiveOrbit/>}
+            icon={UserX}
+            iconTone={stats.inactive > 0 ? "warning" : "muted"}
             subtitle="Currently inactive"
           />
         </div>

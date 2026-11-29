@@ -6,10 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { StatCard } from "@/components/admin/StatCard";
-import { UsersGraph } from "@/components/admin/graphics/UsersGraph";
-import { ActivePulse } from "@/components/admin/graphics/ActivePulse";
-import { InactiveOrbit } from "@/components/admin/graphics/InactiveOrbit";
-import { ChevronDown, ChevronUp } from "lucide-react";
+import { ChevronDown, ChevronUp, Briefcase, DollarSign, TrendingUp, BarChart3, CheckCircle2, XCircle } from "lucide-react";
 
 const STAGES = ['Prospecting','Discovery','Requirement Gathering','Solution Fit','Proposal Sent','Negotiation','Approval', 'Closed Won', 'Closed Lost'];
 const PAGE_SIZE = 5;
@@ -133,23 +130,20 @@ export default function PipelinePage() {
   return (
     <div className="space-y-6 p-4 sm:p-6 lg:p-8 min-w-0 max-w-full overflow-hidden">
       <div className="border-b border-border/40 pb-6">
-        <h1 className="text-2xl sm:text-4xl font-black leading-none tracking-tighter text-primary md:text-[56px] break-words">Pipeline</h1>
+        <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.04em] text-foreground">Pipeline</h1>
         <p className="mt-2 font-mono text-[11px] uppercase tracking-[0.18em] text-muted-foreground/60">
           Drag deals between stages · {(Object.values(columns) as any[]).reduce((n: number, c: any) => n + (c?.count || 0), 0)} deals
         </p>
       </div>
 
       {analytics && (
-        // Hairline grid (same treatment as the Executive Dashboard tiles): tiles
-        // share borders instead of floating as separate coloured boxes, and the
-        // 3-up layout gives each value room so the graphic never overlaps it.
-        <div className="grid grid-cols-1 gap-px border border-border/40 bg-border/40 sm:grid-cols-2 lg:grid-cols-3">
-          <StatCard className="rounded-none bg-background" title="Total Deals" value={Number(analytics.totalOpportunities).toLocaleString("en-IN")} visual={<UsersGraph />} />
-          <StatCard className="rounded-none bg-background" title="Pipeline Value" value={formatInrCompact(analytics.totalPipelineValue)} visual={<ActivePulse />} />
-          <StatCard className="rounded-none bg-background" title="Weighted Value" value={formatInrCompact(analytics.weightedPipeline)} visual={<UsersGraph />} />
-          <StatCard className="rounded-none bg-background" title="Avg Deal Size" value={formatInrCompact(analytics.averageDealSize)} visual={<UsersGraph />} />
-          <StatCard className="rounded-none bg-background" title="Win Rate" value={`${analytics.winRate.toFixed(1)}%`} visual={<ActivePulse />} />
-          <StatCard className="rounded-none bg-background" title="Loss Rate" value={`${analytics.lossRate.toFixed(1)}%`} visual={<InactiveOrbit />} />
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 items-stretch">
+          <StatCard title="Total Deals" value={Number(analytics.totalOpportunities).toLocaleString("en-IN")} icon={Briefcase} iconTone="info" />
+          <StatCard title="Pipeline Value" value={formatInrCompact(analytics.totalPipelineValue)} icon={DollarSign} iconTone="success" />
+          <StatCard title="Weighted Value" value={formatInrCompact(analytics.weightedPipeline)} icon={TrendingUp} iconTone="purple" />
+          <StatCard title="Avg Deal Size" value={formatInrCompact(analytics.averageDealSize)} icon={BarChart3} iconTone="warning" />
+          <StatCard title="Win Rate" value={`${analytics.winRate.toFixed(1)}%`} icon={CheckCircle2} iconTone="success" />
+          <StatCard title="Loss Rate" value={`${analytics.lossRate.toFixed(1)}%`} icon={XCircle} iconTone="destructive" />
         </div>
       )}
 

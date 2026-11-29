@@ -151,7 +151,7 @@ export default function DocumentSettingsPage() {
     >
       <div className="p-6 max-w-5xl mx-auto space-y-6 pb-24">
         <div className="flex justify-between items-center">
-          <h1 className="text-4xl md:text-[56px] font-black tracking-tighter text-primary">Document Settings</h1>
+          <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.04em] text-foreground">Document Settings</h1>
           <Button onClick={handleSave} disabled={saving} className="font-mono text-[11px] uppercase tracking-wider">
             <Save className="w-4 h-4 mr-2" /> {saving ? "Saving..." : "Save changes"}
           </Button>

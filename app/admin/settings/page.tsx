@@ -112,7 +112,7 @@ export default function OrgSettingsPage() {
     >
       <div className="p-6 max-w-3xl space-y-8">
         <div>
-          <h1 className="text-2xl font-bold">Workspace Settings</h1>
+          <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.04em] text-foreground">Workspace Settings</h1>
           <p className="text-sm text-muted-foreground mt-1">
             Branding, tax/GST, currency, and AI preferences for this organization.
           </p>

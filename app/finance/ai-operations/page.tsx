@@ -417,7 +417,7 @@ export default function AiOperationsPage() {
     >
       <div className="space-y-6">
         <div className="space-y-1">
-          <h1 className="flex items-center gap-3 text-4xl md:text-[56px] font-black tracking-tighter text-primary">
+          <h1 className="flex items-center gap-3 font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.04em] text-foreground">
             <Sparkles className="h-9 w-9" /> AI Operations
           </h1>
           <p className="font-mono text-[11px] uppercase tracking-[0.18em] text-muted-foreground/45">

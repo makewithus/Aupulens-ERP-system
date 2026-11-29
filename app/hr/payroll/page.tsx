@@ -296,7 +296,7 @@ export default function PayrollPage() {
     <>
       <div className="p-4 sm:p-6 lg:p-8 space-y-6 min-w-0 max-w-full">
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 sm:gap-6">
-          <h1 className="text-3xl sm:text-4xl md:text-[56px] font-black tracking-tighter text-primary break-words">
+          <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.04em] text-foreground">
             Payroll Processing</h1>
           <Button
             onClick={handleOpenCreate}

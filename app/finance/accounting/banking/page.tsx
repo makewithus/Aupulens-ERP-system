@@ -368,7 +368,7 @@ export default function BankingLandingPage() {
         {view === "list" && (
           <div className="space-y-4">
             <div className="flex justify-between items-center">
-              <h1 className="text-2xl font-bold">Banking</h1>
+              <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.04em] text-foreground">Banking</h1>
               <div className="flex items-center gap-2">
                 <Link href="/finance/accounting/banking/rules">
                   <Button variant="outline">Manage Banking Rules</Button>

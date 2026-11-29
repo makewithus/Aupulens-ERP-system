@@ -24,12 +24,10 @@ import {
 } from '@/components/ui/dialog';
 import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
-import { Plus, BarChart3, Search, CheckCircle2 } from 'lucide-react';
+import { Plus, BarChart3, Search, CheckCircle2, Layers, ShieldAlert, AlertTriangle } from 'lucide-react';
 import { DraggableVisualization } from '@/components/finance/DraggableVisualization';
 import { DateRangeFilter } from '@/components/shared/DateRangeFilter';
 import { StatCard } from '@/components/admin/StatCard';
-import { UsersGraph } from '@/components/admin/graphics/UsersGraph';
-import { ActivePulse } from '@/components/admin/graphics/ActivePulse';
 import { useSyncStateFromSearchParams } from "@/lib/hooks/useSyncStateFromSearchParams";
 
 interface Batch {
@@ -388,7 +386,7 @@ function BatchLotPageInner() {
         {/* Page Header Toolbar */}
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
           <div className="space-y-1">
-            <h1 className="text-2xl sm:text-4xl md:text-[56px] font-black tracking-tighter text-primary break-words">
+            <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.04em] text-foreground">
               Batch & Lot Tracking
             </h1>
           </div>
@@ -582,27 +580,31 @@ function BatchLotPageInner() {
         </div>
 
         {/* Stats Row */}
-        <div className="space-y-1">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-1">
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-stretch">
             <StatCard
               title="Total Batches"
               value={kpis.total}
-              visual={<UsersGraph />}
+              icon={Layers}
+              iconTone="info"
             />
             <StatCard
               title="Active Batches"
               value={kpis.active}
-              visual={<ActivePulse />}
+              icon={CheckCircle2}
+              iconTone="success"
             />
             <StatCard
               title="Quarantined Batches"
               value={kpis.quarantine}
-              visual={<UsersGraph />}
+              icon={ShieldAlert}
+              iconTone={kpis.quarantine > 0 ? "warning" : "muted"}
             />
             <StatCard
               title="Expired Batches"
               value={kpis.expired}
-              visual={<ActivePulse />}
+              icon={AlertTriangle}
+              iconTone={kpis.expired > 0 ? "destructive" : "muted"}
             />
           </div>
 

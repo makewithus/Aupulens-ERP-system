@@ -188,7 +188,7 @@ export default function ProfilePage() {
     >
       <div className="space-y-6 max-w-4xl">
         <div>
-          <h1 className="text-3xl font-bold text-foreground dark:text-white">My Profile</h1>
+          <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.04em] text-foreground">My Profile</h1>
           <p className="mt-2 text-muted-foreground dark:text-muted-foreground">
             Manage your account information and settings
           </p>

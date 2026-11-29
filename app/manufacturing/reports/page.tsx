@@ -10,11 +10,8 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { Loader2, BarChart3, Download, TrendingUp, TrendingDown, FileSpreadsheet, FileText } from 'lucide-react';
+import { Loader2, BarChart3, Download, TrendingUp, TrendingDown, FileSpreadsheet, FileText, Truck, Clock, AlertTriangle } from 'lucide-react';
 import { StatCard } from '@/components/admin/StatCard';
-import { UsersGraph } from '@/components/admin/graphics/UsersGraph';
-import { ActivePulse } from '@/components/admin/graphics/ActivePulse';
-import { InactiveOrbit } from '@/components/admin/graphics/InactiveOrbit';
 import { CanonicalCategoricalChart } from '@/components/charts/CanonicalCategoricalChart';
 import { toast } from 'sonner';
 import { buildMonthlyShipmentsChartData } from '@/lib/manufacturing/reportTransform';
@@ -233,36 +230,40 @@ export default function ReportsPage() {
     >
       <div className="p-4 sm:p-6 lg:p-8 space-y-6 min-w-0 max-w-full">
         <div>
-          <h1 className="text-xl sm:text-3xl font-bold text-foreground dark:text-white">Reports & Analytics</h1>
+          <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.04em] text-foreground">Reports & Analytics</h1>
           <p className="mt-1 sm:mt-2 text-sm text-muted-foreground dark:text-muted-foreground">
             Generate and analyze manufacturing reports
           </p>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-stretch">
           <StatCard
             title="Total Shipments"
             value={stats.totalShipments}
             subtitle="all time"
-            visual={<UsersGraph />}
+            icon={Truck}
+            iconTone="info"
           />
           <StatCard
             title="On-Time Delivery"
             value={`${stats.onTimeRate}%`}
             subtitle="of delivered shipments"
-            visual={<ActivePulse />}
+            icon={TrendingUp}
+            iconTone="success"
           />
           <StatCard
             title="Avg Transit Time"
             value={`${stats.avgTransitDays} days`}
             subtitle="delivered shipments"
-            visual={<UsersGraph />}
+            icon={Clock}
+            iconTone="purple"
           />
           <StatCard
             title="Customs Delays"
             value={stats.customsDelays}
             subtitle="delayed or held"
-            visual={<InactiveOrbit />}
+            icon={AlertTriangle}
+            iconTone={stats.customsDelays > 0 ? "destructive" : "muted"}
           />
         </div>
 

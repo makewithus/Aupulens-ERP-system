@@ -34,6 +34,9 @@ import {
   Eye,
   CheckCircle2,
   ArrowRight,
+  Factory,
+  Layers,
+  Clock,
 } from "lucide-react";
 import { ModularModal } from "@/components/dashboard/ModularModal";
 import { DateRangeFilter } from "@/components/shared/DateRangeFilter";
@@ -46,8 +49,6 @@ import {
   getNextProductionStatuses,
 } from "@/lib/constants/statuses";
 import { StatCard } from "@/components/admin/StatCard";
-import { UsersGraph } from "@/components/admin/graphics/UsersGraph";
-import { ActivePulse } from "@/components/admin/graphics/ActivePulse";
 import { useSyncStateFromSearchParams } from "@/lib/hooks/useSyncStateFromSearchParams";
 
 interface ManufacturingOrder {
@@ -399,7 +400,7 @@ function ManufacturingPageInner() {
         {/* Page Header Toolbar */}
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
           <div className="space-y-1">
-            <h1 className="text-2xl sm:text-4xl md:text-[56px] font-black tracking-tighter text-primary break-words">
+            <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.04em] text-foreground">
               Manufacturing Orders
             </h1>
           </div>
@@ -411,28 +412,32 @@ function ManufacturingPageInner() {
           </Button>
         </div>
 
-        {/* HR style Stats row */}
-        <div className="space-y-1">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-1">
+        {/* Stats Row */}
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-stretch">
             <StatCard
               title="Total Orders"
               value={kpis.total}
-              visual={<UsersGraph />}
+              icon={Layers}
+              iconTone="info"
             />
             <StatCard
               title="In Production"
               value={kpis.inProduction}
-              visual={<ActivePulse />}
+              icon={Factory}
+              iconTone="warning"
             />
             <StatCard
               title="QC Pending"
               value={kpis.qcPending}
-              visual={<UsersGraph />}
+              icon={Clock}
+              iconTone="purple"
             />
             <StatCard
               title="Completed MOs"
               value={kpis.completed}
-              visual={<ActivePulse />}
+              icon={CheckCircle2}
+              iconTone="success"
             />
           </div>
 

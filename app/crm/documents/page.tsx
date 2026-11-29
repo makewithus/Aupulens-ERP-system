@@ -153,7 +153,7 @@ export default function DocumentsPage() {
       {/* Header */}
       <div className="flex justify-between items-center">
         <div>
-          <h1 className="text-2xl font-bold">Document Management</h1>
+          <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.04em] text-foreground">Document Management</h1>
           <p className="text-sm text-muted-foreground mt-1">
             All documents across Leads, Accounts, Opportunities, Quotes, Contracts, and Cases
           </p>

@@ -35,6 +35,9 @@ import {
   CheckCircle2,
   ArrowRight,
   TrendingUp,
+  PackageCheck,
+  FileEdit,
+  Clock,
 } from "lucide-react";
 import { ModularModal } from "@/components/dashboard/ModularModal";
 import { DateRangeFilter } from "@/components/shared/DateRangeFilter";
@@ -42,8 +45,6 @@ import { StockTransferPopup } from "@/app/inventory/operations/popups/StockTrans
 import { CustomerPopupContent } from "@/app/sales/customers/popup/CustomerPopup";
 import { toast } from "sonner";
 import { StatCard } from "@/components/admin/StatCard";
-import { UsersGraph } from "@/components/admin/graphics/UsersGraph";
-import { ActivePulse } from "@/components/admin/graphics/ActivePulse";
 import { useSyncStateFromSearchParams } from "@/lib/hooks/useSyncStateFromSearchParams";
 
 interface InventoryTransfer {
@@ -468,7 +469,7 @@ function ReceiptsPageInner() {
         {/* Header Toolbar */}
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
           <div className="space-y-1">
-            <h1 className="text-2xl sm:text-4xl md:text-[56px] font-black tracking-tighter text-primary break-words">
+            <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.04em] text-foreground">
               Incoming Receipts
             </h1>
           </div>
@@ -481,28 +482,32 @@ function ReceiptsPageInner() {
           </Button>
         </div>
 
-        {/* HR Employees style Stats cards banner */}
-        <div className="space-y-1">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-1">
+        {/* Stats cards banner */}
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-stretch">
             <StatCard
               title="Total Receipts"
               value={kpis.total}
-              visual={<UsersGraph />}
+              icon={PackageCheck}
+              iconTone="info"
             />
             <StatCard
               title="Draft Receipts"
               value={kpis.drafts}
-              visual={<ActivePulse />}
+              icon={FileEdit}
+              iconTone="muted"
             />
             <StatCard
               title="Pending Processing"
               value={kpis.pending}
-              visual={<UsersGraph />}
+              icon={Clock}
+              iconTone="warning"
             />
             <StatCard
               title="Closed Receipts"
               value={kpis.completed}
-              visual={<ActivePulse />}
+              icon={CheckCircle2}
+              iconTone="success"
             />
           </div>
 

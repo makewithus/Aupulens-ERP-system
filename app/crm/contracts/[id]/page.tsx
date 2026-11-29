@@ -98,7 +98,7 @@ export default function ContractDetailPage(props: { params: Promise<{ id: string
           <div>
             <div className="flex items-center gap-3 mb-2">
               <FileCheck className="w-8 h-8 text-blue-500" />
-              <h1 className="text-3xl font-bold font-mono tracking-tight">{data.contract_number}</h1>
+              <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.04em] text-foreground font-mono tracking-tight">{data.contract_number}</h1>
               <Badge className={STATUS_COLOR[data.status]}>{data.status}</Badge>
               {data.renewal_status !== "Not Started" && (
                 <Badge variant="outline" className="border-blue-700/50 text-blue-400 bg-blue-900/10">

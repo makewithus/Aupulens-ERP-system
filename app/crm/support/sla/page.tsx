@@ -7,7 +7,7 @@ export default function SLACommandCenter() {
   return (
     <div className="p-6 max-w-7xl mx-auto space-y-6">
       <div>
-        <h1 className="text-3xl font-bold flex items-center gap-2">
+        <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.04em] text-foreground flex items-center gap-2">
           <Clock className="w-8 h-8 text-orange-500" /> SLA Command Center
         </h1>
         <p className="text-muted-foreground mt-1">Track case compliance, average resolution times, and active breaches.</p>

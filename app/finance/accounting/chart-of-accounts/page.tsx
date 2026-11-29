@@ -13,7 +13,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "
 import { toast } from "sonner";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { MoreHorizontal, Plus, Search, Lock, Users, Upload, Download, ArrowLeft, Settings as SettingsIcon, ArrowUpDown, Eye, Star } from "lucide-react";
+import { MoreHorizontal, Plus, Search, Lock, Users, Upload, Download, ArrowLeft, Settings as SettingsIcon, ArrowUpDown, Eye, Star, Layers, CheckCircle2, Wallet, Landmark } from "lucide-react";
 import { Textarea } from "@/components/ui/textarea";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -25,8 +25,6 @@ import { DateField } from "@/components/finance/accounting/DateField";
 import { useAccountingCurrencyStore } from "@/store/useAccountingCurrencyStore";
 import { AccountPicker } from "@/components/finance/accounting/AccountPicker";
 import { StatCard } from "@/components/admin/StatCard";
-import { UsersGraph } from "@/components/admin/graphics/UsersGraph";
-import { ActivePulse } from "@/components/admin/graphics/ActivePulse";
 import { cn } from "@/lib/utils";
 import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -673,7 +671,7 @@ function ChartOfAccountsPageInner() {
         {/* Header Toolbar */}
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 sm:gap-6 min-w-0">
           <div className="space-y-1">
-            <h1 className="text-3xl sm:text-4xl md:text-[56px] font-black tracking-tighter text-primary break-words">
+            <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.04em] text-foreground">
               Chart of Accounts
             </h1>
           </div>
@@ -699,12 +697,12 @@ function ChartOfAccountsPageInner() {
         {activeTab === "Chart of Accounts" ? (
           <>
             {/* Stats Cards banner */}
-            <div className="space-y-1">
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-1">
-                <StatCard title="Total Accounts" value={kpis.total} visual={<UsersGraph />} />
-                <StatCard title="Active Accounts" value={kpis.active} visual={<ActivePulse />} />
-                <StatCard title="Asset Accounts" value={kpis.asset} visual={<UsersGraph />} />
-                <StatCard title="Liability Accounts" value={kpis.liability} visual={<ActivePulse />} />
+            <div className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-stretch">
+                <StatCard title="Total Accounts" value={kpis.total} icon={Layers} iconTone="info" />
+                <StatCard title="Active Accounts" value={kpis.active} icon={CheckCircle2} iconTone="success" />
+                <StatCard title="Asset Accounts" value={kpis.asset} icon={Wallet} iconTone="purple" />
+                <StatCard title="Liability Accounts" value={kpis.liability} icon={Landmark} iconTone="warning" />
               </div>
 
               {/* Main Card grid */}

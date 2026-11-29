@@ -109,7 +109,7 @@ export default function WebhooksSettingsPage() {
     >
       <div className="p-6 max-w-4xl mx-auto space-y-6">
         <div className="flex items-center justify-between">
-          <h1 className="text-4xl md:text-[56px] font-black tracking-tighter text-primary">Webhooks</h1>
+          <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.04em] text-foreground">Webhooks</h1>
           <Button className="font-mono text-[11px] uppercase tracking-wider" onClick={() => setNewOpen(true)}>
             <Plus className="w-4 h-4 mr-1" /> New Webhook
           </Button>

@@ -439,7 +439,7 @@ export default function ManufacturingPage() {
         {/* Header */}
         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
           <div>
-            <h1 className="text-2xl font-bold break-words">Manufacturing Orders</h1>
+            <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.04em] text-foreground break-words">Manufacturing Orders</h1>
             <p className="text-sm text-muted-foreground mt-1">
               Plan-to-Produce: Demand &rarr; Order &rarr; Reserve &rarr; Issue
               &rarr; Produce &rarr; QC &rarr; Finished Goods

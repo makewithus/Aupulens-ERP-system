@@ -196,7 +196,7 @@ export default function BankReconciliationPage() {
       <div className="space-y-6 max-h-[calc(100vh-120px)] flex flex-col">
         <div className="flex items-center justify-between">
           <div>
-            <h1 className="text-4xl md:text-[56px] font-black tracking-tighter text-primary">
+            <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.04em] text-foreground">
               Bank Reconciliation
             </h1>
             <p className="text-sm text-muted-foreground">

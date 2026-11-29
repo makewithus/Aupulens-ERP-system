@@ -62,7 +62,7 @@ export default function JournalTemplatesPage() {
         <AccountingSubNav />
 
         <div className="flex justify-between items-center">
-          <h1 className="text-2xl font-bold">Journal Templates</h1>
+          <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.04em] text-foreground">Journal Templates</h1>
           <Link href="/finance/accounting/journals/templates/new">
             <Button>
               <Plus className="h-4 w-4 mr-2" /> New Template

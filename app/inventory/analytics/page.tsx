@@ -14,7 +14,7 @@ import { AnalyticsPageSkeleton } from '@/components/ui/loading-skeletons';
 import { Button } from '@/components/ui/button';
 import { DashboardActionGroup, DASHBOARD_ACTION_BUTTON_CLASS, PAGE_EYEBROW_CLASS, PAGE_SUBTITLE_CLASS, PAGE_TITLE_CLASS } from '@/components/dashboard/DashboardActionGroup';
 import { Skeleton } from '@/components/ui/skeleton';
-import { ArrowLeft, RefreshCw } from 'lucide-react';
+import { ArrowLeft, RefreshCw, Warehouse, Boxes, ShoppingCart, PackageCheck } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { businessDate } from '@/lib/accounting/reportDate';
 import { buildStockMoveThroughput, STOCK_MOVE_THROUGHPUT_SERIES } from '@/lib/inventory/stockMoveThroughput';
@@ -23,8 +23,6 @@ import { buildInventoryCategoryDonuts } from '@/lib/inventory/categoryDonut';
 import { buildStockByWarehouseData, buildWarehouseFilterNames } from '@/lib/inventory/warehouseStockView';
 import { normalizeWarehouseName } from '@/lib/inventory/warehouseNormalization';
 import { StatCard } from '@/components/admin/StatCard';
-import { ActivePulse } from '@/components/admin/graphics/ActivePulse';
-import { UsersGraph } from '@/components/admin/graphics/UsersGraph';
 
 const AnalyticsExplorerChart = dynamic(
   () => import('@/components/charts/AnalyticsExplorerChart').then((m) => m.AnalyticsExplorerChart),
@@ -111,7 +109,7 @@ export default function InventoryAnalyticsPage() {
     try {
       setIsLoading(true);
       setChartError(null);
-      
+
       const [warehouseRes, stockRes, batchRes, orderRes, movesRes] = await Promise.all([
         cachedFetch('/api/inventory/warehouse'),
         cachedFetch('/api/inventory/stock'),
@@ -158,17 +156,17 @@ export default function InventoryAnalyticsPage() {
 
   // Filter data by selected warehouse
   const filteredStockItems = useMemo(() => {
-    return selectedWarehouse === 'all' 
-      ? (stockItems || []) 
+    return selectedWarehouse === 'all'
+      ? (stockItems || [])
       : (stockItems || []).filter(item => normalizeWarehouseName(item?.warehouse) === selectedWarehouse);
   }, [stockItems, selectedWarehouse]);
-  
+
   const filteredBatches = useMemo(() => {
     return selectedWarehouse === 'all'
       ? (batches || [])
       : (batches || []).filter(batch => batch?.warehouse === selectedWarehouse);
   }, [batches, selectedWarehouse]);
-  
+
   const filteredOrders = useMemo(() => {
     return selectedWarehouse === 'all'
       ? (orders || [])
@@ -229,7 +227,7 @@ export default function InventoryAnalyticsPage() {
       const date = new Date();
       date.setDate(date.getDate() - (89 - i));
       const dateStr = businessDate(date) as string;
-      
+
       const dayOrders = filteredOrders.filter(o => {
         if (!o.orderDate) return false;
         try {
@@ -238,7 +236,7 @@ export default function InventoryAnalyticsPage() {
           return false;
         }
       });
-      
+
       const realQty = dayOrders.reduce((sum, o) => sum + (o.totalQuantity || 0), 0);
 
       return {
@@ -294,7 +292,7 @@ export default function InventoryAnalyticsPage() {
     return (warehouses || []).map(wh => {
       const whOrders = (orders || []).filter(o => o?.warehouse === wh.name);
       const whBatches = (batches || []).filter(b => b?.warehouse === wh.name);
-      
+
       return {
         warehouse: wh.name,
         orders: whOrders.length,
@@ -378,34 +376,38 @@ export default function InventoryAnalyticsPage() {
           </DashboardActionGroup>
         </div>
 
-        {/* Stats Overview (KPI Cards at Top matching Screenshot 4) */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+        {/* Stats Overview (Unified plain-border KPI cards with colorful icons) */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 items-stretch">
           <StatCard
             title="Total Warehouses"
             value={warehouses.length}
             subtitle={`${warehouses.filter(w => w.status === 'active').length} active`}
-            visual={<ActivePulse />}
+            icon={Warehouse}
+            iconTone="warning"
           />
 
           <StatCard
             title="Total Stock Items"
             value={uniqueStockItems.length}
             subtitle={uniqueStockItems.length === 0 ? 'No catalog SKUs' : `${uniqueStockItems.reduce((sum, item) => sum + item.quantity, 0).toLocaleString()} units`}
-            visual={<UsersGraph />}
+            icon={Boxes}
+            iconTone="info"
           />
 
           <StatCard
             title="Total Orders"
             value={filteredOrders.length}
             subtitle={`${filteredOrders.filter(o => o.status === 'pending').length} pending`}
-            visual={<ActivePulse />}
+            icon={ShoppingCart}
+            iconTone="purple"
           />
 
           <StatCard
             title="Inventory Value"
             value={`₹${(uniqueStockItems.reduce((sum, item) => sum + item.totalValue, 0) / 1000).toFixed(1)}K`}
             subtitle={uniqueStockItems.length === 0 ? 'No inventory data' : `Across ${uniqueStockItems.length} items`}
-            visual={<UsersGraph />}
+            icon={PackageCheck}
+            iconTone="success"
           />
         </div>
 

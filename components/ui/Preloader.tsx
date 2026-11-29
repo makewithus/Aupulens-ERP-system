@@ -50,6 +50,8 @@ export interface PreloaderProps {
   className?: string;
   speedMs?: number;
   fullScreen?: boolean;
+  /** Optional promise to await around 94% before completing to 100%, keeping modules warming behind the loader. */
+  waitForReady?: Promise<unknown> | null;
 }
 
 const LOGO_RATIO = 890 / 228;
@@ -59,26 +61,53 @@ export function Preloader({
   showReplay = false,
   steps = DEFAULT_BOOT_STEPS,
   className,
-  speedMs = 25,
+  speedMs = 12,
   fullScreen = true,
+  waitForReady = null,
 }: PreloaderProps) {
   const [p, setP] = useState(0);
+  const [readySettled, setReadySettled] = useState(!waitForReady);
   const reduce = useReducedMotion();
-  const shown = reduce ? 100 : p;
 
   useEffect(() => {
-    if (shown >= 100) {
+    if (!waitForReady) {
+      setReadySettled(true);
+      return;
+    }
+    let active = true;
+    setReadySettled(false);
+    Promise.resolve(waitForReady)
+      .catch(() => {})
+      .finally(() => {
+        if (active) setReadySettled(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [waitForReady]);
+
+  const shown = reduce ? (readySettled ? 100 : 94) : p;
+
+  useEffect(() => {
+    if (shown >= 100 && readySettled) {
       // Pause briefly on 100% so the user clearly sees "Ready 100%" before exiting
       const endTimer = setTimeout(() => {
         if (onComplete) onComplete();
-      }, 500);
+      }, 150);
       return () => clearTimeout(endTimer);
     }
+    if (!readySettled && shown >= 94) {
+      return;
+    }
     const t = setTimeout(() => {
-      setP((prev) => Math.min(100, prev + 1));
+      setP((prev) => {
+        const cap = readySettled ? 100 : 94;
+        const step = readySettled ? (prev >= 90 ? 4 : 2) : 1;
+        return Math.min(cap, prev + step);
+      });
     }, speedMs);
     return () => clearTimeout(t);
-  }, [p, shown, onComplete, speedMs]);
+  }, [p, shown, readySettled, onComplete, speedMs]);
 
   const stepIndex =
     shown >= 100

@@ -137,7 +137,7 @@ export default function IntegrationsPage() {
     >
     <div className="max-w-6xl mx-auto">
       <div className="mb-6">
-        <h1 className="text-2xl font-bold flex items-center gap-2">
+        <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.04em] text-foreground flex items-center gap-2">
           <Plug className="h-6 w-6 text-sky-500" /> Aupulens Connect
         </h1>
         <p className="text-sm text-muted-foreground mt-1">

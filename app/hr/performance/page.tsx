@@ -14,9 +14,11 @@ import { ModularModal } from "@/components/dashboard/ModularModal";
 import {
   Search,
   Star,
+  Users,
+  ClipboardCheck,
+  Clock,
 } from "lucide-react";
 import { StatCard } from "@/components/admin/StatCard";
-import { UsersGraph } from "@/components/admin/graphics/UsersGraph";
 import { WorkflowCard } from "@/components/hr/workflow/WorkflowCard";
 import { useAiPrefill } from "@/lib/hooks/useAiPrefill";
 
@@ -169,32 +171,36 @@ export default function PerformancePage() {
     <>
       <div className="p-4 sm:p-6 lg:p-8 space-y-6 min-w-0 max-w-full">
         <div>
-          <h1 className="text-3xl sm:text-4xl md:text-[56px] font-black tracking-tighter text-primary break-words">Performance Reviews</h1>
+          <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.04em] text-foreground">Performance Reviews</h1>
         </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-stretch">
             <StatCard
               title="Active Employees"
               value={employees.length}
-              visual={<UsersGraph/>}
+              icon={Users}
+              iconTone="info"
             />
 
             <StatCard
               title="Reviews Completed"
               value={reviews.length}
-              visual={<UsersGraph/>}
+              icon={ClipboardCheck}
+              iconTone="success"
             />
 
             <StatCard
               title="Average Rating"
               value={reviews.length > 0 ? (reviews.reduce((acc, r) => acc + r.rating, 0) / reviews.length).toFixed(1) : " "}
-              visual={<UsersGraph/>}
+              icon={Star}
+              iconTone="warning"
             />
 
             <StatCard
               title="Pending Reviews"
               value={employees.length - reviews.length}
-              visual={<UsersGraph/>}
+              icon={Clock}
+              iconTone={employees.length - reviews.length > 0 ? "purple" : "muted"}
             />
           </div>
 

@@ -337,7 +337,7 @@ export default function MasterAdminPage() {
         {/* Header Section */}
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
           <div className="space-y-1">
-            <h1 className="text-4xl font-black uppercase tracking-tighter text-primary">
+            <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.04em] text-foreground">
               System Control
             </h1>
             <p className="text-sm font-bold text-muted-foreground uppercase opacity-60 tracking-wider">

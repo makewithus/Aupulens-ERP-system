@@ -122,7 +122,7 @@ export default function TransactionLockingPage() {
         <AccountingSubNav />
 
         <div className="flex justify-between items-center">
-          <h1 className="text-2xl font-bold">Transaction Locking</h1>
+          <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.04em] text-foreground">Transaction Locking</h1>
           <div className="flex items-center gap-3">
             <span className="text-xs bg-muted text-muted-foreground px-3 py-1.5 rounded-full">
               Restrict transaction locking with negative stock&nbsp;&nbsp;

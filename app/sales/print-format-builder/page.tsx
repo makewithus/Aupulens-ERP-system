@@ -137,7 +137,7 @@ export default function PrintFormatBuilder() {
     <div className="max-w-6xl mx-auto p-6">
       <div className="flex items-center justify-between mb-8">
         <div>
-          <h1 className="text-4xl md:text-[56px] font-black tracking-tighter text-primary flex items-center gap-3"><Palette className="h-8 w-8 text-muted-foreground/60" /> Print-Format Builder</h1>
+          <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.04em] text-foreground flex items-center gap-3"><Palette className="h-8 w-8 text-muted-foreground/60" /> Print-Format Builder</h1>
           <p className="text-sm text-muted-foreground mt-1">Customize your invoice print format with a live preview, then save.</p>
         </div>
         <Link href="/sales/invoices/templates" className="font-mono text-[11px] uppercase tracking-wider text-primary hover:underline">Template gallery</Link>

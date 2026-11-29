@@ -16,7 +16,7 @@ export default function ReportingCenterPage() {
     <div className="p-6 max-w-7xl mx-auto space-y-6">
       <div className="flex justify-between items-center">
         <div>
-          <h1 className="text-3xl font-bold flex items-center gap-2">
+          <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.04em] text-foreground flex items-center gap-2">
             <FileSpreadsheet className="w-8 h-8 text-green-500" />
             Enterprise Reporting Center
           </h1>

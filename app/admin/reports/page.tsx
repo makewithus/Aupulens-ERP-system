@@ -293,7 +293,7 @@ export default function ReportsPage() {
       <div className="space-y-6">
         {/* Header */}
         <div className="space-y-1">
-          <h1 className="text-4xl font-black uppercase tracking-tighter text-primary">
+          <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.04em] text-foreground">
             Business Reports
           </h1>
         </div>
@@ -423,7 +423,7 @@ export default function ReportsPage() {
                   <div className="p-8 border-b-2 print:pb-6">
                     <div className="flex justify-between items-start">
                       <div>
-                        <h1 className="text-3xl font-black tracking-tight text-foreground">
+                        <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.04em] text-foreground">
                           Aupulens ERP
                         </h1>
                         <p className="text-sm font-bold text-muted-foreground uppercase mt-1">
