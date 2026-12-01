@@ -277,28 +277,31 @@ export function DashboardHeader({
 
   const visibleModules = useMemo(() => {
     if (!shouldFilterModules) return MODULES;
-    if (!enabledModulesLoaded || !enabledModules) return MODULES;
-    const filtered = MODULES.filter((module) => enabledModules.includes(moduleEntitlementKey(module)));
-    return filtered.length ? filtered : MODULES;
-  }, [enabledModules, enabledModulesLoaded, pathname, shouldFilterModules]);
+    if (!enabledModulesLoaded) return [];
+    if (!enabledModules || enabledModules.length === 0) return MODULES;
+    return MODULES.filter((module) => enabledModules.includes(moduleEntitlementKey(module)));
+  }, [enabledModules, enabledModulesLoaded, shouldFilterModules]);
 
   const visibleMasterModules = useMemo(() => {
     if (!shouldFilterModules) return MASTER_MODULES;
-    if (!enabledModulesLoaded || !enabledModules) return MASTER_MODULES;
-    const filtered = MASTER_MODULES.filter((module) => enabledModules.includes(moduleEntitlementKey(module)));
-    return filtered.length ? filtered : MASTER_MODULES;
-  }, [enabledModules, enabledModulesLoaded, pathname, shouldFilterModules]);
+    if (!enabledModulesLoaded) return [];
+    if (!enabledModules || enabledModules.length === 0) return MASTER_MODULES;
+    return MASTER_MODULES.filter((module) => enabledModules.includes(moduleEntitlementKey(module)));
+  }, [enabledModules, enabledModulesLoaded, shouldFilterModules]);
 
   // Initialize preview module based on dashboardTitle or pathname
   useEffect(() => {
     if (activeUserRole === "master-admin" || activeUserRole === "admin") {
-      const availableModules = visibleMasterModules.length ? visibleMasterModules : MASTER_MODULES;
-      const currentMod = availableModules.find(
+      if (visibleMasterModules.length === 0) {
+        setPreviewModuleId(null);
+        return;
+      }
+      const currentMod = visibleMasterModules.find(
         (m) =>
           dashboardTitle?.toLowerCase().includes(m.id) ||
           pathname.includes(`/${m.id}`),
       );
-      setPreviewModuleId(currentMod?.id || availableModules[0]?.id || "sales");
+      setPreviewModuleId(currentMod?.id || visibleMasterModules[0]?.id || null);
     }
   }, [activeUserRole, dashboardTitle, pathname, visibleMasterModules]);
 
@@ -334,11 +337,16 @@ export function DashboardHeader({
 
   useEffect(() => {
     if (!activeUserRole) return;
+    if (shouldFilterModules && !enabledModulesLoaded) return;
     const timer = window.setTimeout(() => {
-      void warmupWorkspace({ role: activeUserRole, router });
+      void warmupWorkspace({
+        role: activeUserRole,
+        router,
+        enabledModules: shouldFilterModules ? enabledModules : undefined,
+      });
     }, 300);
     return () => window.clearTimeout(timer);
-  }, [activeUserRole, router]);
+  }, [activeUserRole, enabledModules, enabledModulesLoaded, router, shouldFilterModules]);
 
   return (
     <header
@@ -566,7 +574,8 @@ export function DashboardHeader({
           <div className="mb-3 sm:hidden">
             <WorkspaceSwitcher mobileFullWidth />
           </div>
-          {(activeUserRole === "master-admin" || activeUserRole === "admin") && (
+          {(activeUserRole === "master-admin" || activeUserRole === "admin") &&
+            visibleMasterModules.length > 0 && (
             <div className="mb-4 pb-4 border-b border-border/50">
               <div className="text-xs text-muted-foreground uppercase tracking-widest mb-2 px-2">
                 Modules

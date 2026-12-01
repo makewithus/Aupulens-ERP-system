@@ -462,5 +462,10 @@ describe("Client fix #11: Borderless UserNav trigger click state & real module w
     const mfgDashSrc = readSource("app/manufacturing/dashboard/page.tsx");
     expect(mfgDashSrc).toContain("lg:grid-cols-3");
     expect(mfgDashSrc).not.toContain("lg:grid-cols-5");
+
+    const headerSrc = readSource("components/dashboard/DashboardHeader.tsx");
+    expect(headerSrc).not.toContain("return filtered.length ? filtered : MODULES;");
+    expect(headerSrc).not.toContain("return filtered.length ? filtered : MASTER_MODULES;");
+    expect(headerSrc).toContain("if (!enabledModules || enabledModules.length === 0) return MODULES;");
   });
 });

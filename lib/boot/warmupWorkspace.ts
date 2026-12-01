@@ -156,12 +156,14 @@ export function warmupWorkspace({
   callbackUrl,
   maxWaitMs = 15000,
   onProgress,
+  enabledModules,
 }: {
   role?: string | null;
   router?: RouterPrefetchLike | null;
   callbackUrl?: string | null;
   maxWaitMs?: number;
   onProgress?: (percent: number) => void;
+  enabledModules?: string[] | null;
 }): Promise<void> {
   if (typeof window === "undefined") {
     onProgress?.(100);
@@ -169,9 +171,19 @@ export function warmupWorkspace({
   }
 
   const normalizedRole = (role || "admin").toLowerCase();
-  const permitted = ROLE_MODULES[normalizedRole] || ROLE_MODULES.admin;
+  const basePermitted = ROLE_MODULES[normalizedRole] || ROLE_MODULES.admin;
+  const permitted =
+    enabledModules && enabledModules.length > 0
+      ? basePermitted.filter((mod) =>
+          enabledModules.some(
+            (enabled) =>
+              enabled === mod || (enabled === "projects" && mod === "project"),
+          ),
+        )
+      : basePermitted;
+  const effectivePermitted = permitted.length > 0 ? permitted : ["admin"];
   const resolvedTarget = callbackUrl || getDefaultDashboardForRole(normalizedRole);
-  const landingKey = resolveLandingModuleKey(resolvedTarget, permitted);
+  const landingKey = resolveLandingModuleKey(resolvedTarget, effectivePermitted);
 
   // Prefetch the landing route immediately, plus secondary module bundles
   try {
@@ -189,7 +201,7 @@ export function warmupWorkspace({
     landingTarget.apis.forEach((api) => criticalApiSet.add(api));
   }
 
-  for (const moduleKey of permitted) {
+  for (const moduleKey of effectivePermitted) {
     const target = MODULE_WARM_TARGETS[moduleKey];
     if (!target) continue;
     for (const route of target.routes) {
