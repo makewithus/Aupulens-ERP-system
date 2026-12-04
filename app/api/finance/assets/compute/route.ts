@@ -8,6 +8,7 @@ import { DOCUMENT_STATUS, VOUCHER_TYPE } from "@/lib/constants/statuses";
 import { createPostedJournalEntry } from "@/lib/accounting/posting";
 import { escapeRegex } from "@/lib/utils/regex";
 import { computeMonthlyDepreciation } from "@/lib/accounting/depreciation";
+import { ensureAccumulatedDepreciationAccount } from "@/lib/accounting/accumulatedDepreciation";
 import { assertTransactionNotLocked, TransactionLockError } from "@/lib/accounting/transactionLock";
 
 export async function POST(req: NextRequest) {
@@ -24,7 +25,8 @@ export async function POST(req: NextRequest) {
     await dbConnect();
 
     const asset = await Asset.findOne({ _id: assetId, tenantId });
-    if (!asset || asset.status !== DOCUMENT_STATUS.POSTED) {
+    // The Fixed Assets screen confirms an asset as "running"; older records use "posted".
+    if (!asset || (String(asset.status) !== "running" && asset.status !== DOCUMENT_STATUS.POSTED)) {
       return NextResponse.json(
         { error: "Asset not found or not in posted/running state" },
         { status: 404 },
@@ -45,6 +47,9 @@ export async function POST(req: NextRequest) {
       }
       throw lockError;
     }
+
+    // Credit a contra account so the asset's cost (gross block) stays intact.
+    const accumulatedAccountId = await ensureAccumulatedDepreciationAccount(tenantId, asset.accounts.assetAccountId);
 
     // Create a Journal Entry for this month's depreciation
     const baseName = `DEP/${asset.name}/${new Date().toISOString().slice(0, 7)}`;
@@ -78,7 +83,7 @@ export async function POST(req: NextRequest) {
           credit: 0,
         },
         {
-          accountId: asset.accounts.assetAccountId,
+          accountId: accumulatedAccountId,
           label: `Depreciation for ${asset.name}`,
           debit: 0,
           credit: monthlyDepreciation,

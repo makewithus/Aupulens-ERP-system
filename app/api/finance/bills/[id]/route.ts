@@ -57,10 +57,18 @@ async function ensureBillPostingJournal(
 
   for (const line of currentBill.invoiceLines || []) {
     if (line.accountId) continue;
-    const expenseAccount = await Account.findOne({
-      tenantId,
-      account_type: "expense",
-    });
+    const product = line.productId
+      ? await Product.findOne({ _id: line.productId, tenantId }).select("tab_accounting").lean() as any
+      : null;
+    const productExpenseId = product?.tab_accounting?.cost_and_revenue?.property_account_expense_id;
+    const productExpense = productExpenseId
+      ? await Account.findOne({ _id: productExpenseId, tenantId, isActive: { $ne: false } }).select("_id")
+      : null;
+    const expenseFilter = { tenantId, account_type: "expense", isActive: { $ne: false } };
+    const expenseAccount = productExpense
+      // Mongo sorts a missing code first, so look among coded accounts before any other.
+      || await Account.findOne({ ...expenseFilter, code: { $type: "string" } }).sort({ code: 1, _id: 1 })
+      || await Account.findOne(expenseFilter).sort({ _id: 1 });
     if (!expenseAccount) {
       throw new Error(
         `Line account missing for ${line.name || "bill line"}. Configure an expense account first.`,

@@ -125,7 +125,7 @@ export function generate365DailyData(
     result.push({
       date: curDate.toISOString().split("T")[0],
       value: val,
-      label: curDate.toLocaleDateString("en-US", {
+      label: curDate.toLocaleDateString("en-IN", {
         month: "short",
         day: "numeric",
         year: "numeric",
@@ -148,7 +148,7 @@ export function generateZeroDailyData(totalDays = 90): DailyDataPoint[] {
     result.push({
       date: curDate.toISOString().split("T")[0],
       value: 0,
-      label: curDate.toLocaleDateString("en-US", {
+      label: curDate.toLocaleDateString("en-IN", {
         month: "short",
         day: "numeric",
         year: "numeric",

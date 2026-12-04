@@ -110,7 +110,7 @@ export function generate730HistoricalData(
       high: noiseHigh,
       low: noiseLow,
       close: finalVal,
-      label: curDate.toLocaleDateString("en-US", { month: "short", day: "numeric" }),
+      label: curDate.toLocaleDateString("en-IN", { month: "short", day: "numeric" }),
     });
   }
 
@@ -133,7 +133,7 @@ export function generateZeroHistoricalData(days = 90): LineDataPoint[] {
       high: 0,
       low: 0,
       close: 0,
-      label: curDate.toLocaleDateString("en-US", { month: "short", day: "numeric" }),
+      label: curDate.toLocaleDateString("en-IN", { month: "short", day: "numeric" }),
     });
   }
   return result;
@@ -215,7 +215,7 @@ export function expandSparseToDailyTimeline(
           high: Math.round(val * 1.015),
           low: Math.round(val * 0.985),
           close: val,
-          label: validHistDate.toLocaleDateString("en-US", { month: "short", day: "numeric" }),
+          label: validHistDate.toLocaleDateString("en-IN", { month: "short", day: "numeric" }),
         });
       }
       return [...prepended, ...formatted];
@@ -261,7 +261,7 @@ export function expandSparseToDailyTimeline(
       high: Math.round(val * 1.015),
       low: Math.round(val * 0.985),
       close: val,
-      label: curDate.toLocaleDateString("en-US", { month: "short", day: "numeric" }),
+      label: curDate.toLocaleDateString("en-IN", { month: "short", day: "numeric" }),
     });
   }
 
@@ -297,7 +297,7 @@ export function expandSparseToDailyTimeline(
         high: Math.round(finalVal * 1.015),
         low: Math.round(finalVal * 0.985),
         close: finalVal,
-        label: curDate.toLocaleDateString("en-US", { month: "short", day: "numeric" }),
+        label: curDate.toLocaleDateString("en-IN", { month: "short", day: "numeric" }),
       });
     }
   }

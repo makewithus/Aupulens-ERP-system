@@ -171,7 +171,8 @@ export const ai10FixedAsset: WorkflowDefinition<Ai10Raw, Ai10Extracted, Ai10Prop
         assetActive: asset?.status === DOCUMENT_STATUS.POSTED,
         duePeriods,
         schedule: { debitAccountId: String(schedule.debitAccountId), creditAccountId: String(schedule.creditAccountId) },
-        assetAccountId: String(schedule.creditAccountId),
+        // Schedules made before the contra account credit accumulated depreciation, not the asset account.
+        assetAccountId: String(asset?.accounts?.assetAccountId ?? schedule.creditAccountId),
         fullyDepreciatedButActive,
       };
     }

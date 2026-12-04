@@ -1,4 +1,5 @@
 import connectDB from "@/lib/db";
+import { ensureAccumulatedDepreciationAccount } from "@/lib/accounting/accumulatedDepreciation";
 import mongoose from "mongoose";
 import AiSchedule, { AI_SCHEDULE_STATUS, AI_SCHEDULE_PERIOD_STATUS, type AiScheduleType, type AiScheduleFrequency } from "@/models/ai/AiSchedule";
 import Asset from "@/models/finance/Asset";
@@ -187,7 +188,7 @@ async function draftDepreciationScheduleHandler(args: DraftDepreciationScheduleA
     totalAmount: totalDepreciable,
     currency: "INR",
     debitAccountId: asset.accounts.depreciationAccountId,
-    creditAccountId: asset.accounts.assetAccountId,
+    creditAccountId: await ensureAccumulatedDepreciationAccount(args.tenantId, asset.accounts.assetAccountId),
     basis: "stated",
     periods,
     recognisedToDate: 0,

@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { accumulatedDepreciationAccountIds } from "@/lib/accounting/accumulatedDepreciation";
 import Asset from "@/models/finance/Asset";
 import JournalEntry from "@/models/finance/JournalEntry";
 import AiSchedule, { AI_SCHEDULE_TYPE } from "@/models/ai/AiSchedule";
@@ -50,10 +51,12 @@ export async function computeAssetRegisterToGl(tenantId: string, assetAccountId:
   const registerAccumulatedDepreciation = roundCurrency(schedules.reduce((sum, s) => sum + (s.recognisedToDate ?? 0), 0));
   const registerNbv = roundCurrency(registerCost - registerAccumulatedDepreciation);
 
+  const contraIds = await accumulatedDepreciationAccountIds(tenantId, assetAccountId);
   const rows = await JournalEntry.aggregate([
     { $match: { tenantId, status: DOCUMENT_STATUS.POSTED } },
     { $unwind: "$lineIds" },
-    { $match: { "lineIds.accountId": new mongoose.Types.ObjectId(assetAccountId) } },
+    // Gross block plus its accumulated depreciation (contra) account = the GL net book value.
+    { $match: { "lineIds.accountId": { $in: [new mongoose.Types.ObjectId(assetAccountId), ...contraIds] } } },
     { $group: { _id: null, debit: { $sum: "$lineIds.debit" }, credit: { $sum: "$lineIds.credit" } } },
   ]);
   const glBalance = rows[0] ? roundCurrency(rows[0].debit - rows[0].credit) : 0;
