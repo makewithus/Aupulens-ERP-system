@@ -45,6 +45,34 @@ export async function POST(request: Request) {
     return NextResponse.json({ success: false, message: "Invalid credentials." }, { status: 401 });
   }
 
+  // Verify the password BEFORE revealing account status or lockout state on failed
+  // attempts so an unauthenticated caller cannot enumerate suspended/locked emails.
+  const passwordValid = await bcrypt.compare(password, admin.passwordHash);
+  if (!passwordValid) {
+    const now = new Date();
+    const expiredLock = Boolean(admin.lockedUntil && admin.lockedUntil.getTime() <= now.getTime());
+    const updated = expiredLock
+      ? await AdminUser.findOneAndUpdate(
+          { _id: admin._id },
+          { $set: { failedLoginCount: 1 }, $unset: { lockedUntil: "" } },
+          { new: true },
+        )
+      : await AdminUser.findOneAndUpdate(
+          { _id: admin._id },
+          { $inc: { failedLoginCount: 1 } },
+          { new: true },
+        );
+
+    const nextCount = updated?.failedLoginCount ?? admin.failedLoginCount + 1;
+    if (nextCount >= MAX_FAILED_ATTEMPTS && (!updated?.lockedUntil || updated.lockedUntil.getTime() <= now.getTime())) {
+      const lockUntil = new Date(now.getTime() + LOCKOUT_MINUTES * 60 * 1000);
+      await AdminUser.updateOne({ _id: admin._id }, { $set: { lockedUntil: lockUntil } });
+    }
+
+    await Promise.all([auditFailure("bad_password"), checkFailedLoginSpike(email, nextCount)]);
+    return NextResponse.json({ success: false, message: "Invalid credentials." }, { status: 401 });
+  }
+
   if (admin.status !== ADMIN_USER_STATUS.ACTIVE) {
     await auditFailure("account_not_active");
     return NextResponse.json({ success: false, message: "This admin account is not active." }, { status: 403 });
@@ -58,25 +86,10 @@ export async function POST(request: Request) {
     );
   }
 
-  const passwordValid = await bcrypt.compare(password, admin.passwordHash);
-  if (!passwordValid) {
-    admin.failedLoginCount += 1;
-    if (admin.failedLoginCount >= MAX_FAILED_ATTEMPTS) {
-      admin.lockedUntil = new Date(Date.now() + LOCKOUT_MINUTES * 60 * 1000);
-    }
-    // Phase 12 performance fix: three independent writes (AdminUser,
-    // PlatformAuditLog, PlatformAlert) that ran sequentially — still all
-    // awaited before responding (this is security state, not safe to make
-    // truly fire-and-forget in a serverless function that may freeze once
-    // the response is sent), just no longer paying three round trips
-    // back-to-back against a remote database.
-    await Promise.all([admin.save(), auditFailure("bad_password"), checkFailedLoginSpike(email, admin.failedLoginCount)]);
-    return NextResponse.json({ success: false, message: "Invalid credentials." }, { status: 401 });
-  }
-
-  admin.failedLoginCount = 0;
-  admin.lockedUntil = undefined;
-  await Promise.all([admin.save(), checkFailedLoginSpike(email, 0)]);
+  await Promise.all([
+    AdminUser.updateOne({ _id: admin._id }, { $set: { failedLoginCount: 0 }, $unset: { lockedUntil: "" } }),
+    checkFailedLoginSpike(email, 0),
+  ]);
 
   // MFA is mandatory (source doc §25) — every path from here requires it,
   // either completing a challenge (already enrolled) or enrolling now.

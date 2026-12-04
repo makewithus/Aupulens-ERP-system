@@ -1,23 +1,29 @@
 import { isReservedSubdomain } from "@/lib/tenant/reservedSubdomains";
 import { NextRequest, NextResponse } from "next/server";
-import { auth } from "@/auth";
 import connectDB from "@/lib/db";
 import Organization from "@/models/admin/Organization";
+import { isValidSubdomainSlug, normalizeSubdomainSlug } from "@/lib/tenant/host";
+import { requireMasterAdminSession } from "@/lib/tenant/masterAdminAuth";
 
 export async function GET(req: NextRequest) {
   try {
-    const session = await auth();
-
-    if (!session || session.user.role !== "master-admin") {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
+    const authResult = await requireMasterAdminSession(req);
+    if (authResult.errorResponse) return authResult.errorResponse;
 
     const { searchParams } = new URL(req.url);
-    const subdomain = searchParams.get("subdomain");
+    const rawSubdomain = searchParams.get("subdomain");
 
-    if (!subdomain) {
+    if (!rawSubdomain) {
       return NextResponse.json(
         { error: "Subdomain is required" },
+        { status: 400 },
+      );
+    }
+
+    const normalized = normalizeSubdomainSlug(rawSubdomain);
+    if (!isValidSubdomainSlug(normalized)) {
+      return NextResponse.json(
+        { error: "Subdomain must be a valid DNS-safe slug (lowercase letters, digits, hyphens)" },
         { status: 400 },
       );
     }
@@ -25,23 +31,22 @@ export async function GET(req: NextRequest) {
     await connectDB();
 
     const existingOrg = await Organization.findOne({
-          subdomain: subdomain.toLowerCase(),
-        }).lean();
-    const isAvailable = !existingOrg && !isReservedSubdomain(subdomain);
+      subdomain: normalized,
+    }).lean();
+    const isAvailable = !existingOrg && !isReservedSubdomain(normalized);
 
-    let suggestions: string[] = [];
+    const suggestions: string[] = [];
     if (!isAvailable) {
-      // Generate 3 suggestions
-      const base = subdomain.toLowerCase();
       const options = [
-        `${base}erp`,
-        `${base}-cloud`,
-        `${base}-official`,
-        `${base}123`,
-        `${base}-hq`,
+        `${normalized}erp`,
+        `${normalized}-cloud`,
+        `${normalized}-official`,
+        `${normalized}123`,
+        `${normalized}-hq`,
       ];
 
       for (const opt of options) {
+        if (!isValidSubdomainSlug(opt) || isReservedSubdomain(opt)) continue;
         const taken = await Organization.findOne({ subdomain: opt }).lean();
         if (!taken) {
           suggestions.push(opt);

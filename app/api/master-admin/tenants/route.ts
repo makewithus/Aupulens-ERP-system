@@ -1,34 +1,34 @@
 import { NextRequest, NextResponse } from "next/server";
-import { auth } from "@/auth";
 import connectDB from "@/lib/db";
 import Organization from "@/models/admin/Organization";
 import User from "@/models/auth/User";
 import bcrypt from "bcryptjs";
-import { ENTITY_STATUS } from "@/lib/constants/statuses";
+import {
+  ENTITY_STATUS,
+  ORGANIZATION_STATUS,
+  PLATFORM_EVENT_CATEGORY,
+  PLATFORM_EVENT_TYPE,
+  PLATFORM_SEVERITY,
+} from "@/lib/constants/statuses";
 import { buildTenantUrl } from "@/lib/config";
 import { Types } from "mongoose";
-
-function normalizeSubdomain(value: string): string {
-  return value.trim().toLowerCase();
-}
-
-function isValidSubdomain(value: string): boolean {
-  return /^[a-z0-9](?:[a-z0-9-]{1,61}[a-z0-9])$/.test(value);
-}
-
 import { isReservedSubdomain } from "@/lib/tenant/reservedSubdomains";
+import { isValidSubdomainSlug, normalizeSubdomainSlug } from "@/lib/tenant/host";
+import { requireMasterAdminSession } from "@/lib/tenant/masterAdminAuth";
+import { emitPlatformAuditEvent } from "@/lib/platform/audit/emit";
+
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export async function GET(req: NextRequest) {
   try {
-    const session = await auth();
+    const authResult = await requireMasterAdminSession(req);
+    if (authResult.errorResponse) return authResult.errorResponse;
 
-    if (!session || session.user.role !== "master-admin") {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
-
+    await connectDB();
     const organizations = await Organization.find()
-          .populate("ownerUserId", "email name phone")
-          .sort({ createdAt: -1 }).lean();
+      .populate("ownerUserId", "email name phone")
+      .sort({ createdAt: -1 })
+      .lean();
 
     return NextResponse.json({ organizations }, { status: 200 });
   } catch (error: unknown) {
@@ -42,25 +42,41 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    const session = await auth();
+    const authResult = await requireMasterAdminSession(req);
+    if (authResult.errorResponse) return authResult.errorResponse;
+    const actor = authResult.actor!;
 
-    if (!session || session.user.role !== "master-admin") {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    const body = await req.json().catch(() => null);
+    if (!body || typeof body !== "object") {
+      return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
     }
 
-    const { name, subdomain, ownerEmail, ownerPassword } = await req.json();
+    const name = typeof body.name === "string" ? body.name.trim() : "";
+    const rawSubdomain = typeof body.subdomain === "string" ? body.subdomain : "";
+    const ownerEmail = typeof body.ownerEmail === "string" ? body.ownerEmail.trim().toLowerCase() : "";
+    const ownerPassword = typeof body.ownerPassword === "string" ? body.ownerPassword : "";
 
-    if (!name || !subdomain || !ownerEmail || !ownerPassword) {
+    if (!name || !rawSubdomain || !ownerEmail || !ownerPassword) {
       return NextResponse.json(
         { error: "Name, subdomain, owner email, and password are required" },
         { status: 400 },
       );
     }
+    if (!EMAIL_PATTERN.test(ownerEmail)) {
+      return NextResponse.json(
+        { error: "Please provide a valid owner email address" },
+        { status: 400 },
+      );
+    }
+    if (ownerPassword.length < 8) {
+      return NextResponse.json(
+        { error: "Owner password must be at least 8 characters" },
+        { status: 400 },
+      );
+    }
 
-    const normalizedSubdomain = normalizeSubdomain(subdomain);
-    const normalizedOwnerEmail = String(ownerEmail).trim().toLowerCase();
-
-    if (!isValidSubdomain(normalizedSubdomain) || isReservedSubdomain(normalizedSubdomain)) {
+    const normalizedSubdomain = normalizeSubdomainSlug(rawSubdomain);
+    if (!isValidSubdomainSlug(normalizedSubdomain) || isReservedSubdomain(normalizedSubdomain)) {
       return NextResponse.json(
         { error: "Subdomain must be a valid DNS-safe slug and not a reserved name" },
         { status: 400 },
@@ -69,7 +85,6 @@ export async function POST(req: NextRequest) {
 
     await connectDB();
 
-    // Check if subdomain is already taken
     const existingOrg = await Organization.findOne({
       subdomain: normalizedSubdomain,
     });
@@ -82,7 +97,7 @@ export async function POST(req: NextRequest) {
 
     const existingOwner = await User.findOne({
       tenantId: normalizedSubdomain,
-      email: normalizedOwnerEmail,
+      email: ownerEmail,
     });
     if (existingOwner) {
       return NextResponse.json(
@@ -91,33 +106,47 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Create organization
-    // Using a temporary ownerUserId which will be updated
     const temporaryOwnerUserId = new Types.ObjectId();
     const organization = await Organization.create({
       name,
       subdomain: normalizedSubdomain,
+      status: ORGANIZATION_STATUS.ACTIVE,
       ownerUserId: temporaryOwnerUserId,
     });
 
-    // Hash owner password
-    const hashedPassword = await bcrypt.hash(ownerPassword, 12);
+    try {
+      const hashedPassword = await bcrypt.hash(ownerPassword, 12);
+      const ownerUser = await User.create({
+        name: `${name} Admin`,
+        email: ownerEmail,
+        phone: "0000000000",
+        password: hashedPassword,
+        role: "admin",
+        status: ENTITY_STATUS.ACTIVE,
+        tenantId: normalizedSubdomain,
+      });
 
-    // Create owner user in the new organization
-    // Using SUBDOMAIN as tenantId as requested
-    const ownerUser = await User.create({
-      name: `${name} Admin`,
-      email: normalizedOwnerEmail,
-      phone: "0000000000",
-      password: hashedPassword,
-      role: "admin",
-      status: ENTITY_STATUS.ACTIVE,
+      organization.ownerUserId = ownerUser._id as any;
+      await organization.save();
+    } catch (innerErr) {
+      await Organization.findByIdAndDelete(organization._id).catch(() => {});
+      await User.deleteMany({ tenantId: normalizedSubdomain, email: ownerEmail }).catch(() => {});
+      throw innerErr;
+    }
+
+    await emitPlatformAuditEvent({
+      actor,
       tenantId: normalizedSubdomain,
+      eventCategory: PLATFORM_EVENT_CATEGORY.ORGANISATION,
+      eventType: PLATFORM_EVENT_TYPE.ORGANIZATION_CREATED,
+      severity: PLATFORM_SEVERITY.INFO,
+      entityType: "Organization",
+      entityId: String(organization._id),
+      ipAddress: actor.ip,
+      userAgent: actor.userAgent,
+      newValue: { name: organization.name, subdomain: organization.subdomain },
+      metadata: { source: "master_admin" },
     });
-
-    // Update organization with actual owner user ID
-    organization.ownerUserId = ownerUser._id as any;
-    await organization.save();
 
     return NextResponse.json(
       {

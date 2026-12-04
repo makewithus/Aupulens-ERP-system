@@ -1,3 +1,4 @@
+import mongoose from "mongoose";
 import connectDB from "@/lib/db";
 import AdminSession from "@/models/platform/AdminSession";
 import AdminUser from "@/models/platform/AdminUser";
@@ -34,20 +35,33 @@ export async function listAdminSessions(actor: AdminActor, reason: string, query
   await requireCapability(actor, ADMIN_CAPABILITY.VIEW_ADMIN_USERS);
   await connectDB();
 
-  const sessions = await AdminSession.find({}).sort({ createdAt: -1 }).limit(200).lean();
+  let sessions;
+  let adminById: Map<string, any>;
+
+  if (query?.role || query?.search) {
+    const adminFilter: any = {};
+    if (query.role) adminFilter.role = query.role;
+    if (query.search) {
+      const escaped = query.search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      adminFilter.$or = [
+        { name: { $regex: escaped, $options: "i" } },
+        { email: { $regex: escaped, $options: "i" } },
+      ];
+    }
+    const matchingAdmins = await AdminUser.find(adminFilter).select("name email role").lean();
+    adminById = new Map(matchingAdmins.map((a) => [String(a._id), a]));
+    const matchingIds = matchingAdmins.map((a) => a._id);
+    sessions = matchingIds.length
+      ? await AdminSession.find({ adminUserId: { $in: matchingIds } }).sort({ createdAt: -1 }).limit(200).lean()
+      : [];
+  } else {
+    sessions = await AdminSession.find({}).sort({ createdAt: -1 }).limit(200).lean();
+    const adminIds = Array.from(new Set(sessions.map((s) => String(s.adminUserId))));
+    const admins = await AdminUser.find({ _id: { $in: adminIds } }).select("name email role").lean();
+    adminById = new Map(admins.map((a) => [String(a._id), a]));
+  }
+
   const adminIds = Array.from(new Set(sessions.map((s) => String(s.adminUserId))));
-  const adminFilter: any = { _id: { $in: adminIds } };
-  if (query?.role) {
-    adminFilter.role = query.role;
-  }
-  if (query?.search) {
-    adminFilter.$or = [
-      { name: { $regex: query.search, $options: "i" } },
-      { email: { $regex: query.search, $options: "i" } },
-    ];
-  }
-  const admins = await AdminUser.find(adminFilter).select("name email role").lean();
-  const adminById = new Map(admins.map((a) => [String(a._id), a]));
 
   // All sessions per admin, oldest first, so "has this IP appeared in an
   // earlier session" is a simple prefix scan rather than a second query per row.
@@ -115,13 +129,19 @@ export async function listAdminSessions(actor: AdminActor, reason: string, query
  */
 export async function revokeAdminSessionAsAdmin(actor: AdminActor, sessionId: string, reason: string): Promise<void> {
   await requireCapability(actor, ADMIN_CAPABILITY.MANAGE_ADMIN_USERS);
-  if (!reason || !reason.trim()) {
+  if (typeof reason !== "string" || !reason.trim()) {
     throw new AdminSessionActionError("A reason is required to revoke a session.", 400);
+  }
+  if (!mongoose.isValidObjectId(sessionId)) {
+    throw new AdminSessionActionError("Invalid session ID.", 400);
   }
   await connectDB();
   const session = await AdminSession.findById(sessionId);
   if (!session) {
     throw new AdminSessionActionError("Session not found.", 404);
+  }
+  if (session.revokedAt) {
+    throw new AdminSessionActionError("Session is already revoked.", 409);
   }
   await revokeAdminSession(session.jti, reason);
 

@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
@@ -37,30 +38,42 @@ interface AuditLogRow {
 
 const PAGE_SIZE = 50;
 
-export default function PlatformAuditLogsPage() {
+function AuditLogsContent() {
+  const searchParams = useSearchParams();
+  const initialTenantId = searchParams.get("tenantId") ?? "";
+
   const [rows, setRows] = useState<AuditLogRow[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
-  const [tenantId, setTenantId] = useState("");
+  const [tenantId, setTenantId] = useState(initialTenantId);
   const [eventCategory, setEventCategory] = useState("all");
   const [severity, setSeverity] = useState("all");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  useEffect(() => {
+    const paramTenant = searchParams.get("tenantId") ?? "";
+    if (paramTenant) {
+      setTenantId(paramTenant);
+      setPage(1);
+    }
+  }, [searchParams]);
+
   const load = useCallback(async () => {
     setLoading(true);
+    setError(null);
     const params = new URLSearchParams({ page: String(page), pageSize: String(PAGE_SIZE) });
     if (tenantId) params.set("tenantId", tenantId);
     if (eventCategory !== "all") params.set("eventCategory", eventCategory);
     if (severity !== "all") params.set("severity", severity);
     try {
       const res = await fetch(`/api/platform/audit-logs?${params}`);
-      const body = await res.json();
-      if (body.success) {
+      const body = await res.json().catch(() => null);
+      if (body?.success) {
         setRows(body.data.rows);
         setTotal(body.data.total);
       } else {
-        setError(body.message ?? "Failed to load audit logs.");
+        setError(body?.message ?? "Failed to load audit logs.");
       }
     } catch {
       setError("Failed to load audit logs.");
@@ -172,5 +185,13 @@ export default function PlatformAuditLogsPage() {
         </div>
       </div>
     </div>
+  );
+}
+
+export default function PlatformAuditLogsPage() {
+  return (
+    <Suspense fallback={<div className="text-sm text-neutral-500">Loading…</div>}>
+      <AuditLogsContent />
+    </Suspense>
   );
 }

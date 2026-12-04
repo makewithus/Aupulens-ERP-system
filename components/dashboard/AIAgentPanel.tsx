@@ -92,10 +92,10 @@ export function AIAgentPanel() {
       prev.map((m) =>
         m.id === loadingMsg.id
           ? {
-              ...m,
-              content:
-                "This is a demo response. AI integration will be connected soon. I can help you analyze revenue, track invoices, monitor inventory and much more!",
-            }
+            ...m,
+            content:
+              "This is a demo response. AI integration will be connected soon. I can help you analyze revenue, track invoices, monitor inventory and much more!",
+          }
           : m
       )
     );

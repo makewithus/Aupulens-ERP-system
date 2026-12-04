@@ -76,6 +76,7 @@ export type LoginChallengePurpose = "mfa" | "mfa_setup";
 interface LoginChallengePayload {
   sub: string;
   purpose: LoginChallengePurpose;
+  jti?: string;
 }
 
 const LOGIN_CHALLENGE_TTL_SECONDS = 5 * 60;
@@ -88,7 +89,7 @@ export async function signLoginChallenge(
   purpose: LoginChallengePurpose,
 ): Promise<string> {
   const secret = getAdminSessionSecret();
-  return new SignJWT({ sub: adminUserId, purpose } satisfies LoginChallengePayload)
+  return new SignJWT({ sub: adminUserId, purpose, jti: crypto.randomUUID() } satisfies LoginChallengePayload)
     .setProtectedHeader({ alg: "HS256" })
     .setIssuedAt()
     .setExpirationTime(Math.floor(Date.now() / 1000) + LOGIN_CHALLENGE_TTL_SECONDS)
@@ -98,13 +99,13 @@ export async function signLoginChallenge(
 export async function verifyLoginChallenge(
   token: string,
   expectedPurpose: LoginChallengePurpose,
-): Promise<{ adminUserId: string } | null> {
+): Promise<{ adminUserId: string; jti?: string } | null> {
   try {
     const secret = getAdminSessionSecret();
     const { payload } = await jwtVerify(token, secret);
     const p = payload as unknown as LoginChallengePayload;
     if (!p.sub || p.purpose !== expectedPurpose) return null;
-    return { adminUserId: p.sub };
+    return { adminUserId: p.sub, jti: typeof p.jti === "string" ? p.jti : undefined };
   } catch {
     return null;
   }
@@ -146,5 +147,9 @@ export function extractAdminSessionCookie(cookieHeader: string | null): string |
     .map((c) => c.trim())
     .find((c) => c.startsWith(`${ADMIN_SESSION_COOKIE_NAME}=`));
   if (!match) return null;
-  return decodeURIComponent(match.slice(ADMIN_SESSION_COOKIE_NAME.length + 1));
+  try {
+    return decodeURIComponent(match.slice(ADMIN_SESSION_COOKIE_NAME.length + 1));
+  } catch {
+    return null;
+  }
 }

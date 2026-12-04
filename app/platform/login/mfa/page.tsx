@@ -59,9 +59,9 @@ export default function PlatformMfaPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ challengeToken, code }),
       });
-      const body = await res.json();
-      if (!body.success) {
-        toast.error(body.message ?? "Incorrect code.");
+      const body = await res.json().catch(() => null);
+      if (!body?.success) {
+        toast.error(body?.message ?? "Incorrect code.");
         return;
       }
       sessionStorage.removeItem("platform_mfa_challenge");
@@ -135,19 +135,26 @@ export default function PlatformMfaPage() {
         <form onSubmit={handleVerify} className="space-y-6">
           <div className="space-y-1">
             <Label htmlFor="code" className="font-mono text-[11px] text-muted-foreground/60">
-              6-digit code
+              {mode === "setup" ? "6-digit code" : "6-digit code or 10-character backup code"}
             </Label>
             <Input
               id="code"
               type="text"
-              pattern="\d{6}"
-              inputMode="numeric"
+              pattern={mode === "setup" ? "\\d{6}" : "[0-9]{6}|[0-9a-fA-F]{10}"}
+              inputMode={mode === "setup" ? "numeric" : "text"}
               autoComplete="one-time-code"
-              maxLength={6}
+              maxLength={mode === "setup" ? 6 : 10}
               minLength={6}
-              placeholder="000000"
+              placeholder={mode === "setup" ? "000000" : "000000 or backup code"}
               value={code}
-              onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))}
+              onChange={(e) => {
+                const raw = e.target.value;
+                setCode(
+                  mode === "setup"
+                    ? raw.replace(/\D/g, "")
+                    : raw.replace(/[^0-9a-fA-F]/g, "").toLowerCase(),
+                );
+              }}
               required
               disabled={loading}
               className="h-10 px-0 bg-transparent rounded-none border-0 border-b border-border focus-visible:ring-0 focus-visible:border-foreground transition-colors placeholder:text-muted-foreground/30 shadow-none text-center tracking-[0.5em] text-lg"

@@ -19,16 +19,26 @@ export default function GlobalSearchPage() {
   const [results, setResults] = useState<SearchResult[]>([]);
   const [loading, setLoading] = useState(false);
   const [searched, setSearched] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   async function handleSearch(e: React.FormEvent) {
     e.preventDefault();
     if (!query.trim()) return;
     setLoading(true);
     setSearched(true);
+    setError(null);
     try {
       const res = await fetch(`/api/platform/search?q=${encodeURIComponent(query)}`);
-      const body = await res.json();
-      if (body.success) setResults(body.data.results);
+      const body = await res.json().catch(() => null);
+      if (body?.success) {
+        setResults(body.data.results);
+      } else {
+        setResults([]);
+        setError(body?.message ?? "Search failed.");
+      }
+    } catch {
+      setResults([]);
+      setError("Search request failed. Try again.");
     } finally {
       setLoading(false);
     }
@@ -52,6 +62,8 @@ export default function GlobalSearchPage() {
           onChange={(e) => setQuery(e.target.value)}
         />
       </form>
+
+      {error && <p className="text-sm text-red-600">{error}</p>}
 
       {loading && <p className="text-sm text-neutral-500">Searching…</p>}
 

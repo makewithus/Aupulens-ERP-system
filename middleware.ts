@@ -10,9 +10,11 @@ import {
 import { createOrgTierCache } from "@/lib/middleware/orgTierCache";
 import { checkRateLimit } from "@/lib/middleware/rateLimit";
 import {
+  buildAdminSessionClearCookie,
   extractAdminSessionCookie,
   verifyAdminSessionTokenEdge,
 } from "@/lib/platform/auth/adminSessionEdge";
+import { getTenantFromHost } from "@/lib/tenant/host";
 
 const { auth } = NextAuth(authConfig);
 
@@ -85,58 +87,6 @@ function staleTenantSessionResponse(req: NextRequest, isApiRoute: boolean, role?
   return clearTenantAuthCookies(NextResponse.redirect(loginUrl));
 }
 
-import { APP_ROOT_DOMAIN, APP_BASE_URL } from "@/lib/config";
-
-// Extract tenant ID from subdomain
-function getTenantFromHost(hostname: string): string | null {
-  if (hostname.endsWith(".vercel.app")) {
-    return null;
-  }
-
-  // Exact match for the root domain or www.
-  if (hostname === APP_ROOT_DOMAIN || hostname === `www.${APP_ROOT_DOMAIN}`) {
-    return null;
-  }
-
-  try {
-    const baseHost = new URL(APP_BASE_URL).hostname;
-    if (hostname === baseHost || hostname === `www.${baseHost}`) {
-      return null;
-    }
-  } catch (e) {
-    // Ignore invalid APP_BASE_URL
-  }
-
-  // Check if it's a subdomain of APP_ROOT_DOMAIN
-  const rootDomainSuffix = `.${APP_ROOT_DOMAIN}`;
-  if (hostname.endsWith(rootDomainSuffix)) {
-    const subdomain = hostname.slice(0, -rootDomainSuffix.length);
-    if (subdomain !== "www") {
-      return subdomain;
-    }
-  }
-
-  // For localhost testing: tenant.localhost
-  if (hostname.endsWith(".localhost")) {
-    const subdomain = hostname.replace(".localhost", "");
-    if (subdomain && subdomain !== "www") {
-      return subdomain;
-    }
-  }
-
-  // Handle localhost:3000
-  const hostParts = hostname.split(".");
-  if (hostname.includes("localhost") && hostParts.length >= 2) {
-    if (hostParts[0] !== "localhost") {
-      return hostParts[0];
-    }
-  }
-
-  // If it's a completely different custom domain (like erp.aupulens.com when root is aupulens.online),
-  // treat it as the root domain (default-tenant) to avoid breaking deployments.
-  return null;
-}
-
 export default auth(async (req) => {
   const { hostname, pathname } = req.nextUrl;
   const tenantId = getTenantFromHost(hostname);
@@ -183,10 +133,14 @@ export default auth(async (req) => {
   // blanket tenant-session check below must not 401 it. Auth is enforced
   // for it separately, right after this block.
   const isPlatformApi = pathname.startsWith("/api/platform");
+  // Customer billing routes run on tenant NextAuth sessions, so they keep the stale-session and tenant-isolation checks.
+  const isTenantBillingApi =
+    pathname.startsWith("/api/platform/billing") && !pathname.startsWith("/api/platform/billing/admin");
+  const isPlatformSurface = (pathname.startsWith("/platform") || isPlatformApi) && !isTenantBillingApi;
   const isPublicApi =
     pathname === "/api/tenant/status" || isCronApi || isInternalApi || isPublicSignedApi || isPlatformApi;
 
-  if (isStaleTenantSession) {
+  if (isStaleTenantSession && !isPlatformSurface) {
     if (pathname.startsWith("/auth") || pathname.startsWith("/onboarding")) {
       return clearTenantAuthCookies(NextResponse.next({ request: { headers: requestHeaders } }));
     }
@@ -194,7 +148,7 @@ export default auth(async (req) => {
   }
 
   // Enforce strict tenant isolation
-  if (user && tenantId) {
+  if (user && tenantId && !isPlatformSurface) {
     const userTenant = (user as any).tenantId || "default-tenant";
     if (user.role !== "master-admin" && userTenant.toLowerCase() !== tenantId.toLowerCase()) {
       if (isApiRoute) {
@@ -321,8 +275,11 @@ export default auth(async (req) => {
       return NextResponse.redirect(new URL("/", req.url));
     }
 
-    if (!user || user.role !== "master-admin") {
+    if (!user) {
       return handleUnauthorized(isApiRoute, "/auth/master");
+    }
+    if (user.role !== "master-admin") {
+      return handleForbidden(isApiRoute, user.role as string);
     }
   }
 
@@ -347,9 +304,11 @@ export default auth(async (req) => {
     const isPlatformCronPath =
       pathname === "/api/platform/scheduler/run-due" ||
       pathname === "/api/platform/billing/cron/process-scheduled-changes";
-    // SaaS billing routes (webhooks with HMAC signatures, customer checkout/invoices, cron)
-    // self-enforce authentication and authorization inside their respective Node route handlers.
-    const isPlatformBillingPath = pathname.startsWith("/api/platform/billing");
+    // Customer SaaS billing routes (webhooks with HMAC signatures, checkout, customer invoices/subscriptions)
+    // self-enforce authentication inside their Node route handlers; platform-admin analytics stays gated here.
+    const isPlatformBillingPath =
+      pathname.startsWith("/api/platform/billing") &&
+      !pathname.startsWith("/api/platform/billing/admin");
 
     if (isPlatformAuthPath || isPlatformCronPath || isPlatformBillingPath) {
       return NextResponse.next({ request: { headers: requestHeaders } });
@@ -358,10 +317,13 @@ export default auth(async (req) => {
     const adminToken = extractAdminSessionCookie(req.headers.get("cookie"));
     const adminPayload = adminToken ? await verifyAdminSessionTokenEdge(adminToken) : null;
     if (!adminPayload) {
-      if (isApiRoute) {
-        return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+      const response = isApiRoute
+        ? NextResponse.json({ error: "Unauthorized" }, { status: 401 })
+        : NextResponse.redirect(new URL("/platform/login", req.url));
+      if (adminToken) {
+        response.headers.append("Set-Cookie", buildAdminSessionClearCookie());
       }
-      return NextResponse.redirect(new URL("/platform/login", req.url));
+      return response;
     }
     return NextResponse.next({ request: { headers: requestHeaders } });
   }

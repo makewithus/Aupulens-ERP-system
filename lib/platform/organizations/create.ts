@@ -71,7 +71,16 @@ export async function createOrganization(
   await requireCapability(actor, ADMIN_CAPABILITY.MANAGE_ORGANIZATIONS);
   await connectDB();
 
-  const subdomain = input.subdomain.trim().toLowerCase();
+  const cleanName = typeof input.name === "string" ? input.name.trim() : "";
+  const cleanOwnerName = typeof input.ownerName === "string" ? input.ownerName.trim() : "";
+  if (!cleanName) {
+    throw new OrganizationCreateError("Organisation name is required.", 400);
+  }
+  if (!cleanOwnerName) {
+    throw new OrganizationCreateError("Owner name is required.", 400);
+  }
+
+  const subdomain = typeof input.subdomain === "string" ? input.subdomain.trim().toLowerCase() : "";
   if (!isValidTenantSlug(subdomain) || isReservedSubdomain(subdomain)) {
     throw new OrganizationCreateError("Subdomain must be a valid DNS-safe slug and not a reserved name.", 400);
   }
@@ -90,7 +99,7 @@ export async function createOrganization(
   const temporaryOwnerUserId = new Types.ObjectId();
 
   const organization = await Organization.create({
-    name: input.name,
+    name: cleanName,
     subdomain,
     ownerUserId: temporaryOwnerUserId,
     status: ORGANIZATION_STATUS.ONBOARDING,
@@ -110,19 +119,25 @@ export async function createOrganization(
     },
   });
 
-  const hashedPassword = await bcrypt.hash(input.ownerPassword, 12);
-  const ownerUser = await User.create({
-    name: input.ownerName,
-    email: input.ownerEmail.toLowerCase().trim(),
-    phone: input.ownerPhone,
-    password: hashedPassword,
-    role: "admin",
-    status: ENTITY_STATUS.ACTIVE,
-    tenantId: subdomain,
-  });
+  let ownerUser;
+  try {
+    const hashedPassword = await bcrypt.hash(input.ownerPassword, 12);
+    ownerUser = await User.create({
+      name: cleanOwnerName,
+      email: input.ownerEmail.toLowerCase().trim(),
+      phone: input.ownerPhone,
+      password: hashedPassword,
+      role: "admin",
+      status: ENTITY_STATUS.ACTIVE,
+      tenantId: subdomain,
+    });
 
-  organization.ownerUserId = ownerUser._id as Types.ObjectId;
-  await organization.save();
+    organization.ownerUserId = ownerUser._id as Types.ObjectId;
+    await organization.save();
+  } catch (err) {
+    await Organization.findByIdAndDelete(organization._id).catch(() => {});
+    throw err;
+  }
 
   // Best-effort, matching the existing public-registration precedent — a
   // COA-seed failure must not fail organisation creation, but must not be

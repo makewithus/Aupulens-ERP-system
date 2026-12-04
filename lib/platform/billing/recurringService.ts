@@ -11,6 +11,7 @@ import { PLAN_DEFINITIONS } from "@/lib/platform/entitlements/planCatalog";
 import {
   BILLING_CYCLE,
   BILLING_CYCLE_VALUES,
+  ORGANIZATION_STATUS,
   PLAN_KEY,
   PLAN_KEY_VALUES,
   PLATFORM_ALERT_TYPE,
@@ -18,6 +19,7 @@ import {
   PLATFORM_EVENT_TYPE,
   PLATFORM_SEVERITY,
   SUBSCRIPTION_EVENT_TYPE,
+  SUBSCRIPTION_STATUS,
   type BillingCycle,
   type PlanKeyType,
 } from "@/lib/constants/statuses";
@@ -70,6 +72,15 @@ export async function createRecurringCheckout(params: {
   await connectDB();
   const org = await Organization.findOne({ subdomain: tenantId }).lean();
   if (!org) throw new CheckoutError(`Organization "${tenantId}" not found.`, 404);
+  if (
+    org.status === ORGANIZATION_STATUS.SUSPENDED ||
+    org.status === ORGANIZATION_STATUS.ARCHIVED
+  ) {
+    throw new CheckoutError(
+      "This workspace is suspended or archived. Please contact support.",
+      403,
+    );
+  }
 
   const current = await resolveEntitlements(tenantId);
   if ((PLAN_RANKS[planKey] ?? 0) < (PLAN_RANKS[current.planKey] ?? 0)) {
@@ -217,6 +228,15 @@ export async function applyRazorpaySubscriptionState(
     return { applied: true, tenantId, planKey, extended: false };
   }
 
+  // Mandate authentication alone without an active subscription or captured payment must not unlock paid access prematurely.
+  if (
+    rzpSub.status === "authenticated" &&
+    (!payment || payment.status !== "captured") &&
+    (!current || current.status === PLATFORM_SUBSCRIPTION_STATUS.CANCELED)
+  ) {
+    return { applied: false, reason: "awaiting first charge activation" };
+  }
+
   const sameContract = current?.razorpaySubscriptionId === rzpSub.id;
   const alreadyCovered =
     sameContract &&
@@ -228,7 +248,7 @@ export async function applyRazorpaySubscriptionState(
   if (!alreadyCovered) {
     const updated = await PlatformSubscription.findOneAndUpdate(
       // Optimistic guard: lose the race rather than overwrite a concurrent change.
-      current ? { _id: current._id, tenantId, updatedAt: current.updatedAt } : { tenantId },
+      current ? { _id: current._id, updatedAt: current.updatedAt } : { tenantId },
       {
         $set: {
           tenantId,
@@ -261,6 +281,23 @@ export async function applyRazorpaySubscriptionState(
       entitlementUpdate.$unset = { pendingChange: 1 };
     }
     await OrganizationEntitlement.findOneAndUpdate({ tenantId }, entitlementUpdate, { upsert: true });
+
+    if (typeof (Organization as { updateOne?: unknown }).updateOne === "function") {
+      await Organization.updateOne(
+        { subdomain: tenantId },
+        {
+          $set: {
+            subscriptionStatus: SUBSCRIPTION_STATUS.ACTIVE,
+            status: ORGANIZATION_STATUS.ACTIVE,
+            isActive: true,
+            ...(!sameContract || current?.status === PLATFORM_SUBSCRIPTION_STATUS.CANCELED
+              ? { tier: bridgePlanKeyToTier(planKey) }
+              : {}),
+          },
+        },
+      );
+    }
+
     invalidateEntitlementsCache(tenantId);
 
     await recordBillingEvent({
@@ -284,11 +321,11 @@ export async function applyRazorpaySubscriptionState(
           amount: payment.amount / 100,
           amountPaise: payment.amount,
           currency: payment.currency.toUpperCase(),
-          status: PLATFORM_PAYMENT_STATUS.CAPTURED,
           method: payment.method || "unknown",
           razorpaySubscriptionId: rzpSub.id,
-          capturedAt: new Date(payment.created_at * 1000),
         },
+        // $set (not $setOnInsert): promotes a row the payment.failed webhook recorded first.
+        $set: { status: PLATFORM_PAYMENT_STATUS.CAPTURED, capturedAt: new Date(payment.created_at * 1000) },
       },
       { upsert: true },
     );

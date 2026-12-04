@@ -16,7 +16,10 @@ export async function PATCH(
   }
 
   const { id: subdomain } = await params;
-  const body = await request.json();
+  const body = await request.json().catch(() => null);
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return NextResponse.json({ success: false, message: "Invalid request body." }, { status: 400 });
+  }
 
   // Only include a field if the caller actually sent it — an update object
   // built from a fixed key list would always have 4 keys (some `undefined`),

@@ -66,55 +66,69 @@ export default function AccessRequestsPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ tenantId, reason, requestedScope: scope }),
       });
-      const body = await res.json();
-      if (!body.success) {
-        toast.error(body.message ?? "Failed to submit request.");
+      const body = await res.json().catch(() => null);
+      if (!body?.success) {
+        toast.error(body?.message ?? "Failed to submit request.");
         return;
       }
       toast.success("Access requested successfully.");
       setTenantId("");
       setReason("");
       await load();
+    } catch {
+      toast.error("Failed to submit request.");
     } finally {
       setSubmitting(false);
     }
   }
 
   async function handleApprove(id: string) {
-    const res = await fetch(`/api/platform/access-requests/${id}/approve`, { method: "POST" });
-    const body = await res.json();
-    if (!body.success) {
-      toast.error(body.message ?? "Failed to approve request.");
-      return;
+    try {
+      const res = await fetch(`/api/platform/access-requests/${id}/approve`, { method: "POST" });
+      const body = await res.json().catch(() => null);
+      if (!body?.success) {
+        toast.error(body?.message ?? "Failed to approve request.");
+        return;
+      }
+      toast.success("Request approved.");
+      await load();
+    } catch {
+      toast.error("Failed to approve request.");
     }
-    toast.success("Request approved.");
-    await load();
   }
 
   async function handleDeny(id: string) {
-    const res = await fetch(`/api/platform/access-requests/${id}/deny`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ reason: "Denied from admin console." }),
-    });
-    const body = await res.json();
-    if (!body.success) {
-      toast.error(body.message ?? "Failed to deny request.");
-      return;
+    try {
+      const res = await fetch(`/api/platform/access-requests/${id}/deny`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reason: "Denied from admin console." }),
+      });
+      const body = await res.json().catch(() => null);
+      if (!body?.success) {
+        toast.error(body?.message ?? "Failed to deny request.");
+        return;
+      }
+      toast.success("Request denied.");
+      await load();
+    } catch {
+      toast.error("Failed to deny request.");
     }
-    toast.success("Request denied.");
-    await load();
   }
 
   async function handleEnd(id: string) {
-    const res = await fetch(`/api/platform/access-requests/${id}/end`, { method: "POST" });
-    const body = await res.json();
-    if (!body.success) {
-      toast.error(body.message ?? "Failed to end session.");
-      return;
+    try {
+      const res = await fetch(`/api/platform/access-requests/${id}/end`, { method: "POST" });
+      const body = await res.json().catch(() => null);
+      if (!body?.success) {
+        toast.error(body?.message ?? "Failed to end session.");
+        return;
+      }
+      toast.success("Session ended.");
+      await load();
+    } catch {
+      toast.error("Failed to end session.");
     }
-    toast.success("Session ended.");
-    await load();
   }
 
   return (

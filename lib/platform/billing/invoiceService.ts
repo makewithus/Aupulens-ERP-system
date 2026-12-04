@@ -1,5 +1,8 @@
+import mongoose from "mongoose";
 import connectDB from "@/lib/db";
 import Organization from "@/models/admin/Organization";
+import User from "@/models/auth/User";
+import Plan from "@/models/platform/Plan";
 import PlatformInvoice, {
   IPlatformInvoice,
   PLATFORM_INVOICE_STATUS,
@@ -133,18 +136,49 @@ export async function createOrGetPlatformInvoice(
     return existingInvoice;
   }
 
-  // 2. Fetch tenant organization details
+  // 2. Fetch tenant organization details (using real `org.settings.*` fields)
   const org = await Organization.findOne({ subdomain: params.tenantId }).lean();
+  const settings = org?.settings;
+  const formattedAddress = [
+    settings?.addressLine1,
+    settings?.addressLine2,
+    settings?.city,
+    settings?.state,
+    settings?.pincode,
+  ]
+    .filter((part): part is string => typeof part === "string" && part.trim().length > 0)
+    .join(", ");
+
+  let ownerEmailFallback: string | undefined;
+  if (!params.customerDetails?.email && !(org as any)?.contactEmail && org?.ownerUserId && mongoose.connection.readyState === 1) {
+    const owner = await User.findById(org.ownerUserId).select("email").lean();
+    ownerEmailFallback = owner?.email;
+  }
+
   const customerName = params.customerDetails?.name || org?.name || `Org ${params.tenantId}`;
   const customerEmail =
-    params.customerDetails?.email || (org as any)?.contactEmail || `${params.tenantId}@tenant.aupulens.com`;
-  const customerState = params.customerDetails?.state || (org as any)?.billingAddress?.state || "Karnataka";
-  const customerGstin = params.customerDetails?.gstin || (org as any)?.gstin;
+    params.customerDetails?.email ||
+    (org as any)?.contactEmail ||
+    ownerEmailFallback ||
+    `${params.tenantId}@tenant.aupulens.com`;
+  const customerState =
+    params.customerDetails?.state || settings?.state || (org as any)?.billingAddress?.state || "Karnataka";
+  const customerGstin =
+    params.customerDetails?.gstin || settings?.gstin || (org as any)?.gstin;
   const customerAddress =
-    params.customerDetails?.address || (org as any)?.billingAddress?.street || "India";
+    params.customerDetails?.address ||
+    formattedAddress ||
+    (org as any)?.billingAddress?.street ||
+    "India";
 
-  // 3. Determine plan display name
+  // 3. Determine plan display name (prefer DB Plan record when connected)
+  let dbPlanName: string | undefined;
+  if (mongoose.connection.readyState === 1) {
+    const dbPlan = await Plan.findOne({ key: params.planKey }).select("name").lean();
+    dbPlanName = dbPlan?.name;
+  }
   const planName =
+    dbPlanName ||
     PLAN_KEY_LABELS[params.planKey] ||
     params.planKey.charAt(0).toUpperCase() + params.planKey.slice(1);
 
@@ -245,8 +279,10 @@ export async function getInvoiceById(
   const query: Record<string, unknown> = {};
   if (idOrNumber.startsWith("AUP-INV-")) {
     query.invoiceNumber = idOrNumber;
-  } else {
+  } else if (mongoose.Types.ObjectId.isValid(idOrNumber)) {
     query._id = idOrNumber;
+  } else {
+    return null;
   }
 
   if (tenantId) {

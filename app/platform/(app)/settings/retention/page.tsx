@@ -54,24 +54,31 @@ export default function RetentionSettingsPage() {
   }, []);
 
   async function handleCreate() {
+    const days = Number(retentionDays);
+    if (!Number.isInteger(days) || days < 1 || days > 36500) {
+      toast.error("Retention days must be a whole number between 1 and 36500.");
+      return;
+    }
     setSubmitting(true);
     try {
       const res = await fetch("/api/platform/retention-policies", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          retentionDays: Number(retentionDays),
+          retentionDays: days,
           eventCategory: eventCategory === "none" ? undefined : eventCategory,
           isDefault: eventCategory === "none",
         }),
       });
-      const body = await res.json();
-      if (!body.success) {
-        toast.error(body.message ?? "Failed to create policy.");
+      const body = await res.json().catch(() => null);
+      if (!body?.success) {
+        toast.error(body?.message ?? "Failed to create policy.");
         return;
       }
       toast.success("Policy created successfully.");
       await load();
+    } catch {
+      toast.error("Failed to create policy.");
     } finally {
       setSubmitting(false);
     }

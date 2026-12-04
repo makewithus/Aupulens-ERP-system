@@ -5,6 +5,8 @@ import OrganizationEntitlement from "@/models/platform/OrganizationEntitlement";
 import { appendSubscriptionEvent } from "@/lib/billing/appendSubscriptionEvent";
 import {
   ADMIN_CAPABILITY,
+  PLAN_KEY,
+  PLAN_KEY_VALUES,
   PLATFORM_EVENT_CATEGORY,
   PLATFORM_EVENT_TYPE,
   PLATFORM_SEVERITY,
@@ -16,6 +18,7 @@ import { requireCapability } from "@/lib/platform/auth/adminRbac";
 import { emitPlatformAuditEvent } from "@/lib/platform/audit/emit";
 import { checkLargeDowngrade } from "@/lib/platform/alerts/conditions";
 import { invalidateEntitlementsCache, bridgeTierToPlanKey } from "./resolve";
+import { bridgePlanKeyToTier } from "./tierBridge";
 
 export class AssignPlanError extends Error {
   constructor(
@@ -46,6 +49,12 @@ export async function assignPlan(
   reason: string,
 ): Promise<void> {
   await requireCapability(actor, ADMIN_CAPABILITY.ASSIGN_PLAN);
+  if (!(PLAN_KEY_VALUES as readonly string[]).includes(toPlanKey)) {
+    throw new AssignPlanError(`Plan "${toPlanKey}" does not exist or is inactive.`, 400);
+  }
+  if (effective !== "immediately" && effective !== "next_billing_cycle") {
+    throw new AssignPlanError('effective must be "immediately" or "next_billing_cycle".', 400);
+  }
   if (!reason || !reason.trim()) {
     throw new AssignPlanError("A reason is required for every plan assignment.", 400);
   }
@@ -68,6 +77,7 @@ export async function assignPlan(
       ? new Date()
       : new Date(new Date().getFullYear(), new Date().getMonth() + 1, 1);
 
+  let orgDirty = false;
   if (effective === "immediately") {
     await OrganizationEntitlement.findOneAndUpdate(
       { tenantId },
@@ -85,6 +95,13 @@ export async function assignPlan(
       },
       { upsert: true },
     );
+    if (toPlanKey !== PLAN_KEY.CUSTOM) {
+      const syncedTier = bridgePlanKeyToTier(toPlanKey);
+      if (organization.tier !== syncedTier) {
+        organization.tier = syncedTier;
+        orgDirty = true;
+      }
+    }
   } else {
     // effective === "next_billing_cycle"
     // Handle deterministic repeated scheduling requests and conflicting pending changes
@@ -107,23 +124,33 @@ export async function assignPlan(
 
     const currentActivePlan = existing?.planKey ?? bridgeTierToPlanKey(organization.tier);
 
-    await OrganizationEntitlement.findOneAndUpdate(
-      { tenantId },
-      {
-        $setOnInsert: {
-          planKey: currentActivePlan,
-          assignedAt: new Date(),
-          effectiveFrom: existing?.effectiveFrom ?? new Date(),
-        },
-        $set: {
-          pendingChange: {
-            planKey: toPlanKey,
-            effectiveFrom,
+    try {
+      await OrganizationEntitlement.findOneAndUpdate(
+        { tenantId },
+        {
+          $setOnInsert: {
+            planKey: currentActivePlan,
+            assignedAt: new Date(),
+            effectiveFrom: existing?.effectiveFrom ?? new Date(),
+          },
+          $set: {
+            pendingChange: {
+              planKey: toPlanKey,
+              effectiveFrom,
+            },
           },
         },
-      },
-      { upsert: true },
-    );
+        { upsert: true },
+      );
+    } catch (err: unknown) {
+      if ((err as { code?: number })?.code === 11000) {
+        throw new AssignPlanError(
+          "A pending plan change is already scheduled for this organisation.",
+          409,
+        );
+      }
+      throw err;
+    }
   }
 
   invalidateEntitlementsCache(tenantId);
@@ -134,6 +161,9 @@ export async function assignPlan(
   // that never had it set.
   if (organization.planAssignmentPending) {
     organization.planAssignmentPending = false;
+    orgDirty = true;
+  }
+  if (orgDirty && typeof organization.save === "function") {
     await organization.save();
   }
 

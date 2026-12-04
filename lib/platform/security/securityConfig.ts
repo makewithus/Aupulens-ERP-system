@@ -11,6 +11,7 @@ import {
 } from "@/lib/constants/statuses";
 import { AdminActor } from "@/lib/platform/auth/types";
 import { requireCapability } from "@/lib/platform/auth/adminRbac";
+import { invalidateSessionTimeoutCache } from "@/lib/platform/auth/adminSession";
 import { emitPlatformAuditEvent } from "@/lib/platform/audit/emit";
 
 export class SecurityConfigError extends Error {
@@ -100,30 +101,67 @@ export interface SecurityConfigurationUpdate {
   sessionTimeoutHours?: number;
 }
 
+const ALLOWED_ALERT_KEYS = new Set([
+  "failedLoginThreshold",
+  "permissionFailureThreshold",
+  "permissionFailureWindowMinutes",
+  "largeDowngradeTierDrop",
+  "aiCostSpikeMultiplier",
+  "aiCostSpikeTrailingDays",
+  "massExportRecordThreshold",
+]);
+
 export async function updateSecurityConfiguration(
   actor: AdminActor,
   update: SecurityConfigurationUpdate,
   reason: string,
 ): Promise<void> {
   await requireCapability(actor, ADMIN_CAPABILITY.MANAGE_SECURITY_CONFIG);
-  if (!reason || !reason.trim()) {
+  if (typeof reason !== "string" || !reason.trim()) {
     throw new SecurityConfigError("A reason is required for every security configuration change.", 400);
   }
   if (!update.alerts && update.sessionTimeoutHours === undefined) {
     throw new SecurityConfigError("No fields were supplied to update.", 400);
   }
-  if (update.sessionTimeoutHours !== undefined && (update.sessionTimeoutHours < 1 || update.sessionTimeoutHours > 24 * 7)) {
+  if (
+    update.sessionTimeoutHours !== undefined &&
+    (typeof update.sessionTimeoutHours !== "number" ||
+      !Number.isFinite(update.sessionTimeoutHours) ||
+      update.sessionTimeoutHours < 1 ||
+      update.sessionTimeoutHours > 24 * 7)
+  ) {
     throw new SecurityConfigError("Session timeout must be between 1 and 168 hours.", 400);
+  }
+
+  let sanitizedAlerts: Record<string, number> | undefined;
+  if (update.alerts !== undefined) {
+    if (!update.alerts || typeof update.alerts !== "object" || Array.isArray(update.alerts)) {
+      throw new SecurityConfigError("Invalid alerts configuration object.", 400);
+    }
+    sanitizedAlerts = {};
+    for (const [k, v] of Object.entries(update.alerts)) {
+      if (v === undefined) continue;
+      if (!ALLOWED_ALERT_KEYS.has(k)) {
+        throw new SecurityConfigError(`Unsupported alert config key "${k}".`, 400);
+      }
+      if (typeof v !== "number" || !Number.isFinite(v) || v < 1) {
+        throw new SecurityConfigError(`${k} must be a finite number >= 1.`, 400);
+      }
+      sanitizedAlerts[k] = k === "aiCostSpikeMultiplier" ? v : Math.floor(v);
+    }
+    if (Object.keys(sanitizedAlerts).length === 0 && update.sessionTimeoutHours === undefined) {
+      throw new SecurityConfigError("No fields were supplied to update.", 400);
+    }
   }
 
   await connectDB();
   const before = await getAlertConfig();
   const beforeSecurity = await PlatformSecurityConfig.findOne({ singleton: true }).lean();
 
-  if (update.alerts) {
+  if (sanitizedAlerts && Object.keys(sanitizedAlerts).length > 0) {
     await PlatformAlertConfig.findOneAndUpdate(
       { singleton: true },
-      { $set: { singleton: true, ...update.alerts } },
+      { $set: { singleton: true, ...sanitizedAlerts } },
       { upsert: true },
     );
   }
@@ -133,6 +171,7 @@ export async function updateSecurityConfiguration(
       { $set: { singleton: true, sessionTimeoutHours: update.sessionTimeoutHours } },
       { upsert: true },
     );
+    invalidateSessionTimeoutCache();
   }
 
   await emitPlatformAuditEvent({
@@ -142,7 +181,7 @@ export async function updateSecurityConfiguration(
     severity: PLATFORM_SEVERITY.WARNING,
     entityType: "PlatformSecurityConfig",
     oldValue: { alerts: before, sessionTimeoutHours: beforeSecurity?.sessionTimeoutHours ?? 8 },
-    newValue: update,
-    metadata: { reason },
+    newValue: { ...(sanitizedAlerts ? { alerts: sanitizedAlerts } : {}), ...(update.sessionTimeoutHours !== undefined ? { sessionTimeoutHours: update.sessionTimeoutHours } : {}) },
+    metadata: { reason: reason.trim() },
   });
 }

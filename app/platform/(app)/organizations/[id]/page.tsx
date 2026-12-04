@@ -26,6 +26,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import {
+  AI_AT_LIMIT_BEHAVIOR,
   ORGANIZATION_STATUS_LABELS,
   ORGANIZATION_STATUS_TRANSITIONS,
   ORGANIZATION_TYPE_LABELS,
@@ -106,7 +107,7 @@ export default function OrganizationDetailPage() {
     maxRequestsPerMonth: "",
     maxTokensPerMonth: "",
     maxCostUsdPerMonth: "",
-    atLimitBehavior: "block",
+    atLimitBehavior: AI_AT_LIMIT_BEHAVIOR.BLOCK as string,
   });
   const [overageForm, setOverageForm] = useState({
     enabled: false,
@@ -192,7 +193,10 @@ export default function OrganizationDetailPage() {
       maxRequestsPerMonth: l?.maxRequestsPerMonth != null ? String(l.maxRequestsPerMonth) : "",
       maxTokensPerMonth: l?.maxTokensPerMonth != null ? String(l.maxTokensPerMonth) : "",
       maxCostUsdPerMonth: l?.maxCostUsdPerMonth != null ? String(l.maxCostUsdPerMonth) : "",
-      atLimitBehavior: l?.atLimitBehavior ?? "block",
+      atLimitBehavior:
+        typeof l?.atLimitBehavior === "string" && l.atLimitBehavior.trim()
+          ? l.atLimitBehavior.trim().toUpperCase()
+          : AI_AT_LIMIT_BEHAVIOR.BLOCK,
     });
     const o = aiLimits?.overage;
     setOverageForm({
@@ -230,14 +234,16 @@ export default function OrganizationDetailPage() {
           },
         }),
       });
-      const body = await res.json();
-      if (!body.success) {
-        toast.error(body.message ?? "Failed to save AI limits.");
+      const body = await res.json().catch(() => null);
+      if (!body?.success) {
+        toast.error(body?.message ?? "Failed to save AI limits.");
         return;
       }
       toast.success("AI limits saved successfully.");
       setAiLimitDialogOpen(false);
       await loadAiLimits();
+    } catch {
+      toast.error("Failed to save AI limits.");
     } finally {
       setSubmitting(false);
     }
@@ -274,15 +280,17 @@ export default function OrganizationDetailPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ planKey: targetPlan, reason: planReason, effective: "immediately" }),
       });
-      const body = await res.json();
-      if (!body.success) {
-        toast.error(body.message ?? "Plan assignment failed.");
+      const body = await res.json().catch(() => null);
+      if (!body?.success) {
+        toast.error(body?.message ?? "Plan assignment failed.");
         return;
       }
       toast.success("Plan assigned successfully.");
       setPlanDialogOpen(false);
       setPlanReason("");
       await refreshEntitlementViews();
+    } catch {
+      toast.error("Plan assignment failed.");
     } finally {
       setSubmitting(false);
     }
@@ -320,14 +328,16 @@ export default function OrganizationDetailPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ overrides, reason: overrideReason }),
       });
-      const body = await res.json();
-      if (!body.success) {
-        toast.error(body.message ?? "Failed to set override.");
+      const body = await res.json().catch(() => null);
+      if (!body?.success) {
+        toast.error(body?.message ?? "Failed to set override.");
         return;
       }
       toast.success("Override set successfully.");
       setOverrideDialogOpen(false);
       await refreshEntitlementViews();
+    } catch {
+      toast.error("Failed to set override.");
     } finally {
       setSubmitting(false);
     }
@@ -342,13 +352,15 @@ export default function OrganizationDetailPage() {
         )}`,
         { method: "DELETE" },
       );
-      const body = await res.json();
-      if (!body.success) {
-        toast.error(body.message ?? "Failed to clear override.");
+      const body = await res.json().catch(() => null);
+      if (!body?.success) {
+        toast.error(body?.message ?? "Failed to clear override.");
         return;
       }
       toast.success("Override cleared.");
       await refreshEntitlementViews();
+    } catch {
+      toast.error("Failed to clear override.");
     } finally {
       setSubmitting(false);
     }
@@ -369,14 +381,16 @@ export default function OrganizationDetailPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ overrides: { modules: moduleSelection }, reason: moduleReason }),
       });
-      const body = await res.json();
-      if (!body.success) {
-        toast.error(body.message ?? "Failed to update modules.");
+      const body = await res.json().catch(() => null);
+      if (!body?.success) {
+        toast.error(body?.message ?? "Failed to update modules.");
         return;
       }
       toast.success("Modules updated.");
       setModuleDialogOpen(false);
       await refreshEntitlementViews();
+    } catch {
+      toast.error("Failed to update modules.");
     } finally {
       setSubmitting(false);
     }
@@ -403,9 +417,9 @@ export default function OrganizationDetailPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ...configForm, reason: configReason }),
       });
-      const body = await res.json();
-      if (!body.success) {
-        toast.error(body.message ?? "Failed to update configuration.");
+      const body = await res.json().catch(() => null);
+      if (!body?.success) {
+        toast.error(body?.message ?? "Failed to update configuration.");
         return;
       }
       toast.success("Configuration updated.");
@@ -413,6 +427,8 @@ export default function OrganizationDetailPage() {
       delete tabData.configuration;
       await loadTab("configuration");
       await loadTab("overview");
+    } catch {
+      toast.error("Failed to update configuration.");
     } finally {
       setSubmitting(false);
     }
@@ -428,9 +444,9 @@ export default function OrganizationDetailPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ enabled: !ml.tenantEnabled, reason: mlReason }),
       });
-      const body = await res.json();
-      if (!body.success) {
-        toast.error(body.message ?? "Failed to update multilingual setting.");
+      const body = await res.json().catch(() => null);
+      if (!body?.success) {
+        toast.error(body?.message ?? "Failed to update multilingual setting.");
         return;
       }
       toast.success(ml.tenantEnabled ? "Multilingual support disabled for this organisation." : "Multilingual support enabled for this organisation.");
@@ -438,6 +454,8 @@ export default function OrganizationDetailPage() {
       setMlReason("");
       delete tabData.configuration;
       await loadTab("configuration");
+    } catch {
+      toast.error("Failed to update multilingual setting.");
     } finally {
       setSubmitting(false);
     }
@@ -451,15 +469,17 @@ export default function OrganizationDetailPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ status: targetStatus, reason }),
       });
-      const body = await res.json();
-      if (!body.success) {
-        toast.error(body.message ?? "Status change failed.");
+      const body = await res.json().catch(() => null);
+      if (!body?.success) {
+        toast.error(body?.message ?? "Status change failed.");
         return;
       }
       toast.success("Status changed.");
       setStatusDialogOpen(false);
       setReason("");
       await loadTab("overview");
+    } catch {
+      toast.error("Status change failed.");
     } finally {
       setSubmitting(false);
     }
@@ -1045,7 +1065,7 @@ export default function OrganizationDetailPage() {
                   {aiLimits.limit.maxCostUsdPerMonth != null && (
                     <Field label="Max cost/mo (₹)" value={aiLimits.limit.maxCostUsdPerMonth} />
                   )}
-                  <Field label="At-limit behaviour" value={aiLimits.limit.atLimitBehavior} />
+                  <Field label="At-limit behaviour" value={formatAtLimitBehavior(aiLimits.limit.atLimitBehavior)} />
                 </div>
               ) : (
                 <p className="text-neutral-500">
@@ -1311,10 +1331,10 @@ export default function OrganizationDetailPage() {
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="block">Block</SelectItem>
-                    <SelectItem value="throttle">Throttle</SelectItem>
-                    <SelectItem value="allow_with_overage">Allow with overage</SelectItem>
-                    <SelectItem value="allow_and_log">Allow and log</SelectItem>
+                    <SelectItem value={AI_AT_LIMIT_BEHAVIOR.BLOCK}>Block</SelectItem>
+                    <SelectItem value={AI_AT_LIMIT_BEHAVIOR.THROTTLE}>Throttle</SelectItem>
+                    <SelectItem value={AI_AT_LIMIT_BEHAVIOR.ALLOW_WITH_OVERAGE}>Allow with overage</SelectItem>
+                    <SelectItem value={AI_AT_LIMIT_BEHAVIOR.ALLOW_AND_LOG}>Allow and log</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
@@ -1629,6 +1649,21 @@ function BillingTab({ data }: { data: any }) {
       </Card>
     </>
   );
+}
+
+function formatAtLimitBehavior(value?: string | null): string {
+  switch (value?.trim().toUpperCase()) {
+    case AI_AT_LIMIT_BEHAVIOR.BLOCK:
+      return "Block";
+    case AI_AT_LIMIT_BEHAVIOR.THROTTLE:
+      return "Throttle";
+    case AI_AT_LIMIT_BEHAVIOR.ALLOW_WITH_OVERAGE:
+      return "Allow with overage";
+    case AI_AT_LIMIT_BEHAVIOR.ALLOW_AND_LOG:
+      return "Allow and log warning";
+    default:
+      return value ?? "—";
+  }
 }
 
 function EmptyStateCard({ data }: { data?: { available: boolean; reason: string } }) {

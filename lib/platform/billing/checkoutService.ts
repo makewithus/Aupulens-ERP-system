@@ -12,14 +12,16 @@ import { recordBillingEvent } from "./billingEvents";
 import {
   PLAN_KEY,
   BILLING_CYCLE,
+  BILLING_CYCLE_VALUES,
+  ORGANIZATION_STATUS,
   SUBSCRIPTION_EVENT_TYPE,
-  ORGANIZATION_TIER,
+  SUBSCRIPTION_STATUS,
   type PlanKeyType,
   type BillingCycle,
-  type OrganizationTier,
 } from "@/lib/constants/statuses";
 import { PLAN_DEFINITIONS } from "@/lib/platform/entitlements/planCatalog";
 import { invalidateEntitlementsCache, resolveEntitlements } from "@/lib/platform/entitlements/resolve";
+import { bridgePlanKeyToTier } from "@/lib/platform/entitlements/tierBridge";
 import {
   createRazorpayOrder,
   fetchRazorpayOrder,
@@ -51,20 +53,7 @@ export const PLAN_RANKS: Record<string, number> = {
   [PLAN_KEY.ENTERPRISE]: 5,
 };
 
-export function bridgePlanKeyToTier(planKey: string): OrganizationTier {
-  switch (planKey) {
-    case PLAN_KEY.ENTERPRISE:
-    case PLAN_KEY.BUSINESS:
-      return ORGANIZATION_TIER.ENTERPRISE;
-    case PLAN_KEY.PRO:
-    case PLAN_KEY.GROWTH:
-      return ORGANIZATION_TIER.PROFESSIONAL;
-    case PLAN_KEY.STARTER:
-    case PLAN_KEY.FREE:
-    default:
-      return ORGANIZATION_TIER.STARTER;
-  }
-}
+export { bridgePlanKeyToTier };
 
 export interface PricingCalculationResult {
   catalogPrice: number;
@@ -180,13 +169,31 @@ export async function createCheckoutOrder(params: {
 
   await connectDB();
 
-  // Validate tenant exists
+  // Validate tenant exists and is not suspended/archived
   const org = await Organization.findOne({ subdomain: tenantId }).lean();
   if (!org) {
     throw new CheckoutError(`Organization "${tenantId}" not found.`, 404);
   }
+  if (
+    org.status === ORGANIZATION_STATUS.SUSPENDED ||
+    org.status === ORGANIZATION_STATUS.ARCHIVED
+  ) {
+    throw new CheckoutError(
+      "This workspace is suspended or archived. Please contact support.",
+      403,
+    );
+  }
+  if (!(BILLING_CYCLE_VALUES as readonly string[]).includes(billingCycle)) {
+    throw new CheckoutError(`Invalid billing cycle "${billingCycle}".`, 400);
+  }
+  if (targetPlanKey === PLAN_KEY.CUSTOM || !(targetPlanKey in PLAN_RANKS)) {
+    throw new CheckoutError("Custom plans cannot be self-checked out. Please contact sales.", 400);
+  }
 
   const currentEntitlements = await resolveEntitlements(tenantId);
+  if (currentEntitlements.planKey === PLAN_KEY.CUSTOM) {
+    throw new CheckoutError("Custom plans are managed by your account team. Please contact support.", 400);
+  }
   const currentRank = PLAN_RANKS[currentEntitlements.planKey] ?? 0;
   const targetRank = PLAN_RANKS[targetPlanKey] ?? 0;
 
@@ -360,13 +367,21 @@ export async function applyVerifiedOrderPayment(params: {
       };
     }
 
-    // Check if a newer subscription change occurred after this payment
+    // Check if a newer active subscription change occurred after this payment
+    const currentSubLive =
+      currentSub &&
+      currentSub.status !== PLATFORM_SUBSCRIPTION_STATUS.CANCELED &&
+      (!currentSub.currentPeriodEnd ||
+        new Date(currentSub.currentPeriodEnd).getTime() >=
+          new Date(existingPayment.capturedAt || existingPayment.createdAt || Date.now()).getTime());
+
     const isStale =
       (currentSub?.metadata?.lastUpgradePaymentId &&
         currentSub.metadata.lastUpgradePaymentId !== razorpayPaymentId &&
+        currentSub.status !== PLATFORM_SUBSCRIPTION_STATUS.CANCELED &&
         currentSub.updatedAt &&
         new Date(currentSub.updatedAt) >= new Date(existingPayment.createdAt)) ||
-      (currentSub && (PLAN_RANKS[currentSub.planKey] ?? 0) > (PLAN_RANKS[targetPlanKey] ?? 0));
+      (currentSubLive && (PLAN_RANKS[currentSub!.planKey] ?? 0) > (PLAN_RANKS[targetPlanKey] ?? 0));
 
     if (isStale && currentSub) {
       // Stale payment delivery: cannot overwrite a newer subscription
@@ -407,7 +422,10 @@ export async function applyVerifiedOrderPayment(params: {
           currentPeriodStart: paymentTime,
           currentPeriodEnd,
           cancelAtPeriodEnd: false,
+          gracePeriodEndsAt: null,
           endedAt: null,
+          razorpaySubscriptionId: null,
+          razorpayPlanId: null,
           metadata: {
             lastUpgradePaymentId: razorpayPaymentId,
             lastUpgradeOrderId: razorpayOrderId,
@@ -535,9 +553,7 @@ export async function applyVerifiedOrderPayment(params: {
           amount: pricing.netAmount,
           amountPaise: pricing.amountPaise,
           currency: pricing.currency,
-          status: PLATFORM_PAYMENT_STATUS.CAPTURED,
           method: payment.method || "card",
-          capturedAt: paymentTime,
           metadata: {
             targetPlanKey,
             billingCycle,
@@ -546,6 +562,8 @@ export async function applyVerifiedOrderPayment(params: {
             isProrated: pricing.isProrated,
           },
         },
+        // $set (not $setOnInsert): promotes a row the payment.failed webhook recorded first (late authorization).
+        $set: { status: PLATFORM_PAYMENT_STATUS.CAPTURED, capturedAt: paymentTime },
       },
       { upsert: true, new: true },
     );
@@ -557,14 +575,20 @@ export async function applyVerifiedOrderPayment(params: {
     }
   }
 
-  // 6. Check if a newer subscription change occurred concurrently in the database
+  // 6. Check if a newer active subscription change occurred concurrently in the database
   const freshSub = await PlatformSubscription.findOne({ tenantId }).lean();
+  const freshSubLive =
+    freshSub &&
+    freshSub.status !== PLATFORM_SUBSCRIPTION_STATUS.CANCELED &&
+    (!freshSub.currentPeriodEnd || new Date(freshSub.currentPeriodEnd).getTime() >= paymentTime.getTime());
+
   const freshSubIsNewer =
     (freshSub?.metadata?.lastUpgradePaymentId &&
       freshSub.metadata.lastUpgradePaymentId !== razorpayPaymentId &&
+      freshSub.status !== PLATFORM_SUBSCRIPTION_STATUS.CANCELED &&
       freshSub.updatedAt &&
       new Date(freshSub.updatedAt) >= paymentTime) ||
-    (freshSub && (PLAN_RANKS[freshSub.planKey] ?? 0) > (PLAN_RANKS[targetPlanKey] ?? 0));
+    (freshSubLive && (PLAN_RANKS[freshSub!.planKey] ?? 0) > (PLAN_RANKS[targetPlanKey] ?? 0));
 
   if (freshSubIsNewer && freshSub) {
     // A newer plan change (e.g. higher-tier upgrade or manual admin assignment) already took effect.
@@ -578,7 +602,7 @@ export async function applyVerifiedOrderPayment(params: {
     };
   }
 
-  // 7. Atomically upsert PlatformSubscription contract
+  // 7. Atomically upsert PlatformSubscription contract (clear stale AutoPay link if switching to one-time)
   const updatedSub = await PlatformSubscription.findOneAndUpdate(
     { tenantId },
     {
@@ -592,7 +616,10 @@ export async function applyVerifiedOrderPayment(params: {
         currentPeriodStart: paymentTime,
         currentPeriodEnd,
         cancelAtPeriodEnd: false,
+        gracePeriodEndsAt: null,
         endedAt: null,
+        razorpaySubscriptionId: null,
+        razorpayPlanId: null,
         metadata: {
           lastUpgradePaymentId: razorpayPaymentId,
           lastUpgradeOrderId: razorpayOrderId,
@@ -618,11 +645,25 @@ export async function applyVerifiedOrderPayment(params: {
     { upsert: true, new: true },
   );
 
+  const tier = bridgePlanKeyToTier(targetPlanKey);
+  if (typeof (Organization as { updateOne?: unknown }).updateOne === "function") {
+    await Organization.updateOne(
+      { subdomain: tenantId },
+      {
+        $set: {
+          subscriptionStatus: SUBSCRIPTION_STATUS.ACTIVE,
+          status: ORGANIZATION_STATUS.ACTIVE,
+          isActive: true,
+          tier,
+        },
+      },
+    );
+  }
+
   // 9. Invalidate entitlement caches across nodes
   invalidateEntitlementsCache(tenantId);
 
   // 10. Append idempotent audit SubscriptionEvent
-  const tier = bridgePlanKeyToTier(targetPlanKey);
   await recordBillingEvent({
     tenantId,
     type: SUBSCRIPTION_EVENT_TYPE.UPGRADED,
@@ -684,7 +725,20 @@ export async function schedulePlanDowngrade(params: {
 
   await connectDB();
 
+  if (targetPlanKey === PLAN_KEY.CUSTOM || !(targetPlanKey in PLAN_RANKS)) {
+    throw new CheckoutError(
+      "Custom plans cannot be scheduled through self-serve billing. Please contact support.",
+      400,
+    );
+  }
+
   const currentEntitlements = await resolveEntitlements(tenantId);
+  if (currentEntitlements.planKey === PLAN_KEY.CUSTOM) {
+    throw new CheckoutError(
+      "Custom plans are managed by your account team. Please contact support.",
+      400,
+    );
+  }
   const currentRank = PLAN_RANKS[currentEntitlements.planKey] ?? 0;
   const targetRank = PLAN_RANKS[targetPlanKey] ?? 0;
 

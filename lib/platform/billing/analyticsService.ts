@@ -72,8 +72,10 @@ export async function getPlatformFinancialMetrics(
   await connectDB();
 
   const now = new Date();
-  const page = Math.max(1, filters.page || 1);
-  const limit = Math.min(100, Math.max(1, filters.limit || 20));
+  const rawPage = Number.isFinite(filters.page) ? (filters.page as number) : 1;
+  const rawLimit = Number.isFinite(filters.limit) ? (filters.limit as number) : 20;
+  const page = Math.max(1, Math.floor(rawPage));
+  const limit = Math.min(100, Math.max(1, Math.floor(rawLimit)));
   const skip = (page - 1) * limit;
 
   // 1. Calculate MRR & ARR from active PlatformSubscription records

@@ -99,9 +99,9 @@ export default function AdminUsersPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ...createForm, reason: createReason }),
       });
-      const body = await res.json();
-      if (!body.success) {
-        toast.error(body.message ?? "Failed to create admin.");
+      const body = await res.json().catch(() => null);
+      if (!body?.success) {
+        toast.error(body?.message ?? "Failed to create admin.");
         return;
       }
       toast.success("Admin created successfully.");
@@ -109,6 +109,8 @@ export default function AdminUsersPage() {
       setCreateForm({ name: "", email: "", password: "", role: "" });
       setCreateReason("");
       await load();
+    } catch {
+      toast.error("Failed to create admin.");
     } finally {
       setSubmitting(false);
     }
@@ -123,15 +125,17 @@ export default function AdminUsersPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ role: newRole, reason: roleReason }),
       });
-      const body = await res.json();
-      if (!body.success) {
-        toast.error(body.message ?? "Failed to change role.");
+      const body = await res.json().catch(() => null);
+      if (!body?.success) {
+        toast.error(body?.message ?? "Failed to change role.");
         return;
       }
       toast.success("Role updated.");
       setRoleTarget(null);
       setRoleReason("");
       await load();
+    } catch {
+      toast.error("Failed to change role.");
     } finally {
       setSubmitting(false);
     }
@@ -147,15 +151,17 @@ export default function AdminUsersPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ status: nextStatus, reason: suspendReason }),
       });
-      const body = await res.json();
-      if (!body.success) {
-        toast.error(body.message ?? "Failed to change status.");
+      const body = await res.json().catch(() => null);
+      if (!body?.success) {
+        toast.error(body?.message ?? "Failed to change status.");
         return;
       }
       toast.success("Status updated.");
       setSuspendTarget(null);
       setSuspendReason("");
       await load();
+    } catch {
+      toast.error("Failed to change status.");
     } finally {
       setSubmitting(false);
     }
@@ -170,15 +176,17 @@ export default function AdminUsersPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ reason: mfaResetReason }),
       });
-      const body = await res.json();
-      if (!body.success) {
-        toast.error(body.message ?? "Failed to reset MFA.");
+      const body = await res.json().catch(() => null);
+      if (!body?.success) {
+        toast.error(body?.message ?? "Failed to reset MFA.");
         return;
       }
       toast.success("MFA reset successfully.");
       setMfaResetTarget(null);
       setMfaResetReason("");
       await load();
+    } catch {
+      toast.error("Failed to reset MFA.");
     } finally {
       setSubmitting(false);
     }

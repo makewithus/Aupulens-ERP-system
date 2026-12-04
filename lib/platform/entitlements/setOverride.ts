@@ -15,6 +15,7 @@ import { AdminActor } from "@/lib/platform/auth/types";
 import { requireCapability } from "@/lib/platform/auth/adminRbac";
 import { emitPlatformAuditEvent } from "@/lib/platform/audit/emit";
 import { bridgeTierToPlanKey, invalidateEntitlementsCache } from "./resolve";
+import { sanitizePlanFeaturesPatch } from "./validateFeatures";
 
 export class SetOverrideError extends Error {
   constructor(
@@ -48,17 +49,19 @@ export async function setEntitlementOverride(
   if (!reason || !reason.trim()) {
     throw new SetOverrideError("A reason is required to set a custom override.", 400);
   }
-  for (const field of ["aiCreditsPerMonth", "aiCreditsPerSession", "aiCreditsPerWeek"] as const) {
-    const value = overrides[field];
-    if (value !== undefined && (!Number.isSafeInteger(value) || value < 0)) {
-      throw new SetOverrideError(`${field} must be a non-negative whole number of AI credit units.`, 400);
-    }
+  const cleanOverrides = sanitizePlanFeaturesPatch(
+    overrides as Record<string, unknown>,
+    (msg, status) => new SetOverrideError(msg, status),
+  );
+  if (Object.keys(cleanOverrides).length === 0) {
+    throw new SetOverrideError("At least one override field is required.", 400);
   }
 
   await connectDB();
   const existing = await OrganizationEntitlement.findOne({ tenantId });
   if (!existing) {
-    const isModuleOnlyOverride = Object.keys(overrides).length === 1 && Array.isArray(overrides.modules);
+    const isModuleOnlyOverride =
+      Object.keys(cleanOverrides).length === 1 && Array.isArray(cleanOverrides.modules);
     if (!isModuleOnlyOverride) {
       throw new SetOverrideError(
         "This organisation has no assigned plan yet. Only module overrides can be saved on its current tier fallback; assign a plan before changing other entitlements.",
@@ -74,10 +77,7 @@ export async function setEntitlementOverride(
       throw new SetOverrideError("The organisation's tier fallback does not resolve to an active base plan.", 409);
     }
 
-    const moduleList = overrides.modules as string[];
-    if (moduleList.some((module) => typeof module !== "string" || !module.trim())) {
-      throw new SetOverrideError("The module override contains an invalid module name.", 400);
-    }
+    const moduleList = cleanOverrides.modules as string[];
     const created = await OrganizationEntitlement.findOneAndUpdate(
       { tenantId },
       {
@@ -106,8 +106,21 @@ export async function setEntitlementOverride(
     return;
   }
 
+  if (existing.paidAccessEndsAt && Date.now() > new Date(existing.paidAccessEndsAt).getTime()) {
+    throw new SetOverrideError(
+      "Cannot apply custom overrides to an expired paid subscription. Assign or renew a plan first.",
+      409,
+    );
+  }
+
   const before = existing.overrides ?? {};
-  existing.overrides = { ...before, ...overrides };
+  existing.overrides = {
+    ...before,
+    ...cleanOverrides,
+    ...(cleanOverrides.featureFlags
+      ? { featureFlags: { ...(before.featureFlags ?? {}), ...cleanOverrides.featureFlags } }
+      : {}),
+  };
   await existing.save();
 
   invalidateEntitlementsCache(tenantId);

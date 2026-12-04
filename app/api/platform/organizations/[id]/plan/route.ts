@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getAdminActorFromRequest } from "@/lib/platform/auth/adminSession";
 import { AdminForbiddenError } from "@/lib/platform/auth/adminRbac";
+import { assertOrganizationDetailAccess, AdminAccessGrantRequiredError } from "@/lib/platform/access/status";
 import { assignPlan, AssignPlanError } from "@/lib/platform/entitlements/assignPlan";
 import { resolveEntitlements } from "@/lib/platform/entitlements/resolve";
 import { withCrossTenantRead } from "@/lib/platform/tenancy/crossTenant";
@@ -17,6 +18,7 @@ export async function GET(
   }
   const { id: subdomain } = await params;
   try {
+    await assertOrganizationDetailAccess(actor, subdomain);
     const entitlements = await withCrossTenantRead({
       actor,
       capability: ADMIN_CAPABILITY.VIEW_PLANS,
@@ -39,7 +41,7 @@ export async function GET(
     });
     return NextResponse.json({ success: true, data: entitlements });
   } catch (err) {
-    if (err instanceof AdminForbiddenError) {
+    if (err instanceof AdminForbiddenError || err instanceof AdminAccessGrantRequiredError) {
       return NextResponse.json({ success: false, message: err.message }, { status: 403 });
     }
     throw err;

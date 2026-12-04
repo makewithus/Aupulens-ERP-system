@@ -17,10 +17,27 @@ export async function PATCH(
   }
 
   const { id: subdomain } = await params;
-  const body = await request.json();
+  const body = await request.json().catch(() => null);
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return NextResponse.json({ success: false, message: "Invalid request body." }, { status: 400 });
+  }
+  const overrides =
+    body.overrides !== undefined
+      ? body.overrides && typeof body.overrides === "object" && !Array.isArray(body.overrides)
+        ? body.overrides
+        : null
+      : {};
+  if (overrides === null) {
+    return NextResponse.json({ success: false, message: "overrides must be an object." }, { status: 400 });
+  }
 
   try {
-    await setEntitlementOverride(actor, subdomain, body.overrides ?? {}, body.reason);
+    await setEntitlementOverride(
+      actor,
+      subdomain,
+      overrides,
+      typeof body.reason === "string" ? body.reason : "",
+    );
     return NextResponse.json({ success: true });
   } catch (err) {
     if (err instanceof AdminForbiddenError) {

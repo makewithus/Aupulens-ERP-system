@@ -3,6 +3,7 @@ import AiLimit, { IAiLimit } from "@/models/platform/AiLimit";
 import AiOverageConfig, { IAiOverageConfig } from "@/models/platform/AiOverageConfig";
 import {
   ADMIN_CAPABILITY,
+  AI_AT_LIMIT_BEHAVIOR_VALUES,
   PLATFORM_EVENT_CATEGORY,
   PLATFORM_EVENT_TYPE,
   PLATFORM_SEVERITY,
@@ -65,15 +66,33 @@ export async function setAiLimit(
     "maxCostUsdPerMonth",
   ] as const) {
     const value = input[field];
-    if (value === null) unset[field] = "";
-    else if (value !== undefined) update[field] = value;
+    if (value === null) {
+      unset[field] = "";
+    } else if (value !== undefined) {
+      if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+        throw new ManageAiLimitError(`${field} must be a non-negative number.`, 400);
+      }
+      update[field] = value;
+    }
   }
-  if (input.atLimitBehavior !== undefined) update.atLimitBehavior = input.atLimitBehavior;
+  if (input.atLimitBehavior !== undefined) {
+    const normalized =
+      typeof input.atLimitBehavior === "string"
+        ? input.atLimitBehavior.trim().toUpperCase()
+        : "";
+    if (!(AI_AT_LIMIT_BEHAVIOR_VALUES as readonly string[]).includes(normalized)) {
+      throw new ManageAiLimitError(
+        `Invalid atLimitBehavior. Must be one of: ${AI_AT_LIMIT_BEHAVIOR_VALUES.join(", ")}.`,
+        400,
+      );
+    }
+    update.atLimitBehavior = normalized as AiAtLimitBehavior;
+  }
 
   const after = await AiLimit.findOneAndUpdate(
     { tenantId },
     { $set: update, ...(Object.keys(unset).length ? { $unset: unset } : {}) },
-    { upsert: true, new: true, setDefaultsOnInsert: true },
+    { upsert: true, new: true, setDefaultsOnInsert: true, runValidators: true },
   ).lean();
 
   await emitPlatformAuditEvent({
@@ -116,16 +135,40 @@ export async function setAiOverageConfig(
   const before = await AiOverageConfig.findOne({ tenantId }).lean();
 
   const update: Partial<IAiOverageConfig> = {};
-  if (input.enabled !== undefined) update.enabled = input.enabled;
-  if (input.ratePerCreditUsd !== undefined) update.ratePerCreditUsd = input.ratePerCreditUsd;
-  if (input.softLimitUsd !== undefined) update.softLimitUsd = input.softLimitUsd;
-  if (input.hardLimitUsd !== undefined) update.hardLimitUsd = input.hardLimitUsd;
-  if (input.alertThresholds !== undefined) update.alertThresholds = input.alertThresholds;
+  if (input.enabled !== undefined) {
+    if (typeof input.enabled !== "boolean") {
+      throw new ManageAiLimitError("enabled must be a boolean.", 400);
+    }
+    update.enabled = input.enabled;
+  }
+  for (const field of ["ratePerCreditUsd", "softLimitUsd", "hardLimitUsd"] as const) {
+    const val = input[field];
+    if (val !== undefined) {
+      if (typeof val !== "number" || !Number.isFinite(val) || val < 0) {
+        throw new ManageAiLimitError(`${field} must be a non-negative number.`, 400);
+      }
+      update[field] = val;
+    }
+  }
+  const effectiveSoft = update.softLimitUsd ?? before?.softLimitUsd;
+  const effectiveHard = update.hardLimitUsd ?? before?.hardLimitUsd;
+  if (effectiveSoft != null && effectiveHard != null && effectiveHard > 0 && effectiveHard < effectiveSoft) {
+    throw new ManageAiLimitError("hardLimitUsd cannot be lower than softLimitUsd.", 400);
+  }
+  if (input.alertThresholds !== undefined) {
+    if (
+      !Array.isArray(input.alertThresholds) ||
+      input.alertThresholds.some((t) => typeof t !== "number" || !Number.isFinite(t) || t <= 0)
+    ) {
+      throw new ManageAiLimitError("alertThresholds must be an array of positive numbers.", 400);
+    }
+    update.alertThresholds = [...new Set(input.alertThresholds)].sort((a, b) => a - b);
+  }
 
   const after = await AiOverageConfig.findOneAndUpdate(
     { tenantId },
     { $set: update },
-    { upsert: true, new: true, setDefaultsOnInsert: true },
+    { upsert: true, new: true, setDefaultsOnInsert: true, runValidators: true },
   ).lean();
 
   await emitPlatformAuditEvent({

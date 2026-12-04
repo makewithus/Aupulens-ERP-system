@@ -51,12 +51,12 @@ export default function SecurityConfigPage() {
     setError(null);
     try {
       const res = await fetch("/api/platform/security-config");
-      const body = await res.json();
-      if (body.success) {
+      const body = await res.json().catch(() => null);
+      if (body?.success) {
         setConfig(body.data);
         setForm({ ...body.data.alerts, sessionTimeoutHours: body.data.sessionTimeoutHours });
       } else {
-        setError(body.message ?? "Failed to load security configuration.");
+        setError(body?.message ?? "Failed to load security configuration.");
       }
     } catch {
       setError("Failed to load security configuration.");
@@ -76,14 +76,16 @@ export default function SecurityConfigPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ alerts, sessionTimeoutHours, reason }),
       });
-      const body = await res.json();
-      if (!body.success) {
-        setError(body.message ?? "Failed to save.");
+      const body = await res.json().catch(() => null);
+      if (!body?.success) {
+        setError(body?.message ?? "Failed to save.");
         return;
       }
       setConfirmOpen(false);
       setReason("");
       await load();
+    } catch {
+      setError("Failed to save security configuration.");
     } finally {
       setSubmitting(false);
     }

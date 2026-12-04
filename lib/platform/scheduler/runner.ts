@@ -78,6 +78,8 @@ export async function getJobStatuses(): Promise<JobStatus[]> {
 
 async function acquireLock(jobId: string): Promise<boolean> {
   await connectDB();
+  // Reap expired locks from crashed processes immediately rather than waiting up to 60s for Mongo's background TTL monitor.
+  await SchedulerJobLock.deleteMany({ jobId, expiresAt: { $lte: new Date() } }).catch(() => {});
   try {
     await SchedulerJobLock.create({
       jobId,
@@ -216,7 +218,9 @@ export async function runDueJobs(
   const skipped: string[] = [];
   const failed: string[] = [];
   const startTime = Date.now();
-  const GLOBAL_TIME_BUDGET_MS = 240000; // 4 minutes
+  const envBudget = Number(process.env.SCHEDULER_TIME_BUDGET_MS);
+  const GLOBAL_TIME_BUDGET_MS =
+    Number.isFinite(envBudget) && envBudget > 0 ? envBudget : 50_000; // safe default under 60s serverless ceiling
 
   for (const status of due) {
     if (Date.now() - startTime > GLOBAL_TIME_BUDGET_MS) {

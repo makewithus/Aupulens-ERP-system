@@ -47,8 +47,9 @@ export default function NewOrganizationPage() {
     fetch("/api/platform/plans")
       .then((res) => res.json())
       .then((body) => {
-        if (body.success) setPlans(body.data.filter((p: PlanOption) => p.active));
-      });
+        if (body?.success) setPlans(body.data.filter((p: PlanOption) => p.active));
+      })
+      .catch(() => {});
   }, []);
 
   function update<K extends keyof typeof initialState>(key: K, value: string) {
@@ -68,9 +69,9 @@ export default function NewOrganizationPage() {
           planKey: form.planKey || undefined,
         }),
       });
-      const body = await res.json();
-      if (!body.success) {
-        toast.error(body.message ?? "Failed to create organisation.");
+      const body = await res.json().catch(() => null);
+      if (!body?.success) {
+        toast.error(body?.message ?? "Failed to create organisation.");
         return;
       }
       toast.success("Organisation created successfully.");

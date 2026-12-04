@@ -25,6 +25,10 @@ export interface IAdminUser extends Document {
   mfaSecretEncrypted?: string;
   // bcrypt-hashed one-time backup codes (never stored/returned in plaintext after issuance).
   mfaBackupCodeHashes: string[];
+  /** Last RFC 6238 30s time-step counter accepted on login/enrollment; rejects replay within drift window. */
+  lastTotpStepUsed?: number;
+  /** Bounded log of consumed login-challenge `jti` values so single-use challenges cannot replay. */
+  consumedChallengeJtis?: { jti: string; expiresAt: Date }[];
   failedLoginCount: number;
   lockedUntil?: Date;
   lastLoginAt?: Date;
@@ -54,6 +58,11 @@ const AdminUserSchema = new Schema<IAdminUser>(
     mfaEnabled: { type: Boolean, required: true, default: false },
     mfaSecretEncrypted: { type: String },
     mfaBackupCodeHashes: { type: [String], default: [] },
+    lastTotpStepUsed: { type: Number },
+    consumedChallengeJtis: {
+      type: [{ jti: { type: String, required: true }, expiresAt: { type: Date, required: true } }],
+      default: [],
+    },
     failedLoginCount: { type: Number, required: true, default: 0, min: 0 },
     lockedUntil: { type: Date },
     lastLoginAt: { type: Date },

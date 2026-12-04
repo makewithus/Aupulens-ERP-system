@@ -4,11 +4,13 @@ import { appendSubscriptionEvent } from "@/lib/billing/appendSubscriptionEvent";
 import {
   ADMIN_CAPABILITY,
   ORGANIZATION_STATUS,
+  ORGANIZATION_STATUS_VALUES,
   PLATFORM_ALERT_TYPE,
   PLATFORM_EVENT_CATEGORY,
   PLATFORM_EVENT_TYPE,
   PLATFORM_SEVERITY,
   SUBSCRIPTION_EVENT_TYPE,
+  SUBSCRIPTION_STATUS,
   isValidOrganizationStatusTransition,
   type OrganizationStatus,
 } from "@/lib/constants/statuses";
@@ -16,6 +18,7 @@ import { AdminActor } from "@/lib/platform/auth/types";
 import { requireCapability } from "@/lib/platform/auth/adminRbac";
 import { emitPlatformAuditEvent } from "@/lib/platform/audit/emit";
 import { emitPlatformAlert } from "@/lib/platform/alerts/emit";
+import { invalidateEntitlementsCache } from "@/lib/platform/entitlements/resolve";
 
 export class OrganizationStatusError extends Error {
   constructor(
@@ -66,6 +69,7 @@ export class OrganizationStatusError extends Error {
 const STATUSES_THAT_BLOCK_LOGIN: OrganizationStatus[] = [
   ORGANIZATION_STATUS.SUSPENDED,
   ORGANIZATION_STATUS.PAYMENT_HOLD,
+  ORGANIZATION_STATUS.CANCELLED,
   ORGANIZATION_STATUS.ARCHIVED,
 ];
 export async function changeOrganizationStatus(
@@ -75,6 +79,9 @@ export async function changeOrganizationStatus(
   reason: string,
 ): Promise<void> {
   await requireCapability(actor, ADMIN_CAPABILITY.SUSPEND_ORGANIZATION);
+  if (!(ORGANIZATION_STATUS_VALUES as readonly string[]).includes(toStatus)) {
+    throw new OrganizationStatusError(`Invalid organization status "${toStatus}".`, 400);
+  }
   if (!reason || !reason.trim()) {
     throw new OrganizationStatusError("A reason is required for every status change.", 400);
   }
@@ -96,10 +103,23 @@ export async function changeOrganizationStatus(
   organization.status = toStatus;
   if (STATUSES_THAT_BLOCK_LOGIN.includes(toStatus)) {
     organization.isActive = false;
+    organization.subscriptionStatus =
+      toStatus === ORGANIZATION_STATUS.CANCELLED || toStatus === ORGANIZATION_STATUS.ARCHIVED
+        ? SUBSCRIPTION_STATUS.CANCELLED
+        : SUBSCRIPTION_STATUS.SUSPENDED;
   } else if (STATUSES_THAT_BLOCK_LOGIN.includes(fromStatus) && toStatus === ORGANIZATION_STATUS.ACTIVE) {
     organization.isActive = true;
+    if (
+      organization.subscriptionStatus === SUBSCRIPTION_STATUS.SUSPENDED ||
+      organization.subscriptionStatus === SUBSCRIPTION_STATUS.CANCELLED
+    ) {
+      organization.subscriptionStatus = SUBSCRIPTION_STATUS.ACTIVE;
+    }
+  } else if (toStatus === ORGANIZATION_STATUS.TRIAL) {
+    organization.subscriptionStatus = SUBSCRIPTION_STATUS.TRIAL;
   }
   await organization.save();
+  invalidateEntitlementsCache(subdomain);
 
   await appendSubscriptionEvent({
     tenantId: subdomain,

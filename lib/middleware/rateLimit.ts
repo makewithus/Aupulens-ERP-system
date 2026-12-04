@@ -20,6 +20,9 @@ interface RateLimitRule {
 
 const RULES: RateLimitRule[] = [
   { pattern: "/api/auth/callback/credentials", limit: 10, windowMs: 60_000 },
+  { pattern: "/api/platform/auth/login", limit: 10, windowMs: 60_000 },
+  { pattern: "/api/platform/auth/mfa/verify", limit: 10, windowMs: 60_000 },
+  { pattern: "/api/platform/auth/mfa/setup", limit: 10, windowMs: 60_000 },
   { pattern: "/api/crm/search", limit: 30, windowMs: 60_000 },
   { pattern: "/api/sales/products", limit: 60, windowMs: 60_000 },
   { pattern: "/api/tax/hsn-sac-lookup", limit: 20, windowMs: 60_000 },
@@ -59,6 +62,11 @@ export function checkRateLimit(req: Request, pathname: string, userId?: string):
 
   const existing = hits.get(key);
   if (!existing || existing.resetAt <= now) {
+    if (hits.size > 5_000) {
+      for (const [k, entry] of hits) {
+        if (entry.resetAt <= now) hits.delete(k);
+      }
+    }
     hits.set(key, { count: 1, resetAt: now + rule.windowMs });
     return null;
   }

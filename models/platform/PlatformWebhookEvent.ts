@@ -23,6 +23,7 @@ export interface IPlatformWebhookEvent extends Document {
   tenantId?: string;
   processedAt?: Date;
   attempts: number;
+  processingToken?: string;
   lastError?: string;
   createdAt: Date;
   updatedAt: Date;
@@ -43,6 +44,7 @@ const PlatformWebhookEventSchema = new Schema<IPlatformWebhookEvent>(
     tenantId: { type: String, sparse: true, index: true },
     processedAt: { type: Date },
     attempts: { type: Number, default: 0 },
+    processingToken: { type: String },
     lastError: { type: String },
   },
   { timestamps: true },

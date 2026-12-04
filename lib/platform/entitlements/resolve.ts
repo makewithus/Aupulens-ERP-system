@@ -275,7 +275,11 @@ export async function resolveEntitlements(tenantId: string): Promise<ResolvedEnt
     const planFeatures = plan?.features ?? PLAN_DEFINITIONS[planKey]?.features;
     if (!planFeatures) throw new Error(`No Plan document or default definition found for key "${planKey}"`);
 
-    const overrides = entitlement?.overrides ?? {};
+    const isPaidExpired = Boolean(
+      entitlement?.paidAccessEndsAt && Date.now() > new Date(entitlement.paidAccessEndsAt).getTime(),
+    );
+    const rawOverrides = isPaidExpired ? {} : (entitlement?.overrides ?? {});
+    const { modules: overrideModules, featureFlags: overrideFlags, ...limitOverrides } = rawOverrides;
     // Older plan documents predate weighted session/week credit caps. Read
     // their defaults from the canonical catalogue until the plan is edited or
     // reseeded; never silently interpret a missing field as unlimited.
@@ -283,9 +287,9 @@ export async function resolveEntitlements(tenantId: string): Promise<ResolvedEnt
 
     const resolved: ResolvedEntitlements = {
       planKey,
-      modules: overrides.modules ?? baseModules,
-      limits: { ...baseLimits, ...overrides },
-      featureFlags: { ...baseFlags, ...(overrides.featureFlags ?? {}) },
+      modules: overrideModules ?? baseModules,
+      limits: { ...baseLimits, ...limitOverrides },
+      featureFlags: { ...baseFlags, ...(overrideFlags ?? {}) },
       source,
     };
 
@@ -461,14 +465,18 @@ export async function resolveEntitlementsBatch(tenantIds: string[]): Promise<Map
          continue;
       }
 
-      const overrides = ent?.overrides ?? {};
+      const isPaidExpired = Boolean(
+        ent?.paidAccessEndsAt && Date.now() > new Date(ent.paidAccessEndsAt).getTime(),
+      );
+      const rawOverrides = isPaidExpired ? {} : (ent?.overrides ?? {});
+      const { modules: overrideModules, featureFlags: overrideFlags, ...limitOverrides } = rawOverrides;
       const { modules: baseModules, featureFlags: baseFlags, limits: baseLimits } = resolvePlanLimits(planKey, planFeatures);
 
       const resolved: ResolvedEntitlements = {
         planKey,
-        modules: overrides.modules ?? baseModules,
-        limits: { ...baseLimits, ...overrides } as any,
-        featureFlags: { ...baseFlags, ...(overrides.featureFlags ?? {}) },
+        modules: overrideModules ?? baseModules,
+        limits: { ...baseLimits, ...limitOverrides } as any,
+        featureFlags: { ...baseFlags, ...(overrideFlags ?? {}) },
         source,
       };
 

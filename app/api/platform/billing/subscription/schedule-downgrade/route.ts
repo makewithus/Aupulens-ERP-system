@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import { requireOrgAdmin } from "@/lib/org/rbac";
 import { schedulePlanDowngrade, CheckoutError } from "@/lib/platform/billing/checkoutService";
-import { PLAN_KEY_VALUES, type PlanKeyType } from "@/lib/constants/statuses";
+import { PLAN_KEY, PLAN_KEY_VALUES, type PlanKeyType } from "@/lib/constants/statuses";
 
 export async function POST(req: NextRequest) {
   try {
@@ -34,7 +34,11 @@ export async function POST(req: NextRequest) {
 
     const { targetPlanKey } = body || {};
 
-    if (!targetPlanKey || !(PLAN_KEY_VALUES as readonly string[]).includes(targetPlanKey)) {
+    if (
+      !targetPlanKey ||
+      !(PLAN_KEY_VALUES as readonly string[]).includes(targetPlanKey) ||
+      targetPlanKey === PLAN_KEY.CUSTOM
+    ) {
       return NextResponse.json(
         { success: false, message: `Invalid or missing targetPlanKey: "${targetPlanKey}"` },
         { status: 400 },

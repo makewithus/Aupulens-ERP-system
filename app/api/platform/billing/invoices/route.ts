@@ -3,6 +3,7 @@ import { auth } from "@/auth";
 import { requireOrgAdmin } from "@/lib/org/rbac";
 import { getTenantInvoices } from "@/lib/platform/billing/invoiceService";
 import { isSpecimenInvoice } from "@/lib/platform/billing/invoiceSpecimen";
+import { parsePositiveInt } from "@/lib/platform/validation";
 
 export async function GET(req: NextRequest) {
   try {
@@ -26,8 +27,8 @@ export async function GET(req: NextRequest) {
     }
 
     const { searchParams } = new URL(req.url);
-    const page = parseInt(searchParams.get("page") || "1", 10);
-    const limit = parseInt(searchParams.get("limit") || "10", 10);
+    const page = parsePositiveInt(searchParams.get("page"), 1, 1000);
+    const limit = parsePositiveInt(searchParams.get("limit"), 10, 50);
 
     const result = await getTenantInvoices(tenantId, { page, limit });
 

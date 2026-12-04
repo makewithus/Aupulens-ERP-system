@@ -24,9 +24,16 @@ export async function PATCH(request: Request) {
   if (!actor) {
     return NextResponse.json({ success: false, message: "Not authenticated." }, { status: 401 });
   }
-  const body = await request.json();
+  const body = await request.json().catch(() => null);
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return NextResponse.json({ success: false, message: "Invalid request body." }, { status: 400 });
+  }
   try {
-    await updateSecurityConfiguration(actor, { alerts: body.alerts, sessionTimeoutHours: body.sessionTimeoutHours }, body.reason);
+    await updateSecurityConfiguration(
+      actor,
+      { alerts: body.alerts, sessionTimeoutHours: body.sessionTimeoutHours },
+      typeof body.reason === "string" ? body.reason : "",
+    );
     return NextResponse.json({ success: true });
   } catch (err) {
     if (err instanceof AdminForbiddenError) {

@@ -1,4 +1,5 @@
 import Organization from "@/models/admin/Organization";
+import OrganizationEntitlement from "@/models/platform/OrganizationEntitlement";
 import User from "@/models/auth/User";
 import ActivityLog from "@/models/admin/ActivityLog";
 import AiUsage from "@/models/admin/AiUsage";
@@ -7,6 +8,7 @@ import {
   ADMIN_CAPABILITY,
   ENTITY_STATUS,
   ORGANIZATION_STATUS,
+  PLAN_KEY,
   PLATFORM_EVENT_TYPE,
   type OrganizationStatus,
 } from "@/lib/constants/statuses";
@@ -56,41 +58,51 @@ export async function listOrganizations(
     eventType: PLATFORM_EVENT_TYPE.CROSS_TENANT_READ,
     entityType: "Organization",
     run: async () => {
-      const page = Math.max(1, query.page ?? 1);
-      const pageSize = Math.min(MAX_PAGE_SIZE, Math.max(1, query.pageSize ?? 25));
+      const safePage = Number.isFinite(query.page) ? (query.page as number) : 1;
+      const safePageSize = Number.isFinite(query.pageSize) ? (query.pageSize as number) : 25;
+      const page = Math.max(1, Math.floor(safePage));
+      const pageSize = Math.min(MAX_PAGE_SIZE, Math.max(1, Math.floor(safePageSize)));
 
-      const filter: Record<string, unknown> = {};
+      const finalFilter: Record<string, unknown> = {};
       if (query.status && query.status !== ORGANIZATION_STATUS.ACTIVE) {
-        filter.status = query.status;
+        finalFilter.status = query.status;
       }
-      if (query.organizationType) filter.organizationType = query.organizationType;
-      // Note: planKey filters the raw legacy tier field on the Organization.
-      // Filtering natively on resolveEntitlements() would require a memory scan.
+      if (query.organizationType) finalFilter.organizationType = query.organizationType;
+
+      const andClauses: Record<string, unknown>[] = [];
       if (query.planKey) {
+        const [matchingExplicit, allExplicit] = await Promise.all([
+          OrganizationEntitlement.distinct("tenantId", { planKey: query.planKey }),
+          OrganizationEntitlement.distinct("tenantId", {}),
+        ]);
         const legacyTier = getLegacyTierForPlanKey(query.planKey as PlanKeyType);
-        filter.tier = legacyTier || query.planKey;
+        const planClauses: Record<string, unknown>[] = [{ subdomain: { $in: matchingExplicit } }];
+        if (legacyTier) {
+          planClauses.push({
+            subdomain: { $nin: allExplicit },
+            tier: legacyTier,
+            subscriptionStatus: { $ne: "trial" },
+            status: { $ne: "trial" },
+          });
+        } else if (query.planKey === PLAN_KEY.FREE) {
+          planClauses.push({
+            subdomain: { $nin: allExplicit },
+            $or: [{ subscriptionStatus: "trial" }, { status: "trial" }, { tier: { $exists: false } }],
+          });
+        }
+        andClauses.push({ $or: planClauses });
       }
-      if (query.search) {
-        filter.$or = filter.$or || [];
-        // Note: MongoDB requires $and if we want both status $or AND search $or to apply simultaneously.
-        // But since we only have two $or conditions at most, we can convert it into an $and of $or arrays.
-      }
-      
-      // If we have both search AND status=$exists:false logic, we MUST construct an $and array
-      // otherwise one $or will overwrite the other.
-      const finalFilter: Record<string, unknown> = { ...filter };
-      delete finalFilter.$or;
-      const andClauses: any[] = [];
-      
+
       if (query.status === ORGANIZATION_STATUS.ACTIVE) {
         andClauses.push({ $or: [{ status: query.status }, { status: { $exists: false } }, { status: null }] });
       }
-      if (query.search) {
+      if (query.search && query.search.trim()) {
+        const escapedSearch = query.search.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
         andClauses.push({
           $or: [
-            { name: { $regex: query.search, $options: "i" } },
-            { subdomain: { $regex: query.search, $options: "i" } },
-          ]
+            { name: { $regex: escapedSearch, $options: "i" } },
+            { subdomain: { $regex: escapedSearch, $options: "i" } },
+          ],
         });
       }
       if (andClauses.length > 0) {

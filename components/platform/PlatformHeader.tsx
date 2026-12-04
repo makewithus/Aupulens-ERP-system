@@ -123,6 +123,7 @@ export function PlatformHeader({
             <HeaderActions
               isRefreshing={isRefreshing}
               onRefresh={handleRefresh}
+              showAiButton={false}
               userName={userName}
               userEmail={userEmail}
               userRole={userRole}

@@ -128,10 +128,59 @@ export async function POST(req: NextRequest) {
           }
 
           case "payment.failed": {
-            // One-time order failures change no state; the webhook log keeps the payload.
-            if (!paymentEntity?.subscription_id) break;
-            const failed = await markRenewalFailed(paymentEntity.subscription_id);
-            if ("reason" in failed) outcome = failed.reason;
+            if (!paymentEntity?.subscription_id && !paymentEntity?.order_id) break;
+            let resolvedTenantId = logTenantId;
+            if (paymentEntity?.subscription_id) {
+              const failed = await markRenewalFailed(paymentEntity.subscription_id);
+              if ("reason" in failed) {
+                outcome = failed.reason;
+              } else if (failed.tenantId) {
+                resolvedTenantId = failed.tenantId;
+              }
+            } else if (paymentEntity?.order_id) {
+              try {
+                const order = await fetchRazorpayOrder(paymentEntity.order_id);
+                resolvedTenantId = order.notes?.tenantId || resolvedTenantId;
+              } catch {
+                // Best-effort lookup for one-time order failure logging
+              }
+            }
+
+            if (paymentEntity?.id && resolvedTenantId) {
+              try {
+                const mongoose = (await import("mongoose")).default;
+                if (mongoose.connection.readyState === 1) {
+                  const { default: PlatformPayment, PLATFORM_PAYMENT_STATUS } = await import(
+                    "@/models/platform/PlatformPayment"
+                  );
+                  const amountPaise = Number(paymentEntity.amount) || 0;
+                  await PlatformPayment.findOneAndUpdate(
+                    { razorpayPaymentId: paymentEntity.id },
+                    {
+                      $setOnInsert: {
+                        tenantId: resolvedTenantId,
+                        razorpayPaymentId: paymentEntity.id,
+                        razorpayOrderId: paymentEntity.order_id,
+                        razorpaySubscriptionId: paymentEntity.subscription_id,
+                        amount: amountPaise / 100,
+                        amountPaise,
+                        currency: String(paymentEntity.currency || "INR").toUpperCase(),
+                        status: PLATFORM_PAYMENT_STATUS.FAILED,
+                        method: paymentEntity.method || "unknown",
+                        errorCode: paymentEntity.error_code || paymentEntity.error_reason,
+                        errorDescription:
+                          paymentEntity.error_description ||
+                          paymentEntity.error_reason ||
+                          "Gateway payment failed",
+                      },
+                    },
+                    { upsert: true },
+                  );
+                }
+              } catch (logErr) {
+                console.warn("Failed to record failed PlatformPayment entry:", logErr);
+              }
+            }
             break;
           }
 

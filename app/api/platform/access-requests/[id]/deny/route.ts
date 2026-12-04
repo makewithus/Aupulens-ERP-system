@@ -12,9 +12,10 @@ export async function POST(
     return NextResponse.json({ success: false, message: "Not authenticated." }, { status: 401 });
   }
   const { id } = await params;
-  const body = await request.json().catch(() => ({}));
+  const body = await request.json().catch(() => null);
   try {
-    await denyOrgAccess(actor, id, body?.reason ?? "No reason given.");
+    const reason = typeof body?.reason === "string" && body.reason.trim() ? body.reason : "No reason given.";
+    await denyOrgAccess(actor, id, reason);
     return NextResponse.json({ success: true, data: null });
   } catch (err) {
     if (err instanceof AccessRequestError) {

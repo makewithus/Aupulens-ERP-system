@@ -24,26 +24,31 @@ const PLATFORM_DEFAULT_RETENTION_DAYS = 30;
  * country, eventCategory, eventType); any filter field it sets that doesn't
  * match disqualifies the row entirely.
  */
+const PLATFORM_SCOPE_KEY = "__platform__";
+
 export async function resolveRetentionDays(
   tenantId: string,
   eventCategory: PlatformEventCategory,
   eventType: PlatformEventType,
 ): Promise<number> {
   await connectDB();
+  const isPlatformGlobal = !tenantId || tenantId === PLATFORM_SCOPE_KEY;
   const [org, policies] = await Promise.all([
-    Organization.findOne({ subdomain: tenantId }, { organizationType: 1, "settings.country": 1 }).lean(),
-    RetentionPolicy.find({}).lean(),
+    isPlatformGlobal
+      ? Promise.resolve(null)
+      : Organization.findOne({ subdomain: tenantId }, { organizationType: 1, "settings.country": 1 }).lean(),
+    RetentionPolicy.find({}).sort({ updatedAt: -1, createdAt: -1, _id: -1 }).lean(),
   ]);
 
   let best: { retentionDays: number; score: number } | null = null;
   for (const policy of policies) {
     let score = 0;
     if (policy.organizationType) {
-      if (policy.organizationType !== org?.organizationType) continue;
+      if (isPlatformGlobal || policy.organizationType !== org?.organizationType) continue;
       score++;
     }
     if (policy.country) {
-      if (policy.country !== org?.settings?.country) continue;
+      if (isPlatformGlobal || policy.country !== org?.settings?.country) continue;
       score++;
     }
     if (policy.eventCategory) {
@@ -76,8 +81,15 @@ export async function runRetentionSweep(): Promise<{ groupsSwept: number; rowsDe
   await connectDB();
 
   const groups = await PlatformAuditLog.aggregate([
-    { $match: { tenantId: { $exists: true, $ne: null } } },
-    { $group: { _id: { tenantId: "$tenantId", eventCategory: "$eventCategory", eventType: "$eventType" } } },
+    {
+      $group: {
+        _id: {
+          tenantId: { $ifNull: ["$tenantId", PLATFORM_SCOPE_KEY] },
+          eventCategory: "$eventCategory",
+          eventType: "$eventType",
+        },
+      },
+    },
   ]);
 
   let groupsSwept = 0;
@@ -89,32 +101,42 @@ export async function runRetentionSweep(): Promise<{ groupsSwept: number; rowsDe
       eventCategory: PlatformEventCategory;
       eventType: PlatformEventType;
     };
+    const isPlatformGlobal = tenantId === PLATFORM_SCOPE_KEY;
+    // Platform-global logs (admin login/MFA/security) were never swept before; with no policy the
+    // 30-day default would irreversibly purge them on first run. Kept until the owner approves sweeping them.
+    if (isPlatformGlobal) continue;
     const retentionDays = await resolveRetentionDays(tenantId, eventCategory, eventType);
     const cutoff = new Date(Date.now() - retentionDays * 24 * 60 * 60 * 1000);
 
-    const countToDelete = await PlatformAuditLog.countDocuments({
-      tenantId,
+    const matchQuery: Record<string, unknown> = {
       eventCategory,
       eventType,
       createdAt: { $lt: cutoff },
-    });
+      ...(isPlatformGlobal
+        ? { $or: [{ tenantId: { $exists: false } }, { tenantId: null }] }
+        : { tenantId }),
+    };
+
+    const countToDelete = await PlatformAuditLog.countDocuments(matchQuery);
     if (countToDelete === 0) continue;
 
     await emitPlatformAuditEvent({
       actor: { id: "system", role: "system" },
-      tenantId,
+      tenantId: isPlatformGlobal ? undefined : tenantId,
       eventCategory: PLATFORM_EVENT_CATEGORY.SECURITY,
       eventType: PLATFORM_EVENT_TYPE.RETENTION_DELETION_EXECUTED,
       severity: PLATFORM_SEVERITY.INFO,
-      metadata: { deletedEventCategory: eventCategory, deletedEventType: eventType, retentionDays, count: countToDelete, cutoff: cutoff.toISOString() },
+      metadata: {
+        deletedEventCategory: eventCategory,
+        deletedEventType: eventType,
+        retentionDays,
+        count: countToDelete,
+        cutoff: cutoff.toISOString(),
+        scope: isPlatformGlobal ? "platform" : "tenant",
+      },
     });
 
-    await PlatformAuditLog.deleteMany({
-      tenantId,
-      eventCategory,
-      eventType,
-      createdAt: { $lt: cutoff },
-    }).setOptions({ allowRetentionDelete: true });
+    await PlatformAuditLog.deleteMany(matchQuery).setOptions({ allowRetentionDelete: true });
 
     groupsSwept++;
     rowsDeleted += countToDelete;

@@ -3,7 +3,14 @@ import { getAdminActorFromRequest } from "@/lib/platform/auth/adminSession";
 import { listOrganizations } from "@/lib/platform/organizations/list";
 import { createOrganization, OrganizationCreateError } from "@/lib/platform/organizations/create";
 import { AdminForbiddenError } from "@/lib/platform/auth/adminRbac";
-import { OrganizationStatus, OrganizationTypeKey } from "@/lib/constants/statuses";
+import {
+  ORGANIZATION_STATUS_VALUES,
+  ORGANIZATION_TYPE_VALUES,
+  OrganizationStatus,
+  OrganizationTypeKey,
+  PLAN_KEY_VALUES,
+} from "@/lib/constants/statuses";
+import { INVALID_PARAM, parseEnumParam, parsePositiveInt } from "@/lib/platform/validation";
 
 export async function GET(request: Request) {
   const actor = await getAdminActorFromRequest(request);
@@ -12,13 +19,29 @@ export async function GET(request: Request) {
   }
 
   const url = new URL(request.url);
+  const status = parseEnumParam(url.searchParams.get("status"), ORGANIZATION_STATUS_VALUES);
+  if (status === INVALID_PARAM) {
+    return NextResponse.json({ success: false, message: "Invalid status filter." }, { status: 400 });
+  }
+  const organizationType = parseEnumParam(
+    url.searchParams.get("organizationType"),
+    ORGANIZATION_TYPE_VALUES,
+  );
+  if (organizationType === INVALID_PARAM) {
+    return NextResponse.json({ success: false, message: "Invalid organizationType filter." }, { status: 400 });
+  }
+  const planKey = parseEnumParam(url.searchParams.get("planKey"), PLAN_KEY_VALUES);
+  if (planKey === INVALID_PARAM) {
+    return NextResponse.json({ success: false, message: "Invalid planKey filter." }, { status: 400 });
+  }
+
   try {
     const result = await listOrganizations(actor, "platform organisations list view", {
-      page: Number(url.searchParams.get("page") ?? "1"),
-      pageSize: Number(url.searchParams.get("pageSize") ?? "25"),
-      status: (url.searchParams.get("status") as OrganizationStatus) || undefined,
-      organizationType: (url.searchParams.get("organizationType") as OrganizationTypeKey) || undefined,
-      planKey: url.searchParams.get("planKey") || undefined,
+      page: parsePositiveInt(url.searchParams.get("page"), 1, 1000),
+      pageSize: parsePositiveInt(url.searchParams.get("pageSize"), 25, 100),
+      status: status as OrganizationStatus | undefined,
+      organizationType: organizationType as OrganizationTypeKey | undefined,
+      planKey,
       search: url.searchParams.get("search") || undefined,
     });
     return NextResponse.json({ success: true, data: result });

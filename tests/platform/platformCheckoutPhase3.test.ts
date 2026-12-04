@@ -473,8 +473,9 @@ describe("Phase 3 — Checkout, Upgrades & Plan Changes", () => {
             tenantId: "acme-corp",
             amount: 7999,
             currency: "INR",
-            status: "captured",
           }),
+          // $set so a row first recorded by the payment.failed webhook is promoted to captured
+          $set: expect.objectContaining({ status: "captured" }),
         }),
         { upsert: true, new: true },
       );

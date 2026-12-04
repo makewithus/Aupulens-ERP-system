@@ -11,6 +11,7 @@ interface HeaderActionsProps {
   isRefreshing: boolean;
   onRefresh: () => void;
   onToggleAi?: () => void;
+  showAiButton?: boolean;
 
   userName?: string;
   userEmail?: string;
@@ -25,6 +26,7 @@ export function HeaderActions({
   isRefreshing,
   onRefresh,
   onToggleAi,
+  showAiButton = true,
   userName,
   userEmail,
   userRole,
@@ -57,15 +59,17 @@ export function HeaderActions({
       </Button>
 
       {/* AI */}
-      <Button
-        variant="ghost"
-        size="icon"
-        onClick={onToggleAi}
-        className="h-8 w-8 sm:h-9 sm:w-9 rounded-full transition-colors duration-200 hover:bg-accent/60 outline-none focus:outline-none focus-visible:outline-none focus-visible:ring-0"
-        title="Lens AI"
-      >
-        <Sparkles className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-muted-foreground transition-all duration-300 hover:text-primary" />
-      </Button>
+      {showAiButton && (
+        <Button
+          variant="ghost"
+          size="icon"
+          onClick={onToggleAi}
+          className="h-8 w-8 sm:h-9 sm:w-9 rounded-full transition-colors duration-200 hover:bg-accent/60 outline-none focus:outline-none focus-visible:outline-none focus-visible:ring-0"
+          title="Lens AI"
+        >
+          <Sparkles className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-muted-foreground transition-all duration-300 hover:text-primary" />
+        </Button>
+      )}
 
       
       {userName && (

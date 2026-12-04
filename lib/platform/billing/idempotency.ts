@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import connectDB from "@/lib/db";
 import PlatformWebhookEvent, { WEBHOOK_EVENT_STATUS } from "@/models/platform/PlatformWebhookEvent";
 
@@ -28,6 +29,7 @@ export async function processWebhookWithIdempotency<T>(
   await connectDB();
 
   let claimed = false;
+  const claimToken = crypto.randomUUID();
 
   try {
     // Step 1: Attempt to atomically claim the event via unique index on eventId
@@ -38,6 +40,7 @@ export async function processWebhookWithIdempotency<T>(
       payload,
       tenantId,
       attempts: 1,
+      processingToken: claimToken,
     });
     claimed = true;
   } catch (err: any) {
@@ -76,7 +79,11 @@ export async function processWebhookWithIdempotency<T>(
               ],
             },
             {
-              $set: { status: WEBHOOK_EVENT_STATUS.PROCESSING, updatedAt: new Date() },
+              $set: {
+                status: WEBHOOK_EVENT_STATUS.PROCESSING,
+                processingToken: claimToken,
+                updatedAt: new Date(),
+              },
               $inc: { attempts: 1 },
             },
             { new: true },
@@ -104,7 +111,11 @@ export async function processWebhookWithIdempotency<T>(
         const retryClaim = await PlatformWebhookEvent.findOneAndUpdate(
           { eventId, status: WEBHOOK_EVENT_STATUS.FAILED },
           {
-            $set: { status: WEBHOOK_EVENT_STATUS.PROCESSING, updatedAt: new Date() },
+            $set: {
+              status: WEBHOOK_EVENT_STATUS.PROCESSING,
+              processingToken: claimToken,
+              updatedAt: new Date(),
+            },
             $inc: { attempts: 1 },
           },
           { new: true },
@@ -124,7 +135,11 @@ export async function processWebhookWithIdempotency<T>(
         const pendingClaim = await PlatformWebhookEvent.findOneAndUpdate(
           { eventId, status: WEBHOOK_EVENT_STATUS.PENDING },
           {
-            $set: { status: WEBHOOK_EVENT_STATUS.PROCESSING, updatedAt: new Date() },
+            $set: {
+              status: WEBHOOK_EVENT_STATUS.PROCESSING,
+              processingToken: claimToken,
+              updatedAt: new Date(),
+            },
             $inc: { attempts: 1 },
           },
           { new: true },
@@ -155,9 +170,13 @@ export async function processWebhookWithIdempotency<T>(
   try {
     const result = await handler();
 
-    // Only mark processed if this worker still holds the processing claim
+    // Only mark processed if this worker still holds the active claim token
     await PlatformWebhookEvent.updateOne(
-      { eventId, status: WEBHOOK_EVENT_STATUS.PROCESSING },
+      {
+        eventId,
+        status: WEBHOOK_EVENT_STATUS.PROCESSING,
+        processingToken: claimToken,
+      },
       {
         $set: {
           status: WEBHOOK_EVENT_STATUS.PROCESSED,
@@ -165,6 +184,7 @@ export async function processWebhookWithIdempotency<T>(
           lastError: null,
           updatedAt: new Date(),
         },
+        $unset: { processingToken: 1 },
       },
     );
 
@@ -178,13 +198,18 @@ export async function processWebhookWithIdempotency<T>(
       handlerError instanceof Error ? handlerError.message : String(handlerError);
 
     await PlatformWebhookEvent.updateOne(
-      { eventId, status: WEBHOOK_EVENT_STATUS.PROCESSING },
+      {
+        eventId,
+        status: WEBHOOK_EVENT_STATUS.PROCESSING,
+        processingToken: claimToken,
+      },
       {
         $set: {
           status: WEBHOOK_EVENT_STATUS.FAILED,
           lastError: errorMessage,
           updatedAt: new Date(),
         },
+        $unset: { processingToken: 1 },
       },
     ).catch(() => {});
 

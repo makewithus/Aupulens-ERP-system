@@ -64,9 +64,9 @@ export default function AdminSessionsPage() {
       if (search) params.set("search", search);
       if (role !== "all") params.set("role", role);
       const res = await fetch(`/api/platform/admin-sessions?${params}`);
-      const body = await res.json();
-      if (body.success) setSessions(body.data);
-      else setError(body.message ?? "Failed to load admin sessions.");
+      const body = await res.json().catch(() => null);
+      if (body?.success) setSessions(body.data);
+      else setError(body?.message ?? "Failed to load admin sessions.");
     } catch {
       setError("Failed to load admin sessions.");
     }
@@ -85,15 +85,17 @@ export default function AdminSessionsPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ reason }),
       });
-      const body = await res.json();
-      if (!body.success) {
-        toast.error(body.message ?? "Failed to revoke session.");
+      const body = await res.json().catch(() => null);
+      if (!body?.success) {
+        toast.error(body?.message ?? "Failed to revoke session.");
         return;
       }
       toast.success("Session revoked.");
       setRevokeTarget(null);
       setReason("");
       await load();
+    } catch {
+      toast.error("Failed to revoke session.");
     } finally {
       setSubmitting(false);
     }

@@ -10,8 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
-
-const ALL_MODULES = ["admin", "finance", "sales", "inventory", "hr", "manufacturing", "crm"];
+import { ALL_TENANT_MODULES } from "@/lib/platform/organizations/types";
 
 interface PlanDetail {
   key: string;
@@ -51,8 +50,8 @@ export default function EditPlanPage() {
     fetch(`/api/platform/plans/${params.key}`)
       .then((res) => res.json())
       .then((body) => {
-        if (body.success) setPlan(body.data);
-        else setError(body.message ?? "Failed to load plan.");
+        if (body?.success) setPlan(body.data);
+        else setError(body?.message ?? "Failed to load plan.");
       })
       .catch(() => setError("Failed to load plan."));
   }, [params.key]);
@@ -98,13 +97,15 @@ export default function EditPlanPage() {
           reason,
         }),
       });
-      const body = await res.json();
-      if (!body.success) {
-        toast.error(body.message ?? "Save failed.");
+      const body = await res.json().catch(() => null);
+      if (!body?.success) {
+        toast.error(body?.message ?? "Save failed.");
         return;
       }
       toast.success("Plan saved successfully.");
       router.push("/platform/plans");
+    } catch {
+      toast.error("Failed to save plan changes.");
     } finally {
       setSubmitting(false);
     }
@@ -253,7 +254,7 @@ export default function EditPlanPage() {
           <CardTitle className="text-base">Modules</CardTitle>
         </CardHeader>
         <CardContent className="grid grid-cols-2 gap-2">
-          {ALL_MODULES.map((m) => (
+          {ALL_TENANT_MODULES.map((m) => (
             <div key={m} className="flex items-center gap-2">
               <Checkbox
                 checked={plan.features.modules.includes(m)}

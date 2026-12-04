@@ -65,11 +65,13 @@ export function getAccessibleModules(
 export const UNGATED_PREFIXES = [
   "/api/auth",         // NextAuth core + org create/invite/accept (Steps 2–3)
   "/api/billing",      // Billing history — must be visible to trigger upgrades
+  "/api/platform/billing", // Customer SaaS billing checkout/subscription/invoices
   "/api/ai/memory",    // Cross-module AI memory
   "/api/internal",     // Middleware-to-server internal calls (e.g. org-tier)
   "/api/tenant",       // Tenant status
   "/api/master-admin", // Role-gated separately — never tier-gated
   "/api/users",        // User management — role-gated separately
+  "/admin/billing",    // Org billing & upgrade page (must stay reachable to pay & renew)
   "/auth",             // Login pages
   "/onboarding",       // Signup flow
   "/master-admin",     // Master-admin portal

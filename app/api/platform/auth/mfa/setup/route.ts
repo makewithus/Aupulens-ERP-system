@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import QRCode from "qrcode";
 import connectDB from "@/lib/db";
 import AdminUser from "@/models/platform/AdminUser";
+import { ADMIN_USER_STATUS } from "@/lib/constants/statuses";
 import { verifyLoginChallenge } from "@/lib/platform/auth/adminSession";
 import { generateTotpSecret, totpOtpauthUrl } from "@/lib/platform/auth/totp";
 import { encrypt } from "@/lib/crypto";
@@ -28,8 +29,17 @@ export async function POST(request: Request) {
   if (!admin) {
     return NextResponse.json({ success: false, message: "Admin account not found." }, { status: 404 });
   }
+  if (admin.status !== ADMIN_USER_STATUS.ACTIVE) {
+    return NextResponse.json({ success: false, message: "This admin account is not active." }, { status: 403 });
+  }
+  if (admin.lockedUntil && admin.lockedUntil.getTime() > Date.now()) {
+    return NextResponse.json({ success: false, message: "Too many failed attempts. Try again later." }, { status: 423 });
+  }
   if (admin.mfaEnabled) {
     return NextResponse.json({ success: false, message: "MFA is already enabled for this account." }, { status: 409 });
+  }
+  if (challenge.jti && admin.consumedChallengeJtis?.some((c) => c.jti === challenge.jti)) {
+    return NextResponse.json({ success: false, message: "Setup link already used — sign in again." }, { status: 401 });
   }
 
   const secret = generateTotpSecret();

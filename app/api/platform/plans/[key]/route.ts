@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import connectDB from "@/lib/db";
 import Plan from "@/models/platform/Plan";
 import { getAdminActorFromRequest } from "@/lib/platform/auth/adminSession";
-import { hasCapability, AdminForbiddenError } from "@/lib/platform/auth/adminRbac";
+import { requireCapability, AdminForbiddenError } from "@/lib/platform/auth/adminRbac";
 import { ADMIN_CAPABILITY, PlanKeyType } from "@/lib/constants/statuses";
 import { getPlanImpactCount, updatePlan, ManagePlanError } from "@/lib/platform/entitlements/managePlan";
 import { PLAN_DEFINITIONS } from "@/lib/platform/entitlements/planCatalog";
@@ -15,40 +15,45 @@ export async function GET(
   if (!actor) {
     return NextResponse.json({ success: false, message: "Not authenticated." }, { status: 401 });
   }
-  if (!(await hasCapability(actor, ADMIN_CAPABILITY.VIEW_PLANS))) {
-    return NextResponse.json({ success: false, message: "Forbidden." }, { status: 403 });
-  }
+  try {
+    await requireCapability(actor, ADMIN_CAPABILITY.VIEW_PLANS);
 
-  const { key } = await params;
-  await connectDB();
-  const plan = await Plan.findOne({ key }).lean();
-  if (!plan) {
-    return NextResponse.json({ success: false, message: "Plan not found." }, { status: 404 });
-  }
+    const { key } = await params;
+    await connectDB();
+    const plan = await Plan.findOne({ key }).lean();
+    if (!plan) {
+      return NextResponse.json({ success: false, message: "Plan not found." }, { status: 404 });
+    }
 
-  const impact = await getPlanImpactCount(key as PlanKeyType);
+    const impact = await getPlanImpactCount(key as PlanKeyType);
 
-  return NextResponse.json({
-    success: true,
-    data: {
-      key: plan.key,
-      name: plan.name,
-      description: plan.description,
-      priceMonthly: plan.priceMonthly,
-      priceYearly: plan.priceYearly,
-      razorpayPlanIds: { monthly: plan.razorpayPlanIds?.monthly ?? "", yearly: plan.razorpayPlanIds?.yearly ?? "" },
-      billingCycleOptions: plan.billingCycleOptions,
-      isCustom: plan.isCustom,
-      basedOnPlanKey: plan.basedOnPlanKey,
-      active: plan.active,
-      features: {
-        ...plan.features,
-        aiCreditsPerSession: plan.features.aiCreditsPerSession ?? PLAN_DEFINITIONS[plan.key]?.features.aiCreditsPerSession ?? 20,
-        aiCreditsPerWeek: plan.features.aiCreditsPerWeek ?? PLAN_DEFINITIONS[plan.key]?.features.aiCreditsPerWeek ?? 100,
+    return NextResponse.json({
+      success: true,
+      data: {
+        key: plan.key,
+        name: plan.name,
+        description: plan.description,
+        priceMonthly: plan.priceMonthly,
+        priceYearly: plan.priceYearly,
+        razorpayPlanIds: { monthly: plan.razorpayPlanIds?.monthly ?? "", yearly: plan.razorpayPlanIds?.yearly ?? "" },
+        billingCycleOptions: plan.billingCycleOptions,
+        isCustom: plan.isCustom,
+        basedOnPlanKey: plan.basedOnPlanKey,
+        active: plan.active,
+        features: {
+          ...plan.features,
+          aiCreditsPerSession: plan.features.aiCreditsPerSession ?? PLAN_DEFINITIONS[plan.key]?.features.aiCreditsPerSession ?? 20,
+          aiCreditsPerWeek: plan.features.aiCreditsPerWeek ?? PLAN_DEFINITIONS[plan.key]?.features.aiCreditsPerWeek ?? 100,
+        },
+        impact,
       },
-      impact,
-    },
-  });
+    });
+  } catch (err) {
+    if (err instanceof AdminForbiddenError) {
+      return NextResponse.json({ success: false, message: err.message }, { status: 403 });
+    }
+    throw err;
+  }
 }
 
 export async function PATCH(
@@ -61,7 +66,10 @@ export async function PATCH(
   }
 
   const { key } = await params;
-  const body = await request.json();
+  const body = await request.json().catch(() => null);
+  if (!body || typeof body !== "object") {
+    return NextResponse.json({ success: false, message: "Valid JSON body is required." }, { status: 400 });
+  }
 
   try {
     await updatePlan(

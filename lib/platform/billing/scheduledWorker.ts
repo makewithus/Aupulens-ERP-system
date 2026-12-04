@@ -1,4 +1,5 @@
 import connectDB from "@/lib/db";
+import Organization from "@/models/admin/Organization";
 import OrganizationEntitlement from "@/models/platform/OrganizationEntitlement";
 import PlatformSubscription, {
   PLATFORM_SUBSCRIPTION_STATUS,
@@ -84,6 +85,14 @@ export async function runScheduledBillingOperations(
           },
         );
 
+        const tier = bridgePlanKeyToTier(targetPlanKey);
+        if (
+          targetPlanKey !== PLAN_KEY.CUSTOM &&
+          typeof (Organization as { updateOne?: unknown }).updateOne === "function"
+        ) {
+          await Organization.updateOne({ subdomain: tenantId }, { $set: { tier } });
+        }
+
         invalidateEntitlementsCache(tenantId);
 
         const currentRank = PLAN_RANKS[ent.planKey] ?? 0;
@@ -92,8 +101,6 @@ export async function runScheduledBillingOperations(
           targetRank < currentRank
             ? SUBSCRIPTION_EVENT_TYPE.DOWNGRADED
             : SUBSCRIPTION_EVENT_TYPE.UPGRADED;
-
-        const tier = bridgePlanKeyToTier(targetPlanKey);
 
         await recordBillingEvent({
           tenantId,
@@ -158,8 +165,8 @@ export async function runScheduledBillingOperations(
       if (updated) {
         expiredSubscriptions++;
 
-        // Downgrade entitlement to FREE on final expiration
-        await OrganizationEntitlement.findOneAndUpdate(
+        // Downgrade entitlement to FREE on final expiration (create row if tenant previously used tier_fallback)
+        const updatedEntitlement = await OrganizationEntitlement.findOneAndUpdate(
           { tenantId },
           {
             $set: {
@@ -172,6 +179,19 @@ export async function runScheduledBillingOperations(
             },
           },
         );
+        if (!updatedEntitlement && typeof (OrganizationEntitlement as { create?: unknown }).create === "function") {
+          await OrganizationEntitlement.create({
+            tenantId,
+            planKey: PLAN_KEY.FREE,
+            effectiveFrom: now,
+          }).catch(() => {});
+        }
+        if (typeof (Organization as { updateOne?: unknown }).updateOne === "function") {
+          await Organization.updateOne(
+            { subdomain: tenantId },
+            { $set: { tier: ORGANIZATION_TIER.STARTER } },
+          );
+        }
 
         invalidateEntitlementsCache(tenantId);
 

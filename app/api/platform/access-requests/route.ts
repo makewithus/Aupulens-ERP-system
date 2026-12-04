@@ -11,9 +11,15 @@ export async function GET(request: Request) {
     }
     const url = new URL(request.url);
     const status = url.searchParams.get("status") || undefined;
-    const requests = await listAccessRequests(status);
+    const requests = await listAccessRequests(actor, status);
     return NextResponse.json({ success: true, data: requests });
   } catch (err) {
+    if (err instanceof AccessRequestError) {
+      return NextResponse.json({ success: false, message: err.message }, { status: err.status });
+    }
+    if (err instanceof AdminForbiddenError) {
+      return NextResponse.json({ success: false, message: err.message }, { status: 403 });
+    }
     console.error("[platform-access-requests] GET failed", err instanceof Error ? err.message : String(err));
     return NextResponse.json({ success: false, message: "Failed to load access requests." }, { status: 500 });
   }

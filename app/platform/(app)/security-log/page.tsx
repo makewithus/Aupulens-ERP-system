@@ -20,6 +20,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { PLATFORM_EVENT_TYPE_VALUES, PLATFORM_SEVERITY_VALUES } from "@/lib/constants/statuses";
 import { formatPlatformTimestamp } from "@/lib/platform/formatting/orgTimezone";
 import { CopyableId } from "@/components/platform/CopyableId";
 
@@ -51,7 +52,7 @@ export default function PlatformSecurityLogPage() {
   const [page, setPage] = useState(1);
   const [tenantId, setTenantId] = useState("");
   const [severity, setSeverity] = useState("all");
-  const [eventType, setEventType] = useState("");
+  const [eventType, setEventType] = useState("all");
   const [actorRole, setActorRole] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -62,16 +63,16 @@ export default function PlatformSecurityLogPage() {
     const params = new URLSearchParams({ page: String(page), pageSize: String(PAGE_SIZE) });
     if (tenantId) params.set("tenantId", tenantId);
     if (severity !== "all") params.set("severity", severity);
-    if (eventType) params.set("eventType", eventType);
+    if (eventType !== "all") params.set("eventType", eventType);
     if (actorRole) params.set("actorRole", actorRole);
     try {
       const res = await fetch(`/api/platform/security-log?${params}`);
-      const body = await res.json();
-      if (body.success) {
+      const body = await res.json().catch(() => null);
+      if (body?.success) {
         setRows(body.data.rows);
         setTotal(body.data.total);
       } else {
-        setError(body.message ?? "Failed to load the security log.");
+        setError(body?.message ?? "Failed to load the security log.");
       }
     } catch {
       setError("Failed to load the security log.");
@@ -118,21 +119,32 @@ export default function PlatformSecurityLogPage() {
           </SelectTrigger>
           <SelectContent>
             <SelectItem value="all">All severities</SelectItem>
-            <SelectItem value="INFO">Info</SelectItem>
-            <SelectItem value="WARNING">Warning</SelectItem>
-            <SelectItem value="SECURITY">Security</SelectItem>
-            <SelectItem value="ERROR">Error</SelectItem>
+            {PLATFORM_SEVERITY_VALUES.map((s) => (
+              <SelectItem key={s} value={s} className="capitalize">
+                {s.charAt(0).toUpperCase() + s.slice(1)}
+              </SelectItem>
+            ))}
           </SelectContent>
         </Select>
-        <Input
-          placeholder="Filter by event type…"
+        <Select
           value={eventType}
-          onChange={(e) => {
+          onValueChange={(v) => {
             setPage(1);
-            setEventType(e.target.value);
+            setEventType(v);
           }}
-          className="max-w-[200px]"
-        />
+        >
+          <SelectTrigger className="w-56">
+            <SelectValue placeholder="All event types" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All event types</SelectItem>
+            {PLATFORM_EVENT_TYPE_VALUES.map((et) => (
+              <SelectItem key={et} value={et}>
+                {formatEventType(et)}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
         <Input
           placeholder="Filter by actor role…"
           value={actorRole}

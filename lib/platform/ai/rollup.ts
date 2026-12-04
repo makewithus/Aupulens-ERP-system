@@ -51,26 +51,54 @@ export async function rollupAiUsageForDay(date: Date = new Date()): Promise<{ da
     { $group: { _id: "$tenantId", requestCount: { $sum: 1 } } },
   ]);
 
-  const rows = [
-    ...grouped.map((g) => ({
-      tenantId: g._id.tenantId as string,
-      feature: g._id.feature as string,
+  const merged = new Map<
+    string,
+    {
+      tenantId: string;
+      feature: string;
+      requestCount: number;
+      inputTokens: number;
+      outputTokens: number;
+      estimatedCostUsd: number;
+      errorCount: number;
+    }
+  >();
+
+  for (const g of grouped) {
+    const tenantId = g._id.tenantId as string;
+    const feature = g._id.feature as string;
+    merged.set(`${tenantId}::${feature}`, {
+      tenantId,
+      feature,
       requestCount: g.requestCount as number,
       inputTokens: g.inputTokens as number,
       outputTokens: g.outputTokens as number,
       estimatedCostUsd: g.estimatedCostUsd as number,
       errorCount: g.errorCount as number,
-    })),
-    ...workflowRuns.map((w) => ({
-      tenantId: w._id as string,
-      feature: AI_USAGE_FEATURE_BUCKET.AI_AUTOMATION as string,
-      requestCount: w.requestCount as number,
-      inputTokens: 0,
-      outputTokens: 0,
-      estimatedCostUsd: 0,
-      errorCount: 0,
-    })),
-  ];
+    });
+  }
+
+  for (const w of workflowRuns) {
+    const tenantId = w._id as string;
+    const feature = AI_USAGE_FEATURE_BUCKET.AI_AUTOMATION as string;
+    const key = `${tenantId}::${feature}`;
+    const existing = merged.get(key);
+    if (existing) {
+      existing.requestCount += w.requestCount as number;
+    } else {
+      merged.set(key, {
+        tenantId,
+        feature,
+        requestCount: w.requestCount as number,
+        inputTokens: 0,
+        outputTokens: 0,
+        estimatedCostUsd: 0,
+        errorCount: 0,
+      });
+    }
+  }
+
+  const rows = Array.from(merged.values());
 
   for (const row of rows) {
     await AiUsageDaily.findOneAndUpdate(

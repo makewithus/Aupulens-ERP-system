@@ -1,6 +1,8 @@
 import bcrypt from "bcryptjs";
+import mongoose from "mongoose";
 import connectDB from "@/lib/db";
 import AdminUser from "@/models/platform/AdminUser";
+import AdminSession from "@/models/platform/AdminSession";
 import {
   ADMIN_CAPABILITY,
   ADMIN_ROLE_VALUES,
@@ -26,8 +28,8 @@ export class AdminUserActionError extends Error {
 
 const MIN_PASSWORD_LENGTH = 12; // matches scripts/seed-platform-admin.ts's own bootstrap rule
 
-function requireReason(reason: string): void {
-  if (!reason || !reason.trim()) {
+function requireReason(reason: unknown): asserts reason is string {
+  if (typeof reason !== "string" || !reason.trim()) {
     throw new AdminUserActionError("A reason is required for every admin-user change.", 400);
   }
 }
@@ -47,6 +49,16 @@ export async function listAdminUsers(actor: AdminActor, reason: string) {
   await requireCapability(actor, ADMIN_CAPABILITY.VIEW_ADMIN_USERS);
   await connectDB();
   const admins = await AdminUser.find({}).sort({ createdAt: -1 }).lean();
+  await emitPlatformAuditEvent({
+    actor,
+    eventCategory: PLATFORM_EVENT_CATEGORY.USER,
+    eventType: PLATFORM_EVENT_TYPE.CROSS_TENANT_READ,
+    severity: PLATFORM_SEVERITY.INFO,
+    entityType: "AdminUser",
+    ipAddress: actor.ip,
+    userAgent: actor.userAgent,
+    metadata: { reason, count: admins.length },
+  });
   return admins.map((a) => ({
     id: String(a._id),
     name: a.name,
@@ -69,14 +81,15 @@ export async function createAdminUser(
   await requireCapability(actor, ADMIN_CAPABILITY.MANAGE_ADMIN_USERS);
   requireReason(reason);
 
-  const email = input.email?.trim().toLowerCase();
-  if (!input.name?.trim() || !email) {
+  const email = typeof input?.email === "string" ? input.email.trim().toLowerCase() : "";
+  const name = typeof input?.name === "string" ? input.name.trim() : "";
+  if (!name || !email) {
     throw new AdminUserActionError("Name and email are required.", 400);
   }
   if (!ADMIN_ROLE_VALUES.includes(input.role)) {
     throw new AdminUserActionError(`"${input.role}" is not a recognised admin role.`, 400);
   }
-  if (!input.password || input.password.length < MIN_PASSWORD_LENGTH) {
+  if (typeof input.password !== "string" || input.password.length < MIN_PASSWORD_LENGTH) {
     throw new AdminUserActionError(`Password must be at least ${MIN_PASSWORD_LENGTH} characters.`, 400);
   }
 
@@ -145,6 +158,9 @@ export async function updateAdminUserRole(actor: AdminActor, adminUserId: string
   if (!ADMIN_ROLE_VALUES.includes(newRole)) {
     throw new AdminUserActionError(`"${newRole}" is not a recognised admin role.`, 400);
   }
+  if (!mongoose.isValidObjectId(adminUserId)) {
+    throw new AdminUserActionError("Invalid admin user ID.", 400);
+  }
 
   await connectDB();
   const admin = await AdminUser.findById(adminUserId);
@@ -182,6 +198,9 @@ async function setAdminUserStatus(
   if (actor.id === adminUserId && status === "suspended") {
     throw new AdminUserActionError("You cannot suspend your own account.", 400);
   }
+  if (!mongoose.isValidObjectId(adminUserId)) {
+    throw new AdminUserActionError("Invalid admin user ID.", 400);
+  }
 
   await connectDB();
   const admin = await AdminUser.findById(adminUserId);
@@ -195,6 +214,15 @@ async function setAdminUserStatus(
   admin.status = status === "active" ? ADMIN_USER_STATUS.ACTIVE : ADMIN_USER_STATUS.SUSPENDED;
   await admin.save();
 
+  let revokedCount = 0;
+  if (status === "suspended") {
+    const revokeRes = await AdminSession.updateMany(
+      { adminUserId: admin._id, revokedAt: { $exists: false } },
+      { $set: { revokedAt: new Date(), revokedReason: `Admin suspended: ${reason}` } },
+    );
+    revokedCount = revokeRes.modifiedCount ?? 0;
+  }
+
   await emitPlatformAuditEvent({
     actor,
     eventCategory: PLATFORM_EVENT_CATEGORY.USER,
@@ -204,7 +232,7 @@ async function setAdminUserStatus(
     entityId: adminUserId,
     oldValue: { status: oldStatus },
     newValue: { status: admin.status },
-    metadata: { reason },
+    metadata: status === "suspended" ? { reason, revokedSessions: revokedCount } : { reason },
   });
 }
 
@@ -224,6 +252,9 @@ export async function reactivateAdminUser(actor: AdminActor, adminUserId: string
 export async function resetAdminUserMfa(actor: AdminActor, adminUserId: string, reason: string): Promise<void> {
   await requireCapability(actor, ADMIN_CAPABILITY.MANAGE_ADMIN_USERS);
   requireReason(reason);
+  if (!mongoose.isValidObjectId(adminUserId)) {
+    throw new AdminUserActionError("Invalid admin user ID.", 400);
+  }
 
   await connectDB();
   const admin = await AdminUser.findById(adminUserId);
@@ -232,7 +263,13 @@ export async function resetAdminUserMfa(actor: AdminActor, adminUserId: string, 
   admin.mfaEnabled = false;
   admin.mfaSecretEncrypted = undefined;
   admin.mfaBackupCodeHashes = [];
+  admin.lastTotpStepUsed = undefined;
   await admin.save();
+
+  const revokeRes = await AdminSession.updateMany(
+    { adminUserId: admin._id, revokedAt: { $exists: false } },
+    { $set: { revokedAt: new Date(), revokedReason: `Admin MFA reset: ${reason}` } },
+  );
 
   await emitPlatformAuditEvent({
     actor,
@@ -241,6 +278,6 @@ export async function resetAdminUserMfa(actor: AdminActor, adminUserId: string, 
     severity: PLATFORM_SEVERITY.WARNING,
     entityType: "AdminUser",
     entityId: adminUserId,
-    metadata: { reason },
+    metadata: { reason, revokedSessions: revokeRes.modifiedCount ?? 0 },
   });
 }

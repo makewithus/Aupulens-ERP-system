@@ -3,6 +3,13 @@ import { getAdminActorFromRequest } from "@/lib/platform/auth/adminSession";
 import { requireCapability, AdminForbiddenError } from "@/lib/platform/auth/adminRbac";
 import { ADMIN_CAPABILITY } from "@/lib/constants/statuses";
 import { getPlatformFinancialMetrics } from "@/lib/platform/billing/analyticsService";
+import { PLATFORM_PAYMENT_STATUS_VALUES } from "@/models/platform/PlatformPayment";
+import {
+  INVALID_PARAM,
+  parseEnumParam,
+  parseOptionalDateParam,
+  parsePositiveInt,
+} from "@/lib/platform/validation";
 
 export async function GET(req: NextRequest) {
   try {
@@ -22,15 +29,28 @@ export async function GET(req: NextRequest) {
 
     const { searchParams } = new URL(req.url);
     const tenantId = searchParams.get("tenantId") || undefined;
-    const status = searchParams.get("status") || undefined;
+    const status = parseEnumParam(searchParams.get("status"), PLATFORM_PAYMENT_STATUS_VALUES);
+    if (status === INVALID_PARAM) {
+      return NextResponse.json({ success: false, message: "Invalid payment status filter." }, { status: 400 });
+    }
     const gatewayReference = searchParams.get("gatewayReference") || undefined;
-    const page = parseInt(searchParams.get("page") || "1", 10);
-    const limit = parseInt(searchParams.get("limit") || "20", 10);
+    const page = parsePositiveInt(searchParams.get("page"), 1, 1000);
+    const limit = parsePositiveInt(searchParams.get("limit"), 20, 100);
 
-    const startDateStr = searchParams.get("startDate");
-    const endDateStr = searchParams.get("endDate");
-    const startDate = startDateStr ? new Date(startDateStr) : undefined;
-    const endDate = endDateStr ? new Date(endDateStr) : undefined;
+    const startDate = parseOptionalDateParam(searchParams.get("startDate"));
+    if (startDate === INVALID_PARAM) {
+      return NextResponse.json({ success: false, message: "Invalid startDate filter." }, { status: 400 });
+    }
+    const endDate = parseOptionalDateParam(searchParams.get("endDate"));
+    if (endDate === INVALID_PARAM) {
+      return NextResponse.json({ success: false, message: "Invalid endDate filter." }, { status: 400 });
+    }
+    if (startDate && endDate && startDate > endDate) {
+      return NextResponse.json(
+        { success: false, message: "startDate must be on or before endDate." },
+        { status: 400 },
+      );
+    }
 
     const metrics = await getPlatformFinancialMetrics({
       tenantId,

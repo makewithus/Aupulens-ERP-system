@@ -1,6 +1,14 @@
 import connectDB from "@/lib/db";
 import AiLimit from "@/models/platform/AiLimit";
-import { AI_AT_LIMIT_BEHAVIOR, AiAtLimitBehavior, PLATFORM_ALERT_TYPE, PLATFORM_EVENT_CATEGORY, PLATFORM_EVENT_TYPE, PLATFORM_SEVERITY } from "@/lib/constants/statuses";
+import {
+  AI_AT_LIMIT_BEHAVIOR,
+  AI_AT_LIMIT_BEHAVIOR_VALUES,
+  AiAtLimitBehavior,
+  PLATFORM_ALERT_TYPE,
+  PLATFORM_EVENT_CATEGORY,
+  PLATFORM_EVENT_TYPE,
+  PLATFORM_SEVERITY,
+} from "@/lib/constants/statuses";
 import { emitPlatformAuditEvent } from "@/lib/platform/audit/emit";
 import { emitPlatformAlert } from "@/lib/platform/alerts/emit";
 
@@ -55,7 +63,15 @@ const THROTTLE_DELAY_MS = 2000;
 export async function resolveAtLimitDecision(tenantId: string): Promise<AtLimitDecision> {
   await connectDB();
   const limit = await AiLimit.findOne({ tenantId }).lean();
-  const behavior = limit?.atLimitBehavior ?? AI_AT_LIMIT_BEHAVIOR.BLOCK;
+  const rawBehavior =
+    typeof limit?.atLimitBehavior === "string"
+      ? limit.atLimitBehavior.trim().toUpperCase()
+      : AI_AT_LIMIT_BEHAVIOR.BLOCK;
+  const behavior: AiAtLimitBehavior = (AI_AT_LIMIT_BEHAVIOR_VALUES as readonly string[]).includes(
+    rawBehavior,
+  )
+    ? (rawBehavior as AiAtLimitBehavior)
+    : AI_AT_LIMIT_BEHAVIOR.BLOCK;
 
   if (behavior === AI_AT_LIMIT_BEHAVIOR.BLOCK) {
     return { action: "block" };

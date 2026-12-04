@@ -15,6 +15,7 @@ import { requireCapability } from "@/lib/platform/auth/adminRbac";
 import { emitPlatformAuditEvent } from "@/lib/platform/audit/emit";
 import { assertRazorpayPlanMatchesPrice } from "@/lib/platform/billing/planPricing";
 import { getLegacyTierForPlanKey, invalidateEntitlementsCache } from "./resolve";
+import { sanitizePlanFeaturesPatch } from "./validateFeatures";
 
 export class ManagePlanError extends Error {
   constructor(
@@ -129,20 +130,35 @@ export async function updatePlan(
     nextPlanIds[cycle] = newId;
   }
 
-  if (input.name !== undefined) plan.name = input.name;
+  if (input.name !== undefined) {
+    if (typeof input.name !== "string" || !input.name.trim()) {
+      throw new ManagePlanError("Plan name cannot be empty.", 400);
+    }
+    plan.name = input.name.trim();
+  }
   if (input.description !== undefined) plan.description = input.description;
   if (input.priceMonthly !== undefined) plan.priceMonthly = input.priceMonthly;
   if (input.priceYearly !== undefined) plan.priceYearly = input.priceYearly;
   plan.razorpayPlanIds = nextPlanIds;
-  if (input.active !== undefined) plan.active = input.active;
-  if (input.features) {
-    for (const field of ["aiCreditsPerMonth", "aiCreditsPerSession", "aiCreditsPerWeek"] as const) {
-      const value = input.features[field];
-      if (value !== undefined && (!Number.isSafeInteger(value) || value < 0)) {
-        throw new ManagePlanError(`${field} must be a non-negative whole number of AI credit units.`, 400);
-      }
+  if (input.active !== undefined) {
+    if (typeof input.active !== "boolean") {
+      throw new ManagePlanError("active must be a boolean.", 400);
     }
-    plan.features = { ...plan.features, ...input.features } as IPlanFeatures;
+    plan.active = input.active;
+  }
+  if (input.features) {
+    const cleanFeatures = sanitizePlanFeaturesPatch(
+      input.features as Record<string, unknown>,
+      (msg, status) => new ManagePlanError(msg, status),
+    );
+    const baseFeatures = (before.features ?? {}) as Partial<IPlanFeatures>;
+    plan.features = {
+      ...baseFeatures,
+      ...cleanFeatures,
+      ...(cleanFeatures.featureFlags
+        ? { featureFlags: { ...(baseFeatures.featureFlags ?? {}), ...cleanFeatures.featureFlags } }
+        : {}),
+    } as IPlanFeatures;
   }
   await plan.save();
 

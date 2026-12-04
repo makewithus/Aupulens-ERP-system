@@ -69,6 +69,30 @@ export function generateTotpCode(base32Secret: string, at: number = Date.now()):
 
 /**
  * Verifies a submitted code, tolerating one step of clock drift either side
+ * and returning the exact matched TOTP counter step so callers can reject replays.
+ */
+export function verifyTotpCodeDetailed(
+  base32Secret: string,
+  submittedCode: string,
+  at: number = Date.now(),
+  windowSteps = 1,
+): { valid: boolean; matchedStep?: number } {
+  if (!/^\d{6}$/.test(submittedCode.trim())) return { valid: false };
+  const code = submittedCode.trim();
+  const counter = Math.floor(at / 1000 / STEP_SECONDS);
+  const secretBuffer = base32Decode(base32Secret);
+  for (let delta = -windowSteps; delta <= windowSteps; delta++) {
+    const step = counter + delta;
+    const candidate = hotp(secretBuffer, step);
+    if (crypto.timingSafeEqual(Buffer.from(candidate), Buffer.from(code))) {
+      return { valid: true, matchedStep: step };
+    }
+  }
+  return { valid: false };
+}
+
+/**
+ * Verifies a submitted code, tolerating one step of clock drift either side
  * (source doc's own posture: MFA must be usable, not just theoretically
  * correct). Returns false on any malformed input rather than throwing —
  * callers must treat every non-true result as "reject the login attempt."
@@ -79,17 +103,7 @@ export function verifyTotpCode(
   at: number = Date.now(),
   windowSteps = 1,
 ): boolean {
-  if (!/^\d{6}$/.test(submittedCode.trim())) return false;
-  const code = submittedCode.trim();
-  const counter = Math.floor(at / 1000 / STEP_SECONDS);
-  const secretBuffer = base32Decode(base32Secret);
-  for (let delta = -windowSteps; delta <= windowSteps; delta++) {
-    const candidate = hotp(secretBuffer, counter + delta);
-    if (crypto.timingSafeEqual(Buffer.from(candidate), Buffer.from(code))) {
-      return true;
-    }
-  }
-  return false;
+  return verifyTotpCodeDetailed(base32Secret, submittedCode, at, windowSteps).valid;
 }
 
 export function totpOtpauthUrl(secret: string, email: string): string {

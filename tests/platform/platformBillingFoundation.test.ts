@@ -226,7 +226,7 @@ describe("Phase 2 — Platform SaaS Billing Foundation", () => {
       );
       expect(handler).toHaveBeenCalledTimes(1);
       expect(mockWebhookUpdateOne).toHaveBeenCalledWith(
-        { eventId: "evt_first_1", status: "processing" },
+        { eventId: "evt_first_1", status: "processing", processingToken: expect.any(String) },
         expect.objectContaining({
           $set: expect.objectContaining({ status: "processed" }),
         }),
@@ -452,7 +452,7 @@ describe("Phase 2 — Platform SaaS Billing Foundation", () => {
       ).rejects.toThrow("Database connection dropped during write");
 
       expect(mockWebhookUpdateOne).toHaveBeenCalledWith(
-        { eventId: "evt_handler_err_1", status: "processing" },
+        { eventId: "evt_handler_err_1", status: "processing", processingToken: expect.any(String) },
         expect.objectContaining({
           $set: expect.objectContaining({
             status: "failed",

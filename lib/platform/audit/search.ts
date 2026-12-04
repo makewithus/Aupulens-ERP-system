@@ -65,13 +65,15 @@ export async function searchPlatformAuditLogs(actor: AdminActor, reason: string,
     eventType: PLATFORM_EVENT_TYPE.CROSS_TENANT_READ,
     entityType: "PlatformAuditLog",
     run: async () => {
-      const page = Math.max(1, query.page ?? 1);
-      const pageSize = Math.min(MAX_PAGE_SIZE, Math.max(1, query.pageSize ?? 50));
+      const rawPage = Number.isFinite(query.page) ? (query.page as number) : 1;
+      const rawPageSize = Number.isFinite(query.pageSize) ? (query.pageSize as number) : 50;
+      const page = Math.max(1, Math.floor(rawPage));
+      const pageSize = Math.min(MAX_PAGE_SIZE, Math.max(1, Math.floor(rawPageSize)));
 
       const filter: Record<string, unknown> = {};
       if (query.tenantId) filter.tenantId = query.tenantId;
       if (query.eventCategory) filter.eventCategory = query.eventCategory;
-      if (query.severity) filter.severity = query.severity;
+      if (query.severity) filter.severity = query.severity.toLowerCase();
       if (query.actorId) filter.actorId = query.actorId;
 
       const [total, rows] = await Promise.all([
@@ -118,14 +120,16 @@ export async function searchSecurityEvents(actor: AdminActor, reason: string, qu
     eventType: PLATFORM_EVENT_TYPE.CROSS_TENANT_READ,
     entityType: "PlatformAuditLog",
     run: async () => {
-      const page = Math.max(1, query.page ?? 1);
-      const pageSize = Math.min(MAX_PAGE_SIZE, Math.max(1, query.pageSize ?? 50));
+      const rawPage = Number.isFinite(query.page) ? (query.page as number) : 1;
+      const rawPageSize = Number.isFinite(query.pageSize) ? (query.pageSize as number) : 50;
+      const page = Math.max(1, Math.floor(rawPage));
+      const pageSize = Math.min(MAX_PAGE_SIZE, Math.max(1, Math.floor(rawPageSize)));
 
       const filter: Record<string, unknown> = {
         $or: [{ eventCategory: PLATFORM_EVENT_CATEGORY.SECURITY }, { severity: PLATFORM_SEVERITY.SECURITY }],
       };
       if (query.tenantId) filter.tenantId = query.tenantId;
-      if (query.severity) filter.severity = query.severity;
+      if (query.severity) filter.severity = query.severity.toLowerCase();
       if (query.eventType) filter.eventType = query.eventType;
       if (query.actorRole) filter.actorRole = query.actorRole;
 
