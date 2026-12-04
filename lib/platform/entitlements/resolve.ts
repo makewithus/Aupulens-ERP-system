@@ -94,10 +94,21 @@ function resolvePlanLimits(planKey: PlanKeyType, features: IPlanFeatures) {
  *  itself errors (Part 2.4: "default to permissive when the resolver
  *  errors, and log it") — never used as a normal code path, and always
  *  paired with a SECURITY-severity audit event so the failure is visible. */
+const ALL_MODULES = ["admin", "finance", "sales", "inventory", "hr", "manufacturing", "crm", "project"];
+
+// lib/middleware/moduleGate.ts lets an active trial with no assigned plan use the modules it picked at
+// sign-up (every module when none were picked). Report the same set so the billing page, user admin and
+// AI tools agree with what the app actually allows, instead of the Free plan's Admin-only list.
+function trialModules(org: { subscriptionStatus?: string; settings?: { enabledModules?: string[] } } | null | undefined) {
+  if ((org?.subscriptionStatus ?? "trial") !== "trial") return undefined;
+  const picked = org?.settings?.enabledModules ?? [];
+  return picked.length ? [...new Set(["admin", ...picked])] : [...ALL_MODULES];
+}
+
 function permissiveDefault(): ResolvedEntitlements {
   return {
     planKey: PLAN_KEY.STARTER,
-    modules: ["admin", "finance", "sales", "inventory", "hr", "manufacturing", "crm", "project"],
+    modules: [...ALL_MODULES],
     limits: {
       maxUsers: 999999,
       maxCompanies: 999999,
@@ -205,6 +216,7 @@ export async function resolveEntitlements(tenantId: string): Promise<ResolvedEnt
 
     let planKey: PlanKeyType;
     let source: ResolvedEntitlements["source"] = "assigned";
+    let trialAccess: string[] | undefined;
     if (entitlement) {
       planKey = entitlement.planKey;
       if (entitlement.pendingChange?.planKey && entitlement.pendingChange?.effectiveFrom) {
@@ -260,7 +272,8 @@ export async function resolveEntitlements(tenantId: string): Promise<ResolvedEnt
         }
       }
     } else {
-      const org = await Organization.findOne({ subdomain: tenantId }, { tier: 1, subscriptionStatus: 1, status: 1 }).lean();
+      const org = await Organization.findOne({ subdomain: tenantId }, { tier: 1, subscriptionStatus: 1, status: 1, "settings.enabledModules": 1 }).lean();
+      trialAccess = trialModules(org as any);
       if (org?.subscriptionStatus === "trial" || org?.status === "trial" || (!org?.subscriptionStatus && !org?.tier)) {
         planKey = PLAN_KEY.FREE;
       } else {
@@ -287,7 +300,7 @@ export async function resolveEntitlements(tenantId: string): Promise<ResolvedEnt
 
     const resolved: ResolvedEntitlements = {
       planKey,
-      modules: overrideModules ?? baseModules,
+      modules: overrideModules ?? trialAccess ?? baseModules,
       limits: { ...baseLimits, ...limitOverrides },
       featureFlags: { ...baseFlags, ...(overrideFlags ?? {}) },
       source,
@@ -334,7 +347,7 @@ export async function resolveEntitlementsBatch(tenantIds: string[]): Promise<Map
     const missingOrgs = missing.filter(t => !entitlementMap.has(t));
     let orgMap = new Map();
     if (missingOrgs.length > 0) {
-      const orgs = await Organization.find({ subdomain: { $in: missingOrgs } }, { subdomain: 1, tier: 1, subscriptionStatus: 1, status: 1 }).lean();
+      const orgs = await Organization.find({ subdomain: { $in: missingOrgs } }, { subdomain: 1, tier: 1, subscriptionStatus: 1, status: 1, "settings.enabledModules": 1 }).lean();
       orgMap = new Map(orgs.map(o => [o.subdomain, o]));
     }
 
@@ -383,6 +396,7 @@ export async function resolveEntitlementsBatch(tenantIds: string[]): Promise<Map
       const ent = entitlementMap.get(tenantId);
       let planKey: PlanKeyType;
       let source: ResolvedEntitlements["source"] = "assigned";
+      let trialAccess: string[] | undefined;
       
       if (ent) {
         planKey = ent.planKey as PlanKeyType;
@@ -436,6 +450,7 @@ export async function resolveEntitlementsBatch(tenantIds: string[]): Promise<Map
         }
       } else {
         const org = orgMap.get(tenantId);
+        trialAccess = trialModules(org);
         if (org?.subscriptionStatus === "trial" || org?.status === "trial" || (!org?.subscriptionStatus && !org?.tier)) {
           planKey = PLAN_KEY.FREE;
         } else {
@@ -474,7 +489,7 @@ export async function resolveEntitlementsBatch(tenantIds: string[]): Promise<Map
 
       const resolved: ResolvedEntitlements = {
         planKey,
-        modules: overrideModules ?? baseModules,
+        modules: overrideModules ?? trialAccess ?? baseModules,
         limits: { ...baseLimits, ...limitOverrides } as any,
         featureFlags: { ...baseFlags, ...(overrideFlags ?? {}) },
         source,

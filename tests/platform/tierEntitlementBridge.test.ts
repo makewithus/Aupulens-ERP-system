@@ -63,6 +63,8 @@ describe("getTierLimits(tier) vs resolveEntitlements() — byte-for-byte equival
       subdomain: tenantId,
       ownerUserId: new mongoose.Types.ObjectId(),
       tier,
+      // The tier ceiling only applies once a tenant leaves trial (moduleGate's trial shortcut).
+      subscriptionStatus: "active",
     });
 
     const legacy = getTierLimits(tier);
@@ -101,6 +103,22 @@ describe("isModuleAccessible() — the bridge itself: absent resolvedModules rep
   it("a present resolvedModules list is authoritative even when legacy org settings disagree", () => {
     expect(isModuleAccessible("crm", "custom", ["admin"], "active", ["admin", "crm"])).toBe(true);
     expect(isModuleAccessible("inventory", "custom", ["admin", "inventory"], "active", ["admin", "crm"])).toBe(false);
+  });
+
+  it("an untouched trial tenant resolves to the modules moduleGate lets it use", async () => {
+    await Organization.create({ name: "Trial All Co", subdomain: "trial-all", ownerUserId: new mongoose.Types.ObjectId(), subscriptionStatus: "trial" });
+    await Organization.create({
+      name: "Trial Picked Co", subdomain: "trial-picked", ownerUserId: new mongoose.Types.ObjectId(),
+      subscriptionStatus: "trial", settings: { enabledModules: ["finance", "sales"] },
+    });
+
+    const all = await resolveEntitlements("trial-all");
+    for (const moduleName of ["admin", "finance", "sales", "crm"]) {
+      expect(all.modules.includes(moduleName)).toBe(isModuleAccessible(moduleName, "starter", [], "trial"));
+    }
+    const picked = await resolveEntitlements("trial-picked");
+    expect(new Set(picked.modules)).toEqual(new Set(["admin", "finance", "sales"]));
+    expect(isModuleAccessible("crm", "starter", ["finance", "sales"], "trial")).toBe(false);
   });
 
   it("trial bypass applies only to untouched legacy tenants, not assigned entitlements", () => {
