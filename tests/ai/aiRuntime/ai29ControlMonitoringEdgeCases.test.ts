@@ -183,7 +183,6 @@ describe("AI-29 — edge-case hardening (docs/ai/BRIEF-09-VERIFICATION.md Part C
     const start = Date.now();
     const envelope = await runWorkflow(ai29ControlMonitoring, { tenantId: TENANT, eventKey: "period.horizon.reached", payload: { period: PERIOD, periodStart: "2026-01-01T00:00:00.000Z", periodEnd: "2026-01-31T23:59:59.999Z" } });
     const elapsedMs = Date.now() - start;
-    // eslint-disable-next-line no-console
     console.log(`AI-29 large-volume control sweep (10,000 posted journal entries): ${elapsedMs}ms`);
 
     expect(envelope.status).not.toBe("failed");

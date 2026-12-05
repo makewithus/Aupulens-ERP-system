@@ -156,7 +156,7 @@ async function main() {
   });
 
   const firstCustName = chatA1?.recentEntities?.[0]?.displayName || "";
-  const passedA = Boolean(resA2?.message && chatA1?.recentEntities?.length! > 0);
+  const passedA = Boolean(resA2?.message && (chatA1?.recentEntities?.length ?? 0) > 0);
   console.log(`  Turn 2 Reply: ${resA2?.message?.slice(0, 100)}...`);
   results.push({
     scenario: "Scenario A",
@@ -193,7 +193,7 @@ async function main() {
     requestId: `req_b2_${Date.now()}`,
   });
 
-  const passedB = Boolean(resB2?.message && chatB1?.recentEntities?.length! >= 2);
+  const passedB = Boolean(resB2?.message && (chatB1?.recentEntities?.length ?? 0) >= 2);
   console.log(`  Turn 2 Reply: ${resB2?.message?.slice(0, 100)}...`);
   results.push({
     scenario: "Scenario B",

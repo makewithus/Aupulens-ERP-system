@@ -33,7 +33,7 @@ const MigrationRecordSchema = new Schema<IMigrationRecord>(
       default: "pending",
       index: true
     },
-    // @ts-ignore
+    // @ts-expect-error -- "errors" shadows mongoose Document.errors; the field name is kept for stored records
     errors: { type: Schema.Types.Mixed, default: [] },
     warnings: { type: Schema.Types.Mixed, default: [] },
     targetRecordId: { type: Schema.Types.ObjectId },
