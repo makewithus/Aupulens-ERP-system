@@ -2,10 +2,12 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireTenantId } from "@/lib/auth/requireTenantId";
 import { auth } from "@/auth";
 import dbConnect from "@/lib/db";
-import BankStatement from "@/models/finance/BankStatement";
-import JournalEntry from "@/models/finance/JournalEntry";
-import { assertTransactionNotLocked, TransactionLockError } from "@/lib/accounting/transactionLock";
+import { TransactionLockError } from "@/lib/accounting/transactionLock";
+import { FinancialTransactionError } from "@/lib/accounting/financialTransaction";
+import { PostingRuleError } from "@/lib/accounting/posting";
+import { BankMatchError, matchBankLine } from "@/lib/accounting/bankReconcile";
 
+/** AIN-01: match a bank statement line with a journal line, in one transaction (lib/accounting/bankReconcile.ts). */
 export async function PATCH(req: NextRequest) {
   try {
     const session = await auth();
@@ -15,48 +17,16 @@ export async function PATCH(req: NextRequest) {
     const tenantIdGuard = requireTenantId(session);
     if (tenantIdGuard) return tenantIdGuard;
     const tenantId = (session.user as any).tenantId;
-    const { statementId, lineId, journalEntryId, journalLineId } =
-      await req.json();
+    const { statementId, lineId, journalEntryId, journalLineId, difference } = await req.json();
 
     await dbConnect();
-
-    // 1. Mark bank statement line as reconciled
-    const statement = await BankStatement.findOne({
-      _id: statementId,
-      tenantId,
-    });
-    if (statement) {
-      const line = statement.lineIds.find(
-        (l: any) => l._id.toString() === lineId,
-      );
-      if (line) {
-        line.isReconciled = true;
-        await statement.save();
-      }
-    }
-
-    // 2. Mark journal entry line as reconciled
-    const entry = await JournalEntry.findOne({ _id: journalEntryId, tenantId });
-    if (entry) {
-      try {
-        await assertTransactionNotLocked(tenantId, "banking", entry.header?.date);
-      } catch (lockError) {
-        if (lockError instanceof TransactionLockError) {
-          return NextResponse.json({ error: lockError.message }, { status: 403 });
-        }
-        throw lockError;
-      }
-      const line = entry.lineIds.find(
-        (l: any) => l._id.toString() === journalLineId,
-      );
-      if (line) {
-        line.reconciled = true;
-        await entry.save();
-      }
-    }
-
-    return NextResponse.json({ success: true });
+    const result = await matchBankLine({ tenantId, userId: session.user.id, statementId, lineId, journalEntryId, journalLineId, difference });
+    return NextResponse.json(result);
   } catch (error: any) {
+    if (error instanceof BankMatchError) return NextResponse.json({ error: error.message, code: error.code, ...error.details }, { status: error.status });
+    if (error instanceof TransactionLockError) return NextResponse.json({ error: error.message }, { status: 403 });
+    if (error instanceof PostingRuleError) return NextResponse.json(error.body, { status: error.status });
+    if (error instanceof FinancialTransactionError) return NextResponse.json({ error: error.message }, { status: error.status });
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
 }

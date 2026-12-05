@@ -171,6 +171,10 @@ export default function BankReconciliationPage() {
         setSelectedStatement(null);
         setSelectedJournal(null);
         load();
+      } else {
+        // AIN-01: the server refuses a locked period, a non-tying amount or date, or the wrong bank account.
+        const err = await res.json().catch(() => ({}));
+        toast.error(err.error || "Reconciliation failed");
       }
     } catch (error) {
       toast.error("Reconciliation failed");
