@@ -161,6 +161,10 @@ export async function PATCH(
 
       // Approval
       if (nextStatus === VOUCHER_STATUS.APPROVED) {
+        // Segregation of duties: whoever created a voucher that needs approval cannot approve it.
+        if (existing.approvalRequired && existing.createdBy && String(existing.createdBy) === String(userId)) {
+          return NextResponse.json({ error: "You cannot approve a journal you created. Ask another approver." }, { status: 403 });
+        }
         body.approvalDetails = {
           ...existing.approvalDetails,
           approvedBy: userId,

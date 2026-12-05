@@ -81,11 +81,17 @@ export function BillsModals({
                   variant="outline"
                   className="rounded-none text-xs text-[#6CADF5] hover:bg-white/5 border border-border/40"
                   disabled={isSubmitting}
-                  onClick={() => patchBill({
-                    poMatchType: formData.poMatchType || "2_way",
-                    poMatchStatus: "matched",
-                    state: DOCUMENT_STATUS.PENDING_APPROVAL,
-                  }, "PO matched. AP invoice moved to approval.")}
+                  onClick={() => formData.poReference
+                    ? patchBill({
+                      poMatchType: formData.poMatchType || "2_way",
+                      poMatchStatus: "matched",
+                      state: DOCUMENT_STATUS.PENDING_APPROVAL,
+                    }, "PO matched. AP invoice moved to approval.")
+                    // No PO linked: nothing was matched, so say so instead of claiming a match.
+                    : patchBill({
+                      poMatchStatus: "not_applicable",
+                      state: DOCUMENT_STATUS.PENDING_APPROVAL,
+                    }, "No PO linked. Bill sent for approval without PO matching.")}
                 >
                   Match PO & Send Approval
                 </Button>

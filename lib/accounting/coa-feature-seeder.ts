@@ -58,7 +58,7 @@ const ACCOUNTS_DATA = [
   { name: "Accrued Purchases", type: "Other Current Liability", locked: false },
   { name: "Sales to Customers (Cash)", type: "Other Current Asset", locked: true },
   { name: "Fuel/Mileage Expenses", type: "Expense", locked: false },
-  { name: "Contract Assets", type: "Expense", locked: false },
+  { name: "Contract Assets", type: "Other Current Asset", locked: false },
   { name: "Depreciation And Amortisation", type: "Expense", locked: false },
   { name: "Transportation Expense", type: "Expense", locked: false },
   { name: "Employee Advance", type: "Other Current Asset", locked: true },

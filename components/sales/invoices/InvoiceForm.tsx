@@ -78,6 +78,14 @@ const emptyLine = (): LineItemState => ({
   gstTreatment: "", taxReference: undefined,
 });
 
+const DEFAULT_PAYMENT_DAYS = 30;
+
+function addDaysToDateString(date: string, days: number) {
+  const d = new Date(`${date}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
 export function InvoiceForm({ mode, invoiceId, initialInvoice }: { mode: "create" | "edit"; invoiceId?: string; initialInvoice?: any }) {
   const { data: session } = useSession();
   const router = useRouter();
@@ -95,7 +103,9 @@ export function InvoiceForm({ mode, invoiceId, initialInvoice }: { mode: "create
   const [customers, setCustomers] = useState<PickerCustomer[]>([]);
   const [selectedCustomerId, setSelectedCustomerId] = useState("");
   const [invoiceDate, setInvoiceDate] = useState(new Date().toISOString().slice(0, 10));
-  const [dueDate, setDueDate] = useState(new Date().toISOString().slice(0, 10));
+  // Default terms: due 30 days after the invoice date until the user picks a due date.
+  const [dueDate, setDueDate] = useState(() => addDaysToDateString(new Date().toISOString().slice(0, 10), DEFAULT_PAYMENT_DAYS));
+  const [dueDateEdited, setDueDateEdited] = useState(false);
   const [reference, setReference] = useState("");
   const [placeOfSupply, setPlaceOfSupply] = useState("");
   const [createCustomerOpen, setCreateCustomerOpen] = useState(false);
@@ -186,7 +196,7 @@ export function InvoiceForm({ mode, invoiceId, initialInvoice }: { mode: "create
     if (d.reference) setReference(String(d.reference));
     if (d.notes) setNotes(String(d.notes));
     if (d.invoiceDate) setInvoiceDate(String(d.invoiceDate));
-    if (d.dueDate) setDueDate(String(d.dueDate));
+    if (d.dueDate) { setDueDate(String(d.dueDate)); setDueDateEdited(true); }
     if (p.suggestions && p.suggestions.length) {
       toast.info("Review before saving", { description: p.suggestions.join("  •  "), duration: 10000 });
     }
@@ -263,6 +273,7 @@ export function InvoiceForm({ mode, invoiceId, initialInvoice }: { mode: "create
     setSelectedCustomerId(typeof inv.customerId === "object" ? inv.customerId?._id : inv.customerId || "");
     setInvoiceDate(inv.invoiceDate ? new Date(inv.invoiceDate).toISOString().slice(0, 10) : invoiceDate);
     setDueDate(inv.dueDate ? new Date(inv.dueDate).toISOString().slice(0, 10) : dueDate);
+    if (inv.dueDate) setDueDateEdited(true);
     setReference(inv.reference || "");
     setPlaceOfSupply(inv.placeOfSupply || "");
     setLineItems(
@@ -626,12 +637,15 @@ export function InvoiceForm({ mode, invoiceId, initialInvoice }: { mode: "create
           <>
           <div className="space-y-2">
             <label className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground/60">Invoice Date</label>
-            <DateField value={invoiceDate} onChange={setInvoiceDate} />
+            <DateField value={invoiceDate} onChange={(value: string) => {
+              setInvoiceDate(value);
+              if (!dueDateEdited && value) setDueDate(addDaysToDateString(value, DEFAULT_PAYMENT_DAYS));
+            }} />
           </div>
 
           <div className="space-y-2">
             <label className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground/60">Due Date</label>
-            <DateField value={dueDate} onChange={setDueDate} />
+            <DateField value={dueDate} onChange={(value: string) => { setDueDate(value); setDueDateEdited(true); }} />
           </div>
 
           <div className="col-span-2 space-y-2 mt-2">

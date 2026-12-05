@@ -75,9 +75,13 @@ export async function applySemanticRulesAndClassify(body: any, tenantId: string)
   let hasAsset = false;
   let hasCashOrBank = false;
   let hasLiability = false;
+  let allCashOrBank = true;
+  let cashOrBankNet = 0;
 
   for (const line of body.lineIds) {
     const category = accMap.get(String(line.accountId));
+    if (category !== "cashOrBank") allCashOrBank = false;
+    else cashOrBankNet += (Number(line.debit) || 0) - (Number(line.credit) || 0);
     if (category === "expense") hasExpense = true;
     if (category === "income") hasIncome = true;
     if (category === "asset") hasAsset = true;
@@ -116,9 +120,14 @@ export async function applySemanticRulesAndClassify(body: any, tenantId: string)
   } else if (hasIncome && hasCashOrBank) {
     journalType = "cash";
     voucherType = "receipt";
-  } else if (hasCashOrBank && !hasExpense && !hasIncome) {
+  } else if (hasCashOrBank && allCashOrBank) {
+    // Contra = money moving only between cash and bank accounts.
     journalType = "bank";
     voucherType = "contra";
+  } else if (hasCashOrBank && !hasExpense && !hasIncome) {
+    // Cash/bank against equity, a loan or another balance sheet account (e.g. capital introduced).
+    journalType = "bank";
+    voucherType = cashOrBankNet >= 0 ? "receipt" : "payment";
   } else if (hasIncome && hasAsset && !hasCashOrBank) {
     journalType = "sale";
     voucherType = "sales";

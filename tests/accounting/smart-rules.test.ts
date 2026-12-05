@@ -119,6 +119,19 @@ describe("applySemanticRulesAndClassify (Issue #2)", () => {
     expect((result as any).body.voucherType).toBe("contra");
   });
 
+  it("classifies capital paid into the bank as a Receipt, not a Contra Voucher", async () => {
+    const bank = await makeLegacyAccount("Bank Current Account", "asset_cash");
+    const capital = await makeLegacyAccount("Owner Capital", "equity");
+
+    const result = await applySemanticRulesAndClassify(
+      { lineIds: [{ accountId: bank, debit: 500000, credit: 0 }, { accountId: capital, debit: 0, credit: 500000 }] },
+      TENANT,
+    );
+
+    expect(result.ok).toBe(true);
+    expect((result as any).body.voucherType).toBe("receipt");
+  });
+
   it("classifies Income Cr / Asset(Receivable) Dr as a Sales Voucher, and Expense Dr / Liability(Payable) Cr as a Purchase Voucher", async () => {
     const income = await makeLegacyAccount("Sales Revenue", "income");
     const receivable = await makeLegacyAccount("Accounts Receivable", "asset_receivable");
