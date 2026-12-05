@@ -153,8 +153,8 @@ export function BillsModals({
                   </Button>
                 )}
 
-              {formData?.state === DOCUMENT_STATUS.APPROVED &&
-                formData?.paymentState === PAYMENT_STATE.PAID && (
+              {/* Accrual: an approved bill posts to AP before it is paid (paying also posts it if still unposted). */}
+              {formData?.state === DOCUMENT_STATUS.APPROVED && (
                   <Button
                     variant="outline"
                     className="rounded-none text-xs text-[#8AE06C] hover:bg-white/5 border border-border/40"
