@@ -1,0 +1,390 @@
+/**
+ * Account class registry (PRD §66 ACC-01, §67.2 / §67.2b / §67.3; India pack, Schedule III Division II).
+ *
+ * Every account has exactly one class; the class is the only meaning-bearing choice a user makes.
+ * It fixes nature, element, normal balance, code block, who may post, the statement and cash-flow
+ * placement, the rules the posting guard applies (§66.3) and year-end treatment.
+ * Pure data: no I/O. A tenant may tighten a profile but never loosen a hard rule (§66.2).
+ */
+
+export const REGISTRY_VERSION = 1;
+
+export type AccountElement = "ASSET" | "LIABILITY" | "EQUITY" | "INCOME" | "EXPENSE";
+export type AccountNature = "REAL" | "PERSONAL" | "NOMINAL" | "SYSTEM";
+/** PARENT is allowed only for the `group` class: groups take their parent's balance side. */
+export type NormalBalance = "DEBIT" | "CREDIT" | "PARENT";
+export type AccountTerm = "CURRENT" | "NON_CURRENT" | "SPLIT_BY_MATURITY" | "NA";
+export type ControlRole = "NONE" | "AR" | "AP" | "BANK" | "TAX" | "INVENTORY" | "FIXED_ASSET" | "SUSPENSE";
+export type PartyType = "customer" | "vendor" | "employee";
+// §67.2 lists the five cash-flow values; OPERATING is added for P&L classes that reach cash flow
+// through profit (indirect method), which the §67.2b table describes as "Operating".
+export type CashFlowSection = "CASH" | "OPERATING" | "OPERATING_WC" | "OPERATING_NONCASH" | "INVESTING" | "FINANCING" | "NONE";
+/** §66.2 manualPosting: ADJUSTMENT_ONLY = manual lines only as tagged adjustments with reason and party. */
+export type ManualPosting = "ALLOWED" | "ADJUSTMENT_ONLY" | "BLOCKED";
+/** §66.1 balance floor: cash may never go below zero (H-09); bank below -overdraft_limit is soft rule S-07. */
+export type BalanceFloor = "ZERO" | "OVERDRAFT_LIMIT" | null;
+export type YearEnd = "CARRY_FORWARD" | "CLOSE_TO_RETAINED_EARNINGS" | "CLOSE_TO_CAPITAL" | "MUST_BE_ZERO" | "NA";
+/** Soft rules from §66.3 that are decided per class; journal-level soft rules (S-02, S-03, S-05, S-06) are not listed here. */
+export type ClassSoftRule = "S-01" | "S-04" | "S-07";
+
+/** Modules allowed to post to a class (§67.2b "Posted by"). The guard refuses a line from any other origin (§66.3 H-05). */
+export type SourceModule =
+  | "manual"
+  | "sales"
+  | "purchase"
+  | "banking"
+  | "payroll"
+  | "expenses"
+  | "inventory"
+  | "fixed_assets"
+  | "depreciation"
+  | "tax"
+  | "revenue_recognition"
+  | "projects"
+  | "manufacturing"
+  | "lease"
+  | "loan"
+  | "period_close"
+  | "year_end_close"
+  | "opening_balance"
+  | "posting_guard";
+
+/** Statement layouts. Only India Division II is specified so far; §62 adds Division I, US GAAP and MIS. */
+export type LayoutId = "IN_DIV2";
+
+export type AccountClassId =
+  | "cash"
+  | "bank"
+  | "trade_receivable"
+  | "ecl_allowance"
+  | "advance_to_supplier"
+  | "prepaid"
+  | "accrued_income"
+  | "other_receivable"
+  | "tax_input"
+  | "inventory"
+  | "investment"
+  | "ppe"
+  | "accumulated_depreciation"
+  | "cwip"
+  | "intangible"
+  | "deposit"
+  | "trade_payable"
+  | "customer_advance"
+  | "tax_output"
+  | "employee_payable"
+  | "accrued_expense"
+  | "provision"
+  | "borrowing"
+  | "lease_liability"
+  | "share_capital"
+  | "reserves"
+  | "retained_earnings"
+  | "drawings"
+  | "revenue"
+  | "other_income"
+  | "material_cost"
+  | "inventory_change"
+  | "employee_cost"
+  | "finance_cost"
+  | "depreciation_expense"
+  | "other_expense"
+  | "tax_expense"
+  | "exceptional_item"
+  | "suspense"
+  | "opening_difference"
+  | "group";
+
+export interface AccountClassDef {
+  id: AccountClassId;
+  label: string;
+  element: AccountElement | null; // null only for group (takes its parent's)
+  nature: AccountNature | null; // null only for group
+  normalBalance: NormalBalance;
+  contraOf?: AccountClassId;
+  defaultTerm: AccountTerm;
+  controlRole: ControlRole;
+  partyType: PartyType | null;
+  /** 2-digit code blocks (§67.3); the first is the default. Empty for group (any block). */
+  codeBlocks: string[];
+  /** Statement line per layout (§67.2b). Interim path labels until §62 assigns line ids. */
+  statementLines: Record<LayoutId, string>;
+  cashFlow: CashFlowSection;
+  postedBy: SourceModule[];
+  manualPosting: ManualPosting;
+  /** Manual lines need an approver (§67.2b "Manual with approval"). */
+  manualNeedsApproval: boolean;
+  balanceFloor: BalanceFloor;
+  softRules: ClassSoftRule[];
+  yearEnd: YearEnd;
+  isPosting: boolean; // false only for group
+}
+
+type Def = Omit<AccountClassDef, "id">;
+
+// Defaults shared by most classes; each entry below states only what differs.
+const base: Pick<Def, "controlRole" | "partyType" | "manualPosting" | "manualNeedsApproval" | "balanceFloor" | "softRules" | "isPosting"> = {
+  controlRole: "NONE",
+  partyType: null,
+  manualPosting: "ALLOWED",
+  manualNeedsApproval: false,
+  balanceFloor: null,
+  softRules: ["S-01"],
+  isPosting: true,
+};
+
+const real = (normalBalance: "DEBIT" | "CREDIT") => ({ nature: "REAL" as const, normalBalance });
+const personal = (normalBalance: "DEBIT" | "CREDIT") => ({ nature: "PERSONAL" as const, normalBalance });
+const nominal = (normalBalance: "DEBIT" | "CREDIT") => ({ nature: "NOMINAL" as const, normalBalance });
+const div2 = (line: string) => ({ IN_DIV2: line });
+
+const DEFS: Record<AccountClassId, Def> = {
+  // ── Current and non-current assets ──
+  cash: {
+    ...base, ...real("DEBIT"), label: "Cash", element: "ASSET", defaultTerm: "CURRENT", codeBlocks: ["11"],
+    statementLines: div2("BS › Current assets › Cash and cash equivalents"), cashFlow: "CASH",
+    postedBy: ["sales", "expenses", "banking", "manual"], balanceFloor: "ZERO", softRules: ["S-01", "S-04"],
+    yearEnd: "CARRY_FORWARD",
+  },
+  bank: {
+    ...base, ...real("DEBIT"), label: "Bank", element: "ASSET", defaultTerm: "CURRENT", codeBlocks: ["11"], controlRole: "BANK",
+    // A credit balance is shown under Current liabilities › Borrowings (overdraft) at the reporting date.
+    statementLines: div2("BS › Current assets › Cash and cash equivalents"), cashFlow: "CASH",
+    postedBy: ["banking", "sales", "purchase", "payroll", "expenses", "manual"], balanceFloor: "OVERDRAFT_LIMIT",
+    softRules: ["S-07"], yearEnd: "CARRY_FORWARD",
+  },
+  trade_receivable: {
+    ...base, ...personal("DEBIT"), label: "Trade receivables", element: "ASSET", defaultTerm: "CURRENT", codeBlocks: ["11"],
+    controlRole: "AR", partyType: "customer", statementLines: div2("BS › Current assets › Trade receivables"),
+    cashFlow: "OPERATING_WC", postedBy: ["sales", "manual"], manualPosting: "ADJUSTMENT_ONLY", yearEnd: "CARRY_FORWARD",
+  },
+  ecl_allowance: {
+    ...base, ...real("CREDIT"), label: "Expected credit loss allowance", element: "ASSET", contraOf: "trade_receivable",
+    defaultTerm: "CURRENT", codeBlocks: ["11"], statementLines: div2("BS › Current assets › Trade receivables (netted)"),
+    cashFlow: "OPERATING_NONCASH", postedBy: ["period_close"], manualPosting: "BLOCKED", yearEnd: "CARRY_FORWARD",
+  },
+  advance_to_supplier: {
+    ...base, ...personal("DEBIT"), label: "Advances to suppliers", element: "ASSET", defaultTerm: "CURRENT", codeBlocks: ["11"],
+    partyType: "vendor", statementLines: div2("BS › Current assets › Other current assets"), cashFlow: "OPERATING_WC",
+    postedBy: ["purchase", "manual"], manualPosting: "ADJUSTMENT_ONLY", yearEnd: "CARRY_FORWARD",
+  },
+  prepaid: {
+    ...base, ...personal("DEBIT"), label: "Prepaid expenses", element: "ASSET", defaultTerm: "CURRENT", codeBlocks: ["11"],
+    statementLines: div2("BS › Current assets › Other current assets"), cashFlow: "OPERATING_WC",
+    postedBy: ["purchase", "period_close"], manualPosting: "BLOCKED", yearEnd: "CARRY_FORWARD",
+  },
+  accrued_income: {
+    ...base, ...personal("DEBIT"), label: "Accrued income (contract asset)", element: "ASSET", defaultTerm: "CURRENT",
+    codeBlocks: ["11"], statementLines: div2("BS › Current assets › Other current assets"), cashFlow: "OPERATING_WC",
+    postedBy: ["revenue_recognition"], manualPosting: "BLOCKED", yearEnd: "CARRY_FORWARD",
+  },
+  other_receivable: {
+    ...base, ...personal("DEBIT"), label: "Other receivables", element: "ASSET", defaultTerm: "CURRENT", codeBlocks: ["11"],
+    statementLines: div2("BS › Current assets › Other current financial assets"), cashFlow: "OPERATING_WC",
+    postedBy: ["expenses", "payroll", "manual"], yearEnd: "CARRY_FORWARD",
+  },
+  tax_input: {
+    ...base, ...personal("DEBIT"), label: "Tax receivable (GST input, TDS receivable)", element: "ASSET", defaultTerm: "CURRENT",
+    codeBlocks: ["11"], controlRole: "TAX", statementLines: div2("BS › Current assets › Other current assets"),
+    cashFlow: "OPERATING_WC", postedBy: ["purchase", "tax", "manual"], manualPosting: "ADJUSTMENT_ONLY", yearEnd: "CARRY_FORWARD",
+  },
+  inventory: {
+    ...base, ...real("DEBIT"), label: "Inventories", element: "ASSET", defaultTerm: "CURRENT", codeBlocks: ["11"],
+    controlRole: "INVENTORY", statementLines: div2("BS › Current assets › Inventories"), cashFlow: "OPERATING_WC",
+    postedBy: ["inventory", "manufacturing"], manualPosting: "BLOCKED", yearEnd: "CARRY_FORWARD",
+  },
+  investment: {
+    ...base, ...real("DEBIT"), label: "Investments", element: "ASSET", defaultTerm: "SPLIT_BY_MATURITY", codeBlocks: ["12", "11"],
+    statementLines: div2("BS › Investments (current or non-current by term)"), cashFlow: "INVESTING",
+    postedBy: ["banking", "manual"], manualNeedsApproval: true, yearEnd: "CARRY_FORWARD",
+  },
+  ppe: {
+    ...base, ...real("DEBIT"), label: "Property, plant and equipment", element: "ASSET", defaultTerm: "NON_CURRENT",
+    codeBlocks: ["12"], controlRole: "FIXED_ASSET", statementLines: div2("BS › Non-current assets › Property, plant and equipment"),
+    cashFlow: "INVESTING", postedBy: ["fixed_assets", "manual"], manualPosting: "ADJUSTMENT_ONLY", yearEnd: "CARRY_FORWARD",
+  },
+  accumulated_depreciation: {
+    ...base, ...real("CREDIT"), label: "Accumulated depreciation", element: "ASSET", contraOf: "ppe", defaultTerm: "NON_CURRENT",
+    codeBlocks: ["12"], controlRole: "FIXED_ASSET",
+    statementLines: div2("BS › Non-current assets › Property, plant and equipment (netted)"), cashFlow: "OPERATING_NONCASH",
+    postedBy: ["depreciation", "fixed_assets"], manualPosting: "BLOCKED", yearEnd: "CARRY_FORWARD",
+  },
+  cwip: {
+    ...base, ...real("DEBIT"), label: "Capital work-in-progress", element: "ASSET", defaultTerm: "NON_CURRENT", codeBlocks: ["12"],
+    statementLines: div2("BS › Non-current assets › Capital work-in-progress"), cashFlow: "INVESTING",
+    postedBy: ["purchase", "projects", "manufacturing"], manualPosting: "BLOCKED", yearEnd: "CARRY_FORWARD",
+  },
+  intangible: {
+    ...base, ...real("DEBIT"), label: "Intangible assets", element: "ASSET", defaultTerm: "NON_CURRENT", codeBlocks: ["12"],
+    controlRole: "FIXED_ASSET", statementLines: div2("BS › Non-current assets › Intangible assets"), cashFlow: "INVESTING",
+    postedBy: ["fixed_assets"], manualPosting: "BLOCKED", yearEnd: "CARRY_FORWARD",
+  },
+  deposit: {
+    ...base, ...personal("DEBIT"), label: "Deposits", element: "ASSET", defaultTerm: "NON_CURRENT", codeBlocks: ["12"],
+    statementLines: div2("BS › Non-current assets › Other non-current financial assets"), cashFlow: "INVESTING",
+    postedBy: ["purchase", "banking", "manual"], yearEnd: "CARRY_FORWARD",
+  },
+
+  // ── Liabilities ──
+  trade_payable: {
+    ...base, ...personal("CREDIT"), label: "Trade payables", element: "LIABILITY", defaultTerm: "CURRENT", codeBlocks: ["21"],
+    controlRole: "AP", partyType: "vendor", statementLines: div2("BS › Current liabilities › Trade payables"),
+    cashFlow: "OPERATING_WC", postedBy: ["purchase", "manual"], manualPosting: "ADJUSTMENT_ONLY", yearEnd: "CARRY_FORWARD",
+  },
+  customer_advance: {
+    ...base, ...personal("CREDIT"), label: "Advances from customers (contract liability)", element: "LIABILITY",
+    defaultTerm: "CURRENT", codeBlocks: ["21"], partyType: "customer",
+    statementLines: div2("BS › Current liabilities › Other current liabilities"), cashFlow: "OPERATING_WC",
+    postedBy: ["sales", "revenue_recognition", "manual"], manualPosting: "ADJUSTMENT_ONLY", yearEnd: "CARRY_FORWARD",
+  },
+  tax_output: {
+    ...base, ...personal("CREDIT"), label: "Statutory dues (GST output, TDS, TCS payable)", element: "LIABILITY",
+    defaultTerm: "CURRENT", codeBlocks: ["21"], controlRole: "TAX",
+    statementLines: div2("BS › Current liabilities › Other current liabilities"), cashFlow: "OPERATING_WC",
+    postedBy: ["sales", "purchase", "payroll", "tax", "manual"], manualPosting: "ADJUSTMENT_ONLY", yearEnd: "CARRY_FORWARD",
+  },
+  employee_payable: {
+    ...base, ...personal("CREDIT"), label: "Employee dues payable", element: "LIABILITY", defaultTerm: "CURRENT",
+    codeBlocks: ["21"], partyType: "employee", statementLines: div2("BS › Current liabilities › Other current liabilities"),
+    cashFlow: "OPERATING_WC", postedBy: ["payroll"], manualPosting: "BLOCKED", yearEnd: "CARRY_FORWARD",
+  },
+  accrued_expense: {
+    ...base, ...personal("CREDIT"), label: "Accrued expenses", element: "LIABILITY", defaultTerm: "CURRENT", codeBlocks: ["21"],
+    statementLines: div2("BS › Current liabilities › Other current liabilities"), cashFlow: "OPERATING_WC",
+    postedBy: ["period_close", "purchase"], manualPosting: "BLOCKED", yearEnd: "CARRY_FORWARD",
+  },
+  provision: {
+    ...base, ...personal("CREDIT"), label: "Provisions", element: "LIABILITY", defaultTerm: "SPLIT_BY_MATURITY",
+    codeBlocks: ["21", "22"], statementLines: div2("BS › Provisions (short-term or long-term by term)"),
+    cashFlow: "OPERATING_NONCASH", postedBy: ["period_close", "payroll"], manualPosting: "BLOCKED", yearEnd: "CARRY_FORWARD",
+  },
+  borrowing: {
+    ...base, ...personal("CREDIT"), label: "Borrowings", element: "LIABILITY", defaultTerm: "SPLIT_BY_MATURITY",
+    codeBlocks: ["22", "21"], statementLines: div2("BS › Borrowings (current and non-current by repayment schedule)"),
+    cashFlow: "FINANCING", postedBy: ["banking", "loan"], manualPosting: "BLOCKED", yearEnd: "CARRY_FORWARD",
+  },
+  lease_liability: {
+    ...base, ...personal("CREDIT"), label: "Lease liabilities (Ind AS only)", element: "LIABILITY",
+    defaultTerm: "SPLIT_BY_MATURITY", codeBlocks: ["22", "21"], statementLines: div2("BS › Lease liabilities"),
+    cashFlow: "FINANCING", postedBy: ["lease"], manualPosting: "BLOCKED", yearEnd: "CARRY_FORWARD",
+  },
+
+  // ── Equity ──
+  share_capital: {
+    ...base, ...personal("CREDIT"), label: "Share capital (owner's capital for a proprietor)", element: "EQUITY",
+    defaultTerm: "NA", codeBlocks: ["31"], statementLines: div2("BS › Equity › Equity share capital (or Capital account)"),
+    cashFlow: "FINANCING", postedBy: ["manual"], manualNeedsApproval: true, yearEnd: "CARRY_FORWARD",
+  },
+  reserves: {
+    ...base, ...personal("CREDIT"), label: "Reserves", element: "EQUITY", defaultTerm: "NA", codeBlocks: ["31"],
+    statementLines: div2("BS › Equity › Other equity"), cashFlow: "FINANCING", postedBy: ["manual"],
+    manualNeedsApproval: true, yearEnd: "CARRY_FORWARD",
+  },
+  retained_earnings: {
+    ...base, ...personal("CREDIT"), label: "Retained earnings", element: "EQUITY", defaultTerm: "NA", codeBlocks: ["31"],
+    statementLines: div2("BS › Equity › Other equity › Retained earnings"), cashFlow: "NONE",
+    // §66.1: no manual lines; receives profit or loss from the year-end close only (H-11).
+    postedBy: ["year_end_close"], manualPosting: "BLOCKED", softRules: [], yearEnd: "CARRY_FORWARD",
+  },
+  drawings: {
+    ...base, ...personal("DEBIT"), label: "Drawings", element: "EQUITY", contraOf: "share_capital", defaultTerm: "NA",
+    codeBlocks: ["31"], statementLines: div2("BS › Equity › Capital account (deducted)"), cashFlow: "FINANCING",
+    postedBy: ["banking", "expenses", "manual"], yearEnd: "CLOSE_TO_CAPITAL",
+  },
+
+  // ── Income ──
+  revenue: {
+    ...base, ...nominal("CREDIT"), label: "Revenue from operations", element: "INCOME", defaultTerm: "NA", codeBlocks: ["41"],
+    statementLines: div2("P&L › Revenue from operations"), cashFlow: "OPERATING",
+    postedBy: ["sales", "revenue_recognition", "projects", "manual"], yearEnd: "CLOSE_TO_RETAINED_EARNINGS",
+  },
+  other_income: {
+    ...base, ...nominal("CREDIT"), label: "Other income", element: "INCOME", defaultTerm: "NA", codeBlocks: ["42"],
+    // Interest and dividends are shown under Investing in the cash flow; the rest under Operating.
+    statementLines: div2("P&L › Other income"), cashFlow: "OPERATING",
+    postedBy: ["banking", "fixed_assets", "manual"], yearEnd: "CLOSE_TO_RETAINED_EARNINGS",
+  },
+
+  // ── Expenses (§67.2 splits §66.1's expense class into the Schedule III lines) ──
+  material_cost: {
+    ...base, ...nominal("DEBIT"), label: "Cost of materials / purchases of stock-in-trade", element: "EXPENSE",
+    defaultTerm: "NA", codeBlocks: ["51"],
+    statementLines: div2("P&L › Cost of materials consumed / Purchases of stock-in-trade (by subtype)"), cashFlow: "OPERATING",
+    postedBy: ["purchase", "inventory", "manual"], yearEnd: "CLOSE_TO_RETAINED_EARNINGS",
+  },
+  inventory_change: {
+    // §67.2b: "Dr or Cr". DEBIT is the expense element's normal side; soft rule S-01 is off because either side is normal.
+    ...base, ...nominal("DEBIT"), label: "Changes in inventories", element: "EXPENSE", defaultTerm: "NA", codeBlocks: ["51"],
+    statementLines: div2("P&L › Changes in inventories"), cashFlow: "OPERATING_NONCASH",
+    postedBy: ["inventory"], manualPosting: "BLOCKED", softRules: [], yearEnd: "CLOSE_TO_RETAINED_EARNINGS",
+  },
+  employee_cost: {
+    ...base, ...nominal("DEBIT"), label: "Employee benefits expense", element: "EXPENSE", defaultTerm: "NA", codeBlocks: ["71"],
+    statementLines: div2("P&L › Employee benefits expense"), cashFlow: "OPERATING",
+    postedBy: ["payroll", "manual"], yearEnd: "CLOSE_TO_RETAINED_EARNINGS",
+  },
+  finance_cost: {
+    ...base, ...nominal("DEBIT"), label: "Finance costs", element: "EXPENSE", defaultTerm: "NA", codeBlocks: ["82"],
+    statementLines: div2("P&L › Finance costs"), cashFlow: "FINANCING",
+    postedBy: ["banking", "loan", "lease", "manual"], yearEnd: "CLOSE_TO_RETAINED_EARNINGS",
+  },
+  depreciation_expense: {
+    ...base, ...nominal("DEBIT"), label: "Depreciation and amortisation expense", element: "EXPENSE", defaultTerm: "NA",
+    codeBlocks: ["81"], statementLines: div2("P&L › Depreciation and amortisation expense"), cashFlow: "OPERATING_NONCASH",
+    postedBy: ["depreciation"], manualPosting: "BLOCKED", yearEnd: "CLOSE_TO_RETAINED_EARNINGS",
+  },
+  other_expense: {
+    ...base, ...nominal("DEBIT"), label: "Other expenses", element: "EXPENSE", defaultTerm: "NA", codeBlocks: ["61"],
+    statementLines: div2("P&L › Other expenses (by subtype in the note)"), cashFlow: "OPERATING",
+    postedBy: ["purchase", "expenses", "banking", "manual"], yearEnd: "CLOSE_TO_RETAINED_EARNINGS",
+  },
+  tax_expense: {
+    ...base, ...nominal("DEBIT"), label: "Tax expense (current, deferred)", element: "EXPENSE", defaultTerm: "NA",
+    codeBlocks: ["91"], statementLines: div2("P&L › Tax expense"), cashFlow: "OPERATING",
+    postedBy: ["period_close"], manualPosting: "BLOCKED", yearEnd: "CLOSE_TO_RETAINED_EARNINGS",
+  },
+  exceptional_item: {
+    // §67.2b: "Dr or Cr", manual with approval. Element EXPENSE / DEBIT by default; S-01 off as either side is normal.
+    ...base, ...nominal("DEBIT"), label: "Exceptional items", element: "EXPENSE", defaultTerm: "NA", codeBlocks: ["61"],
+    statementLines: div2("P&L › Exceptional items"), cashFlow: "OPERATING", postedBy: ["manual"],
+    manualNeedsApproval: true, softRules: [], yearEnd: "CLOSE_TO_RETAINED_EARNINGS",
+  },
+
+  // ── System ──
+  suspense: {
+    ...base, nature: "SYSTEM", normalBalance: "CREDIT", label: "Suspense", element: "LIABILITY", defaultTerm: "CURRENT",
+    codeBlocks: ["99"], controlRole: "SUSPENSE", statementLines: div2("Never shown; any balance blocks period close"),
+    cashFlow: "NONE", postedBy: ["posting_guard"], manualPosting: "BLOCKED", softRules: [], yearEnd: "MUST_BE_ZERO",
+  },
+  opening_difference: {
+    ...base, nature: "SYSTEM", normalBalance: "CREDIT", label: "Opening balance difference", element: "EQUITY",
+    defaultTerm: "NA", codeBlocks: ["99"], controlRole: "SUSPENSE",
+    statementLines: div2("BS › Equity › Other equity (until cleared; blocks closing of the first period)"), cashFlow: "NONE",
+    postedBy: ["opening_balance"], manualPosting: "BLOCKED", softRules: [], yearEnd: "MUST_BE_ZERO",
+  },
+
+  // ── Header ──
+  group: {
+    ...base, nature: null, normalBalance: "PARENT", label: "Group (header)", element: null, defaultTerm: "NA", codeBlocks: [],
+    statementLines: div2("Rolls up its children"), cashFlow: "NONE", postedBy: [], manualPosting: "BLOCKED", softRules: [],
+    yearEnd: "NA", isPosting: false,
+  },
+};
+
+export const ACCOUNT_CLASSES: Readonly<Record<AccountClassId, AccountClassDef>> = Object.freeze(
+  Object.fromEntries(
+    Object.entries(DEFS).map(([id, def]) => [id, Object.freeze({ id, ...def, postedBy: [...def.postedBy] })]),
+  ) as Record<AccountClassId, AccountClassDef>,
+);
+
+export const ACCOUNT_CLASS_IDS = Object.keys(ACCOUNT_CLASSES) as AccountClassId[];
+
+export function isAccountClassId(value: unknown): value is AccountClassId {
+  return typeof value === "string" && Object.prototype.hasOwnProperty.call(ACCOUNT_CLASSES, value);
+}
+
+export function getAccountClass(id: AccountClassId): AccountClassDef;
+export function getAccountClass(id: string): AccountClassDef | undefined;
+export function getAccountClass(id: string): AccountClassDef | undefined {
+  return isAccountClassId(id) ? ACCOUNT_CLASSES[id] : undefined;
+}
