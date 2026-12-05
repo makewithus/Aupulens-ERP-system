@@ -84,7 +84,7 @@ export interface IInvoice extends Document {
   poReference?: string;
   grnReference?: string;
   poMatchType?: "2_way" | "3_way";
-  poMatchStatus?: "pending" | "matched" | "mismatch";
+  poMatchStatus?: "pending" | "matched" | "mismatch" | "not_applicable";
   taxMismatchStatus?: "matched" | "mismatch" | "not_applicable";
   manualReviewRequired?: boolean;
   discrepancyNotes?: string;
@@ -181,7 +181,7 @@ const InvoiceSchema: Schema<IInvoice> = new Schema(
     },
     poMatchStatus: {
       type: String,
-      enum: ["pending", "matched", "mismatch"],
+      enum: ["pending", "matched", "mismatch", "not_applicable"],
       default: "pending",
     },
     taxMismatchStatus: {

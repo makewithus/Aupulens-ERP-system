@@ -145,9 +145,10 @@ describe.skipIf(!run)("procurement matching and PO integrity (P1-05)", () => {
   it("C-16: a bill without a PO can be sent for approval and then approved", async () => {
     const b = await bill(1, { poReference: undefined });
     const { PATCH } = await import("@/app/api/finance/bills/[id]/route");
-    const send = await PATCH(makeRequest(`http://localhost/api/finance/bills/${b._id}`, json({ poMatchType: "2_way", poMatchStatus: "matched", state: "pending_approval" })), params(b._id));
+    // The screen's payload for a bill with no PO: nothing to match, so "not_applicable".
+    const send = await PATCH(makeRequest(`http://localhost/api/finance/bills/${b._id}`, json({ poMatchStatus: "not_applicable", state: "pending_approval" })), params(b._id));
     expect(send.status).toBe(200);
-    expect((await Invoice.findById(b._id))!.poMatchStatus).toBe("matched");
+    expect((await Invoice.findById(b._id))!.poMatchStatus).toBe("not_applicable");
     const approve = await PATCH(makeRequest(`http://localhost/api/finance/bills/${b._id}`, json({ state: "approved" })), params(b._id));
     expect(approve.status).toBe(200);
     expect((await Invoice.findById(b._id))!.state).toBe("approved");

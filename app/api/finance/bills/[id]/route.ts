@@ -361,7 +361,9 @@ export async function PATCH(
       (body.state === DOCUMENT_STATUS.PENDING_APPROVAL ||
         body.state === DOCUMENT_STATUS.APPROVED ||
         body.state === DOCUMENT_STATUS.POSTED) &&
-      poMatchStatus !== "matched"
+      poMatchStatus !== "matched" &&
+      // A bill with no PO has nothing to match; the user sends it on as "not_applicable".
+      !(!poReference && poMatchStatus === "not_applicable")
     ) {
       return NextResponse.json(
         {
