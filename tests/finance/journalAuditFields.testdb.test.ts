@@ -117,9 +117,13 @@ describe.skipIf(!run)("journal entry audit stamps are server-owned (MA-7)", () =
     expect(String(saved.validatedBy)).toBe(USER);
     expect(recent(saved.validatedAt)).toBe(true);
 
+    // AT-22 (ACC-05): the approver must be someone other than the creator
+    const APPROVER = new mongoose.Types.ObjectId().toString();
+    vi.mocked(auth).mockResolvedValue({ user: { id: APPROVER, tenantId: T, role: "finance" } } as any);
     expect((await patch(id, { voucherStatus: "approved", ...FORGED })).status).toBe(200);
     saved = await load(id);
-    expect(String(saved.approvalDetails.approvedBy)).toBe(USER);
+    expect(String(saved.approvalDetails.approvedBy)).toBe(APPROVER);
+    vi.mocked(auth).mockResolvedValue({ user: { id: USER, tenantId: T, role: "finance" } } as any);
     expect(recent(saved.approvalDetails.approvedAt)).toBe(true);
 
     expect((await patch(id, { voucherStatus: "posted", ...FORGED })).status).toBe(200);

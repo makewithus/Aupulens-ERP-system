@@ -174,6 +174,7 @@ export async function postStockMoveAccounting({
 
   const journalEntry = await createPostedJournalEntry({
     tenantId,
+    origin: "inventory",
     header: {
       name: `STK/${move.reference}`,
       date: move.effectiveDate || new Date(),

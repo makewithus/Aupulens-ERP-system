@@ -935,7 +935,8 @@ export const COMMAND_ACTIONS: Record<string, CommandActionDef> = {
         voucherStatus: VOUCHER_STATUS.DRAFT,
         voucherType: VOUCHER_TYPE.JOURNAL,
         createdBy: userId,
-      });
+        origin: "manual",
+      }, null, { strictDraft: true }); // ACC-05 (AT-20): hard guard errors go back to the assistant
       try {
         await CrmAuditLog.create({
           tenantId,

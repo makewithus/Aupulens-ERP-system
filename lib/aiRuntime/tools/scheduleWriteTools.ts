@@ -7,7 +7,7 @@ import { AI_AUTONOMY_LEVEL, AI_TOOL_SIDE_EFFECT, DOCUMENT_STATUS } from "@/lib/c
 import { registerTool } from "@/lib/aiRuntime/tools/registry";
 import { buildPeriods, sumPeriodAmounts, buildDepreciationPeriods } from "@/lib/aiRuntime/schedules/scheduleMath";
 import { computeMonthlyDepreciation } from "@/lib/accounting/depreciation";
-import { buildJournalEntryPayload, type JournalPostingInput } from "@/lib/accounting/posting";
+import { createJournalEntry, isAwaitingReview, type JournalPostingInput } from "@/lib/accounting/posting";
 import { journalLinesAreBalanced } from "@/lib/accounting/journal-validation";
 import { applySemanticRulesAndClassify } from "@/lib/accounting/smart-rules";
 import { assertTransactionNotLocked, TransactionLockError } from "@/lib/accounting/transactionLock";
@@ -113,7 +113,7 @@ async function draftAccrualHandler(args: DraftAccrualArgs) {
   const classified = await applySemanticRulesAndClassify(body, args.tenantId);
   if (!classified.ok) throw new Error(`Accounting policy engine vetoed this accrual: ${classified.error}`);
 
-  const payload = await buildJournalEntryPayload({
+  const entry = await createJournalEntry({
     tenantId: args.tenantId,
     header: classified.body.header,
     lineIds: classified.body.lineIds ?? args.lineIds,
@@ -121,8 +121,8 @@ async function draftAccrualHandler(args: DraftAccrualArgs) {
     voucherStatus: "draft",
     voucherType: classified.body.voucherType,
     createdBy: args.createdBy,
-  } as JournalPostingInput);
-  const entry = await JournalEntry.create(payload);
+    origin: "manual",
+  } as JournalPostingInput, null, { emitEvent: false, strictDraft: true });
 
   // Exactly one reversing AiSchedule, one period, dated next period — "reversal uses the same
   // engine and cannot be forgotten" (B.3).
@@ -293,7 +293,8 @@ async function postJournalHandler(args: PostJournalArgs) {
   const classified = await applySemanticRulesAndClassify(body, args.tenantId);
   if (!classified.ok) throw new Error(`Accounting policy engine vetoed this posting: ${classified.error}`);
 
-  const payload = await buildJournalEntryPayload({
+  // ACC-05: agent-posted journals go through the guard; in enforce mode a flagged one waits for review.
+  const entry = await createJournalEntry({
     tenantId: args.tenantId,
     header: classified.body.header,
     lineIds: classified.body.lineIds ?? args.lineIds,
@@ -301,10 +302,16 @@ async function postJournalHandler(args: PostJournalArgs) {
     voucherStatus: "posted",
     voucherType: classified.body.voucherType,
     createdBy: args.createdBy,
-  } as JournalPostingInput);
-  const entry = await JournalEntry.create(payload);
+    origin: /revenue/i.test(String(claimed.scheduleType)) ? "revenue_recognition" : "manual",
+  } as JournalPostingInput, null, { emitEvent: false, strictDraft: true, reviewSoftFlags: true });
 
   const period = claimed.periods.find((p) => p.periodKey === args.periodKey)!;
+  if (isAwaitingReview(entry)) {
+    // Same state as a linked human draft (link_schedule_draft): DRAFTED with its journal, posted by a person after review.
+    period.journalEntryId = entry._id as mongoose.Types.ObjectId;
+    await claimed.save();
+    return { journalEntryId: String(entry._id), scheduleId: args.scheduleId, periodKey: args.periodKey, heldForReview: true };
+  }
   period.status = AI_SCHEDULE_PERIOD_STATUS.POSTED;
   period.journalEntryId = entry._id as mongoose.Types.ObjectId;
   claimed.recognisedToDate += period.amount;

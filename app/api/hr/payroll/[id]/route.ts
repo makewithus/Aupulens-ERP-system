@@ -8,7 +8,7 @@ import Attendance from "@/models/hr/Attendance";
 import JournalEntry from "@/models/finance/JournalEntry";
 import Account from "@/models/finance/Account";
 import { VOUCHER_TYPE, DOCUMENT_STATUS } from "@/lib/constants/statuses";
-import { createPostedJournalEntry } from "@/lib/accounting/posting";
+import { createPostedJournalEntry, markJournalsPosted, PostingRuleError } from "@/lib/accounting/posting";
 import { assertTransactionNotLocked, TransactionLockError } from "@/lib/accounting/transactionLock";
 
 // Acc-5100: payroll never creates or guesses its expense account (the old fallback created code 5100, which is COGS on
@@ -351,6 +351,7 @@ export async function PATCH(
 
           const journalEntry = await createPostedJournalEntry({
             tenantId,
+            origin: "payroll",
             header: {
               name: `JE-PAYROLL-${payroll.payrollCode}`,
               date: new Date(),
@@ -437,6 +438,7 @@ export async function PATCH(
 
           const disbursementJE = await createPostedJournalEntry({
             tenantId,
+            origin: "payroll",
             header: {
               name: `JE-DISB-${payroll.payrollCode}`,
               date: new Date(),
@@ -478,28 +480,12 @@ export async function PATCH(
 
       // ── POSTED TO GL ──
       if (body.status === "posted_to_gl") {
-        // Mark the journal entries as posted / update ledger timestamps
-        if (payroll.salaryExpenseJournalId) {
-          await JournalEntry.findOneAndUpdate(
-            { _id: payroll.salaryExpenseJournalId, tenantId },
-            {
-              $set: {
-                status: DOCUMENT_STATUS.POSTED,
-                ledgerUpdatedAt: new Date(),
-              },
-            },
-          );
-        }
-        if (payroll.disbursementJournalId) {
-          await JournalEntry.findOneAndUpdate(
-            { _id: payroll.disbursementJournalId, tenantId },
-            {
-              $set: {
-                status: DOCUMENT_STATUS.POSTED,
-                ledgerUpdatedAt: new Date(),
-              },
-            },
-          );
+        // Mark the journal entries as posted (status and voucherStatus) through the posting guard (ACC-05, AT-19)
+        try {
+          await markJournalsPosted(tenantId, [payroll.salaryExpenseJournalId, payroll.disbursementJournalId]);
+        } catch (err: any) {
+          if (err instanceof PostingRuleError) return NextResponse.json(err.body, { status: err.status });
+          throw err;
         }
       }
 

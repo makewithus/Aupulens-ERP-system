@@ -5,7 +5,7 @@ import dbConnect from "@/lib/db";
 import JournalEntry from "@/models/finance/JournalEntry";
 import { DOCUMENT_STATUS, VOUCHER_STATUS, TRANSACTION_LOCK_MODULE } from "@/lib/constants/statuses";
 import { assertTransactionNotLocked, TransactionLockError } from "@/lib/accounting/transactionLock";
-import { createPostedJournalEntry } from "@/lib/accounting/posting";
+import { createPostedJournalEntry, journalOrigin } from "@/lib/accounting/posting";
 import mongoose from "mongoose";
 
 export async function POST(
@@ -90,13 +90,10 @@ export async function POST(
         amountTotal: originalEntry.totals?.amountTotal || 0,
       },
       createdBy: userId,
+      // A reversal touches the same accounts, so it carries the original's origin (ACC-05).
+      origin: journalOrigin(originalEntry),
+      reversedEntryId: originalEntry._id as mongoose.Types.ObjectId,
     });
-
-    // Link the reversal entry ID to the new entry
-    await JournalEntry.updateOne(
-      { _id: reversalEntry._id },
-      { $set: { reversedEntryId: originalEntry._id } }
-    );
 
     // 5. Update the original entry
     originalEntry.isReversed = true;

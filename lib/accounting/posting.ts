@@ -14,6 +14,18 @@ import {
   validateJournalLinesForPosting,
 } from "@/lib/accounting/journal-validation";
 import { safeEmitEvent } from "@/lib/aiRuntime/runtime/safeEmit";
+import {
+  acknowledgeFlag,
+  guardJournal,
+  postingRuleError,
+  toMinor,
+  type GuardResult,
+  type JournalDraft,
+  type JournalOrigin,
+  type PostingGuardMode,
+  type RuleAcknowledgement,
+  type RuleViolation,
+} from "@/lib/accounting/postingGuard";
 
 type JournalType = "sale" | "purchase" | "cash" | "bank" | "general";
 
@@ -42,7 +54,89 @@ export type JournalPostingInput = {
   validatedBy?: string | mongoose.Types.ObjectId;
   ledgerUpdatedAt?: Date;
   createdBy?: string | mongoose.Types.ObjectId;
+  /** ACC-05: the module writing the journal; derived from the voucher/journal type when omitted. */
+  origin?: JournalOrigin;
+  reversedEntryId?: string | mongoose.Types.ObjectId;
 };
+
+export type CreateJournalOptions = {
+  /** Emit `journal.posted` for a posted journal (default true). */
+  emitEvent?: boolean;
+  /** Agent drafts: hard violations block even a draft in enforce mode (AT-20). */
+  strictDraft?: boolean;
+  /** Manual and agent journals: in enforce mode a soft flag holds the journal back for review. */
+  reviewSoftFlags?: boolean;
+};
+
+/** Hard posting-guard violations in enforce mode (§66.3 error contract, HTTP 422). */
+export class PostingRuleError extends Error {
+  readonly status = 422;
+  readonly body: ReturnType<typeof postingRuleError>;
+  constructor(result: Pick<GuardResult, "violations">) {
+    super(`POSTING_RULE_FAILED: ${result.violations.map((v) => `${v.rule}${v.line ? ` (line ${v.line})` : ""} ${v.message}`).join("; ")}`);
+    this.name = "PostingRuleError";
+    this.body = postingRuleError(result);
+  }
+}
+
+const VOUCHER_ORIGIN: Partial<Record<string, JournalOrigin>> = {
+  sales: "sales",
+  purchase: "purchase",
+  payment: "banking",
+  receipt: "banking",
+  contra: "banking",
+  journal: "manual",
+};
+const JOURNAL_TYPE_ORIGIN: Record<JournalType, JournalOrigin> = {
+  sale: "sales",
+  purchase: "purchase",
+  cash: "banking",
+  bank: "banking",
+  general: "manual",
+};
+
+export function journalOrigin(input: { origin?: string; voucherType?: string; header?: { journalType?: string } }): JournalOrigin {
+  if (input.origin) return input.origin as JournalOrigin;
+  return (input.voucherType && VOUCHER_ORIGIN[input.voucherType]) || JOURNAL_TYPE_ORIGIN[(input.header?.journalType as JournalType) ?? "general"] || "manual";
+}
+
+type StoredFlag = NonNullable<import("@/models/finance/JournalEntry").IJournalEntry["ruleFlags"]>[number];
+
+/** Cleared flags stored on a journal, in the guard's acknowledgement form. */
+function storedAcknowledgements(flags: StoredFlag[] | undefined): RuleAcknowledgement[] {
+  return (flags ?? [])
+    .filter((f) => f.clearedBy && f.reason)
+    .map((f) => ({ rule: f.rule as RuleAcknowledgement["rule"], line: f.line ?? null, clearedBy: String(f.clearedBy), reason: f.reason!, clearedAt: f.clearedAt ?? new Date() }));
+}
+
+function toGuardDraft(
+  journal: { header?: { date?: Date }; lineIds?: any[]; voucherType?: string; createdBy?: unknown; ruleFlags?: StoredFlag[] },
+  origin: JournalOrigin,
+): JournalDraft {
+  return {
+    date: journal.header?.date ?? new Date(),
+    origin,
+    voucherType: journal.voucherType,
+    createdBy: journal.createdBy ? String(journal.createdBy) : undefined,
+    acknowledgements: storedAcknowledgements(journal.ruleFlags),
+    lines: (journal.lineIds ?? []).map((l: any) => ({
+      accountId: String(l.accountId?._id ?? l.accountId ?? ""),
+      debitMinor: toMinor(l.debit),
+      creditMinor: toMinor(l.credit),
+      partyId: l.partnerId ? String(l.partnerId?._id ?? l.partnerId) : null,
+    })),
+  };
+}
+
+/** What the guard found, as stored on the journal: the result, and every soft flag with its clearance. */
+function guardRecord(result: GuardResult & { mode: PostingGuardMode }, previous: StoredFlag[] = []) {
+  const cleared = previous.filter((f) => f.clearedBy);
+  const pending = result.flags.map((f: RuleViolation) => ({ rule: f.rule, line: f.line, accountId: f.accountId, message: f.message }));
+  return {
+    guard: { mode: result.mode, status: result.status, rules: [...result.violations, ...result.flags].map((v) => v.rule), checkedAt: new Date() },
+    ruleFlags: [...cleared, ...pending],
+  };
+}
 
 /** C-21: an open transaction. Writes join `session`; post-commit side effects (events) queue in `afterCommit`. */
 export type PostingTx = {
@@ -190,13 +284,25 @@ export async function buildJournalEntryPayload(input: JournalPostingInput, sessi
 export async function createJournalEntry(
   input: JournalPostingInput,
   tx: PostingTx | null = null,
+  options: CreateJournalOptions = {},
 ) {
-  const payload = await buildJournalEntryPayload(input, tx?.session ?? null);
+  const payload: Record<string, any> = await buildJournalEntryPayload(input, tx?.session ?? null);
+  // ACC-05: every journal goes through the posting guard, inside the caller's transaction.
+  const origin = journalOrigin(input);
+  const result = await guardJournal(toGuardDraft(payload, origin), { tenantId: input.tenantId, session: tx?.session ?? null });
+  const posting = requiresBalancedJournal(payload);
+  if (result.blocking && (posting || options.strictDraft)) throw new PostingRuleError(result);
+  Object.assign(payload, { origin }, guardRecord(result));
+  if (result.mode === "enforce" && result.status === "needs_review" && posting && options.reviewSoftFlags) {
+    // §66.3: a manual or agent journal with a soft flag waits as a draft until a second user clears it.
+    Object.assign(payload, { status: DOCUMENT_STATUS.DRAFT, voucherStatus: VOUCHER_STATUS.DRAFT, validatedAt: undefined, ledgerUpdatedAt: undefined });
+  }
+
   const entry = tx
     ? (await JournalEntry.create([payload], { session: tx.session }))[0]
     : await JournalEntry.create(payload);
 
-  if (payload.voucherStatus === VOUCHER_STATUS.POSTED) {
+  if (payload.voucherStatus === VOUCHER_STATUS.POSTED && options.emitEvent !== false) {
     // Additive (docs/ai/BRIEF-02-BATCH-A.md B.2) — see lib/aiRuntime/runtime/safeEmit.ts
     // for why this can never throw or break an existing caller of this function.
     const emit = () => safeEmitEvent(input.tenantId, "journal.posted", { journalEntryId: String(entry._id) });
@@ -213,11 +319,96 @@ export async function createPostedJournalEntry(
     voucherType: VoucherType;
   },
   tx: PostingTx | null = null,
+  options: CreateJournalOptions = {},
 ) {
   return createJournalEntry({
     ...input,
     status: DOCUMENT_STATUS.POSTED,
     voucherStatus: VOUCHER_STATUS.POSTED,
     approvalRequired: false,
-  }, tx);
+  }, tx, options);
+}
+
+/** A journal held back for review (enforce mode, unacknowledged soft flags). */
+export function isAwaitingReview(entry: { guard?: { status?: string; mode?: string }; status?: string } | null | undefined) {
+  return entry?.guard?.mode === "enforce" && entry.guard.status === "needs_review" && entry.status !== DOCUMENT_STATUS.POSTED;
+}
+
+/**
+ * ACC-05: the one way to change a stored journal (the journal API, payroll). A change that leaves it
+ * posted or on its way to posting (validated, approval, posted) runs the guard first.
+ */
+export async function updateJournalEntry(
+  tenantId: string,
+  id: unknown,
+  set: Record<string, any>,
+  options: { reviewSoftFlags?: boolean; session?: mongoose.ClientSession | null } = {},
+) {
+  const session = options.session ?? null;
+  const existing = await JournalEntry.findOne({ _id: id, tenantId }, null, { session });
+  if (!existing) return null;
+  const next = {
+    status: set.status ?? existing.status,
+    voucherStatus: set.voucherStatus ?? existing.voucherStatus,
+  };
+  const wasPosted = existing.status === DOCUMENT_STATUS.POSTED;
+  const changesPostedState = !wasPosted || set.lineIds !== undefined || set.header !== undefined;
+  if (requiresBalancedJournal(next) && changesPostedState) {
+    const merged = {
+      header: { ...(existing.header as any)?.toObject?.() ?? existing.header, ...(set.header ?? {}) },
+      lineIds: set.lineIds ?? existing.lineIds,
+      voucherType: set.voucherType ?? existing.voucherType,
+      createdBy: existing.createdBy,
+      ruleFlags: existing.ruleFlags,
+    };
+    const result = await guardJournal(
+      { ...toGuardDraft(merged, journalOrigin({ origin: existing.origin, voucherType: merged.voucherType, header: merged.header })), existingStatus: wasPosted ? DOCUMENT_STATUS.POSTED : undefined },
+      { tenantId, session },
+    );
+    if (result.blocking) throw new PostingRuleError(result);
+    Object.assign(set, guardRecord(result, existing.ruleFlags));
+    if (result.mode === "enforce" && result.status === "needs_review" && options.reviewSoftFlags && next.status === DOCUMENT_STATUS.POSTED) {
+      // Stays where it was until a second user clears the flags.
+      delete set.status;
+      delete set.voucherStatus;
+      delete set.ledgerUpdatedAt;
+      delete set.validatedAt;
+      delete set.validatedBy;
+    }
+  }
+  return JournalEntry.findOneAndUpdate({ _id: id, tenantId }, { $set: set }, { new: true, session });
+}
+
+/** A second user clears soft flags on a journal with a reason each (§66.3). */
+export async function clearJournalFlags(
+  tenantId: string,
+  id: unknown,
+  actorId: string,
+  items: Array<{ rule: string; line?: number | null; reason: string }>,
+) {
+  const existing = await JournalEntry.findOne({ _id: id, tenantId });
+  if (!existing) return null;
+  const flags = (existing.ruleFlags ?? []).map((f) => ({ ...((f as any).toObject?.() ?? f) }));
+  for (const item of items) {
+    const flag = flags.find((f) => f.rule === item.rule && (f.line ?? null) === (item.line ?? null) && !f.clearedBy);
+    if (!flag) throw new Error(`No open review flag ${item.rule}${item.line ? ` on line ${item.line}` : ""}`);
+    const ack = acknowledgeFlag(flag as Pick<RuleViolation, "rule" | "line">, {
+      actorId,
+      creatorId: existing.createdBy ? String(existing.createdBy) : undefined,
+      reason: item.reason,
+    });
+    Object.assign(flag, { clearedBy: ack.clearedBy, reason: ack.reason, clearedAt: ack.clearedAt });
+  }
+  return JournalEntry.findOneAndUpdate({ _id: id, tenantId }, { $set: { ruleFlags: flags } }, { new: true });
+}
+
+/** Payroll "posted to GL": journals end posted (status and voucherStatus), through the guard when not posted yet. */
+export async function markJournalsPosted(tenantId: string, ids: unknown[]) {
+  for (const id of ids.filter(Boolean)) {
+    await updateJournalEntry(tenantId, id, {
+      status: DOCUMENT_STATUS.POSTED,
+      voucherStatus: VOUCHER_STATUS.POSTED,
+      ledgerUpdatedAt: new Date(),
+    });
+  }
 }

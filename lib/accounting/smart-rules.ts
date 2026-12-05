@@ -1,5 +1,6 @@
 import Account from "@/models/finance/Account";
 import AccountType from "@/models/finance/AccountType";
+import { postingGuardMode } from "@/lib/accounting/postingGuard";
 
 /** One of the five buckets this validator reasons about. */
 type Category = "expense" | "income" | "asset" | "liability" | "cashOrBank" | "equity" | null;
@@ -93,6 +94,9 @@ export async function applySemanticRulesAndClassify(body: any, tenantId: string)
     semanticError = "Semantic Error: Income must be offset by Cash, Bank, or an Asset account.";
   }
 
+  // ACC-05: once the posting guard enforces, its soft rules (S-02, S-03) replace this pairing veto, and a
+  // second user's acknowledgement replaces allowNonStandard. Until then (observe) the old check stays.
+  if (semanticError && postingGuardMode() === "enforce") semanticError = null;
   if (semanticError) {
     if (!body.allowNonStandard) {
       return { ok: false, error: semanticError };

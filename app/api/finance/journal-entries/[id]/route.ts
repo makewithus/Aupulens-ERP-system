@@ -17,6 +17,7 @@ import {
   validateJournalLinesForPosting,
 } from "@/lib/accounting/journal-validation";
 import { applySemanticRulesAndClassify } from "@/lib/accounting/smart-rules";
+import { clearJournalFlags, isAwaitingReview, PostingRuleError, updateJournalEntry } from "@/lib/accounting/posting";
 import { assertTransactionNotLocked, TransactionLockError } from "@/lib/accounting/transactionLock";
 import { dropFields, JOURNAL_AUDIT_FIELDS } from "@/lib/api/editableFields";
 
@@ -64,6 +65,20 @@ export async function PATCH(
     const tenantIdCheck = requireTenantId(session);
     if (tenantIdCheck) return tenantIdCheck;
     const tenantId = (session.user as any).tenantId;
+
+    // ACC-05 (§66.3): a second user clears review flags, each with a reason.
+    if (Array.isArray(body.clearFlags)) {
+      await dbConnect();
+      try {
+        const cleared = await clearJournalFlags(tenantId, id, userId, body.clearFlags);
+        if (!cleared) return NextResponse.json({ error: "Entry not found" }, { status: 404 });
+        return NextResponse.json(cleared);
+      } catch (flagError: any) {
+        const status = /creator/.test(flagError.message) ? 403 : 400;
+        return NextResponse.json({ error: flagError.message }, { status });
+      }
+    }
+
     const foreignRef = await rejectForeignRecords([[Account, (body.lineIds ?? []).map((l: any) => l.accountId)], [Customer, (body.lineIds ?? []).map((l: any) => l.partnerId)]], tenantId);
     if (foreignRef) return foreignRef;
 
@@ -159,7 +174,10 @@ export async function PATCH(
         body.validatedBy = userId;
       }
 
-      // Approval
+      // Approval (AT-22): nobody approves a journal they created.
+      if (nextStatus === VOUCHER_STATUS.APPROVED && existing.createdBy && String(existing.createdBy) === String(userId)) {
+        return NextResponse.json({ error: "You cannot approve a journal you created.", code: "SELF_APPROVAL" }, { status: 403 });
+      }
       if (nextStatus === VOUCHER_STATUS.APPROVED) {
         body.approvalDetails = {
           ...existing.approvalDetails,
@@ -221,14 +239,15 @@ export async function PATCH(
       }
     }
 
-    const item = await JournalEntry.findOneAndUpdate(
-      { _id: id, tenantId },
-      { $set: body },
-      { new: true },
-    );
+    const wantsPost = nextStatus === DOCUMENT_STATUS.POSTED && !existingIsPosted;
+    const item = await updateJournalEntry(tenantId, id, body, { reviewSoftFlags: true });
 
+    if (wantsPost && isAwaitingReview(item)) {
+      return NextResponse.json({ error: "NEEDS_REVIEW", message: "Another user must clear the review flags before this journal posts.", journal: item, flags: item?.ruleFlags }, { status: 409 });
+    }
     return NextResponse.json(item);
   } catch (error: any) {
+    if (error instanceof PostingRuleError) return NextResponse.json(error.body, { status: error.status });
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
 }

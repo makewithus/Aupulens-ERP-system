@@ -63,6 +63,7 @@ export async function POST(req: NextRequest) {
 
     const journalEntry = await createPostedJournalEntry({
       tenantId,
+      origin: "depreciation",
       header: {
         name: entryName,
         date: new Date(),

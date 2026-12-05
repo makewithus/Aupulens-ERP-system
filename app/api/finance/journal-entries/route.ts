@@ -11,7 +11,7 @@ import {
   VOUCHER_STATUS,
   VOUCHER_TYPE,
 } from "@/lib/constants/statuses";
-import { createJournalEntry } from "@/lib/accounting/posting";
+import { createJournalEntry, isAwaitingReview, PostingRuleError } from "@/lib/accounting/posting";
 import { applySemanticRulesAndClassify } from "@/lib/accounting/smart-rules";
 import { assertTransactionNotLocked, TransactionLockError } from "@/lib/accounting/transactionLock";
 import { dropFields, JOURNAL_AUDIT_FIELDS } from "@/lib/api/editableFields";
@@ -149,10 +149,15 @@ export async function POST(req: NextRequest) {
           : VOUCHER_STATUS.DRAFT),
       tenantId,
       createdBy: session.user.id,
-    });
+      origin: "manual",
+    }, null, { reviewSoftFlags: true });
 
+    if (isAwaitingReview(entry)) {
+      return NextResponse.json({ error: "NEEDS_REVIEW", message: "Saved as a draft: another user must clear the review flags before it posts.", journal: entry, flags: entry.ruleFlags }, { status: 409 });
+    }
     return NextResponse.json(entry);
   } catch (error: any) {
+    if (error instanceof PostingRuleError) return NextResponse.json(error.body, { status: error.status });
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
 }

@@ -41,6 +41,18 @@ export interface IJournalEntry extends Document {
     warning?: string;
     reason?: string;
   };
+  // ─── Posting guard (PRD §66.3, ACC-05): written by lib/accounting/posting.ts, never from a request ───
+  origin?: string; // module that wrote the journal (registry SourceModule)
+  guard?: { mode: string; status: string; rules: string[]; checkedAt: Date };
+  ruleFlags?: Array<{
+    rule: string;
+    line: number | null;
+    accountId?: string;
+    message: string;
+    clearedBy?: mongoose.Types.ObjectId;
+    reason?: string;
+    clearedAt?: Date;
+  }>;
   // ─── Existing fields ───
   lineIds: any[];
   totals: any;
@@ -94,6 +106,25 @@ const JournalEntrySchema = new Schema<IJournalEntry>(
       reason: { type: String },
     },
     // ─── Existing fields ───
+    origin: { type: String },
+    guard: {
+      mode: { type: String },
+      status: { type: String },
+      rules: [{ type: String }],
+      checkedAt: { type: Date },
+    },
+    ruleFlags: [
+      {
+        _id: false,
+        rule: { type: String, required: true },
+        line: { type: Number, default: null },
+        accountId: { type: String },
+        message: { type: String },
+        clearedBy: { type: Schema.Types.ObjectId, ref: "User" },
+        reason: { type: String },
+        clearedAt: { type: Date },
+      },
+    ],
     lineIds: [JournalLineSchema],
     totals: MonetarySummarySchema,
     status: {
@@ -123,6 +154,8 @@ JournalEntrySchema.index({ voucherType: 1, tenantId: 1 });
 JournalEntrySchema.index({ voucherStatus: 1, tenantId: 1 });
 JournalEntrySchema.index({ tenantId: 1, createdAt: -1 });
 JournalEntrySchema.index({ tenantId: 1, "header.date": 1 });
+// ACC-05/COA-06: the posting guard reads each account's posted balance; without this every posting scans the tenant's journals.
+JournalEntrySchema.index({ tenantId: 1, "lineIds.accountId": 1, status: 1 });
 // Every Finance report builder (lib/accounting/reports.ts) filters posted
 // entries by tenantId+status and (mostly) a header.date range/sort — without
 // this compound index those queries were full collection scans, the single

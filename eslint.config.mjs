@@ -18,6 +18,22 @@ const eslintConfig = defineConfig([
     "next-env.d.ts",
   ]),
   {
+    // ACC-05 (PRD §66.3): one posting path. Journals are created and changed only through lib/accounting/
+    // (createJournalEntry, updateJournalEntry), which run the posting guard.
+    files: ["app/**/*.{ts,tsx}", "lib/**/*.{ts,tsx}"],
+    ignores: ["lib/accounting/**"],
+    rules: {
+      "no-restricted-syntax": [
+        "error",
+        {
+          selector:
+            "CallExpression[callee.object.name='JournalEntry'][callee.property.name=/^(create|insertMany|updateOne|updateMany|findOneAndUpdate|findByIdAndUpdate|replaceOne|bulkWrite)$/]",
+          message: "Write journals through lib/accounting/posting.ts (createJournalEntry / updateJournalEntry) so the posting guard runs.",
+        },
+      ],
+    },
+  },
+  {
     files: ["electron/**/*.js"],
     rules: {
       "@typescript-eslint/no-require-imports": "off",

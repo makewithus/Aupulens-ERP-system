@@ -10,7 +10,7 @@ import { AI_AUTONOMY_LEVEL, AI_TOOL_SIDE_EFFECT, DOCUMENT_STATUS } from "@/lib/c
 import { registerTool } from "@/lib/aiRuntime/tools/registry";
 import { createDraftBill } from "@/lib/docIntel/billCreate";
 import type { VendorBillExtraction } from "@/lib/docIntel/extractionSchemas";
-import { buildJournalEntryPayload, type JournalPostingInput } from "@/lib/accounting/posting";
+import { createJournalEntry, type JournalPostingInput } from "@/lib/accounting/posting";
 import { journalLinesAreBalanced } from "@/lib/accounting/journal-validation";
 import { applySemanticRulesAndClassify } from "@/lib/accounting/smart-rules";
 import {
@@ -88,7 +88,8 @@ async function draftJournalHandler(args: DraftJournalArgs) {
 
   const balanced = journalLinesAreBalanced(classified.body.lineIds ?? args.lineIds);
 
-  const payload = await buildJournalEntryPayload({
+  // ACC-05 (AT-20): through the posting guard; in enforce mode a hard violation is returned to the agent.
+  const entry = await createJournalEntry({
     tenantId: args.tenantId,
     header: classified.body.header,
     lineIds: classified.body.lineIds ?? args.lineIds,
@@ -97,10 +98,9 @@ async function draftJournalHandler(args: DraftJournalArgs) {
     voucherStatus: "draft",
     voucherType: classified.body.voucherType,
     createdBy: args.createdBy,
-  } as JournalPostingInput);
-
-  const entry = await JournalEntry.create(payload);
-  return { journalEntryId: String(entry._id), name: entry.header?.name, balanced };
+    origin: "manual",
+  } as JournalPostingInput, null, { emitEvent: false, strictDraft: true });
+  return { journalEntryId: String(entry._id), name: entry.header?.name, balanced, guard: entry.guard?.status };
 }
 
 // ── set_draft_account ─────────────────────────────────────────────────────

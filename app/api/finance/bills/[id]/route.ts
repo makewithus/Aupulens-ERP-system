@@ -158,6 +158,7 @@ async function ensureBillPostingJournal(
 
   const journalEntry = await createPostedJournalEntry({
     tenantId,
+    origin: "purchase",
     header: {
       name: entryName,
       date: currentBill.invoiceDate || new Date(),

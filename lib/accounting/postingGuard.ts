@@ -216,7 +216,7 @@ export function evaluateJournal(draft: JournalDraft, facts: GuardFacts): GuardRe
         const source = cls.partyType === "customer" ? "Invoices" : cls.partyType === "vendor" ? "Vendor Bills" : "Payroll";
         hard.push({
           rule: "H-06", line: at(i), accountId: account.id,
-          message: l.partyId ? `The ${cls.partyType} on this line is not in this workspace.` : `${account.name} needs a ${cls.partyType} on this line.`,
+          message: l.partyId ? `The ${cls.partyType} on this line is not in this workspace.` : `${account.name} needs ${cls.partyType === "employee" ? "an" : "a"} ${cls.partyType} on this line.`,
           fix: `Pick the ${cls.partyType}, or post through ${source}.`,
         });
       }
@@ -391,7 +391,16 @@ export async function guardJournal(draft: JournalDraft, ctx: GuardContext): Prom
   const mode = ctx.mode ?? postingGuardMode();
   if (mode === "off") return { status: "clear", violations: [], flags: [], acknowledged: [], mode, blocking: false };
 
-  const result = evaluateJournal(draft, await loadGuardFacts(draft, ctx));
+  let result: GuardResult;
+  try {
+    result = evaluateJournal(draft, await loadGuardFacts(draft, ctx));
+  } catch (error) {
+    // Observe mode must never break a posting; a transient transaction error still propagates so the retry runs.
+    const transient = (error as { hasErrorLabel?: (l: string) => boolean })?.hasErrorLabel?.("TransientTransactionError");
+    if (mode === "enforce" || transient) throw error;
+    console.error("[posting-guard] check failed, posting continues (observe):", (error as Error)?.message);
+    return { status: "clear", violations: [], flags: [], acknowledged: [], mode, blocking: false };
+  }
   if (result.status !== "clear") {
     // Observe-mode evidence for ACC-09; never logs amounts or names beyond the rule messages.
     console.warn("[posting-guard]", JSON.stringify({

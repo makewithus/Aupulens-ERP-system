@@ -14,6 +14,7 @@ const {
   mockAccountCreate,
   mockJournalEntryFindOneAndUpdate,
   mockCreatePostedJournalEntry,
+  mockMarkJournalsPosted,
   mockAssertTransactionNotLocked,
 } = vi.hoisted(() => ({
   mockAuth: vi.fn(),
@@ -28,6 +29,7 @@ const {
   mockAccountCreate: vi.fn(),
   mockJournalEntryFindOneAndUpdate: vi.fn(),
   mockCreatePostedJournalEntry: vi.fn(),
+  mockMarkJournalsPosted: vi.fn(),
   mockAssertTransactionNotLocked: vi.fn(),
 }));
 
@@ -91,6 +93,8 @@ vi.mock("@/models/finance/JournalEntry", () => ({
 
 vi.mock("@/lib/accounting/posting", () => ({
   createPostedJournalEntry: mockCreatePostedJournalEntry,
+  markJournalsPosted: mockMarkJournalsPosted,
+  PostingRuleError: class PostingRuleError extends Error {},
 }));
 
 vi.mock("@/lib/accounting/transactionLock", () => ({
@@ -628,15 +632,10 @@ describe("Module 9: Payroll & Compensation Verification", () => {
 
       expect(res.status).toBe(200);
       expect(doc.status).toBe("posted_to_gl");
-      expect(mockJournalEntryFindOneAndUpdate).toHaveBeenCalledTimes(2);
-      expect(mockJournalEntryFindOneAndUpdate).toHaveBeenCalledWith(
-        { _id: "je_payroll_accrual_1", tenantId: "tenant-qa-1" },
-        expect.objectContaining({ $set: expect.objectContaining({ status: "posted" }) }),
-      );
-      expect(mockJournalEntryFindOneAndUpdate).toHaveBeenCalledWith(
-        { _id: "je_disb_payment_1", tenantId: "tenant-qa-1" },
-        expect.objectContaining({ $set: expect.objectContaining({ status: "posted" }) }),
-      );
+      // ACC-05: both journals are posted through the shared posting path (guard, status and voucherStatus)
+      expect(mockMarkJournalsPosted).toHaveBeenCalledTimes(1);
+      expect(mockMarkJournalsPosted).toHaveBeenCalledWith("tenant-qa-1", ["je_payroll_accrual_1", "je_disb_payment_1"]);
+      expect(mockJournalEntryFindOneAndUpdate).not.toHaveBeenCalled();
     });
 
     it("duplicate journal prevention: approved cannot be approved again, disbursed cannot be disbursed again", async () => {

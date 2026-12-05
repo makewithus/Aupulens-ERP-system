@@ -120,6 +120,7 @@ export async function GET() {
 
           await createPostedJournalEntry({
             tenantId,
+            origin: isSale ? "sales" : "purchase",
             header: {
               name: jeName,
               date: inv.invoiceDate || new Date(),
@@ -182,6 +183,7 @@ export async function GET() {
 
           await createPostedJournalEntry({
             tenantId,
+            origin: "expenses",
             header: {
               name: entryName,
               date: exp.expenseDate || new Date(),
