@@ -13,6 +13,7 @@ import {
 } from "@/lib/constants/statuses";
 import { createJournalEntry } from "@/lib/accounting/posting";
 import { applySemanticRulesAndClassify } from "@/lib/accounting/smart-rules";
+import { PostingRuleError } from "@/lib/accounting/postingGuardRunner";
 import { assertTransactionNotLocked, TransactionLockError } from "@/lib/accounting/transactionLock";
 import { dropFields, JOURNAL_AUDIT_FIELDS } from "@/lib/api/editableFields";
 
@@ -141,6 +142,7 @@ export async function POST(req: NextRequest) {
 
     const entry = await createJournalEntry({
       ...body,
+      origin: "manual",
       voucherType: body.voucherType || VOUCHER_TYPE.JOURNAL,
       voucherStatus:
         body.voucherStatus ||
@@ -153,6 +155,7 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json(entry);
   } catch (error: any) {
+    if (error instanceof PostingRuleError) return NextResponse.json(error.body, { status: error.status });
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
 }

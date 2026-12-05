@@ -145,6 +145,7 @@ export async function PATCH(
 
       const journalEntry = await createPostedJournalEntry({
         tenantId,
+        origin: "purchase",
         header: {
           name: entryName,
           date: new Date(),

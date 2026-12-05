@@ -262,6 +262,7 @@ export async function postInvoicePayment({
 
   const journalEntry = await createPostedJournalEntry({
     tenantId,
+    origin: invoice.moveType === "in_invoice" ? "purchase" : "sales",
     header: {
       date: paymentDate,
       ref: reference || `${invoice.name}:${voucherType}`,
@@ -510,6 +511,7 @@ export async function postCustomerPaymentJournal({
   const journalEntry = await createPostedJournalEntry(
     {
       tenantId,
+      origin: "sales",
       header: {
         ...(journalName ? { name: journalName } : {}),
         date: payment.paymentDate,

@@ -44,7 +44,7 @@ export const dropFields = <T extends Record<string, any>>(body: T, fields: reado
 };
 
 /** MA-7: approval and validation stamps, set only by the journal-entry transitions and quick-post. */
-export const JOURNAL_AUDIT_FIELDS = ["approvalDetails", "ledgerUpdatedAt", "validatedAt", "validatedBy"] as const;
+export const JOURNAL_AUDIT_FIELDS = ["approvalDetails", "ledgerUpdatedAt", "validatedAt", "validatedBy", "origin", "ruleFlags"] as const;
 /** MA-8: set only by the stock-transfer status transitions (GRN, finance hand-off, backorder, inventory check). */
 export const STOCK_TRANSFER_SERVER_FIELDS = ["grnNumber", "grnDate", "financeNotified", "inventoryChecked", "backorderCreated"] as const;
 /** MA-5: invoice links, the conversion lock and revenue recognition are written only by the Q2C engine and invoicing. */

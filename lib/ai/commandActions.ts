@@ -923,6 +923,7 @@ export const COMMAND_ACTIONS: Record<string, CommandActionDef> = {
       const name = `AI-JV-${Date.now()}`;
       const doc = await createJournalEntry({
         tenantId,
+        origin: "manual",
         header: {
           name,
           date: plan.body.header.date,

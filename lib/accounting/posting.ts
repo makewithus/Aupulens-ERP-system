@@ -14,6 +14,8 @@ import {
   validateJournalLinesForPosting,
 } from "@/lib/accounting/journal-validation";
 import { safeEmitEvent } from "@/lib/aiRuntime/runtime/safeEmit";
+import type { JournalOrigin } from "@/lib/accounting/classes/registry";
+import { inferOrigin, runPostingGuard, toGuardLines } from "@/lib/accounting/postingGuardRunner";
 
 type JournalType = "sale" | "purchase" | "cash" | "bank" | "general";
 
@@ -42,6 +44,8 @@ export type JournalPostingInput = {
   validatedBy?: string | mongoose.Types.ObjectId;
   ledgerUpdatedAt?: Date;
   createdBy?: string | mongoose.Types.ObjectId;
+  /** Which service posts this journal; drives the posting guard (§66.3 H-05). Inferred from the voucher type when omitted. */
+  origin?: JournalOrigin;
 };
 
 /** C-21: an open transaction. Writes join `session`; post-commit side effects (events) queue in `afterCommit`. */
@@ -145,6 +149,7 @@ export async function buildJournalEntryPayload(input: JournalPostingInput, sessi
     }
   }
 
+  const origin = input.origin ?? inferOrigin({ voucherType: input.voucherType, header: input.header });
   const name =
     input.header.name ||
     (await nextJournalEntryName({
@@ -155,8 +160,25 @@ export async function buildJournalEntryPayload(input: JournalPostingInput, sessi
     }));
   const inferredTotals = inferTotals(lineIds);
 
+  // ACC-05: every journal posted through this service passes the posting guard.
+  const guard = status === DOCUMENT_STATUS.POSTED
+    ? await runPostingGuard(
+        input.tenantId,
+        {
+          date: input.header.date || new Date(),
+          origin,
+          voucherType: input.voucherType,
+          createdBy: input.createdBy ? String(input.createdBy) : null,
+          lines: toGuardLines(lineIds),
+        },
+        { session, journalName: name },
+      )
+    : null;
+
   return {
     ...input,
+    origin,
+    ruleFlags: guard?.flags ?? [],
     header: {
       ...input.header,
       name,

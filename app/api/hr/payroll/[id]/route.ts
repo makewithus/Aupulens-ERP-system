@@ -351,6 +351,7 @@ export async function PATCH(
 
           const journalEntry = await createPostedJournalEntry({
             tenantId,
+            origin: "payroll",
             header: {
               name: `JE-PAYROLL-${payroll.payrollCode}`,
               date: new Date(),
@@ -437,6 +438,7 @@ export async function PATCH(
 
           const disbursementJE = await createPostedJournalEntry({
             tenantId,
+            origin: "payroll",
             header: {
               name: `JE-DISB-${payroll.payrollCode}`,
               date: new Date(),

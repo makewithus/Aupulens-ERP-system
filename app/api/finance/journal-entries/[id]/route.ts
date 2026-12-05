@@ -17,6 +17,7 @@ import {
   validateJournalLinesForPosting,
 } from "@/lib/accounting/journal-validation";
 import { applySemanticRulesAndClassify } from "@/lib/accounting/smart-rules";
+import { PostingRuleError, runPostingGuard, toGuardLines } from "@/lib/accounting/postingGuardRunner";
 import { assertTransactionNotLocked, TransactionLockError } from "@/lib/accounting/transactionLock";
 import { dropFields, JOURNAL_AUDIT_FIELDS } from "@/lib/api/editableFields";
 
@@ -44,6 +45,7 @@ export async function GET(
 
     return NextResponse.json(item);
   } catch (error: any) {
+    if (error instanceof PostingRuleError) return NextResponse.json(error.body, { status: error.status });
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
 }
@@ -219,6 +221,22 @@ export async function PATCH(
       if (validationError) {
         return NextResponse.json({ error: validationError }, { status: 400 });
       }
+    }
+
+    // ACC-05: a draft becoming posted here (manual, AI-drafted or approved journals) passes the posting guard.
+    if (nextStatus === DOCUMENT_STATUS.POSTED && existing.status !== DOCUMENT_STATUS.POSTED) {
+      const guard = await runPostingGuard(
+        tenantId,
+        {
+          date: body.header?.date || existing.header?.date,
+          origin: (existing as any).origin || "manual",
+          voucherType: body.voucherType || existing.voucherType,
+          createdBy: existing.createdBy ? String(existing.createdBy) : null,
+          lines: toGuardLines(body.lineIds || existing.lineIds || []),
+        },
+        { journalName: existing.header?.name },
+      );
+      if (guard) body.ruleFlags = guard.flags;
     }
 
     const item = await JournalEntry.findOneAndUpdate(

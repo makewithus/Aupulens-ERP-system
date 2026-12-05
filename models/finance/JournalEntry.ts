@@ -1,4 +1,5 @@
 import mongoose, { Schema, Document, Model } from "mongoose";
+import type { JournalOrigin } from "@/lib/accounting/classes/registry";
 import { JournalLineSchema, MonetarySummarySchema } from "../shared/FinanceBase";
 import {
   DOCUMENT_STATUS_VALUES,
@@ -41,6 +42,10 @@ export interface IJournalEntry extends Document {
     warning?: string;
     reason?: string;
   };
+  /** Service that posted the journal (§66.3); see lib/accounting/classes/registry.ts JournalOrigin. */
+  origin?: JournalOrigin;
+  /** Soft-rule flags from the posting guard, with any acknowledgement. */
+  ruleFlags?: any[];
   // ─── Existing fields ───
   lineIds: any[];
   totals: any;
@@ -93,6 +98,13 @@ const JournalEntrySchema = new Schema<IJournalEntry>(
       warning: { type: String },
       reason: { type: String },
     },
+    origin: { type: String },
+    ruleFlags: [
+      new Schema(
+        { rule: String, line: Number, accountId: String, message: String, fix: String, acknowledged: { reason: String, by: String } },
+        { _id: false },
+      ),
+    ],
     // ─── Existing fields ───
     lineIds: [JournalLineSchema],
     totals: MonetarySummarySchema,
@@ -129,6 +141,8 @@ JournalEntrySchema.index({ tenantId: 1, "header.date": 1 });
 // biggest contributor to slow Finance page loads (hit by Summary, Analytics,
 // Visualization, and every Reports sub-page).
 JournalEntrySchema.index({ tenantId: 1, status: 1, "header.date": 1 });
+// Account balances for the posting guard and the account ledger read posted lines by account.
+JournalEntrySchema.index({ tenantId: 1, status: 1, "lineIds.accountId": 1 });
 
 const JournalEntry: Model<IJournalEntry> =
   (mongoose.models.JournalEntry as Model<IJournalEntry>) ||

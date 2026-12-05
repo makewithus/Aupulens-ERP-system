@@ -61,7 +61,7 @@ export async function postGstSetoff(tenantId: string, userId: string, period: st
       { accountId: accountId(GST_OUTPUT_CODES[a.to]), debit: a.amount, credit: 0, label: `${a.to.toUpperCase()} liability offset` },
       { accountId: accountId(GST_INPUT_CODES[a.from]), debit: 0, credit: a.amount, label: `${a.from.toUpperCase()} input credit utilised` },
     ]);
-    return await createPostedJournalEntry({ tenantId, header: { name, ref: `GST setoff ${period}`, date, journalType: "general" }, voucherType: VOUCHER_TYPE.JOURNAL, lineIds, createdBy: userId });
+    return await createPostedJournalEntry({ tenantId, origin: "tax", header: { name, ref: `GST setoff ${period}`, date, journalType: "general" }, voucherType: VOUCHER_TYPE.JOURNAL, lineIds, createdBy: userId });
   } finally {
     await Counter.updateOne({ tenantId, key: "gst-setoff-lock" }, { $set: { seq: 0 } });
   }

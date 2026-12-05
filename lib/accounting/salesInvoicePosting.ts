@@ -195,6 +195,7 @@ export async function postSalesInvoiceJournal({
 
   const journalEntry = await createPostedJournalEntry({
     tenantId,
+    origin: "sales",
     header: {
       name: idempotencyKey,
       date: invoice.invoiceDate || new Date(),

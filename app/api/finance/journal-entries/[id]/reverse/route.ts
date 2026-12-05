@@ -6,6 +6,7 @@ import JournalEntry from "@/models/finance/JournalEntry";
 import { DOCUMENT_STATUS, VOUCHER_STATUS, TRANSACTION_LOCK_MODULE } from "@/lib/constants/statuses";
 import { assertTransactionNotLocked, TransactionLockError } from "@/lib/accounting/transactionLock";
 import { createPostedJournalEntry } from "@/lib/accounting/posting";
+import { inferOrigin } from "@/lib/accounting/postingGuardRunner";
 import mongoose from "mongoose";
 
 export async function POST(
@@ -77,6 +78,7 @@ export async function POST(
     const reversalRef = originalEntry.header.name;
     const reversalEntry = await createPostedJournalEntry({
       tenantId,
+      origin: originalEntry.origin ?? inferOrigin(originalEntry),
       header: {
         date: reversalDate,
         ref: `REV-${reversalRef}`,
