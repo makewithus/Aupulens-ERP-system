@@ -2,7 +2,10 @@ import { NextResponse } from "next/server";
 import { requireTenantId } from "@/lib/auth/requireTenantId";
 import { auth } from "@/auth";
 import connectDB from "@/lib/db";
+import mongoose from "mongoose";
 import Account from "@/models/finance/Account";
+import { accountErrorResponse, assertCodeInRange, assertParentValid, requestedClass } from "@/lib/accounting/accountLifecycle";
+import { getAccountClass } from "@/lib/accounting/classes/registry";
 
 export async function GET(request: Request) {
   try {
@@ -20,17 +23,7 @@ export async function GET(request: Request) {
     if (view === "active") query.isActive = true;
     else if (view === "inactive") query.isActive = false;
 
-    // Check if seeded based on Account Types or missing accounts
-    const AccountType = (await import("@/models/finance/AccountType")).default;
-    const [typeCount, accountCount] = await Promise.all([
-      AccountType.countDocuments({ tenantId }),
-      Account.countDocuments({ tenantId }),
-    ]);
-    if (typeCount === 0 || accountCount < 78) {
-      const { seedNewChartOfAccounts } = await import("@/lib/accounting/coa-feature-seeder");
-      await seedNewChartOfAccounts(tenantId, session.user.id);
-    }
-
+    // ACC-03: no re-seed on GET; the chart is seeded once at workspace creation.
     const accounts = await Account.find(query)
       .populate("accountType", "name segment")
       .populate("parentAccountId", "accountName")
@@ -54,21 +47,45 @@ export async function POST(request: Request) {
     const tenantId = session.user.tenantId;
 
     const body = await request.json();
-    if (!body.accountName || !body.accountType) {
-      return NextResponse.json({ error: "Account Name and Account Type are required" }, { status: 400 });
+    if (!body.accountName || typeof body.accountName !== "string") {
+      return NextResponse.json({ error: "Account Name is required" }, { status: 400 });
     }
 
-    if (!body.accountCode) delete body.accountCode;
+    // ACC-03: only these fields come from the request; derived, lock and audit fields are server-owned.
+    const { accountClass, classSource } = await requestedClass(tenantId, {
+      accountClass: body.accountClass,
+      accountType: body.accountType,
+      name: body.accountName,
+    });
+    const accountCode = body.accountCode ? String(body.accountCode).trim() : undefined;
+    assertCodeInRange(accountClass, accountCode);
+    if (body.parentAccountId) {
+      await assertParentValid({
+        tenantFilter: tenantId,
+        parentId: body.parentAccountId,
+        element: getAccountClass(accountClass).element,
+        status: 422,
+      });
+    }
 
     const account = await Account.create({
-      ...body,
       tenantId,
+      accountName: body.accountName,
+      accountCode,
+      accountType: mongoose.isValidObjectId(body.accountType) ? body.accountType : undefined,
+      accountClass,
+      classSource,
+      description: typeof body.description === "string" ? body.description : undefined,
+      watchlist: body.watchlist === true,
+      parentAccountId: body.parentAccountId || undefined,
       createdBy: session.user.id,
       isLocked: false,
     });
 
     return NextResponse.json({ account }, { status: 201 });
   } catch (error: any) {
+    const rule = accountErrorResponse(error);
+    if (rule) return NextResponse.json(rule.body, { status: rule.status });
     if (error.code === 11000) {
       return NextResponse.json({ error: "Account with this name or code already exists" }, { status: 400 });
     }

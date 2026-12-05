@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { requireTenantId } from "@/lib/auth/requireTenantId";
 import { auth } from "@/auth";
 import connectDB from "@/lib/db";
+import { inferAccountClass } from "@/lib/accounting/classes/inferFromLegacy";
 import AccountType from "@/models/finance/AccountType";
 
 export async function GET(request: Request) {
@@ -41,8 +42,15 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Name and Segment are required" }, { status: 400 });
     }
 
+    // AT-13: a type must name an account class, or no account could ever be created under it.
+    if (!inferAccountClass({ typeName: String(body.name), typeSegment: String(body.segment) })) {
+      return NextResponse.json({ error: "Unknown segment: pick one of the standard account groups", code: "SEGMENT_INVALID" }, { status: 422 });
+    }
+
     const accountType = await AccountType.create({
-      ...body,
+      name: body.name,
+      segment: body.segment,
+      ...(typeof body.description === "string" ? { description: body.description } : {}),
       tenantId,
       createdBy: session.user.id,
       isSystem: false,

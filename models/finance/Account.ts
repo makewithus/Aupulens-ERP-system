@@ -172,13 +172,21 @@ AccountSchema.pre("validate", async function () {
     }
     this.accountClass = inferred.accountClass;
     this.classSource = inferred.source === "name" ? "inferred_name" : "inferred_type";
-  } else if (this.accountClass && this.isModified("accountClass")) {
+  } else if (this.accountClass && this.isModified("accountClass") && !this.isModified("classSource")) {
     this.classSource = "explicit";
   }
   if (!this.accountClass) return;
 
   Object.assign(this, classDerivedFields(this.accountClass));
-  for (const [key, value] of Object.entries(legacyFallbackFields(this.accountClass))) {
+  const legacy = legacyFallbackFields(this.accountClass);
+  if (!this.isNew && this.isModified("accountClass")) {
+    // ACC-03: a class change (allowed only before postings) moves the legacy statement group with it
+    this.set("internal_group", legacy.internal_group);
+    this.set("is_contra_account", legacy.is_contra_account === true);
+    this.set("normal_balance", legacy.normal_balance);
+    return;
+  }
+  for (const [key, value] of Object.entries(legacy)) {
     if (value !== undefined && this.get(key) == null) this.set(key, value);
   }
 });

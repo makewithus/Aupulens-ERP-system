@@ -3,6 +3,7 @@ import { requireTenantId } from "@/lib/auth/requireTenantId";
 import { auth } from "@/auth";
 import connectDB from "@/lib/db";
 import Account from "@/models/finance/Account";
+import { assertIdentityChangeAllowed, requestedClass } from "@/lib/accounting/accountLifecycle";
 import AccountType from "@/models/finance/AccountType";
 import * as xlsx from "xlsx";
 import { validateSpreadsheetFile } from "@/lib/utils/fileValidation";
@@ -83,17 +84,28 @@ export async function POST(request: Request) {
             skipped++;
             continue;
           }
-          await Account.updateOne(
-            { _id: existingAccount._id },
-            {
-              $set: {
-                accountName: String(accountName).trim(),
-                accountCode: accountCode ? String(accountCode).trim() : undefined,
-                accountType: accountTypeId,
-                description: description ? String(description) : undefined,
-              }
+          // ACC-03: a new type may change the class, which is fixed once the account has postings.
+          try {
+            const next = await requestedClass(tenantId, { accountType: accountTypeId, name: String(accountName).trim() });
+            if (next.accountClass !== existingAccount.accountClass) {
+              await assertIdentityChangeAllowed(tenantId, existingAccount, "class");
+              existingAccount.accountClass = next.accountClass;
+              existingAccount.classSource = next.classSource;
             }
-          );
+            const newCode = accountCode ? String(accountCode).trim() : undefined;
+            if (newCode && newCode !== existingAccount.accountCode) await assertIdentityChangeAllowed(tenantId, existingAccount, "code");
+            existingAccount.set({
+              accountName: String(accountName).trim(),
+              ...(newCode ? { accountCode: newCode } : {}),
+              accountType: accountTypeId,
+              description: description ? String(description) : undefined,
+            });
+            await existingAccount.save();
+          } catch (e: any) {
+            errors.push(`Row ${i + 2}: ${e.message}`);
+            skipped++;
+            continue;
+          }
           overwritten++;
           continue;
         }

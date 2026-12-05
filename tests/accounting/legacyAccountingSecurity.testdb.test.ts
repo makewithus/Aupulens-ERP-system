@@ -46,10 +46,15 @@ let partnerId: string;
 let foreignPartnerId: string;
 let ownAccountId: string;
 let foreignAccountId: string;
+let ownGroupId: string;
+let foreignGroupId: string;
 let foreignProductId: string;
 
 const account = (tenantId: string, code: string) =>
   Account.create({ tenantId, code, name: `Acc ${code}`, account_type: "income", internal_group: "income", createdBy: USER });
+// ACC-03: a parent must be a group account
+const group = (tenantId: string, code: string) =>
+  Account.create({ tenantId, code, name: `Group ${code}`, accountClass: "group", createdBy: USER });
 const doc = (extra: object = {}) =>
   Invoice.create({
     tenantId: T, name: `INV-${new mongoose.Types.ObjectId()}`, partnerId, moveType: "out_invoice", state: "draft",
@@ -76,6 +81,8 @@ describe.skipIf(!run)("legacy /api/accounting security (D-03)", () => {
     foreignPartnerId = String((await customer(OTHER))._id);
     ownAccountId = String((await account(T, "4000"))._id);
     foreignAccountId = String((await account(OTHER, "4000"))._id);
+    ownGroupId = String((await group(T, "400000"))._id);
+    foreignGroupId = String((await group(OTHER, "400000"))._id);
     foreignProductId = String((await Product.create({ createdBy: USER, tenantId: OTHER, header: { name: "Other" }, tab_general_information: { type: "consu", default_code: "O-1", list_price: 1, standard_price: 1 } }))._id);
   }, 60_000);
 
@@ -84,7 +91,7 @@ describe.skipIf(!run)("legacy /api/accounting security (D-03)", () => {
     await Promise.all([
       Invoice.deleteMany({ tenantId: T }),
       TransactionLock.deleteMany({ tenantId: T }),
-      Account.deleteMany({ tenantId: { $in: [T, "default", "default-tenant"] }, _id: { $ne: ownAccountId } }),
+      Account.deleteMany({ tenantId: { $in: [T, "default", "default-tenant"] }, _id: { $nin: [ownAccountId, ownGroupId] } }),
     ]);
   });
 
@@ -101,10 +108,10 @@ describe.skipIf(!run)("legacy /api/accounting security (D-03)", () => {
         expect((await accounts("GET")).status).toBe(403);
         expect((await accounts("POST", { code: `X-${role}`, name: "X", account_type: "income" })).status).toBe(403);
       }
-      for (const role of ["finance", "sales", "inventory", "manufacturing", "admin", "master-admin"]) {
+      for (const [i, role] of ["finance", "sales", "inventory", "manufacturing", "admin", "master-admin"].entries()) {
         as(role);
         expect((await accounts("GET")).status).toBe(200);
-        expect((await accounts("POST", { code: `C-${role}`, name: role, account_type: "income" })).status).toBe(201);
+        expect((await accounts("POST", { code: `41010${i}`, name: role, account_type: "income" })).status).toBe(201);
       }
       expect(await Account.countDocuments({ tenantId: T, code: /^X-/ })).toBe(0);
     });
@@ -112,12 +119,12 @@ describe.skipIf(!run)("legacy /api/accounting security (D-03)", () => {
     it("ignores server-owned fields and saves the inline pickers' parent_id as parentId", async () => {
       as("sales");
       const res = await accounts("POST", {
-        code: "4100", name: "Child", account_type: "income", reconcile: true, description: "d", parent_id: ownAccountId,
+        code: "410100", name: "Child", account_type: "income", reconcile: true, description: "d", parent_id: ownGroupId,
         isLocked: true, isSystemSeeded: true, status: "archived", normal_balance: "debit", is_contra_account: true, tenantId: OTHER,
       });
       expect(res.status).toBe(201);
-      const saved = (await Account.findOne({ tenantId: T, code: "4100" }).lean()) as any;
-      expect(String(saved.parentId)).toBe(ownAccountId);
+      const saved = (await Account.findOne({ tenantId: T, code: "410100" }).lean()) as any;
+      expect(String(saved.parentId)).toBe(ownGroupId);
       expect(saved).toMatchObject({ reconcile: true, description: "d", internal_group: "income", isLocked: false, isSystemSeeded: false });
       expect(saved.normal_balance).toBeUndefined();
       expect(saved.is_contra_account).toBeUndefined();
@@ -132,18 +139,20 @@ describe.skipIf(!run)("legacy /api/accounting security (D-03)", () => {
       expect(await Account.countDocuments({ tenantId: T, code: "4200" })).toBe(0);
     });
 
-    it("refuses a parent from another workspace, a missing parent and a malformed id", async () => {
+    it("refuses a parent from another workspace, a missing parent, a malformed id and a non-group parent", async () => {
       as("finance");
-      for (const parentId of [foreignAccountId, String(new mongoose.Types.ObjectId()), "not-an-id"]) {
-        expect((await accounts("POST", { code: "4300", name: "Orphan", account_type: "income", parentId })).status).toBe(400);
+      for (const parentId of [foreignGroupId, String(new mongoose.Types.ObjectId()), "not-an-id", ownAccountId]) {
+        const res = await accounts("POST", { code: "410300", name: "Orphan", account_type: "income", parentId });
+        expect(res.status).toBe(422);
+        expect((await res.json()).code).toBe("PARENT_INVALID");
       }
-      expect(await Account.countDocuments({ tenantId: T, code: "4300" })).toBe(0);
+      expect(await Account.countDocuments({ tenantId: T, code: "410300" })).toBe(0);
     });
 
     it("keeps the reserved-tenant alias: a default-tenant session may use a parent stored under default", async () => {
-      const parent = await account("default", "9000");
+      const parent = await group("default", "900000");
       as("finance", "default-tenant");
-      expect((await accounts("POST", { code: "9001", name: "Child", account_type: "income", parent_id: String(parent._id) })).status).toBe(201);
+      expect((await accounts("POST", { code: "410901", name: "Child", account_type: "income", parent_id: String(parent._id) })).status).toBe(201);
     });
   });
 

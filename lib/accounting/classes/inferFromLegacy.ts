@@ -119,11 +119,13 @@ const TYPE_NAME_MAP: Record<string, AccountClassId | Bucket> = {
   "credit card": "borrowing",
   "deferred tax asset": "tax_input",
   "deferred tax liability": "provision",
+  asset: "current_asset", // bare top-level group names (ACC-03 AccountType segments)
   equity: "equity",
   expense: "expense",
   "fixed asset": "fixed_asset",
   income: "income",
   "intangible asset": "intangible",
+  liability: "current_liability",
   "non current asset": "non_current_asset",
   "non current liability": "non_current_liability",
   "other asset": "deposit",

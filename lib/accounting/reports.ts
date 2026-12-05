@@ -105,7 +105,8 @@ export async function buildPostedJournalReport({
       const debit = Number(line.debit) || 0;
       const credit = Number(line.credit) || 0;
       const id = account._id?.toString() || String(line.accountId);
-      const key = account.code || id;
+      const code = account.code || account.accountCode;
+      const key = code || id;
 
       report.totals.debit += debit;
       report.totals.credit += credit;
@@ -113,8 +114,8 @@ export async function buildPostedJournalReport({
       if (!group.accounts[key]) {
         group.accounts[key] = {
           id,
-          code: account.code || "N/A",
-          name: account.name || "Unknown Account",
+          code: code || "N/A",
+          name: account.name || account.accountName || "Unknown Account",
           accountType: account.account_type || "unknown",
           internalGroup,
           normalBalance: account.normal_balance === "debit" || account.normal_balance === "credit"

@@ -1,11 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
-import mongoose from "mongoose";
 import { requireTenantId } from "@/lib/auth/requireTenantId";
 import { auth } from "@/auth";
 import connectDB from "@/lib/db";
 import Account from "@/models/finance/Account";
 import AccountType from "@/models/finance/AccountType";
 import { ownTenantIds } from "@/lib/tenant/foreignCustomer";
+import { accountErrorResponse, assertCodeInRange, assertParentValid } from "@/lib/accounting/accountLifecycle";
+import { getAccountClass, isAccountClassId, type AccountClassId } from "@/lib/accounting/classes/registry";
+import { inferAccountClass } from "@/lib/accounting/classes/inferFromLegacy";
 
 // D-03c: this route has no middleware role gate. Roles whose screens read the chart (finance, sales, inventory,
 // manufacturing) and add accounts inline (inventory too, from the delivery/receipt customer popup).
@@ -84,23 +86,10 @@ export async function GET(request: NextRequest) {
       query.isLocked = { $ne: true };
     }
 
-    let accounts = await Account.find(query)
+    // ACC-03: no re-seed on GET; the chart is seeded once at workspace creation.
+    const accounts = await Account.find(query)
       .sort({ code: 1 })
       .lean();
-
-    if (accounts.length === 0 && !type) {
-      try {
-        const { seedChartOfAccounts } = await import("@/lib/accounting/coa-seeder");
-        const { seedNewChartOfAccounts } = await import("@/lib/accounting/coa-feature-seeder");
-        await seedChartOfAccounts(tenantId, session.user.id);
-        await seedNewChartOfAccounts(tenantId, session.user.id);
-        accounts = await Account.find(query)
-          .sort({ code: 1 })
-          .lean();
-      } catch (seedError) {
-        console.error("Auto-seeding Chart of Accounts failed:", seedError);
-      }
-    }
 
     return NextResponse.json({ items: accounts });
   } catch (error) {
@@ -140,14 +129,29 @@ export async function POST(request: Request) {
 
     const internal_group = GROUP_MAPPING[account_type];
 
-    // The inline pickers send `parent_id`; the schema field is `parentId`. A parent must be this workspace's account.
+    // ACC-03: an explicit class, else the class the legacy type names; then the code range (§67.3).
+    let accountClass: AccountClassId;
+    if (body.accountClass != null && body.accountClass !== "") {
+      if (!isAccountClassId(body.accountClass)) return NextResponse.json({ error: "Unknown account class", code: "ACCOUNT_CLASS_INVALID" }, { status: 422 });
+      accountClass = body.accountClass;
+    } else {
+      const inferred = inferAccountClass({ account_type, name });
+      if (!inferred) {
+        return NextResponse.json({ error: "Choose an account class (or an account type that names one)", code: "ACCOUNT_CLASS_REQUIRED" }, { status: 422 });
+      }
+      accountClass = inferred.accountClass;
+    }
+    assertCodeInRange(accountClass, code);
+
+    // The inline pickers send `parent_id`; the schema field is `parentId`. A parent must be a group account of this workspace.
     const parentRef = body.parentId ?? body.parent_id;
-    if (
-      parentRef &&
-      (!mongoose.isValidObjectId(parentRef) ||
-        !(await Account.exists({ _id: parentRef, tenantId: { $in: ownTenantIds(tenantId) } })))
-    ) {
-      return NextResponse.json({ error: "Parent account not found" }, { status: 400 });
+    if (parentRef) {
+      await assertParentValid({
+        tenantFilter: { $in: ownTenantIds(tenantId) },
+        parentId: parentRef,
+        element: getAccountClass(accountClass).element,
+        status: 422,
+      });
     }
 
     const account = await Account.create({
@@ -158,12 +162,15 @@ export async function POST(request: Request) {
       description,
       parentId: parentRef || null,
       internal_group,
+      accountClass,
       tenantId,
       createdBy: session.user.id,
     });
 
     return NextResponse.json({ account }, { status: 201 });
   } catch (error: any) {
+    const rule = accountErrorResponse(error);
+    if (rule) return NextResponse.json(rule.body, { status: rule.status });
     if (error.code === 11000) {
       return NextResponse.json(
         { error: "An account with this code already exists" },
