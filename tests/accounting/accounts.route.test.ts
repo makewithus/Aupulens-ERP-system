@@ -60,7 +60,8 @@ describe("accounts CRUD route", () => {
     await Account.create({
       tenantId: "route-t2",
       accountName: "Other Tenant Account",
-      accountType: type._id,
+      accountType: type._id, // route-t1's type: not readable from route-t2, so the class is explicit (ACC-02)
+      accountClass: "bank",
       createdBy: new mongoose.Types.ObjectId(),
     });
 

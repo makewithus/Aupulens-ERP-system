@@ -2,6 +2,8 @@ import mongoose from "mongoose";
 import AccountType from "@/models/finance/AccountType";
 import Account from "@/models/finance/Account";
 import Accountant from "@/models/finance/Accountant";
+import { inferAccountClass } from "@/lib/accounting/classes/inferFromLegacy";
+import { classDerivedFields, legacyFallbackFields } from "@/lib/accounting/classes/accountFields";
 
 const ACCOUNT_TYPES_DATA = [
   { name: "Accounts Payable", segment: "Other Current Liability", description: "Accounts Payable are amounts due to vendors for goods or services received." },
@@ -168,7 +170,17 @@ export async function seedNewChartOfAccounts(tenantId: string, createdByUserId: 
     if (!accTypeId) {
       console.warn(`AccountType ${a.type} not found for account ${a.name}`);
     }
-    
+    // bulkWrite skips the Account pre-validate hook, so set the class (ACC-02) here.
+    const inferred = inferAccountClass({ typeName: a.type, name: a.name });
+    const classFields = inferred
+      ? {
+          accountClass: inferred.accountClass,
+          classSource: inferred.source === "name" ? "inferred_name" : "inferred_type",
+          ...classDerivedFields(inferred.accountClass),
+          ...legacyFallbackFields(inferred.accountClass),
+        }
+      : {};
+
     return {
       updateOne: {
         filter: { tenantId, accountName: a.name },
@@ -185,6 +197,7 @@ export async function seedNewChartOfAccounts(tenantId: string, createdByUserId: 
             status: "active" as const,
             watchlist: false,
             createdBy: userId,
+            ...classFields,
           },
         },
         upsert: true,

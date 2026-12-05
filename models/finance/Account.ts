@@ -1,7 +1,25 @@
 import mongoose, { Schema, Document } from "mongoose";
+import { ACCOUNT_CLASS_IDS, isAccountClassId, type AccountClassId } from "@/lib/accounting/classes/registry";
+import { inferAccountClass } from "@/lib/accounting/classes/inferFromLegacy";
+import { classDerivedFields, legacyFallbackFields } from "@/lib/accounting/classes/accountFields";
+import AccountType from "./AccountType";
 
 export interface IAccount extends Document {
   tenantId?: string;
+  // --- Account class (PRD §66 ACC-02, §67.2): the one meaning-bearing choice; the rest is derived ---
+  accountClass?: AccountClassId; // required on new accounts; existing ones are classified by ACC-07
+  classSource?: "explicit" | "inferred_type" | "inferred_name";
+  nature?: string;
+  element?: string | null;
+  normalBalance?: string;
+  controlRole?: string;
+  partyType?: string | null;
+  manualPosting?: string;
+  isPosting?: boolean;
+  classProfileVersion?: number;
+  currency?: string;
+  overdraftLimitMinor?: number; // bank only, integer paise (§66.2, §37A)
+  firstPostedAt?: Date; // set by the posting service on the first line; locks the class (ACC-03)
   // --- Old fields (made optional to not break old code/data) ---
   code?: string;
   name?: string;
@@ -41,6 +59,23 @@ export interface IAccount extends Document {
 const AccountSchema: Schema<IAccount> = new Schema(
   {
     tenantId: { type: String, index: true },
+    // Account class and the fields derived from it (written by the pre-validate hook below, never from a request)
+    accountClass: { type: String, enum: ACCOUNT_CLASS_IDS },
+    classSource: { type: String, enum: ["explicit", "inferred_type", "inferred_name"] },
+    nature: { type: String },
+    element: { type: String },
+    normalBalance: { type: String },
+    controlRole: { type: String },
+    partyType: { type: String },
+    manualPosting: { type: String },
+    isPosting: { type: Boolean },
+    classProfileVersion: { type: Number },
+    currency: { type: String, default: "INR" },
+    overdraftLimitMinor: {
+      type: Number,
+      validate: { validator: (v: number) => v == null || (Number.isSafeInteger(v) && v >= 0), message: "overdraftLimitMinor must be a non-negative integer (paise)" },
+    },
+    firstPostedAt: { type: Date },
     // Old fields
     code: { type: String, trim: true },
     name: { type: String, trim: true },
@@ -106,6 +141,47 @@ const AccountSchema: Schema<IAccount> = new Schema(
   },
   { timestamps: true },
 );
+
+export const ACCOUNT_CLASS_REQUIRED = "ACCOUNT_CLASS_REQUIRED";
+
+// ACC-02: every new account gets a class. An explicit class wins; otherwise it is inferred from the
+// legacy type the caller already sends (account_type, or the AccountType picked in the new screen),
+// so existing create paths keep working. No class and no usable type → ACCOUNT_CLASS_REQUIRED.
+// Existing accounts without a class still save; ACC-07 classifies them.
+AccountSchema.pre("validate", async function () {
+  if (this.accountClass && !isAccountClassId(this.accountClass)) return; // enum validator reports it
+  if (!this.accountClass && this.isNew) {
+    let typeName: string | undefined;
+    let typeSegment: string | undefined;
+    if (!this.account_type && this.accountType) {
+      const t = await AccountType.findOne({ _id: this.accountType, tenantId: this.tenantId })
+        .select("name segment")
+        .lean<{ name?: string; segment?: string }>();
+      typeName = t?.name;
+      typeSegment = t?.segment;
+    }
+    const inferred = inferAccountClass({
+      account_type: this.account_type,
+      typeName,
+      typeSegment,
+      name: this.accountName || this.name,
+    });
+    if (!inferred) {
+      this.invalidate("accountClass", ACCOUNT_CLASS_REQUIRED);
+      return;
+    }
+    this.accountClass = inferred.accountClass;
+    this.classSource = inferred.source === "name" ? "inferred_name" : "inferred_type";
+  } else if (this.accountClass && this.isModified("accountClass")) {
+    this.classSource = "explicit";
+  }
+  if (!this.accountClass) return;
+
+  Object.assign(this, classDerivedFields(this.accountClass));
+  for (const [key, value] of Object.entries(legacyFallbackFields(this.accountClass))) {
+    if (value !== undefined && this.get(key) == null) this.set(key, value);
+  }
+});
 
 // Indexing for performance and uniqueness
 // Old unique index - make it partial so it doesn't fail on new docs without code

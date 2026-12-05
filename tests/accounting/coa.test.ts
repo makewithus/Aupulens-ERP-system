@@ -57,6 +57,7 @@ describe("Chart of Accounts Models", () => {
       accountName: "Bank A",
       accountCode: "1001",
       accountType: typeId,
+      accountClass: "bank", // ACC-02: typeId names no real AccountType, so the class is explicit
       createdBy: userId,
     });
 
@@ -66,6 +67,7 @@ describe("Chart of Accounts Models", () => {
       accountName: "Bank A",
       accountCode: "1002",
       accountType: typeId,
+      accountClass: "bank", // ACC-02: typeId names no real AccountType, so the class is explicit
       createdBy: userId,
     })).rejects.toThrow(/E11000/);
 
@@ -75,6 +77,7 @@ describe("Chart of Accounts Models", () => {
       accountName: "Bank B",
       accountCode: "1001",
       accountType: typeId,
+      accountClass: "bank", // ACC-02: typeId names no real AccountType, so the class is explicit
       createdBy: userId,
     })).rejects.toThrow(/E11000/);
 
@@ -84,6 +87,7 @@ describe("Chart of Accounts Models", () => {
       accountName: "Bank A",
       accountCode: "1001",
       accountType: typeId,
+      accountClass: "bank", // ACC-02: typeId names no real AccountType, so the class is explicit
       createdBy: userId,
     });
     expect(t2.accountName).toBe("Bank A");

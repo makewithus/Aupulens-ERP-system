@@ -138,7 +138,7 @@ describe.skipIf(!run)("bill/invoice posting and payment atomicity (C-21)", () =>
     const createSpy = vi.spyOn(JournalEntry, "create");
     const admin = mongoose.connection.db!.admin();
     // The bill's final findOneAndUpdate (inside the transaction, after the journal insert) fails once as transient.
-    await admin.command({ configureFailPoint: "failCommand", mode: { times: 1 }, data: { failCommands: ["findAndModify"], errorCode: 112, errorLabels: ["TransientTransactionError"] } });
+    await admin.command({ configureFailPoint: "failCommand", mode: { times: 1 }, data: { failCommands: ["findAndModify"], appName: process.env.QA_MONGO_APP_NAME, errorCode: 112, errorLabels: ["TransientTransactionError"] } });
     try {
       const res = await patchBill(b._id, { state: "posted" });
       expect(res.status).toBe(200);

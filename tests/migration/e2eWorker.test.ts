@@ -682,7 +682,7 @@ describe("migration worker E2E workflow", () => {
         { entity: "account", sourceCount: 1, targetCount: 0, actualTargetCount: 0, failedCount: 1, orphanCount: 0, status: "FAIL" },
       ] } },
     });
-    const account = await Account.create({ tenantId: TENANT, accountName: "Recovery Account", accountCode: "REC-1" });
+    const account = await Account.create({ tenantId: TENANT, accountName: "Recovery Account", accountCode: "REC-1", accountClass: "other_expense" });
     const job = await createJobWithRecords(batch._id, MIGRATION_ENTITY.ACCOUNT, "Recovery accounts",
       { accountName: "Name", accountCode: "Code" }, [{ Name: "Recovery Account", Code: "REC-1" }]);
     job.importedRefs.push({ model: "Account", id: account._id });
@@ -732,8 +732,9 @@ describe("migration worker E2E workflow", () => {
       totalFiles: 1, totalRecords: 25, totalModules: 1,
     });
     const job = await createJobWithRecords(batch._id, MIGRATION_ENTITY.ACCOUNT, "Concurrent accounts",
-      { accountName: "Name", accountCode: "Code" },
-      Array.from({ length: 25 }, (_, i) => ({ Name: `Account ${i}`, Code: `CON-${i}` })),
+      // ACC-02: an imported account needs a type that names its class
+      { accountName: "Name", accountCode: "Code", accountType: "Type" },
+      Array.from({ length: 25 }, (_, i) => ({ Name: `Account ${i}`, Code: `CON-${i}`, Type: "Expense" })),
     );
     await MigrationRecord.updateMany({ jobId: job._id }, { $set: { status: "valid" } });
     await Promise.all(Array.from({ length: 5 }, () => processMigrationWorker(String(batch._id), 50)));

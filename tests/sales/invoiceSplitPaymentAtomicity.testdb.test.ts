@@ -47,7 +47,7 @@ const patch = async (id: unknown, body: object) => {
 };
 const load = async (id: unknown) => (await (SalesInvoice as any).findById(id).lean()) as any;
 const receiptCount = () => JournalEntry.countDocuments({ tenantId: T, "header.name": /^RCPT\// });
-const failPoint = (mode: unknown, data?: object) => mongoose.connection.db!.admin().command({ configureFailPoint: "failCommand", mode, ...(data ? { data } : {}) });
+const failPoint = (mode: unknown, data?: object) => mongoose.connection.db!.admin().command({ configureFailPoint: "failCommand", mode, ...(data ? { data: { appName: process.env.QA_MONGO_APP_NAME, ...data } } : {}) });
 
 describe.skipIf(!run)("MA-1 split payments are atomic", () => {
   beforeAll(async () => {
