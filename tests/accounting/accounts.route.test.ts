@@ -48,7 +48,7 @@ describe("accounts CRUD route", () => {
 
   it("POST creates a tenant-scoped account; GET only returns that tenant's accounts", async () => {
     vi.mocked(auth).mockResolvedValue(mockSession("route-t1"));
-    const type = await AccountType.create({ tenantId: "route-t1", name: "Bank", segment: "asset", createdBy: new mongoose.Types.ObjectId() });
+    const type = await AccountType.create({ tenantId: "route-t1", name: "Bank", segment: "Cash and cash equivalents", createdBy: new mongoose.Types.ObjectId() });
 
     const postRes = await POST(
       makeRequest(URL, { method: "POST", body: JSON.stringify({ accountName: "HDFC Current", accountType: type._id.toString() }) }),

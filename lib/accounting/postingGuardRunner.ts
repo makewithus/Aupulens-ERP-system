@@ -157,3 +157,18 @@ export async function runPostingGuard(
   if (mode === "enforce" && !result.ok) throw new PostingRuleError(result);
   return result;
 }
+
+/** Journals of any status that use the account, and its posted balance in minor units (debit positive). */
+export async function accountActivity(tenantId: string, accountId: string): Promise<{ lineCount: number; balanceMinor: number }> {
+  const id = new mongoose.Types.ObjectId(accountId);
+  const [lineCount, rows] = await Promise.all([
+    JournalEntry.countDocuments({ tenantId, "lineIds.accountId": id }),
+    JournalEntry.aggregate([
+      { $match: { tenantId, status: DOCUMENT_STATUS.POSTED, "lineIds.accountId": id } },
+      { $unwind: "$lineIds" },
+      { $match: { "lineIds.accountId": id } },
+      { $group: { _id: null, dr: { $sum: "$lineIds.debit" }, cr: { $sum: "$lineIds.credit" } } },
+    ]),
+  ]);
+  return { lineCount, balanceMinor: rows[0] ? toMinor(rows[0].dr) - toMinor(rows[0].cr) : 0 };
+}

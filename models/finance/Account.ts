@@ -1,4 +1,5 @@
 import mongoose, { Schema, Document } from "mongoose";
+import { ACCOUNT_CLASS_IDS, type AccountClassId } from "@/lib/accounting/classes/registry";
 
 export interface IAccount extends Document {
   tenantId?: string;
@@ -32,6 +33,14 @@ export interface IAccount extends Document {
   // pickers (Payments "Deposit To", Journal Entries) can exclude them until
   // the tenant explicitly adds a real bank account of their own.
   isSystemSeeded?: boolean;
+
+  // --- §66/§67 account rules (ACC-02) ---
+  /** The account's class (lib/accounting/classes/registry.ts); drives every posting rule. Fixed once the account has lines. */
+  accountClass?: AccountClassId;
+  /** Group (header) accounts hold child accounts and never take journal lines. */
+  isGroup?: boolean;
+  /** Bank overdraft limit in rupees; the posting guard flags payments below it (S-07). */
+  overdraftLimit?: number;
 
   createdBy?: mongoose.Types.ObjectId;
   createdAt: Date;
@@ -101,6 +110,10 @@ const AccountSchema: Schema<IAccount> = new Schema(
     status: { type: String, default: "active" },
     watchlist: { type: Boolean, default: false },
     isSystemSeeded: { type: Boolean, default: false },
+    // Not required at schema level: legacy accounts get theirs from the ACC-07 classify script. The API requires it.
+    accountClass: { type: String, enum: ACCOUNT_CLASS_IDS },
+    isGroup: { type: Boolean, default: false },
+    overdraftLimit: { type: Number, min: 0 },
 
     createdBy: { type: Schema.Types.ObjectId, ref: "User" },
   },

@@ -39,21 +39,21 @@ describe("account-types CRUD route", () => {
 
   it("POST returns 401 without a session", async () => {
     vi.mocked(auth).mockResolvedValue(null as any);
-    const res = await POST(makeRequest(URL, { method: "POST", body: JSON.stringify({ name: "X", segment: "asset" }) }));
+    const res = await POST(makeRequest(URL, { method: "POST", body: JSON.stringify({ name: "X", segment: "Other Current Asset" }) }));
     expect(res.status).toBe(401);
   });
 
   it("POST creates a tenant-scoped account type; GET only returns that tenant's types", async () => {
     vi.mocked(auth).mockResolvedValue(mockSession("route-t1"));
     const postRes = await POST(
-      makeRequest(URL, { method: "POST", body: JSON.stringify({ name: "Custom Asset Type", segment: "asset" }) }),
+      makeRequest(URL, { method: "POST", body: JSON.stringify({ name: "Custom Asset Type", segment: "Other Current Asset" }) }),
     );
     expect(postRes.status).toBe(201);
     const postBody = await postRes.json();
     expect(postBody.accountType.tenantId).toBe("route-t1");
     expect(postBody.accountType.isSystem).toBe(false);
 
-    await AccountType.create({ tenantId: "route-t2", name: "Other Tenant Type", segment: "liability", createdBy: new mongoose.Types.ObjectId() });
+    await AccountType.create({ tenantId: "route-t2", name: "Other Tenant Type", segment: "Other Current Liability", createdBy: new mongoose.Types.ObjectId() });
 
     const getRes = await GET(makeRequest(URL));
     const getBody = await getRes.json();
@@ -64,8 +64,8 @@ describe("account-types CRUD route", () => {
 
   it("POST rejects a duplicate name for the same tenant with 400", async () => {
     vi.mocked(auth).mockResolvedValue(mockSession("route-t3"));
-    await POST(makeRequest(URL, { method: "POST", body: JSON.stringify({ name: "Dup Type", segment: "asset" }) }));
-    const res = await POST(makeRequest(URL, { method: "POST", body: JSON.stringify({ name: "Dup Type", segment: "asset" }) }));
+    await POST(makeRequest(URL, { method: "POST", body: JSON.stringify({ name: "Dup Type", segment: "Other Current Asset" }) }));
+    const res = await POST(makeRequest(URL, { method: "POST", body: JSON.stringify({ name: "Dup Type", segment: "Other Current Asset" }) }));
     expect(res.status).toBe(400);
   });
 });

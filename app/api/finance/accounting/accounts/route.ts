@@ -2,7 +2,11 @@ import { NextResponse } from "next/server";
 import { requireTenantId } from "@/lib/auth/requireTenantId";
 import { auth } from "@/auth";
 import connectDB from "@/lib/db";
+import mongoose from "mongoose";
 import Account from "@/models/finance/Account";
+import AccountType from "@/models/finance/AccountType";
+import { inferLegacyAccountClass, isAccountClassId } from "@/lib/accounting/classes/registry";
+import { ACCOUNT_CREATE_FIELDS, AccountRuleError, assertParentFits, pick, resolveAccountClass } from "@/lib/accounting/accountRules";
 
 export async function GET(request: Request) {
   try {
@@ -20,17 +24,7 @@ export async function GET(request: Request) {
     if (view === "active") query.isActive = true;
     else if (view === "inactive") query.isActive = false;
 
-    // Check if seeded based on Account Types or missing accounts
-    const AccountType = (await import("@/models/finance/AccountType")).default;
-    const [typeCount, accountCount] = await Promise.all([
-      AccountType.countDocuments({ tenantId }),
-      Account.countDocuments({ tenantId }),
-    ]);
-    if (typeCount === 0 || accountCount < 78) {
-      const { seedNewChartOfAccounts } = await import("@/lib/accounting/coa-feature-seeder");
-      await seedNewChartOfAccounts(tenantId, session.user.id);
-    }
-
+    // ACC-03: no re-seed on read. It re-created accounts a tenant had deleted; seeding runs at registration and org creation.
     const accounts = await Account.find(query)
       .populate("accountType", "name segment")
       .populate("parentAccountId", "accountName")
@@ -53,12 +47,34 @@ export async function POST(request: Request) {
     if (tenantIdGuard) return tenantIdGuard;
     const tenantId = session.user.tenantId;
 
-    const body = await request.json();
-    if (!body.accountName || !body.accountType) {
-      return NextResponse.json({ error: "Account Name and Account Type are required" }, { status: 400 });
+    // ACC-03: allow-list, never the raw body (tenantId, lock and seeding flags stay server-side).
+    const body = pick(await request.json(), ACCOUNT_CREATE_FIELDS) as Record<string, any>;
+    if (!body.accountName) {
+      return NextResponse.json({ error: "Account Name is required" }, { status: 400 });
     }
-
     if (!body.accountCode) delete body.accountCode;
+
+    let type: any = null;
+    if (body.accountType) {
+      type = mongoose.isValidObjectId(body.accountType) ? await AccountType.findOne({ _id: body.accountType, tenantId }).lean() : null;
+      if (!type) return NextResponse.json({ error: "Account type not found", code: "INVALID_ACCOUNT_TYPE" }, { status: 400 });
+    } else {
+      delete body.accountType;
+    }
+    body.accountClass = resolveAccountClass(
+      body.accountClass,
+      type ? inferLegacyAccountClass({ segment: type.segment, name: `${type.name} ${body.accountName}` }) : null,
+    );
+
+    if (body.parentAccountId) {
+      const parent: any = mongoose.isValidObjectId(body.parentAccountId)
+        ? await Account.findOne({ _id: body.parentAccountId, tenantId }).lean()
+        : null;
+      if (!parent) return NextResponse.json({ error: "Parent account not found", code: "PARENT_MISMATCH" }, { status: 400 });
+      assertParentFits(body.accountClass, isAccountClassId(parent.accountClass) ? parent.accountClass : null);
+    } else {
+      delete body.parentAccountId;
+    }
 
     const account = await Account.create({
       ...body,
@@ -69,6 +85,7 @@ export async function POST(request: Request) {
 
     return NextResponse.json({ account }, { status: 201 });
   } catch (error: any) {
+    if (error instanceof AccountRuleError) return NextResponse.json({ error: error.message, code: error.code }, { status: error.status });
     if (error.code === 11000) {
       return NextResponse.json({ error: "Account with this name or code already exists" }, { status: 400 });
     }

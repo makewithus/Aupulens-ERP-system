@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { requireTenantId } from "@/lib/auth/requireTenantId";
 import { auth } from "@/auth";
 import connectDB from "@/lib/db";
-import AccountType from "@/models/finance/AccountType";
+import AccountType, { ACCOUNT_TYPE_SEGMENTS } from "@/models/finance/AccountType";
 
 export async function GET(request: Request) {
   try {
@@ -36,13 +36,19 @@ export async function POST(request: Request) {
     if (tenantIdGuard) return tenantIdGuard;
     const tenantId = session.user.tenantId;
 
-    const body = await request.json();
-    if (!body.name || !body.segment) {
+    const { name, segment, description } = (await request.json()) ?? {};
+    if (!name || !segment) {
       return NextResponse.json({ error: "Name and Segment are required" }, { status: 400 });
+    }
+    // AT-13: a segment decides how accounts of this type are classified, so it must be a known one.
+    if (!ACCOUNT_TYPE_SEGMENTS.includes(segment)) {
+      return NextResponse.json({ error: `Unknown segment "${segment}"`, code: "INVALID_SEGMENT" }, { status: 400 });
     }
 
     const accountType = await AccountType.create({
-      ...body,
+      name,
+      segment,
+      description,
       tenantId,
       createdBy: session.user.id,
       isSystem: false,

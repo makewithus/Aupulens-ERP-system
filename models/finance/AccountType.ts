@@ -1,5 +1,12 @@
 import mongoose, { Schema, Document } from "mongoose";
 
+/** The segments the seeded chart uses; inferLegacyAccountClass maps each to an account class. */
+export const ACCOUNT_TYPE_SEGMENTS = [
+  "Cash and cash equivalents", "Other Current Asset", "Fixed Asset", "Non Current Asset", "Other Asset",
+  "Other Current Liability", "Non Current Liability", "Other Liability", "Equity",
+  "Income", "Other Income", "Expense", "Other Expense", "Cost Of Goods Sold",
+];
+
 export interface IAccountType extends Document {
   tenantId: string;
   name: string;

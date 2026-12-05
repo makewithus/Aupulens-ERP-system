@@ -1,3 +1,4 @@
+import { inferLegacyAccountClass } from "@/lib/accounting/classes/registry";
 import { NextRequest, NextResponse } from "next/server";
 import mongoose from "mongoose";
 import { requireTenantId } from "@/lib/auth/requireTenantId";
@@ -158,6 +159,8 @@ export async function POST(request: Request) {
       description,
       parentId: parentRef || null,
       internal_group,
+      // ACC-02: store the class so the posting guard does not have to infer it later.
+      accountClass: inferLegacyAccountClass({ account_type, name }) ?? undefined,
       tenantId,
       createdBy: session.user.id,
     });
