@@ -16,7 +16,10 @@ import {
 import { safeEmitEvent } from "@/lib/aiRuntime/runtime/safeEmit";
 import {
   acknowledgeFlag,
+  evaluateJournal,
   guardJournal,
+  loadGuardFacts,
+  postingGuardMode,
   postingRuleError,
   toMinor,
   type GuardResult,
@@ -278,6 +281,49 @@ export async function buildJournalEntryPayload(input: JournalPostingInput, sessi
       ),
     },
     tenantId: input.tenantId,
+  };
+}
+
+/**
+ * ACC-06: dry run of the posting guard for the journal form and agents. Writes nothing, logs nothing,
+ * and reports every finding whatever the mode; `blocking`/`heldForReview` say what saving would do.
+ * Line numbers refer to the lines as sent (blank form rows are skipped but keep their numbers).
+ */
+export async function checkJournal(input: {
+  tenantId: string;
+  origin: JournalOrigin;
+  header?: { date?: Date | string };
+  lineIds?: any[];
+  voucherType?: string;
+  createdBy?: string;
+  id?: string;
+}) {
+  const existing = input.id
+    ? await JournalEntry.findOne({ _id: input.id, tenantId: input.tenantId }, "status createdBy ruleFlags").lean<{ status?: string; createdBy?: unknown; ruleFlags?: StoredFlag[] }>()
+    : null;
+  const sent = (input.lineIds ?? []).map((line, index) => ({ line, index }));
+  const keptIndexes = sent.filter((s) => sanitizeLineIds([s.line]).length).map((s) => s.index);
+  const draft = toGuardDraft(
+    {
+      header: { date: input.header?.date ? new Date(input.header.date) : new Date() },
+      lineIds: sanitizeLineIds(input.lineIds ?? []).map(normalizeLine),
+      voucherType: input.voucherType,
+      createdBy: existing?.createdBy ?? input.createdBy,
+      ruleFlags: existing?.ruleFlags,
+    },
+    input.origin,
+  );
+  if (existing) draft.existingStatus = existing.status;
+  const result = evaluateJournal(draft, await loadGuardFacts(draft, { tenantId: input.tenantId }));
+  const renumber = (v: RuleViolation) => ({ ...v, line: v.line ? keptIndexes[v.line - 1] + 1 : null });
+  const mode = postingGuardMode();
+  return {
+    status: result.status,
+    violations: result.violations.map(renumber),
+    flags: result.flags.map(renumber),
+    mode,
+    blocking: mode === "enforce" && result.status === "rejected",
+    heldForReview: mode === "enforce" && result.status === "needs_review",
   };
 }
 

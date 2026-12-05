@@ -34,6 +34,8 @@ import {
   TableCell,
 } from "@/components/ui/table";
 
+const idOf = (v: any) => (!v ? "" : typeof v === "string" ? v : v._id ? String(v._id) : "");
+
 interface JournalEntryPopupContentProps {
   formData: any;
   setFormData: (data: any) => void;
@@ -88,6 +90,59 @@ export function JournalEntryPopupContent({
     fetchAccounts();
     fetchPartners();
   }, []);
+
+  // ACC-06: dry-run the posting guard while the user edits, so rule results show before submit.
+  type RuleFinding = { rule: string; line: number | null; message: string; fix?: string };
+  const [ruleCheck, setRuleCheck] = React.useState<{ violations: RuleFinding[]; flags: RuleFinding[] } | null>(null);
+  const checkKey = JSON.stringify([formData._id, formData.header?.date, formData.voucherType, (formData.lineIds || []).map((l: any) => [idOf(l.accountId), idOf(l.partnerId), l.debit, l.credit])]);
+  React.useEffect(() => {
+    const lines = formData.lineIds || [];
+    if (isViewOnly || !lines.some((l: any) => idOf(l.accountId))) {
+      setRuleCheck(null);
+      return;
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        const res = await fetch("/api/finance/journal-entries/check", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: controller.signal,
+          body: JSON.stringify({
+            id: formData._id || undefined,
+            header: { date: formData.header?.date },
+            voucherType: formData.voucherType,
+            lineIds: lines.map((l: any) => ({ ...l, accountId: idOf(l.accountId), partnerId: idOf(l.partnerId) })),
+          }),
+        });
+        if (res.ok) setRuleCheck(await res.json());
+      } catch {
+        // the check is advisory; saving runs the same guard
+      }
+    }, 600);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [checkKey, isViewOnly]);
+  const findingsFor = (line: number | null) => ({
+    errors: (ruleCheck?.violations || []).filter((v) => v.line === line),
+    warnings: (ruleCheck?.flags || []).filter((v) => v.line === line),
+  });
+  const ruleMessages = (line: number | null) => {
+    const { errors, warnings } = findingsFor(line);
+    if (!errors.length && !warnings.length) return null;
+    return (
+      <div className="space-y-0.5 text-xs" role="status">
+        {errors.map((v, i) => (
+          <p key={`e${i}`} className="text-red-600">{v.rule}: {v.message}{v.fix ? ` ${v.fix}` : ""}</p>
+        ))}
+        {warnings.map((v, i) => (
+          <p key={`w${i}`} className="text-amber-600">{v.rule} (needs review): {v.message}{v.fix ? ` ${v.fix}` : ""}</p>
+        ))}
+      </div>
+    );
+  };
 
   const fetchAccounts = async () => {
     setAccountsLoading(true);
@@ -307,8 +362,8 @@ export function JournalEntryPopupContent({
             </TableHeader>
             <TableBody className="divide-y">
               {(formData.lineIds || []).map((line: any, idx: number) => (
+                <React.Fragment key={idx}>
                 <TableRow
-                  key={idx}
                   className="group hover:bg-muted/20 transition-colors"
                 >
                   <TableCell className="px-2 py-2">
@@ -416,6 +471,14 @@ export function JournalEntryPopupContent({
                     </TableCell>
                   )}
                 </TableRow>
+                {(findingsFor(idx + 1).errors.length > 0 || findingsFor(idx + 1).warnings.length > 0) && (
+                  <TableRow className="border-none">
+                    <TableCell colSpan={isViewOnly ? 5 : 6} className="px-4 pt-0 pb-2">
+                      {ruleMessages(idx + 1)}
+                    </TableCell>
+                  </TableRow>
+                )}
+                </React.Fragment>
               ))}
             </TableBody>
             {formData.lineIds?.length > 0 && (
@@ -439,6 +502,8 @@ export function JournalEntryPopupContent({
             )}
           </Table>
         </div>
+
+        {ruleMessages(null)}
 
         {formData.totalDebit !== formData.totalCredit &&
           formData.lineIds?.length > 0 && (
