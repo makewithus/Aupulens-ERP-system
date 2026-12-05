@@ -176,7 +176,7 @@ export async function PATCH(
 
       // Approval (AT-22): nobody approves a journal they created.
       if (nextStatus === VOUCHER_STATUS.APPROVED && existing.createdBy && String(existing.createdBy) === String(userId)) {
-        return NextResponse.json({ error: "You cannot approve a journal you created.", code: "SELF_APPROVAL" }, { status: 403 });
+        return NextResponse.json({ error: "You cannot approve a journal you created.", code: "SOD_VIOLATION" }, { status: 403 });
       }
       if (nextStatus === VOUCHER_STATUS.APPROVED) {
         body.approvalDetails = {

@@ -118,7 +118,7 @@ describe.skipIf(!run)("one posting path through the guard (ACC-05)", () => {
     }) as any)).json();
     const own = await patch(String(created._id), { voucherStatus: "approved" });
     expect(own.status).toBe(403);
-    expect((await own.json()).code).toBe("SELF_APPROVAL");
+    expect((await own.json()).code).toBe("SOD_VIOLATION");
     as(REVIEWER);
     expect((await patch(String(created._id), { voucherStatus: "approved" })).status).toBe(200);
   });
