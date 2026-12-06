@@ -186,3 +186,58 @@ describe("other posting guard rules", () => {
     expect(r.violations[0]).toEqual(expect.objectContaining({ rule: expect.any(String), message: expect.any(String), fix: expect.any(String) }));
   });
 });
+
+describe("§67.10 client decisions in the guard (Step 3)", () => {
+  const ROUND = acct("round", "other_expense");
+  const SALES = acct("sales", "revenue");
+  const AR = acct("ar", "trade_receivable");
+
+  it("D3: rounding up to ₹1 per document passes; above the cap is H-03 ROUNDING_OVER_CAP", () => {
+    const f = facts([ROUND, SALES, AR], { roundingAccountId: "round" });
+    const invoice = (roundMinor: number) =>
+      journal([dr("ar", 1_000_00, { partyId: "cust1" }), cr("sales", 1_000_00 - roundMinor), cr("round", roundMinor)], { origin: "sales" });
+    expect(evaluateJournal(invoice(100), f)).toMatchObject({ status: "clear", violations: [] });
+    const over = evaluateJournal(invoice(101), f);
+    expect(over.violations).toEqual([expect.objectContaining({ rule: "H-03", code: "ROUNDING_OVER_CAP", line: 3, accountId: "round" })]);
+    // without a rounding role (legacy workspace) the cap has no account to watch
+    expect(rules(evaluateJournal(invoice(101), facts([acct("round", "other_expense"), SALES, AR])))).not.toContain("H-03");
+  });
+
+  it("D3: crediting Rounding off is not S-01, and invoices (sales) may post to it", () => {
+    const f = facts([ROUND, SALES, AR], { roundingAccountId: "round" });
+    const r = evaluateJournal(journal([dr("ar", 1_000_00, { partyId: "cust1" }), cr("sales", 999_50), cr("round", 50)], { origin: "sales" }), f);
+    expect(rules(r)).toEqual([]);
+    // an ordinary other_expense account keeps both rules
+    const plain = evaluateJournal(journal([dr("ar", 1_000_00, { partyId: "cust1" }), cr("sales", 999_50), cr("rent", 50)], { origin: "sales" }), facts([acct("rent", "other_expense"), SALES, AR]));
+    expect(rules(plain)).toEqual(expect.arrayContaining(["H-05", "S-01"]));
+  });
+
+  it("D4: GRNI takes only inventory and purchase postings, either side; manual and period close are refused", () => {
+    const f = facts([acct("grni", "accrued_expense"), acct("stock", "inventory"), acct("accrued", "accrued_expense"), acct("ap", "trade_payable")], { grniAccountId: "grni" });
+    const onGrni = (r: ReturnType<typeof evaluateJournal>) => r.violations.filter((v) => v.accountId === "grni");
+    const receipt = journal([dr("stock", 30_000_00), cr("grni", 30_000_00)], { origin: "inventory" });
+    expect(onGrni(evaluateJournal(receipt, f))).toEqual([]);
+    const bill = journal([dr("grni", 30_000_00), cr("ap", 30_000_00, { partyId: "vend1" })], { origin: "purchase" });
+    expect(onGrni(evaluateJournal(bill, f))).toEqual([]);
+    // a receipt reversal (debit GRNI from inventory) is not blocked: the side is not checked yet
+    expect(onGrni(evaluateJournal(journal([dr("grni", 100), cr("stock", 100)], { origin: "inventory" }), f))).toEqual([]);
+    for (const origin of ["manual", "period_close"] as const) {
+      const r = evaluateJournal({ ...receipt, origin }, f);
+      expect(r.violations.find((v) => v.accountId === "grni")).toMatchObject({ rule: "H-05", line: 2 });
+    }
+    // other accrued_expense accounts keep the class's origins (period close yes, inventory no)
+    expect(evaluateJournal(journal([dr("stock", 100), cr("accrued", 100)], { origin: "period_close" }), f).violations.map((v) => v.accountId)).not.toContain("accrued");
+    expect(evaluateJournal(journal([dr("stock", 100), cr("accrued", 100)], { origin: "inventory" }), f).violations.map((v) => v.accountId)).toContain("accrued");
+  });
+
+  it("D2: a payroll journal with a run that ties out needs no employee on Salaries payable", () => {
+    const accounts = [acct("salary", "employee_cost"), acct("payable", "employee_payable")];
+    const run = journal([dr("salary", 50_000_00), cr("payable", 50_000_00)], { origin: "payroll", payrollRunId: "run1" });
+    expect(rules(evaluateJournal(run, facts(accounts, { payrollRun: { tiesOut: true } })))).not.toContain("H-06");
+    expect(evaluateJournal(run, facts(accounts, { payrollRun: { tiesOut: false } })).violations[0]).toMatchObject({ rule: "H-06", message: expect.stringMatching(/do not add up/) });
+    expect(evaluateJournal(run, facts(accounts, { payrollRun: null })).violations[0]).toMatchObject({ rule: "H-06", message: expect.stringMatching(/not in this workspace/) });
+    // without a run, or from another origin, the employee is still required
+    expect(rules(evaluateJournal({ ...run, payrollRunId: null }, facts(accounts)))).toContain("H-06");
+    expect(rules(evaluateJournal({ ...run, origin: "manual" }, facts(accounts, { payrollRun: { tiesOut: true } })))).toContain("H-06");
+  });
+});

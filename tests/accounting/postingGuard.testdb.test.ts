@@ -10,6 +10,8 @@ import Account from "@/models/finance/Account";
 import JournalEntry from "@/models/finance/JournalEntry";
 import Customer from "@/models/sales/Customer";
 import TransactionLock from "@/models/finance/TransactionLock";
+import Payroll from "@/models/hr/Payroll";
+import { setRoleAccount } from "@/lib/accounting/accountRoles";
 import { guardJournal, loadGuardFacts, type JournalDraft } from "@/lib/accounting/postingGuard";
 
 const run = process.env.QA_RUN_DB_TESTS === "1";
@@ -91,5 +93,37 @@ describe.skipIf(!run)("posting guard facts and modes (ACC-04)", () => {
     } finally {
       await session.endSession();
     }
+  });
+
+  it("§67.10: loads the rounding and GRNI role accounts and checks the payroll run in this tenant", async () => {
+    const T2 = "tenant-acc04-step3";
+    const round = await Account.create({ tenantId: T2, code: "619940", name: "Rounding off", accountClass: "other_expense" });
+    const grni = await Account.create({ tenantId: T2, code: "212320", name: "Goods received not invoiced", accountClass: "accrued_expense" });
+    await setRoleAccount(T2, "rounding", round._id);
+    await setRoleAccount(T2, "grni", grni._id);
+    const period = { month: 11, year: 2026, startDate: new Date("2026-11-01"), endDate: new Date("2026-11-30") };
+    const item = (grossSalary: number, netSalary: number) => ({ employeeId: new mongoose.Types.ObjectId(), employeeCode: "E", employeeName: "E", grossSalary, netSalary });
+    const tied = await Payroll.create({ tenantId: T2, payrollCode: "PAY-A", payrollPeriod: period, lineItems: [item(30000.5, 27000.25), item(19999.5, 17999.75)], totals: { totalGross: 50000, totalNet: 45000 } });
+    const off = await Payroll.create({ tenantId: T2, payrollCode: "PAY-B", payrollPeriod: period, lineItems: [item(30000, 27000)], totals: { totalGross: 50000, totalNet: 45000 } });
+    const foreign = await Payroll.create({ tenantId: OTHER, payrollCode: "PAY-C", payrollPeriod: period, lineItems: [item(100, 90)], totals: { totalGross: 100, totalNet: 90 } });
+
+    const lines = [{ accountId: String(round._id), debitMinor: 100, creditMinor: 0 }];
+    const facts = (payrollRunId?: string) => loadGuardFacts(draft(lines, { origin: "payroll", payrollRunId }), { tenantId: T2 });
+    expect(await facts(String(tied._id))).toMatchObject({ roundingAccountId: String(round._id), grniAccountId: String(grni._id), payrollRun: { tiesOut: true } });
+    expect((await facts(String(off._id))).payrollRun).toEqual({ tiesOut: false });
+    expect((await facts(String(foreign._id))).payrollRun).toBeNull();
+    expect((await facts()).payrollRun).toBeUndefined();
+    // the original tenant has no roles: nothing to watch
+    expect(await loadGuardFacts(draft(lines), { tenantId: T })).toMatchObject({ roundingAccountId: null, grniAccountId: null });
+
+    const overCap = await guardJournal(draft([
+      { accountId: String(round._id), debitMinor: 150, creditMinor: 0 },
+      { accountId: String(grni._id), debitMinor: 0, creditMinor: 150 },
+    ], { origin: "manual" }), { tenantId: T2, mode: "enforce" });
+    expect(overCap.blocking).toBe(true);
+    expect(overCap.violations).toEqual(expect.arrayContaining([
+      expect.objectContaining({ rule: "H-03", code: "ROUNDING_OVER_CAP" }),
+      expect.objectContaining({ rule: "H-05", accountId: String(grni._id) }),
+    ]));
   });
 });

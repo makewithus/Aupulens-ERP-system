@@ -60,6 +60,8 @@ export type JournalPostingInput = {
   /** ACC-05: the module writing the journal; derived from the voucher/journal type when omitted. */
   origin?: JournalOrigin;
   reversedEntryId?: string | mongoose.Types.ObjectId;
+  /** §67.10 D2: the payroll run (`Payroll._id`) a payroll journal posts. */
+  payrollRunId?: string | mongoose.Types.ObjectId;
 };
 
 export type CreateJournalOptions = {
@@ -113,13 +115,14 @@ function storedAcknowledgements(flags: StoredFlag[] | undefined): RuleAcknowledg
 }
 
 function toGuardDraft(
-  journal: { header?: { date?: Date }; lineIds?: any[]; voucherType?: string; createdBy?: unknown; ruleFlags?: StoredFlag[] },
+  journal: { header?: { date?: Date }; lineIds?: any[]; voucherType?: string; createdBy?: unknown; ruleFlags?: StoredFlag[]; payrollRunId?: unknown },
   origin: JournalOrigin,
 ): JournalDraft {
   return {
     date: journal.header?.date ?? new Date(),
     origin,
     voucherType: journal.voucherType,
+    payrollRunId: journal.payrollRunId ? String(journal.payrollRunId) : null,
     createdBy: journal.createdBy ? String(journal.createdBy) : undefined,
     acknowledgements: storedAcknowledgements(journal.ruleFlags),
     lines: (journal.lineIds ?? []).map((l: any) => ({
@@ -406,6 +409,7 @@ export async function updateJournalEntry(
       voucherType: set.voucherType ?? existing.voucherType,
       createdBy: existing.createdBy,
       ruleFlags: existing.ruleFlags,
+      payrollRunId: existing.payrollRunId,
     };
     const result = await guardJournal(
       { ...toGuardDraft(merged, journalOrigin({ origin: existing.origin, voucherType: merged.voucherType, header: merged.header })), existingStatus: wasPosted ? DOCUMENT_STATUS.POSTED : undefined },

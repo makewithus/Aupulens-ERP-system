@@ -35,10 +35,11 @@ async function workspace(charts: { legacy?: boolean; feature?: boolean }) {
   return tenantId;
 }
 
-async function approve(tenantId: string) {
+async function approve(tenantId: string, lineItems: Array<{ grossSalary: number; netSalary: number }> = []) {
   const p = await Payroll.create({
     tenantId, payrollCode: `PAY-${new mongoose.Types.ObjectId()}`, status: "reviewed",
     payrollPeriod: { month: 5, year: 2026, startDate: new Date("2026-05-01"), endDate: new Date("2026-05-31") },
+    lineItems: lineItems.map((li, i) => ({ employeeId: new mongoose.Types.ObjectId(), employeeCode: `E${i}`, employeeName: `Employee ${i}`, ...li })),
     totals: { totalGross: 50000, totalNet: 45000 },
   });
   const { PATCH } = await import("@/app/api/hr/payroll/[id]/route");
@@ -136,5 +137,27 @@ describe.skipIf(!run)("payroll Salary Expense account selection (Acc-5100)", () 
     const { res } = await approve(t);
     expect(res.status).toBe(200);
     expect((await accrual(t)).debit.name).toBe("Salaries and Employee Wages");
+  });
+
+  it("§67.10 D2: the journal carries payrollRunId; a run whose rows tie out needs no employee on Salaries payable (H-06)", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const t = await workspace({ legacy: true });
+      const { res, payrollId } = await approve(t, [{ grossSalary: 30000, netSalary: 27000 }, { grossSalary: 20000, netSalary: 18000 }]);
+      expect(res.status).toBe(200);
+      const je: any = await JournalEntry.findOne({ tenantId: t, "header.ref": /^PAY-/ }).lean();
+      expect(String(je.payrollRunId)).toBe(String(payrollId));
+      expect((await accrual(t)).credit.accountClass).toBe("employee_payable");
+      expect(je.guard.rules.filter((r: string) => r.startsWith("H-06"))).toEqual([]);
+
+      // rows that don't add up to the totals: still posts (observe), with H-06 recorded
+      const t2 = await workspace({ legacy: true });
+      expect((await approve(t2, [{ grossSalary: 30000, netSalary: 27000 }])).res.status).toBe(200);
+      const je2: any = await JournalEntry.findOne({ tenantId: t2, "header.ref": /^PAY-/ }).lean();
+      expect(je2.guard).toMatchObject({ mode: "observe" });
+      expect(je2.guard.rules.some((r: string) => r.startsWith("H-06"))).toBe(true);
+    } finally {
+      warn.mockRestore();
+    }
   });
 });

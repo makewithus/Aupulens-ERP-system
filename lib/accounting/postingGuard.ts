@@ -16,8 +16,10 @@ import JournalEntry from "@/models/finance/JournalEntry";
 import Customer from "@/models/sales/Customer";
 import Vendor from "@/models/admin/Vendor";
 import Employee from "@/models/hr/Employee";
+import Payroll from "@/models/hr/Payroll";
 import { DOCUMENT_STATUS, TRANSACTION_LOCK_MODULE } from "@/lib/constants/statuses";
 import { assertTransactionNotLocked, TransactionLockError } from "./transactionLock";
+import { AccountRoleError, resolveRoleAccounts } from "./accountRoles";
 import {
   getAccountClass,
   isAccountClassId,
@@ -56,6 +58,8 @@ export interface JournalDraft {
   isAdjustment?: boolean;
   reason?: string;
   createdBy?: string;
+  /** §67.10 D2: the payroll run (`Payroll._id`) a payroll journal posts; lets employee_payable lines go without an employee. */
+  payrollRunId?: string | null;
   /** Status of the stored journal this draft would change; "posted" means an edit of a posted journal (H-12). */
   existingStatus?: string;
   acknowledgements?: RuleAcknowledgement[];
@@ -80,10 +84,18 @@ export interface GuardFacts {
   cashLimitMinor: number;
   anomalyScore?: number;
   anomalyThreshold?: number;
+  /** Account with role `rounding` (§67.10 D3), when the workspace has one. */
+  roundingAccountId?: string | null;
+  /** Account with role `grni` (§67.10 D4), when the workspace has one. */
+  grniAccountId?: string | null;
+  /** The draft's payroll run: null when it is not in this tenant; `tiesOut` when its employee rows add up to its totals. */
+  payrollRun?: { tiesOut: boolean } | null;
 }
 
 export interface RuleViolation {
   rule: HardRule | SoftRule;
+  /** A named refusal inside a rule, e.g. ROUNDING_OVER_CAP under H-03. */
+  code?: "ROUNDING_OVER_CAP";
   line: number | null; // 1-based
   accountId?: string;
   message: string;
@@ -104,6 +116,10 @@ const CASH_OR_BANK = new Set<AccountClassId>(["cash", "bank"]);
 const SETTLEMENT = new Set<AccountClassId>(["cash", "bank", "trade_receivable", "trade_payable"]);
 const OWNED_ONLY = new Set<AccountClassId>(["retained_earnings", "suspense", "accumulated_depreciation"]);
 const CLOSE_ORIGINS = new Set<JournalOrigin>(["period_close", "year_end_close"]);
+/** §67.10 D3: rounding is at most ₹1 per document. */
+export const ROUNDING_CAP_MINOR = 100;
+/** §67.10 D4: only inventory receipts (credit) and the purchase bill match (debit) post to GRNI. */
+const GRNI_ORIGINS = new Set<JournalOrigin>(["inventory", "purchase"]);
 
 export const toMinor = (rupees: number) => Math.round((Number(rupees) || 0) * 100);
 const rupees = (minor: number) => `₹${(minor / 100).toLocaleString("en-IN", { minimumFractionDigits: 2 })}`;
@@ -171,6 +187,20 @@ export function evaluateJournal(draft: JournalDraft, facts: GuardFacts): GuardRe
       hard.push({ rule: "H-03", line: null, message: `Debits and credits differ by ${rupees(Math.abs(diff))} (${currency}).`, fix: "Make the debit total equal the credit total." });
     }
   }
+  // H-03 ROUNDING_OVER_CAP (§67.10 D3): the rounding line of one document is at most ₹1.
+  if (facts.roundingAccountId) {
+    const rounding = lines
+      .filter((l) => String(l.accountId) === String(facts.roundingAccountId))
+      .reduce((sum, l) => sum + (l.debitMinor || 0) + (l.creditMinor || 0), 0);
+    if (rounding > ROUNDING_CAP_MINOR) {
+      hard.push({
+        rule: "H-03", code: "ROUNDING_OVER_CAP", line: lines.findIndex((l) => String(l.accountId) === String(facts.roundingAccountId)) + 1,
+        accountId: String(facts.roundingAccountId),
+        message: `Rounding of ${rupees(rounding)} is over the ₹1 limit for one document.`,
+        fix: "Correct the amounts; only a difference of up to ₹1 may go to Rounding off.",
+      });
+    }
+  }
   // H-08: open period.
   if (facts.periodLockMessage) {
     hard.push({ rule: "H-08", line: null, message: facts.periodLockMessage, fix: "Date the journal in an open period, or ask an admin to reopen the period." });
@@ -195,8 +225,23 @@ export function evaluateJournal(draft: JournalDraft, facts: GuardFacts): GuardRe
     if (!account.accountClass) return;
     const cls = getAccountClass(account.accountClass);
 
-    // H-11 / H-05: only the class's owning origins post to it.
-    if (!cls.postedBy.includes(draft.origin)) {
+    // H-05 (§67.10 D4): the GRNI account takes only inventory receipts and purchase bills, whatever its class allows.
+    // shortcut: the side (receipt credits, bill debits) is not checked; receipt reversals and bill credit notes
+    // turn it over and neither guide specifies them yet. Check it when INV-04/PRC-04 define those postings.
+    const isGrni = facts.grniAccountId != null && String(l.accountId) === String(facts.grniAccountId);
+    const isRounding = facts.roundingAccountId != null && String(l.accountId) === String(facts.roundingAccountId);
+    if (isGrni) {
+      if (!GRNI_ORIGINS.has(draft.origin)) {
+        hard.push({
+          rule: "H-05", line: at(i), accountId: account.id,
+          message: `${account.name} (goods received not invoiced) does not take ${draft.origin.replace(/_/g, " ")} entries.`,
+          fix: "Only stock receipts and purchase bills post to GRNI.",
+        });
+      }
+    } else if (isRounding && draft.origin === "sales") {
+      // §67.10 D3: invoices round too; the rounding account takes them on top of its class's origins.
+    } else if (!cls.postedBy.includes(draft.origin)) {
+      // H-11 / H-05: only the class's owning origins post to it.
       const owned = OWNED_ONLY.has(account.accountClass);
       hard.push({
         rule: owned ? "H-11" : "H-05", line: at(i), accountId: account.id,
@@ -210,7 +255,16 @@ export function evaluateJournal(draft: JournalDraft, facts: GuardFacts): GuardRe
       }
     }
     // H-06: party-tracked accounts name a party of that type in this tenant.
-    if (cls.partyType) {
+    // §67.10 D2: a payroll journal for a run in this tenant whose employee rows tie to its totals needs no employee.
+    if (cls.partyType === "employee" && draft.origin === "payroll" && draft.payrollRunId) {
+      if (!facts.payrollRun?.tiesOut) {
+        hard.push({
+          rule: "H-06", line: at(i), accountId: account.id,
+          message: facts.payrollRun ? "The payroll run's employee rows do not add up to its totals." : "The payroll run on this journal is not in this workspace.",
+          fix: "Recompute the payroll run, then post it again.",
+        });
+      }
+    } else if (cls.partyType) {
       const types = l.partyId ? facts.parties.get(String(l.partyId)) : undefined;
       if (!types?.has(cls.partyType)) {
         const source = cls.partyType === "customer" ? "Invoices" : cls.partyType === "vendor" ? "Vendor Bills" : "Payroll";
@@ -263,7 +317,8 @@ export function evaluateJournal(draft: JournalDraft, facts: GuardFacts): GuardRe
       continue;
     }
     const opposite = cls.normalBalance === "DEBIT" ? net < 0 && after < 0 : cls.normalBalance === "CREDIT" ? net > 0 && after > 0 : false;
-    if (opposite && cls.softRules.includes("S-01")) {
+    // Rounding off is debited or credited by nature; the ₹1 cap above governs it, not S-01.
+    if (opposite && cls.softRules.includes("S-01") && accountId !== String(facts.roundingAccountId)) {
       soft.push({ rule: "S-01", line, accountId, message: `${account.name} would end with a ${after < 0 ? "credit" : "debit"} balance, the opposite of its normal side.`, fix: "Check the sides of the entry." });
     }
   }
@@ -345,6 +400,26 @@ export async function loadGuardFacts(draft: JournalDraft, ctx: GuardContext): Pr
   const vendors = await findParties(Vendor);
   const employees = await findParties(Employee);
 
+  let roles = new Map<string, { _id: unknown } | null>();
+  try {
+    roles = await resolveRoleAccounts(tenantId, ["rounding", "grni"], { session, persist: false });
+  } catch (error) {
+    // A misconfigured role is reported where the role is used (ACC-08); here it only means "no such account".
+    if (!(error instanceof AccountRoleError)) throw error;
+  }
+  const roleId = (role: string) => (roles.get(role) ? String(roles.get(role)!._id) : null);
+  let payrollRun: GuardFacts["payrollRun"];
+  if (draft.payrollRunId) {
+    const run = mongoose.isValidObjectId(draft.payrollRunId)
+      ? await Payroll.findOne({ _id: draft.payrollRunId, tenantId }, "lineItems.grossSalary lineItems.netSalary totals", { session })
+          .lean<{ lineItems?: Array<{ grossSalary?: number; netSalary?: number }>; totals?: { totalGross?: number; totalNet?: number } }>()
+      : null;
+    const sum = (key: "grossSalary" | "netSalary") => (run?.lineItems ?? []).reduce((s, li) => s + toMinor(li[key] ?? 0), 0);
+    payrollRun = run
+      ? { tiesOut: (run.lineItems?.length ?? 0) > 0 && sum("grossSalary") === toMinor(run.totals?.totalGross ?? 0) && sum("netSalary") === toMinor(run.totals?.totalNet ?? 0) }
+      : null;
+  }
+
   const balanceById = new Map(balances.map((b) => [String(b._id), toMinor(b.net)]));
   const accountMap = new Map<string, GuardAccount>(
     accounts.map((a) => [
@@ -384,6 +459,9 @@ export async function loadGuardFacts(draft: JournalDraft, ctx: GuardContext): Pr
     requiredDimensions: [], // shortcut: no tenant dimension settings yet (§66.3 H-07); read them when they exist
     cashLimitMinor: DEFAULT_CASH_LIMIT_MINOR,
     anomalyScore: ctx.anomalyScore,
+    roundingAccountId: roleId("rounding"),
+    grniAccountId: roleId("grni"),
+    payrollRun,
   };
 }
 
