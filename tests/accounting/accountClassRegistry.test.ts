@@ -15,7 +15,7 @@ const CODE_BLOCKS_BY_ELEMENT: Record<AccountElement, string[]> = {
   LIABILITY: ["21", "22"],
   EQUITY: ["31"],
   INCOME: ["41", "42"],
-  EXPENSE: ["51", "61", "71", "81", "82", "91"],
+  EXPENSE: ["51", "61", "71", "81", "82", "91", "92"],
 };
 
 const NORMAL_SIDE: Record<AccountElement, "DEBIT" | "CREDIT"> = {
@@ -29,9 +29,9 @@ const NORMAL_SIDE: Record<AccountElement, "DEBIT" | "CREDIT"> = {
 const posting = ACCOUNT_CLASS_IDS.filter((id) => id !== "group").map((id) => ACCOUNT_CLASSES[id]);
 
 describe("account class registry", () => {
-  it("holds the 40 posting classes of §67.2b plus the group header", () => {
-    expect(ACCOUNT_CLASS_IDS).toHaveLength(41);
-    expect(posting).toHaveLength(40);
+  it("holds the 44 posting classes of §67.2b plus the group header", () => {
+    expect(ACCOUNT_CLASS_IDS).toHaveLength(45);
+    expect(posting).toHaveLength(44);
     for (const id of ACCOUNT_CLASS_IDS) expect(ACCOUNT_CLASSES[id].id).toBe(id);
   });
 
@@ -59,16 +59,18 @@ describe("account class registry", () => {
     // Manual posting must agree with postedBy: BLOCKED never lists manual; ALLOWED/ADJUSTMENT_ONLY always do.
     expect(c.postedBy.includes("manual")).toBe(c.manualPosting !== "BLOCKED");
 
-    // Year end (§66.1): nominal classes close to retained earnings, system classes must be zero,
-    // drawings closes to capital, everything else carries forward.
-    if (c.nature === "NOMINAL") expect(c.yearEnd).toBe("CLOSE_TO_RETAINED_EARNINGS");
+    // Year end (§66.1, §67.2b): nominal classes close to retained earnings (OCI items to the OCI reserve),
+    // system classes must be zero, drawings closes to capital, dividend to retained earnings, the rest carries forward.
+    if (c.id === "oci_item") expect(c.yearEnd).toBe("CLOSE_TO_OCI_RESERVE");
+    else if (c.id === "dividend") expect(c.yearEnd).toBe("CLOSE_TO_RETAINED_EARNINGS");
+    else if (c.nature === "NOMINAL") expect(c.yearEnd).toBe("CLOSE_TO_RETAINED_EARNINGS");
     else if (c.nature === "SYSTEM") expect(c.yearEnd).toBe("MUST_BE_ZERO");
     else expect(c.yearEnd).toBe(c.id === "drawings" ? "CLOSE_TO_CAPITAL" : "CARRY_FORWARD");
   });
 
   it("contra classes point at a real class on the opposite side", () => {
     const contras = posting.filter((c) => c.contraOf);
-    expect(contras.map((c) => c.id).sort()).toEqual(["accumulated_depreciation", "drawings", "ecl_allowance"]);
+    expect(contras.map((c) => c.id).sort()).toEqual(["accumulated_depreciation", "dividend", "drawings", "ecl_allowance"]);
     for (const c of contras) {
       const parent = ACCOUNT_CLASSES[c.contraOf!];
       expect(parent.element).toBe(c.element);
@@ -95,6 +97,13 @@ describe("account class registry", () => {
     expect(getAccountClass("suspense").postedBy).toEqual(["posting_guard"]);
     expect(getAccountClass("accumulated_depreciation").postedBy).toEqual(["depreciation", "fixed_assets"]);
     expect(getAccountClass("inventory").postedBy).not.toContain("manual");
+  });
+
+  it("§67.10 D1: deferred tax, dividend and OCI classes sit in their §67.8 code blocks", () => {
+    expect(getAccountClass("deferred_tax_asset")).toMatchObject({ element: "ASSET", normalBalance: "DEBIT", codeBlocks: ["12"], postedBy: ["period_close"] });
+    expect(getAccountClass("deferred_tax_liability")).toMatchObject({ element: "LIABILITY", normalBalance: "CREDIT", codeBlocks: ["22"] });
+    expect(getAccountClass("dividend")).toMatchObject({ element: "EQUITY", normalBalance: "DEBIT", codeBlocks: ["31"], manualNeedsApproval: true });
+    expect(getAccountClass("oci_item")).toMatchObject({ codeBlocks: ["92"], softRules: [], yearEnd: "CLOSE_TO_OCI_RESERVE" });
   });
 
   it("group is the only non-posting class and takes its parent's side", () => {

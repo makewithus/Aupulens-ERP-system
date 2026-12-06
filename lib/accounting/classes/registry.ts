@@ -23,7 +23,8 @@ export type CashFlowSection = "CASH" | "OPERATING" | "OPERATING_WC" | "OPERATING
 export type ManualPosting = "ALLOWED" | "ADJUSTMENT_ONLY" | "BLOCKED";
 /** §66.1 balance floor: cash may never go below zero (H-09); bank below -overdraft_limit is soft rule S-07. */
 export type BalanceFloor = "ZERO" | "OVERDRAFT_LIMIT" | null;
-export type YearEnd = "CARRY_FORWARD" | "CLOSE_TO_RETAINED_EARNINGS" | "CLOSE_TO_CAPITAL" | "MUST_BE_ZERO" | "NA";
+/** CLOSE_TO_OCI_RESERVE: Ind AS OCI items close to the OCI reserve (`reserves`, subtype OCI), not retained earnings (§67.2b). */
+export type YearEnd = "CARRY_FORWARD" | "CLOSE_TO_RETAINED_EARNINGS" | "CLOSE_TO_CAPITAL" | "CLOSE_TO_OCI_RESERVE" | "MUST_BE_ZERO" | "NA";
 /** Soft rules from §66.3 that are decided per class; journal-level soft rules (S-02, S-03, S-05, S-06) are not listed here. */
 export type ClassSoftRule = "S-01" | "S-04" | "S-07";
 
@@ -69,6 +70,7 @@ export type AccountClassId =
   | "cwip"
   | "intangible"
   | "deposit"
+  | "deferred_tax_asset"
   | "trade_payable"
   | "customer_advance"
   | "tax_output"
@@ -77,10 +79,12 @@ export type AccountClassId =
   | "provision"
   | "borrowing"
   | "lease_liability"
+  | "deferred_tax_liability"
   | "share_capital"
   | "reserves"
   | "retained_earnings"
   | "drawings"
+  | "dividend"
   | "revenue"
   | "other_income"
   | "material_cost"
@@ -91,6 +95,7 @@ export type AccountClassId =
   | "other_expense"
   | "tax_expense"
   | "exceptional_item"
+  | "oci_item"
   | "suspense"
   | "opening_difference"
   | "group";
@@ -184,7 +189,7 @@ const DEFS: Record<AccountClassId, Def> = {
     postedBy: ["expenses", "payroll", "manual"], yearEnd: "CARRY_FORWARD",
   },
   tax_input: {
-    ...base, ...personal("DEBIT"), label: "Tax receivable (GST input, TDS receivable)", element: "ASSET", defaultTerm: "CURRENT",
+    ...base, ...personal("DEBIT"), label: "Tax receivable (GST input, TDS receivable, advance tax)", element: "ASSET", defaultTerm: "CURRENT",
     codeBlocks: ["11"], controlRole: "TAX", statementLines: div2("BS › Current assets › Other current assets"),
     cashFlow: "OPERATING_WC", postedBy: ["purchase", "tax", "manual"], manualPosting: "ADJUSTMENT_ONLY", yearEnd: "CARRY_FORWARD",
   },
@@ -223,6 +228,12 @@ const DEFS: Record<AccountClassId, Def> = {
     ...base, ...personal("DEBIT"), label: "Deposits", element: "ASSET", defaultTerm: "NON_CURRENT", codeBlocks: ["12"],
     statementLines: div2("BS › Non-current assets › Other non-current financial assets"), cashFlow: "INVESTING",
     postedBy: ["purchase", "banking", "manual"], yearEnd: "CARRY_FORWARD",
+  },
+  deferred_tax_asset: {
+    // §67.10 D1: added now (AS 22 / Ind AS 12 apply to every company). Base chart 124110.
+    ...base, ...real("DEBIT"), label: "Deferred tax assets (net)", element: "ASSET", defaultTerm: "NON_CURRENT", codeBlocks: ["12"],
+    statementLines: div2("BS › Non-current assets › Deferred tax assets (net)"), cashFlow: "OPERATING_NONCASH",
+    postedBy: ["period_close"], manualPosting: "BLOCKED", yearEnd: "CARRY_FORWARD",
   },
 
   // ── Liabilities ──
@@ -268,6 +279,12 @@ const DEFS: Record<AccountClassId, Def> = {
     defaultTerm: "SPLIT_BY_MATURITY", codeBlocks: ["22", "21"], statementLines: div2("BS › Lease liabilities"),
     cashFlow: "FINANCING", postedBy: ["lease"], manualPosting: "BLOCKED", yearEnd: "CARRY_FORWARD",
   },
+  deferred_tax_liability: {
+    // §67.10 D1. Base chart 221110.
+    ...base, ...personal("CREDIT"), label: "Deferred tax liabilities (net)", element: "LIABILITY", defaultTerm: "NON_CURRENT",
+    codeBlocks: ["22"], statementLines: div2("BS › Non-current liabilities › Deferred tax liabilities (net)"),
+    cashFlow: "OPERATING_NONCASH", postedBy: ["period_close"], manualPosting: "BLOCKED", yearEnd: "CARRY_FORWARD",
+  },
 
   // ── Equity ──
   share_capital: {
@@ -290,6 +307,13 @@ const DEFS: Record<AccountClassId, Def> = {
     ...base, ...personal("DEBIT"), label: "Drawings", element: "EQUITY", contraOf: "share_capital", defaultTerm: "NA",
     codeBlocks: ["31"], statementLines: div2("BS › Equity › Capital account (deducted)"), cashFlow: "FINANCING",
     postedBy: ["banking", "expenses", "manual"], yearEnd: "CLOSE_TO_CAPITAL",
+  },
+  dividend: {
+    // §67.10 D1: contra equity, an appropriation of profit; base chart 319920 Interim dividend.
+    // shortcut: "board resolution reference required" is not enforced yet (manual approval only); the guard adds it with dividends.
+    ...base, ...personal("DEBIT"), label: "Dividend", element: "EQUITY", contraOf: "retained_earnings", defaultTerm: "NA",
+    codeBlocks: ["31"], statementLines: div2("BS › Equity › Other equity (appropriation in the statement of changes in equity)"),
+    cashFlow: "FINANCING", postedBy: ["manual"], manualNeedsApproval: true, yearEnd: "CLOSE_TO_RETAINED_EARNINGS",
   },
 
   // ── Income ──
@@ -348,6 +372,12 @@ const DEFS: Record<AccountClassId, Def> = {
     ...base, ...nominal("DEBIT"), label: "Exceptional items", element: "EXPENSE", defaultTerm: "NA", codeBlocks: ["61"],
     statementLines: div2("P&L › Exceptional items"), cashFlow: "OPERATING", postedBy: ["manual"],
     manualNeedsApproval: true, softRules: [], yearEnd: "CLOSE_TO_RETAINED_EARNINGS",
+  },
+  oci_item: {
+    // §67.10 D1, Ind AS only: "Dr or Cr", so EXPENSE / DEBIT like the other either-side classes, S-01 off. Block 92.
+    ...base, ...nominal("DEBIT"), label: "Other comprehensive income items (Ind AS only)", element: "EXPENSE", defaultTerm: "NA",
+    codeBlocks: ["92"], statementLines: div2("P&L › Other comprehensive income (items that will not / will be reclassified)"),
+    cashFlow: "NONE", postedBy: ["period_close", "payroll"], manualPosting: "BLOCKED", softRules: [], yearEnd: "CLOSE_TO_OCI_RESERVE",
   },
 
   // ── System ──
