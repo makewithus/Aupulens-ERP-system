@@ -62,3 +62,6 @@ amastermds/
 # Scratch testing & evidence
 scratch/
 
+
+# ACC-07 dry-run reports (account data, never commit)
+classify-report/

@@ -4,6 +4,8 @@ import { classDerivedFields, legacyFallbackFields } from "@/lib/accounting/class
 
 // ACC-02 / ACC-07: legacy type → account class.
 
+const BROAD = new Set(["Sales Revenue", "Bank Current Account", "Owner's Capital", "Bank Charges", "Mortgages", "Courier"]);
+
 describe("inferAccountClass", () => {
   it.each([
     // legacy account_type enum (coa-seeder.ts), exact
@@ -31,7 +33,10 @@ describe("inferAccountClass", () => {
     [{ typeName: "Cost Of Goods Sold", name: "Labor" }, "material_cost", "type"],
     [{ typeName: "Custom type", typeSegment: "Expense", name: "Courier" }, "other_expense", "type"],
   ])("%o → %s", (input, expected, source) => {
-    expect(inferAccountClass(input)).toEqual({ accountClass: expected, source });
+    const result = inferAccountClass(input);
+    expect(result).toMatchObject({ accountClass: expected, source });
+    // ACC-07: a bucket default that no name rule refined is marked broad (reported with lower confidence)
+    expect(result?.broad).toBe(BROAD.has(String((input as { name?: string }).name)) || undefined);
   });
 
   it("returns null when nothing carries meaning, so a person must choose", () => {

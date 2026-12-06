@@ -15,6 +15,8 @@ export type InferenceSource = "type" | "name";
 export interface ClassInference {
   accountClass: AccountClassId;
   source: InferenceSource;
+  /** The broad type's default class: no name rule refined it (ACC-07 reports it with lower confidence). */
+  broad?: true;
 }
 export interface LegacyAccountShape {
   account_type?: string | null;
@@ -147,7 +149,7 @@ function resolve(target: AccountClassId | Bucket, name: string): ClassInference 
   if (!BUCKETS.has(target)) return { accountClass: target as AccountClassId, source: "type" };
   const bucket = target as Bucket;
   const hit = (NAME_RULES[bucket] ?? []).find(([re]) => re.test(name));
-  return hit ? { accountClass: hit[1], source: "name" } : { accountClass: BUCKET_DEFAULT[bucket], source: "type" };
+  return hit ? { accountClass: hit[1], source: "name" } : { accountClass: BUCKET_DEFAULT[bucket], source: "type", broad: true };
 }
 
 export function inferAccountClass(account: LegacyAccountShape): ClassInference | null {
