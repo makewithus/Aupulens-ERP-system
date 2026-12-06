@@ -12,6 +12,7 @@ import {
   VOUCHER_TYPE,
 } from "@/lib/constants/statuses";
 import { createJournalEntry } from "@/lib/accounting/posting";
+import { requestIdOf } from "@/lib/accounting/audit";
 import { applySemanticRulesAndClassify } from "@/lib/accounting/smart-rules";
 import { PostingRuleError } from "@/lib/accounting/postingGuardRunner";
 import { assertTransactionNotLocked, TransactionLockError } from "@/lib/accounting/transactionLock";
@@ -151,6 +152,8 @@ export async function POST(req: NextRequest) {
           : VOUCHER_STATUS.DRAFT),
       tenantId,
       createdBy: session.user.id,
+      auditSource: "user",
+      requestId: requestIdOf(req),
     });
 
     return NextResponse.json(entry);

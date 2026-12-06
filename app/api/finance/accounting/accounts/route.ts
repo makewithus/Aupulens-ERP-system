@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { requireTenantId } from "@/lib/auth/requireTenantId";
 import { auth } from "@/auth";
 import connectDB from "@/lib/db";
+import { requestIdOf, writeAccountingAudit } from "@/lib/accounting/audit";
+import { runFinancialTransaction } from "@/lib/accounting/financialTransaction";
 import mongoose from "mongoose";
 import Account from "@/models/finance/Account";
 import AccountType from "@/models/finance/AccountType";
@@ -76,11 +78,13 @@ export async function POST(request: Request) {
       delete body.parentAccountId;
     }
 
-    const account = await Account.create({
-      ...body,
-      tenantId,
-      createdBy: session.user.id,
-      isLocked: false,
+    const account = await runFinancialTransaction(async (tx) => {
+      const [created] = await Account.create([{ ...body, tenantId, createdBy: session.user.id, isLocked: false }], { session: tx?.session });
+      await writeAccountingAudit(
+        { tenantId, entityType: "Account", entityId: created._id, action: "created", actorId: session.user.id, source: "user", after: created, requestId: requestIdOf(request) },
+        tx?.session,
+      );
+      return created;
     });
 
     return NextResponse.json({ account }, { status: 201 });

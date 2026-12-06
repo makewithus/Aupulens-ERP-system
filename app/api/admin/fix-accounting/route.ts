@@ -119,6 +119,7 @@ export async function GET() {
           ];
 
           await createPostedJournalEntry({
+            auditSource: "system",
             tenantId,
             header: {
               name: jeName,
@@ -181,6 +182,7 @@ export async function GET() {
           const journalType = exp.paidBy === "company" ? "cash" : "purchase";
 
           await createPostedJournalEntry({
+            auditSource: "system",
             tenantId,
             header: {
               name: entryName,

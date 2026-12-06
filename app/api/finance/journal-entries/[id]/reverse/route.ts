@@ -8,6 +8,8 @@ import { assertTransactionNotLocked, TransactionLockError } from "@/lib/accounti
 import { createPostedJournalEntry } from "@/lib/accounting/posting";
 import { inferOrigin } from "@/lib/accounting/postingGuardRunner";
 import mongoose from "mongoose";
+import { requestIdOf, snapshot, writeAccountingAudit } from "@/lib/accounting/audit";
+import { runFinancialTransaction } from "@/lib/accounting/financialTransaction";
 
 export async function POST(
   req: NextRequest,
@@ -74,44 +76,53 @@ export async function POST(
       };
     });
 
-    // 4. Create the reversal journal entry
+    // 4-5. Reversal journal, links and audit records commit together.
     const reversalRef = originalEntry.header.name;
-    const reversalEntry = await createPostedJournalEntry({
-      tenantId,
-      origin: originalEntry.origin ?? inferOrigin(originalEntry),
-      header: {
-        date: reversalDate,
-        ref: `REV-${reversalRef}`,
-        journalType: originalEntry.header.journalType,
-      },
-      voucherType: originalEntry.voucherType || "journal",
-      lineIds: reversedLines,
-      totals: {
-        amountUntaxed: originalEntry.totals?.amountUntaxed || 0,
-        amountTax: originalEntry.totals?.amountTax || 0,
-        amountTotal: originalEntry.totals?.amountTotal || 0,
-      },
-      createdBy: userId,
-    });
+    const before = snapshot(originalEntry);
+    const reversalEntry = await runFinancialTransaction(async (tx) => {
+      const reversal = await createPostedJournalEntry({
+        tenantId,
+        origin: originalEntry.origin ?? inferOrigin(originalEntry),
+        header: {
+          date: reversalDate,
+          ref: `REV-${reversalRef}`,
+          journalType: originalEntry.header.journalType,
+        },
+        voucherType: originalEntry.voucherType || "journal",
+        lineIds: reversedLines,
+        totals: {
+          amountUntaxed: originalEntry.totals?.amountUntaxed || 0,
+          amountTax: originalEntry.totals?.amountTax || 0,
+          amountTotal: originalEntry.totals?.amountTotal || 0,
+        },
+        createdBy: userId,
+        auditSource: "user",
+        requestId: requestIdOf(req),
+      }, tx);
 
-    // Link the reversal entry ID to the new entry
-    await JournalEntry.updateOne(
-      { _id: reversalEntry._id },
-      { $set: { reversedEntryId: originalEntry._id } }
-    );
+      // Link the reversal entry to the original
+      await JournalEntry.updateOne(
+        { _id: reversal._id, tenantId },
+        { $set: { reversedEntryId: originalEntry._id } },
+        { session: tx?.session },
+      );
 
-    // 5. Update the original entry
-    originalEntry.isReversed = true;
-    originalEntry.reversalEntryId = reversalEntry._id as mongoose.Types.ObjectId;
-    
-    // Add chatter
-    originalEntry.chatter.push({
-      authorId: new mongoose.Types.ObjectId(userId),
-      body: `Journal entry reversed by REV ${reversalEntry.header.name}`,
-      createdAt: new Date(),
+      // The original's amounts and lines stay untouched; only the reversal link and chatter are added.
+      originalEntry.isReversed = true;
+      originalEntry.reversalEntryId = reversal._id as mongoose.Types.ObjectId;
+      originalEntry.chatter.push({
+        authorId: new mongoose.Types.ObjectId(userId),
+        body: `Journal entry reversed by REV ${reversal.header.name}`,
+        createdAt: new Date(),
+      });
+      await originalEntry.save({ session: tx?.session });
+
+      await writeAccountingAudit(
+        { tenantId, entityType: "JournalEntry", entityId: originalEntry._id, action: "reversed", actorId: userId, source: "user", before, after: originalEntry, requestId: requestIdOf(req) },
+        tx?.session,
+      );
+      return reversal;
     });
-    
-    await originalEntry.save();
 
     return NextResponse.json({
       success: true,

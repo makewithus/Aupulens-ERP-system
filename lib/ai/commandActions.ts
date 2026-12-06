@@ -936,6 +936,7 @@ export const COMMAND_ACTIONS: Record<string, CommandActionDef> = {
         voucherStatus: VOUCHER_STATUS.DRAFT,
         voucherType: VOUCHER_TYPE.JOURNAL,
         createdBy: userId,
+        auditSource: "agent",
       });
       try {
         await CrmAuditLog.create({

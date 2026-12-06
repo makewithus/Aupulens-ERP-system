@@ -20,6 +20,8 @@ import { applySemanticRulesAndClassify } from "@/lib/accounting/smart-rules";
 import { PostingRuleError, runPostingGuard, toGuardLines } from "@/lib/accounting/postingGuardRunner";
 import { assertTransactionNotLocked, TransactionLockError } from "@/lib/accounting/transactionLock";
 import { dropFields, JOURNAL_AUDIT_FIELDS } from "@/lib/api/editableFields";
+import { requestIdOf, writeAccountingAudit } from "@/lib/accounting/audit";
+import { runFinancialTransaction } from "@/lib/accounting/financialTransaction";
 
 export async function GET(
   req: NextRequest,
@@ -239,14 +241,28 @@ export async function PATCH(
       if (guard) body.ruleFlags = guard.flags;
     }
 
-    const item = await JournalEntry.findOneAndUpdate(
-      { _id: id, tenantId },
-      { $set: body },
-      { new: true },
-    );
+    const item = await runFinancialTransaction(async (tx) => {
+      const updated = await JournalEntry.findOneAndUpdate({ _id: id, tenantId }, { $set: body }, { new: true, session: tx?.session });
+      await writeAccountingAudit(
+        {
+          tenantId,
+          entityType: "JournalEntry",
+          entityId: id,
+          action: nextStatus === DOCUMENT_STATUS.POSTED && existing.status !== DOCUMENT_STATUS.POSTED ? "posted" : "updated",
+          actorId: userId,
+          source: "user",
+          before: existing,
+          after: updated,
+          requestId: requestIdOf(req),
+        },
+        tx?.session,
+      );
+      return updated;
+    });
 
     return NextResponse.json(item);
   } catch (error: any) {
+    if (error instanceof PostingRuleError) return NextResponse.json(error.body, { status: error.status });
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
 }
@@ -272,6 +288,7 @@ export async function DELETE(
 
     // Prevent deleting posted/validated vouchers
     if (
+      existing.status === DOCUMENT_STATUS.POSTED ||
       existing.voucherStatus === VOUCHER_STATUS.POSTED ||
       existing.voucherStatus === VOUCHER_STATUS.APPROVED
     ) {
@@ -290,7 +307,13 @@ export async function DELETE(
       throw lockError;
     }
 
-    await JournalEntry.findOneAndDelete({ _id: id, tenantId });
+    await runFinancialTransaction(async (tx) => {
+      await JournalEntry.findOneAndDelete({ _id: id, tenantId }, { session: tx?.session });
+      await writeAccountingAudit(
+        { tenantId, entityType: "JournalEntry", entityId: id, action: "deleted", actorId: (session.user as any).id, source: "user", before: existing, requestId: requestIdOf(req) },
+        tx?.session,
+      );
+    });
 
     return NextResponse.json({ message: "Entry deleted" });
   } catch (error: any) {

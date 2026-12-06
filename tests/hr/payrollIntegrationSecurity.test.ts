@@ -607,7 +607,7 @@ describe("Module 9: Payroll & Compensation Verification", () => {
       );
     });
 
-    it("Stage 6: disbursed -> posted_to_gl marks both accrual and disbursement journals as POSTED", async () => {
+    it("Stage 6: disbursed -> posted_to_gl leaves the already-posted journals untouched (audit trail: no edit of posted entries)", async () => {
       mockAuth.mockResolvedValue(mockSession("tenant-qa-1"));
       const doc = new MockPayrollDoc({
         _id: "pr_100",
@@ -628,15 +628,8 @@ describe("Module 9: Payroll & Compensation Verification", () => {
 
       expect(res.status).toBe(200);
       expect(doc.status).toBe("posted_to_gl");
-      expect(mockJournalEntryFindOneAndUpdate).toHaveBeenCalledTimes(2);
-      expect(mockJournalEntryFindOneAndUpdate).toHaveBeenCalledWith(
-        { _id: "je_payroll_accrual_1", tenantId: "tenant-qa-1" },
-        expect.objectContaining({ $set: expect.objectContaining({ status: "posted" }) }),
-      );
-      expect(mockJournalEntryFindOneAndUpdate).toHaveBeenCalledWith(
-        { _id: "je_disb_payment_1", tenantId: "tenant-qa-1" },
-        expect.objectContaining({ $set: expect.objectContaining({ status: "posted" }) }),
-      );
+      // Both journals are created posted at approval/disbursement; posting to GL must not rewrite them.
+      expect(mockJournalEntryFindOneAndUpdate).not.toHaveBeenCalled();
     });
 
     it("duplicate journal prevention: approved cannot be approved again, disbursed cannot be disbursed again", async () => {

@@ -5,7 +5,6 @@ import connectDB from "@/lib/db";
 import Payroll from "@/models/hr/Payroll";
 import Employee from "@/models/hr/Employee";
 import Attendance from "@/models/hr/Attendance";
-import JournalEntry from "@/models/finance/JournalEntry";
 import Account from "@/models/finance/Account";
 import { VOUCHER_TYPE, DOCUMENT_STATUS } from "@/lib/constants/statuses";
 import { createPostedJournalEntry } from "@/lib/accounting/posting";
@@ -481,31 +480,8 @@ export async function PATCH(
       }
 
       // ── POSTED TO GL ──
-      if (body.status === "posted_to_gl") {
-        // Mark the journal entries as posted / update ledger timestamps
-        if (payroll.salaryExpenseJournalId) {
-          await JournalEntry.findOneAndUpdate(
-            { _id: payroll.salaryExpenseJournalId, tenantId },
-            {
-              $set: {
-                status: DOCUMENT_STATUS.POSTED,
-                ledgerUpdatedAt: new Date(),
-              },
-            },
-          );
-        }
-        if (payroll.disbursementJournalId) {
-          await JournalEntry.findOneAndUpdate(
-            { _id: payroll.disbursementJournalId, tenantId },
-            {
-              $set: {
-                status: DOCUMENT_STATUS.POSTED,
-                ledgerUpdatedAt: new Date(),
-              },
-            },
-          );
-        }
-      }
+      // Both payroll journals are created already posted (createPostedJournalEntry above). The old step that
+      // re-stamped them here edited posted journals, which the audit-trail rule forbids, so it was removed.
 
       payroll.status = body.status;
     }

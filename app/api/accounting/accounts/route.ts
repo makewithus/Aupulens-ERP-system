@@ -4,6 +4,8 @@ import mongoose from "mongoose";
 import { requireTenantId } from "@/lib/auth/requireTenantId";
 import { auth } from "@/auth";
 import connectDB from "@/lib/db";
+import { requestIdOf, writeAccountingAudit } from "@/lib/accounting/audit";
+import { runFinancialTransaction } from "@/lib/accounting/financialTransaction";
 import Account from "@/models/finance/Account";
 import AccountType from "@/models/finance/AccountType";
 import { ownTenantIds } from "@/lib/tenant/foreignCustomer";
@@ -151,18 +153,25 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Parent account not found" }, { status: 400 });
     }
 
-    const account = await Account.create({
-      code,
-      name,
-      account_type,
-      reconcile,
-      description,
-      parentId: parentRef || null,
-      internal_group,
-      // ACC-02: store the class so the posting guard does not have to infer it later.
-      accountClass: inferLegacyAccountClass({ account_type, name }) ?? undefined,
-      tenantId,
-      createdBy: session.user.id,
+    const account = await runFinancialTransaction(async (tx) => {
+      const [created] = await Account.create([{
+        code,
+        name,
+        account_type,
+        reconcile,
+        description,
+        parentId: parentRef || null,
+        internal_group,
+        // ACC-02: store the class so the posting guard does not have to infer it later.
+        accountClass: inferLegacyAccountClass({ account_type, name }) ?? undefined,
+        tenantId,
+        createdBy: session.user.id,
+      }], { session: tx?.session });
+      await writeAccountingAudit(
+        { tenantId, entityType: "Account", entityId: created._id, action: "created", actorId: session.user.id, source: "user", after: created, requestId: requestIdOf(request) },
+        tx?.session,
+      );
+      return created;
     });
 
     return NextResponse.json({ account }, { status: 201 });

@@ -37,6 +37,7 @@ const h = vi.hoisted(() => {
   };
 });
 
+vi.mock("@/models/finance/AccountingAuditLog", () => ({ default: { create: vi.fn().mockResolvedValue([]) } }));
 vi.mock("@/lib/db", () => ({ default: h.connectDB }));
 vi.mock("@/models/crm/Lead", () => ({ default: { create: h.leadCreate, findOne: h.leadFindOne } }));
 vi.mock("@/models/crm/Task", () => ({ default: { create: h.taskCreate } }));

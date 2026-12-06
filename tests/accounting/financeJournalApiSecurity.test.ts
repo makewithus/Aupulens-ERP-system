@@ -37,6 +37,7 @@ const {
   };
 });
 
+vi.mock("@/models/finance/AccountingAuditLog", () => ({ default: { create: vi.fn().mockResolvedValue([]) } }));
 vi.mock("@/auth", () => ({ auth: mockAuth }));
 vi.mock("@/lib/db", () => ({ default: vi.fn().mockResolvedValue(undefined) }));
 
@@ -448,7 +449,7 @@ describe("Accounting & Finance API Verification (Module 6)", () => {
       expect(res.status).toBe(200);
       const data = await res.json();
       expect(data.message).toMatch(/deleted/i);
-      expect(mockJournalEntryFindOneAndDelete).toHaveBeenCalledWith({ _id: "je-draft-del", tenantId });
+      expect(mockJournalEntryFindOneAndDelete).toHaveBeenCalledWith({ _id: "je-draft-del", tenantId }, expect.anything()); // second arg: transaction session options
     });
   });
 

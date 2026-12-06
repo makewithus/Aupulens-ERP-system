@@ -3,6 +3,8 @@ import mongoose from "mongoose";
 import { requireTenantId } from "@/lib/auth/requireTenantId";
 import { auth } from "@/auth";
 import connectDB from "@/lib/db";
+import { requestIdOf, writeAccountingAudit } from "@/lib/accounting/audit";
+import { runFinancialTransaction } from "@/lib/accounting/financialTransaction";
 import Account from "@/models/finance/Account";
 import AccountType from "@/models/finance/AccountType";
 import { inferLegacyAccountClass, isAccountClassId, type AccountClassId } from "@/lib/accounting/classes/registry";
@@ -80,7 +82,17 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     checkAccountUpdate(update, { isLocked: existing.isLocked, accountClass: currentClass, hasLines: activity.lineCount > 0, balanceMinor: activity.balanceMinor }, nextClass);
     if ("isActive" in update) update.status = update.isActive === false ? "inactive" : "active";
 
-    const account = await Account.findOneAndUpdate({ _id: id, tenantId }, { $set: update }, { new: true });
+    // Class changes are recorded here with before/after, so a reclassification is traceable (Companies (Accounts) Rules).
+    const account = await runFinancialTransaction(async (tx) => {
+      const updated = await Account.findOneAndUpdate({ _id: id, tenantId }, { $set: update }, { new: true, session: tx?.session });
+      if (updated) {
+        await writeAccountingAudit(
+          { tenantId, entityType: "Account", entityId: id, action: "updated", actorId: session.user.id, source: "user", before: existing, after: updated, requestId: requestIdOf(request) },
+          tx?.session,
+        );
+      }
+      return updated;
+    });
     if (!account) return NextResponse.json({ error: "Not found" }, { status: 404 });
 
     return NextResponse.json({ account });
@@ -113,7 +125,13 @@ export async function DELETE(request: Request, { params }: { params: Promise<{ i
       return NextResponse.json({ error: "This account has child accounts. Move or delete them first.", code: "ACCOUNT_HAS_CHILDREN" }, { status: 409 });
     }
 
-    await Account.deleteOne({ _id: id, tenantId });
+    await runFinancialTransaction(async (tx) => {
+      await Account.deleteOne({ _id: id, tenantId }, { session: tx?.session });
+      await writeAccountingAudit(
+        { tenantId, entityType: "Account", entityId: id, action: "deleted", actorId: session.user.id, source: "user", before: account, requestId: requestIdOf(request) },
+        tx?.session,
+      );
+    });
     return NextResponse.json({ success: true });
   } catch (error) {
     const rule = ruleError(error);

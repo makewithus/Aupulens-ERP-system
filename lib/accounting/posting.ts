@@ -16,6 +16,8 @@ import {
 import { safeEmitEvent } from "@/lib/aiRuntime/runtime/safeEmit";
 import type { JournalOrigin } from "@/lib/accounting/classes/registry";
 import { inferOrigin, runPostingGuard, toGuardLines } from "@/lib/accounting/postingGuardRunner";
+import { runFinancialTransaction } from "@/lib/accounting/financialTransaction";
+import { writeAccountingAudit, type AuditSource } from "@/lib/accounting/audit";
 
 type JournalType = "sale" | "purchase" | "cash" | "bank" | "general";
 
@@ -48,6 +50,9 @@ export type JournalPostingInput = {
   origin?: JournalOrigin;
   /** Payroll run that produced this journal (§67.10 D2). */
   payrollRunId?: string;
+  /** Who is behind the write, for the audit trail. Defaults to user for manual journals, rule for module postings. */
+  auditSource?: AuditSource;
+  requestId?: string;
 };
 
 /** C-21: an open transaction. Writes join `session`; post-commit side effects (events) queue in `afterCommit`. */
@@ -212,14 +217,35 @@ export async function buildJournalEntryPayload(input: JournalPostingInput, sessi
   };
 }
 
+/** Writes the journal and its audit record atomically: joins the caller's transaction or opens its own. */
 export async function createJournalEntry(
   input: JournalPostingInput,
   tx: PostingTx | null = null,
 ) {
-  const payload = await buildJournalEntryPayload(input, tx?.session ?? null);
+  return tx ? insertJournalEntry(input, tx) : runFinancialTransaction((own) => insertJournalEntry(input, own));
+}
+
+async function insertJournalEntry(input: JournalPostingInput, tx: PostingTx | null) {
+  const { auditSource, requestId, ...journal } = input;
+  const payload = await buildJournalEntryPayload(journal, tx?.session ?? null);
   const entry = tx
     ? (await JournalEntry.create([payload], { session: tx.session }))[0]
     : await JournalEntry.create(payload);
+
+  // Companies (Accounts) Rules audit trail: one append-only record per journal, in the same transaction.
+  await writeAccountingAudit(
+    {
+      tenantId: input.tenantId,
+      entityType: "JournalEntry",
+      entityId: entry._id,
+      action: payload.status === DOCUMENT_STATUS.POSTED ? "posted" : "created",
+      actorId: input.createdBy,
+      source: auditSource ?? (payload.origin === "manual" ? "user" : "rule"),
+      after: entry,
+      requestId,
+    },
+    tx?.session,
+  );
 
   if (payload.voucherStatus === VOUCHER_STATUS.POSTED) {
     // Additive (docs/ai/BRIEF-02-BATCH-A.md B.2) — see lib/aiRuntime/runtime/safeEmit.ts

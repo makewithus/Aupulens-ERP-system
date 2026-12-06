@@ -1,4 +1,5 @@
 import connectDB from "@/lib/db";
+import { writeAccountingAudit } from "@/lib/accounting/audit";
 import mongoose from "mongoose";
 import Invoice from "@/models/finance/Invoice";
 import Expense from "@/models/finance/Expense";
@@ -100,6 +101,8 @@ async function draftJournalHandler(args: DraftJournalArgs) {
   } as JournalPostingInput);
 
   const entry = await JournalEntry.create(payload);
+  // shortcut: audit written after the insert, not in one transaction; move to createJournalEntry when these tools post in a tx.
+  await writeAccountingAudit({ tenantId: args.tenantId, entityType: "JournalEntry", entityId: entry._id, action: payload.status === DOCUMENT_STATUS.POSTED ? "posted" : "created", actorId: args.createdBy, source: "agent", after: entry });
   return { journalEntryId: String(entry._id), name: entry.header?.name, balanced };
 }
 

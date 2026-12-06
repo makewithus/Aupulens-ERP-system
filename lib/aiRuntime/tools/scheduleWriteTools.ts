@@ -1,4 +1,5 @@
 import connectDB from "@/lib/db";
+import { writeAccountingAudit } from "@/lib/accounting/audit";
 import mongoose from "mongoose";
 import AiSchedule, { AI_SCHEDULE_STATUS, AI_SCHEDULE_PERIOD_STATUS, type AiScheduleType, type AiScheduleFrequency } from "@/models/ai/AiSchedule";
 import Asset from "@/models/finance/Asset";
@@ -123,6 +124,8 @@ async function draftAccrualHandler(args: DraftAccrualArgs) {
     createdBy: args.createdBy,
   } as JournalPostingInput);
   const entry = await JournalEntry.create(payload);
+  // shortcut: audit written after the insert, not in one transaction; move to createJournalEntry when these tools post in a tx.
+  await writeAccountingAudit({ tenantId: args.tenantId, entityType: "JournalEntry", entityId: entry._id, action: payload.status === DOCUMENT_STATUS.POSTED ? "posted" : "created", actorId: args.createdBy, source: "agent", after: entry });
 
   // Exactly one reversing AiSchedule, one period, dated next period — "reversal uses the same
   // engine and cannot be forgotten" (B.3).
@@ -303,6 +306,8 @@ async function postJournalHandler(args: PostJournalArgs) {
     createdBy: args.createdBy,
   } as JournalPostingInput);
   const entry = await JournalEntry.create(payload);
+  // shortcut: audit written after the insert, not in one transaction; move to createJournalEntry when these tools post in a tx.
+  await writeAccountingAudit({ tenantId: args.tenantId, entityType: "JournalEntry", entityId: entry._id, action: payload.status === DOCUMENT_STATUS.POSTED ? "posted" : "created", actorId: args.createdBy, source: "agent", after: entry });
 
   const period = claimed.periods.find((p) => p.periodKey === args.periodKey)!;
   period.status = AI_SCHEDULE_PERIOD_STATUS.POSTED;

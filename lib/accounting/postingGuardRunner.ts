@@ -128,6 +128,15 @@ export function toGuardLines(lines: any[]): GuardDraft["lines"] {
 }
 
 /**
+ * Log line for a guard result. Rule messages carry account names and amounts, so only ids and rule codes are
+ * logged (CLAUDE.md logging rule: no PII, account or party names); the message is rebuilt from the journal id.
+ */
+export function guardLogLine(mode: PostingGuardMode, tenantId: string, origin: string, result: GuardResult, journal?: string) {
+  const strip = (r: GuardResult["violations"]) => r.map(({ rule, code, line, accountId, acknowledged }) => ({ rule, code, line, accountId, acknowledged: Boolean(acknowledged) }));
+  return JSON.stringify({ mode, tenantId, journal, origin, violations: strip(result.violations), flags: strip(result.flags) });
+}
+
+/**
  * Runs the guard for a journal about to be posted. Returns the result (null when mode is off) so the
  * caller can store soft flags on the entry; throws PostingRuleError on hard violations in enforce mode.
  */
@@ -146,16 +155,13 @@ export async function runPostingGuard(
     result = guardJournal(draft, await loadGuardContext(tenantId, draft, opts));
   } catch (err) {
     if (mode === "enforce") throw err;
-    console.warn("[posting-guard] skipped:", (err as Error)?.message);
+    console.warn("[posting-guard] skipped:", JSON.stringify({ tenantId, error: (err as Error)?.name }));
     return null;
   }
 
   if (!result.ok || result.flags.length) {
     // Structured line so the ACC-09 observe window can be reviewed from the platform logs.
-    console.warn(
-      "[posting-guard]",
-      JSON.stringify({ mode, tenantId, journal: opts.journalName, origin: draft.origin, violations: result.violations, flags: result.flags }),
-    );
+    console.warn("[posting-guard]", guardLogLine(mode, tenantId, draft.origin, result, opts.journalName));
   }
   if (mode === "enforce" && !result.ok) throw new PostingRuleError(result);
   return result;

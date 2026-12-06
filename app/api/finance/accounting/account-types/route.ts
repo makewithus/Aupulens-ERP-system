@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { requireTenantId } from "@/lib/auth/requireTenantId";
 import { auth } from "@/auth";
 import connectDB from "@/lib/db";
+import { requestIdOf, writeAccountingAudit } from "@/lib/accounting/audit";
+import { runFinancialTransaction } from "@/lib/accounting/financialTransaction";
 import AccountType, { ACCOUNT_TYPE_SEGMENTS } from "@/models/finance/AccountType";
 
 export async function GET(request: Request) {
@@ -45,13 +47,13 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: `Unknown segment "${segment}"`, code: "INVALID_SEGMENT" }, { status: 400 });
     }
 
-    const accountType = await AccountType.create({
-      name,
-      segment,
-      description,
-      tenantId,
-      createdBy: session.user.id,
-      isSystem: false,
+    const accountType = await runFinancialTransaction(async (tx) => {
+      const [created] = await AccountType.create([{ name, segment, description, tenantId, createdBy: session.user.id, isSystem: false }], { session: tx?.session });
+      await writeAccountingAudit(
+        { tenantId, entityType: "AccountType", entityId: created._id, action: "created", actorId: session.user.id, source: "user", after: created, requestId: requestIdOf(request) },
+        tx?.session,
+      );
+      return created;
     });
 
     return NextResponse.json({ accountType }, { status: 201 });
