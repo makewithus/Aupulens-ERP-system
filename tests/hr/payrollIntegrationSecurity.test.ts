@@ -85,6 +85,13 @@ vi.mock("@/models/finance/Account", () => ({
   },
 }));
 
+// ACC-08: payroll asks for account roles (no account is created): the same accounts the Account mocks gave by name.
+vi.mock("@/lib/accounting/accountRoles", async () => (await import("../setup/mockAccountRoles")).mockAccountRoles({
+  salary_expense: { _id: "acc_exp_5200", code: "5200", name: "Salary Expense" },
+  salary_payable: { _id: "acc_pay_p005", code: "Payroll-005", name: "Salary Payable" },
+  bank: { _id: "acc_bank_1010", code: "1010", name: "Bank Account" },
+}));
+
 vi.mock("@/models/finance/JournalEntry", () => ({
   default: {
     findOneAndUpdate: mockJournalEntryFindOneAndUpdate,

@@ -6,32 +6,11 @@ import Payroll from "@/models/hr/Payroll";
 import Employee from "@/models/hr/Employee";
 import Attendance from "@/models/hr/Attendance";
 import JournalEntry from "@/models/finance/JournalEntry";
-import Account from "@/models/finance/Account";
 import { VOUCHER_TYPE, DOCUMENT_STATUS } from "@/lib/constants/statuses";
 import { createPostedJournalEntry, markJournalsPosted, PostingRuleError } from "@/lib/accounting/posting";
 import { assertTransactionNotLocked, TransactionLockError } from "@/lib/accounting/transactionLock";
-
-// Acc-5100: payroll never creates or guesses its expense account (the old fallback created code 5100, which is COGS on
-// the legacy chart). The existing match comes first (legacy "Salary Expense" 5200), then the feature chart's account.
-const SALARY_EXPENSE_NAMES = [/salary.*expense/i, /^salaries and employee wages$/i];
-
-async function findSalaryExpenseAccount(tenantId: string) {
-  for (const pattern of SALARY_EXPENSE_NAMES) {
-    const matches = ((await Account.find({ tenantId, name: { $regex: pattern } }).lean()) as any[]).filter(
-      (a) =>
-        a.code !== "5100" &&
-        a.account_type !== "expense_direct_cost" &&
-        a.internal_group !== "liability" &&
-        !/payable/i.test(a.name) &&
-        a.isActive !== false,
-    );
-    if (matches.length === 1) return matches[0];
-    if (matches.length > 1) {
-      throw new Error(`more than one Salary Expense account matches (${matches.map((a) => a.name).join(", ")}). Keep one, or rename the others.`);
-    }
-  }
-  throw new Error('no Salary Expense account found. Add an expense account named "Salary Expense".');
-}
+// ACC-08: payroll asks for account roles and never creates accounts (Acc-5100 and C-36 rules live in accountRoles.ts).
+import { getRoleAccounts } from "@/lib/accounting/accountRoles";
 
 /** 403 when today's journal date is in a locked Accountant (or all) period; null when posting may proceed. */
 async function payrollLockRefusal(tenantId: string) {
@@ -330,24 +309,8 @@ export async function PATCH(
 
         // ── ACCOUNTING: Dr Salary Expense, Cr Salary Payable ──
         try {
-          const salaryExpenseAccount = await findSalaryExpenseAccount(tenantId);
-          let salaryPayableAccount = await Account.findOne({
-            tenantId,
-            name: { $regex: /salary.*payable/i },
-          });
-
-          if (!salaryPayableAccount) {
-            salaryPayableAccount = await Account.create({
-              tenantId,
-              code: "Payroll-005", // C-36: legacy chart uses 2200 for GRNI; this is the feature chart's Net Salary Payable code
-              name: "Salary Payable",
-              account_type: "liability_current",
-              internal_group: "liability",
-              reconcile: true,
-              tax_ids: [],
-              createdBy: session.user.id,
-            });
-          }
+          const { salary_expense: salaryExpenseAccount, salary_payable: salaryPayableAccount } =
+            await getRoleAccounts(tenantId, ["salary_expense", "salary_payable"]);
 
           const journalEntry = await createPostedJournalEntry({
             tenantId,
@@ -402,39 +365,8 @@ export async function PATCH(
 
         // ── ACCOUNTING: Dr Salary Payable, Cr Bank ──
         try {
-          let salaryPayableAccount = await Account.findOne({
-            tenantId,
-            name: { $regex: /salary.*payable/i },
-          });
-          let bankAccount = await Account.findOne({
-            tenantId,
-            account_type: "asset_cash",
-          });
-
-          if (!salaryPayableAccount) {
-            salaryPayableAccount = await Account.create({
-              tenantId,
-              code: "Payroll-005", // C-36: legacy chart uses 2200 for GRNI; this is the feature chart's Net Salary Payable code
-              name: "Salary Payable",
-              account_type: "liability_current",
-              internal_group: "liability",
-              reconcile: true,
-              tax_ids: [],
-              createdBy: session.user.id,
-            });
-          }
-          if (!bankAccount) {
-            bankAccount = await Account.create({
-              tenantId,
-              code: "1010",
-              name: "Bank Account",
-              account_type: "asset_cash",
-              internal_group: "asset",
-              reconcile: true,
-              tax_ids: [],
-              createdBy: session.user.id,
-            });
-          }
+          const { salary_payable: salaryPayableAccount, bank: bankAccount } =
+            await getRoleAccounts(tenantId, ["salary_payable", "bank"]);
 
           const disbursementJE = await createPostedJournalEntry({
             tenantId,

@@ -26,7 +26,8 @@ import { FinancialTransactionError, reloadUnchanged, runFinancialTransaction } f
 import { assertTransactionNotLocked, TransactionLockError } from "@/lib/accounting/transactionLock";
 import { comparePurchaseLineTax } from "@/lib/tax/purchaseTaxCompare";
 
-import { splitGst, GST_INPUT_CODES } from "@/lib/accounting/gst";
+import { splitGst, GST_INPUT_ROLES } from "@/lib/accounting/gst";
+import { getRoleAccount } from "@/lib/accounting/accountRoles";
 
 const roundCurrency = (value: number) => Number(value.toFixed(2));
 
@@ -44,29 +45,15 @@ async function ensureBillPostingJournal(
 
   let payableAccountId = currentBill.payableAccountId;
   if (!payableAccountId) {
-    const defaultPayable = await Account.findOne({
-      tenantId,
-      account_type: "liability_payable",
-    });
-    if (!defaultPayable) {
-      throw new Error("Payable account is required before posting.");
-    }
+    const defaultPayable = await getRoleAccount(tenantId, "ap_control", { session: tx?.session });
     payableAccountId = defaultPayable._id;
     currentBill.payableAccountId = defaultPayable._id;
   }
 
+  // §66.4 default_expense: the fallback when a bill line has no account (F4: the tech guide's B3 would block instead).
   for (const line of currentBill.invoiceLines || []) {
     if (line.accountId) continue;
-    const expenseAccount = await Account.findOne({
-      tenantId,
-      account_type: "expense",
-    });
-    if (!expenseAccount) {
-      throw new Error(
-        `Line account missing for ${line.name || "bill line"}. Configure an expense account first.`,
-      );
-    }
-    line.accountId = expenseAccount._id as any;
+    line.accountId = (await getRoleAccount(tenantId, "default_expense", { session: tx?.session }))._id as any;
   }
 
   const subtotal = currentBill.invoiceLines.reduce(
@@ -82,8 +69,7 @@ async function ensureBillPostingJournal(
     const parts = splitGst(inputTax, currentBill.supplierState, currentBill.placeOfSupply);
     for (const head of ["cgst", "sgst", "igst"] as const) {
       if (!parts[head]) continue;
-      const account = await Account.findOne({ tenantId, code: GST_INPUT_CODES[head] });
-      if (!account) throw new Error("Input GST account is missing.");
+      const account = await getRoleAccount(tenantId, GST_INPUT_ROLES[head], { session: tx?.session });
       inputLines.push({ accountId: account._id, debit: parts[head], credit: 0, label: `${head.toUpperCase()} input credit — ${currentBill.name}`, sourceDocument: currentBill.name, sourceId: currentBill._id });
     }
   }

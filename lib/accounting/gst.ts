@@ -1,8 +1,9 @@
 import { normalizeIndianState, INDIAN_STATES } from "@/lib/constants/indianStates";
 /** GST credit utilisation: IGST first; CGST and SGST cannot offset each other. */
 export type GstBalances = { igst: number; cgst: number; sgst: number };
-export const GST_INPUT_CODES = { cgst: "1221", sgst: "1222", igst: "1223" } as const;
-export const GST_OUTPUT_CODES = { cgst: "2161", sgst: "2162", igst: "2163" } as const;
+/** ACC-08: GST accounts are account roles, one per head (lib/accounting/accountRoles.ts). */
+export const GST_INPUT_ROLES = { cgst: "gst_input_cgst", sgst: "gst_input_sgst", igst: "gst_input_igst" } as const;
+export const GST_OUTPUT_ROLES = { cgst: "gst_output_cgst", sgst: "gst_output_sgst", igst: "gst_output_igst" } as const;
 export const gstRound = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 export function calculateGstSetoff(input: GstBalances, output: GstBalances) {
   const credit = { ...input }, payable = { ...output };

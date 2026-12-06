@@ -1,6 +1,6 @@
 import connectDB from "@/lib/db";
 import Account from "@/models/finance/Account";
-import { preferredAccountCodes, accountPreference } from "@/lib/accounting/inventory";
+import { findRoleAccount } from "@/lib/accounting/accountRoles";
 import { resolveMappedAccounts, type ResolvedAccountMapping } from "@/lib/aiRuntime/accountMapping/resolve";
 
 /**
@@ -25,25 +25,26 @@ export async function resolveInventoryAccountMapping(tenantId: string): Promise<
   return resolveMappedAccounts(tenantId, "inventory", () => resolveInventoryAccountHeuristic(tenantId));
 }
 
+// The heuristic is the inventory account role (ACC-08), the account lib/accounting/inventory.ts posts to; read-only.
+const FALLBACK_TYPES = ["asset_current", "asset_non_current"];
+
 async function resolveInventoryAccountHeuristic(tenantId: string): Promise<ResolvedAccountMapping> {
   await connectDB();
-  for (const code of preferredAccountCodes.inventory) {
-    const account = await Account.findOne({ tenantId, code }).lean();
-    if (account) {
-      return { resolved: true, accounts: [{ id: String(account._id), code: account.code, name: account.name }], basis: `Chart-of-Accounts code "${code}" — the same account lib/accounting/inventory.ts::postStockMoveAccounting() actually posts to` };
-    }
+  const account = await findRoleAccount(tenantId, "inventory");
+  if (account) {
+    return { resolved: true, accounts: [{ id: String(account._id), code: account.code, name: account.name }], basis: `the "inventory" account role (code "${account.code}") — the same account lib/accounting/inventory.ts::postStockMoveAccounting() actually posts to` };
   }
 
-  const accounts = await Account.find({ tenantId, account_type: { $in: accountPreference.inventory } }).select("_id code name account_type").lean();
+  const accounts = await Account.find({ tenantId, account_type: { $in: FALLBACK_TYPES } }).select("_id code name account_type").lean();
   if (accounts.length > 0) {
     return {
       resolved: accounts.length === 1,
       accounts: accounts.map((a) => ({ id: String(a._id), code: a.code, name: a.name })),
       basis: accounts.length === 1
-        ? `no account with code "${preferredAccountCodes.inventory[0]}" exists; exactly one ${accountPreference.inventory.join("/")} account found, used unambiguously`
-        : `no account with code "${preferredAccountCodes.inventory[0]}" exists; ${accounts.length} ${accountPreference.inventory.join("/")} accounts exist, none can be picked unambiguously — this is exactly the AiCloseState/AI-22 "asset_current bucket" simplification (docs/ai/OPEN_QUESTIONS.md #21), now confirmed as the reason, not assumed`,
+        ? `no inventory account role can be resolved; exactly one ${FALLBACK_TYPES.join("/")} account found, used unambiguously`
+        : `no inventory account role can be resolved; ${accounts.length} ${FALLBACK_TYPES.join("/")} accounts exist, none can be picked unambiguously — this is exactly the AiCloseState/AI-22 "asset_current bucket" simplification (docs/ai/OPEN_QUESTIONS.md #21), now confirmed as the reason, not assumed`,
     };
   }
 
-  return { resolved: false, accounts: [], basis: "no account with the preferred code and no account of the fallback account_type(s) exists for this tenant — cannot be determined without a product decision (seed a coded inventory account)" };
+  return { resolved: false, accounts: [], basis: "no inventory account role and no account of the fallback account_type(s) exists for this tenant — cannot be determined without a product decision (set the inventory account role)" };
 }

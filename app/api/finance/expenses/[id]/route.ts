@@ -10,6 +10,7 @@ import Account from "@/models/finance/Account";
 import { DOCUMENT_STATUS, VOUCHER_TYPE, TRANSACTION_LOCK_MODULE } from "@/lib/constants/statuses";
 import { assertTransactionNotLocked, TransactionLockError } from "@/lib/accounting/transactionLock";
 import { ensureChartOfAccounts } from "@/lib/accounting/coa-seeder";
+import { findRoleAccount } from "@/lib/accounting/accountRoles";
 import { createPostedJournalEntry } from "@/lib/accounting/posting";
 
 export async function GET(
@@ -116,19 +117,8 @@ export async function PATCH(
       let creditAccountId = body.paymentAccountId || expense.paymentAccountId;
 
       if (!creditAccountId) {
-        if (expense.paidBy === "company") {
-          const cashAcc = await Account.findOne({
-            tenantId,
-            account_type: "asset_cash",
-          });
-          creditAccountId = cashAcc?._id;
-        } else {
-          const payableAcc = await Account.findOne({
-            tenantId,
-            account_type: "liability_payable",
-          });
-          creditAccountId = payableAcc?._id;
-        }
+        // ACC-08 roles. An employee-paid expense still credits AP (F12: employee_payable waits for the Expenses/HR rebuild).
+        creditAccountId = (await findRoleAccount(tenantId, expense.paidBy === "company" ? "cash" : "ap_control", { persist: true }))?._id;
       }
 
       if (!creditAccountId) {

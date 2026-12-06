@@ -13,6 +13,7 @@ import { ensureChartOfAccounts } from "@/lib/accounting/coa-seeder";
 import { createPostedJournalEntry, type PostingTx } from "@/lib/accounting/posting";
 import { validateJournalLinesForPosting } from "@/lib/accounting/journal-validation";
 import { assertTransactionNotLocked, lockModuleForMoveType } from "@/lib/accounting/transactionLock";
+import { getRoleAccount } from "@/lib/accounting/accountRoles";
 
 type InvoiceDocument = InstanceType<typeof Invoice>;
 
@@ -71,16 +72,6 @@ export function getPaymentResidualForPosting({
   return storedResidual;
 }
 
-async function getDefaultAccount({
-  tenantId,
-  accountType,
-}: {
-  tenantId: string;
-  accountType: string;
-}) {
-  return Account.findOne({ tenantId, account_type: accountType });
-}
-
 async function resolvePaymentAccount({
   tenantId,
   paymentAccountId,
@@ -96,29 +87,14 @@ async function resolvePaymentAccount({
     return account;
   }
 
-  const cashAccount = await getDefaultAccount({
-    tenantId,
-    accountType: "asset_cash",
-  });
-
-  if (!cashAccount) {
-    throw new Error("No default cash/bank account found for this tenant.");
-  }
-
-  return cashAccount;
+  return getRoleAccount(tenantId, "cash");
 }
 
 async function resolveOpenItemAccount(invoice: any, tenantId: string) {
   if (invoice.moveType === "out_invoice") {
     if (invoice.receivableAccountId) return invoice.receivableAccountId;
 
-    const receivable = await getDefaultAccount({
-      tenantId,
-      accountType: "asset_receivable",
-    });
-    if (!receivable) {
-      throw new Error("No default Accounts Receivable account found.");
-    }
+    const receivable = await getRoleAccount(tenantId, "ar_control");
 
     invoice.receivableAccountId = receivable._id;
     return receivable._id;
@@ -127,13 +103,7 @@ async function resolveOpenItemAccount(invoice: any, tenantId: string) {
   if (invoice.moveType === "in_invoice") {
     if (invoice.payableAccountId) return invoice.payableAccountId;
 
-    const payable = await getDefaultAccount({
-      tenantId,
-      accountType: "liability_payable",
-    });
-    if (!payable) {
-      throw new Error("No default Accounts Payable account found.");
-    }
+    const payable = await getRoleAccount(tenantId, "ap_control");
 
     invoice.payableAccountId = payable._id;
     return payable._id;
@@ -301,9 +271,6 @@ export async function postInvoicePayment({
 //  model (distinct from the Finance `Invoice`/vendor-bill flow above).
 // ============================================================
 
-const CUSTOMER_ADVANCES_CODE = "2150";
-const BANK_CHARGES_CODE = "5150";
-const TDS_RECEIVABLE_CODE = "1210";
 const POSTING_EPSILON = 0.005;
 
 export interface CustomerPaymentSnapshot {
@@ -322,51 +289,29 @@ const ZERO_PAYMENT_SNAPSHOT: CustomerPaymentSnapshot = {
   tdsAmount: 0,
 };
 
-async function resolveTdsReceiptAccount(tenantId: string, id: any) {
-  if (!id) return resolveAccountByCode(tenantId, TDS_RECEIVABLE_CODE, "TDS Receivable");
-  const account = await Account.findOne({ _id: id, tenantId, account_type: "asset_current", name: /TDS/i });
+async function resolveTdsReceiptAccount(tenantId: string, id: any, session: mongoose.ClientSession | null) {
+  if (!id) return getRoleAccount(tenantId, "tds_receivable", { session });
+  // A chosen TDS account: a legacy asset_current one, or one classed tax_input (ACC-08).
+  const account = await Account.findOne({
+    _id: id, tenantId, name: /TDS/i, $or: [{ account_type: "asset_current" }, { accountClass: "tax_input" }],
+  }).session(session);
   if (!account) throw new Error("Choose a TDS receivable account for customer receipts.");
-  return account;
-}
-
-async function resolveAccountByCode(tenantId: string, code: string, label: string) {
-  const account = await Account.findOne({ tenantId, code });
-  if (!account) {
-    throw new Error(
-      `${label} account not found in Chart of Accounts. Configure it under Chart of Accounts before posting this payment.`,
-    );
-  }
-  return account;
-}
-
-async function resolveReceivableAccountForPosting(tenantId: string) {
-  // REC-01a (Phase 2): sales invoices debit code 1200 (salesInvoicePosting.ts), so receipts must credit the same account.
-  // A find by account_type alone returned whichever receivable account came first, splitting AR across two accounts.
-  const account =
-    (await Account.findOne({ tenantId, code: "1200", account_type: "asset_receivable" })) ??
-    (await getDefaultAccount({ tenantId, accountType: "asset_receivable" }));
-  if (!account) {
-    throw new Error("Accounts Receivable account not found in Chart of Accounts. Configure it before posting this payment.");
-  }
   return account;
 }
 
 async function resolveDepositAccountForPosting(
   tenantId: string,
-  depositToAccountId?: mongoose.Types.ObjectId | string,
+  depositToAccountId: mongoose.Types.ObjectId | string | undefined,
+  session: mongoose.ClientSession | null,
 ) {
   if (depositToAccountId) {
-    const account = await Account.findOne({ _id: depositToAccountId, tenantId });
+    const account = await Account.findOne({ _id: depositToAccountId, tenantId }).session(session);
     if (!account) {
       throw new Error("Deposit To account was not found for this tenant.");
     }
     return account;
   }
-  const fallback = await getDefaultAccount({ tenantId, accountType: "asset_cash" });
-  if (!fallback) {
-    throw new Error("No default cash/bank account found for this tenant. Select a Deposit To account.");
-  }
-  return fallback;
+  return getRoleAccount(tenantId, "cash", { session });
 }
 
 /**
@@ -458,20 +403,17 @@ export async function postCustomerPaymentJournal({
   const needsTds = Math.abs(dTds) >= POSTING_EPSILON;
   const needsAdvances = Math.abs(dUnused) >= POSTING_EPSILON;
 
-  // These use three different query shapes (by _id, by account_type, by
-  // code) so they can't be folded into one batched query the way
-  // salesInvoicePosting.ts's same-shape lookups were — but they (and the
-  // customer lookup for the narration) are all independent of each other,
-  // so running them concurrently instead of sequentially still cuts this
-  // from ~6 round-trips to ~1 round-trip's worth of wall-clock time on the
-  // hot path of every payment posting.
+  // Independent lookups (by _id and by account role): run concurrently outside a transaction, which cuts
+  // ~6 round-trips to ~1 round-trip's worth of wall-clock time on the hot path of every payment posting.
+  const session = tx?.session ?? null;
   const lookups = [
     () => Customer.findOne({ _id: payment.customerId, tenantId }).select("header.name header.displayName").lean(),
-    () => resolveDepositAccountForPosting(tenantId, payment.depositToAccountId),
-    () => (needsBankCharges ? resolveAccountByCode(tenantId, BANK_CHARGES_CODE, "Bank Charges") : null),
-    () => (needsTds ? resolveTdsReceiptAccount(tenantId, payment.tdsAccountId) : null),
-    () => resolveReceivableAccountForPosting(tenantId),
-    () => (needsAdvances ? resolveAccountByCode(tenantId, CUSTOMER_ADVANCES_CODE, "Customer Advances") : null),
+    () => resolveDepositAccountForPosting(tenantId, payment.depositToAccountId, session),
+    () => (needsBankCharges ? getRoleAccount(tenantId, "bank_charges", { session }) : null),
+    () => (needsTds ? resolveTdsReceiptAccount(tenantId, payment.tdsAccountId, session) : null),
+    // REC-01a: receipts credit the same AR account sales invoices debit (both use the ar_control role).
+    () => getRoleAccount(tenantId, "ar_control", { session }),
+    () => (needsAdvances ? getRoleAccount(tenantId, "customer_advance", { session }) : null),
   ] as const;
   // MA-1 (C-40 rule): while a transaction is open, run nothing concurrently.
   const [customer, depositAccount, bankChargesAccount, tdsAccount, receivableAccount, advancesAccount] = tx

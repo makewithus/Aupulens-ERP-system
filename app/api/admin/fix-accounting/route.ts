@@ -4,10 +4,10 @@ import connectDB from "@/lib/db";
 import Invoice from "@/models/finance/Invoice";
 import Expense from "@/models/finance/Expense";
 import JournalEntry from "@/models/finance/JournalEntry";
-import Account from "@/models/finance/Account";
 import { DOCUMENT_STATUS, VOUCHER_TYPE } from "@/lib/constants/statuses";
 import { requireMaintenanceAccess } from "@/lib/api/maintenance-guard";
 import { createPostedJournalEntry } from "@/lib/accounting/posting";
+import { findRoleAccount } from "@/lib/accounting/accountRoles";
 
 const roundCurrency = (value: number) => Number(value.toFixed(2));
 
@@ -35,18 +35,10 @@ export async function GET() {
     }).lean();
 
     // Cache generic accounts to avoid repeated lookups
-    const cashAcc = await Account.findOne({
-      tenantId,
-      account_type: "asset_cash",
-    }).lean<{ _id: any }>();
-    const payableAcc = await Account.findOne({
-      tenantId,
-      account_type: "liability_payable",
-    }).lean<{ _id: any }>();
-    const receivableAcc = await Account.findOne({
-      tenantId,
-      account_type: "asset_receivable",
-    }).lean<{ _id: any }>();
+    // ACC-08 roles; a missing one skips the document with an error below, as before.
+    const cashAcc = await findRoleAccount(tenantId, "cash", { persist: true });
+    const payableAcc = await findRoleAccount(tenantId, "ap_control", { persist: true });
+    const receivableAcc = await findRoleAccount(tenantId, "ar_control", { persist: true });
 
     for (const inv of invoices) {
       // Check if JE exists by name/ref

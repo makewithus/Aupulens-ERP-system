@@ -19,7 +19,7 @@ import { recordAiAction } from "./brain/audit";
 import { confirmPlan, cancelPlan, findPendingPlan } from "./brain/executor";
 import { buildPostedJournalReport, toDateEndInTimeZone } from "@/lib/accounting/reports";
 import { businessDate, dateInTimeZone } from "@/lib/accounting/reportDate";
-import { preferredAccountCodes } from "@/lib/accounting/inventory";
+import { findRoleAccount } from "@/lib/accounting/accountRoles";
 import { issuedInvoiceFilter } from "@/lib/sales/invoiceEligibility";
 import { AI_ACTION_STATUS as A } from "@/lib/constants/statuses";
 import { getCompletedExchange, loadConversationContext, saveCompletedExchange } from "./conversationContext";
@@ -358,9 +358,10 @@ export async function tryErpAssistant(input: { text: string; tenantId: string; u
       const postedIncome = pAndLReport.income.total;
       const postedExpenses = pAndLReport.expense.total;
       const postedEntries = pAndLReport.activity.postedEntryCount;
-      // Same COGS accounts stock postings use (lib/accounting/inventory.ts), minus its last-resort "any expense account" fallback.
+      // The COGS account stock postings use (the cogs role, read-only), plus any direct-cost account.
+      const cogsAccountId = String((await findRoleAccount(input.tenantId, "cogs"))?._id ?? "");
       const cogs = Object.values(pAndLReport.expense.accounts)
-        .filter(a => a.accountType === "expense_direct_cost" || preferredAccountCodes.cogs.includes(a.code))
+        .filter(a => a.accountType === "expense_direct_cost" || a.id === cogsAccountId)
         .reduce((s, a) => s + a.amount, 0);
       const { balanced, debit, credit } = pAndLReport.totals;
       const balanceLine = balanced ? "Balanced (posted debits equal credits)" : `NOT balanced — debits ${currency(debit)} vs credits ${currency(credit)}; treat these figures as unreliable until the ledger is corrected`;

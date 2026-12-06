@@ -1,10 +1,10 @@
 import type mongoose from "mongoose";
-import Account from "@/models/finance/Account";
 import JournalEntry from "@/models/finance/JournalEntry";
 import { VOUCHER_TYPE } from "@/lib/constants/statuses";
 import { ensureChartOfAccounts } from "@/lib/accounting/coa-seeder";
 import { createPostedJournalEntry } from "@/lib/accounting/posting";
 import { assertTransactionNotLocked } from "@/lib/accounting/transactionLock";
+import { getRoleAccounts, type AccountRoleId } from "@/lib/accounting/accountRoles";
 
 /** D-10 (owner-approved 2026-11-09): the lock category of a stock move's journal follows its journal type. */
 export function stockMoveLockModule(moveType: string | undefined): "sales" | "purchases" | "accountant" {
@@ -13,8 +13,6 @@ export function stockMoveLockModule(moveType: string | undefined): "sales" | "pu
   return "purchases"; // incoming receipts (journal type "purchase")
 }
 
-export type InventoryAccountRole = "inventory" | "grni" | "cogs" | "equity";
-
 type StockMoveAccountingResult = {
   journalEntryId?: mongoose.Types.ObjectId;
   debitAccount?: string;
@@ -22,43 +20,12 @@ type StockMoveAccountingResult = {
   totalValue: number;
 };
 
-/** Additive exports (docs/ai/BRIEF-08a-BATCH-G.md, AI-11) — AI-11 reuses this exact
- *  code-then-type resolution to answer "which accounts constitute inventory" rather than
- *  re-deriving a second, potentially-disagreeing answer. */
-export const preferredAccountCodes: Record<InventoryAccountRole, string[]> = {
-  inventory: ["1300"],
-  grni: ["2200"],
-  cogs: ["5100"],
-  equity: ["3100", "3200"],
-};
-
-export const accountPreference: Record<InventoryAccountRole, string[]> = {
-  inventory: ["asset_current", "asset_non_current"],
-  grni: ["liability_current", "liability_payable"],
-  cogs: ["expense_direct_cost", "expense"],
-  equity: ["equity", "equity_unaffected"],
-};
-
 function roundCurrency(value: number) {
   return Number(value.toFixed(2));
 }
 
-export async function resolveAccount(tenantId: string, role: InventoryAccountRole) {
-  for (const code of preferredAccountCodes[role]) {
-    const account = await Account.findOne({ tenantId, code });
-    if (account) return account;
-  }
-
-  for (const account_type of accountPreference[role]) {
-    const account = await Account.findOne({ tenantId, account_type }).sort({
-      code: 1,
-    });
-    if (account) return account;
-  }
-
-  throw new Error(
-    `No ${role} account configured. Create one of: ${accountPreference[role].join(", ")}.`,
-  );
+function adjustmentQuantity(move: any) {
+  return (move.lines || []).reduce((sum: number, line: any) => sum + (Number(line.done || line.demand) || 0), 0);
 }
 
 function getMoveValue(move: any) {
@@ -110,48 +77,44 @@ export async function postStockMoveAccounting({
     throw new Error("Stock move valuation must be greater than zero before accounting can be created.");
   }
 
-  const inventoryAccount = await resolveAccount(tenantId, "inventory");
-  const grniAccount = await resolveAccount(tenantId, "grni");
-  const cogsAccount = await resolveAccount(tenantId, "cogs");
-  const equityAccount = await resolveAccount(tenantId, "equity");
+  if (move.moveType === "internal") {
+    const inventoryAccount = (await getRoleAccounts(tenantId, ["inventory"])).inventory;
+    return { totalValue, debitAccount: inventoryAccount.name, creditAccount: inventoryAccount.name };
+  }
+
+  // C-20 / D-10 (owner, 2026-11-09): receipts follow the Purchases lock, deliveries Sales, adjustments Accountant, checked
+  // on the date this journal gets (the move's effective date), before any role lookup or write.
+  await assertTransactionNotLocked(tenantId, stockMoveLockModule(move.moveType), move.effectiveDate || new Date());
+
+  // ACC-08: only the roles this move posts to. A count gain credits inventory_change (F11, owner 2026-12-06), not equity.
+  const gain = move.moveType === "adjustment" && adjustmentQuantity(move) >= 0;
+  const roles: AccountRoleId[] = ["inventory"];
+  if (!["outgoing", "adjustment"].includes(move.moveType)) roles.push("grni"); // receipts
+  if (move.moveType === "outgoing" || (move.moveType === "adjustment" && !gain)) roles.push("cogs");
+  if (gain) roles.push("inventory_change");
+  const accounts = await getRoleAccounts(tenantId, roles);
+  const inventoryAccount = accounts.inventory;
 
   let debitAccount = inventoryAccount;
-  let creditAccount = grniAccount;
+  let creditAccount = accounts.grni;
   let journalType: "purchase" | "sale" | "general" = "purchase";
 
   if (move.moveType === "outgoing") {
-    debitAccount = cogsAccount;
+    debitAccount = accounts.cogs;
     creditAccount = inventoryAccount;
     journalType = "sale";
   }
 
   if (move.moveType === "adjustment") {
-    const totalQuantity = (move.lines || []).reduce(
-      (sum: number, line: any) => sum + (Number(line.done || line.demand) || 0),
-      0,
-    );
-
-    if (totalQuantity < 0) {
-      debitAccount = cogsAccount;
+    if (!gain) {
+      debitAccount = accounts.cogs;
       creditAccount = inventoryAccount;
     } else {
       debitAccount = inventoryAccount;
-      creditAccount = equityAccount;
+      creditAccount = accounts.inventory_change;
     }
     journalType = "general";
   }
-
-  if (move.moveType === "internal") {
-    return {
-      totalValue,
-      debitAccount: inventoryAccount.name,
-      creditAccount: inventoryAccount.name,
-    };
-  }
-
-  // C-20 / D-10 (owner, 2026-11-09): receipts follow the Purchases lock, deliveries Sales, adjustments Accountant, checked
-  // on the date this journal gets (the move's effective date). Internal moves returned above and post no journal.
-  await assertTransactionNotLocked(tenantId, stockMoveLockModule(move.moveType), move.effectiveDate || new Date());
 
   const lineIds = [
     {

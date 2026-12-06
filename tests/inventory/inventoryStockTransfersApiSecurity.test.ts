@@ -130,6 +130,13 @@ vi.mock("@/models/inventory/StockTransfer", () => ({
   },
 }));
 
+// ACC-08: stock posting asks for account roles; same accounts the Account.findOne mock below used to return by code.
+vi.mock("@/lib/accounting/accountRoles", async () => (await import("../setup/mockAccountRoles")).mockAccountRoles({
+  inventory: { _id: "acc_inv", name: "Stock Valuation (Inventory Asset)", code: "1300" },
+  grni: { _id: "acc_grni", name: "Goods Received Not Invoiced (GRNI)", code: "2200" },
+  cogs: { _id: "acc_cogs", name: "Cost of Goods Sold (COGS)", code: "5100" },
+}));
+
 vi.mock("@/models/finance/Account", () => ({
   default: {
     findOne: mockAccountFindOne,

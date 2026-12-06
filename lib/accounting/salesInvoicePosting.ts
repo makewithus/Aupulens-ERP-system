@@ -1,18 +1,12 @@
 import type mongoose from "mongoose";
 import JournalEntry from "@/models/finance/JournalEntry";
-import Account from "@/models/finance/Account";
 import type { ISalesInvoice } from "@/models/sales/SalesInvoice";
 import { ensureChartOfAccounts } from "@/lib/accounting/coa-seeder";
 import { createPostedJournalEntry, type PostingTx } from "@/lib/accounting/posting";
 import { validateJournalLinesForPosting } from "@/lib/accounting/journal-validation";
 import { VOUCHER_TYPE, TRANSACTION_LOCK_MODULE } from "@/lib/constants/statuses";
 import { assertTransactionNotLocked } from "@/lib/accounting/transactionLock";
-
-const RECEIVABLE_CODE = "1200";
-const REVENUE_CODE = "4100";
-const GST_PAYABLE_CODE = "2160";
-const TCS_PAYABLE_CODE = "2170";
-const TDS_RECEIVABLE_CODE = "1210";
+import { getRoleAccounts, type AccountRoleId } from "@/lib/accounting/accountRoles";
 
 const POSTING_EPSILON = 0.005;
 
@@ -33,33 +27,9 @@ export interface SalesInvoiceSnapshot {
 
 const ZERO_SNAPSHOT: SalesInvoiceSnapshot = { taxableAmount: 0, totalTax: 0, tcsAmount: 0, tdsAmount: 0 };
 
-const ACCOUNT_CODE_LABELS: Record<string, string> = {
-  [RECEIVABLE_CODE]: "Accounts Receivable",
-  [REVENUE_CODE]: "Sales Revenue",
-  [GST_PAYABLE_CODE]: "GST Output Tax Payable",
-  [TCS_PAYABLE_CODE]: "TCS Payable",
-  [TDS_RECEIVABLE_CODE]: "TDS Receivable",
-};
-
-/**
- * Fetches every account this posting might need in one query instead of a
- * separate round-trip per code — this function runs on the hot path of
- * every invoice save, so 5 sequential DB calls here was real, measurable
- * latency added by Issue #9's GL posting work.
- */
-async function resolveAccountsByCode(tenantId: string, codes: string[]) {
-  const accounts = await Account.find({ tenantId, code: { $in: codes } });
-  const byCode = new Map(accounts.map((a) => [a.code, a]));
-  return (code: string) => {
-    const account = byCode.get(code);
-    if (!account) {
-      throw new Error(
-        `${ACCOUNT_CODE_LABELS[code] || code} account not found in Chart of Accounts. Configure it under Chart of Accounts before posting this invoice.`,
-      );
-    }
-    return account;
-  };
-}
+// ACC-08: GST output by head; gst_output holds legacy invoices whose tax was never split.
+const GST_LABELS = { gst_output: "GST", gst_output_cgst: "CGST", gst_output_sgst: "SGST", gst_output_igst: "IGST" } as const;
+type GstOutputRole = keyof typeof GST_LABELS;
 
 /**
  * Posts (or reclasses/reverses) the General Ledger impact of a Sales
@@ -114,12 +84,12 @@ export async function postSalesInvoiceJournal({
       return existing._id as mongoose.Types.ObjectId;
     }
   }
-  const taxParts = (snapshot: SalesInvoiceSnapshot) => ({
-    "2160": roundCurrency(snapshot.totalTax - (snapshot.cgst || 0) - (snapshot.sgst || 0) - (snapshot.igst || 0)),
-    "2161": snapshot.cgst || 0, "2162": snapshot.sgst || 0, "2163": snapshot.igst || 0,
+  const taxParts = (snapshot: SalesInvoiceSnapshot): Record<GstOutputRole, number> => ({
+    gst_output: roundCurrency(snapshot.totalTax - (snapshot.cgst || 0) - (snapshot.sgst || 0) - (snapshot.igst || 0)),
+    gst_output_cgst: snapshot.cgst || 0, gst_output_sgst: snapshot.sgst || 0, gst_output_igst: snapshot.igst || 0,
   });
   const nowTax = taxParts(current), oldTax = taxParts(previous);
-  const taxDeltas = Object.entries(nowTax).map(([code, amount]) => ({ code, amount: roundCurrency(amount - oldTax[code as keyof typeof oldTax]) }));
+  const taxDeltas = (Object.keys(nowTax) as GstOutputRole[]).map((role) => ({ role, amount: roundCurrency(nowTax[role] - oldTax[role]) }));
   const dRound = roundCurrency((current.roundOffAmount || 0) - (previous.roundOffAmount || 0));
   const dTaxable = roundCurrency(current.taxableAmount - previous.taxableAmount);
   const dTax = roundCurrency(current.totalTax - previous.totalTax);
@@ -159,34 +129,26 @@ export async function postSalesInvoiceJournal({
     });
   };
 
-  const neededCodes = [RECEIVABLE_CODE, REVENUE_CODE];
-  for (const d of taxDeltas) if (Math.abs(d.amount) >= POSTING_EPSILON) neededCodes.push(d.code);
-  if (Math.abs(dTcs) >= POSTING_EPSILON) neededCodes.push(TCS_PAYABLE_CODE);
-  if (Math.abs(dTds) >= POSTING_EPSILON) neededCodes.push(TDS_RECEIVABLE_CODE);
-  const resolveAccount = await resolveAccountsByCode(tenantId, neededCodes);
+  const neededRoles: AccountRoleId[] = ["ar_control", "default_revenue"];
+  for (const d of taxDeltas) if (Math.abs(d.amount) >= POSTING_EPSILON) neededRoles.push(d.role);
+  if (Math.abs(dTcs) >= POSTING_EPSILON) neededRoles.push("tcs_payable");
+  if (Math.abs(dTds) >= POSTING_EPSILON) neededRoles.push("tds_receivable");
+  const accounts = await getRoleAccounts(tenantId, neededRoles, { session: tx?.session });
 
-  const receivableAccount = resolveAccount(RECEIVABLE_CODE);
   const arDelta = roundCurrency(dTaxable + dTax + dTcs - dTds + dRound);
-  pushLine(receivableAccount._id, arDelta, narration);
+  pushLine(accounts.ar_control._id, arDelta, narration);
 
-  const revenueAccount = resolveAccount(REVENUE_CODE);
-  pushLine(revenueAccount._id, -dTaxable, narration);
-  pushLine(revenueAccount._id, -dRound, `Rounding — ${narration}`);
+  pushLine(accounts.default_revenue._id, -dTaxable, narration);
+  // Rounding stays on revenue as before; the `rounding` role (§67.8 619940) needs a rounding account in the chart (COA-05b).
+  pushLine(accounts.default_revenue._id, -dRound, `Rounding — ${narration}`);
 
   for (const d of taxDeltas) {
     if (Math.abs(d.amount) < POSTING_EPSILON) continue;
-    pushLine(resolveAccount(d.code)._id, -d.amount, `${({ "2160": "GST", "2161": "CGST", "2162": "SGST", "2163": "IGST" } as Record<string, string>)[d.code]} — ${narration}`);
+    pushLine(accounts[d.role]._id, -d.amount, `${GST_LABELS[d.role]} — ${narration}`);
   }
 
-  if (Math.abs(dTcs) >= POSTING_EPSILON) {
-    const tcsAccount = resolveAccount(TCS_PAYABLE_CODE);
-    pushLine(tcsAccount._id, -dTcs, `TCS collected — ${narration}`);
-  }
-
-  if (Math.abs(dTds) >= POSTING_EPSILON) {
-    const tdsAccount = resolveAccount(TDS_RECEIVABLE_CODE);
-    pushLine(tdsAccount._id, dTds, `TDS deducted — ${narration}`);
-  }
+  if (Math.abs(dTcs) >= POSTING_EPSILON) pushLine(accounts.tcs_payable._id, -dTcs, `TCS collected — ${narration}`);
+  if (Math.abs(dTds) >= POSTING_EPSILON) pushLine(accounts.tds_receivable._id, dTds, `TDS deducted — ${narration}`);
 
   const validationError = validateJournalLinesForPosting(lines);
   if (validationError) {

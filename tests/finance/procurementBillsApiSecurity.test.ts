@@ -106,6 +106,16 @@ vi.mock("@/models/inventory/Product", () => ({
   },
 }));
 
+// ACC-08: bill posting asks for account roles; same accounts the Account.findOne mock below used to return by code/type.
+vi.mock("@/lib/accounting/accountRoles", async () => (await import("../setup/mockAccountRoles")).mockAccountRoles({
+  gst_input_cgst: { _id: "acc_cgst", name: "Input CGST", code: "1221" },
+  gst_input_sgst: { _id: "acc_sgst", name: "Input SGST", code: "1222" },
+  gst_input_igst: { _id: "acc_igst", name: "Input IGST", code: "1223" },
+  ap_control: { _id: "acc_payable", name: "Accounts Payable" },
+  default_expense: { _id: "acc_expense", name: "Cost of Goods Sold" },
+  cash: { _id: "acc_bank", name: "HDFC Bank Operating" },
+}));
+
 vi.mock("@/models/finance/Account", () => ({
   default: {
     findOne: mockAccountFindOne,

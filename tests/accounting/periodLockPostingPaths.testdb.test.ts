@@ -308,22 +308,19 @@ describe.skipIf(!run)("period locks on posting paths (C-20)", () => {
       expect(await jeCount()).toBe(0);
     });
 
-    it("C-36: on the legacy chart only, approve and disburse create one Salary Payable without colliding with GRNI 2200", async () => {
+    it("C-36 / ACC-08: on the legacy chart only (no Salary Payable), approval is refused and creates no account; GRNI 2200 untouched", async () => {
+      // SUPERSEDED (2026-12-06, ACC-08 owner decision Q5): payroll used to create Salary Payable (Payroll-005) here.
       const payables = { tenantId: T, name: { $regex: /salary.*payable/i } };
       await Account.deleteMany(payables);
       expect(await Account.findOne({ tenantId: T, code: "2200" })).not.toBeNull(); // seeded GRNI
+      const accountsBefore = await Account.countDocuments({ tenantId: T });
       const p = await payroll("reviewed");
-      const approved = await patch(p._id, "approved");
-      expect(approved.status).toBe(200);
-      const created = await Account.find(payables).lean();
-      expect(created).toHaveLength(1);
-      expect((created[0] as any).code).toBe("Payroll-005");
-      const disbursed = await patch(p._id, "disbursed");
-      expect(disbursed.status).toBe(200);
-      expect(await Account.countDocuments(payables)).toBe(1); // disbursement reuses it
-      expect(await jeCount()).toBe(2);
+      const res = await patch(p._id, "approved");
+      expect(res.status).toBe(400);
+      expect((await res.json()).error).toMatch(/no Salary Payable account found \(account role "salary_payable"/);
+      expect(await Account.countDocuments({ tenantId: T })).toBe(accountsBefore);
+      expect(await jeCount()).toBe(0);
       expect(((await Account.findOne({ tenantId: T, code: "2200" }).lean()) as any).name).toMatch(/GRNI/);
-      await Account.deleteMany(payables);
     });
 
     it("approval still posts when only Sales is locked", async () => {

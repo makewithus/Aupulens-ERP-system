@@ -26,6 +26,11 @@ async function workspace(charts: { legacy?: boolean; feature?: boolean }) {
   const tenantId = `tenant-payroll-5100-${++n}`;
   if (charts.legacy) await ensureChartOfAccounts(tenantId, USER);
   if (charts.feature) await seedNewChartOfAccounts(tenantId, USER);
+  // ACC-08: payroll no longer creates Salary Payable; the legacy chart has none, so a legacy-only workspace gets one
+  // (as payroll's old C-36 fallback made it), and the salary_payable role finds it.
+  if (charts.legacy && !charts.feature) {
+    await Account.create({ tenantId, code: "Payroll-005", name: "Salary Payable", account_type: "liability_current", internal_group: "liability", createdBy: USER });
+  }
   vi.mocked(auth).mockResolvedValue({ user: { id: USER, tenantId, role: "admin" } } as any);
   return tenantId;
 }

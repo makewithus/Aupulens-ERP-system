@@ -6,6 +6,30 @@ const compat = new FlatCompat({
   baseDirectory: fileURLToPath(new URL(".", import.meta.url)),
 });
 
+// ACC-05 (PRD §66.3): one posting path. Journals are created and changed only through lib/accounting/
+// (createJournalEntry, updateJournalEntry), which run the posting guard.
+const JOURNAL_WRITE_BAN = {
+  selector:
+    "CallExpression[callee.object.name='JournalEntry'][callee.property.name=/^(create|insertMany|updateOne|updateMany|findOneAndUpdate|findByIdAndUpdate|replaceOne|bulkWrite)$/]",
+  message: "Write journals through lib/accounting/posting.ts (createJournalEntry / updateJournalEntry) so the posting guard runs.",
+};
+// ACC-08 (PRD §66.4, AT-21): posting code asks for an account role, never an account code.
+const ACCOUNT_CODE_BAN = {
+  // 4-digit legacy codes, 6-digit §67 codes, feature-chart "Payroll-NNN" codes ([0-9] avoids escaping in a selector).
+  selector: "Literal[value=/^([0-9][0-9][0-9][0-9]|[0-9][0-9][0-9][0-9][0-9][0-9]|Payroll-[0-9][0-9][0-9])$/]",
+  message: "No account code literals in posting code: use getRoleAccount(tenantId, role) from lib/accounting/accountRoles.ts.",
+};
+// Posting code outside lib/accounting/ (lib/accounting/** itself is covered below).
+const POSTING_FILES_OUTSIDE_LIB_ACCOUNTING = [
+  "app/api/finance/bills/**/*.ts",
+  "app/api/finance/expenses/**/*.ts",
+  "app/api/hr/payroll/**/*.ts",
+  "app/api/admin/fix-accounting/**/*.ts",
+  "app/api/inventory/stock-moves/**/*.ts",
+  "lib/aiRuntime/inventory/**/*.ts",
+  "lib/ai/erpAssistant.ts",
+];
+
 const eslintConfig = defineConfig([
   ...compat.extends("next/core-web-vitals", "next/typescript"),
   // Override default ignores of eslint-config-next.
@@ -18,20 +42,28 @@ const eslintConfig = defineConfig([
     "next-env.d.ts",
   ]),
   {
-    // ACC-05 (PRD §66.3): one posting path. Journals are created and changed only through lib/accounting/
-    // (createJournalEntry, updateJournalEntry), which run the posting guard.
     files: ["app/**/*.{ts,tsx}", "lib/**/*.{ts,tsx}"],
     ignores: ["lib/accounting/**"],
-    rules: {
-      "no-restricted-syntax": [
-        "error",
-        {
-          selector:
-            "CallExpression[callee.object.name='JournalEntry'][callee.property.name=/^(create|insertMany|updateOne|updateMany|findOneAndUpdate|findByIdAndUpdate|replaceOne|bulkWrite)$/]",
-          message: "Write journals through lib/accounting/posting.ts (createJournalEntry / updateJournalEntry) so the posting guard runs.",
-        },
-      ],
-    },
+    rules: { "no-restricted-syntax": ["error", JOURNAL_WRITE_BAN] },
+  },
+  {
+    // A later block replaces the rule's options, so these files carry both bans.
+    files: POSTING_FILES_OUTSIDE_LIB_ACCOUNTING,
+    rules: { "no-restricted-syntax": ["error", JOURNAL_WRITE_BAN, ACCOUNT_CODE_BAN] },
+  },
+  {
+    files: ["lib/accounting/**/*.ts"],
+    // Where account codes legitimately live: the old seeders, the class registry and code-block rules, the
+    // role table's transitional legacy lookups, and pack-chart loading.
+    ignores: [
+      "lib/accounting/coa-seeder.ts",
+      "lib/accounting/coa-feature-seeder.ts",
+      "lib/accounting/classes/**",
+      "lib/accounting/accountLifecycle.ts",
+      "lib/accounting/accountRoles.ts",
+      "lib/accounting/startingChart.ts",
+    ],
+    rules: { "no-restricted-syntax": ["error", ACCOUNT_CODE_BAN] },
   },
   {
     files: ["electron/**/*.js"],
