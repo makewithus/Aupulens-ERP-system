@@ -1,0 +1,51 @@
+{
+  "id": "in.coa.manufacturing",
+  "version": 1,
+  "add": [
+    {
+      "code": "114210",
+      "name": "Raw materials",
+      "accountClass": "inventory"
+    },
+    {
+      "code": "114220",
+      "name": "Work-in-progress",
+      "accountClass": "inventory"
+    },
+    {
+      "code": "114230",
+      "name": "Finished goods",
+      "accountClass": "inventory"
+    },
+    {
+      "code": "120410",
+      "name": "Plant and machinery",
+      "accountClass": "ppe"
+    },
+    {
+      "code": "120411",
+      "name": "Accumulated depreciation: plant and machinery",
+      "accountClass": "accumulated_depreciation"
+    },
+    {
+      "code": "510310",
+      "name": "Cost of materials consumed",
+      "accountClass": "material_cost"
+    },
+    {
+      "code": "510910",
+      "name": "Changes in inventories",
+      "accountClass": "inventory_change"
+    },
+    {
+      "code": "610420",
+      "name": "Consumable stores",
+      "accountClass": "other_expense"
+    },
+    {
+      "code": "212320",
+      "name": "Goods received not invoiced",
+      "accountClass": "accrued_expense"
+    }
+  ]
+}

@@ -1,0 +1,38 @@
+{
+  "id": "in.coa.ind-as",
+  "version": 1,
+  "add": [
+    {
+      "code": "120510",
+      "name": "Right-of-use assets",
+      "accountClass": "ppe",
+      "subtype": "ROU"
+    },
+    {
+      "code": "220210",
+      "name": "Lease liabilities",
+      "accountClass": "lease_liability"
+    },
+    {
+      "code": "820210",
+      "name": "Interest on lease liabilities",
+      "accountClass": "finance_cost"
+    },
+    {
+      "code": "318110",
+      "name": "OCI reserve",
+      "accountClass": "reserves",
+      "subtype": "OCI"
+    },
+    {
+      "code": "920110",
+      "name": "Remeasurement of defined benefit plans",
+      "accountClass": "oci_item"
+    },
+    {
+      "code": "920120",
+      "name": "Income tax on OCI items",
+      "accountClass": "oci_item"
+    }
+  ]
+}

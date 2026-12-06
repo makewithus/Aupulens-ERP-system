@@ -1,0 +1,34 @@
+{
+  "id": "in.coa.trading",
+  "version": 1,
+  "inactive": [
+    "410110"
+  ],
+  "add": [
+    {
+      "code": "114110",
+      "name": "Stock-in-trade",
+      "accountClass": "inventory"
+    },
+    {
+      "code": "510110",
+      "name": "Purchases of stock-in-trade",
+      "accountClass": "material_cost"
+    },
+    {
+      "code": "510210",
+      "name": "Freight inward",
+      "accountClass": "material_cost"
+    },
+    {
+      "code": "510910",
+      "name": "Changes in inventories",
+      "accountClass": "inventory_change"
+    },
+    {
+      "code": "212320",
+      "name": "Goods received not invoiced",
+      "accountClass": "accrued_expense"
+    }
+  ]
+}

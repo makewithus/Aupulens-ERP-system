@@ -1,0 +1,31 @@
+{
+  "id": "in.coa.saas",
+  "version": 1,
+  "add": [
+    {
+      "code": "410310",
+      "name": "Subscription revenue",
+      "accountClass": "revenue"
+    },
+    {
+      "code": "213120",
+      "name": "Deferred revenue",
+      "accountClass": "customer_advance"
+    },
+    {
+      "code": "113710",
+      "name": "Payment gateway clearing",
+      "accountClass": "other_receivable"
+    },
+    {
+      "code": "120310",
+      "name": "Capitalised software",
+      "accountClass": "intangible"
+    },
+    {
+      "code": "610110",
+      "name": "Cloud hosting",
+      "accountClass": "other_expense"
+    }
+  ]
+}

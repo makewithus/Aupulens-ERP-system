@@ -1,0 +1,26 @@
+{
+  "id": "in.coa.contractor",
+  "version": 1,
+  "add": [
+    {
+      "code": "113620",
+      "name": "Unbilled revenue",
+      "accountClass": "accrued_income"
+    },
+    {
+      "code": "113810",
+      "name": "Retention money receivable",
+      "accountClass": "other_receivable"
+    },
+    {
+      "code": "213130",
+      "name": "Mobilisation advances",
+      "accountClass": "customer_advance"
+    },
+    {
+      "code": "610760",
+      "name": "Subcontracting charges",
+      "accountClass": "other_expense"
+    }
+  ]
+}

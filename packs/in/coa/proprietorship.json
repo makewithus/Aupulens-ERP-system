@@ -1,0 +1,21 @@
+{
+  "id": "in.coa.proprietorship",
+  "version": 1,
+  "remove": [
+    "310110",
+    "319910",
+    "319920"
+  ],
+  "add": [
+    {
+      "code": "310210",
+      "name": "Capital account",
+      "accountClass": "share_capital"
+    },
+    {
+      "code": "310220",
+      "name": "Drawings",
+      "accountClass": "drawings"
+    }
+  ]
+}

@@ -50,6 +50,10 @@ export interface IAccount extends Document {
   // pickers (Payments "Deposit To", Journal Entries) can exclude them until
   // the tenant explicitly adds a real bank account of their own.
   isSystemSeeded?: boolean;
+  /** §67.2: seeded control or system account (name editable, class locked). Not isSystemSeeded or isLocked. */
+  isSystem?: boolean;
+  /** §67.2: where the account came from (seed, user, agent, migration...). */
+  provenance?: { source: string; confidence?: number; reason?: string };
 
   createdBy?: mongoose.Types.ObjectId;
   createdAt: Date;
@@ -136,6 +140,11 @@ const AccountSchema: Schema<IAccount> = new Schema(
     status: { type: String, default: "active" },
     watchlist: { type: Boolean, default: false },
     isSystemSeeded: { type: Boolean, default: false },
+    isSystem: { type: Boolean },
+    provenance: {
+      type: new Schema({ source: { type: String, required: true }, confidence: Number, reason: String }, { _id: false }),
+      default: undefined,
+    },
 
     createdBy: { type: Schema.Types.ObjectId, ref: "User" },
   },

@@ -1,0 +1,341 @@
+{
+  "id": "in.coa.base",
+  "version": 1,
+  "accounts": [
+    {
+      "code": "110110",
+      "name": "Cash in hand",
+      "accountClass": "cash"
+    },
+    {
+      "code": "110210",
+      "name": "Bank, current account",
+      "accountClass": "bank"
+    },
+    {
+      "code": "112110",
+      "name": "Trade receivables",
+      "accountClass": "trade_receivable"
+    },
+    {
+      "code": "112190",
+      "name": "Allowance for expected credit loss",
+      "accountClass": "ecl_allowance"
+    },
+    {
+      "code": "113110",
+      "name": "Prepaid expenses",
+      "accountClass": "prepaid"
+    },
+    {
+      "code": "113210",
+      "name": "GST input: CGST",
+      "accountClass": "tax_input"
+    },
+    {
+      "code": "113220",
+      "name": "GST input: SGST",
+      "accountClass": "tax_input"
+    },
+    {
+      "code": "113230",
+      "name": "GST input: IGST",
+      "accountClass": "tax_input"
+    },
+    {
+      "code": "113310",
+      "name": "TDS receivable",
+      "accountClass": "tax_input"
+    },
+    {
+      "code": "113320",
+      "name": "Advance income tax",
+      "accountClass": "tax_input"
+    },
+    {
+      "code": "113410",
+      "name": "Advances to suppliers",
+      "accountClass": "advance_to_supplier"
+    },
+    {
+      "code": "113510",
+      "name": "Employee advances",
+      "accountClass": "other_receivable"
+    },
+    {
+      "code": "113610",
+      "name": "Accrued income",
+      "accountClass": "accrued_income"
+    },
+    {
+      "code": "120110",
+      "name": "Computers",
+      "accountClass": "ppe"
+    },
+    {
+      "code": "120111",
+      "name": "Accumulated depreciation: computers",
+      "accountClass": "accumulated_depreciation"
+    },
+    {
+      "code": "120210",
+      "name": "Furniture and fixtures",
+      "accountClass": "ppe"
+    },
+    {
+      "code": "120211",
+      "name": "Accumulated depreciation: furniture and fixtures",
+      "accountClass": "accumulated_depreciation"
+    },
+    {
+      "code": "120220",
+      "name": "Office equipment",
+      "accountClass": "ppe"
+    },
+    {
+      "code": "120221",
+      "name": "Accumulated depreciation: office equipment",
+      "accountClass": "accumulated_depreciation"
+    },
+    {
+      "code": "121110",
+      "name": "Capital work-in-progress",
+      "accountClass": "cwip"
+    },
+    {
+      "code": "122110",
+      "name": "Security deposits",
+      "accountClass": "deposit"
+    },
+    {
+      "code": "124110",
+      "name": "Deferred tax assets (net)",
+      "accountClass": "deferred_tax_asset"
+    },
+    {
+      "code": "210110",
+      "name": "Trade payables",
+      "accountClass": "trade_payable"
+    },
+    {
+      "code": "211110",
+      "name": "TDS payable",
+      "accountClass": "tax_output"
+    },
+    {
+      "code": "211210",
+      "name": "GST output: CGST",
+      "accountClass": "tax_output"
+    },
+    {
+      "code": "211220",
+      "name": "GST output: SGST",
+      "accountClass": "tax_output"
+    },
+    {
+      "code": "211230",
+      "name": "GST output: IGST",
+      "accountClass": "tax_output"
+    },
+    {
+      "code": "211310",
+      "name": "GST payable under reverse charge",
+      "accountClass": "tax_output"
+    },
+    {
+      "code": "211410",
+      "name": "PF, ESI and professional tax payable",
+      "accountClass": "tax_output"
+    },
+    {
+      "code": "212110",
+      "name": "Salaries payable",
+      "accountClass": "employee_payable"
+    },
+    {
+      "code": "212310",
+      "name": "Accrued expenses",
+      "accountClass": "accrued_expense"
+    },
+    {
+      "code": "213110",
+      "name": "Customer advances",
+      "accountClass": "customer_advance"
+    },
+    {
+      "code": "214110",
+      "name": "Provision for income tax",
+      "accountClass": "provision"
+    },
+    {
+      "code": "215110",
+      "name": "Provision for gratuity and leave",
+      "accountClass": "provision"
+    },
+    {
+      "code": "220110",
+      "name": "Term loans",
+      "accountClass": "borrowing"
+    },
+    {
+      "code": "221110",
+      "name": "Deferred tax liabilities (net)",
+      "accountClass": "deferred_tax_liability"
+    },
+    {
+      "code": "310110",
+      "name": "Equity share capital",
+      "accountClass": "share_capital"
+    },
+    {
+      "code": "319910",
+      "name": "Retained earnings",
+      "accountClass": "retained_earnings"
+    },
+    {
+      "code": "319920",
+      "name": "Interim dividend",
+      "accountClass": "dividend"
+    },
+    {
+      "code": "410110",
+      "name": "Sale of services",
+      "accountClass": "revenue"
+    },
+    {
+      "code": "410210",
+      "name": "Sale of products",
+      "accountClass": "revenue"
+    },
+    {
+      "code": "420110",
+      "name": "Interest income",
+      "accountClass": "other_income"
+    },
+    {
+      "code": "420210",
+      "name": "Foreign exchange gain or loss",
+      "accountClass": "other_income"
+    },
+    {
+      "code": "610310",
+      "name": "Rent",
+      "accountClass": "other_expense"
+    },
+    {
+      "code": "610410",
+      "name": "Power and fuel",
+      "accountClass": "other_expense"
+    },
+    {
+      "code": "610510",
+      "name": "Repairs and maintenance",
+      "accountClass": "other_expense"
+    },
+    {
+      "code": "610520",
+      "name": "Office and administration",
+      "accountClass": "other_expense"
+    },
+    {
+      "code": "610530",
+      "name": "Marketing",
+      "accountClass": "other_expense"
+    },
+    {
+      "code": "610610",
+      "name": "Travel and conveyance",
+      "accountClass": "other_expense"
+    },
+    {
+      "code": "610720",
+      "name": "Professional and consulting fees",
+      "accountClass": "other_expense"
+    },
+    {
+      "code": "610740",
+      "name": "Auditor's remuneration",
+      "accountClass": "other_expense"
+    },
+    {
+      "code": "610810",
+      "name": "Recruitment",
+      "accountClass": "other_expense"
+    },
+    {
+      "code": "610910",
+      "name": "Software licences",
+      "accountClass": "other_expense"
+    },
+    {
+      "code": "611010",
+      "name": "Telephone and internet",
+      "accountClass": "other_expense"
+    },
+    {
+      "code": "611110",
+      "name": "Insurance",
+      "accountClass": "other_expense"
+    },
+    {
+      "code": "611310",
+      "name": "Bad debts written off",
+      "accountClass": "other_expense"
+    },
+    {
+      "code": "619930",
+      "name": "Bank charges",
+      "accountClass": "other_expense"
+    },
+    {
+      "code": "619940",
+      "name": "Rounding off",
+      "accountClass": "other_expense"
+    },
+    {
+      "code": "710110",
+      "name": "Salaries and wages",
+      "accountClass": "employee_cost"
+    },
+    {
+      "code": "710210",
+      "name": "Contribution to PF and ESI",
+      "accountClass": "employee_cost"
+    },
+    {
+      "code": "710310",
+      "name": "Staff welfare",
+      "accountClass": "employee_cost"
+    },
+    {
+      "code": "810110",
+      "name": "Depreciation",
+      "accountClass": "depreciation_expense"
+    },
+    {
+      "code": "820110",
+      "name": "Interest on borrowings",
+      "accountClass": "finance_cost"
+    },
+    {
+      "code": "910110",
+      "name": "Current tax",
+      "accountClass": "tax_expense"
+    },
+    {
+      "code": "910210",
+      "name": "Deferred tax",
+      "accountClass": "tax_expense"
+    },
+    {
+      "code": "999910",
+      "name": "Suspense",
+      "accountClass": "suspense"
+    },
+    {
+      "code": "999920",
+      "name": "Opening balance difference",
+      "accountClass": "opening_difference"
+    }
+  ]
+}
