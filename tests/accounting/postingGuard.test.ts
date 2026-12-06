@@ -65,7 +65,7 @@ describe("account class registry (ACC-01)", () => {
   it("P&L classes close at year end; balance-sheet classes carry forward or must be zero", () => {
     for (const id of ACCOUNT_CLASS_IDS) {
       const c = ACCOUNT_CLASSES[id];
-      if (c.element === "INCOME" || c.element === "EXPENSE") expect(c.yearEnd).toBe("CLOSE_TO_RETAINED_EARNINGS");
+      if (c.element === "INCOME" || c.element === "EXPENSE") expect(c.yearEnd).toBe(id === "oci_item" ? "CLOSE_TO_OCI_RESERVE" : "CLOSE_TO_RETAINED_EARNINGS");
       if (c.nature === "SYSTEM") expect(c.yearEnd).toBe("MUST_BE_ZERO");
     }
   });
@@ -230,5 +230,44 @@ describe("guardJournal acceptance tests AT-01..AT-10 (ACC-04)", () => {
 describe("registry completeness", () => {
   it("defines every class id exactly once", () => {
     expect(Object.keys(ACCOUNT_CLASSES).sort()).toEqual([...ACCOUNT_CLASS_IDS].sort());
+  });
+});
+
+describe("§67.10 decisions D2-D4", () => {
+  const extra = (...a: GuardAccount[]) => {
+    const c = ctx();
+    for (const x of a) (c.accounts as Map<string, GuardAccount>).set(x.id, x);
+    return c;
+  };
+
+  it("D2 payroll run lines to salaries payable need no employee; manual ones do", () => {
+    const c = extra(acc("Salaries payable", "employee_payable", { balanceMinor: 0 }));
+    const lines = [{ accountId: "Salary", debit: 50_000 }, { accountId: "Salaries payable", credit: 50_000 }];
+    expect(guardJournal({ ...manual(lines), origin: "payroll", payrollRunId: "PR-2026-11" }, c).ok).toBe(true);
+    expect(rules(guardJournal({ ...manual(lines), origin: "payroll" }, c)).hard).toContain("H-06");
+    const reimb = manual([{ accountId: "Rent", debit: 500 }, { accountId: "Salaries payable", credit: 500, isAdjustment: true, adjustmentReason: "reimbursement" }]);
+    expect(rules(guardJournal(reimb, c)).hard).toContain("H-06");
+  });
+
+  it("D3 rounding up to ₹1 passes; more is ROUNDING_OVER_CAP", () => {
+    const c = extra(acc("Round off", "other_expense", { roles: ["ROUNDING"] }));
+    const ok = guardJournal(manual([{ accountId: "Rent", debit: 99.5 }, { accountId: "Round off", debit: 0.5 }, { accountId: "HDFC", credit: 100 }]), c);
+    expect(ok.ok).toBe(true);
+    const over = guardJournal(manual([{ accountId: "Rent", debit: 98 }, { accountId: "Round off", debit: 2 }, { accountId: "HDFC", credit: 100 }]), c);
+    expect(over.violations.map((v) => v.code)).toContain("ROUNDING_OVER_CAP");
+  });
+
+  it("D4 GRNI takes only inventory receipts (credit) and the bill match (debit)", () => {
+    const c = extra(acc("GRNI", "accrued_expense", { roles: ["GRNI"] }), acc("Stock", "inventory", { balanceMinor: 0 }), acc("Vendor", "trade_payable"));
+    expect(guardJournal({ ...manual([{ accountId: "Stock", debit: 100 }, { accountId: "GRNI", credit: 100 }]), origin: "inventory" }, c).ok).toBe(true);
+    expect(guardJournal({ ...manual([{ accountId: "GRNI", debit: 100 }, { accountId: "Vendor", credit: 100, partyId: "v1" }]), origin: "purchase" }, c).ok).toBe(true);
+    expect(rules(guardJournal(manual([{ accountId: "GRNI", debit: 100 }, { accountId: "HDFC", credit: 100 }]), c)).hard).toContain("H-05");
+  });
+
+  it("D1 a manual dividend line needs the board resolution reference", () => {
+    const c = extra(acc("Interim dividend", "dividend", { balanceMinor: 0 }));
+    const lines = [{ accountId: "Interim dividend", debit: 1_00_000 }, { accountId: "HDFC", credit: 1_00_000 }];
+    expect(rules(guardJournal(manual(lines), c)).hard).toContain("H-05");
+    expect(guardJournal(manual([{ ...lines[0], reference: "BR/2026/07" }, lines[1]]), c).ok).toBe(true);
   });
 });

@@ -30,6 +30,8 @@ export interface GuardLine {
   dimensions?: Record<string, string | null | undefined>;
   isAdjustment?: boolean;
   adjustmentReason?: string | null;
+  /** Document reference a class may demand on manual lines (dividend: board resolution). */
+  reference?: string | null;
 }
 
 export interface GuardDraft {
@@ -37,6 +39,8 @@ export interface GuardDraft {
   origin: JournalOrigin;
   voucherType?: string | null; // journal | payment | receipt | contra | sales | purchase ...
   createdBy?: string | null;
+  /** Set by payroll runs; their employee_payable lines reconcile to the payroll register instead of naming employees (§67.10 D2). */
+  payrollRunId?: string | null;
   lines: GuardLine[];
   /** Soft-flag acknowledgements; valid only with a reason and from someone other than the creator. */
   acknowledgements?: { rule: SoftRuleId; reason: string; by: string }[];
@@ -53,6 +57,8 @@ export interface GuardAccount {
   balanceMinor?: number;
   /** Bank overdraft limit in minor units (positive number). Default 0. */
   overdraftLimitMinor?: number;
+  /** Account roles (ACC-08), e.g. ROUNDING, GRNI. */
+  roles?: string[];
 }
 
 export interface GuardContext {
@@ -74,6 +80,8 @@ export interface GuardContext {
 
 export interface RuleResult {
   rule: HardRuleId | SoftRuleId;
+  /** Specific error code where the spec names one (e.g. ROUNDING_OVER_CAP). */
+  code?: string;
   line?: number; // 1-based, as a person counts lines
   accountId?: string;
   message: string;
@@ -91,6 +99,8 @@ export interface GuardResult {
 }
 
 export const DEFAULT_CASH_LIMIT_MINOR = 2_00_000 * 100;
+/** §67.10 D3: a rounding line may absorb at most ₹1 per document. */
+export const ROUNDING_CAP_MINOR = 100;
 
 export const toMinor = (amount: number | null | undefined) => Math.round((Number(amount) || 0) * 100);
 
@@ -165,20 +175,31 @@ export function guardJournal(draft: GuardDraft, ctx: GuardContext): GuardResult 
       continue;
     }
 
-    // H-05 / H-11: who may post to this class.
-    const isManual = ADJUSTABLE_ORIGINS.has(draft.origin);
-    if (isManual) {
-      if (r.cls.manualPosting === "BLOCKED") {
-        hard({ rule: r.cls.nature === "SYSTEM" || r.acc.accountClass === "retained_earnings" || r.acc.accountClass === "accumulated_depreciation" ? "H-11" : "H-05", ...at, message: `${r.acc.name} (${r.cls.label}) takes no manual entries.`, fix: `It is posted by: ${r.cls.postedBy.join(", ")}.` });
-      } else if (r.cls.manualPosting === "ADJUSTMENT_ONLY" && !(r.line.isAdjustment && r.line.adjustmentReason?.trim())) {
-        hard({ rule: "H-05", ...at, message: `${r.acc.name} (${r.cls.label}) takes manual lines only as a tagged adjustment.`, fix: "Mark the line as an adjustment and give a reason, or post through the module that owns it." });
+    // D4: Goods received not invoiced takes only inventory receipts (credit) and the purchase bill match (debit);
+    // for a GRNI account this role rule replaces the class's origin list.
+    if (r.acc.roles?.includes("GRNI")) {
+      if (!((draft.origin === "inventory" && r.cr > 0) || (draft.origin === "purchase" && r.dr > 0))) {
+        hard({ rule: "H-05", ...at, message: `${r.acc.name} (goods received not invoiced) is posted only by inventory receipts and the bill match.`, fix: "Post the receipt in Inventory, or match the purchase bill to it." });
       }
-    } else if (!r.cls.postedBy.includes(draft.origin)) {
-      hard({ rule: r.cls.manualPosting === "BLOCKED" ? "H-11" : "H-05", ...at, message: `${r.acc.name} (${r.cls.label}) cannot be posted from ${draft.origin}.`, fix: `It is posted by: ${r.cls.postedBy.join(", ")}.` });
+    } else {
+      // H-05 / H-11: who may post to this class.
+      const isManual = ADJUSTABLE_ORIGINS.has(draft.origin);
+      if (isManual) {
+        if (r.cls.manualPosting === "BLOCKED") {
+          hard({ rule: r.cls.nature === "SYSTEM" || r.acc.accountClass === "retained_earnings" || r.acc.accountClass === "accumulated_depreciation" ? "H-11" : "H-05", ...at, message: `${r.acc.name} (${r.cls.label}) takes no manual entries.`, fix: `It is posted by: ${r.cls.postedBy.join(", ")}.` });
+        } else if (r.cls.manualPosting === "ADJUSTMENT_ONLY" && !(r.line.isAdjustment && r.line.adjustmentReason?.trim())) {
+          hard({ rule: "H-05", ...at, message: `${r.acc.name} (${r.cls.label}) takes manual lines only as a tagged adjustment.`, fix: "Mark the line as an adjustment and give a reason, or post through the module that owns it." });
+        } else if (r.cls.manualReference && !r.line.reference?.trim()) {
+          hard({ rule: "H-05", ...at, message: `${r.acc.name} needs a ${r.cls.manualReference} on manual lines.`, fix: `Enter the ${r.cls.manualReference}.` });
+        }
+      } else if (!r.cls.postedBy.includes(draft.origin)) {
+        hard({ rule: r.cls.manualPosting === "BLOCKED" ? "H-11" : "H-05", ...at, message: `${r.acc.name} (${r.cls.label}) cannot be posted from ${draft.origin}.`, fix: `It is posted by: ${r.cls.postedBy.join(", ")}.` });
+      }
     }
 
-    // H-06: party.
-    if (r.cls.partyRequired) {
+    // H-06: party. Payroll runs reconcile employee payables to the register instead (§67.10 D2).
+    const payrollRun = draft.origin === "payroll" && !!draft.payrollRunId && r.cls.partyRequired === "employee";
+    if (r.cls.partyRequired && !payrollRun) {
       const want = r.cls.partyRequired;
       if (!r.line.partyId) {
         hard({ rule: "H-06", ...at, message: `${r.acc.name} needs a ${want} on this line.`, fix: `Pick the ${want}${want === "vendor" ? ", or post through Vendor Bills" : want === "customer" ? ", or post through Invoices" : ""}.` });
@@ -199,6 +220,12 @@ export function guardJournal(draft: GuardDraft, ctx: GuardContext): GuardResult 
     hard({ rule: "H-03", message: `Debits (${(totalDr / 100).toFixed(2)}) and credits (${(totalCr / 100).toFixed(2)}) differ by ${(Math.abs(totalDr - totalCr) / 100).toFixed(2)}.`, fix: "Make total debits equal total credits." });
   } else if (totalDr === 0 && draft.lines.length > 0) {
     hard({ rule: "H-03", message: "The journal total is zero.", fix: "Enter the amounts." });
+  }
+
+  // D3: the rounding line absorbs at most ₹1 per document.
+  const rounding = resolved.filter((r) => r.acc?.roles?.includes("ROUNDING")).reduce((sum, r) => sum + r.dr - r.cr, 0);
+  if (Math.abs(rounding) > ROUNDING_CAP_MINOR) {
+    hard({ rule: "H-03", code: "ROUNDING_OVER_CAP", message: `Rounding of ${(Math.abs(rounding) / 100).toFixed(2)} is above the ₹1 limit per document.`, fix: "Correct the line amounts; rounding may only absorb up to ₹1." });
   }
 
   // H-10: one account debited and credited in the same journal, unless the lines differ in a dimension.

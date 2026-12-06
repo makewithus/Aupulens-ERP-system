@@ -28,7 +28,7 @@ export type JournalOrigin =
 /** ALLOWED: any manual line. ADJUSTMENT_ONLY: manual lines need isAdjustment + reason (+ party when required). BLOCKED: never manual. */
 export type ManualPosting = "ALLOWED" | "ADJUSTMENT_ONLY" | "BLOCKED";
 export type PartyType = "customer" | "vendor" | "employee" | "asset";
-export type YearEnd = "CARRY_FORWARD" | "CLOSE_TO_RETAINED_EARNINGS" | "CLOSE_TO_CAPITAL" | "MUST_BE_ZERO";
+export type YearEnd = "CARRY_FORWARD" | "CLOSE_TO_RETAINED_EARNINGS" | "CLOSE_TO_CAPITAL" | "CLOSE_TO_OCI_RESERVE" | "MUST_BE_ZERO";
 export type CashFlow = "CASH" | "OPERATING_WC" | "OPERATING_NONCASH" | "OPERATING" | "INVESTING" | "FINANCING" | "NONE";
 
 export type SoftRuleId = "S-01" | "S-02" | "S-03" | "S-04" | "S-05" | "S-06" | "S-07";
@@ -36,11 +36,11 @@ export type SoftRuleId = "S-01" | "S-02" | "S-03" | "S-04" | "S-05" | "S-06" | "
 export const ACCOUNT_CLASS_IDS = [
   "cash", "bank", "trade_receivable", "ecl_allowance", "advance_to_supplier", "prepaid", "accrued_income",
   "other_receivable", "tax_input", "inventory", "investment", "ppe", "accumulated_depreciation", "cwip",
-  "intangible", "deposit", "trade_payable", "customer_advance", "tax_output", "employee_payable",
-  "accrued_expense", "provision", "borrowing", "lease_liability", "share_capital", "reserves",
-  "retained_earnings", "drawings", "revenue", "other_income", "material_cost", "inventory_change",
+  "intangible", "deposit", "deferred_tax_asset", "trade_payable", "customer_advance", "tax_output", "employee_payable",
+  "accrued_expense", "provision", "borrowing", "lease_liability", "deferred_tax_liability", "share_capital", "reserves",
+  "retained_earnings", "drawings", "dividend", "revenue", "other_income", "material_cost", "inventory_change",
   "employee_cost", "finance_cost", "depreciation_expense", "other_expense", "tax_expense",
-  "exceptional_item", "suspense", "opening_difference",
+  "exceptional_item", "oci_item", "suspense", "opening_difference",
 ] as const;
 
 export type AccountClassId = (typeof ACCOUNT_CLASS_IDS)[number];
@@ -58,6 +58,8 @@ export interface AccountClassDef {
   postedBy: JournalOrigin[];
   manualPosting: ManualPosting;
   partyRequired: PartyType | null;
+  /** Manual lines must carry this reference (e.g. the board resolution for a dividend), checked under H-05. */
+  manualReference?: string;
   /** H-09 (cash never negative) vs S-07 (bank below overdraft limit). */
   balanceFloor: "ZERO" | "OVERDRAFT_LIMIT" | null;
   cashFlow: CashFlow;
@@ -86,20 +88,23 @@ const CLASS_LIST: AccountClassDef[] = [
   def("cwip", { label: "Capital work-in-progress", element: "ASSET", nature: "REAL", normalBalance: "DEBIT", codeBlocks: ["12"], postedBy: [...BS, "purchase", "fixed_asset", "inventory"], manualPosting: "ALLOWED", partyRequired: null, balanceFloor: null, cashFlow: "INVESTING", yearEnd: "CARRY_FORWARD" }),
   def("intangible", { label: "Intangible assets", element: "ASSET", nature: "REAL", normalBalance: "DEBIT", codeBlocks: ["12"], postedBy: [...BS, "fixed_asset", "purchase"], manualPosting: "ADJUSTMENT_ONLY", partyRequired: null, balanceFloor: null, cashFlow: "INVESTING", yearEnd: "CARRY_FORWARD" }),
   def("deposit", { label: "Deposits", element: "ASSET", nature: "PERSONAL", normalBalance: "DEBIT", codeBlocks: ["12"], postedBy: [...BS, "purchase", "banking"], manualPosting: "ALLOWED", partyRequired: null, balanceFloor: null, cashFlow: "INVESTING", yearEnd: "CARRY_FORWARD" }),
+  def("deferred_tax_asset", { label: "Deferred tax assets", element: "ASSET", nature: "REAL", normalBalance: "DEBIT", codeBlocks: ["12"], postedBy: [...BS, "close"], manualPosting: "ALLOWED", partyRequired: null, balanceFloor: null, cashFlow: "OPERATING_NONCASH", yearEnd: "CARRY_FORWARD" }),
   // ── Liabilities ──
   def("trade_payable", { label: "Trade payables", element: "LIABILITY", nature: "PERSONAL", normalBalance: "CREDIT", codeBlocks: ["21"], postedBy: [...BS, "purchase"], manualPosting: "ADJUSTMENT_ONLY", partyRequired: "vendor", balanceFloor: null, cashFlow: "OPERATING_WC", yearEnd: "CARRY_FORWARD" }),
   def("customer_advance", { label: "Advances from customers (contract liabilities)", element: "LIABILITY", nature: "PERSONAL", normalBalance: "CREDIT", codeBlocks: ["21"], postedBy: [...BS, "sales"], manualPosting: "ADJUSTMENT_ONLY", partyRequired: "customer", balanceFloor: null, cashFlow: "OPERATING_WC", yearEnd: "CARRY_FORWARD" }),
   def("tax_output", { label: "Tax output (GST output, TDS/TCS payable)", element: "LIABILITY", nature: "PERSONAL", normalBalance: "CREDIT", codeBlocks: ["21"], postedBy: [...BS, "sales", "purchase", "payroll", "tax"], manualPosting: "ADJUSTMENT_ONLY", partyRequired: null, balanceFloor: null, cashFlow: "OPERATING_WC", yearEnd: "CARRY_FORWARD" }),
-  def("employee_payable", { label: "Employee payables", element: "LIABILITY", nature: "PERSONAL", normalBalance: "CREDIT", codeBlocks: ["21"], postedBy: [...BS, "payroll"], manualPosting: "ADJUSTMENT_ONLY", partyRequired: null, balanceFloor: null, cashFlow: "OPERATING_WC", yearEnd: "CARRY_FORWARD" }),
+  def("employee_payable", { label: "Employee payables", element: "LIABILITY", nature: "PERSONAL", normalBalance: "CREDIT", codeBlocks: ["21"], postedBy: [...BS, "payroll"], manualPosting: "ADJUSTMENT_ONLY", partyRequired: "employee", balanceFloor: null, cashFlow: "OPERATING_WC", yearEnd: "CARRY_FORWARD" }),
   def("accrued_expense", { label: "Accrued expenses", element: "LIABILITY", nature: "PERSONAL", normalBalance: "CREDIT", codeBlocks: ["21"], postedBy: [...BS, "purchase", "close"], manualPosting: "ALLOWED", partyRequired: null, balanceFloor: null, cashFlow: "OPERATING_WC", yearEnd: "CARRY_FORWARD" }),
   def("provision", { label: "Provisions", element: "LIABILITY", nature: "PERSONAL", normalBalance: "CREDIT", codeBlocks: ["21", "22"], postedBy: [...BS, "close", "payroll"], manualPosting: "ALLOWED", partyRequired: null, balanceFloor: null, cashFlow: "OPERATING_NONCASH", yearEnd: "CARRY_FORWARD" }),
   def("borrowing", { label: "Borrowings", element: "LIABILITY", nature: "PERSONAL", normalBalance: "CREDIT", codeBlocks: ["21", "22"], postedBy: [...BS, "banking"], manualPosting: "ALLOWED", partyRequired: null, balanceFloor: null, cashFlow: "FINANCING", yearEnd: "CARRY_FORWARD" }),
   def("lease_liability", { label: "Lease liabilities", element: "LIABILITY", nature: "PERSONAL", normalBalance: "CREDIT", codeBlocks: ["21", "22"], postedBy: [...BS, "close"], manualPosting: "ALLOWED", partyRequired: null, balanceFloor: null, cashFlow: "FINANCING", yearEnd: "CARRY_FORWARD" }),
+  def("deferred_tax_liability", { label: "Deferred tax liabilities", element: "LIABILITY", nature: "PERSONAL", normalBalance: "CREDIT", codeBlocks: ["22"], postedBy: [...BS, "close"], manualPosting: "ALLOWED", partyRequired: null, balanceFloor: null, cashFlow: "OPERATING_NONCASH", yearEnd: "CARRY_FORWARD" }),
   // ── Equity ──
   def("share_capital", { label: "Share capital / owner's capital", element: "EQUITY", nature: "PERSONAL", normalBalance: "CREDIT", codeBlocks: ["31"], postedBy: [...BS, "close"], manualPosting: "ALLOWED", partyRequired: null, balanceFloor: null, cashFlow: "FINANCING", yearEnd: "CARRY_FORWARD" }),
   def("reserves", { label: "Reserves", element: "EQUITY", nature: "PERSONAL", normalBalance: "CREDIT", codeBlocks: ["31"], postedBy: [...BS], manualPosting: "ALLOWED", partyRequired: null, balanceFloor: null, cashFlow: "FINANCING", yearEnd: "CARRY_FORWARD" }),
   def("retained_earnings", { label: "Retained earnings", element: "EQUITY", nature: "PERSONAL", normalBalance: "CREDIT", codeBlocks: ["31"], postedBy: [...BS, "close"], manualPosting: "BLOCKED", partyRequired: null, balanceFloor: null, cashFlow: "NONE", yearEnd: "CARRY_FORWARD" }),
   def("drawings", { label: "Drawings", element: "EQUITY", nature: "PERSONAL", normalBalance: "DEBIT", contraOf: "share_capital", codeBlocks: ["31"], postedBy: [...BS, "banking", "close"], manualPosting: "ALLOWED", partyRequired: null, balanceFloor: null, cashFlow: "FINANCING", yearEnd: "CLOSE_TO_CAPITAL" }),
+  def("dividend", { label: "Dividends", element: "EQUITY", nature: "PERSONAL", normalBalance: "DEBIT", contraOf: "retained_earnings", codeBlocks: ["31"], postedBy: [...BS, "banking", "close"], manualPosting: "ALLOWED", manualReference: "board resolution reference", partyRequired: null, balanceFloor: null, cashFlow: "FINANCING", yearEnd: "CLOSE_TO_RETAINED_EARNINGS" }),
   // ── Income ──
   def("revenue", { label: "Revenue from operations", element: "INCOME", nature: "NOMINAL", normalBalance: "CREDIT", codeBlocks: ["41"], postedBy: ["sales", "close"], manualPosting: "ALLOWED", partyRequired: null, balanceFloor: null, cashFlow: "OPERATING", yearEnd: "CLOSE_TO_RETAINED_EARNINGS" }),
   def("other_income", { label: "Other income", element: "INCOME", nature: "NOMINAL", normalBalance: "CREDIT", codeBlocks: ["42"], postedBy: ["sales", "banking", "fixed_asset", "close"], manualPosting: "ALLOWED", partyRequired: null, balanceFloor: null, cashFlow: "OPERATING", yearEnd: "CLOSE_TO_RETAINED_EARNINGS" }),
@@ -112,6 +117,8 @@ const CLASS_LIST: AccountClassDef[] = [
   def("other_expense", { label: "Other expenses", element: "EXPENSE", nature: "NOMINAL", normalBalance: "DEBIT", codeBlocks: ["61"], postedBy: ["purchase", "banking", "close", "payroll"], manualPosting: "ALLOWED", partyRequired: null, balanceFloor: null, cashFlow: "OPERATING", yearEnd: "CLOSE_TO_RETAINED_EARNINGS" }),
   def("tax_expense", { label: "Tax expense", element: "EXPENSE", nature: "NOMINAL", normalBalance: "DEBIT", codeBlocks: ["91"], postedBy: ["close", "tax"], manualPosting: "ALLOWED", partyRequired: null, balanceFloor: null, cashFlow: "OPERATING", yearEnd: "CLOSE_TO_RETAINED_EARNINGS" }),
   def("exceptional_item", { label: "Exceptional items", element: "EXPENSE", nature: "NOMINAL", normalBalance: "EITHER", codeBlocks: ["61"], postedBy: ["close"], manualPosting: "ALLOWED", partyRequired: null, balanceFloor: null, cashFlow: "OPERATING", yearEnd: "CLOSE_TO_RETAINED_EARNINGS" }),
+  // Ind AS only (§67.10 D1): other comprehensive income, shown below profit, closes to the OCI reserve.
+  def("oci_item", { label: "Other comprehensive income", element: "INCOME", nature: "NOMINAL", normalBalance: "EITHER", codeBlocks: ["92"], postedBy: ["close", "payroll"], manualPosting: "ALLOWED", partyRequired: null, balanceFloor: null, cashFlow: "NONE", yearEnd: "CLOSE_TO_OCI_RESERVE" }),
   // ── System ──
   def("suspense", { label: "Suspense", element: "LIABILITY", nature: "SYSTEM", normalBalance: "CREDIT", codeBlocks: ["99"], postedBy: ["system"], manualPosting: "BLOCKED", partyRequired: null, balanceFloor: null, cashFlow: "NONE", yearEnd: "MUST_BE_ZERO" }),
   def("opening_difference", { label: "Opening balance difference", element: "EQUITY", nature: "SYSTEM", normalBalance: "CREDIT", codeBlocks: ["99"], postedBy: ["opening"], manualPosting: "BLOCKED", partyRequired: null, balanceFloor: null, cashFlow: "NONE", yearEnd: "MUST_BE_ZERO" }),
@@ -166,7 +173,7 @@ export function inferLegacyAccountClass(a: {
 
   switch (a.segment) {
     case "Cash and cash equivalents": return cashOrBank();
-    case "Equity": return has(/drawing|dividends paid/) ? "drawings" : has(/retained/) ? "retained_earnings" : "share_capital";
+    case "Equity": return has(/dividend/) ? "dividend" : has(/drawing/) ? "drawings" : has(/retained/) ? "retained_earnings" : "share_capital";
     case "Income": return "revenue";
     case "Other Income": return "other_income";
     case "Cost Of Goods Sold": return "material_cost";
@@ -174,7 +181,7 @@ export function inferLegacyAccountClass(a: {
     case "Other Expense": return expenseByName(has);
     case "Fixed Asset": return has(/intangible|goodwill|patent|trademark|software/) ? "intangible" : has(/accum|depreciation/) ? "accumulated_depreciation" : "ppe";
     case "Non Current Asset":
-    case "Other Asset": return "deposit";
+    case "Other Asset": return has(/deferred tax/) ? "deferred_tax_asset" : "deposit";
     case "Other Current Asset":
       if (has(/receivable/) && !has(/tds|tax/)) return "trade_receivable";
       if (has(/gst|tds|tcs|tax/)) return "tax_input";
@@ -191,7 +198,7 @@ export function inferLegacyAccountClass(a: {
       if (has(/opening balance/)) return "opening_difference";
       return "accrued_expense";
     case "Non Current Liability":
-    case "Other Liability": return has(/deferred tax/) ? "provision" : "borrowing";
+    case "Other Liability": return has(/deferred tax/) ? "deferred_tax_liability" : "borrowing";
   }
   return null;
 }

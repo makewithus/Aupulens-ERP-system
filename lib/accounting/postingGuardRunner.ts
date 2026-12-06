@@ -98,6 +98,8 @@ export async function loadGuardContext(
       active: a.isActive !== false && (a.status ?? "active") === "active",
       balanceMinor: balances.get(id) ?? 0,
       overdraftLimitMinor: typeof a.overdraftLimit === "number" ? toMinor(a.overdraftLimit) : 0,
+      roles: a.roles, // account roles arrive with ACC-08
+
     });
   }
 
@@ -121,6 +123,7 @@ export function toGuardLines(lines: any[]): GuardDraft["lines"] {
     dimensions: l.dimensions,
     isAdjustment: l.isAdjustment,
     adjustmentReason: l.adjustmentReason,
+    reference: l.reference,
   }));
 }
 

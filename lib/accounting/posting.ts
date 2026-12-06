@@ -46,6 +46,8 @@ export type JournalPostingInput = {
   createdBy?: string | mongoose.Types.ObjectId;
   /** Which service posts this journal; drives the posting guard (§66.3 H-05). Inferred from the voucher type when omitted. */
   origin?: JournalOrigin;
+  /** Payroll run that produced this journal (§67.10 D2). */
+  payrollRunId?: string;
 };
 
 /** C-21: an open transaction. Writes join `session`; post-commit side effects (events) queue in `afterCommit`. */
@@ -169,6 +171,7 @@ export async function buildJournalEntryPayload(input: JournalPostingInput, sessi
           origin,
           voucherType: input.voucherType,
           createdBy: input.createdBy ? String(input.createdBy) : null,
+          payrollRunId: input.payrollRunId,
           lines: toGuardLines(lineIds),
         },
         { session, journalName: name },
