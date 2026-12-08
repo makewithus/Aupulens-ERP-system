@@ -2367,6 +2367,8 @@ export const PLATFORM_ALERT_TYPE = {
   MASS_DATA_EXPORT: "mass_data_export",
   // Platform SaaS billing: a renewal charge failed and the subscription entered grace.
   PAYMENT_FAILURE: "payment_failure",
+  // ACC-11: nightly reconciliation detected journal_entries != journal_lines != ledger_balances.
+  LEDGER_RECONCILIATION_MISMATCH: "ledger_reconciliation_mismatch",
 } as const;
 export const PLATFORM_ALERT_TYPE_VALUES = Object.values(PLATFORM_ALERT_TYPE);
 export type PlatformAlertType = (typeof PLATFORM_ALERT_TYPE)[keyof typeof PLATFORM_ALERT_TYPE];

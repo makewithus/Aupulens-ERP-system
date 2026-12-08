@@ -38,7 +38,7 @@ export async function getAlertConfig(): Promise<IPlatformAlertConfig> {
  *  type + dedupe key already exists — a sustained condition (a login spike
  *  that keeps producing failures) raises exactly one alert, not one per
  *  occurrence, until it's resolved. */
-async function hasUnresolvedAlert(alertType: string, dedupeKey: string): Promise<boolean> {
+export async function hasUnresolvedAlert(alertType: string, dedupeKey: string): Promise<boolean> {
   const existing = await PlatformAlert.findOne({
     alertType,
     resolvedAt: { $exists: false },

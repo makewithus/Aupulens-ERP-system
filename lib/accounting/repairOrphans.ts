@@ -17,6 +17,7 @@ import { findRoleAccount } from "@/lib/accounting/accountRoles";
 import { SUSPENSE_CODE } from "@/lib/accounting/classes/m1Targets";
 import { runFinancialTransaction } from "@/lib/accounting/financialTransaction";
 import { checkLedgerInvariants, type InvariantReport } from "@/lib/accounting/invariants";
+import { rebuildLedgerStore } from "@/lib/accounting/ledgerStore";
 
 export interface OrphanLineDetail {
   journalEntryId: string;
@@ -314,6 +315,10 @@ export async function repairOrphanJournalLines(
       );
       repairedLines += indices.length;
       modifiedEntries += 1;
+    }
+
+    if (repairedLines > 0) {
+      await rebuildLedgerStore(tenantId, { session });
     }
 
     return {

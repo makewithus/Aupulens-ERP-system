@@ -27,6 +27,7 @@ import { checkAiCostSpike } from "@/lib/platform/alerts/conditions";
 import MigrationBatch from "@/models/admin/MigrationBatch";
 import { processMigrationWorker } from "@/lib/migration/worker";
 import { runScheduledBillingOperations } from "@/lib/platform/billing/scheduledWorker";
+import { runLedgerReconcileJob } from "@/jobs/ledgerReconcile";
 
 export interface JobDefinition {
   jobId: string;
@@ -395,6 +396,16 @@ export const JOB_REGISTRY: JobDefinition[] = [
       // Throw so the runner records an error run and raises the usual failure alert.
       if (result.errors.length > 0) throw new Error(result.errors.join("; "));
       return { ...result };
+    },
+  },
+  {
+    jobId: "ledger-reconcile",
+    description: "Reconcile posted JournalEntry rows, journal_lines, and ledger_balances per tenant and alert on any discrepancy.",
+    owner: "finance",
+    scheduleLabel: "daily at 02:00 UTC",
+    intervalMinutes: 24 * 60,
+    handler: async () => {
+      return runLedgerReconcileJob();
     },
   },
 ];
