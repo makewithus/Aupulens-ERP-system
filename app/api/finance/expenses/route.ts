@@ -40,7 +40,7 @@ export async function GET(req: NextRequest) {
 
     const query = Expense.find(filter)
           .populate("employeeId", "name image")
-          .populate("accountId", "name code")
+          .populate("accountId", "name code accountName accountCode")
           .populate({
             path: "chatter.authorId",
             select: "name image",

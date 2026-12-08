@@ -3,7 +3,9 @@ import { requireTenantId } from "@/lib/auth/requireTenantId";
 import { auth } from "@/auth";
 import connectDB from "@/lib/db";
 import Account from "@/models/finance/Account";
-import { assertIdentityChangeAllowed, requestedClass } from "@/lib/accounting/accountLifecycle";
+import { assertCodeInRange, assertCodeUniqueAcrossFields, assertIdentityChangeAllowed, requestedClass } from "@/lib/accounting/accountLifecycle";
+import { inferAccountClass } from "@/lib/accounting/classes/inferFromLegacy";
+import { isAccountClassId } from "@/lib/accounting/classes/registry";
 import AccountType from "@/models/finance/AccountType";
 import * as xlsx from "xlsx";
 import { validateSpreadsheetFile } from "@/lib/utils/fileValidation";
@@ -50,28 +52,38 @@ export async function POST(request: Request) {
 
     for (let i = 0; i < rawData.length; i++) {
       const row = rawData[i];
-      const accountName = row[mapping.accountName];
-      const accountCode = row[mapping.accountCode];
-      const typeName = row[mapping.accountType];
+      const rawName = row[mapping.accountName];
+      const rawCode = row[mapping.accountCode];
+      const rawTypeOrClass = row[mapping.accountType];
       const description = row[mapping.description];
 
-      if (!accountName || !typeName) {
-        errors.push(`Row ${i + 2}: Missing required fields (Account Name or Account Type)`);
+      if (!rawName || !rawTypeOrClass) {
+        errors.push(`Row ${i + 2}: Missing required fields (Account Name or Account Type/Class)`);
         continue;
       }
 
-      const accountTypeId = typeMap.get(String(typeName).trim().toLowerCase());
-      if (!accountTypeId) {
-        errors.push(`Row ${i + 2}: Account Type '${typeName}' not found in system`);
+      const trimmedName = String(rawName).trim();
+      const trimmedCode = rawCode ? String(rawCode).trim() : undefined;
+      const typeOrClassStr = String(rawTypeOrClass).trim();
+      const accountTypeId = typeMap.get(typeOrClassStr.toLowerCase());
+      const explicitClass = isAccountClassId(typeOrClassStr)
+        ? typeOrClassStr
+        : !accountTypeId
+          ? inferAccountClass({ typeName: typeOrClassStr, name: trimmedName })?.accountClass
+          : undefined;
+
+      if (!accountTypeId && !explicitClass) {
+        errors.push(`Row ${i + 2}: Account Type/Class '${rawTypeOrClass}' not found in system`);
         continue;
       }
 
       const existingAccount = await Account.findOne({
         tenantId,
         $or: [
-          { accountName: String(accountName).trim() },
-          ...(accountCode ? [{ accountCode: String(accountCode).trim() }] : [])
-        ]
+          { accountName: trimmedName },
+          { name: trimmedName },
+          ...(trimmedCode ? [{ accountCode: trimmedCode }, { code: trimmedCode }] : []),
+        ],
       });
 
       if (existingAccount) {
@@ -80,24 +92,32 @@ export async function POST(request: Request) {
           continue;
         } else if (duplicateHandling === "overwrite") {
           if (existingAccount.isLocked) {
-            errors.push(`Row ${i + 2}: Cannot overwrite locked system account '${accountName}'`);
+            errors.push(`Row ${i + 2}: Cannot overwrite locked system account '${trimmedName}'`);
             skipped++;
             continue;
           }
           // ACC-03: a new type may change the class, which is fixed once the account has postings.
           try {
-            const next = await requestedClass(tenantId, { accountType: accountTypeId, name: String(accountName).trim() });
+            const next = await requestedClass(tenantId, {
+              accountClass: explicitClass,
+              accountType: accountTypeId,
+              name: trimmedName,
+            });
             if (next.accountClass !== existingAccount.accountClass) {
               await assertIdentityChangeAllowed(tenantId, existingAccount, "class");
               existingAccount.accountClass = next.accountClass;
               existingAccount.classSource = next.classSource;
             }
-            const newCode = accountCode ? String(accountCode).trim() : undefined;
-            if (newCode && newCode !== existingAccount.accountCode) await assertIdentityChangeAllowed(tenantId, existingAccount, "code");
+            if (trimmedCode && trimmedCode !== (existingAccount.accountCode ?? existingAccount.code)) {
+              await assertIdentityChangeAllowed(tenantId, existingAccount, "code");
+              assertCodeInRange(next.accountClass, trimmedCode);
+              await assertCodeUniqueAcrossFields(tenantId, trimmedCode, existingAccount._id);
+            }
             existingAccount.set({
-              accountName: String(accountName).trim(),
-              ...(newCode ? { accountCode: newCode } : {}),
-              accountType: accountTypeId,
+              accountName: trimmedName,
+              name: trimmedName,
+              ...(trimmedCode ? { accountCode: trimmedCode, code: trimmedCode } : {}),
+              ...(accountTypeId ? { accountType: accountTypeId } : {}),
               description: description ? String(description) : undefined,
             });
             await existingAccount.save();
@@ -112,11 +132,22 @@ export async function POST(request: Request) {
       }
 
       try {
+        const cls = await requestedClass(tenantId, {
+          accountClass: explicitClass,
+          accountType: accountTypeId,
+          name: trimmedName,
+        });
+        assertCodeInRange(cls.accountClass, trimmedCode);
+        await assertCodeUniqueAcrossFields(tenantId, trimmedCode);
         await Account.create({
           tenantId,
-          accountName: String(accountName).trim(),
-          accountCode: accountCode ? String(accountCode).trim() : undefined,
-          accountType: accountTypeId,
+          accountName: trimmedName,
+          name: trimmedName,
+          accountCode: trimmedCode,
+          code: trimmedCode,
+          accountClass: cls.accountClass,
+          classSource: cls.classSource,
+          ...(accountTypeId ? { accountType: accountTypeId } : {}),
           description: description ? String(description) : undefined,
           isLocked: false,
           isActive: true,

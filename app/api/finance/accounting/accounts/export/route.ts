@@ -23,7 +23,7 @@ export async function POST(request: Request) {
 
     const accounts = await Account.find(query)
       .populate("accountType", "name segment")
-      .sort({ accountName: 1 });
+      .sort({ accountCode: 1, code: 1, accountName: 1, name: 1 });
 
     const csvData = [
       ["Account Name", "Account Code", "Account Type", "Segment", "Description", "Status"]
@@ -31,10 +31,10 @@ export async function POST(request: Request) {
 
     for (const acc of accounts) {
       csvData.push([
-        acc.accountName || "",
-        acc.accountCode || "",
-        (acc.accountType as any)?.name || "",
-        (acc.accountType as any)?.segment || "",
+        acc.accountName || acc.name || "",
+        acc.accountCode || acc.code || "",
+        (acc.accountType as any)?.name || acc.accountClass || "",
+        (acc.accountType as any)?.segment || acc.element || "",
         acc.description || "",
         acc.isActive ? "Active" : "Inactive"
       ]);

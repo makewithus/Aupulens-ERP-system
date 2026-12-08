@@ -29,7 +29,7 @@ export async function GET(
 
     const expense = await Expense.findOne({ _id: id, tenantId })
           .populate("employeeId", "name image")
-          .populate("accountId", "name code")
+          .populate("accountId", "name code accountName accountCode")
           .populate({
             path: "chatter.authorId",
             select: "name image",

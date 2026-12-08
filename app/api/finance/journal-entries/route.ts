@@ -70,7 +70,7 @@ export async function GET(req: NextRequest) {
         .sort({ createdAt: -1 })
         .skip(skip)
         .limit(limit)
-        .populate("lineIds.accountId", "code name account_type")
+        .populate("lineIds.accountId", "code name accountCode accountName account_type accountClass")
         .populate("lineIds.partnerId", "header.name contact_details.email")
         .lean(),
     ]);
