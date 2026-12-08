@@ -4,6 +4,8 @@
  */
 import { describe, it, expect } from "vitest";
 import { classifyAccounts, type AccountInput, type AccountUsage } from "@/lib/accounting/classifyAccounts";
+import { PAYROLL_NAME_MAP, SEEDER_ALIASES } from "@/lib/accounting/classes/m1Targets";
+import { IN_COA_PACK, inStartingChart } from "@/lib/accounting/startingChart";
 import { refuseUnsafeRun } from "../../scripts/accounting/classify-accounts";
 
 const usage = (entries: Record<string, Partial<AccountUsage>>) =>
@@ -22,15 +24,15 @@ describe("class proposals", () => {
       { id: "grp", code: "1299", name: "Old thing", internal_group: "asset", parentCode: "1000" },
       { id: "none", code: "9999", name: "Mystery" },
     ]);
-    expect(row(r, "assets")).toMatchObject({ proposedClass: "group", confidence: 0.9, action: "classify" });
-    expect(row(r, "ar")).toMatchObject({ proposedClass: "trade_receivable", confidence: 0.95, action: "classify" });
-    expect(row(r, "tds")).toMatchObject({ proposedClass: "tax_input", confidence: 0.9, action: "classify" });
+    expect(row(r, "assets")).toMatchObject({ proposedClass: "group", proposedCode: null, confidence: 0.9, action: "classify" });
+    expect(row(r, "ar")).toMatchObject({ proposedClass: "trade_receivable", proposedCode: "112110", confidence: 0.95, action: "merge" });
+    expect(row(r, "tds")).toMatchObject({ proposedClass: "tax_input", proposedCode: "113310", confidence: 0.9, action: "merge" });
     expect(row(r, "misc")).toMatchObject({ proposedClass: "other_receivable", confidence: 0.7, action: "review" });
     expect(row(r, "grp")).toMatchObject({ proposedClass: "other_receivable", confidence: 0.5, action: "review" });
-    expect(row(r, "none")).toMatchObject({ proposedClass: null, confidence: 0, action: "review" });
-    expect(row(r, "none").flags).toContain("cannot infer a class: a person must choose");
-    expect(r.summary).toMatchObject({ accounts: 6, classify: 3, review: 3, unclassifiable: 1 });
-    expect(r).toMatchObject({ mode: "dry-run", codes: "pending D10" });
+    expect(row(r, "none")).toMatchObject({ proposedClass: null, proposedCode: "999910", confidence: 0, action: "review" });
+    expect(row(r, "none").flags).toContain("unclassifiable: route to Suspense 999910 with controller alert (no guessing)");
+    expect(r.summary).toMatchObject({ accounts: 6, keep: 0, classify: 1, merge: 2, review: 3, unclassifiable: 1, suspenseRouted: 1 });
+    expect(r).toMatchObject({ mode: "dry-run", codes: "m1-dry-run" });
   });
 
   it("keeps a stored explicit class; flags a stored inferred class that today's inference disagrees with", () => {
@@ -45,7 +47,7 @@ describe("class proposals", () => {
     expect(row(r, "x").flags[0]).toMatch(/stored class other_receivable differs from today's inference inventory/);
     expect(row(r, "hdr")).toMatchObject({ proposedClass: "group", action: "review" });
     expect(row(r, "hdr").flags).toContain("parent of other accounts but classed as a posting class");
-    expect(row(r, "kid")).toMatchObject({ proposedClass: "cash", action: "keep" });
+    expect(row(r, "kid")).toMatchObject({ proposedClass: "cash", proposedCode: "110110", action: "merge" });
   });
 
   it("a balance on the wrong side of the class's normal balance lowers confidence and asks for review", () => {
@@ -94,7 +96,8 @@ describe("duplicates", () => {
     // same name, different class: not merged
     expect(row(r, "d1").action === "merge" || row(r, "d2").action === "merge").toBe(false);
     expect([...row(r, "d1").flags, ...row(r, "d2").flags].join()).toMatch(/same name as .* but a different class/);
-    expect(row(r, "s1")).toMatchObject({ action: "merge", mergeInto: "s2" });
+    // Broad default (0.7) keeps s1 in review under §67.5 while linking both survivor s2 and §67 target 410210
+    expect(row(r, "s1")).toMatchObject({ action: "review", mergeInto: "s2", proposedCode: "410210" });
     // shared code: not merged automatically (different accounts), sent to review for D10
     expect(row(r, "p2")).toMatchObject({ action: "review", mergeInto: null });
     expect(row(r, "p2").flags.join()).toMatch(/shares code Payroll-005/);
@@ -119,5 +122,90 @@ describe("classify-accounts script safety (checked before connecting)", () => {
   it("needs tenants, and lets a local run through to the target check", () => {
     expect(refuseUnsafeRun(local, ["node", "s"])).toMatch(/Choose tenants/);
     expect(refuseUnsafeRun(local, ["node", "s", "--tenant=t1"])).toBeNull();
+  });
+});
+
+describe("M1 retarget (§67 chart targets, payroll map, +10 codes, Suspense 999910)", () => {
+  it("merges legacy/feature accounts into §67 starting chart codes, maps payroll by name, allocates +10 codes, and routes unknown to 999910", () => {
+    const r = report([
+      { id: "cash", code: "1110", name: "Main Cash", account_type: "asset_cash" },
+      { id: "ar", code: "1200", name: "Accounts Receivable", account_type: "asset_receivable" },
+      { id: "sales", code: "4100", name: "Sales Revenue", account_type: "income" },
+      { id: "salExp", code: "5200", name: "Salary Expense", account_type: "expense" },
+      { id: "pf", accountName: "Employer PF & ESI", typeName: "Staff Cost" },
+      { id: "salPay", code: "Payroll-005", name: "Net Salary Payable", account_type: "liability_current" },
+      { id: "statPay", code: "Payroll-003", name: "Statutory Deductions Payable", typeName: "Other Current Liability" },
+      { id: "dedPay", code: "Payroll-004", name: "Deductions Payable", typeName: "Other Current Liability" },
+      { id: "tdsContr", code: "1211", name: "TDS Receivable - Contractors", account_type: "asset_current" },
+      { id: "customExp", accountName: "Generator Fuel", typeName: "Cost Of Goods Sold" },
+      { id: "mystery", code: "9999", name: "Mystery" },
+    ]);
+
+    expect(row(r, "cash")).toMatchObject({ proposedClass: "cash", proposedCode: "110110", action: "merge" });
+    expect(row(r, "ar")).toMatchObject({ proposedClass: "trade_receivable", proposedCode: "112110", action: "merge" });
+    // Broad type default (0.7) keeps action="review" while pointing to the §67 M1 alias target
+    expect(row(r, "sales")).toMatchObject({ proposedClass: "revenue", proposedCode: "410210", action: "review" });
+    expect(row(r, "salExp")).toMatchObject({ proposedClass: "employee_cost", proposedCode: "710110", action: "merge" });
+    expect(row(r, "pf")).toMatchObject({ proposedClass: "employee_cost", proposedCode: "710210", action: "merge" });
+    expect(row(r, "salPay")).toMatchObject({ proposedClass: "employee_payable", proposedCode: "212110", action: "merge" });
+    expect(row(r, "statPay")).toMatchObject({ proposedClass: "tax_output", proposedCode: "211410", action: "merge" });
+    // Unmerged classified accounts step +10 right after their class's non-tail §67 chart rows
+    expect(row(r, "dedPay")).toMatchObject({ proposedClass: "employee_payable", proposedCode: "212120", action: "classify" });
+    expect(row(r, "tdsContr")).toMatchObject({ proposedClass: "tax_input", proposedCode: "113330", action: "classify" });
+    // customExp has no §67.8 match -> allocated next free 6-digit code in block 51 stepping by 10
+    expect(row(r, "customExp")).toMatchObject({ action: "classify" });
+    expect(row(r, "customExp").proposedCode).toMatch(/^51\d{3}0$/);
+    // Unclassifiable account goes to Suspense 999910 with controller alert (no guessing)
+    expect(row(r, "mystery")).toMatchObject({ proposedClass: null, proposedCode: "999910", action: "review" });
+    expect(row(r, "mystery").flags.join()).toMatch(/999910|Suspense|controller/i);
+    // accountIdMapPreview lists every starting-chart merge target and Suspense fallback
+    expect(r.accountIdMapPreview).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ oldAccountId: "ar", targetCode: "112110", via: "seeder_alias" }),
+        expect.objectContaining({ oldAccountId: "salExp", targetCode: "710110", via: "payroll_name_map" }),
+        expect.objectContaining({ oldAccountId: "mystery", targetCode: "999910", via: "unclassifiable_suspense" }),
+      ]),
+    );
+  });
+
+  it("strips possessive 's in nameKey and prefers non-SYS codes on tie-breaks", () => {
+    const r = report([
+      { id: "own1", accountName: "Owner's Equity", code: "SYS-1", typeName: "Equity", createdAt: "2026-01-01" },
+      { id: "own2", accountName: "Owner Equity", code: "3100", account_type: "equity", createdAt: "2026-01-02" },
+    ]);
+    const grp = r.duplicates.find((g) => g.kind === "similar_name" || g.kind === "name");
+    expect(grp).toBeTruthy();
+    expect(grp!.survivorId).toBe("own2");
+  });
+
+  it("prefers active starting-chart codes for pack overrides and validates every M1 target code against packs/in/coa", () => {
+    const servicesReport = classifyAccounts(
+      "t-services",
+      [{ id: "s", code: "4100", name: "Sales Revenue", account_type: "income" }],
+      usage({}),
+      new Map(),
+      undefined,
+      { targetChart: inStartingChart(["services"]) },
+    );
+    expect(row(servicesReport, "s")).toMatchObject({ proposedClass: "revenue", proposedCode: "410110", action: "review" });
+
+    // Every target code referenced by PAYROLL_NAME_MAP and SEEDER_ALIASES exists in at least one §67 pack with the same class
+    const allPackRows = new Map<string, string>();
+    for (const r of inStartingChart()) allPackRows.set(r.code, r.accountClass);
+    for (const id of Object.keys(IN_COA_PACK.additions) as Array<keyof typeof IN_COA_PACK.additions>) {
+      for (const r of inStartingChart([id])) allPackRows.set(r.code, r.accountClass);
+    }
+    for (const rule of PAYROLL_NAME_MAP) {
+      for (const code of rule.codes) {
+        expect(allPackRows.get(code), `PAYROLL_NAME_MAP ${code}`).toBe(rule.classId);
+      }
+    }
+    for (const [alias, entries] of Object.entries(SEEDER_ALIASES)) {
+      for (const entry of entries) {
+        for (const code of entry.codes) {
+          expect(allPackRows.get(code), `SEEDER_ALIASES "${alias}" -> ${code}`).toBe(entry.classId);
+        }
+      }
+    }
   });
 });

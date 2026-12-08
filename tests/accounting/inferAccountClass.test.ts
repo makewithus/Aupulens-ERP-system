@@ -44,6 +44,18 @@ describe("inferAccountClass", () => {
     expect(inferAccountClass({ name: "Test Courier Expense" })).toBeNull();
     expect(inferAccountClass({ typeName: "Banana" })).toBeNull();
   });
+
+  it("F13 / §67.10: accurately infers deferred tax, dividend, opening balance, reimbursements and contract assets", () => {
+    expect(inferAccountClass({ typeName: "Deferred Tax Asset", name: "Deferred Tax Asset" })?.accountClass).toBe("deferred_tax_asset");
+    expect(inferAccountClass({ typeName: "Deferred Tax Liability", name: "Deferred Tax Liability" })?.accountClass).toBe("deferred_tax_liability");
+    expect(inferAccountClass({ typeName: "Equity", name: "Dividends Paid" })?.accountClass).toBe("dividend");
+    expect(inferAccountClass({ typeName: "Equity", name: "Opening Balance Offset" })?.accountClass).toBe("opening_difference");
+    expect(inferAccountClass({ typeName: "Other Current Liability", name: "Opening Balance Adjustments" })?.accountClass).toBe("opening_difference");
+    expect(inferAccountClass({ typeName: "Other Current Liability", name: "Reimbursements Payable" })?.accountClass).toBe("employee_payable");
+    expect(inferAccountClass({ typeName: "Other Current Liability", name: "Deductions Payable" })?.accountClass).toBe("employee_payable");
+    expect(inferAccountClass({ typeName: "Other Current Liability", name: "Statutory Deductions Payable" })?.accountClass).toBe("tax_output");
+    expect(inferAccountClass({ typeName: "Expense", name: "Contract Assets" })?.accountClass).toBe("accrued_income");
+  });
 });
 
 describe("class-derived account fields", () => {

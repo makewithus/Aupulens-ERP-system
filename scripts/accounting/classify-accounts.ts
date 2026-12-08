@@ -1,10 +1,10 @@
 /**
- * ACC-07 (+COA-04), DRY RUN ONLY: writes a classification and duplicate report per tenant (JSON) and prints a
- * summary. It never writes to the database. There is no apply step and no renumbering: applying needs a person's
- * approval of the report, and new 6-digit codes need client decision D10.
+ * ACC-07 (+COA-04), M1 DRY RUN ONLY: writes a classification, M1 target mapping and duplicate report
+ * per tenant (JSON) and prints a summary. It never writes to the database. Applying/renumbering requires
+ * owner approval of the dry-run report.
  *
  *   MONGODB_URI=mongodb://127.0.0.1:27183/aupulens_test_x npx tsx scripts/accounting/classify-accounts.ts \
- *     --confirm-db=aupulens_test_x (--tenant=<id>[,<id>] | --all-tenants) [--out=<dir>]
+ *     --confirm-db=aupulens_test_x (--tenant=<id>[,<id>] | --all-tenants) [--additions=services,trading] [--out=<dir>]
  *
  * Safety: refuses the production clusters outright, refuses any database whose name is not recognisably
  * non-production (development-only target check), and needs --confirm-db naming the target.
@@ -44,7 +44,12 @@ async function main() {
   try {
     // Imported after connecting so the models bind to this connection.
     const { buildClassificationReport } = await import("@/lib/accounting/classifyAccounts");
+    const { IN_COA_PACK, inStartingChart } = await import("@/lib/accounting/startingChart");
     const Account = (await import("@/models/finance/Account")).default;
+    const rawAdditions = arg("additions")?.split(",").map((s) => s.trim()).filter(Boolean) ?? [];
+    const invalid = rawAdditions.filter((id) => !(id in IN_COA_PACK.additions));
+    if (invalid.length) throw new Error(`Unknown starting chart additions: ${invalid.join(", ")}`);
+    const targetChart = inStartingChart(rawAdditions as any[]);
     const tenants = process.argv.includes("--all-tenants")
       ? ((await Account.distinct("tenantId")) as string[]).sort()
       : arg("tenant")!.split(",").map((t) => t.trim()).filter(Boolean);
@@ -52,13 +57,13 @@ async function main() {
     if (tenants.length === 0) console.log("No accounts found in this database: nothing to classify.");
     fs.mkdirSync(outDir, { recursive: true });
     for (const tenantId of tenants) {
-      const report = await buildClassificationReport(tenantId);
+      const report = await buildClassificationReport(tenantId, { targetChart });
       const file = path.join(outDir, `${tenantId.replace(/[^a-zA-Z0-9_-]/g, "_")}.json`);
       fs.writeFileSync(file, JSON.stringify(report, null, 2));
       const s = report.summary;
       console.log(
         `${tenantId}: ${s.accounts} accounts — keep ${s.keep}, classify ${s.classify}, merge ${s.merge}, review ${s.review}` +
-          ` (no class ${s.unclassifiable}); ${s.duplicateGroups} duplicate groups; ${report.orphanLines.count} orphan lines → ${file}`,
+          ` (suspense ${s.suspenseRouted}); ${s.duplicateGroups} duplicate groups; ${report.orphanLines.count} orphan lines → ${file}`,
       );
     }
   } finally {
