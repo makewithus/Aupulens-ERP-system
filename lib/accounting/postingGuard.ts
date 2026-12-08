@@ -400,14 +400,19 @@ export async function loadGuardFacts(draft: JournalDraft, ctx: GuardContext): Pr
   const vendors = await findParties(Vendor);
   const employees = await findParties(Employee);
 
-  let roles = new Map<string, { _id: unknown } | null>();
-  try {
-    roles = await resolveRoleAccounts(tenantId, ["rounding", "grni"], { session, persist: false });
-  } catch (error) {
-    // A misconfigured role is reported where the role is used (ACC-08); here it only means "no such account".
-    if (!(error instanceof AccountRoleError)) throw error;
+  // Sequential on purpose (C-40); resolve each watched role independently so one broken role never hides another.
+  const roleIds: Partial<Record<"rounding" | "grni", string | null>> = {};
+  for (const role of ["rounding", "grni"] as const) {
+    try {
+      const found = await resolveRoleAccounts(tenantId, [role], { session, persist: false });
+      roleIds[role] = found.get(role) ? String(found.get(role)!._id) : null;
+    } catch (error) {
+      // A misconfigured role is reported where the role is used (ACC-08); here it only means "no such account".
+      if (!(error instanceof AccountRoleError)) throw error;
+      roleIds[role] = null;
+    }
   }
-  const roleId = (role: string) => (roles.get(role) ? String(roles.get(role)!._id) : null);
+  const roleId = (role: "rounding" | "grni") => roleIds[role] ?? null;
   let payrollRun: GuardFacts["payrollRun"];
   if (draft.payrollRunId) {
     const run = mongoose.isValidObjectId(draft.payrollRunId)

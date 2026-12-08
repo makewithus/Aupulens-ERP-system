@@ -1,18 +1,41 @@
 import { DOCUMENT_STATUS, VOUCHER_STATUS } from "@/lib/constants/statuses";
 
+function toPaise(value: unknown): number | null {
+  if (value === undefined || value === null || value === "") return 0;
+  const num = Number(value);
+  return Number.isFinite(num) ? Math.round(num * 100) : null;
+}
+
+function getJournalLineMinorTotals(lines: any[] = []): { debitMinor: number | null; creditMinor: number | null } {
+  let debitMinor = 0;
+  let creditMinor = 0;
+  for (const line of lines) {
+    const dr = toPaise(line?.debit);
+    const cr = toPaise(line?.credit);
+    if (dr === null || cr === null) return { debitMinor: null, creditMinor: null };
+    debitMinor += dr;
+    creditMinor += cr;
+  }
+  return { debitMinor, creditMinor };
+}
+
 export function getJournalLineTotals(lines: any[] = []) {
-  return lines.reduce(
-    (totals, line) => ({
-      debit: totals.debit + (Number(line.debit) || 0),
-      credit: totals.credit + (Number(line.credit) || 0),
-    }),
-    { debit: 0, credit: 0 },
-  );
+  const { debitMinor, creditMinor } = getJournalLineMinorTotals(lines);
+  if (debitMinor === null || creditMinor === null) {
+    return lines.reduce(
+      (totals, line) => ({
+        debit: totals.debit + (Number(line.debit) || 0),
+        credit: totals.credit + (Number(line.credit) || 0),
+      }),
+      { debit: 0, credit: 0 },
+    );
+  }
+  return { debit: debitMinor / 100, credit: creditMinor / 100 };
 }
 
 export function journalLinesAreBalanced(lines: any[] = []) {
-  const totals = getJournalLineTotals(lines);
-  return Math.abs(totals.debit - totals.credit) <= 0.01;
+  const { debitMinor, creditMinor } = getJournalLineMinorTotals(lines);
+  return debitMinor !== null && creditMinor !== null && debitMinor === creditMinor;
 }
 
 export function requiresBalancedJournal({

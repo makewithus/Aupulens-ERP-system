@@ -73,13 +73,15 @@ describe.skipIf(!run)("randomised posting sequences keep the books whole (QA-03)
     expect(report.inv2.unclassifiedAccounts).toEqual([String(id)]);
   });
 
-  // Known bug (D9): validateJournalLinesForPosting allows a ₹0.01 difference, so a journal 1 paisa out posts and
-  // breaks INV-1; the guard's H-03 sees it but observe mode does not block. it.fails turns red once fixed: flip it.
-  it.fails("a journal 1 paisa out of balance is refused (D9, open)", async () => {
+  // Fixed by D9 (Step 4): validateJournalLinesForPosting enforces exact integer paise (0-paisa tolerance).
+  it("a journal 1 paisa out of balance is refused (D9, fixed)", async () => {
     await expect(createPostedJournalEntry({
       tenantId: "tenant-qa03-paisa", origin: "manual", voucherType: "journal", header: { journalType: "general", date: new Date("2026-12-01") },
-      // float noise decides today: 100 vs 100.01 is refused, 0.02 vs 0.03 posts
       lineIds: [{ accountId: accounts[0], debit: 0.02, credit: 0 }, { accountId: accounts[1], debit: 0, credit: 0.03 }],
+    })).rejects.toThrow();
+    await expect(createPostedJournalEntry({
+      tenantId: "tenant-qa03-paisa", origin: "manual", voucherType: "journal", header: { journalType: "general", date: new Date("2026-12-01") },
+      lineIds: [{ accountId: accounts[0], debit: 100, credit: 0 }, { accountId: accounts[1], debit: 0, credit: 100.01 }],
     })).rejects.toThrow();
   });
 

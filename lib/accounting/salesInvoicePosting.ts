@@ -6,7 +6,7 @@ import { createPostedJournalEntry, type PostingTx } from "@/lib/accounting/posti
 import { validateJournalLinesForPosting } from "@/lib/accounting/journal-validation";
 import { VOUCHER_TYPE, TRANSACTION_LOCK_MODULE } from "@/lib/constants/statuses";
 import { assertTransactionNotLocked } from "@/lib/accounting/transactionLock";
-import { getRoleAccounts, type AccountRoleId } from "@/lib/accounting/accountRoles";
+import { findRoleAccount, getRoleAccounts, type AccountRoleId } from "@/lib/accounting/accountRoles";
 
 const POSTING_EPSILON = 0.005;
 
@@ -84,10 +84,17 @@ export async function postSalesInvoiceJournal({
       return existing._id as mongoose.Types.ObjectId;
     }
   }
-  const taxParts = (snapshot: SalesInvoiceSnapshot): Record<GstOutputRole, number> => ({
-    gst_output: roundCurrency(snapshot.totalTax - (snapshot.cgst || 0) - (snapshot.sgst || 0) - (snapshot.igst || 0)),
-    gst_output_cgst: snapshot.cgst || 0, gst_output_sgst: snapshot.sgst || 0, gst_output_igst: snapshot.igst || 0,
-  });
+  const taxParts = (snapshot: SalesInvoiceSnapshot): Record<GstOutputRole, number> => {
+    const cgst = roundCurrency(snapshot.cgst || 0);
+    const sgst = roundCurrency(snapshot.sgst || 0);
+    const igst = roundCurrency(snapshot.igst || 0);
+    return {
+      gst_output: roundCurrency((snapshot.totalTax || 0) - cgst - sgst - igst),
+      gst_output_cgst: cgst,
+      gst_output_sgst: sgst,
+      gst_output_igst: igst,
+    };
+  };
   const nowTax = taxParts(current), oldTax = taxParts(previous);
   const taxDeltas = (Object.keys(nowTax) as GstOutputRole[]).map((role) => ({ role, amount: roundCurrency(nowTax[role] - oldTax[role]) }));
   const dRound = roundCurrency((current.roundOffAmount || 0) - (previous.roundOffAmount || 0));
@@ -134,13 +141,21 @@ export async function postSalesInvoiceJournal({
   if (Math.abs(dTcs) >= POSTING_EPSILON) neededRoles.push("tcs_payable");
   if (Math.abs(dTds) >= POSTING_EPSILON) neededRoles.push("tds_receivable");
   const accounts = await getRoleAccounts(tenantId, neededRoles, { session: tx?.session });
+  const hasRoundOff = Math.abs(dRound) >= POSTING_EPSILON;
+  const roundingAccount = hasRoundOff ? await findRoleAccount(tenantId, "rounding", { session: tx?.session, persist: false }) : null;
 
   const arDelta = roundCurrency(dTaxable + dTax + dTcs - dTds + dRound);
   pushLine(accounts.ar_control._id, arDelta, narration);
 
   pushLine(accounts.default_revenue._id, -dTaxable, narration);
-  // Rounding stays on revenue as before; the `rounding` role (§67.8 619940) needs a rounding account in the chart (COA-05b).
-  pushLine(accounts.default_revenue._id, -dRound, `Rounding — ${narration}`);
+  if (hasRoundOff) {
+    if (roundingAccount) {
+      pushLine(roundingAccount._id, -dRound, `Rounding off — ${narration}`);
+    } else {
+      console.warn(`[salesInvoicePosting] rounding role not set for tenant ${tenantId}; posting rounding to default_revenue (fallback until COA-05b)`);
+      pushLine(accounts.default_revenue._id, -dRound, `Rounding — ${narration}`);
+    }
+  }
 
   for (const d of taxDeltas) {
     if (Math.abs(d.amount) < POSTING_EPSILON) continue;

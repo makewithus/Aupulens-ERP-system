@@ -13,6 +13,8 @@ import {
   type VoucherStatus,
 } from "@/lib/constants/statuses";
 import {
+  getJournalLineTotals,
+  journalLinesAreBalanced,
   requiresBalancedJournal,
   validateJournalLinesForPosting,
 } from "@/lib/accounting/journal-validation";
@@ -83,9 +85,6 @@ export async function PATCH(
     if (foreignRef) return foreignRef;
 
     if (body.lineIds && Array.isArray(body.lineIds)) {
-      let totalDebit = 0;
-      let totalCredit = 0;
-
       for (const line of body.lineIds) {
         const debit = Number(line.debit) || 0;
         const credit = Number(line.credit) || 0;
@@ -96,15 +95,12 @@ export async function PATCH(
             { status: 400 }
           );
         }
-        
-        totalDebit += debit;
-        totalCredit += credit;
       }
 
-      // Prevent unbalanced entries (allowing tiny float precision variances)
-      if (Math.abs(totalDebit - totalCredit) > 0.001) {
+      if (!journalLinesAreBalanced(body.lineIds)) {
+        const totals = getJournalLineTotals(body.lineIds);
         return NextResponse.json(
-          { error: `Unbalanced journal entry: Total Debit (${totalDebit.toFixed(2)}) must exactly equal Total Credit (${totalCredit.toFixed(2)}).` },
+          { error: `Unbalanced journal entry: Total Debit (${totals.debit.toFixed(2)}) must exactly equal Total Credit (${totals.credit.toFixed(2)}).` },
           { status: 400 }
         );
       }

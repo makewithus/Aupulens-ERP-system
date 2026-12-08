@@ -43,6 +43,17 @@ describe("journal validation", () => {
     expect(error).toContain("not balanced");
   });
 
+  it("D9 / F1: checks balance strictly to the paisa without float noise", () => {
+    expect(journalLinesAreBalanced([{ ...debitLine, debit: 0.02 }, { ...creditLine, credit: 0.03 }])).toBe(false);
+    expect(journalLinesAreBalanced([{ ...debitLine, debit: 100 }, { ...creditLine, credit: 100.01 }])).toBe(false);
+    expect(journalLinesAreBalanced([
+      { ...debitLine, debit: 0.1 },
+      { ...debitLine, debit: 0.2 },
+      { ...creditLine, credit: 0.3 },
+    ])).toBe(true);
+    expect(journalLinesAreBalanced([{ ...debitLine, debit: Number.POSITIVE_INFINITY }, creditLine])).toBe(false);
+  });
+
   it("normalizes posted journal payloads through the posting service", async () => {
     const payload = await buildJournalEntryPayload({
       tenantId: "tenant-a",

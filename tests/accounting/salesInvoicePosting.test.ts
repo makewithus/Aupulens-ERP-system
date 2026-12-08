@@ -5,7 +5,9 @@ import Account from "@/models/finance/Account";
 import Customer from "@/models/sales/Customer";
 import { SalesInvoice } from "@/models/sales/SalesInvoice";
 import JournalEntry from "@/models/finance/JournalEntry";
+import AccountRole from "@/models/finance/AccountRole";
 import { ensureChartOfAccounts } from "@/lib/accounting/coa-seeder";
+import { setRoleAccount } from "@/lib/accounting/accountRoles";
 import { postSalesInvoiceJournal } from "@/lib/accounting/salesInvoicePosting";
 
 // The suite owns the real Mongoose connection. Runtime events must reuse it,
@@ -52,6 +54,7 @@ describe("postSalesInvoiceJournal (Issue #9 — Sales never posted revenue to th
     const databaseName = `aupulens_test_sales_invoice_posting_${randomUUID().replaceAll("-", "").slice(0, 16)}`;
     await mongoose.connect(`mongodb://localhost:27017/${databaseName}`);
     await Account.init();
+    await AccountRole.init();
     await Customer.init();
     await SalesInvoice.init();
     await JournalEntry.init();
@@ -67,6 +70,8 @@ describe("postSalesInvoiceJournal (Issue #9 — Sales never posted revenue to th
     await (SalesInvoice as any).deleteMany({ tenantId });
     await JournalEntry.deleteMany({ tenantId });
     await Customer.deleteMany({ tenantId });
+    await AccountRole.deleteMany({ tenantId });
+    await Account.deleteMany({ tenantId, code: "619940" });
   });
 
   it("posts Dr Accounts Receivable / Cr Revenue for a plain (no-tax) invoice", async () => {
@@ -203,5 +208,59 @@ describe("postSalesInvoiceJournal (Issue #9 — Sales never posted revenue to th
     const revenue = await Account.findOne({ tenantId, code: "4100" });
     expect(sumByAccount(entry!.lineIds, ar!._id, "credit")).toBe(1000);
     expect(sumByAccount(entry!.lineIds, revenue!._id, "debit")).toBe(1000);
+  });
+
+  it("§67.10 D3: posts positive and negative round-off to the rounding role (619940) when configured", async () => {
+    const roundAcc = await Account.create({ tenantId, code: "619940", name: "Rounding off", accountClass: "other_expense" });
+    await setRoleAccount(tenantId, "rounding", roundAcc._id);
+    const ar = await Account.findOne({ tenantId, code: "1200" });
+    const revenue = await Account.findOne({ tenantId, code: "4100" });
+
+    // Round down: totalBeforeRound 100.40 -> 100.00 (roundOffAmount = -0.40 -> Dr Rounding off 0.40)
+    const invDown = await makeInvoice({ totalAmount: 100 });
+    const jeDownId = await postSalesInvoiceJournal({
+      invoice: invDown,
+      tenantId,
+      createdBy,
+      current: { taxableAmount: 100.4, totalTax: 0, tcsAmount: 0, tdsAmount: 0, roundOffAmount: -0.4 },
+    });
+    const jeDown = await JournalEntry.findById(jeDownId).lean();
+    expect(sumByAccount(jeDown!.lineIds, ar!._id, "debit")).toBe(100);
+    expect(sumByAccount(jeDown!.lineIds, revenue!._id, "credit")).toBe(100.4);
+    expect(sumByAccount(jeDown!.lineIds, roundAcc._id, "debit")).toBe(0.4);
+    expect(jeDown!.guard?.rules).toEqual([]);
+
+    // Round up: totalBeforeRound 100.60 -> 101.00 (roundOffAmount = +0.40 -> Cr Rounding off 0.40)
+    const invUp = await makeInvoice({ totalAmount: 101 });
+    const jeUpId = await postSalesInvoiceJournal({
+      invoice: invUp,
+      tenantId,
+      createdBy,
+      current: { taxableAmount: 100.6, totalTax: 0, tcsAmount: 0, tdsAmount: 0, roundOffAmount: 0.4 },
+    });
+    const jeUp = await JournalEntry.findById(jeUpId).lean();
+    expect(sumByAccount(jeUp!.lineIds, ar!._id, "debit")).toBe(101);
+    expect(sumByAccount(jeUp!.lineIds, revenue!._id, "credit")).toBe(100.6);
+    expect(sumByAccount(jeUp!.lineIds, roundAcc._id, "credit")).toBe(0.4);
+    expect(jeUp!.guard?.rules).toEqual([]);
+  });
+
+  it("falls back to default_revenue with a warning when a legacy workspace has no rounding role yet", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const inv = await makeInvoice({ totalAmount: 101 });
+      const jeId = await postSalesInvoiceJournal({
+        invoice: inv,
+        tenantId,
+        createdBy,
+        current: { taxableAmount: 100.6, totalTax: 0, tcsAmount: 0, tdsAmount: 0, roundOffAmount: 0.4 },
+      });
+      const je = await JournalEntry.findById(jeId).lean();
+      const revenue = await Account.findOne({ tenantId, code: "4100" });
+      expect(sumByAccount(je!.lineIds, revenue!._id, "credit")).toBeCloseTo(101, 2);
+      expect(warn).toHaveBeenCalledWith(expect.stringMatching(/rounding role/i));
+    } finally {
+      warn.mockRestore();
+    }
   });
 });

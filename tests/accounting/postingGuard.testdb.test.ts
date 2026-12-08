@@ -126,4 +126,25 @@ describe.skipIf(!run)("posting guard facts and modes (ACC-04)", () => {
       expect.objectContaining({ rule: "H-05", accountId: String(grni._id) }),
     ]));
   });
+
+  it("isolates watched role errors: a broken rounding role does not clear grniAccountId", async () => {
+    const T3 = "tenant-acc04-role-isolation";
+    const tempRound = await Account.create({ tenantId: T3, code: "619940", name: "Rounding off", accountClass: "other_expense" });
+    const grni = await Account.create({ tenantId: T3, code: "212320", name: "Goods received not invoiced", accountClass: "accrued_expense" });
+    await setRoleAccount(T3, "rounding", tempRound._id);
+    await setRoleAccount(T3, "grni", grni._id);
+    await Account.deleteOne({ _id: tempRound._id }); // manual rounding role now triggers ROLE_ACCOUNT_INVALID
+
+    const loaded = await loadGuardFacts(draft([{ accountId: String(grni._id), debitMinor: 100, creditMinor: 0 }], { origin: "manual" }), { tenantId: T3 });
+    expect(loaded.roundingAccountId).toBeNull();
+    expect(loaded.grniAccountId).toBe(String(grni._id));
+
+    const blocked = await guardJournal(draft([
+      { accountId: String(grni._id), debitMinor: 100, creditMinor: 0 },
+      { accountId: String(grni._id), debitMinor: 0, creditMinor: 100 },
+    ], { origin: "manual" }), { tenantId: T3, mode: "enforce" });
+    expect(blocked.violations).toEqual(expect.arrayContaining([
+      expect.objectContaining({ rule: "H-05", accountId: String(grni._id) }),
+    ]));
+  });
 });
