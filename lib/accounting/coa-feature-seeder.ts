@@ -210,6 +210,11 @@ export async function seedNewChartOfAccounts(tenantId: string, createdByUserId: 
   }
 
   // 3. Seed Accountants (Global directory)
+  await seedAccountantsDirectory();
+}
+
+/** Seeds the global non-tenant-scoped accountant directory when empty (never touches Accounts or AccountTypes). */
+export async function seedAccountantsDirectory() {
   const existingAccountants = await Accountant.countDocuments();
   if (existingAccountants === 0) {
     const accountantOps = ACCOUNTANTS_DATA.map((acct) => ({

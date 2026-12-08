@@ -316,8 +316,10 @@ describe.skipIf(!run)("period locks on posting paths (C-20)", () => {
       const accountsBefore = await Account.countDocuments({ tenantId: T });
       const p = await payroll("reviewed");
       const res = await patch(p._id, "approved");
-      expect(res.status).toBe(400);
-      expect((await res.json()).error).toMatch(/no Salary Payable account found \(account role "salary_payable"/);
+      expect(res.status).toBe(422);
+      const body = await res.json();
+      expect(body.error).toMatch(/no Salary Payable account found \(account role "salary_payable"/);
+      expect(body).toMatchObject({ code: "ROLE_NOT_SET", role: "salary_payable" });
       expect(await Account.countDocuments({ tenantId: T })).toBe(accountsBefore);
       expect(await jeCount()).toBe(0);
       expect(((await Account.findOne({ tenantId: T, code: "2200" }).lean()) as any).name).toMatch(/GRNI/);

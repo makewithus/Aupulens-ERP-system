@@ -28,6 +28,12 @@ import { StatCard } from "@/components/admin/StatCard";
 import { cn } from "@/lib/utils";
 import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
+import { ACCOUNT_CLASSES, ACCOUNT_CLASS_IDS, isAccountClassId } from "@/lib/accounting/classes/registry";
+
+const CLASS_GROUPS = (["ASSET", "LIABILITY", "EQUITY", "INCOME", "EXPENSE", "GROUP"] as const).map((grp) => ({
+  group: grp,
+  classes: ACCOUNT_CLASS_IDS.map((id) => ACCOUNT_CLASSES[id]).filter((c) => (c.element ?? "GROUP") === grp),
+}));
 
 interface JournalLineRow {
   id: number;
@@ -375,7 +381,7 @@ function ChartOfAccountsPageInner() {
   const [exportMode, setExportMode] = useState<"all" | "view">("all");
   const [exportFormat, setExportFormat] = useState("csv");
 
-  const [formData, setFormData] = useState({ accountName: "", accountCode: "", accountType: "", description: "", watchlist: false });
+  const [formData, setFormData] = useState({ accountName: "", accountCode: "", accountClass: "", accountType: "", description: "", watchlist: false });
   const [editAccountId, setEditAccountId] = useState<string | null>(null);
 
   const searchParams = useSearchParams();
@@ -437,7 +443,7 @@ function ChartOfAccountsPageInner() {
       if (res.ok) {
         toast.success(editAccountId ? "Account updated" : "Account created");
         setIsAccountModalOpen(false);
-        setFormData({ accountName: "", accountCode: "", accountType: "", description: "", watchlist: false });
+        setFormData({ accountName: "", accountCode: "", accountClass: "", accountType: "", description: "", watchlist: false });
         setEditAccountId(null);
         fetchData();
       } else {
@@ -451,8 +457,9 @@ function ChartOfAccountsPageInner() {
   const handleEditClick = (account: any) => {
     setEditAccountId(account._id);
     setFormData({
-      accountName: account.accountName || "",
-      accountCode: account.accountCode || "",
+      accountName: account.accountName || account.name || "",
+      accountCode: account.accountCode || account.code || "",
+      accountClass: account.accountClass || "",
       accountType: account.accountType?._id || account.accountType || "",
       description: account.description || "",
       watchlist: !!account.watchlist
@@ -467,8 +474,9 @@ function ChartOfAccountsPageInner() {
     const d = p.data || {};
     setEditAccountId(null);
     setFormData({
-      accountName: d.accountName || "",
-      accountCode: d.accountCode ? String(d.accountCode) : "",
+      accountName: d.accountName || d.name || "",
+      accountCode: d.accountCode || d.code ? String(d.accountCode || d.code) : "",
+      accountClass: d.accountClass || "",
       accountType: d.accountType || "",
       description: d.description || "",
       watchlist: !!d.watchlist,
@@ -621,19 +629,20 @@ function ChartOfAccountsPageInner() {
 
   const filteredAccounts = accounts
     .filter(a => {
-      const matchesSearch = (a.accountName && a.accountName.toLowerCase().includes(search.toLowerCase())) || 
-                            (a.accountCode && a.accountCode.toLowerCase().includes(search.toLowerCase()));
+      const displayName = (a.accountName || a.name || "").toLowerCase();
+      const displayCode = (a.accountCode || a.code || "").toLowerCase();
+      const matchesSearch = displayName.includes(search.toLowerCase()) || displayCode.includes(search.toLowerCase());
       let matchesView = true;
       if (["asset", "liability", "equity", "income", "expense"].includes(view)) {
-         const cat = TOP_LEVEL_MAP[a.accountType?.name] || a.accountType?.segment || "Other";
-         if (cat.toLowerCase() !== view) matchesView = false;
+         const cat = a.element || TOP_LEVEL_MAP[a.accountType?.name] || a.accountType?.segment || "Other";
+         if (String(cat).toLowerCase() !== view) matchesView = false;
       }
       return matchesSearch && matchesView;
     })
     .sort((a, b) => {
-      if (sortOrder === "name_asc") return (a.accountName || "").localeCompare(b.accountName || "");
-      if (sortOrder === "code_asc") return (a.accountCode || "").localeCompare(b.accountCode || "");
-      if (sortOrder === "code_desc") return (b.accountCode || "").localeCompare(a.accountCode || "");
+      if (sortOrder === "name_asc") return (a.accountName || a.name || "").localeCompare(b.accountName || b.name || "");
+      if (sortOrder === "code_asc") return (a.accountCode || a.code || "").localeCompare(b.accountCode || b.code || "");
+      if (sortOrder === "code_desc") return (b.accountCode || b.code || "").localeCompare(a.accountCode || a.code || "");
       return 0;
     });
 
@@ -641,8 +650,8 @@ function ChartOfAccountsPageInner() {
   const kpis = useMemo(() => {
     const total = accounts.length;
     const active = accounts.filter(a => a.isActive !== false).length;
-    const asset = accounts.filter(a => TOP_LEVEL_MAP[a.accountType?.name] === "Asset").length;
-    const liability = accounts.filter(a => TOP_LEVEL_MAP[a.accountType?.name] === "Liability").length;
+    const asset = accounts.filter(a => String(a.element || TOP_LEVEL_MAP[a.accountType?.name] || "").toLowerCase() === "asset").length;
+    const liability = accounts.filter(a => String(a.element || TOP_LEVEL_MAP[a.accountType?.name] || "").toLowerCase() === "liability").length;
     return { total, active, asset, liability };
   }, [accounts]);
 
@@ -822,10 +831,10 @@ function ChartOfAccountsPageInner() {
                               <TableCell className="text-center">
                                 {a.isLocked ? <Lock className="h-4 w-4 text-muted-foreground/40 mx-auto" /> : <Checkbox className="rounded-none" />}
                               </TableCell>
-                              <TableCell className="px-4 sm:px-6 lg:px-8 py-4 sm:py-6 font-bold text-foreground hover:text-primary transition-colors cursor-pointer">{a.accountName}</TableCell>
-                              <TableCell className="px-4 sm:px-6 lg:px-8 py-4 sm:py-6 font-mono text-xs text-muted-foreground">{a.accountCode || "-"}</TableCell>
-                              <TableCell className="px-4 sm:px-6 lg:px-8 py-4 sm:py-6 text-muted-foreground/95">{a.accountType?.name || "-"}</TableCell>
-                              <TableCell className="px-4 sm:px-6 lg:px-8 py-4 sm:py-6 text-muted-foreground/80">{a.parentAccountId?.accountName || "-"}</TableCell>
+                              <TableCell className="px-4 sm:px-6 lg:px-8 py-4 sm:py-6 font-bold text-foreground hover:text-primary transition-colors cursor-pointer">{a.accountName || a.name}</TableCell>
+                              <TableCell className="px-4 sm:px-6 lg:px-8 py-4 sm:py-6 font-mono text-xs text-muted-foreground">{a.accountCode || a.code || "-"}</TableCell>
+                              <TableCell className="px-4 sm:px-6 lg:px-8 py-4 sm:py-6 text-muted-foreground/95">{(a.accountClass && isAccountClassId(a.accountClass) ? ACCOUNT_CLASSES[a.accountClass].label : null) || a.accountType?.name || "-"}</TableCell>
+                              <TableCell className="px-4 sm:px-6 lg:px-8 py-4 sm:py-6 text-muted-foreground/80">{a.parentAccountId?.accountName || a.parentAccountId?.name || "-"}</TableCell>
                               <TableCell className="px-4 sm:px-6 lg:px-8 py-4 sm:py-6 text-right">
                                 <DropdownMenu>
                                   <DropdownMenuTrigger asChild>
@@ -923,30 +932,52 @@ function ChartOfAccountsPageInner() {
       </Sheet>
 
       {/* New Account Modal */}
-      <Dialog open={isAccountModalOpen} onOpenChange={(val) => { setIsAccountModalOpen(val); if (!val) { setEditAccountId(null); setFormData({ accountName: "", accountCode: "", accountType: "", description: "", watchlist: false }); } }}>
+      <Dialog open={isAccountModalOpen} onOpenChange={(val) => { setIsAccountModalOpen(val); if (!val) { setEditAccountId(null); setFormData({ accountName: "", accountCode: "", accountClass: "", accountType: "", description: "", watchlist: false }); } }}>
         <DialogContent className="rounded-none border border-border/30 bg-background max-w-lg">
           <DialogHeader>
             <DialogTitle className="text-xl font-bold tracking-tighter">{editAccountId ? "Edit Account" : "Create Account"}</DialogTitle>
           </DialogHeader>
           <div className="space-y-4 py-4">
             <div className="space-y-2">
-              <label className="text-xs font-bold uppercase tracking-wider text-muted-foreground/70 font-mono">Account Type*</label>
-              <Select value={formData.accountType} onValueChange={(v) => setFormData({...formData, accountType: v})}>
+              <label className="text-xs font-bold uppercase tracking-wider text-muted-foreground/70 font-mono">Account Class*</label>
+              <Select value={formData.accountClass} onValueChange={(v) => setFormData({...formData, accountClass: v})}>
                 <SelectTrigger className="rounded-none">
-                  <SelectValue placeholder="Select type" />
+                  <SelectValue placeholder="Select account class" />
                 </SelectTrigger>
-                <SelectContent className="rounded-none">
-                  {Object.keys(groupedTypes).map(segment => (
-                    <SelectGroup key={segment} className="rounded-none">
-                      <SelectLabel className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground/60">{segment}</SelectLabel>
-                      {groupedTypes[segment].map((t: any) => (
-                        <SelectItem key={t._id} value={t._id} className="rounded-none">{t.name}</SelectItem>
+                <SelectContent className="rounded-none max-h-72">
+                  {CLASS_GROUPS.map(({ group, classes }) => (
+                    <SelectGroup key={group} className="rounded-none">
+                      <SelectLabel className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground/60">{group}</SelectLabel>
+                      {classes.map((c) => (
+                        <SelectItem key={c.id} value={c.id} className="rounded-none">
+                          {c.label}{c.codeBlocks.length ? ` (${c.codeBlocks.join("/")})` : ""}
+                        </SelectItem>
                       ))}
                     </SelectGroup>
                   ))}
                 </SelectContent>
               </Select>
             </div>
+            {accountTypes.length > 0 && !formData.accountClass && (
+              <div className="space-y-2">
+                <label className="text-xs font-bold uppercase tracking-wider text-muted-foreground/70 font-mono">Legacy Account Type</label>
+                <Select value={formData.accountType} onValueChange={(v) => setFormData({...formData, accountType: v})}>
+                  <SelectTrigger className="rounded-none">
+                    <SelectValue placeholder="Select type" />
+                  </SelectTrigger>
+                  <SelectContent className="rounded-none">
+                    {Object.keys(groupedTypes).map(segment => (
+                      <SelectGroup key={segment} className="rounded-none">
+                        <SelectLabel className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground/60">{segment}</SelectLabel>
+                        {groupedTypes[segment].map((t: any) => (
+                          <SelectItem key={t._id} value={t._id} className="rounded-none">{t.name}</SelectItem>
+                        ))}
+                      </SelectGroup>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
             <div className="space-y-2">
               <label className="text-xs font-bold uppercase tracking-wider text-muted-foreground/70 font-mono">Account Name*</label>
               <Input value={formData.accountName} onChange={(e) => setFormData({...formData, accountName: e.target.value})} className="rounded-none" />
@@ -966,7 +997,7 @@ function ChartOfAccountsPageInner() {
           </div>
           <DialogFooter className="border-t pt-4 gap-2">
             <Button variant="outline" className="rounded-none cursor-pointer" onClick={() => setIsAccountModalOpen(false)}>Cancel</Button>
-            <Button onClick={handleCreateAccount} disabled={!formData.accountName || !formData.accountType} className="rounded-none cursor-pointer">Save</Button>
+            <Button onClick={handleCreateAccount} disabled={!formData.accountName || (!formData.accountClass && !formData.accountType)} className="rounded-none cursor-pointer">Save</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

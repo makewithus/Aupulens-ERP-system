@@ -9,9 +9,14 @@ import { cn } from "@/lib/utils";
 
 export interface PickerAccount {
   _id: string;
-  accountName: string;
+  accountName?: string;
+  name?: string;
   accountCode?: string;
+  code?: string;
 }
+
+const accName = (a?: PickerAccount) => a?.accountName || a?.name || "";
+const accCode = (a?: PickerAccount) => a?.accountCode || a?.code || "";
 
 export function AccountPicker({
   accounts,
@@ -39,7 +44,7 @@ export function AccountPicker({
           className={cn("w-full justify-between font-normal", className)}
         >
           <span className={cn("truncate", !selected && "text-muted-foreground")}>
-            {selected ? `${selected.accountName}${selected.accountCode ? ` (${selected.accountCode})` : ""}` : placeholder}
+            {selected ? `${accName(selected)}${accCode(selected) ? ` (${accCode(selected)})` : ""}` : placeholder}
           </span>
           <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
         </Button>
@@ -53,14 +58,14 @@ export function AccountPicker({
               {accounts.map((a) => (
                 <CommandItem
                   key={a._id}
-                  value={`${a.accountName} ${a.accountCode || ""}`}
+                  value={`${accName(a)} ${accCode(a)}`}
                   onSelect={() => {
                     onChange(a._id);
                     setOpen(false);
                   }}
                 >
                   <Check className={cn("mr-2 h-4 w-4", value === a._id ? "opacity-100" : "opacity-0")} />
-                  {a.accountName} {a.accountCode ? <span className="text-muted-foreground ml-1">({a.accountCode})</span> : null}
+                  {accName(a)} {accCode(a) ? <span className="text-muted-foreground ml-1">({accCode(a)})</span> : null}
                 </CommandItem>
               ))}
             </CommandGroup>
@@ -109,7 +114,7 @@ export function MultiAccountPicker({
                     toggle(a._id);
                   }}
                 >
-                  {a.accountName} <X className="h-3 w-3" />
+                  {accName(a)} <X className="h-3 w-3" />
                 </span>
               ))}
             </div>
@@ -124,9 +129,9 @@ export function MultiAccountPicker({
             <CommandEmpty>No account found.</CommandEmpty>
             <CommandGroup>
               {accounts.map((a) => (
-                <CommandItem key={a._id} value={`${a.accountName} ${a.accountCode || ""}`} onSelect={() => toggle(a._id)}>
+                <CommandItem key={a._id} value={`${accName(a)} ${accCode(a)}`} onSelect={() => toggle(a._id)}>
                   <Check className={cn("mr-2 h-4 w-4", value.includes(a._id) ? "opacity-100" : "opacity-0")} />
-                  {a.accountName} {a.accountCode ? <span className="text-muted-foreground ml-1">({a.accountCode})</span> : null}
+                  {accName(a)} {accCode(a) ? <span className="text-muted-foreground ml-1">({accCode(a)})</span> : null}
                 </CommandItem>
               ))}
             </CommandGroup>

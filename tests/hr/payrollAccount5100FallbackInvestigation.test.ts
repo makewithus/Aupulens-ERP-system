@@ -43,7 +43,16 @@ vi.mock("@/models/finance/Account", () => ({
   },
 }));
 // ACC-08: payroll asks lib/accounting/accountRoles.ts for its accounts.
-vi.mock("@/lib/accounting/accountRoles", () => ({ getRoleAccounts: mockGetRoleAccounts }));
+vi.mock("@/lib/accounting/accountRoles", () => ({
+  getRoleAccounts: mockGetRoleAccounts,
+  AccountRoleError: class AccountRoleError extends Error {
+    readonly status = 422;
+    constructor(readonly code: string, readonly role: string, message: string) {
+      super(message);
+      this.name = "AccountRoleError";
+    }
+  },
+}));
 vi.mock("@/models/hr/Employee", () => ({ default: { find: vi.fn() } }));
 vi.mock("@/models/hr/Attendance", () => ({ default: { find: vi.fn(), updateMany: vi.fn() } }));
 vi.mock("@/models/finance/JournalEntry", () => ({ default: { find: vi.fn() } }));
@@ -94,7 +103,10 @@ describe("Payroll Account 5100 Fallback & Classification Investigation", () => {
     return doc;
   };
   const PAYABLE = { _id: "acc_pay_p005", code: "Payroll-005", name: "Salary Payable" };
-  const roleError = (message: string) => Object.assign(new Error(message), { name: "AccountRoleError", status: 422 });
+  const roleError = async (message: string, code = "ROLE_NOT_SET", role = "salary_expense") => {
+    const { AccountRoleError } = await import("@/lib/accounting/accountRoles");
+    return new (AccountRoleError as any)(code, role, message);
+  };
 
   it("Scenario 1: posts Dr salary_expense / Cr salary_payable role accounts; creates no account", async () => {
     payrollDoc("s1");
@@ -114,9 +126,9 @@ describe("Payroll Account 5100 Fallback & Classification Investigation", () => {
 
   it("Scenario 2: a missing role is refused with its clear error; no account is created, nothing posted or saved", async () => {
     const doc = payrollDoc("s2");
-    mockGetRoleAccounts.mockRejectedValueOnce(roleError('no Salary Expense account found (account role "salary_expense" needs an active account of class employee_cost).'));
+    mockGetRoleAccounts.mockRejectedValueOnce(await roleError('no Salary Expense account found (account role "salary_expense" needs an active account of class employee_cost).'));
     const res = await approve("s2");
-    expect(res.status).toBe(400);
+    expect(res.status).toBe(422);
     expect((await res.json()).error).toContain("Payroll accounting failed: no Salary Expense account found");
     expect(mockAccountCreate).not.toHaveBeenCalled();
     expect(mockCreatePostedJournalEntry).not.toHaveBeenCalled();
@@ -125,9 +137,9 @@ describe("Payroll Account 5100 Fallback & Classification Investigation", () => {
 
   it("Scenario 3: an ambiguous role is refused the same way", async () => {
     payrollDoc("s3");
-    mockGetRoleAccounts.mockRejectedValueOnce(roleError("more than one Salary Expense account matches (Salary Expense, Salary Expense - Admin)."));
+    mockGetRoleAccounts.mockRejectedValueOnce(await roleError("more than one Salary Expense account matches (Salary Expense, Salary Expense - Admin).", "ROLE_AMBIGUOUS"));
     const res = await approve("s3");
-    expect(res.status).toBe(400);
+    expect(res.status).toBe(422);
     expect((await res.json()).error).toContain("more than one Salary Expense account matches");
     expect(mockCreatePostedJournalEntry).not.toHaveBeenCalled();
   });

@@ -19,7 +19,6 @@ import {
   type DocumentStatus,
 } from "@/lib/constants/statuses";
 import { validateJournalLinesForPosting } from "@/lib/accounting/journal-validation";
-import { ensureChartOfAccounts } from "@/lib/accounting/coa-seeder";
 import { postInvoicePayment } from "@/lib/accounting/payments";
 import { createPostedJournalEntry, type PostingTx } from "@/lib/accounting/posting";
 import { FinancialTransactionError, reloadUnchanged, runFinancialTransaction } from "@/lib/accounting/financialTransaction";
@@ -27,7 +26,7 @@ import { assertTransactionNotLocked, TransactionLockError } from "@/lib/accounti
 import { comparePurchaseLineTax } from "@/lib/tax/purchaseTaxCompare";
 
 import { splitGst, GST_INPUT_ROLES } from "@/lib/accounting/gst";
-import { getRoleAccount } from "@/lib/accounting/accountRoles";
+import { AccountRoleError, getRoleAccount } from "@/lib/accounting/accountRoles";
 
 const roundCurrency = (value: number) => Number(value.toFixed(2));
 
@@ -40,8 +39,6 @@ async function ensureBillPostingJournal(
   if (!currentBill.invoiceLines?.length) {
     throw new Error("At least one bill line is required before posting.");
   }
-
-  await ensureChartOfAccounts(tenantId, createdByUserId);
 
   let payableAccountId = currentBill.payableAccountId;
   if (!payableAccountId) {
@@ -484,6 +481,9 @@ export async function PATCH(
 
     return NextResponse.json({ success: true, item: finalBill || bill });
   } catch (error: any) {
+    if (error instanceof AccountRoleError) {
+      return NextResponse.json({ error: error.message, code: error.code, role: error.role }, { status: error.status });
+    }
     if (error instanceof FinancialTransactionError) return NextResponse.json({ error: error.message }, { status: error.status });
     return NextResponse.json({ error: error.message }, { status: 500 });
   }

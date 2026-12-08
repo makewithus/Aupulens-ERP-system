@@ -59,6 +59,24 @@ export function assertCodeInRange(accountClass: AccountClassId, code: unknown) {
   }
 }
 
+/** Gate 1 (C4/C6): no code may be reused across `code` and `accountCode` inside the same workspace. */
+export async function assertCodeUniqueAcrossFields(
+  tenantFilter: string | Record<string, unknown>,
+  code: unknown,
+  excludeId?: unknown,
+) {
+  const trimmed = typeof code === "string" ? code.trim() : "";
+  if (!trimmed) return;
+  const query: Record<string, unknown> = {
+    tenantId: tenantFilter,
+    $or: [{ code: trimmed }, { accountCode: trimmed }],
+  };
+  if (excludeId) query._id = { $ne: excludeId };
+  if (await Account.exists(query)) {
+    throw new AccountRuleError("DUPLICATE_CODE", 400, `Account code "${trimmed}" already exists in this workspace`);
+  }
+}
+
 /**
  * The parent must be a group account of this workspace, of the same statement group, at most 6 levels
  * deep, and never the account itself or one of its descendants.

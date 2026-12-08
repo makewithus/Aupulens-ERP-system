@@ -43,29 +43,28 @@ describe("account-types CRUD route", () => {
     expect(res.status).toBe(401);
   });
 
-  it("POST creates a tenant-scoped account type; GET only returns that tenant's types", async () => {
+  it("GET is read-only (F10: no auto-seeding) and only returns the caller tenant's legacy types", async () => {
     vi.mocked(auth).mockResolvedValue(mockSession("route-t1"));
-    const postRes = await POST(
-      makeRequest(URL, { method: "POST", body: JSON.stringify({ name: "Custom Asset Type", segment: "asset" }) }),
-    );
-    expect(postRes.status).toBe(201);
-    const postBody = await postRes.json();
-    expect(postBody.accountType.tenantId).toBe("route-t1");
-    expect(postBody.accountType.isSystem).toBe(false);
-
+    await AccountType.create({ tenantId: "route-t1", name: "Legacy Asset Type", segment: "asset", createdBy: new mongoose.Types.ObjectId() });
     await AccountType.create({ tenantId: "route-t2", name: "Other Tenant Type", segment: "liability", createdBy: new mongoose.Types.ObjectId() });
 
     const getRes = await GET(makeRequest(URL));
+    expect(getRes.status).toBe(200);
     const getBody = await getRes.json();
     const names = getBody.accountTypes.map((a: any) => a.name);
-    expect(names).toContain("Custom Asset Type");
-    expect(names).not.toContain("Other Tenant Type");
+    expect(names).toEqual(["Legacy Asset Type"]);
+
+    // Empty tenant stays empty on GET (no seedNewChartOfAccounts).
+    vi.mocked(auth).mockResolvedValue(mockSession("route-empty"));
+    const emptyRes = await GET(makeRequest(URL));
+    expect(emptyRes.status).toBe(200);
+    expect((await emptyRes.json()).accountTypes).toEqual([]);
   });
 
-  it("POST rejects a duplicate name for the same tenant with 400", async () => {
+  it("POST returns 410 USER_TYPES_RETIRED (ACC-02)", async () => {
     vi.mocked(auth).mockResolvedValue(mockSession("route-t3"));
-    await POST(makeRequest(URL, { method: "POST", body: JSON.stringify({ name: "Dup Type", segment: "asset" }) }));
-    const res = await POST(makeRequest(URL, { method: "POST", body: JSON.stringify({ name: "Dup Type", segment: "asset" }) }));
-    expect(res.status).toBe(400);
+    const res = await POST(makeRequest(URL, { method: "POST", body: JSON.stringify({ name: "Custom", segment: "asset" }) }));
+    expect(res.status).toBe(410);
+    expect((await res.json()).code).toBe("USER_TYPES_RETIRED");
   });
 });

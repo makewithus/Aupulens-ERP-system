@@ -12,11 +12,11 @@ export async function GET(request: Request) {
     if (tenantIdGuard) return tenantIdGuard;
     await connectDB();
 
-    // Check if seeded
+    // F10: GET never runs legacy chart seeders; seeds only the global accountant directory when empty.
     const count = await Accountant.countDocuments();
     if (count === 0) {
-      const { seedNewChartOfAccounts } = await import("@/lib/accounting/coa-feature-seeder");
-      await seedNewChartOfAccounts(session.user.tenantId as string, session.user.id);
+      const { seedAccountantsDirectory } = await import("@/lib/accounting/coa-feature-seeder");
+      await seedAccountantsDirectory();
     }
 
     const { searchParams } = new URL(request.url);

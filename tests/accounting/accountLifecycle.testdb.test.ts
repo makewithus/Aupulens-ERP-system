@@ -81,10 +81,11 @@ describe.skipIf(!run)("Account lifecycle through the API (ACC-03, AT-11..18)", (
     expect(await Account.countDocuments({ tenantId: T, accountName: "Ghost" })).toBe(0);
   });
 
-  it('AT-13: an AccountType with segment "Banana" is rejected', async () => {
+  it('AT-13 / ACC-02: custom AccountType creation is retired (410 USER_TYPES_RETIRED)', async () => {
     as();
     const res = await typeRoutes.POST(makeRequest("http://localhost/api/finance/accounting/account-types", json({ name: "Fruit", segment: "Banana" })));
-    expect(res.status).toBe(422);
+    expect(res.status).toBe(410);
+    expect((await res.json()).code).toBe("USER_TYPES_RETIRED");
     expect(await AccountType.countDocuments({ tenantId: T, name: "Fruit" })).toBe(0);
   });
 
@@ -208,5 +209,23 @@ describe.skipIf(!run)("Account lifecycle through the API (ACC-03, AT-11..18)", (
     const res = await routes.GET(makeRequest(`${BASE}?view=all`));
     expect(res.status).toBe(200);
     expect(await Account.countDocuments({ tenantId: T })).toBe(1);
+  });
+
+  it("COA-05b Gate 1: syncs code/accountCode & name/accountName and enforces cross-pair code uniqueness", async () => {
+    as();
+    await Account.create({ tenantId: T, code: "619110", name: "Legacy Misc Expense", accountClass: "other_expense", createdBy: USER });
+    const dup = await create({ accountName: "New Misc Expense", accountCode: "619110", accountClass: "other_expense" });
+    expect(dup.status).toBe(400);
+    expect((await dup.json()).code).toBe("DUPLICATE_CODE");
+
+    const ok = await create({ accountName: "Postage & Courier", accountCode: "619120", accountClass: "other_expense" });
+    expect(ok.status).toBe(201);
+    const { account } = await ok.json();
+    expect(account).toMatchObject({ name: "Postage & Courier", accountName: "Postage & Courier", code: "619120", accountCode: "619120" });
+
+    const patched = await patch(account._id, { accountName: "Courier & Freight", accountCode: "619130" });
+    expect(patched.status).toBe(200);
+    const { account: after } = await patched.json();
+    expect(after).toMatchObject({ name: "Courier & Freight", accountName: "Courier & Freight", code: "619130", accountCode: "619130" });
   });
 });

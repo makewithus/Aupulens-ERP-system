@@ -9,6 +9,7 @@ import {
   accountErrorResponse,
   accountHasLines,
   assertCodeInRange,
+  assertCodeUniqueAcrossFields,
   assertIdentityChangeAllowed,
   assertParentValid,
   postedBalance,
@@ -57,13 +58,17 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
       if (mongoose.isValidObjectId(body.accountType)) account.accountType = body.accountType;
     }
 
-    if (body.accountCode && String(body.accountCode).trim() !== (account.accountCode ?? "")) {
-      const code = String(body.accountCode).trim();
+    const nextCodeRaw = body.accountCode ?? body.code;
+    const currentCode = account.accountCode ?? account.code ?? "";
+    if (nextCodeRaw && String(nextCodeRaw).trim() !== currentCode) {
+      const code = String(nextCodeRaw).trim();
       await assertIdentityChangeAllowed(tenantId, account, "code");
       if (account.accountClass) assertCodeInRange(account.accountClass, code);
+      await assertCodeUniqueAcrossFields(tenantId, code, account._id);
       account.accountCode = code;
-    } else if (classChanged && account.accountClass && account.accountCode && /^\d{6}$/.test(account.accountCode)) {
-      assertCodeInRange(account.accountClass, account.accountCode);
+      account.code = code;
+    } else if (classChanged && account.accountClass && currentCode && /^\d{6}$/.test(currentCode)) {
+      assertCodeInRange(account.accountClass, currentCode);
     }
 
     if (body.parentAccountId !== undefined && String(body.parentAccountId ?? "") !== String(account.parentAccountId ?? "")) {
@@ -81,7 +86,11 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
       }
     }
 
-    if (typeof body.accountName === "string" && body.accountName.trim()) account.accountName = body.accountName;
+    const nextNameRaw = body.accountName ?? body.name;
+    if (typeof nextNameRaw === "string" && nextNameRaw.trim()) {
+      account.accountName = nextNameRaw.trim();
+      account.name = nextNameRaw.trim();
+    }
     if (body.description !== undefined) account.description = typeof body.description === "string" ? body.description : undefined;
     if (body.watchlist !== undefined) account.watchlist = body.watchlist === true;
 

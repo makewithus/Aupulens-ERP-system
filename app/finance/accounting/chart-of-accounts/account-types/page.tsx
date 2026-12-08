@@ -101,12 +101,8 @@ export default function AccountTypesPage() {
         <div className="flex justify-between items-center">
         <div>
           <h1 className="text-2xl font-semibold">Account Types</h1>
-          <p className="text-sm text-muted-foreground">Manage reference data for chart of accounts</p>
+          <p className="text-sm text-muted-foreground">Legacy reference list (read-only). New accounts select a standard account class directly.</p>
         </div>
-        <Button onClick={() => setIsNewModalOpen(true)}>
-          <Plus className="h-4 w-4 mr-2" />
-          New
-        </Button>
       </div>
 
       <div className="flex items-center bg-white dark:bg-accent p-2 rounded-lg border">

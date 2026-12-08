@@ -80,8 +80,45 @@ export const ACCOUNT_ROLES = {
   accumulated_depreciation: { label: "Accumulated Depreciation", accountClass: "accumulated_depreciation", legacy: [] },
 } as const satisfies Record<string, RoleDef>;
 
+export const PACK_ROLE_CODES: Partial<Record<AccountRoleId, string[]>> = {
+  ar_control: ["112110"],
+  ap_control: ["210110"],
+  default_revenue: ["410310", "410110", "410210"],
+  default_expense: ["610520"],
+  gst_output_cgst: ["211210"],
+  gst_output_sgst: ["211220"],
+  gst_output_igst: ["211230"],
+  gst_input_cgst: ["113210"],
+  gst_input_sgst: ["113220"],
+  gst_input_igst: ["113230"],
+  tds_receivable: ["113310"],
+  tds_payable: ["211110"],
+  customer_advance: ["213110", "213120", "213130"],
+  bank_charges: ["619930"],
+  inventory: ["114110", "114230", "114210"],
+  grni: ["212320"],
+  cogs: ["510110", "510310"],
+  inventory_change: ["510910"],
+  salary_expense: ["710110"],
+  salary_payable: ["212110"],
+  statutory_payable: ["211410"],
+  cash: ["110110"],
+  bank: ["110210"],
+  rounding: ["619940"],
+  suspense: ["999910"],
+  retained_earnings: ["319910"],
+  accumulated_depreciation: ["120111", "120211", "120221", "120411"],
+};
+
 export type AccountRoleId = keyof typeof ACCOUNT_ROLES;
 export type RoleAccount = HydratedDocument<IAccount>;
+
+function isAccountActive(account: Pick<IAccount, "isActive" | "status"> | null | undefined): account is RoleAccount {
+  if (!account) return false;
+  if (account.isActive === false) return false;
+  if (account.status === "inactive" || account.status === "archived") return false;
+  return true;
+}
 
 export class AccountRoleError extends Error {
   readonly status = 422;
@@ -124,7 +161,12 @@ async function findLegacyAccount(tenantId: string, role: AccountRoleId, session:
     if ("code" in finder) filter = { $or: [{ code: finder.code }, { accountCode: finder.code }] };
     else if ("name" in finder) filter = { $or: [{ name: finder.name }, { accountName: finder.name }] };
     else filter = { ...finder };
-    const docs = await Account.find({ tenantId, isActive: { $ne: false }, ...filter })
+    const docs = await Account.find({
+      tenantId,
+      isActive: { $ne: false },
+      status: { $nin: ["inactive", "archived"] },
+      ...filter,
+    })
       .sort({ code: 1, accountCode: 1 }).session(session);
     const matches: RoleAccount[] = [];
     for (const doc of docs) {
@@ -162,12 +204,12 @@ export async function resolveRoleAccounts(
   for (const role of roles) {
     const row = rows.find((r) => r.role === role);
     const account = row && accounts.find((a) => String(a._id) === String(row.accountId));
-    // An automatic fill whose account was since deleted is filled again; a person's choice is never replaced.
-    if (row && (account || row.source === "manual")) {
-      if (!account || (await effectiveClass(account, session)) !== def(role).accountClass) {
+    // An automatic fill whose account was deleted or deactivated is filled again; a person's choice is never replaced.
+    if (row && ((account && isAccountActive(account)) || row.source === "manual")) {
+      if (!account || !isAccountActive(account) || (await effectiveClass(account, session)) !== def(role).accountClass) {
         throw new AccountRoleError(
           "ROLE_ACCOUNT_INVALID", role,
-          `The ${def(role).label} account role points to an account that is missing or is no longer of class ${def(role).accountClass}. Ask an administrator to set the "${role}" role again.`,
+          `The ${def(role).label} account role points to an account that is missing, inactive, or is no longer of class ${def(role).accountClass}. Ask an administrator to set the "${role}" role again.`,
         );
       }
       result.set(role, account);
@@ -178,8 +220,8 @@ export async function resolveRoleAccounts(
       if (row) {
         // replaces only the stale automatic row it read (a concurrent change wins)
         await AccountRole.updateOne(
-          { tenantId, role, accountId: row.accountId, source: "legacy" },
-          { $set: { accountId: legacy._id } },
+          { tenantId, role, accountId: row.accountId, source: row.source },
+          { $set: { accountId: legacy._id, source: "legacy" } },
           { session: session ?? undefined },
         );
       } else {
@@ -235,7 +277,7 @@ export async function findRoleAccount(
   return (await resolveRoleAccounts(tenantId, [role], { persist: false, ...opts })).get(role) ?? null;
 }
 
-/** Points a role at an account (a person's choice). The account must belong to the tenant and have the role's class. */
+/** Points a role at an account (a person's choice). The account must belong to the tenant, be active, and have the role's class. */
 export async function setRoleAccount(
   tenantId: string,
   role: AccountRoleId,
@@ -245,10 +287,10 @@ export async function setRoleAccount(
   const session = opts.session ?? null;
   if (!(role in ACCOUNT_ROLES)) throw new AccountRoleError("ROLE_ACCOUNT_INVALID", String(role), `Unknown account role "${role}"`);
   const account = isValidObjectId(accountId) ? await Account.findOne({ _id: accountId, tenantId }).session(session) : null;
-  if (!account || (await effectiveClass(account, session)) !== def(role).accountClass) {
+  if (!account || !isAccountActive(account) || (await effectiveClass(account, session)) !== def(role).accountClass) {
     throw new AccountRoleError(
       "ROLE_ACCOUNT_INVALID", role,
-      `The ${def(role).label} role needs an account of class ${def(role).accountClass} in this workspace.`,
+      `The ${def(role).label} role needs an active account of class ${def(role).accountClass} in this workspace.`,
     );
   }
   await AccountRole.updateOne(
@@ -257,4 +299,73 @@ export async function setRoleAccount(
     { upsert: true, session: session ?? undefined },
   );
   return account;
+}
+
+/**
+ * COA-05b / ACC-08: fills `account_roles` from a newly applied §67.8 starting-chart pack (`source: "seed"`).
+ * Only active accounts of the required class are bound; manual choices already set for the tenant win.
+ */
+export async function seedPackAccountRoles(
+  tenantId: string,
+  opts: { userId?: string; session?: ClientSession | null } = {},
+): Promise<AccountRoleId[]> {
+  const session = opts.session ?? null;
+  const candidateCodes = [...new Set(Object.values(PACK_ROLE_CODES).flat())];
+  if (candidateCodes.length === 0) return [];
+  const accounts = await Account.find({
+    tenantId,
+    isActive: { $ne: false },
+    status: { $nin: ["inactive", "archived"] },
+    $or: [{ code: { $in: candidateCodes } }, { accountCode: { $in: candidateCodes } }],
+  }).session(session);
+
+  const byCode = new Map<string, RoleAccount>();
+  for (const acc of accounts) {
+    if (acc.code) byCode.set(acc.code, acc);
+    if (acc.accountCode && !byCode.has(acc.accountCode)) byCode.set(acc.accountCode, acc);
+  }
+
+  const candidateRoles = Object.keys(PACK_ROLE_CODES) as AccountRoleId[];
+  const existingRows = await AccountRole.find({ tenantId, role: { $in: candidateRoles } })
+    .select("role")
+    .session(session)
+    .lean<Array<{ role: string }>>();
+  const existingSet = new Set(existingRows.map((r) => r.role));
+
+  const ops: Array<{
+    updateOne: {
+      filter: { tenantId: string; role: string };
+      update: { $setOnInsert: { accountId: unknown; source: "seed"; updatedBy?: string } };
+      upsert: true;
+    };
+  }> = [];
+  const seeded: AccountRoleId[] = [];
+  for (const role of candidateRoles) {
+    const codes = PACK_ROLE_CODES[role] ?? [];
+    const expectedClass = def(role).accountClass;
+    let target: RoleAccount | null = null;
+    for (const c of codes) {
+      const candidate = byCode.get(c);
+      if (candidate && isAccountActive(candidate) && (await effectiveClass(candidate, session)) === expectedClass) {
+        target = candidate;
+        break;
+      }
+    }
+    if (!target) continue;
+    seeded.push(role);
+    if (existingSet.has(role)) continue;
+    ops.push({
+      updateOne: {
+        filter: { tenantId, role },
+        update: { $setOnInsert: { accountId: target._id, source: "seed", ...(opts.userId ? { updatedBy: opts.userId } : {}) } },
+        upsert: true,
+      },
+    });
+  }
+  if (ops.length > 0) {
+    await AccountRole.bulkWrite(ops as any, { session: session ?? undefined, ordered: Boolean(session) }).catch((error) => {
+      if ((error as { code?: number }).code !== 11000 || session) throw error;
+    });
+  }
+  return seeded;
 }

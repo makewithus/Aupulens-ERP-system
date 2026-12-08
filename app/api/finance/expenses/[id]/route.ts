@@ -9,8 +9,7 @@ import Expense from "@/models/finance/Expense";
 import Account from "@/models/finance/Account";
 import { DOCUMENT_STATUS, VOUCHER_TYPE, TRANSACTION_LOCK_MODULE } from "@/lib/constants/statuses";
 import { assertTransactionNotLocked, TransactionLockError } from "@/lib/accounting/transactionLock";
-import { ensureChartOfAccounts } from "@/lib/accounting/coa-seeder";
-import { findRoleAccount } from "@/lib/accounting/accountRoles";
+import { AccountRoleError, getRoleAccount } from "@/lib/accounting/accountRoles";
 import { createPostedJournalEntry } from "@/lib/accounting/posting";
 
 export async function GET(
@@ -42,6 +41,9 @@ export async function GET(
 
     return NextResponse.json(expense);
   } catch (error: any) {
+    if (error instanceof AccountRoleError) {
+      return NextResponse.json({ error: error.message, code: error.code, role: error.role }, { status: error.status });
+    }
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
 }
@@ -111,23 +113,12 @@ export async function PATCH(
         throw lockError;
       }
 
-      await ensureChartOfAccounts(tenantId, session.user.id);
-
       // 1. Find suitable credit account
       let creditAccountId = body.paymentAccountId || expense.paymentAccountId;
 
       if (!creditAccountId) {
         // ACC-08 roles. An employee-paid expense still credits AP (F12: employee_payable waits for the Expenses/HR rebuild).
-        creditAccountId = (await findRoleAccount(tenantId, expense.paidBy === "company" ? "cash" : "ap_control", { persist: true }))?._id;
-      }
-
-      if (!creditAccountId) {
-        return NextResponse.json(
-          {
-            error: `No suitable ${expense.paidBy === "company" ? "Cash/Bank" : "Payable"} account found for posting. Please select one in the Accounting tab.`,
-          },
-          { status: 400 },
-        );
+        creditAccountId = (await getRoleAccount(tenantId, expense.paidBy === "company" ? "cash" : "ap_control"))._id;
       }
 
       // 2. Create Journal Entry
@@ -192,6 +183,9 @@ export async function PATCH(
 
     return NextResponse.json({ success: true, expense });
   } catch (error: any) {
+    if (error instanceof AccountRoleError) {
+      return NextResponse.json({ error: error.message, code: error.code, role: error.role }, { status: error.status });
+    }
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
 }
@@ -221,6 +215,9 @@ export async function DELETE(
 
     return NextResponse.json({ success: true });
   } catch (error: any) {
+    if (error instanceof AccountRoleError) {
+      return NextResponse.json({ error: error.message, code: error.code, role: error.role }, { status: error.status });
+    }
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
 }

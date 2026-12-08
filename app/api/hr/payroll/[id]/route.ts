@@ -10,7 +10,7 @@ import { VOUCHER_TYPE, DOCUMENT_STATUS } from "@/lib/constants/statuses";
 import { createPostedJournalEntry, markJournalsPosted, PostingRuleError } from "@/lib/accounting/posting";
 import { assertTransactionNotLocked, TransactionLockError } from "@/lib/accounting/transactionLock";
 // ACC-08: payroll asks for account roles and never creates accounts (Acc-5100 and C-36 rules live in accountRoles.ts).
-import { getRoleAccounts } from "@/lib/accounting/accountRoles";
+import { AccountRoleError, getRoleAccounts } from "@/lib/accounting/accountRoles";
 
 /** 403 when today's journal date is in a locked Accountant (or all) period; null when posting may proceed. */
 async function payrollLockRefusal(tenantId: string) {
@@ -348,6 +348,12 @@ export async function PATCH(
           payroll.salaryExpenseJournalId = journalEntry._id as any;
         } catch (err: any) {
           console.error("Payroll JE creation error:", err);
+          if (err instanceof AccountRoleError) {
+            return NextResponse.json(
+              { error: `Payroll accounting failed: ${err.message}`, code: err.code, role: err.role },
+              { status: err.status },
+            );
+          }
           return NextResponse.json(
             { error: `Payroll accounting failed: ${err.message}` },
             { status: 400 },
@@ -405,6 +411,12 @@ export async function PATCH(
           payroll.disbursementJournalId = disbursementJE._id as any;
         } catch (err: any) {
           console.error("Disbursement JE creation error:", err);
+          if (err instanceof AccountRoleError) {
+            return NextResponse.json(
+              { error: `Payroll disbursement accounting failed: ${err.message}`, code: err.code, role: err.role },
+              { status: err.status },
+            );
+          }
           return NextResponse.json(
             { error: `Payroll disbursement accounting failed: ${err.message}` },
             { status: 400 },

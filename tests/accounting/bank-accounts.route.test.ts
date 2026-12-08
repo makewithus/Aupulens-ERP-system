@@ -50,10 +50,30 @@ describe("bank-accounts CRUD route", () => {
     expect(res.status).toBe(401);
   });
 
-  it("POST requires Chart of Accounts to be seeded first (400 when 'Bank' AccountType is missing)", async () => {
+  it("ACC-02: creates a bank GL account by accountClass ('bank') directly when no AccountType rows exist", async () => {
     vi.mocked(auth).mockResolvedValue(mockSession("route-t1"));
-    const res = await POST(makeRequest(URL, { method: "POST", body: JSON.stringify({ accountName: "HDFC Current", currency: "INR" }) }));
-    expect(res.status).toBe(400);
+    const res = await POST(
+      makeRequest(URL, { method: "POST", body: JSON.stringify({ accountName: "ICICI Current", accountCode: "110220", currency: "INR" }) }),
+    );
+    expect(res.status).toBe(201);
+    const body = await res.json();
+    expect(body.data.tenantId).toBe("route-t1");
+
+    const glAccount = await Account.findOne({ tenantId: "route-t1", accountName: "ICICI Current" }).lean();
+    expect(glAccount).toMatchObject({
+      accountName: "ICICI Current",
+      name: "ICICI Current",
+      accountCode: "110220",
+      code: "110220",
+      accountClass: "bank",
+    });
+
+    const cardRes = await POST(
+      makeRequest(URL, { method: "POST", body: JSON.stringify({ accountName: "HDFC Corporate Card", accountType: "credit_card", currency: "INR" }) }),
+    );
+    expect(cardRes.status).toBe(201);
+    const cardGl = await Account.findOne({ tenantId: "route-t1", accountName: "HDFC Corporate Card" }).lean();
+    expect(cardGl?.accountClass).toBe("borrowing");
   });
 
   it("POST creates a tenant-scoped bank account + linked GL account; GET only returns that tenant's accounts", async () => {

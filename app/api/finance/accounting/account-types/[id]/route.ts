@@ -18,14 +18,10 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
       return NextResponse.json({ success: false, message: "A system record can't be redefined.", error: "A system record can't be redefined." }, { status: 400 });
     }
 
-    const accountType = await AccountType.findOneAndUpdate(
-      { _id: id, tenantId },
-      { $set: body },
-      { new: true }
+    return NextResponse.json(
+      { error: "Custom account types are retired (ACC-02).", code: "USER_TYPES_RETIRED" },
+      { status: 410 },
     );
-    if (!accountType) return NextResponse.json({ error: "Not found" }, { status: 404 });
-
-    return NextResponse.json({ accountType });
   } catch (error) {
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }

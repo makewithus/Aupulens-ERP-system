@@ -6,6 +6,7 @@ import Account from "@/models/finance/Account";
 import AccountType from "@/models/finance/AccountType";
 import { BANK_ACCOUNT_TYPE } from "@/lib/constants/statuses";
 import { safeEmitEvent } from "@/lib/aiRuntime/runtime/safeEmit";
+import { accountErrorResponse, assertCodeInRange, assertCodeUniqueAcrossFields } from "@/lib/accounting/accountLifecycle";
 
 export async function GET(req: NextRequest) {
   const session = await auth();
@@ -14,7 +15,7 @@ export async function GET(req: NextRequest) {
 
   await connectDB();
   const accounts = await BankAccount.find({ tenantId: session.user.tenantId })
-    .populate("glAccountId", "accountName accountCode")
+    .populate("glAccountId", "accountName name accountCode code")
     .populate("userIds", "name email")
     .sort({ isPrimary: -1, createdAt: -1 })
     .lean();
@@ -44,22 +45,28 @@ export async function POST(req: NextRequest) {
 
     const accountType = body.accountType === BANK_ACCOUNT_TYPE.CREDIT_CARD ? BANK_ACCOUNT_TYPE.CREDIT_CARD : BANK_ACCOUNT_TYPE.BANK;
     const glTypeName = accountType === BANK_ACCOUNT_TYPE.CREDIT_CARD ? "Credit Card" : "Bank";
+    const accountClass = accountType === BANK_ACCOUNT_TYPE.CREDIT_CARD ? "borrowing" : "bank";
+    const accountName = String(body.accountName).trim();
+    const accountCode = body.accountCode ? String(body.accountCode).trim() : undefined;
 
+    // ACC-02: optional legacy AccountType link if one exists; pack-seeded workspaces create Bank GL accounts by class directly.
     const glType = await AccountType.findOne({ tenantId, name: glTypeName });
-    if (!glType) {
-      return NextResponse.json(
-        { success: false, message: `Chart of Accounts is not seeded yet — visit Chart of Accounts once first.` },
-        { status: 400 },
-      );
-    }
 
-    let glAccount = await Account.findOne({ tenantId, accountName: body.accountName });
+    let glAccount = await Account.findOne({ tenantId, $or: [{ accountName }, { name: accountName }] });
     if (!glAccount) {
+      if (accountCode) {
+        assertCodeInRange(accountClass, accountCode);
+        await assertCodeUniqueAcrossFields(tenantId, accountCode);
+      }
       glAccount = await Account.create({
         tenantId,
-        accountName: body.accountName,
-        accountCode: body.accountCode || undefined,
-        accountType: glType._id,
+        accountName,
+        name: accountName,
+        accountCode,
+        code: accountCode,
+        accountClass,
+        classSource: "explicit",
+        ...(glType ? { accountType: glType._id } : {}),
         description: body.description,
         createdBy: session.user.id,
         isActive: true,
@@ -69,8 +76,8 @@ export async function POST(req: NextRequest) {
     const doc = await BankAccount.create({
       tenantId,
       accountType,
-      accountName: body.accountName,
-      accountCode: body.accountCode,
+      accountName,
+      accountCode,
       currency: body.currency,
       accountNumber: body.accountNumber,
       bankName: body.bankName,
@@ -91,8 +98,10 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ success: true, data: doc }, { status: 201 });
   } catch (error: any) {
+    const rule = accountErrorResponse(error);
+    if (rule) return NextResponse.json({ success: false, message: rule.body.error, ...rule.body }, { status: rule.status });
     if (error.code === 11000) {
-      return NextResponse.json({ success: false, message: "An account with this name already exists" }, { status: 409 });
+      return NextResponse.json({ success: false, message: "An account with this name or code already exists" }, { status: 409 });
     }
     return NextResponse.json({ success: false, message: error.message }, { status: 500 });
   }

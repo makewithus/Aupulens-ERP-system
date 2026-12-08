@@ -8,8 +8,8 @@ export interface IAccountRole extends Document {
   tenantId: string;
   role: string;
   accountId: mongoose.Types.ObjectId;
-  /** legacy: filled from the tenant's existing chart; manual: set by a person. */
-  source: "legacy" | "manual";
+  /** legacy: filled from the tenant's existing chart; seed: filled from the §67.8 starting-chart pack; manual: set by a person. */
+  source: "legacy" | "seed" | "manual";
   updatedBy?: mongoose.Types.ObjectId;
   createdAt: Date;
   updatedAt: Date;
@@ -20,7 +20,7 @@ const AccountRoleSchema = new Schema<IAccountRole>(
     tenantId: { type: String, required: true },
     role: { type: String, required: true },
     accountId: { type: Schema.Types.ObjectId, ref: "Account", required: true },
-    source: { type: String, enum: ["legacy", "manual"], required: true },
+    source: { type: String, enum: ["legacy", "seed", "manual"], required: true },
     updatedBy: { type: Schema.Types.ObjectId, ref: "User" },
   },
   { timestamps: true },

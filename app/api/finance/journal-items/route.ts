@@ -122,7 +122,10 @@ export async function GET(req: NextRequest) {
                 date: "$header.date",
                 entryName: "$header.name",
                 ref: "$header.ref",
-                accountId: { name: "$account.name", code: "$account.code" },
+                accountId: {
+                  name: { $ifNull: ["$account.name", "$account.accountName"] },
+                  code: { $ifNull: ["$account.code", "$account.accountCode"] },
+                },
                 partnerId: {
                   header: { name: "$partner.header.name" },
                   name: "$partner.name",

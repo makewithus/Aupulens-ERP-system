@@ -65,7 +65,7 @@ async function accrual(tenantId: string) {
 async function expectRefusedWithNothingWritten(tenantId: string, message: RegExp) {
   const accountsBefore = await Account.countDocuments({ tenantId });
   const { res, json, payrollId } = await approve(tenantId);
-  expect(res.status).toBe(400);
+  expect(res.status).toBe(422);
   expect(json.error).toMatch(message);
   expect(((await Payroll.findById(payrollId).lean()) as any).status).toBe("reviewed");
   expect(await JournalEntry.countDocuments({ tenantId })).toBe(0);

@@ -185,4 +185,37 @@ describe.skipIf(!run)("Account roles (ACC-08)", () => {
       [String(change._id), 0, 100],
     ]);
   });
+
+  it("setRoleAccount rejects inactive or archived accounts; resolveRoleAccounts heals deactivated seed rows", async () => {
+    const t = "t-roles-inactive";
+    const active = await Account.create({ tenantId: t, code: "110210", accountCode: "110210", name: "Main Bank", accountName: "Main Bank", accountClass: "bank" });
+    const inactive = await Account.create({ tenantId: t, code: "110220", accountCode: "110220", name: "Closed Bank", accountName: "Closed Bank", accountClass: "bank", isActive: false, status: "inactive" });
+    const err = await roleError(setRoleAccount(t, "bank", inactive._id, { userId: USER }));
+    expect(err?.code).toBe("ROLE_ACCOUNT_INVALID");
+
+    await setRoleAccount(t, "bank", active._id, { userId: USER });
+    await Account.updateOne({ _id: active._id }, { $set: { isActive: false, status: "inactive" } });
+    // Manual setting pointing at now-inactive account refuses cleanly
+    expect((await roleError(getRoleAccount(t, "bank")))?.code).toBe("ROLE_ACCOUNT_INVALID");
+  });
+
+  it("seedPackAccountRoles populates base + addition pack roles and skips inactive rows", async () => {
+    const { applyStartingChart, inStartingChart } = await import("@/lib/accounting/startingChart");
+    const tSvc = "t-roles-pack-svc";
+    await applyStartingChart({ tenantId: tSvc, createdBy: USER, rows: inStartingChart(["services"]) });
+    // services marks 410210 inactive, so default_revenue picks 410110 (Sale of services)
+    expect((await getRoleAccount(tSvc, "default_revenue")).code).toBe("410110");
+    expect((await getRoleAccount(tSvc, "rounding")).code).toBe("619940");
+    expect((await getRoleAccount(tSvc, "gst_output_cgst")).code).toBe("211210");
+    expect((await getRoleAccount(tSvc, "salary_payable")).code).toBe("212110");
+    expect((await AccountRole.findOne({ tenantId: tSvc, role: "default_revenue" }).lean())?.source).toBe("seed");
+
+    const tTrd = "t-roles-pack-trd";
+    await applyStartingChart({ tenantId: tTrd, createdBy: USER, rows: inStartingChart(["trading"]) });
+    // trading marks 410110 inactive, adds Stock-in-trade (114110), COGS (510110), GRNI (212320)
+    expect((await getRoleAccount(tTrd, "default_revenue")).code).toBe("410210");
+    expect((await getRoleAccount(tTrd, "inventory")).code).toBe("114110");
+    expect((await getRoleAccount(tTrd, "cogs")).code).toBe("510110");
+    expect((await getRoleAccount(tTrd, "grni")).code).toBe("212320");
+  });
 });

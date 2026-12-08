@@ -5,7 +5,7 @@ import connectDB from "@/lib/db";
 import Account from "@/models/finance/Account";
 import AccountType from "@/models/finance/AccountType";
 import { ownTenantIds } from "@/lib/tenant/foreignCustomer";
-import { accountErrorResponse, assertCodeInRange, assertParentValid } from "@/lib/accounting/accountLifecycle";
+import { accountErrorResponse, assertCodeInRange, assertCodeUniqueAcrossFields, assertParentValid } from "@/lib/accounting/accountLifecycle";
 import { getAccountClass, isAccountClassId, type AccountClassId } from "@/lib/accounting/classes/registry";
 import { inferAccountClass } from "@/lib/accounting/classes/inferFromLegacy";
 
@@ -60,10 +60,11 @@ export async function GET(request: NextRequest) {
 
     const type = request.nextUrl.searchParams.get("type");
     if (type === "tds-receivable") {
-      const { ensureChartOfAccounts } = await import("@/lib/accounting/coa-seeder");
-      await ensureChartOfAccounts(tenantId, session.user.id);
-      query.account_type = "asset_current";
-      query.name = /TDS/i;
+      // F10: GET is read-only; match both pack/new class accounts and legacy TDS accounts.
+      query.$or = [
+        { accountClass: "tax_input", $or: [{ name: /TDS/i }, { accountName: /TDS/i }] },
+        { account_type: "asset_current", $or: [{ name: /TDS/i }, { accountName: /TDS/i }] },
+      ];
     }
     if (type === "bank") {
       const bankCashTypeIds = await AccountType.find(
@@ -71,8 +72,9 @@ export async function GET(request: NextRequest) {
         "_id"
       ).lean();
       query.$or = [
+        { accountClass: { $in: ["bank", "cash"] } },
         { account_type: BANK_CASH_ACCOUNT_TYPE },
-        { accountType: { $in: bankCashTypeIds.map((t) => t._id) } },
+        ...(bankCashTypeIds.length ? [{ accountType: { $in: bankCashTypeIds.map((t) => t._id) } }] : []),
       ];
       // Exclude boilerplate rows auto-created by the two Chart-of-Accounts
       // seeders for every tenant — the legacy seeder's "Bank Current
@@ -87,9 +89,16 @@ export async function GET(request: NextRequest) {
     }
 
     // ACC-03: no re-seed on GET; the chart is seeded once at workspace creation.
-    const accounts = await Account.find(query)
-      .sort({ code: 1 })
+    const raw = await Account.find(query)
+      .sort({ code: 1, accountCode: 1 })
       .lean();
+    const accounts = raw.map((a: any) => ({
+      ...a,
+      name: a.name || a.accountName,
+      accountName: a.accountName || a.name,
+      code: a.code || a.accountCode,
+      accountCode: a.accountCode || a.code,
+    }));
 
     return NextResponse.json({ items: accounts });
   } catch (error) {
@@ -115,19 +124,22 @@ export async function POST(request: Request) {
     await connectDB();
     const body = await request.json();
     // D-03a: only these fields are client-owned; lock, seeding, balance and status flags stay server-side.
-    const { code, name, account_type, reconcile, description } = body;
+    const { reconcile, description } = body;
+    const code = String(body.code ?? body.accountCode ?? "").trim();
+    const name = String(body.name ?? body.accountName ?? "").trim();
+    const account_type = body.account_type;
 
-    if (!code || !name || !account_type) {
+    if (!code || !name || (!account_type && !body.accountClass)) {
       return NextResponse.json(
-        { error: "Code, Name, and Account Type are required" },
+        { error: "Code, Name, and Account Type or Class are required" },
         { status: 400 },
       );
     }
-    if (typeof account_type !== "string" || !Object.hasOwn(GROUP_MAPPING, account_type)) {
+    if (account_type != null && (typeof account_type !== "string" || !Object.hasOwn(GROUP_MAPPING, account_type))) {
       return NextResponse.json({ error: "Invalid account type" }, { status: 400 });
     }
 
-    const internal_group = GROUP_MAPPING[account_type];
+    const internal_group = account_type ? GROUP_MAPPING[account_type] : undefined;
 
     // ACC-03: an explicit class, else the class the legacy type names; then the code range (§67.3).
     let accountClass: AccountClassId;
@@ -142,6 +154,7 @@ export async function POST(request: Request) {
       accountClass = inferred.accountClass;
     }
     assertCodeInRange(accountClass, code);
+    await assertCodeUniqueAcrossFields({ $in: ownTenantIds(tenantId) }, code);
 
     // The inline pickers send `parent_id`; the schema field is `parentId`. A parent must be a group account of this workspace.
     const parentRef = body.parentId ?? body.parent_id;
@@ -156,13 +169,16 @@ export async function POST(request: Request) {
 
     const account = await Account.create({
       code,
+      accountCode: code,
       name,
-      account_type,
+      accountName: name,
+      ...(account_type ? { account_type } : {}),
       reconcile,
       description,
       parentId: parentRef || null,
-      internal_group,
+      ...(internal_group ? { internal_group } : {}),
       accountClass,
+      classSource: body.accountClass ? "explicit" : undefined,
       tenantId,
       createdBy: session.user.id,
     });
