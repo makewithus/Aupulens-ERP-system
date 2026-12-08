@@ -16,6 +16,7 @@ export interface IBankStatement extends Document {
   lineIds: {
     date: Date;
     payment_ref: string;
+    chequeNumber?: string;
     partnerId?: mongoose.Types.ObjectId;
     amount: number;
     isReconciled: boolean;
@@ -43,6 +44,7 @@ const BankStatementSchema = new Schema<IBankStatement>(
       {
         date: { type: Date, required: true },
         payment_ref: { type: String },
+        chequeNumber: { type: String, trim: true },
         partnerId: { type: Schema.Types.ObjectId, ref: "Customer" },
         amount: { type: Number, required: true },
         isReconciled: { type: Boolean, default: false },

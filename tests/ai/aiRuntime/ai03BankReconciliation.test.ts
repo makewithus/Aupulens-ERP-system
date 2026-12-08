@@ -7,6 +7,7 @@ import Account from "@/models/finance/Account";
 import BankStatement from "@/models/finance/BankStatement";
 import JournalEntry from "@/models/finance/JournalEntry";
 import TransactionLock from "@/models/finance/TransactionLock";
+import AccountingSettings from "@/models/finance/AccountingSettings";
 import User from "@/models/auth/User";
 import AiWorkflowRun from "@/models/ai/AiWorkflowRun";
 import AiDecisionTrace from "@/models/ai/AiDecisionTrace";
@@ -28,26 +29,42 @@ async function makeBankAccount() {
 
 let contraAccountId: string;
 
-async function makePostedJournalEntry(accountId: string, amount: number, date: Date, label = "Payment") {
+async function makePostedJournalEntry(
+  accountId: string,
+  amount: number,
+  date: Date,
+  label = "Payment",
+  opts: { chequeNumber?: string; direction?: "inflow" | "outflow" } = {},
+) {
+  const isOutflow = opts.direction === "outflow";
   const entry = await JournalEntry.create({
     tenantId: TENANT,
-    header: { name: `JE-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, date, journalType: "bank" },
+    header: {
+      name: `JE-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      date,
+      journalType: "bank",
+      ...(opts.chequeNumber ? { chequeNumber: opts.chequeNumber } : {}),
+    },
     voucherStatus: "posted",
     status: "posted",
     lineIds: [
-      { accountId, label, debit: amount, credit: 0, reconciled: false },
+      { accountId, label, debit: isOutflow ? 0 : amount, credit: isOutflow ? amount : 0, reconciled: false },
       // Contra leg on a DIFFERENT account — a real journal entry never has both legs on
       // the same account. Using the same account here would make the matcher find two
       // candidate lines within one entry (both matching the target amount) and correctly
       // classify it as "fuzzy" rather than "exact" — that's real AI-03 behaviour, not a bug;
       // the fixture must look like a real payment entry to exercise the exact-match path.
-      { accountId: contraAccountId, label: "Contra", debit: 0, credit: amount, reconciled: false },
+      { accountId: contraAccountId, label: "Contra", debit: isOutflow ? amount : 0, credit: isOutflow ? 0 : amount, reconciled: false },
     ],
   });
   return String(entry._id);
 }
 
-async function makeBankStatement(accountId: string, lines: { date: Date; payment_ref: string; amount: number; partnerId?: mongoose.Types.ObjectId }[], tenantId = TENANT) {
+async function makeBankStatement(
+  accountId: string,
+  lines: { date: Date; payment_ref: string; chequeNumber?: string; amount: number; partnerId?: mongoose.Types.ObjectId }[],
+  tenantId = TENANT,
+) {
   const stmt = await BankStatement.create({
     tenantId,
     header: { name: `STMT-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, journalId: accountId, date: new Date(), balance_start: 0, balance_end_real: lines.reduce((s, l) => s + l.amount, 0) },
@@ -78,6 +95,7 @@ describe("AI-03 — Bank reconciliation", () => {
       BankStatement.init(),
       JournalEntry.init(),
       TransactionLock.init(),
+      AccountingSettings.init(),
       User.init(),
       AiWorkflowRun.init(),
       AiDecisionTrace.init(),
@@ -106,6 +124,7 @@ describe("AI-03 — Bank reconciliation", () => {
       BankStatement.deleteMany({}),
       JournalEntry.deleteMany({}),
       TransactionLock.deleteMany({}),
+      AccountingSettings.deleteMany({}),
       User.deleteMany({ tenantId: { $in: [TENANT, TENANT_B] } }),
       AiWorkflowRun.deleteMany({}),
       AiDecisionTrace.deleteMany({}),
@@ -289,5 +308,74 @@ describe("AI-03 — Bank reconciliation", () => {
     expect(envelope2.metrics.autoActioned).toBe(0); // nothing left unreconciled to act on
     const statement = await BankStatement.findById(bankStatementId).lean();
     expect(statement!.lineIds.filter((l: { isReconciled: boolean }) => l.isReconciled)).toHaveLength(1);
+  });
+
+  it("disambiguates cheques by chequeNumber over a 90-day clearing window", async () => {
+    const accountId = await makeBankAccount();
+    const userId = await makeFinanceUser();
+    const issueDate = new Date("2026-10-01");
+    const clearDate = new Date("2026-11-15"); // 45 days later (> 7, <= 90)
+    const je1 = await makePostedJournalEntry(accountId, 5500, issueDate, "Cheque 101", { chequeNumber: "00101" });
+    const je2 = await makePostedJournalEntry(accountId, 5500, issueDate, "Cheque 102", { chequeNumber: "00102" });
+    const bankStatementId = await makeBankStatement(accountId, [{ date: clearDate, payment_ref: "CLG CHQ", chequeNumber: "101", amount: 5500 }]);
+
+    const envelope = await runWorkflow(ai03BankReconciliation, {
+      tenantId: TENANT,
+      eventKey: "bank.transaction.imported",
+      payload: { bankStatementId, actingUserId: userId },
+    });
+
+    expect(envelope.metrics.autoActioned).toBe(1);
+    const statement = await BankStatement.findById(bankStatementId).lean();
+    expect(statement!.lineIds[0].isReconciled).toBe(true);
+    expect((await JournalEntry.findById(je1).lean())!.lineIds[0].reconciled).toBe(true);
+    expect((await JournalEntry.findById(je2).lean())!.lineIds[0].reconciled).toBe(false);
+  });
+
+  it("refuses auto-match on opposite sign, 1-paisa variance, or two statement lines claiming one journal line", async () => {
+    const accountId = await makeBankAccount();
+    const userId = await makeFinanceUser();
+    const date = new Date();
+    // Opposite sign: deposit journal (+2500 debit) vs bank withdrawal (-2500)
+    await makePostedJournalEntry(accountId, 2500, date, "Deposit");
+    // 1-paisa mismatch: 1000.00 book vs 1000.01 bank
+    await makePostedJournalEntry(accountId, 1000, date, "Tiny diff");
+    // One journal (+3500) vs TWO identical bank lines (+3500 each) -> ambiguous, never auto-applied
+    const uniqueJe = await makePostedJournalEntry(accountId, 3500, date, "Single receipt");
+
+    const bankStatementId = await makeBankStatement(accountId, [
+      { date, payment_ref: "Withdrawal", amount: -2500 },
+      { date, payment_ref: "1 paisa diff", amount: 1000.01 },
+      { date, payment_ref: "Dup bank 1", amount: 3500 },
+      { date, payment_ref: "Dup bank 2", amount: 3500 },
+    ]);
+
+    const envelope = await runWorkflow(ai03BankReconciliation, {
+      tenantId: TENANT,
+      eventKey: "bank.transaction.imported",
+      payload: { bankStatementId, actingUserId: userId },
+    });
+
+    expect(envelope.metrics.autoActioned).toBe(0);
+    const statement = await BankStatement.findById(bankStatementId).lean();
+    expect(statement!.lineIds.every((l: { isReconciled: boolean }) => !l.isReconciled)).toBe(true);
+    expect((await JournalEntry.findById(uniqueJe).lean())!.lineIds[0].reconciled).toBe(false);
+  });
+
+  it("respects per-company AccountingSettings.banking.matchDateWindowDays in AI-03", async () => {
+    const accountId = await makeBankAccount();
+    const userId = await makeFinanceUser();
+    await AccountingSettings.create({ tenantId: TENANT, banking: { matchDateWindowDays: 12, chequeClearingWindowDays: 90 } });
+    await makePostedJournalEntry(accountId, 4200, new Date("2026-12-01"), "Delayed NEFT");
+    const bankStatementId = await makeBankStatement(accountId, [{ date: new Date("2026-12-11"), payment_ref: "NEFT 4200", amount: 4200 }]); // 10 days (> default 7, <= custom 12)
+
+    const envelope = await runWorkflow(ai03BankReconciliation, {
+      tenantId: TENANT,
+      eventKey: "bank.transaction.imported",
+      payload: { bankStatementId, actingUserId: userId },
+    });
+
+    expect(envelope.metrics.autoActioned).toBe(1);
+    expect((await BankStatement.findById(bankStatementId).lean())!.lineIds[0].isReconciled).toBe(true);
   });
 });

@@ -120,6 +120,7 @@ export async function postInvoicePayment({
   paymentDate = new Date(),
   paymentAccountId,
   reference,
+  chequeNumber,
   tx = null,
 }: {
   invoice: InvoiceDocument;
@@ -129,6 +130,7 @@ export async function postInvoicePayment({
   paymentDate?: Date;
   paymentAccountId?: string;
   reference?: string;
+  chequeNumber?: string;
   /** C-21: when given, the payment journal joins this transaction (the caller saves `invoice` in it too). */
   tx?: PostingTx | null;
 }): Promise<PaymentPostingResult> {
@@ -236,6 +238,7 @@ export async function postInvoicePayment({
     header: {
       date: paymentDate,
       ref: reference || `${invoice.name}:${voucherType}`,
+      ...(chequeNumber?.trim() ? { chequeNumber: chequeNumber.trim() } : {}),
       journalType: "bank",
     },
     voucherType,
@@ -458,6 +461,7 @@ export async function postCustomerPaymentJournal({
         ...(journalName ? { name: journalName } : {}),
         date: payment.paymentDate,
         ref: payment.paymentNumber,
+        ...(payment.chequeNumber?.trim() ? { chequeNumber: payment.chequeNumber.trim() } : {}),
         journalType: "bank",
       },
       voucherType: VOUCHER_TYPE.RECEIPT,

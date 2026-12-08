@@ -198,6 +198,7 @@ export async function POST(request: NextRequest) {
       mode: body.mode || "Cash",
       depositToAccountId: body.depositToAccountId,
       reference: body.reference,
+      chequeNumber: typeof body.chequeNumber === "string" && body.chequeNumber.trim() ? body.chequeNumber.trim() : undefined,
       taxDeducted: !!body.taxDeducted,
       tdsAccountId: body.taxDeducted ? body.tdsAccountId : undefined,
       tdsAmount,

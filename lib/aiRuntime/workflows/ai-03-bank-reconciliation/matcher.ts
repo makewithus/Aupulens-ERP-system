@@ -2,7 +2,9 @@ import connectDB from "@/lib/db";
 import mongoose from "mongoose";
 import JournalEntry from "@/models/finance/JournalEntry";
 import BankStatement from "@/models/finance/BankStatement";
-import { VOUCHER_STATUS } from "@/lib/constants/statuses";
+import { DOCUMENT_STATUS } from "@/lib/constants/statuses";
+import { evaluateBankMatchRules, getBankMatchWindows } from "@/lib/accounting/bankReconcile";
+import { toMinor } from "@/lib/accounting/postingGuard";
 
 /**
  * The bank matcher (docs/ai/BRIEF-02-BATCH-A.md AI-03). A NEW, separate engine from
@@ -12,9 +14,8 @@ import { VOUCHER_STATUS } from "@/lib/constants/statuses";
  *
  * Ledger candidates come from posted `JournalEntry` lines against the `Account` a
  * `BankStatement` is linked to (`BankStatement.header.journalId` → `Account`, confirmed the
- * real link in this schema) — not from `Invoice` directly. Real payments are recorded as
- * posted journal entries (`lib/accounting/payments.ts`); that's what a bank line actually
- * reconciles against.
+ * real link in this schema). Real payments are recorded as posted journal entries
+ * (`lib/accounting/payments.ts`); that's what a bank line actually reconciles against.
  */
 
 export interface BankLineSubject {
@@ -23,6 +24,7 @@ export interface BankLineSubject {
   date: Date;
   amount: number;
   paymentRef: string;
+  chequeNumber?: string;
   partnerId?: string;
 }
 
@@ -32,53 +34,66 @@ export interface ExactMatchCandidate {
   amount: number;
   date: Date;
   label: string;
+  chequeNumber?: string;
 }
-
-const DATE_WINDOW_DAYS = 5;
-const AMOUNT_TOLERANCE = 0.01;
 
 function withinDateWindow(a: Date, b: Date, days: number): boolean {
   const diffMs = Math.abs(new Date(a).getTime() - new Date(b).getTime());
-  return diffMs <= days * 24 * 60 * 60 * 1000;
+  return diffMs <= days * 86_400_000;
 }
 
-/** Pass 1 — deterministic exact match: amount + date window + (loose) reference match.
- *  Returns every candidate found; the caller decides auto-reconcile (exactly one) vs
- *  propose (more than one) vs escalate (none). */
+/**
+ * Pass 1 — deterministic exact match using the tenant's configured regular/cheque date
+ * windows (`AccountingSettings.banking`), cheque number matching, sign direction (deposit vs
+ * withdrawal) and exact integer-paise equality (`0` tolerance).
+ * Returns every candidate found; `AI-03` only auto-reconciles when both sides are 1-to-1 unique.
+ */
 export async function findExactMatches(
   tenantId: string,
   bankAccountId: mongoose.Types.ObjectId,
   bankLine: BankLineSubject,
 ): Promise<ExactMatchCandidate[]> {
   await connectDB();
-  const target = Math.abs(bankLine.amount);
+  if (toMinor(bankLine.amount) === 0) return [];
+
+  const windows = await getBankMatchWindows(tenantId);
+  const maxDays = Math.max(windows.regularDays, windows.chequeDays);
+  const bankTime = new Date(bankLine.date).getTime();
+  // Add a 1-day query buffer and let evaluateBankMatchRules apply the exact window check per line.
+  const minDate = new Date(bankTime - (maxDays + 1) * 86_400_000);
+  const maxDate = new Date(bankTime + (maxDays + 1) * 86_400_000);
 
   const entries = await JournalEntry.find({
     tenantId,
-    voucherStatus: VOUCHER_STATUS.POSTED,
-    "lineIds.accountId": bankAccountId,
-  })
-    .limit(200)
-    .lean();
+    status: DOCUMENT_STATUS.POSTED,
+    "header.date": { $gte: minDate, $lte: maxDate },
+    lineIds: { $elemMatch: { accountId: bankAccountId, reconciled: { $ne: true } } },
+  }).lean();
 
   const candidates: ExactMatchCandidate[] = [];
   for (const entry of entries) {
-    const date = entry.header?.date;
-    if (!date || !withinDateWindow(date, bankLine.date, DATE_WINDOW_DAYS)) continue;
+    if (!entry.header?.date) continue;
 
     for (const line of entry.lineIds ?? []) {
       if (String(line.accountId) !== String(bankAccountId)) continue;
       if (line.reconciled) continue;
-      const lineAmount = Math.max(Number(line.debit) || 0, Number(line.credit) || 0);
-      if (Math.abs(lineAmount - target) <= AMOUNT_TOLERANCE) {
-        candidates.push({
-          journalEntryId: String(entry._id),
-          journalLineId: String((line as { _id?: mongoose.Types.ObjectId })._id),
-          amount: lineAmount,
-          date,
-          label: line.label ?? entry.header?.name ?? "",
-        });
-      }
+
+      const check = evaluateBankMatchRules({
+        statementLine: bankLine,
+        journalHeader: entry.header,
+        journalLine: line,
+        windows,
+      });
+      if (!check.ok || check.diffMinor !== 0) continue;
+
+      candidates.push({
+        journalEntryId: String(entry._id),
+        journalLineId: String((line as { _id?: mongoose.Types.ObjectId })._id),
+        amount: Math.abs(bankLine.amount),
+        date: entry.header.date,
+        label: line.label ?? entry.header?.name ?? "",
+        ...(entry.header.chequeNumber ? { chequeNumber: entry.header.chequeNumber } : {}),
+      });
     }
   }
   return candidates;
@@ -106,19 +121,20 @@ export async function classifyUnresolvedLine(
   if (FEE_KEYWORDS.some((k) => ref.includes(k))) return "bank_fee";
   if (INTEREST_KEYWORDS.some((k) => ref.includes(k))) return "interest";
 
-  // Internal transfer: an opposite-signed, same-magnitude, unreconciled line on a
-  // DIFFERENT BankStatement (a different bank account) within the date window.
+  // Internal transfer: an opposite-signed, exact-paise, unreconciled line on a
+  // DIFFERENT BankStatement within the tenant's regular matching date window.
   await connectDB();
+  const windows = await getBankMatchWindows(tenantId);
+  const targetMinor = toMinor(bankLine.amount);
   const candidates = await BankStatement.find({
     tenantId,
     _id: { $ne: excludeBankStatementId },
-  })
-    .lean();
+  }).lean();
   for (const stmt of candidates) {
     for (const line of stmt.lineIds ?? []) {
       if (line.isReconciled) continue;
-      if (Math.abs(line.amount + bankLine.amount) > AMOUNT_TOLERANCE) continue;
-      if (!withinDateWindow(line.date, bankLine.date, DATE_WINDOW_DAYS)) continue;
+      if (toMinor(line.amount) + targetMinor !== 0) continue;
+      if (!withinDateWindow(line.date, bankLine.date, windows.regularDays)) continue;
       return "internal_transfer";
     }
   }

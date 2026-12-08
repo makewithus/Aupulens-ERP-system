@@ -36,6 +36,7 @@ type JournalHeaderInput = {
   name?: string;
   date?: Date;
   ref?: string;
+  chequeNumber?: string;
   journalType: JournalType;
 };
 
@@ -259,6 +260,7 @@ export async function buildJournalEntryPayload(input: JournalPostingInput, sessi
     ...input,
     header: {
       ...input.header,
+      ...(input.header.chequeNumber?.trim() ? { chequeNumber: input.header.chequeNumber.trim() } : {}),
       name,
       date: input.header.date || new Date(),
     },

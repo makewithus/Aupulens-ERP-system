@@ -13,6 +13,7 @@ import Account from "@/models/finance/Account";
 import JournalEntry from "@/models/finance/JournalEntry";
 import BankStatement from "@/models/finance/BankStatement";
 import TransactionLock from "@/models/finance/TransactionLock";
+import AccountingSettings from "@/models/finance/AccountingSettings";
 import { createPostedJournalEntry } from "@/lib/accounting/posting";
 import { makeRequest } from "../accounting/_helpers/routeTestUtils";
 
@@ -27,12 +28,26 @@ describe.skipIf(!run)("bank match (AIN-01)", () => {
   const reconcile = (body: object) => route.PATCH(makeRequest("http://localhost/api/finance/bank/reconcile", { method: "PATCH", body: JSON.stringify(body) }) as any);
 
   /** A posted receipt of `book` into the bank on `bookDate`, and a statement line of `bankAmount` on `bankDate`. */
-  async function pair(book: number, bankAmount: number, bookDate = "2026-12-03", bankDate = "2026-12-04", account = bank) {
+  async function pair(
+    book: number,
+    bankAmount: number,
+    bookDate = "2026-12-03",
+    bankDate = "2026-12-04",
+    account = bank,
+    cheques?: { book?: string; bank?: string },
+  ) {
     const entry = await createPostedJournalEntry({
-      tenantId: T, origin: "banking", voucherType: "receipt", header: { journalType: "bank", date: new Date(bookDate) },
+      tenantId: T,
+      origin: "banking",
+      voucherType: "receipt",
+      header: { journalType: "bank", date: new Date(bookDate), ...(cheques?.book ? { chequeNumber: cheques.book } : {}) },
       lineIds: [{ accountId: account, debit: book, credit: 0, label: "receipt" }, { accountId: sales, debit: 0, credit: book, label: "receipt" }],
     });
-    const statement = await BankStatement.create({ tenantId: T, header: { name: "Dec", journalId: bank }, lineIds: [{ date: new Date(bankDate), payment_ref: "NEFT 1", amount: bankAmount }] });
+    const statement = await BankStatement.create({
+      tenantId: T,
+      header: { name: "Dec", journalId: bank },
+      lineIds: [{ date: new Date(bankDate), payment_ref: "NEFT 1", amount: bankAmount, ...(cheques?.bank ? { chequeNumber: cheques.bank } : {}) }],
+    });
     return { statementId: String(statement._id), lineId: String((statement.lineIds[0] as any)._id), journalEntryId: String(entry._id), journalLineId: String(entry.lineIds[0]._id) };
   }
   const marks = async (ids: Awaited<ReturnType<typeof pair>>) => ({
@@ -51,7 +66,12 @@ describe.skipIf(!run)("bank match (AIN-01)", () => {
   });
   afterEach(async () => {
     vi.mocked(auth).mockReset();
-    await Promise.all([JournalEntry.deleteMany({ tenantId: T }), BankStatement.deleteMany({ tenantId: T }), TransactionLock.deleteMany({ tenantId: T })]);
+    await Promise.all([
+      JournalEntry.deleteMany({ tenantId: T }),
+      BankStatement.deleteMany({ tenantId: T }),
+      TransactionLock.deleteMany({ tenantId: T }),
+      AccountingSettings.deleteMany({ tenantId: T }),
+    ]);
   });
   afterAll(async () => {
     await mongoose.connection.dropDatabase();
@@ -123,5 +143,47 @@ describe.skipIf(!run)("bank match (AIN-01)", () => {
       reconcile({ ...ids, journalEntryId: String(second._id), journalLineId: String(second.lineIds[0]._id) }),
     ])).map((r) => r.status).sort();
     expect(statuses).toEqual([200, 409]);
+  });
+
+  it("cheque match allows up to 90 days when chequeNumber matches, refuses CHEQUE_MISMATCH and >90 days", async () => {
+    signIn();
+    // Same-day mismatched cheque numbers are refused
+    const mismatch = await pair(500, 500, "2026-12-03", "2026-12-03", bank, { book: "004521", bank: "999999" });
+    const misRes = await reconcile(mismatch);
+    expect(misRes.status).toBe(422);
+    expect(await misRes.json()).toMatchObject({ code: "CHEQUE_MISMATCH" });
+    expect(await marks(mismatch)).toEqual({ bank: false, book: false });
+
+    // 45 days apart with matching normalized chequeNumber ("004521" === "4521") passes under 90-day window
+    const validChq = await pair(1200, 1200, "2026-10-15", "2026-11-29", bank, { book: "004521", bank: "4521" });
+    expect((await reconcile(validChq)).status).toBe(200);
+    expect(await marks(validChq)).toEqual({ bank: true, book: true });
+
+    // Non-cheque 45 days apart fails under 7-day window
+    const nonChq = await pair(1200, 1200, "2026-10-15", "2026-11-29", bank);
+    const nonChqRes = await reconcile(nonChq);
+    expect(nonChqRes.status).toBe(422);
+    expect(await nonChqRes.json()).toMatchObject({ code: "DATE_MISMATCH", allowedDays: 7 });
+
+    // Stale cheque (91 days apart) fails under 90-day window
+    const staleChq = await pair(1200, 1200, "2026-09-01", "2026-12-01", bank, { book: "4522", bank: "4522" });
+    const staleRes = await reconcile(staleChq);
+    expect(staleRes.status).toBe(422);
+    expect(await staleRes.json()).toMatchObject({ code: "DATE_MISMATCH", allowedDays: 90, isChequeMatch: true });
+  });
+
+  it("per-company banking windows in AccountingSettings override 7/90 defaults", async () => {
+    signIn();
+    await AccountingSettings.create({ tenantId: T, banking: { matchDateWindowDays: 14, chequeClearingWindowDays: 30 } });
+
+    // 10 days apart non-cheque succeeds with regular window=14
+    const wideRegular = await pair(800, 800, "2026-11-20", "2026-11-30");
+    expect((await reconcile(wideRegular)).status).toBe(200);
+
+    // 40 days apart cheque fails with cheque window=30
+    const strictChq = await pair(800, 800, "2026-10-15", "2026-11-24", bank, { book: "8801", bank: "8801" });
+    const res = await reconcile(strictChq);
+    expect(res.status).toBe(422);
+    expect(await res.json()).toMatchObject({ code: "DATE_MISMATCH", allowedDays: 30 });
   });
 });

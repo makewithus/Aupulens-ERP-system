@@ -2,8 +2,6 @@ import connectDB from "@/lib/db";
 import mongoose from "mongoose";
 import Invoice from "@/models/finance/Invoice";
 import Expense from "@/models/finance/Expense";
-import JournalEntry from "@/models/finance/JournalEntry";
-import BankStatement from "@/models/finance/BankStatement";
 import BankReconciliation from "@/models/finance/BankReconciliation";
 import ExtractedDocument from "@/models/ai/ExtractedDocument";
 import { AI_AUTONOMY_LEVEL, AI_TOOL_SIDE_EFFECT, DOCUMENT_STATUS } from "@/lib/constants/statuses";
@@ -13,11 +11,8 @@ import type { VendorBillExtraction } from "@/lib/docIntel/extractionSchemas";
 import { createJournalEntry, type JournalPostingInput } from "@/lib/accounting/posting";
 import { journalLinesAreBalanced } from "@/lib/accounting/journal-validation";
 import { applySemanticRulesAndClassify } from "@/lib/accounting/smart-rules";
-import {
-  assertTransactionNotLocked,
-  TransactionLockError,
-} from "@/lib/accounting/transactionLock";
 import { createAttentionItem } from "@/lib/aiRuntime/attention/attentionEngine";
+import { matchBankLine } from "@/lib/accounting/bankReconcile";
 
 /**
  * Batch A Draft + Execute tools (docs/ai/BRIEF-02-BATCH-A.md Part C). Every write goes
@@ -157,38 +152,18 @@ export interface ReconcileTransactionArgs {
 async function reconcileTransactionHandler(args: ReconcileTransactionArgs) {
   await connectDB();
 
-  const entry = await JournalEntry.findOne({ _id: args.journalEntryId, tenantId: args.tenantId });
-  if (!entry) throw new Error(`JournalEntry ${args.journalEntryId} not found`);
+  // Delegate matching, period-lock checks (both bank and book dates), double-match prevention,
+  // cheque verification and signed exact-paise verification to the canonical AIN-01 service.
+  await matchBankLine({
+    tenantId: args.tenantId,
+    userId: args.createdBy,
+    statementId: args.bankStatementId,
+    lineId: args.lineId,
+    journalEntryId: args.journalEntryId,
+    journalLineId: args.journalLineId,
+  });
 
-  // Real, already-enforced period lock — exactly the same call site as the existing
-  // manual reconcile route (app/api/finance/bank/reconcile/route.ts), module "banking".
-  try {
-    await assertTransactionNotLocked(args.tenantId, "banking", entry.header?.date);
-  } catch (err) {
-    if (err instanceof TransactionLockError) throw err;
-    throw err;
-  }
-
-  const statement = await BankStatement.findOne({ _id: args.bankStatementId, tenantId: args.tenantId });
-  if (!statement) throw new Error(`BankStatement ${args.bankStatementId} not found`);
-
-  const line = (statement.lineIds as unknown as { _id?: mongoose.Types.ObjectId; isReconciled: boolean }[]).find(
-    (l) => String(l._id) === args.lineId,
-  );
-  if (!line) throw new Error(`BankStatement line ${args.lineId} not found`);
-  line.isReconciled = true;
-  await statement.save();
-
-  const journalLine = (entry.lineIds as unknown as { _id?: mongoose.Types.ObjectId; reconciled?: boolean }[]).find(
-    (l) => String(l._id) === args.journalLineId,
-  );
-  if (journalLine) {
-    journalLine.reconciled = true;
-    await entry.save();
-  }
-
-  // Populate the previously-unused BankReconciliation model with real match data —
-  // additive: does not change the existing route's own behaviour (see docs/ai/SYSTEM_INVENTORY.md).
+  // Populate BankReconciliation with the confirmed match (additive audit record).
   const reconciliation = await BankReconciliation.create({
     tenantId: args.tenantId,
     bankStatementDate: args.date,
@@ -297,9 +272,7 @@ export function registerFinanceWriteTools(): void {
   registerTool<ReconcileTransactionArgs>({
     name: "reconcile_transaction",
     description:
-      "Marks a BankStatement line and a JournalEntry line as reconciled, exactly mirroring the existing manual " +
-      "reconcile route's logic (including its assertTransactionNotLocked call), and records the match in " +
-      "BankReconciliation.",
+      "Atomically reconciles a BankStatement line and a JournalEntry line via lib/accounting/bankReconcile.ts::matchBankLine, and records the match in BankReconciliation.",
     sideEffect: AI_TOOL_SIDE_EFFECT.EXECUTE,
     reversible: true,
     maxAutonomyLevel: AI_AUTONOMY_LEVEL.EXECUTE,

@@ -52,8 +52,9 @@ const HEADER_ALIASES: Record<string, string> = {
   particulars: "reference",
   reference: "reference",
   referenceno: "reference",
-  chequeno: "reference",
-  chequerefno: "reference",
+  chequeno: "chequeNumber",
+  chequenumber: "chequeNumber",
+  chequerefno: "chequeNumber",
   amount: "amount",
   debit: "debit",
   debitamt: "debit",
@@ -255,7 +256,8 @@ export function BankStatementImportPopup({
         return {
           date: isNaN(date.getTime()) ? new Date() : date,
           partnerId: partner ? partner._id : "",
-          payment_ref: row.reference || "",
+          payment_ref: row.reference || row.chequeNumber || "",
+          ...(row.chequeNumber ? { chequeNumber: row.chequeNumber } : {}),
           amount,
           isReconciled: false,
         };

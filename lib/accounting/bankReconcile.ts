@@ -8,14 +8,106 @@ import mongoose from "mongoose";
 import BankStatement from "@/models/finance/BankStatement";
 import JournalEntry from "@/models/finance/JournalEntry";
 import Account from "@/models/finance/Account";
+import AccountingSettings from "@/models/finance/AccountingSettings";
 import { assertTransactionNotLocked } from "@/lib/accounting/transactionLock";
 import { runFinancialTransaction } from "@/lib/accounting/financialTransaction";
 import { createPostedJournalEntry } from "@/lib/accounting/posting";
 import { toMinor } from "@/lib/accounting/postingGuard";
 import { DOCUMENT_STATUS } from "@/lib/constants/statuses";
 
-// shortcut: dates may differ by up to 7 days (cheque clearing, value dates); the spec gives no window, confirm with the client.
-export const MAX_DATE_GAP_DAYS = 7;
+export const DEFAULT_MATCH_DATE_WINDOW_DAYS = 7;
+export const DEFAULT_CHEQUE_CLEARING_WINDOW_DAYS = 90;
+// Backwards-compatible alias for existing callers/constants.
+export const MAX_DATE_GAP_DAYS = DEFAULT_MATCH_DATE_WINDOW_DAYS;
+
+export type BankMatchWindows = {
+  regularDays: number;
+  chequeDays: number;
+};
+
+export function normalizeChequeNumber(value?: string | null): string {
+  if (!value) return "";
+  return String(value).trim().replace(/^0+(?=\d)/, "").toLowerCase();
+}
+
+export async function getBankMatchWindows(
+  tenantId: string,
+  session: mongoose.ClientSession | null = null,
+): Promise<BankMatchWindows> {
+  const settings = await AccountingSettings.findOne({ tenantId })
+    .select("banking")
+    .session(session)
+    .lean<{ banking?: { matchDateWindowDays?: number; chequeClearingWindowDays?: number } }>();
+  const regRaw = settings?.banking?.matchDateWindowDays;
+  const chqRaw = settings?.banking?.chequeClearingWindowDays;
+  return {
+    regularDays:
+      typeof regRaw === "number" && Number.isFinite(regRaw) && regRaw >= 0
+        ? regRaw
+        : DEFAULT_MATCH_DATE_WINDOW_DAYS,
+    chequeDays:
+      typeof chqRaw === "number" && Number.isFinite(chqRaw) && chqRaw >= 0
+        ? chqRaw
+        : DEFAULT_CHEQUE_CLEARING_WINDOW_DAYS,
+  };
+}
+
+export function evaluateBankMatchRules({
+  statementLine,
+  journalHeader,
+  journalLine,
+  windows,
+}: {
+  statementLine: { date: Date | string; amount: number; chequeNumber?: string | null };
+  journalHeader: { date: Date | string; chequeNumber?: string | null };
+  journalLine: { debit?: number; credit?: number };
+  windows: BankMatchWindows;
+}):
+  | {
+      ok: true;
+      isChequeMatch: boolean;
+      allowedDays: number;
+      gapDays: number;
+      bankMinor: number;
+      bookMinor: number;
+      diffMinor: number;
+    }
+  | {
+      ok: false;
+      code: "CHEQUE_MISMATCH" | "DATE_MISMATCH";
+      message: string;
+      details?: Record<string, unknown>;
+    } {
+  const bankCheque = normalizeChequeNumber(statementLine.chequeNumber);
+  const bookCheque = normalizeChequeNumber(journalHeader.chequeNumber);
+
+  if (bankCheque && bookCheque && bankCheque !== bookCheque) {
+    return {
+      ok: false,
+      code: "CHEQUE_MISMATCH",
+      message: `Cheque numbers do not match (bank ${statementLine.chequeNumber} vs book ${journalHeader.chequeNumber}).`,
+      details: { bankCheque: statementLine.chequeNumber, bookCheque: journalHeader.chequeNumber },
+    };
+  }
+
+  const isChequeMatch = Boolean(bankCheque && bookCheque && bankCheque === bookCheque);
+  const allowedDays = isChequeMatch ? windows.chequeDays : windows.regularDays;
+  const gapDays = Math.abs(+new Date(statementLine.date) - +new Date(journalHeader.date)) / 86_400_000;
+  if (gapDays > allowedDays) {
+    return {
+      ok: false,
+      code: "DATE_MISMATCH",
+      message: `The bank date and the book date are ${Math.round(gapDays)} days apart (at most ${allowedDays}${isChequeMatch ? " for a cheque" : ""}).`,
+      details: { gapDays: Math.round(gapDays), allowedDays, isChequeMatch },
+    };
+  }
+
+  // Money in is positive on the statement and a debit on the bank account.
+  const bankMinor = toMinor(statementLine.amount);
+  const bookMinor = toMinor(journalLine.debit) - toMinor(journalLine.credit);
+  const diffMinor = bankMinor - bookMinor;
+  return { ok: true, isChequeMatch, allowedDays, gapDays, bankMinor, bookMinor, diffMinor };
+}
 
 export class BankMatchError extends Error {
   constructor(public code: string, public status: number, message: string, public details?: Record<string, unknown>) {
@@ -65,15 +157,18 @@ export async function matchBankLine(input: BankMatchInput) {
       throw new BankMatchError("ACCOUNT_MISMATCH", 422, "The journal line is not on this statement's bank account.");
     }
 
-    const gapDays = Math.abs(+new Date(sLine.date) - +new Date(entry.header.date)) / 86_400_000;
-    if (gapDays > MAX_DATE_GAP_DAYS) {
-      throw new BankMatchError("DATE_MISMATCH", 422, `The bank date and the book date are ${Math.round(gapDays)} days apart (at most ${MAX_DATE_GAP_DAYS}).`);
+    const windows = await getBankMatchWindows(tenantId, session);
+    const ruleCheck = evaluateBankMatchRules({
+      statementLine: sLine,
+      journalHeader: entry.header,
+      journalLine: jLine,
+      windows,
+    });
+    if ("code" in ruleCheck) {
+      throw new BankMatchError(ruleCheck.code, 422, ruleCheck.message, ruleCheck.details);
     }
 
-    // Money in is positive on the statement and a debit on the bank account.
-    const bankMinor = toMinor(sLine.amount);
-    const bookMinor = toMinor(jLine.debit) - toMinor(jLine.credit);
-    const diffMinor = bankMinor - bookMinor;
+    const { diffMinor } = ruleCheck;
     let adjustment: { _id: unknown } | null = null;
     if (diffMinor !== 0) {
       if (!input.difference) {

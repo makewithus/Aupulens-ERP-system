@@ -410,6 +410,7 @@ export async function PATCH(
           paymentDate: body.paidDate ? new Date(body.paidDate) : new Date(),
           paymentAccountId: body.paymentAccountId,
           reference: body.reference,
+          chequeNumber: body.chequeNumber,
           tx,
         });
 

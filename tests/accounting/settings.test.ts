@@ -30,6 +30,17 @@ describe("Accounting Setup models", () => {
       expect(doc.currency.baseCurrency).toBe("INR");
       expect(doc.currency.enabledCurrencies).toHaveLength(1);
       expect(doc.tds.enabled).toBe(false);
+      expect(doc.banking.matchDateWindowDays).toBe(7);
+      expect(doc.banking.chequeClearingWindowDays).toBe(90);
+    });
+
+    it("validates banking matchDateWindowDays and chequeClearingWindowDays bounds", async () => {
+      await expect(
+        AccountingSettings.create({ tenantId: "t-bad-win", banking: { matchDateWindowDays: -1 } }),
+      ).rejects.toThrow();
+      await expect(
+        AccountingSettings.create({ tenantId: "t-bad-chq", banking: { chequeClearingWindowDays: 400 } }),
+      ).rejects.toThrow();
     });
 
     it("enforces one settings document per tenant", async () => {

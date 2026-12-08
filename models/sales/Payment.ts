@@ -36,6 +36,7 @@ export interface IPayment extends Document {
   mode: string;
   depositToAccountId?: mongoose.Types.ObjectId;
   reference?: string;
+  chequeNumber?: string;
   taxDeducted: boolean;
   tdsAccountId?: mongoose.Types.ObjectId;
   tdsAmount: number;
@@ -63,6 +64,7 @@ const PaymentSchema = new Schema<IPayment>(
     mode: { type: String, default: "Cash" },
     depositToAccountId: { type: Schema.Types.ObjectId, ref: "Account" },
     reference: { type: String },
+    chequeNumber: { type: String, trim: true },
     taxDeducted: { type: Boolean, default: false },
     tdsAccountId: { type: Schema.Types.ObjectId, ref: "Account" },
     tdsAmount: { type: Number, default: 0, min: 0 },

@@ -16,6 +16,7 @@ export interface IJournalEntry extends Document {
     name: string;
     date: Date;
     ref?: string;
+    chequeNumber?: string;
     journalType: "sale" | "purchase" | "cash" | "bank" | "general";
   };
   // ─── Voucher-driven accounting fields ───
@@ -74,6 +75,7 @@ const JournalEntrySchema = new Schema<IJournalEntry>(
       name: { type: String, required: true },
       date: { type: Date, default: Date.now },
       ref: { type: String },
+      chequeNumber: { type: String, trim: true },
       journalType: {
         type: String,
         enum: ["sale", "purchase", "cash", "bank", "general"],

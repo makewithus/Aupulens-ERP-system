@@ -68,4 +68,18 @@ describe("accounting settings route", () => {
     const otherBody = await otherGet.json();
     expect(otherBody.data.journals?.allowBackdatedEntries).not.toBe(false);
   });
+
+  it("PATCH updates per-company banking match/cheque windows isolated per tenant", async () => {
+    vi.mocked(auth).mockResolvedValue(mockSession("route-t1"));
+    const res = await PATCH(
+      makeRequest(URL, { method: "PATCH", body: JSON.stringify({ banking: { matchDateWindowDays: 3, chequeClearingWindowDays: 45 } }) }),
+    );
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.data.banking).toMatchObject({ matchDateWindowDays: 3, chequeClearingWindowDays: 45 });
+
+    vi.mocked(auth).mockResolvedValue(mockSession("route-t2"));
+    const t2Body = await (await GET(makeRequest(URL))).json();
+    expect(t2Body.data.banking).toMatchObject({ matchDateWindowDays: 7, chequeClearingWindowDays: 90 });
+  });
 });

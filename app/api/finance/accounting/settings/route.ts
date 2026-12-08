@@ -3,7 +3,7 @@ import { auth } from "@/auth";
 import connectDB from "@/lib/db";
 import AccountingSettings from "@/models/finance/AccountingSettings";
 
-const ALLOWED_SECTIONS = ["chartOfAccounts", "journals", "currency", "taxSettings", "tds"];
+const ALLOWED_SECTIONS = ["chartOfAccounts", "journals", "currency", "taxSettings", "tds", "banking"];
 
 export async function GET(req: NextRequest) {
   const session = await auth();

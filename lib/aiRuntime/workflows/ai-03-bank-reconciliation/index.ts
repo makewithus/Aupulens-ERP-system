@@ -69,7 +69,7 @@ async function classifyLine(
   tenantId: string,
   bankAccountId: mongoose.Types.ObjectId,
   bankStatementId: string,
-  line: { _id?: mongoose.Types.ObjectId; date: Date; payment_ref?: string; amount: number; partnerId?: mongoose.Types.ObjectId; isReconciled: boolean },
+  line: { _id?: mongoose.Types.ObjectId; date: Date; payment_ref?: string; chequeNumber?: string; amount: number; partnerId?: mongoose.Types.ObjectId; isReconciled: boolean },
 ): Promise<LineOutcome> {
   const subject: BankLineSubject = {
     bankStatementId,
@@ -77,6 +77,7 @@ async function classifyLine(
     date: line.date,
     amount: line.amount,
     paymentRef: line.payment_ref ?? "",
+    chequeNumber: line.chequeNumber,
     partnerId: line.partnerId ? String(line.partnerId) : undefined,
   };
 
@@ -152,7 +153,29 @@ export const ai03BankReconciliation: WorkflowDefinition<Ai03Raw, Ai03Extracted, 
       if (position) positions.push(position);
     }
 
-    return { actingUserId: observed.raw.actingUserId, lines, positions };
+    // Exact-and-unique auto-match: a journal line claimed by more than one statement line in
+    // this scan is ambiguous even if each statement line found only that one candidate.
+    const claimCounts = new Map<string, number>();
+    for (const l of lines) {
+      if (l.kind !== "exact" || !l.exactCandidate) continue;
+      const key = `${l.exactCandidate.journalEntryId}:${l.exactCandidate.journalLineId}`;
+      claimCounts.set(key, (claimCounts.get(key) ?? 0) + 1);
+    }
+    const resolvedLines: LineOutcome[] = lines.map((l) => {
+      if (l.kind !== "exact" || !l.exactCandidate) return l;
+      const key = `${l.exactCandidate.journalEntryId}:${l.exactCandidate.journalLineId}`;
+      if ((claimCounts.get(key) ?? 0) <= 1) return l;
+      return {
+        bankStatementId: l.bankStatementId,
+        bankAccountId: l.bankAccountId,
+        lineId: l.lineId,
+        subject: l.subject,
+        kind: "fuzzy",
+        fuzzyCandidates: [l.exactCandidate],
+      };
+    });
+
+    return { actingUserId: observed.raw.actingUserId, lines: resolvedLines, positions };
   },
 
   async reason(extracted): Promise<ReasonResult<Ai03Proposal>> {

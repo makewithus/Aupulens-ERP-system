@@ -39,6 +39,10 @@ export interface IAccountingSettings extends Document {
     defaultSectionCode?: string;
     thresholdAmount: number;
   };
+  banking: {
+    matchDateWindowDays: number;
+    chequeClearingWindowDays: number;
+  };
   createdBy?: mongoose.Types.ObjectId;
   createdAt: Date;
   updatedAt: Date;
@@ -86,6 +90,10 @@ const AccountingSettingsSchema: Schema<IAccountingSettings> = new Schema(
       enabled: { type: Boolean, default: false },
       defaultSectionCode: { type: String, trim: true },
       thresholdAmount: { type: Number, default: 0 },
+    },
+    banking: {
+      matchDateWindowDays: { type: Number, default: 7, min: 0, max: 365 },
+      chequeClearingWindowDays: { type: Number, default: 90, min: 0, max: 365 },
     },
     createdBy: { type: Schema.Types.ObjectId, ref: "User" },
   },

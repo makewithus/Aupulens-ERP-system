@@ -202,6 +202,9 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
         fresh.mode = body.mode || fresh.mode;
         fresh.depositToAccountId = body.depositToAccountId || fresh.depositToAccountId;
         fresh.reference = body.reference ?? fresh.reference;
+        if (body.chequeNumber !== undefined) {
+          fresh.chequeNumber = typeof body.chequeNumber === "string" && body.chequeNumber.trim() ? body.chequeNumber.trim() : undefined;
+        }
         fresh.taxDeducted = taxDeducted;
         fresh.tdsAccountId = taxDeducted ? body.tdsAccountId ?? fresh.tdsAccountId : undefined;
         fresh.tdsAmount = tdsAmount;
