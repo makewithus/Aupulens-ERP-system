@@ -11,6 +11,7 @@ import SalesQuotation from "@/models/sales/SalesQuotation";
 import { SalesInvoice } from "@/models/sales/SalesInvoice";
 import Customer from "@/models/sales/Customer";
 import Counter from "@/models/shared/Counter";
+import { applyStartingChart, inStartingChart } from "@/lib/accounting/startingChart";
 import { QUOTE_STATUS } from "@/lib/constants/statuses";
 import { makeRequest, mockSession } from "../accounting/_helpers/routeTestUtils";
 
@@ -32,6 +33,7 @@ describe("quotes routes", () => {
   beforeAll(async () => {
     await mongoose.connect(process.env.MONGODB_URI!);
     await SalesQuotation.init();
+    await applyStartingChart({ tenantId: "route-t1", createdBy: new mongoose.Types.ObjectId().toString(), rows: inStartingChart([]) });
     ({ GET: listGET, POST: listPOST } = await import("@/app/api/sales/quotes/route"));
     ({ POST: convertPOST } = await import("@/app/api/sales/quotes/[id]/convert-to-invoice/route"));
   });

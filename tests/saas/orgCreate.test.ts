@@ -67,6 +67,12 @@ vi.mock("@/lib/billing/appendSubscriptionEvent", () => ({
   appendSubscriptionEvent: vi.fn().mockResolvedValue(undefined),
 }));
 
+vi.mock("@/lib/accounting/startingChart", () => ({
+  StartingChartError: class StartingChartError extends Error {},
+  resolveInStartingChart: () => ({ additions: [], rows: [] }),
+  applyStartingChart: async () => ({ created: 0, skipped: 0 }),
+}));
+
 // ── Helper ────────────────────────────────────────────────────────────────────
 function makeRequest(body: object) {
   return new NextRequest("http://test.local/api/auth/org/create", {

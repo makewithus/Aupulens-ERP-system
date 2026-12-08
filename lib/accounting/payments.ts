@@ -9,7 +9,6 @@ import {
   VOUCHER_TYPE,
   type PaymentState,
 } from "@/lib/constants/statuses";
-import { ensureChartOfAccounts } from "@/lib/accounting/coa-seeder";
 import { createPostedJournalEntry, type PostingTx } from "@/lib/accounting/posting";
 import { validateJournalLinesForPosting } from "@/lib/accounting/journal-validation";
 import { assertTransactionNotLocked, lockModuleForMoveType } from "@/lib/accounting/transactionLock";
@@ -75,26 +74,32 @@ export function getPaymentResidualForPosting({
 async function resolvePaymentAccount({
   tenantId,
   paymentAccountId,
+  session = null,
 }: {
   tenantId: string;
   paymentAccountId?: string;
+  session?: mongoose.ClientSession | null;
 }) {
   if (paymentAccountId) {
-    const account = await Account.findOne({ _id: paymentAccountId, tenantId });
+    const account = await Account.findOne({ _id: paymentAccountId, tenantId }).session(session);
     if (!account) {
       throw new Error("Payment account was not found for this tenant.");
     }
     return account;
   }
 
-  return getRoleAccount(tenantId, "cash");
+  return getRoleAccount(tenantId, "cash", { session });
 }
 
-async function resolveOpenItemAccount(invoice: any, tenantId: string) {
+async function resolveOpenItemAccount(
+  invoice: any,
+  tenantId: string,
+  session: mongoose.ClientSession | null = null,
+) {
   if (invoice.moveType === "out_invoice") {
     if (invoice.receivableAccountId) return invoice.receivableAccountId;
 
-    const receivable = await getRoleAccount(tenantId, "ar_control");
+    const receivable = await getRoleAccount(tenantId, "ar_control", { session });
 
     invoice.receivableAccountId = receivable._id;
     return receivable._id;
@@ -103,7 +108,7 @@ async function resolveOpenItemAccount(invoice: any, tenantId: string) {
   if (invoice.moveType === "in_invoice") {
     if (invoice.payableAccountId) return invoice.payableAccountId;
 
-    const payable = await getRoleAccount(tenantId, "ap_control");
+    const payable = await getRoleAccount(tenantId, "ap_control", { session });
 
     invoice.payableAccountId = payable._id;
     return payable._id;
@@ -137,8 +142,6 @@ export async function postInvoicePayment({
   if (invoice.state !== DOCUMENT_STATUS.POSTED) {
     throw new Error("Invoice or bill must be posted before payment.");
   }
-
-  await ensureChartOfAccounts(tenantId, createdBy);
 
   const total = roundCurrency(Number(invoice.amountTotal) || 0);
   const currentResidual = getPaymentResidualForPosting({
@@ -181,11 +184,13 @@ export async function postInvoicePayment({
   const voucherType = isCustomerReceipt
     ? VOUCHER_TYPE.RECEIPT
     : VOUCHER_TYPE.PAYMENT;
+  const session = tx?.session ?? null;
   const paymentAccount = await resolvePaymentAccount({
     tenantId,
     paymentAccountId,
+    session,
   });
-  const openItemAccountId = await resolveOpenItemAccount(invoice, tenantId);
+  const openItemAccountId = await resolveOpenItemAccount(invoice, tenantId, session);
   const label = isCustomerReceipt
     ? `Customer receipt for ${invoice.name}`
     : `Vendor payment for ${invoice.name}`;
@@ -398,8 +403,6 @@ export async function postCustomerPaymentJournal({
   // C-20: customer payments are "sales receipts" (Sales lock). Refused before anything is written; every caller deletes
   // the new payment or skips saving on a posting error. Edits and voids also check the original date in their route.
   await assertTransactionNotLocked(tenantId, "sales", payment.paymentDate || new Date());
-
-  await ensureChartOfAccounts(tenantId, createdBy);
 
   const bankDr = roundCurrency(dAlloc + dUnused - dCharges - dTds);
   const needsBankCharges = Math.abs(dCharges) >= POSTING_EPSILON;

@@ -11,6 +11,7 @@ import type { ClientSession } from "mongoose";
 import Account from "@/models/finance/Account";
 import { getAccountClass, isAccountClassId, type AccountClassId } from "@/lib/accounting/classes/registry";
 import { assertCodeInRange } from "@/lib/accounting/accountLifecycle";
+import { seedPackAccountRoles } from "@/lib/accounting/accountRoles";
 import inBase from "@/packs/in/coa/base.json";
 import inServices from "@/packs/in/coa/services.json";
 import inSaas from "@/packs/in/coa/saas.json";
@@ -60,10 +61,27 @@ export const IN_COA_PACK = {
   },
 } as const;
 export type InCoaAddition = keyof typeof IN_COA_PACK.additions;
+export const IN_COA_ADDITIONS = Object.keys(IN_COA_PACK.additions) as InCoaAddition[];
 
 /** The India starting chart for the additions onboarding chose, in the order given. */
 export function inStartingChart(additions: InCoaAddition[] = []): ChartRow[] {
   return composeChart(IN_COA_PACK.base, additions.map((id) => IN_COA_PACK.additions[id]));
+}
+
+/** Validates an optional list of India pack additions and returns the composed chart rows. */
+export function resolveInStartingChart(rawAdditions?: unknown): { additions: InCoaAddition[]; rows: ChartRow[] } {
+  if (rawAdditions === undefined || rawAdditions === null) {
+    return { additions: [], rows: inStartingChart([]) };
+  }
+  if (!Array.isArray(rawAdditions)) {
+    throw new StartingChartError(["coaAdditions must be an array of addition pack identifiers"]);
+  }
+  const unknown = rawAdditions.filter((id) => typeof id !== "string" || !(id in IN_COA_PACK.additions));
+  if (unknown.length > 0) {
+    throw new StartingChartError([`Unknown starting-chart addition(s): ${unknown.join(", ")}`]);
+  }
+  const additions = rawAdditions as InCoaAddition[];
+  return { additions, rows: inStartingChart(additions) };
 }
 
 export class StartingChartError extends Error {
@@ -151,38 +169,64 @@ export async function applyStartingChart(opts: {
   const problems = checkChartRows(opts.rows);
   if (problems.length) throw new StartingChartError(problems);
 
-  let created = 0;
+  const existingDocs = await Account.find({ tenantId: opts.tenantId }, { code: 1, accountCode: 1 })
+    .session(opts.session ?? null)
+    .lean<Array<{ code?: string; accountCode?: string }>>();
+  const existingCodes = new Set<string>();
+  for (const doc of existingDocs) {
+    if (doc.code) existingCodes.add(doc.code);
+    if (doc.accountCode) existingCodes.add(doc.accountCode);
+  }
+
+  const cleaned = opts.rows.map(cleanRow);
+  const toCreate: Array<Record<string, unknown>> = [];
   let skipped = 0;
-  for (const row of opts.rows.map(cleanRow)) {
-    const cls = getAccountClass(row.accountClass as AccountClassId);
-    const exists = await Account.exists({ tenantId: opts.tenantId, code: row.code }).session(opts.session ?? null);
-    if (exists) {
+  for (const row of cleaned) {
+    if (existingCodes.has(row.code)) {
       skipped++;
       continue;
     }
+    const cls = getAccountClass(row.accountClass as AccountClassId);
+    toCreate.push({
+      tenantId: opts.tenantId,
+      // Gate 1 (COA-05b C4/C6): sync both legacy and feature code/name pairs on write.
+      code: row.code, // §67.2 names the fields code and name
+      accountCode: row.code,
+      name: row.name,
+      accountName: row.name,
+      accountClass: row.accountClass as AccountClassId,
+      classSource: "explicit",
+      status: row.inactive ? "inactive" : "active",
+      isActive: !row.inactive,
+      // §67.2: control accounts (AR, AP, bank, tax, suspense...) and accounts only system processes post to
+      isSystem: cls.controlRole !== "NONE" || cls.manualPosting === "BLOCKED",
+      provenance: { source: "seed" },
+      createdBy: opts.createdBy,
+    });
+  }
+
+  let created = 0;
+  if (toCreate.length > 0) {
     try {
-      await Account.create(
-        [{
-          tenantId: opts.tenantId,
-          code: row.code, // §67.2 names the fields code and name
-          name: row.name,
-          accountClass: row.accountClass as AccountClassId,
-          status: row.inactive ? "inactive" : "active",
-          isActive: !row.inactive,
-          // §67.2: control accounts (AR, AP, bank, tax, suspense...) and accounts only system processes post to
-          isSystem: cls.controlRole !== "NONE" || cls.manualPosting === "BLOCKED",
-          provenance: { source: "seed" },
-          createdBy: opts.createdBy,
-        }],
-        { session: opts.session },
-      );
-      created++;
+      await Account.create(toCreate, opts.session ? { session: opts.session, ordered: true } : undefined);
+      created = toCreate.length;
     } catch (error) {
-      // A concurrent run created it first ({tenantId, code} is unique). Inside a transaction the
+      // A concurrent run created rows first ({tenantId, code} is unique). Inside a transaction the
       // caller's retry handles this instead.
-      if ((error as { code?: number }).code === 11000 && !opts.session) skipped++;
-      else throw error;
+      const code = (error as { code?: number; writeErrors?: unknown[] }).code;
+      const isDupRace = code === 11000 || Boolean((error as { writeErrors?: unknown[] }).writeErrors);
+      if (!isDupRace || opts.session) throw error;
+      for (const doc of toCreate) {
+        try {
+          await Account.create([doc]);
+          created++;
+        } catch (inner) {
+          if ((inner as { code?: number }).code === 11000) skipped++;
+          else throw inner;
+        }
+      }
     }
   }
+  await seedPackAccountRoles(opts.tenantId, { userId: opts.createdBy, session: opts.session });
   return { created, skipped };
 }

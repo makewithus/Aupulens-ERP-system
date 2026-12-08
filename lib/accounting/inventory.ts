@@ -1,7 +1,6 @@
 import type mongoose from "mongoose";
 import JournalEntry from "@/models/finance/JournalEntry";
 import { VOUCHER_TYPE } from "@/lib/constants/statuses";
-import { ensureChartOfAccounts } from "@/lib/accounting/coa-seeder";
 import { createPostedJournalEntry } from "@/lib/accounting/posting";
 import { assertTransactionNotLocked } from "@/lib/accounting/transactionLock";
 import { getRoleAccounts, type AccountRoleId } from "@/lib/accounting/accountRoles";
@@ -47,8 +46,6 @@ export async function postStockMoveAccounting({
   tenantId: string;
   createdBy: string;
 }): Promise<StockMoveAccountingResult> {
-  await ensureChartOfAccounts(tenantId, createdBy);
-
   if (move.accounting?.journalEntryId) {
     return {
       journalEntryId: move.accounting.journalEntryId,

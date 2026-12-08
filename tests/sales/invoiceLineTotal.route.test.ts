@@ -11,6 +11,7 @@ import { SalesInvoice } from "@/models/sales/SalesInvoice";
 import SalesQuotation from "@/models/sales/SalesQuotation";
 import JournalEntry from "@/models/finance/JournalEntry";
 import Payment from "@/models/sales/Payment";
+import { applyStartingChart, inStartingChart } from "@/lib/accounting/startingChart";
 import { QUOTE_STATUS } from "@/lib/constants/statuses";
 import { makeRequest, mockSession } from "../accounting/_helpers/routeTestUtils";
 
@@ -47,6 +48,7 @@ describe("Sales Invoices routes — lineTotal is always computed server-side (li
     await SalesInvoice.init();
     await SalesQuotation.init();
     await JournalEntry.init();
+    await applyStartingChart({ tenantId: TENANT, createdBy: new mongoose.Types.ObjectId().toString(), rows: inStartingChart([]) });
     ({ POST } = await import("@/app/api/sales/invoices/route"));
     ({ PATCH } = await import("@/app/api/sales/invoices/[id]/route"));
     ({ POST: convertPOST } = await import("@/app/api/sales/quotes/[id]/convert-to-invoice/route"));
@@ -180,6 +182,7 @@ describe("Sales Invoices routes — lineTotal is always computed server-side (li
 describe("Sales Invoices routes — 'Mark as fully paid' now posts a real, GL-correct payment", () => {
   beforeAll(async () => {
     await mongoose.connect(process.env.MONGODB_URI!);
+    await applyStartingChart({ tenantId: TENANT, createdBy: new mongoose.Types.ObjectId().toString(), rows: inStartingChart([]) });
     ({ POST } = await import("@/app/api/sales/invoices/route"));
     ({ PATCH } = await import("@/app/api/sales/invoices/[id]/route"));
   });

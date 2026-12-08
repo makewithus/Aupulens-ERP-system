@@ -8,6 +8,7 @@ import SaleOrder from "@/models/sales/SaleOrder";
 import SalesQuotation from "@/models/sales/SalesQuotation";
 import { SalesInvoice } from "@/models/sales/SalesInvoice";
 import JournalEntry from "@/models/finance/JournalEntry";
+import { applyStartingChart, inStartingChart } from "@/lib/accounting/startingChart";
 import { listDeals, transitionDeal, DealError } from "@/lib/sales/pipelineDeals";
 
 const T = "t-pipeline-deals";
@@ -21,6 +22,7 @@ describe("Q2C deals: one record, stage-aware document reference", () => {
   beforeAll(async () => {
     await mongoose.connect(process.env.MONGODB_URI!);
     await Promise.all([Customer.init(), SaleOrder.init(), SalesQuotation.init(), SalesInvoice.init(), JournalEntry.init()]);
+    await applyStartingChart({ tenantId: T, createdBy: userId, rows: inStartingChart([]) });
   });
   afterAll(async () => {
     await mongoose.connection.dropDatabase();

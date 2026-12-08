@@ -1,7 +1,6 @@
 import type mongoose from "mongoose";
 import JournalEntry from "@/models/finance/JournalEntry";
 import type { ISalesInvoice } from "@/models/sales/SalesInvoice";
-import { ensureChartOfAccounts } from "@/lib/accounting/coa-seeder";
 import { createPostedJournalEntry, type PostingTx } from "@/lib/accounting/posting";
 import { validateJournalLinesForPosting } from "@/lib/accounting/journal-validation";
 import { VOUCHER_TYPE, TRANSACTION_LOCK_MODULE } from "@/lib/constants/statuses";
@@ -118,8 +117,6 @@ export async function postSalesInvoiceJournal({
   // caller already rolls back on a posting error (POST deletes the new invoice, PATCH never saves, quote conversion aborts).
   await assertTransactionNotLocked(tenantId, TRANSACTION_LOCK_MODULE.SALES, invoice.invoiceDate || new Date());
   if (previousInvoiceDate) await assertTransactionNotLocked(tenantId, TRANSACTION_LOCK_MODULE.SALES, previousInvoiceDate);
-
-  await ensureChartOfAccounts(tenantId, createdBy);
 
   const narration = `Invoice ${invoice.number}`;
   const lines: any[] = [];

@@ -32,7 +32,7 @@ export async function POST(req: NextRequest) {
     }
 
     const body = await req.json();
-    const { name, subdomain } = body;
+    const { name, subdomain, coaAdditions } = body;
 
     if (!name || !subdomain) {
       return NextResponse.json(
@@ -48,6 +48,17 @@ export async function POST(req: NextRequest) {
         { error: "Subdomain must be a valid DNS-safe slug (lowercase letters, digits, hyphens; no leading/trailing hyphen)" },
         { status: 400 }
       );
+    }
+
+    const { applyStartingChart, resolveInStartingChart, StartingChartError } = await import("@/lib/accounting/startingChart");
+    let startingRows: ReturnType<typeof resolveInStartingChart>["rows"];
+    try {
+      startingRows = resolveInStartingChart(coaAdditions).rows;
+    } catch (chartError) {
+      if (chartError instanceof StartingChartError) {
+        return NextResponse.json({ error: chartError.message }, { status: 422 });
+      }
+      throw chartError;
     }
 
     await connectDB();
@@ -88,6 +99,13 @@ export async function POST(req: NextRequest) {
 
     organization.ownerUserId = ownerUser._id as any;
     await organization.save();
+
+    // COA-05b: seed the §67.8 starting chart + account roles (best-effort matches registration precedent).
+    try {
+      await applyStartingChart({ tenantId: normalizedSubdomain, createdBy: String(ownerUser._id), rows: startingRows });
+    } catch (coaError) {
+      console.error("Failed to seed Chart of Accounts on org creation:", coaError);
+    }
 
     await appendSubscriptionEvent({
       tenantId: organization.subdomain,

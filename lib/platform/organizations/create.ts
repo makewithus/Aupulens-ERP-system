@@ -21,6 +21,12 @@ import { AdminActor } from "@/lib/platform/auth/types";
 import { requireCapability } from "@/lib/platform/auth/adminRbac";
 import { emitPlatformAuditEvent } from "@/lib/platform/audit/emit";
 import { assignPlan } from "@/lib/platform/entitlements/assignPlan";
+import {
+  applyStartingChart,
+  resolveInStartingChart,
+  StartingChartError,
+  type InCoaAddition,
+} from "@/lib/accounting/startingChart";
 
 export interface CreateOrganizationInput {
   name: string;
@@ -34,6 +40,7 @@ export interface CreateOrganizationInput {
   state?: string;
   region?: string;
   industry?: string;
+  coaAdditions?: InCoaAddition[];
   // Source doc §5, Phase 9 Addendum C Part 1 — both additive and optional so
   // every pre-existing caller (including any that predate this pair of
   // fields) keeps working unchanged.
@@ -75,6 +82,13 @@ export async function createOrganization(
   const cleanOwnerName = typeof input.ownerName === "string" ? input.ownerName.trim() : "";
   if (!cleanName) {
     throw new OrganizationCreateError("Organisation name is required.", 400);
+  }
+  let startingRows: ReturnType<typeof resolveInStartingChart>["rows"];
+  try {
+    startingRows = resolveInStartingChart(input.coaAdditions).rows;
+  } catch (err) {
+    if (err instanceof StartingChartError) throw new OrganizationCreateError(err.message, 422);
+    throw err;
   }
   if (!cleanOwnerName) {
     throw new OrganizationCreateError("Owner name is required.", 400);
@@ -139,16 +153,10 @@ export async function createOrganization(
     throw err;
   }
 
-  // Best-effort, matching the existing public-registration precedent — a
-  // COA-seed failure must not fail organisation creation, but must not be
-  // silently swallowed either (source doc §33: honest failure over a
-  // fabricated success).
+  // COA-05b: seed the §67.8 starting chart + account roles (base + selected additions).
   let coaSeeded = true;
   try {
-    const { seedChartOfAccounts } = await import("@/lib/accounting/coa-seeder");
-    const { seedNewChartOfAccounts } = await import("@/lib/accounting/coa-feature-seeder");
-    await seedChartOfAccounts(subdomain, String(ownerUser._id));
-    await seedNewChartOfAccounts(subdomain, String(ownerUser._id));
+    await applyStartingChart({ tenantId: subdomain, createdBy: String(ownerUser._id), rows: startingRows });
   } catch (err) {
     coaSeeded = false;
     console.error("[platform organizations] COA seeding failed for", subdomain, err);

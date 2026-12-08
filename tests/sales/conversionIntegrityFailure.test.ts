@@ -9,6 +9,7 @@ import SalesQuotation from "@/models/sales/SalesQuotation";
 import { SalesInvoice } from "@/models/sales/SalesInvoice";
 import JournalEntry from "@/models/finance/JournalEntry";
 import Account from "@/models/finance/Account";
+import { applyStartingChart, inStartingChart } from "@/lib/accounting/startingChart";
 import { convertQuoteToInvoice, QuoteInvoiceError } from "@/lib/sales/quoteInvoice";
 import * as salesInvoicePosting from "@/lib/accounting/salesInvoicePosting";
 import { QUOTE_STATUS, SALES_INVOICE_STATUS } from "@/lib/constants/statuses";
@@ -34,6 +35,7 @@ describe("Priority 4: Quote-to-Invoice Conversion Integrity & Failure Recovery",
       ownerUserId: new mongoose.Types.ObjectId(),
       createdBy: userId,
     });
+    await applyStartingChart({ tenantId: TENANT, createdBy: userId, rows: inStartingChart([]) });
 
     const customer = await Customer.create({
       tenantId: TENANT,

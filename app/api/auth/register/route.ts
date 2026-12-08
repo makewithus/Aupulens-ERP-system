@@ -36,6 +36,7 @@ export async function POST(req: NextRequest) {
       industry,
       isGstRegistered,
       enabledModules,
+      coaAdditions,
     } = body;
 
     if (!name || !email || !phone || !password) {
@@ -43,6 +44,17 @@ export async function POST(req: NextRequest) {
         { error: "All fields are required" },
         { status: 400 },
       );
+    }
+
+    const { resolveInStartingChart, StartingChartError, applyStartingChart } = await import("@/lib/accounting/startingChart");
+    let startingRows: ReturnType<typeof resolveInStartingChart>["rows"];
+    try {
+      startingRows = resolveInStartingChart(coaAdditions).rows;
+    } catch (chartError) {
+      if (chartError instanceof StartingChartError) {
+        return NextResponse.json({ error: chartError.message }, { status: 422 });
+      }
+      throw chartError;
     }
 
     // Email validation
@@ -153,12 +165,9 @@ export async function POST(req: NextRequest) {
       console.error("Failed to record the signup subscription event:", eventError);
     }
 
-    // Seed default hierarchical Chart of Accounts for this tenant
+    // COA-05b: seed the §67.8 starting chart + account roles (base + selected additions) for this tenant.
     try {
-      const { seedChartOfAccounts } = await import("@/lib/accounting/coa-seeder");
-      const { seedNewChartOfAccounts } = await import("@/lib/accounting/coa-feature-seeder");
-      await seedChartOfAccounts(tenantId, String(user._id));
-      await seedNewChartOfAccounts(tenantId, String(user._id));
+      await applyStartingChart({ tenantId, createdBy: String(user._id), rows: startingRows });
     } catch (coaError) {
       console.error("Failed to seed Chart of Accounts on registration:", coaError);
       // We do not fail the registration if COA seeding fails, but log it

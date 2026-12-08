@@ -13,6 +13,10 @@ import { SalesInvoice } from "@/models/sales/SalesInvoice";
 import JournalEntry from "@/models/finance/JournalEntry";
 import Payment from "@/models/sales/Payment";
 import Account from "@/models/finance/Account";
+import AccountRole from "@/models/finance/AccountRole";
+import Organization from "@/models/admin/Organization";
+import Counter from "@/models/shared/Counter";
+import { applyStartingChart, inStartingChart } from "@/lib/accounting/startingChart";
 import { Q2C_STATUS, QUOTE_STATUS } from "@/lib/constants/statuses";
 import { syncSaleOrderOnQuoteConverted, advanceSaleOrderOnInvoicePaid } from "@/lib/sales/q2cSync";
 import { makeRequest, mockSession } from "../accounting/_helpers/routeTestUtils";
@@ -43,6 +47,8 @@ describe("Q2C pipeline sync", () => {
     await SalesInvoice.init();
     await JournalEntry.init();
     await Payment.init();
+    await Promise.all([Organization.init(), Counter.init(), Account.init(), AccountRole.init()]);
+    await applyStartingChart({ tenantId: TENANT, createdBy: new mongoose.Types.ObjectId().toString(), rows: inStartingChart([]) });
     ({ POST: convertPOST } = await import("@/app/api/sales/quotes/[id]/convert-to-invoice/route"));
     ({ POST: paymentsPOST } = await import("@/app/api/sales/payments/route"));
   });
@@ -111,9 +117,8 @@ describe("Q2C pipeline sync", () => {
       { params: Promise.resolve({ id: String(quote._id) }) },
     );
     const { invoice } = (await convertRes.json()).data;
-    // Chart of Accounts was already lazily seeded for this tenant while
-    // posting the invoice's own GL entries above.
-    const cashAccount = await Account.findOne({ tenantId: TENANT, code: "1110" }).lean();
+    // Chart of Accounts was seeded with the §67.8 starting chart in beforeAll.
+    const cashAccount = await Account.findOne({ tenantId: TENANT, code: "110110" }).lean();
 
     const payRes = await paymentsPOST(
       makeRequest("http://localhost/api/sales/payments", {
