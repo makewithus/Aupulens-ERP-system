@@ -59,10 +59,24 @@ vi.mock("@/models/shared/Counter", () => ({
   default: { findOneAndUpdate: vi.fn().mockResolvedValue({ seq: 1 }) },
 }));
 
+vi.mock("@/models/finance/JournalLine", () => ({
+  default: {
+    exists: vi.fn(() => ({ session: () => Promise.resolve(null), then: (r: any) => Promise.resolve(null).then(r) })),
+    insertMany: vi.fn().mockResolvedValue([]),
+  },
+}));
+
+vi.mock("@/models/finance/LedgerBalance", () => ({
+  default: {
+    bulkWrite: vi.fn().mockResolvedValue({ ok: 1 }),
+  },
+}));
+
 vi.mock("@/models/finance/Account", () => ({
   default: {
     exists: mockAccountExists,
     find: mockAccountFind,
+    updateMany: vi.fn().mockResolvedValue({ modifiedCount: 0 }),
   },
 }));
 

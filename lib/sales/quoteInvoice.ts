@@ -8,6 +8,7 @@ import { QUOTE_STATUS, SALES_INVOICE_STATUS } from "@/lib/constants/statuses";
 import { computeInvoiceTotals } from "@/lib/sales/invoiceMath";
 import { postSalesInvoiceJournal } from "@/lib/accounting/salesInvoicePosting";
 import type { PostingTx } from "@/lib/accounting/posting";
+import { ensureLedgerStoreReady } from "@/lib/accounting/ledgerStore";
 
 export class QuoteInvoiceError extends Error {
   constructor(
@@ -71,6 +72,7 @@ export async function convertQuoteToInvoice(params: {
   const afterCommit: PostingTx["afterCommit"] = [];
 
   try {
+    await ensureLedgerStoreReady();
     if (supportsMongoTransactions()) {
       try {
         dbSession = await mongoose.startSession();

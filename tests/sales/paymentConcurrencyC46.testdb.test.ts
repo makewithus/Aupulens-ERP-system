@@ -26,6 +26,7 @@ import Counter from "@/models/shared/Counter";
 import { ensureChartOfAccounts } from "@/lib/accounting/coa-seeder";
 import { supportsTransactions } from "@/lib/accounting/financialTransaction";
 import { createPostedJournalEntry } from "@/lib/accounting/posting";
+import { fiscalYearLabel } from "@/lib/accounting/ledgerStore";
 import { makeRequest } from "../accounting/_helpers/routeTestUtils";
 
 const run = process.env.QA_RUN_DB_TESTS === "1";
@@ -228,8 +229,8 @@ describe.skipIf(!run)("C-46 customer payments are atomic and concurrency-safe", 
   });
 
   it("concurrent journal postings get distinct names and skip names already taken", async () => {
-    const year = new Date().getFullYear();
-    const taken = `RCT/${year}/0002`;
+    const fy = fiscalYearLabel(new Date());
+    const taken = `RCT/${fy}/0002`;
     await JournalEntry.collection.insertOne({ tenantId: T, header: { name: taken, journalType: "bank" }, voucherType: "receipt", lineIds: [] } as any);
     const entry = () =>
       createPostedJournalEntry({

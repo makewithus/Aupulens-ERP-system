@@ -1,6 +1,9 @@
-import type mongoose from "mongoose";
+import mongoose from "mongoose";
 import JournalEntry from "@/models/finance/JournalEntry";
 import { getNextSequenceAtLeast } from "@/lib/sales/invoiceNumbering";
+import { runFinancialTransaction, supportsTransactions } from "@/lib/accounting/financialTransaction";
+import { ensureLedgerStoreReady, fiscalYearLabel, syncLedgerStoreOnPost } from "@/lib/accounting/ledgerStore";
+import { escapeRegex } from "@/lib/utils/regex";
 import {
   DOCUMENT_STATUS,
   VOUCHER_STATUS,
@@ -197,21 +200,33 @@ function inferTotals(lines: any[]) {
   };
 }
 
+/** Ephemeral placeholder assigned to unposted drafts so Counter is reserved only at post time (AT-24). */
+export function makeDraftJournalName(): string {
+  return `DRAFT/${new mongoose.Types.ObjectId().toString().slice(-8).toUpperCase()}`;
+}
+
 export async function nextJournalEntryName({
   tenantId,
   voucherType,
   journalType,
+  date = new Date(),
   session = null,
 }: {
   tenantId: string;
   voucherType?: VoucherType;
   journalType: JournalType;
+  date?: Date | string;
   session?: mongoose.ClientSession | null;
 }) {
   const prefix = voucherType
     ? VOUCHER_TYPE_PREFIX[voucherType]
     : journalType.slice(0, 3).toUpperCase();
-  const countFilter: Record<string, any> = { tenantId };
+  const fy = fiscalYearLabel(date);
+  const seriesPrefix = `${prefix}/${fy}/`;
+  const countFilter: Record<string, any> = {
+    tenantId,
+    "header.name": new RegExp(`^${escapeRegex(seriesPrefix)}`),
+  };
 
   if (voucherType) {
     countFilter.voucherType = voucherType;
@@ -220,18 +235,20 @@ export async function nextJournalEntryName({
   }
 
   const count = await JournalEntry.countDocuments(countFilter).session(session);
-  // C-46: count + 1 alone gave concurrent postings the same name (E11000). The counter hands out distinct numbers
-  // atomically and outside any transaction (an aborted posting leaves a gap); seeding it with max(seq, count) keeps
-  // the existing numbering, and the loop skips names already taken (deleted journals, older numbering).
-  const key = `journal:${voucherType ? `vt:${voucherType}` : `jt:${journalType}`}`;
-  const year = new Date().getFullYear();
+  // AT-23 / AT-24 / C-46: sequence is scoped per (series, Indian FY Apr-Mar of accounting date)
+  // and runs inside the posting session so an aborted posting leaves zero gaps.
+  const key = `journal:${voucherType ? `vt:${voucherType}` : `jt:${journalType}`}:fy:${fy}`;
   for (;;) {
-    const name = `${prefix}/${year}/${String(await getNextSequenceAtLeast(tenantId, key, count)).padStart(4, "0")}`;
+    const seq = await getNextSequenceAtLeast(tenantId, key, count, session);
+    const name = `${seriesPrefix}${String(seq).padStart(4, "0")}`;
     if (!(await JournalEntry.exists({ tenantId, "header.name": name }).session(session))) return name;
   }
 }
 
-export async function buildJournalEntryPayload(input: JournalPostingInput, session: mongoose.ClientSession | null = null) {
+export async function buildJournalEntryPayload(
+  input: JournalPostingInput,
+  _session: mongoose.ClientSession | null = null,
+) {
   const voucherStatus = input.voucherStatus || VOUCHER_STATUS.DRAFT;
   const status =
     voucherStatus === VOUCHER_STATUS.POSTED
@@ -246,14 +263,7 @@ export async function buildJournalEntryPayload(input: JournalPostingInput, sessi
     }
   }
 
-  const name =
-    input.header.name ||
-    (await nextJournalEntryName({
-      tenantId: input.tenantId,
-      voucherType: input.voucherType,
-      journalType: input.header.journalType,
-      session,
-    }));
+  const name = input.header.name?.trim() || makeDraftJournalName();
   const inferredTotals = inferTotals(lineIds);
 
   return {
@@ -332,37 +342,77 @@ export async function checkJournal(input: {
   };
 }
 
+async function withPostingTx<T>(
+  tx: PostingTx | null,
+  needsTx: boolean,
+  fn: (activeTx: PostingTx | null) => Promise<T>,
+): Promise<T> {
+  if (tx) return fn(tx);
+  if (needsTx) await ensureLedgerStoreReady();
+  if (needsTx && supportsTransactions()) return runFinancialTransaction(fn);
+  return fn(null);
+}
+
 export async function createJournalEntry(
   input: JournalPostingInput,
   tx: PostingTx | null = null,
   options: CreateJournalOptions = {},
 ) {
-  const payload: Record<string, any> = await buildJournalEntryPayload(input, tx?.session ?? null);
-  // ACC-05: every journal goes through the posting guard, inside the caller's transaction.
+  const basePayload: Record<string, any> = await buildJournalEntryPayload(input, tx?.session ?? null);
   const origin = journalOrigin(input);
-  const result = await guardJournal(toGuardDraft(payload, origin), { tenantId: input.tenantId, session: tx?.session ?? null });
-  const posting = requiresBalancedJournal(payload);
-  if (result.blocking && (posting || options.strictDraft)) throw new PostingRuleError(result);
-  Object.assign(payload, { origin }, guardRecord(result));
-  if (result.mode === "enforce" && result.status === "needs_review" && posting && options.reviewSoftFlags) {
-    // §66.3: a manual or agent journal with a soft flag waits as a draft until a second user clears it.
-    Object.assign(payload, { status: DOCUMENT_STATUS.DRAFT, voucherStatus: VOUCHER_STATUS.DRAFT, validatedAt: undefined, ledgerUpdatedAt: undefined });
-  }
+  const hasExplicitName = Boolean(input.header.name?.trim());
+  const initiallyPosted = basePayload.status === DOCUMENT_STATUS.POSTED;
 
-  const entry = tx
-    ? (await JournalEntry.create([payload], { session: tx.session }))[0]
-    : await JournalEntry.create(payload);
+  return withPostingTx(tx, initiallyPosted, async (activeTx) => {
+    const session = activeTx?.session ?? null;
+    const payload: Record<string, any> = {
+      ...basePayload,
+      header: { ...basePayload.header },
+    };
 
-  if (payload.voucherStatus === VOUCHER_STATUS.POSTED && options.emitEvent !== false) {
-    // Additive (docs/ai/BRIEF-02-BATCH-A.md B.2) — see lib/aiRuntime/runtime/safeEmit.ts
-    // for why this can never throw or break an existing caller of this function.
-    const emit = () => safeEmitEvent(input.tenantId, "journal.posted", { journalEntryId: String(entry._id) });
-    // C-21: inside a transaction, emit only after commit so an aborted attempt never announces a journal.
-    if (tx) tx.afterCommit.push(emit);
-    else await emit();
-  }
+    // ACC-05: every journal goes through the posting guard, inside the active transaction.
+    const result = await guardJournal(toGuardDraft(payload, origin), { tenantId: input.tenantId, session });
+    const posting = requiresBalancedJournal(payload);
+    if (result.blocking && (posting || options.strictDraft)) throw new PostingRuleError(result);
+    Object.assign(payload, { origin }, guardRecord(result));
+    if (result.mode === "enforce" && result.status === "needs_review" && posting && options.reviewSoftFlags) {
+      // §66.3: a manual or agent journal with a soft flag waits as a draft until a second user clears it.
+      Object.assign(payload, { status: DOCUMENT_STATUS.DRAFT, voucherStatus: VOUCHER_STATUS.DRAFT, validatedAt: undefined, ledgerUpdatedAt: undefined });
+    }
 
-  return entry;
+    const willPost = payload.status === DOCUMENT_STATUS.POSTED;
+    if (willPost) {
+      if (!hasExplicitName) {
+        payload.header.name = await nextJournalEntryName({
+          tenantId: input.tenantId,
+          voucherType: input.voucherType,
+          journalType: input.header.journalType,
+          date: payload.header.date,
+          session,
+        });
+      }
+      payload.ledgerUpdatedAt = payload.ledgerUpdatedAt || new Date();
+    }
+
+    const entry = session
+      ? (await JournalEntry.create([payload], { session }))[0]
+      : await JournalEntry.create(payload);
+
+    if (willPost) {
+      await syncLedgerStoreOnPost(entry, { session });
+    }
+
+    if (payload.voucherStatus === VOUCHER_STATUS.POSTED && options.emitEvent !== false) {
+      // Additive (docs/ai/BRIEF-02-BATCH-A.md B.2) — see lib/aiRuntime/runtime/safeEmit.ts
+      // for why this can never throw or break an existing caller of this function.
+      const emit = () => safeEmitEvent(input.tenantId, "journal.posted", { journalEntryId: String(entry._id) });
+      // C-21: inside a transaction, emit only after commit so an aborted attempt never announces a journal.
+      if (activeTx) activeTx.afterCommit.push(emit);
+      else await emit();
+    }
+
+    return entry;
+  });
 }
 
 export async function createPostedJournalEntry(
@@ -393,42 +443,89 @@ export async function updateJournalEntry(
   tenantId: string,
   id: unknown,
   set: Record<string, any>,
-  options: { reviewSoftFlags?: boolean; session?: mongoose.ClientSession | null } = {},
+  options: { reviewSoftFlags?: boolean; session?: mongoose.ClientSession | null; tx?: PostingTx | null } = {},
 ) {
-  const session = options.session ?? null;
-  const existing = await JournalEntry.findOne({ _id: id, tenantId }, null, { session });
-  if (!existing) return null;
-  const next = {
-    status: set.status ?? existing.status,
-    voucherStatus: set.voucherStatus ?? existing.voucherStatus,
-  };
-  const wasPosted = existing.status === DOCUMENT_STATUS.POSTED;
-  const changesPostedState = !wasPosted || set.lineIds !== undefined || set.header !== undefined;
-  if (requiresBalancedJournal(next) && changesPostedState) {
-    const merged = {
-      header: { ...(existing.header as any)?.toObject?.() ?? existing.header, ...(set.header ?? {}) },
-      lineIds: set.lineIds ?? existing.lineIds,
-      voucherType: set.voucherType ?? existing.voucherType,
-      createdBy: existing.createdBy,
-      ruleFlags: existing.ruleFlags,
-      payrollRunId: existing.payrollRunId,
+  const wantsPost = set.status === DOCUMENT_STATUS.POSTED || set.voucherStatus === VOUCHER_STATUS.POSTED;
+  const externalSession = options.tx?.session ?? options.session ?? null;
+
+  const runUpdate = async (session: mongoose.ClientSession | null) => {
+    const patch: Record<string, any> = { ...set };
+    const existing = await JournalEntry.findOne({ _id: id, tenantId }, null, { session });
+    if (!existing) return null;
+    const next = {
+      status: patch.status ?? existing.status,
+      voucherStatus: patch.voucherStatus ?? existing.voucherStatus,
     };
-    const result = await guardJournal(
-      { ...toGuardDraft(merged, journalOrigin({ origin: existing.origin, voucherType: merged.voucherType, header: merged.header })), existingStatus: wasPosted ? DOCUMENT_STATUS.POSTED : undefined },
-      { tenantId, session },
-    );
-    if (result.blocking) throw new PostingRuleError(result);
-    Object.assign(set, guardRecord(result, existing.ruleFlags));
-    if (result.mode === "enforce" && result.status === "needs_review" && options.reviewSoftFlags && next.status === DOCUMENT_STATUS.POSTED) {
-      // Stays where it was until a second user clears the flags.
-      delete set.status;
-      delete set.voucherStatus;
-      delete set.ledgerUpdatedAt;
-      delete set.validatedAt;
-      delete set.validatedBy;
+    const wasPosted = existing.status === DOCUMENT_STATUS.POSTED;
+    const changesPostedState = !wasPosted || patch.lineIds !== undefined || patch.header !== undefined;
+    if (requiresBalancedJournal(next) && changesPostedState) {
+      const merged = {
+        header: { ...(existing.header as any)?.toObject?.() ?? existing.header, ...(patch.header ?? {}) },
+        lineIds: patch.lineIds ?? existing.lineIds,
+        voucherType: patch.voucherType ?? existing.voucherType,
+        createdBy: existing.createdBy,
+        ruleFlags: existing.ruleFlags,
+        payrollRunId: existing.payrollRunId,
+      };
+      const result = await guardJournal(
+        { ...toGuardDraft(merged, journalOrigin({ origin: existing.origin, voucherType: merged.voucherType, header: merged.header })), existingStatus: wasPosted ? DOCUMENT_STATUS.POSTED : undefined },
+        { tenantId, session },
+      );
+      if (result.blocking) throw new PostingRuleError(result);
+      Object.assign(patch, guardRecord(result, existing.ruleFlags));
+      if (result.mode === "enforce" && result.status === "needs_review" && options.reviewSoftFlags && next.status === DOCUMENT_STATUS.POSTED) {
+        // Stays where it was until a second user clears the flags.
+        delete patch.status;
+        delete patch.voucherStatus;
+        delete patch.ledgerUpdatedAt;
+        delete patch.validatedAt;
+        delete patch.validatedBy;
+      }
     }
+
+    const finalStatus = patch.status ?? existing.status;
+    const transitioningToPosted = !wasPosted && finalStatus === DOCUMENT_STATUS.POSTED;
+    if (transitioningToPosted) {
+      const explicitName = patch.header?.name?.trim() || patch["header.name"]?.trim();
+      const existingName = String(existing.header?.name ?? "");
+      if (!explicitName && (!existingName || existingName.startsWith("DRAFT/"))) {
+        const entryDate = patch.header?.date ?? patch["header.date"] ?? existing.header?.date ?? new Date();
+        const postedName = await nextJournalEntryName({
+          tenantId,
+          voucherType: patch.voucherType ?? existing.voucherType,
+          journalType: patch.header?.journalType ?? existing.header?.journalType ?? "general",
+          date: entryDate,
+          session,
+        });
+        if (patch.header && typeof patch.header === "object") {
+          patch.header = { ...patch.header, name: postedName };
+        } else {
+          patch["header.name"] = postedName;
+        }
+      }
+      patch.ledgerUpdatedAt = patch.ledgerUpdatedAt ?? new Date();
+    }
+
+    const filter = transitioningToPosted
+      ? { _id: id, tenantId, status: { $ne: DOCUMENT_STATUS.POSTED } }
+      : { _id: id, tenantId };
+    const updated = await JournalEntry.findOneAndUpdate(filter, { $set: patch }, { new: true, session });
+    if (transitioningToPosted) {
+      if (updated) {
+        await syncLedgerStoreOnPost(updated, { session });
+        return updated;
+      }
+      // Concurrent writer transitioned first; return current posted doc cleanly.
+      return JournalEntry.findOne({ _id: id, tenantId }, null, { session });
+    }
+    return updated;
+  };
+
+  if (externalSession || !wantsPost || !supportsTransactions()) {
+    return runUpdate(externalSession);
   }
-  return JournalEntry.findOneAndUpdate({ _id: id, tenantId }, { $set: set }, { new: true, session });
+  await ensureLedgerStoreReady();
+  return runFinancialTransaction((tx) => runUpdate(tx?.session ?? null));
 }
 
 /** A second user clears soft flags on a journal with a reason each (§66.3). */

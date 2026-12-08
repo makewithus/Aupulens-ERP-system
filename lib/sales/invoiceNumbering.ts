@@ -1,3 +1,4 @@
+import type mongoose from "mongoose";
 import Counter from "@/models/shared/Counter";
 import DocumentPrefix from "@/models/sales/DocumentPrefix";
 import { SALES_DOCUMENT_TYPE, DOCUMENT_PREFIX_KIND } from "@/lib/constants/statuses";
@@ -29,12 +30,16 @@ export async function getDefaultPrefix(
  * Uses MongoDB's atomic findOneAndUpdate $inc — no read-then-write gap, so
  * concurrent requests for the same prefix never collide.
  */
-export async function getNextSequence(tenantId: string, prefix: string): Promise<number> {
+export async function getNextSequence(
+  tenantId: string,
+  prefix: string,
+  session: mongoose.ClientSession | null = null,
+): Promise<number> {
   const key = `invoice:${prefix}`;
   const counter = await Counter.findOneAndUpdate(
     { tenantId, key },
     { $inc: { seq: 1 } },
-    { upsert: true, new: true },
+    { upsert: true, new: true, ...(session ? { session } : {}) },
   );
   return counter!.seq;
 }
@@ -43,11 +48,16 @@ export async function getNextSequence(tenantId: string, prefix: string): Promise
  * Atomically reserves the next number of any counter `key`, never below `floor + 1`. Seeding a new counter from the
  * existing count (C-12 POs, C-46 journals) keeps the current numbering; afterwards numbers are never reused.
  */
-export async function getNextSequenceAtLeast(tenantId: string, key: string, floor: number): Promise<number> {
+export async function getNextSequenceAtLeast(
+  tenantId: string,
+  key: string,
+  floor: number,
+  session: mongoose.ClientSession | null = null,
+): Promise<number> {
   const counter = await Counter.findOneAndUpdate(
     { tenantId, key },
     [{ $set: { seq: { $add: [{ $max: [{ $ifNull: ["$seq", 0] }, floor] }, 1] } } }],
-    { upsert: true, new: true },
+    { upsert: true, new: true, ...(session ? { session } : {}) },
   );
   return counter!.seq;
 }
