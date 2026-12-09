@@ -11,6 +11,7 @@ import Counter from "@/models/shared/Counter";
 import JournalEntry from "@/models/finance/JournalEntry";
 import JournalLine from "@/models/finance/JournalLine";
 import LedgerBalance from "@/models/finance/LedgerBalance";
+import Organization from "@/models/admin/Organization";
 import { applyStartingChart, inStartingChart } from "@/lib/accounting/startingChart";
 import { getRoleAccount } from "@/lib/accounting/accountRoles";
 import { createPostedJournalEntry } from "@/lib/accounting/posting";
@@ -31,6 +32,7 @@ async function clean() {
     JournalEntry.deleteMany({ tenantId: { $in: [T, T_LEGACY] } }),
     JournalLine.deleteMany({ tenantId: { $in: [T, T_LEGACY] } }),
     LedgerBalance.deleteMany({ tenantId: { $in: [T, T_LEGACY] } }),
+    Organization.deleteMany({ subdomain: { $in: [T, T_LEGACY] } }),
   ]);
 }
 
@@ -61,6 +63,8 @@ describe.skipIf(!run)("COA-06: Accounts balances API (ledger_balances + CT-06)",
 
   it("CT-06: FY 2026-27 opening, debits, credits, and closing match Trial Balance to the paisa", async () => {
     vi.mocked(auth).mockResolvedValue(mockSession(T, USER) as any);
+    // D13: a workspace created after the cut-over reads the ledger store.
+    await Organization.create({ name: "CT-06 Org", subdomain: T, ownerUserId: USER, settings: { ledger: { v2: { reports: true } } } });
     await applyStartingChart({ tenantId: T, createdBy: USER, rows: inStartingChart(["trading"]) });
     const cash = await getRoleAccount(T, "cash");
     const bank = await getRoleAccount(T, "bank");

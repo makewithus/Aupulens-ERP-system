@@ -3,10 +3,13 @@ import { checkLedgerInvariants, type InvariantReport } from "@/lib/accounting/in
 import { emitPlatformAlert } from "@/lib/platform/alerts/emit";
 import { hasUnresolvedAlert, resolveAlertsForKey } from "@/lib/platform/alerts/conditions";
 import { PLATFORM_ALERT_TYPE, PLATFORM_SEVERITY } from "@/lib/constants/statuses";
+import { isLedgerV2Reports } from "@/lib/accounting/ledgerCutover";
 
 export type LedgerReconcileResult = {
   tenantId: string;
   ok: boolean;
+  /** D13: INV-3 is enforced only once the tenant is cut over (`settings.ledger.v2.reports`). */
+  ledgerStoreActive: boolean;
   alertAction: "raised" | "deduped" | "resolved" | "none";
   mismatchReasons: string[];
   report: InvariantReport;
@@ -23,6 +26,8 @@ export async function reconcileTenantLedger(
 ): Promise<LedgerReconcileResult> {
   await connectDB();
   const report = await checkLedgerInvariants(tenantId);
+  // F16/D13: before cut-over the ledger store lacks pre-ACC-10 history by design, so INV-3 would always fail.
+  const ledgerStoreActive = await isLedgerV2Reports(tenantId);
 
   const mismatchReasons: string[] = [];
   if (!report.inv1.ok) {
@@ -30,7 +35,7 @@ export async function reconcileTenantLedger(
       `INV-1 unbalanced posted entries (${report.inv1.unbalancedEntries.length} entries, diff=${report.inv1.tenantDiffMinor} paise)`,
     );
   }
-  if (!report.inv3.ok) {
+  if (ledgerStoreActive && !report.inv3.ok) {
     if (report.inv3.journalVsLinesDiffs.length > 0 || report.inv3.entryDebitMinor !== report.inv3.lineDebitMinor || report.inv3.entryCreditMinor !== report.inv3.lineCreditMinor || report.inv3.entryLineCount !== report.inv3.lineCount) {
       mismatchReasons.push(
         `INV-3 JournalEntry!=journal_lines (${report.inv3.journalVsLinesDiffs.length} bucket diffs)`,
@@ -99,6 +104,6 @@ export async function reconcileTenantLedger(
     }
   }
 
-  return { tenantId, ok, alertAction, mismatchReasons, report };
+  return { tenantId, ok, ledgerStoreActive, alertAction, mismatchReasons, report };
 }
 

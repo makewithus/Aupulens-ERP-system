@@ -33,6 +33,7 @@ import { GET as getLegacyAccounts } from "@/app/api/accounting/accounts/route";
 import { PATCH as patchBill } from "@/app/api/finance/bills/[id]/route";
 import { PATCH as patchExpense } from "@/app/api/finance/expenses/[id]/route";
 import { createOrganization } from "@/lib/platform/organizations/create";
+import { isLedgerV2Reports } from "@/lib/accounting/ledgerCutover";
 import { invalidateAdminRoleCache } from "@/lib/platform/auth/adminRbac";
 
 const run = process.env.QA_RUN_DB_TESTS === "1";
@@ -95,6 +96,7 @@ describe.skipIf(!run)("COA-05b signup pack chart, F10 read-only GETs, and ACC-08
 
     const accounts = await Account.find({ tenantId: "g2-base" }).lean();
     expect(accounts).toHaveLength(67);
+    expect(await isLedgerV2Reports("g2-base")).toBe(true); // D13: new workspaces start cut over
     expect(await AccountType.countDocuments({ tenantId: "g2-base" })).toBe(0);
 
     for (const acc of accounts) {
@@ -146,6 +148,7 @@ describe.skipIf(!run)("COA-05b signup pack chart, F10 read-only GETs, and ACC-08
       },
     );
     expect(resOrg.subdomain).toBe("g2-platform-trd");
+    expect(await isLedgerV2Reports("g2-platform-trd")).toBe(true); // D13
     const trdAccounts = await Account.find({ tenantId: "g2-platform-trd" }).lean();
     expect(trdAccounts.length).toBe(72); // 67 base + 5 trading
     expect(trdAccounts.some((a) => a.code === "114110" && a.accountCode === "114110")).toBe(true);
@@ -163,6 +166,7 @@ describe.skipIf(!run)("COA-05b signup pack chart, F10 read-only GETs, and ACC-08
     expect(selfRes.status).toBe(201);
     const saasAccounts = await Account.find({ tenantId: "g2-self-saas" }).lean();
     expect(saasAccounts.length).toBe(72); // 67 base + 5 saas
+    expect(await isLedgerV2Reports("g2-self-saas")).toBe(true); // D13
     expect(saasAccounts.some((a) => a.code === "410310" && a.accountName === "Subscription revenue")).toBe(true);
   });
 

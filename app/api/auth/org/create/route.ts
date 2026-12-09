@@ -85,6 +85,7 @@ export async function POST(req: NextRequest) {
       subdomain: normalizedSubdomain,
       ownerUserId: temporaryOwnerUserId,
       // tier / maxUsers / aiCallsPerMonth use schema defaults (starter)
+      settings: { ledger: { v2: { reports: true } } }, // D13: new workspaces start on the ledger store
     });
 
     const ownerUser = await User.create({

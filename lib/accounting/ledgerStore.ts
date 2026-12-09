@@ -413,7 +413,16 @@ export async function syncLedgerStoreOnPost(
  */
 export async function rebuildLedgerStore(
   tenantId: string,
-  options: { session?: mongoose.ClientSession | null; batchSize?: number } = {},
+  options: {
+    session?: mongoose.ClientSession | null;
+    batchSize?: number;
+    /**
+     * D13: `false` writes in `batchSize` chunks without one whole-tenant transaction (Atlas caps a transaction at 60 s).
+     * A crash or a concurrent posting leaves a partial or conflicting store: rerun (it starts with a delete) and keep
+     * the tenant unflagged until INV-3 passes.
+     */
+    transactional?: boolean;
+  } = {},
 ): Promise<RebuildLedgerResult> {
   const runWithSession = async (session: mongoose.ClientSession | null): Promise<RebuildLedgerResult> => {
     const batchSize = Math.max(50, Math.min(2000, options.batchSize ?? 500));
@@ -493,7 +502,7 @@ export async function rebuildLedgerStore(
   if (options.session !== undefined) {
     return runWithSession(options.session);
   }
-  if (supportsTransactions()) {
+  if (options.transactional !== false && supportsTransactions()) {
     return runFinancialTransaction((tx) => runWithSession(tx?.session ?? null));
   }
   return runWithSession(null);

@@ -67,6 +67,8 @@ export interface IOrganization extends Document {
     city?: string;
     pincode?: string;
     enabledModules?: string[];
+    // D13 (Finance tech guide "Feature flags"): reports read the ledger store only once set; never set by clients.
+    ledger?: { v2?: { reports?: boolean } };
     // Per-workspace AI preferences
     ai?: {
       usagePolicy?: AiWindowPolicy;
@@ -143,6 +145,8 @@ const OrganizationSchema: Schema<IOrganization> = new Schema(
       city: { type: String },
       pincode: { type: String },
       enabledModules: { type: [String], default: [] },
+      // D13: no default, so organisations created before the ledger store read as not cut over.
+      ledger: { v2: { reports: { type: Boolean } } },
       // Per-workspace AI preferences (Phase 2 — Step 7; Azure OpenAI migration Phase 0)
       // `model` is an Azure OpenAI deployment name override. No schema-level
       // default is set deliberately — deployment names are environment-specific,

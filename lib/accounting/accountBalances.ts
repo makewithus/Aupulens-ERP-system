@@ -3,6 +3,7 @@ import Account from "@/models/finance/Account";
 import JournalEntry from "@/models/finance/JournalEntry";
 import JournalLine from "@/models/finance/JournalLine";
 import LedgerBalance from "@/models/finance/LedgerBalance";
+import { isLedgerV2Reports } from "@/lib/accounting/ledgerCutover";
 import { getAccountClass } from "@/lib/accounting/classes/registry";
 import { fiscalYearLabel } from "@/lib/accounting/ledgerStore";
 import {
@@ -208,7 +209,7 @@ export function resolveBalanceRange(options: {
 /**
  * COA-06: Compute account-level opening, period debits/credits, and closing balances
  * from `ledger_balances` (falling back to `journal_lines` for mid-month date slices,
- * or indexed `JournalEntry.lineIds.accountId` when a tenant has not been backfilled).
+ * or indexed `JournalEntry.lineIds.accountId` until the tenant is cut over: `settings.ledger.v2.reports`, D13).
  */
 export async function getAccountBalances(
   tenantId: string,
@@ -233,7 +234,8 @@ export async function getAccountBalances(
     .sort({ accountCode: 1, code: 1, accountName: 1, name: 1 })
     .lean<Array<Record<string, any>>>();
 
-  const hasLedgerBalances = Boolean(await LedgerBalance.exists({ tenantId }));
+  // F16/D13: an existing tenant's history reaches the ledger store only through the rebuild CLI, which then sets the flag.
+  const ledgerStoreActive = await isLedgerV2Reports(tenantId);
   const bucketMap = new Map<string, BalanceAggBucket>();
   let source: BalanceSource;
 
@@ -258,7 +260,7 @@ export async function getAccountBalances(
     });
   };
 
-  if (hasLedgerBalances && range.periodAligned) {
+  if (ledgerStoreActive && range.periodAligned) {
     source = "ledger_balances";
     const balMatch: Record<string, unknown> = { tenantId };
     if (range.endPeriod) {
@@ -328,7 +330,7 @@ export async function getAccountBalances(
         lastActivityAt: activityMap.get(id) ?? null,
       });
     }
-  } else if (hasLedgerBalances) {
+  } else if (ledgerStoreActive) {
     source = "journal_lines";
     const lineMatch: Record<string, unknown> = { tenantId };
     if (range.endDate) lineMatch.accountingDate = { $lte: range.endDate };

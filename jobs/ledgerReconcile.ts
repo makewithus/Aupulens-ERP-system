@@ -6,6 +6,8 @@ export type LedgerReconcileJobSummary = {
   tenantsChecked: number;
   okCount: number;
   mismatchedTenants: string[];
+  /** D13: tenants not cut over yet (INV-3 not enforced; run scripts/accounting/rebuild-ledger.ts). */
+  notCutOverTenants: string[];
   alertsRaised: number;
   alertsResolved: number;
   errors: string[];
@@ -37,6 +39,7 @@ export async function runLedgerReconcileJob(options: {
     tenantsChecked: 0,
     okCount: 0,
     mismatchedTenants: [],
+    notCutOverTenants: [],
     alertsRaised: 0,
     alertsResolved: 0,
     errors: [],
@@ -49,6 +52,7 @@ export async function runLedgerReconcileJob(options: {
       summary.tenantsChecked += 1;
       if (res.ok) summary.okCount += 1;
       else summary.mismatchedTenants.push(tenantId);
+      if (!res.ledgerStoreActive) summary.notCutOverTenants.push(tenantId);
       if (res.alertAction === "raised") summary.alertsRaised += 1;
       if (res.alertAction === "resolved") summary.alertsResolved += 1;
     } catch (err) {

@@ -130,6 +130,7 @@ export async function createOrganization(
       industry: input.industry || "",
       enabledModules: orgType?.defaultConfig.enabledModules ?? [],
       taxJurisdiction: input.taxJurisdiction || countryInfo.taxJurisdictionLabel,
+      ledger: { v2: { reports: true } }, // D13: new workspaces start on the ledger store
     },
   });
 

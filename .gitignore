@@ -65,3 +65,6 @@ scratch/
 
 # ACC-07 dry-run reports (account data, never commit)
 classify-report/
+# ACC-09 / D13 CLI reports (tenant ledger data, never commit)
+repair-orphans-report/
+rebuild-ledger-report/

@@ -118,6 +118,7 @@ export async function POST(req: NextRequest) {
           industry: industry || "",
           isGstRegistered: !!isGstRegistered,
           enabledModules: enabledModules || [],
+          ledger: { v2: { reports: true } }, // D13: new workspaces start on the ledger store
         },
       });
     } catch (error: unknown) {
