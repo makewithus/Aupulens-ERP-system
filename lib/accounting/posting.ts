@@ -34,7 +34,7 @@ import {
   type RuleViolation,
 } from "@/lib/accounting/postingGuard";
 
-type JournalType = "sale" | "purchase" | "cash" | "bank" | "general";
+type JournalType = "sale" | "purchase" | "cash" | "bank" | "general" | "opening";
 
 type JournalHeaderInput = {
   name?: string;
@@ -105,6 +105,7 @@ const JOURNAL_TYPE_ORIGIN: Record<JournalType, JournalOrigin> = {
   cash: "banking",
   bank: "banking",
   general: "manual",
+  opening: "opening_balance",
 };
 
 export function journalOrigin(input: { origin?: string; voucherType?: string; header?: { journalType?: string } }): JournalOrigin {

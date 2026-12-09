@@ -1,0 +1,38 @@
+# CT-08 fixture (COA-08a, owner decision D16.9): §49A GT-D trial balance of NIMBUS-IN at 31 March 2026 (FY 2025-26, before
+# year-end closing; PRD 11 §49A.4), in rupees (the PDF is in lakh), restated in §67 codes; three rows keep only their old name.
+Code,Account,Debit,Credit
+120110,PPE gross block,"14,42,90,000.00",
+120111,Accumulated depreciation,,"8,07,90,000.00"
+121110,Capital work-in-progress,"48,20,000.00",
+120510,Right-of-use assets (net),"1,86,30,000.00",
+123210,Intangible assets under development,"74,50,000.00",
+,Security deposits (non-current),"41,60,000.00",
+124110,Deferred tax assets (net),"34,26,000.00",
+113320,Advance income tax (net of provisions),"28,90,000.00",
+112110,Trade receivables (gross),"8,21,45,000.00",
+112190,Allowance for expected credit loss,,"18,20,000.00"
+110210,Cash and bank (current accounts),"3,97,55,000.00",
+110310,"Fixed deposits, original maturity over 3 months","1,24,69,000.00",
+,"Other current assets (prepaid, GST input, advances)","4,17,35,000.00",
+310110,"Share capital (50,00,000 shares of 10)",,"5,00,00,000.00"
+319910,"Retained earnings, opening",,"3,65,69,000.00"
+318110,"OCI reserve, opening","4,20,000.00",
+319920,Interim dividend,"1,50,00,000.00",
+220110,Term loan,,"4,00,00,000.00"
+220210,Lease liabilities,,"1,91,30,000.00"
+215110,Provision for gratuity,,"84,50,000.00"
+210110,Trade payables (MSME 46.20; others 506.70),,"5,52,90,000.00"
+212310,Other financial liabilities,,"96,45,000.00"
+211110,"Other current liabilities (contract liabilities, statutory dues)",,"1,76,85,000.00"
+214110,Current tax liabilities (net),,"24,50,000.00"
+410110,Revenue from operations,,"48,60,00,000.00"
+,Other income (interest 18.40; other 44.00),,"62,40,000.00"
+710110,Employee benefits expense,"24,10,50,000.00",
+820110,Finance costs (term loan 34.10; leases 18.20),"52,30,000.00",
+810110,Depreciation (PPE 128.40; ROU 62.40),"1,90,80,000.00",
+610520,Other expenses,"15,20,60,000.00",
+910110,Current tax expense,"1,94,45,000.00",
+910210,Deferred tax credit,,"6,15,000.00"
+920110,OCI: remeasurement of defined benefit plans,"8,40,000.00",
+920120,Income tax on OCI items,,"2,11,000.00"
+Total,,"81,48,95,000.00","81,48,95,000.00"

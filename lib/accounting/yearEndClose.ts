@@ -55,14 +55,14 @@ export function parseFiscalYear(fy: string) {
 /** Noon IST on 31 March: inside the year whatever the server's zone. */
 const closeDate = (to: string) => new Date(`${to}T06:30:00.000Z`);
 
-type Target = "retained_earnings" | "capital" | "oci_reserve";
-const TARGET_OF: Partial<Record<YearEnd, Target>> = {
+export type Target = "retained_earnings" | "capital" | "oci_reserve";
+export const TARGET_OF: Partial<Record<YearEnd, Target>> = {
   CLOSE_TO_RETAINED_EARNINGS: "retained_earnings",
   CLOSE_TO_CAPITAL: "capital",
   CLOSE_TO_OCI_RESERVE: "oci_reserve",
 };
 
-type Gate = { gate: string; message: string; items?: unknown[] };
+export type Gate = { gate: string; message: string; items?: unknown[] };
 type CloseLine = { accountId: string; code: string; name: string; classId: string; closingMinor: number; target: Target };
 
 export type ClosePlan = {
@@ -85,8 +85,8 @@ async function roleTarget(tenantId: string, role: AccountRoleId) {
   }
 }
 
-/** Where CLOSE_TO_RETAINED_EARNINGS goes: retained earnings, else (no RE account in the chart) the capital account. */
-async function resolveTargets(tenantId: string, needed: Set<Target>, gates: Gate[]) {
+/** Where CLOSE_TO_RETAINED_EARNINGS goes: retained earnings, else (no RE account in the chart) the capital account. COA-08 reuses it. */
+export async function resolveTargets(tenantId: string, needed: Set<Target>, gates: Gate[]) {
   const out = new Map<Target, { _id: unknown; code?: string; accountCode?: string; name?: string; accountName?: string }>();
   const capitalCandidates = async () =>
     Account.find({ tenantId, accountClass: "share_capital", isActive: { $ne: false }, status: { $nin: ["inactive", "archived"] } }, "code accountCode name accountName").lean();

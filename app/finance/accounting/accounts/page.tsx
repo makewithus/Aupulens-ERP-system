@@ -168,7 +168,10 @@ export default function AccountsPage() {
             <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.04em] text-foreground">Accounts</h1>
             <p className="text-xs sm:text-sm text-muted-foreground">Every account with its balance; open any row for its ledger.</p>
           </div>
-          <Link href="/finance/accounting/chart-of-accounts" className="text-sm text-muted-foreground underline">Manage the chart (old screen)</Link>
+          <div className="flex gap-4">
+            <Link href="/finance/accounting/opening-balances" className="text-sm text-muted-foreground underline">Opening balances</Link>
+            <Link href="/finance/accounting/chart-of-accounts" className="text-sm text-muted-foreground underline">Manage the chart (old screen)</Link>
+          </div>
         </div>
 
         <YearEndControl isAdmin={["admin", "master-admin"].includes((session?.user as any)?.role)} onChanged={load} />

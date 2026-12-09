@@ -17,7 +17,7 @@ export interface IJournalEntry extends Document {
     date: Date;
     ref?: string;
     chequeNumber?: string;
-    journalType: "sale" | "purchase" | "cash" | "bank" | "general";
+    journalType: "sale" | "purchase" | "cash" | "bank" | "general" | "opening"; // "opening": COA-08 opening balances, posted only by lib/accounting/openingBalances.ts
   };
   // ─── Voucher-driven accounting fields ───
   voucherType?: VoucherType;
@@ -79,7 +79,7 @@ const JournalEntrySchema = new Schema<IJournalEntry>(
       chequeNumber: { type: String, trim: true },
       journalType: {
         type: String,
-        enum: ["sale", "purchase", "cash", "bank", "general"],
+        enum: ["sale", "purchase", "cash", "bank", "general", "opening"],
         required: true,
       },
     },

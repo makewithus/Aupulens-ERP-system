@@ -242,6 +242,8 @@ export function evaluateJournal(draft: JournalDraft, facts: GuardFacts): GuardRe
       }
     } else if (isRounding && draft.origin === "sales") {
       // §67.10 D3: invoices round too; the rounding account takes them on top of its class's origins.
+    } else if (draft.origin === "opening_balance") {
+      // COA-08 (§67.5 flow 1): the opening journal brings every balance in once, whatever the class's usual origins.
     } else if (draft.origin === "year_end_close" && (cls.yearEnd.startsWith("CLOSE_TO_") || YEAR_END_TARGETS.has(account.accountClass))) {
       // ACC-15: the closing journal zeroes every class that closes and credits its target (retained earnings, capital, OCI reserve).
     } else if (!cls.postedBy.includes(draft.origin)) {
@@ -332,7 +334,7 @@ export function evaluateJournal(draft: JournalDraft, facts: GuardFacts): GuardRe
   const elementAt = (i: number) => (classes[i] ? getAccountClass(classes[i]!).element : null);
   const firstLine = (pred: (i: number) => boolean) => lines.findIndex((_, i) => pred(i)) + 1;
   const nominal = (i: number) => elementAt(i) === "INCOME" || elementAt(i) === "EXPENSE";
-  if (!CLOSE_ORIGINS.has(draft.origin) && lines.some((_, i) => nominal(i)) && lines.some((_, i) => elementAt(i) === "EQUITY")) {
+  if (!CLOSE_ORIGINS.has(draft.origin) && draft.origin !== "opening_balance" && lines.some((_, i) => nominal(i)) && lines.some((_, i) => elementAt(i) === "EQUITY")) {
     soft.push({ rule: "S-02", line: firstLine((i) => elementAt(i) === "EQUITY"), message: "An income or expense account is posted against equity.", fix: "Confirm this is intended (for example, the owner paid a business expense personally) or post against cash, bank or a payable." });
   }
   const hasSettlement = classes.some((c) => c && SETTLEMENT.has(c));

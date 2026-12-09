@@ -43,6 +43,8 @@ export interface IAccountingSettings extends Document {
     matchDateWindowDays: number;
     chequeClearingWindowDays: number;
   };
+  /** COA-08 (D16.8): the go-live date the opening balances are dated; set when they are first posted. */
+  openingBalances?: { goLiveDate?: Date };
   createdBy?: mongoose.Types.ObjectId;
   createdAt: Date;
   updatedAt: Date;
@@ -94,6 +96,9 @@ const AccountingSettingsSchema: Schema<IAccountingSettings> = new Schema(
     banking: {
       matchDateWindowDays: { type: Number, default: 7, min: 0, max: 365 },
       chequeClearingWindowDays: { type: Number, default: 90, min: 0, max: 365 },
+    },
+    openingBalances: {
+      goLiveDate: { type: Date },
     },
     createdBy: { type: Schema.Types.ObjectId, ref: "User" },
   },
