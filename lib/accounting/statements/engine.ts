@@ -501,8 +501,13 @@ function buildTB(placements: Placement[], data: ColumnData[], columnIds: string[
 
 // ───────────────────────── data loading ─────────────────────────
 
-export async function loadColumnData(tenantId: string, range: DayRange, dims: Record<string, string | null>, ledgerStoreActive: boolean): Promise<ColumnData> {
-  const report = await getAccountBalances(tenantId, { from: range.from, to: range.to, includeInactive: true, dims, ledgerStoreActive });
+/** ACC-15: the P&L and cash flow leave the year-end closing journal out (it is not trading); BS and TB keep it. */
+export const YEAR_END_CLOSE_ORIGINS = ["year_end_close"];
+export const excludesYearEndClose = (type: StatementType) => type === "pl" || type === "cf";
+
+export async function loadColumnData(tenantId: string, range: DayRange, dims: Record<string, string | null>, ledgerStoreActive: boolean, type?: StatementType): Promise<ColumnData> {
+  const excludeOrigins = type && excludesYearEndClose(type) ? YEAR_END_CLOSE_ORIGINS : undefined;
+  const report = await getAccountBalances(tenantId, { from: range.from, to: range.to, includeInactive: true, dims, ledgerStoreActive, excludeOrigins });
   const out: ColumnData = new Map();
   for (const r of report.accounts) {
     for (const v of [r.openingMinor, r.periodNetMinor, r.closingMinor]) {
@@ -626,14 +631,14 @@ export async function buildStatement(req: StatementRequest): Promise<Statement> 
       const label = columnLabel(period, mode) + (suffix ? ` · ${suffix}` : "");
       const idBase = `c${dataCols.length}`;
       const actual: StatementColumn = { id: idBase, label, kind: "actual", ...(asAt ? dataRange(period) : period), dims, basis: "ledger" };
-      dataCols.push({ col: actual, data: await loadColumnData(tenantId, dataRange(period), dims, ledgerStoreActive) });
+      dataCols.push({ col: actual, data: await loadColumnData(tenantId, dataRange(period), dims, ledgerStoreActive, req.type) });
       const a = dataCols.length - 1;
       outCols.push({ ...actual, src: a });
       if (!compare) continue;
       const cmpRange = compare === "prior_year" ? priorYear(period) : compare === "prior_period" ? priorPeriod(period) : period;
       const cmpData = compare === "budget"
         ? await loadBudgetData(tenantId, period, placementMap)
-        : await loadColumnData(tenantId, dataRange(cmpRange), dims, ledgerStoreActive);
+        : await loadColumnData(tenantId, dataRange(cmpRange), dims, ledgerStoreActive, req.type);
       const cmpCol: StatementColumn = {
         id: `${idBase}.cmp`,
         label: `${compare === "budget" ? "Budget" : compare === "prior_year" ? "Prior year" : "Prior period"} · ${columnLabel(cmpRange, mode)}`,

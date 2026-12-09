@@ -116,6 +116,8 @@ const CASH_OR_BANK = new Set<AccountClassId>(["cash", "bank"]);
 const SETTLEMENT = new Set<AccountClassId>(["cash", "bank", "trade_receivable", "trade_payable"]);
 const OWNED_ONLY = new Set<AccountClassId>(["retained_earnings", "suspense", "accumulated_depreciation"]);
 const CLOSE_ORIGINS = new Set<JournalOrigin>(["period_close", "year_end_close"]);
+/** ACC-15: accounts the year-end close credits (CLOSE_TO_RETAINED_EARNINGS / CLOSE_TO_CAPITAL / CLOSE_TO_OCI_RESERVE). */
+const YEAR_END_TARGETS = new Set<string>(["retained_earnings", "share_capital", "reserves"]);
 /** §67.10 D3: rounding is at most ₹1 per document. */
 export const ROUNDING_CAP_MINOR = 100;
 /** §67.10 D4: only inventory receipts (credit) and the purchase bill match (debit) post to GRNI. */
@@ -240,6 +242,8 @@ export function evaluateJournal(draft: JournalDraft, facts: GuardFacts): GuardRe
       }
     } else if (isRounding && draft.origin === "sales") {
       // §67.10 D3: invoices round too; the rounding account takes them on top of its class's origins.
+    } else if (draft.origin === "year_end_close" && (cls.yearEnd.startsWith("CLOSE_TO_") || YEAR_END_TARGETS.has(account.accountClass))) {
+      // ACC-15: the closing journal zeroes every class that closes and credits its target (retained earnings, capital, OCI reserve).
     } else if (!cls.postedBy.includes(draft.origin)) {
       // H-11 / H-05: only the class's owning origins post to it.
       const owned = OWNED_ONLY.has(account.accountClass);

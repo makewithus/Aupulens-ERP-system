@@ -45,6 +45,7 @@ export interface IJournalEntry extends Document {
   // ─── Posting guard (PRD §66.3, ACC-05): written by lib/accounting/posting.ts, never from a request ───
   origin?: string; // module that wrote the journal (registry SourceModule)
   payrollRunId?: mongoose.Types.ObjectId; // §67.10 D2: the Payroll run a payroll journal posts
+  closingOfFY?: string; // ACC-15: the fiscal year ("2025-26") this journal closes; set only by lib/accounting/yearEndClose.ts
   guard?: { mode: string; status: string; rules: string[]; checkedAt: Date };
   ruleFlags?: Array<{
     rule: string;
@@ -111,6 +112,7 @@ const JournalEntrySchema = new Schema<IJournalEntry>(
     // ─── Existing fields ───
     origin: { type: String },
     payrollRunId: { type: Schema.Types.ObjectId, ref: "Payroll" },
+    closingOfFY: { type: String },
     guard: {
       mode: { type: String },
       status: { type: String },

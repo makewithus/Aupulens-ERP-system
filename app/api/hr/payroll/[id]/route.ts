@@ -8,6 +8,7 @@ import Attendance from "@/models/hr/Attendance";
 import JournalEntry from "@/models/finance/JournalEntry";
 import { VOUCHER_TYPE, DOCUMENT_STATUS } from "@/lib/constants/statuses";
 import { createPostedJournalEntry, markJournalsPosted, PostingRuleError } from "@/lib/accounting/posting";
+import { FiscalYearClosedError } from "@/lib/accounting/fiscalYearLock";
 import { assertTransactionNotLocked, TransactionLockError } from "@/lib/accounting/transactionLock";
 // ACC-08: payroll asks for account roles and never creates accounts (Acc-5100 and C-36 rules live in accountRoles.ts).
 import { AccountRoleError, getRoleAccounts } from "@/lib/accounting/accountRoles";
@@ -431,6 +432,7 @@ export async function PATCH(
           await markJournalsPosted(tenantId, [payroll.salaryExpenseJournalId, payroll.disbursementJournalId]);
         } catch (err: any) {
           if (err instanceof PostingRuleError) return NextResponse.json(err.body, { status: err.status });
+          if (err instanceof FiscalYearClosedError) return NextResponse.json(err.body, { status: err.status });
           throw err;
         }
       }

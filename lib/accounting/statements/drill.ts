@@ -36,6 +36,8 @@ import {
   ledgerRevision,
   loadBudgetData,
   loadColumnData,
+  excludesYearEndClose,
+  YEAR_END_CLOSE_ORIGINS,
   placementsWithUnknown,
   type AcctVals,
   type CellKeyPayload,
@@ -111,14 +113,14 @@ async function cellModel(tenantId: string, p: CellKeyPayload, placementMap: Map<
   const range = { from: p.from, to: p.to };
   if (p.k === "actual" || p.k === "comparative") {
     const budget = p.k === "comparative" && p.c === "budget";
-    const data = budget ? await loadBudgetData(tenantId, range, placementMap) : await loadColumnData(tenantId, range, p.d, active);
+    const data = budget ? await loadBudgetData(tenantId, range, placementMap) : await loadColumnData(tenantId, range, p.d, active, p.s);
     return { datas: [data], value: (v) => v[0], ledgerRange: budget ? null : range };
   }
   const cmp = p.c === "budget" ? range : dataRange(p.c === "prior_year" ? priorYear(range) : priorPeriod(range));
   const actual = dataRange(range);
   const [a, b] = await Promise.all([
-    loadColumnData(tenantId, actual, p.d, active),
-    p.c === "budget" ? loadBudgetData(tenantId, range, placementMap) : loadColumnData(tenantId, cmp, p.d, active),
+    loadColumnData(tenantId, actual, p.d, active, p.s),
+    p.c === "budget" ? loadBudgetData(tenantId, range, placementMap) : loadColumnData(tenantId, cmp, p.d, active, p.s),
   ]);
   const base = { v: 1 as const, s: p.s, r: p.r, d: p.d, rev: p.rev, map: p.map };
   const inputs = [
@@ -307,7 +309,10 @@ type DateFilter = { $gte?: Date; $lt?: Date; $lte?: Date };
  * `journal_lines` page filter. Served by the {tenantId, accountId, accountingDate, _id} index in index order, so a
  * page needs no in-memory sort; the cursor's tie-break on equal dates is a residual `$nor`, not an `$or` plan.
  */
-export function ledgerLinesFilter(tenantId: string, accountId: string, dates: DateFilter, dims: Record<string, string | null>, cursor: Cursor | null) {
+type OriginFilter = { $nin: string[] } | undefined;
+const originMatch = (origin: OriginFilter) => (origin ? { origin } : {});
+
+export function ledgerLinesFilter(tenantId: string, accountId: string, dates: DateFilter, dims: Record<string, string | null>, cursor: Cursor | null, origin?: OriginFilter) {
   const accountingDate: Record<string, Date> = { ...dates };
   if (cursor) {
     const at = new Date(cursor.t);
@@ -318,6 +323,7 @@ export function ledgerLinesFilter(tenantId: string, accountId: string, dates: Da
     accountId: new mongoose.Types.ObjectId(accountId),
     accountingDate,
     ...dimensionsFilter(dims),
+    ...originMatch(origin),
     ...(cursor ? { $nor: [{ accountingDate: new Date(cursor.t), _id: { $lte: new mongoose.Types.ObjectId(cursor.id) } }] } : {}),
   };
 }
@@ -351,8 +357,8 @@ const lineOut = (l: Omit<LineOut, "date" | "netMinor" | "journalHref">): LineOut
 
 const idOrNull = (v: unknown) => (v ? String(v) : null);
 
-async function ledgerStoreLines(tenantId: string, accountId: string, dates: DateFilter, dims: Record<string, string | null>, cursor: Cursor | null, limit: number) {
-  const docs = await JournalLine.find(ledgerLinesFilter(tenantId, accountId, dates, dims, cursor))
+async function ledgerStoreLines(tenantId: string, accountId: string, dates: DateFilter, dims: Record<string, string | null>, cursor: Cursor | null, limit: number, origin?: OriginFilter) {
+  const docs = await JournalLine.find(ledgerLinesFilter(tenantId, accountId, dates, dims, cursor, origin))
     .sort({ accountingDate: 1, _id: 1 })
     .limit(limit + 1)
     .lean<Array<Record<string, any>>>();
@@ -377,7 +383,7 @@ async function ledgerStoreLines(tenantId: string, accountId: string, dates: Date
 }
 
 /** Posted journals' embedded lines, for tenants not cut over (D13). Embedded lines carry no dimensions. */
-async function postedJournalLines(tenantId: string, accountId: string, dates: DateFilter, dims: Record<string, string | null>, cursor: Cursor | null, limit: number) {
+async function postedJournalLines(tenantId: string, accountId: string, dates: DateFilter, dims: Record<string, string | null>, cursor: Cursor | null, limit: number, origin?: OriginFilter) {
   if (Object.values(dims).some((v) => v !== null)) return { page: [], more: false };
   const acct = new mongoose.Types.ObjectId(accountId);
   const headerDate: Record<string, Date> = { ...dates };
@@ -391,7 +397,7 @@ async function postedJournalLines(tenantId: string, accountId: string, dates: Da
     : [];
   // shortcut: legacy tenants sort the account's matching journals in memory (no account+date index); cutting the tenant over (D13) removes this path.
   const docs = await JournalEntry.aggregate<Record<string, any>>([
-    { $match: { tenantId, status: DOCUMENT_STATUS.POSTED, "lineIds.accountId": acct, "header.date": headerDate } },
+    { $match: { tenantId, status: DOCUMENT_STATUS.POSTED, "lineIds.accountId": acct, "header.date": headerDate, ...originMatch(origin) } },
     { $sort: { "header.date": 1, _id: 1 } },
     { $unwind: { path: "$lineIds", includeArrayIndex: "lineIndex" } },
     { $match: { "lineIds.accountId": acct } },
@@ -428,7 +434,7 @@ async function postedJournalLines(tenantId: string, accountId: string, dates: Da
 type Totals = { openingMinor: number; debitMinor: number; creditMinor: number; lineCount: number };
 
 /** Opening (before `from`) and in-range totals of the account, from the lines themselves. */
-async function lineTotals(tenantId: string, accountId: string, bounds: { $gte: Date; $lte: Date }, dims: Record<string, string | null>, active: boolean): Promise<Totals> {
+async function lineTotals(tenantId: string, accountId: string, bounds: { $gte: Date; $lte: Date }, dims: Record<string, string | null>, active: boolean, origin?: OriginFilter): Promise<Totals> {
   const acct = new mongoose.Types.ObjectId(accountId);
   const before = (date: string) => ({ $lt: [date, bounds.$gte] });
   const group = (date: string, debit: unknown, credit: unknown) => ({
@@ -441,14 +447,14 @@ async function lineTotals(tenantId: string, accountId: string, bounds: { $gte: D
   let rows: Totals[];
   if (active) {
     rows = await JournalLine.aggregate<Totals>([
-      { $match: { tenantId, accountId: acct, accountingDate: { $lte: bounds.$lte }, ...dimensionsFilter(dims) } },
+      { $match: { tenantId, accountId: acct, accountingDate: { $lte: bounds.$lte }, ...dimensionsFilter(dims), ...originMatch(origin) } },
       { $group: group("$accountingDate", "$debitMinor", "$creditMinor") },
     ]);
   } else if (Object.values(dims).some((v) => v !== null)) {
     rows = [];
   } else {
     rows = await JournalEntry.aggregate<Totals>([
-      { $match: { tenantId, status: DOCUMENT_STATUS.POSTED, "lineIds.accountId": acct, "header.date": { $lte: bounds.$lte } } },
+      { $match: { tenantId, status: DOCUMENT_STATUS.POSTED, "lineIds.accountId": acct, "header.date": { $lte: bounds.$lte }, ...originMatch(origin) } },
       { $unwind: "$lineIds" },
       { $match: { "lineIds.accountId": acct } },
       { $project: { date: "$header.date", d: paise("$lineIds.debit"), c: paise("$lineIds.credit") } },
@@ -458,7 +464,7 @@ async function lineTotals(tenantId: string, accountId: string, bounds: { $gte: D
   return rows[0] ?? { openingMinor: 0, debitMinor: 0, creditMinor: 0, lineCount: 0 };
 }
 
-async function lineGroups(tenantId: string, accountId: string, dates: DateFilter, dims: Record<string, string | null>, active: boolean, by: DrillGroupBy) {
+async function lineGroups(tenantId: string, accountId: string, dates: DateFilter, dims: Record<string, string | null>, active: boolean, by: DrillGroupBy, origin?: OriginFilter) {
   const acct = new mongoose.Types.ObjectId(accountId);
   const sums = (d: unknown, c: unknown) => ({ debitMinor: { $sum: d }, creditMinor: { $sum: c }, lineCount: { $sum: 1 } });
   const dayKey = (date: string) => ({ $dateToString: { format: "%Y-%m-%d", date, timezone: BUSINESS_TIMEZONE } });
@@ -466,7 +472,7 @@ async function lineGroups(tenantId: string, accountId: string, dates: DateFilter
   if (active) {
     const key = by === "origin" ? "$origin" : by === "party" ? "$partyId" : dayKey("$accountingDate");
     rows = await JournalLine.aggregate([
-      { $match: { tenantId, accountId: acct, accountingDate: dates, ...dimensionsFilter(dims) } },
+      { $match: { tenantId, accountId: acct, accountingDate: dates, ...dimensionsFilter(dims), ...originMatch(origin) } },
       { $group: { _id: key, ...sums("$debitMinor", "$creditMinor") } },
       { $sort: { _id: 1 } },
     ]);
@@ -475,7 +481,7 @@ async function lineGroups(tenantId: string, accountId: string, dates: DateFilter
   } else {
     const key = by === "origin" ? "$origin" : by === "party" ? "$lineIds.partnerId" : dayKey("$header.date");
     rows = await JournalEntry.aggregate([
-      { $match: { tenantId, status: DOCUMENT_STATUS.POSTED, "lineIds.accountId": acct, "header.date": dates } },
+      { $match: { tenantId, status: DOCUMENT_STATUS.POSTED, "lineIds.accountId": acct, "header.date": dates, ...originMatch(origin) } },
       { $unwind: "$lineIds" },
       { $match: { "lineIds.accountId": acct } },
       { $group: { _id: key, ...sums(paise("$lineIds.debit"), paise("$lineIds.credit")) } },
@@ -505,10 +511,11 @@ async function linesLevel(tenantId: string, r: Rebuilt, options: DrillOptions) {
   // An opening share is everything before the column; period and closing shares list the column's own lines.
   const dates: DateFilter = ledger.basis === "opening" ? { $lt: bounds.$gte } : { $gte: bounds.$gte, $lte: bounds.$lte };
   const fetch = r.active ? ledgerStoreLines : postedJournalLines;
+  const origin: OriginFilter = excludesYearEndClose(r.p.s) ? { $nin: YEAR_END_CLOSE_ORIGINS } : undefined; // ACC-15
   const [totals, { page, more }, groups] = await Promise.all([
-    lineTotals(tenantId, share.p.accountId, bounds, r.p.d, r.active),
-    fetch(tenantId, share.p.accountId, dates, r.p.d, cursor, limit),
-    options.groupBy ? lineGroups(tenantId, share.p.accountId, dates, r.p.d, r.active, options.groupBy) : Promise.resolve([]),
+    lineTotals(tenantId, share.p.accountId, bounds, r.p.d, r.active, origin),
+    fetch(tenantId, share.p.accountId, dates, r.p.d, cursor, limit, origin),
+    options.groupBy ? lineGroups(tenantId, share.p.accountId, dates, r.p.d, r.active, options.groupBy, origin) : Promise.resolve([]),
   ]);
   const netMinor = totals.debitMinor - totals.creditMinor;
   const closingMinor = totals.openingMinor + netMinor;

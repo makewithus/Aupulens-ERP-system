@@ -12,6 +12,7 @@ import {
   VOUCHER_TYPE,
 } from "@/lib/constants/statuses";
 import { createJournalEntry, isAwaitingReview, PostingRuleError } from "@/lib/accounting/posting";
+import { FiscalYearClosedError } from "@/lib/accounting/fiscalYearLock";
 import { getJournalLineTotals, journalLinesAreBalanced } from "@/lib/accounting/journal-validation";
 import { applySemanticRulesAndClassify } from "@/lib/accounting/smart-rules";
 import { assertTransactionNotLocked, TransactionLockError } from "@/lib/accounting/transactionLock";
@@ -153,6 +154,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(entry);
   } catch (error: any) {
     if (error instanceof PostingRuleError) return NextResponse.json(error.body, { status: error.status });
+    if (error instanceof FiscalYearClosedError) return NextResponse.json(error.body, { status: error.status });
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
 }

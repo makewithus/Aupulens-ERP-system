@@ -20,6 +20,7 @@ import {
 } from "@/lib/accounting/journal-validation";
 import { applySemanticRulesAndClassify } from "@/lib/accounting/smart-rules";
 import { clearJournalFlags, isAwaitingReview, PostingRuleError, updateJournalEntry } from "@/lib/accounting/posting";
+import { FiscalYearClosedError } from "@/lib/accounting/fiscalYearLock";
 import { assertTransactionNotLocked, TransactionLockError } from "@/lib/accounting/transactionLock";
 import { dropFields, JOURNAL_AUDIT_FIELDS } from "@/lib/api/editableFields";
 
@@ -244,6 +245,7 @@ export async function PATCH(
     return NextResponse.json(item);
   } catch (error: any) {
     if (error instanceof PostingRuleError) return NextResponse.json(error.body, { status: error.status });
+    if (error instanceof FiscalYearClosedError) return NextResponse.json(error.body, { status: error.status });
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
 }

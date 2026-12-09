@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { getAccountClass } from "@/lib/accounting/classes/registry";
+import { YearEndControl } from "@/components/finance/accounting/YearEndControl";
 import { PERIOD_PRESETS, dayLabel, drCr, inputClass, money, presetRange, selectClass, today, type PeriodPreset } from "@/components/finance/statements/shared";
 
 /**
@@ -169,6 +170,8 @@ export default function AccountsPage() {
           </div>
           <Link href="/finance/accounting/chart-of-accounts" className="text-sm text-muted-foreground underline">Manage the chart (old screen)</Link>
         </div>
+
+        <YearEndControl isAdmin={["admin", "master-admin"].includes((session?.user as any)?.role)} onChanged={load} />
 
         <form className="flex flex-wrap items-end gap-3 text-sm" aria-label="Accounts options" onSubmit={(e) => e.preventDefault()}>
           <label className="flex flex-col gap-1">Period

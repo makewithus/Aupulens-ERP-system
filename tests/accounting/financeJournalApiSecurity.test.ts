@@ -59,6 +59,11 @@ vi.mock("@/models/shared/Counter", () => ({
   default: { findOneAndUpdate: vi.fn().mockResolvedValue({ seq: 1 }) },
 }));
 
+// ACC-15: posting checks for a closed fiscal year; none is closed here.
+vi.mock("@/models/finance/FiscalYearClose", () => ({
+  default: { findOne: vi.fn(() => ({ lean: vi.fn().mockResolvedValue(null) })) },
+}));
+
 vi.mock("@/models/finance/JournalLine", () => ({
   default: {
     exists: vi.fn(() => ({ session: () => Promise.resolve(null), then: (r: any) => Promise.resolve(null).then(r) })),

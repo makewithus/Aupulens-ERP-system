@@ -5,6 +5,7 @@ import dbConnect from "@/lib/db";
 import { TransactionLockError } from "@/lib/accounting/transactionLock";
 import { FinancialTransactionError } from "@/lib/accounting/financialTransaction";
 import { PostingRuleError } from "@/lib/accounting/posting";
+import { FiscalYearClosedError } from "@/lib/accounting/fiscalYearLock";
 import { BankMatchError, matchBankLine } from "@/lib/accounting/bankReconcile";
 
 /** AIN-01: match a bank statement line with a journal line, in one transaction (lib/accounting/bankReconcile.ts). */
@@ -26,6 +27,7 @@ export async function PATCH(req: NextRequest) {
     if (error instanceof BankMatchError) return NextResponse.json({ error: error.message, code: error.code, ...error.details }, { status: error.status });
     if (error instanceof TransactionLockError) return NextResponse.json({ error: error.message }, { status: 403 });
     if (error instanceof PostingRuleError) return NextResponse.json(error.body, { status: error.status });
+    if (error instanceof FiscalYearClosedError) return NextResponse.json(error.body, { status: error.status });
     if (error instanceof FinancialTransactionError) return NextResponse.json({ error: error.message }, { status: error.status });
     return NextResponse.json({ error: error.message }, { status: 500 });
   }

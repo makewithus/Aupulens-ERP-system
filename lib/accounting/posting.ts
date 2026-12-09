@@ -4,6 +4,7 @@ import { getNextSequenceAtLeast } from "@/lib/sales/invoiceNumbering";
 import { runFinancialTransaction, supportsTransactions } from "@/lib/accounting/financialTransaction";
 import { ensureLedgerStoreReady, fiscalYearLabel, syncLedgerStoreOnPost } from "@/lib/accounting/ledgerStore";
 import { escapeRegex } from "@/lib/utils/regex";
+import { assertFiscalYearsOpen } from "@/lib/accounting/fiscalYearLock";
 import {
   DOCUMENT_STATUS,
   VOUCHER_STATUS,
@@ -66,6 +67,8 @@ export type JournalPostingInput = {
   reversedEntryId?: string | mongoose.Types.ObjectId;
   /** §67.10 D2: the payroll run (`Payroll._id`) a payroll journal posts. */
   payrollRunId?: string | mongoose.Types.ObjectId;
+  /** ACC-15: set only by lib/accounting/yearEndClose.ts on the closing journal of that fiscal year ("2025-26"). */
+  closingOfFY?: string;
 };
 
 export type CreateJournalOptions = {
@@ -391,6 +394,7 @@ export async function createJournalEntry(
 
     const willPost = payload.status === DOCUMENT_STATUS.POSTED;
     if (willPost) {
+      await assertFiscalYearsOpen(input.tenantId, [payload.header.date], session); // ACC-15 AT-29
       if (!hasExplicitName) {
         payload.header.name = await nextJournalEntryName({
           tenantId: input.tenantId,
@@ -494,6 +498,12 @@ export async function updateJournalEntry(
 
     const finalStatus = patch.status ?? existing.status;
     const transitioningToPosted = !wasPosted && finalStatus === DOCUMENT_STATUS.POSTED;
+    // ACC-15 AT-29: neither the year a posted journal leaves nor the year it lands in may be closed.
+    const newDate = patch.header?.date ?? patch["header.date"] ?? existing.header?.date;
+    if (transitioningToPosted) await assertFiscalYearsOpen(tenantId, [newDate], session);
+    else if (wasPosted && (patch.lineIds !== undefined || patch.header !== undefined || patch["header.date"] !== undefined || (patch.status && patch.status !== DOCUMENT_STATUS.POSTED))) {
+      await assertFiscalYearsOpen(tenantId, [existing.header?.date, newDate], session);
+    }
     if (transitioningToPosted) {
       const explicitName = explicitJournalName(patch.header?.name, patch["header.name"]);
       const existingName = String(existing.header?.name ?? "");

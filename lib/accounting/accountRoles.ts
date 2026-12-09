@@ -33,6 +33,8 @@ interface RoleDef {
   legacy: LegacyFinder[];
   /** Codes never used for this role, whichever finder matches them. */
   excludeCodes?: string[];
+  /** Never fill from "the only active account of the class" (the class holds other accounts too). */
+  noClassFallback?: boolean;
 }
 
 export const ACCOUNT_ROLES = {
@@ -77,11 +79,17 @@ export const ACCOUNT_ROLES = {
   rounding: { label: "Rounding Off", accountClass: "other_expense", legacy: [] },
   suspense: { label: "Suspense", accountClass: "suspense", legacy: [] },
   retained_earnings: { label: "Retained Earnings", accountClass: "retained_earnings", legacy: [{ code: "3200" }, { account_type: "equity_unaffected" }] },
+  // ACC-15 (D16.3, CT-12): where a proprietorship or partnership closes profit and drawings; the only capital account fills it.
+  capital: { label: "Capital account", accountClass: "share_capital", legacy: [] },
+  // ACC-15: where Ind AS OCI items close (§67.2b CLOSE_TO_OCI_RESERVE); never guessed from another reserve.
+  oci_reserve: { label: "OCI reserve", accountClass: "reserves", legacy: [{ name: /\boci reserve\b|other comprehensive income reserve/i, unique: true }], noClassFallback: true },
   accumulated_depreciation: { label: "Accumulated Depreciation", accountClass: "accumulated_depreciation", legacy: [] },
 } as const satisfies Record<string, RoleDef>;
 
 export const PACK_ROLE_CODES: Partial<Record<AccountRoleId, string[]>> = {
   ar_control: ["112110"],
+  capital: ["310210"],
+  oci_reserve: ["318110"],
   ap_control: ["210110"],
   default_revenue: ["410310", "410110", "410210"],
   default_expense: ["610520"],
@@ -155,7 +163,7 @@ function classIsOwn(role: AccountRoleId) {
 
 async function findLegacyAccount(tenantId: string, role: AccountRoleId, session: ClientSession | null): Promise<RoleAccount | null> {
   const { label, accountClass, legacy, excludeCodes = [] } = def(role);
-  const finders: Array<LegacyFinder | { accountClass: string }> = [...legacy, ...(classIsOwn(role) ? [{ accountClass }] : [])];
+  const finders: Array<LegacyFinder | { accountClass: string }> = [...legacy, ...(classIsOwn(role) && !def(role).noClassFallback ? [{ accountClass }] : [])];
   for (const finder of finders) {
     let filter: Record<string, unknown>;
     if ("code" in finder) filter = { $or: [{ code: finder.code }, { accountCode: finder.code }] };

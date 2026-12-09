@@ -249,9 +249,12 @@ export async function getAccountBalances(
     flags?: boolean;
     /** COA-07 "flagged only" (D15.5): keep only rows with a flag. Implies `flags`. */
     flaggedOnly?: boolean;
+    /** ACC-15: leave out lines of journals with these origins (P&L and cash flow pass ["year_end_close"]). */
+    excludeOrigins?: string[];
   } = {},
 ): Promise<AccountBalancesReport> {
   const range = resolveBalanceRange(options);
+  const excludeOrigins = options.excludeOrigins?.length ? options.excludeOrigins : null;
   const accountFilter: Record<string, unknown> = { tenantId };
   if (!options.includeInactive) accountFilter.isActive = true;
 
@@ -359,10 +362,34 @@ export async function getAccountBalances(
         lastActivityAt: activityMap.get(id) ?? null,
       });
     }
+    if (excludeOrigins) {
+      // ledger_balances carry no origin: take the excluded journals' own lines back out (a few closing journals).
+      const excluded = await JournalLine.aggregate<{ _id: mongoose.Types.ObjectId; openingNetMinor: number; debitMinor: number; creditMinor: number; lineCount: number }>([
+        { $match: { tenantId, origin: { $in: excludeOrigins }, ...dimsKeyFilter(options.dims), ...(range.endPeriod ? { period: { $lte: range.endPeriod } } : {}) } },
+        {
+          $group: {
+            _id: "$accountId",
+            openingNetMinor: range.startPeriod ? { $sum: { $cond: [{ $lt: ["$period", range.startPeriod] }, "$netMinor", 0] } } : { $sum: 0 },
+            debitMinor: range.startPeriod ? { $sum: { $cond: [{ $gte: ["$period", range.startPeriod] }, "$debitMinor", 0] } } : { $sum: "$debitMinor" },
+            creditMinor: range.startPeriod ? { $sum: { $cond: [{ $gte: ["$period", range.startPeriod] }, "$creditMinor", 0] } } : { $sum: "$creditMinor" },
+            lineCount: range.startPeriod ? { $sum: { $cond: [{ $gte: ["$period", range.startPeriod] }, 1, 0] } } : { $sum: 1 },
+          },
+        },
+      ]);
+      for (const row of excluded) {
+        upsertBucket(String(row._id), {
+          openingNetMinor: -row.openingNetMinor,
+          debitMinor: -row.debitMinor,
+          creditMinor: -row.creditMinor,
+          lineCount: -row.lineCount,
+        });
+      }
+    }
   } else if (ledgerStoreActive) {
     source = "journal_lines";
     const lineMatch: Record<string, unknown> = { tenantId, ...dimensionsFilter(options.dims) };
     if (range.endDate) lineMatch.accountingDate = { $lte: range.endDate };
+    if (excludeOrigins) lineMatch.origin = { $nin: excludeOrigins };
 
     const rows = await JournalLine.aggregate<{
       _id: mongoose.Types.ObjectId;
@@ -406,6 +433,7 @@ export async function getAccountBalances(
     if (range.endDate) {
       jeMatch["header.date"] = { $lte: range.endDate };
     }
+    if (excludeOrigins) jeMatch.origin = { $nin: excludeOrigins };
 
     // Embedded journal lines carry no dimensions, so a filter on a dimension value matches nothing here.
     const wantsDimValue = Object.values(options.dims ?? {}).some((v) => v !== null);
