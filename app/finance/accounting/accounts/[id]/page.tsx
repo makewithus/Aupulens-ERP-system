@@ -12,11 +12,13 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Download } from "lucide-react";
 import { getAccountClass } from "@/lib/accounting/classes/registry";
 import { DrillPanel, LineTable, type DrillLevel } from "@/components/finance/statements/DrillPanel";
+import { AdjustBalancePanel } from "@/components/finance/accounting/AdjustBalancePanel";
 import { PERIOD_PRESETS, dayLabel, drCr, inputClass, money, presetRange, selectClass, today, type PeriodPreset } from "@/components/finance/statements/shared";
 
 /**
  * COA-07 account page (PRD §67.4): header (name, class, statement place, balance), period control, and the ledger
  * (date, document, party, description, debit, credit, running balance). A line opens its journal (L3) and source (L4).
+ * COA-09: "Adjust balance" opens `AdjustBalancePanel` (§67.5 flow 2).
  */
 export default function AccountPage() {
   const { data: session } = useSession();
@@ -31,6 +33,7 @@ export default function AccountPage() {
   const [loading, setLoading] = useState(true);
   const [moreLoading, setMoreLoading] = useState(false);
   const [drill, setDrill] = useState<DrillLevel | null>(null);
+  const [adjusting, setAdjusting] = useState(false);
 
   const base = `/api/finance/accounting/accounts/${id}/ledger?${new URLSearchParams({ from: range.from, to: range.to })}`;
   const load = useCallback(async () => {
@@ -101,10 +104,14 @@ export default function AccountPage() {
               </p>
             )}
           </div>
-          <Button asChild variant="outline">
-            <a href={`${base}&format=xlsx`} download><Download className="mr-2 h-4 w-4" aria-hidden /> Export xlsx</a>
-          </Button>
+          <div className="flex gap-2">
+            {data?.account.isActive && <Button variant="outline" onClick={() => setAdjusting(true)}>Adjust balance</Button>}
+            <Button asChild variant="outline">
+              <a href={`${base}&format=xlsx`} download><Download className="mr-2 h-4 w-4" aria-hidden /> Export xlsx</a>
+            </Button>
+          </div>
         </div>
+        {adjusting && <AdjustBalancePanel accountId={id} partyType={cls?.partyType ?? null} onDone={load} onClose={() => setAdjusting(false)} />}
 
         <form className="flex flex-wrap items-end gap-3 text-sm" aria-label="Period" onSubmit={(e) => e.preventDefault()}>
           <label className="flex flex-col gap-1">Period

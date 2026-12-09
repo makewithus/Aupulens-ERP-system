@@ -36,6 +36,24 @@ import {
 
 type JournalType = "sale" | "purchase" | "cash" | "bank" | "general" | "opening";
 
+/** COA-09: `header.ref` tag of a tagged adjustment (§66.2 ADJUSTMENT_ONLY): "Adjustment: <reason>". */
+export const ADJUSTMENT_REF_PREFIX = "Adjustment: ";
+export const isAdjustmentRef = (ref: unknown): ref is string =>
+  typeof ref === "string" && ref.startsWith(ADJUSTMENT_REF_PREFIX) && ref.trim().length > ADJUSTMENT_REF_PREFIX.trim().length;
+
+/** COA-09 (D16.11): a tagged adjustment marked `approvalRequired` posts only after another user approved it. */
+export class AdjustmentApprovalError extends Error {
+  readonly status = 409;
+  readonly body = { error: "This adjustment needs approval by another user before it posts.", code: "APPROVAL_REQUIRED" };
+  constructor() {
+    super("APPROVAL_REQUIRED: this adjustment needs approval by another user before it posts.");
+    this.name = "AdjustmentApprovalError";
+  }
+}
+function assertAdjustmentApproved(journal: { header?: { ref?: unknown }; approvalRequired?: boolean; approvalDetails?: { approvedAt?: unknown } | null }) {
+  if (journal.approvalRequired && isAdjustmentRef(journal.header?.ref) && !journal.approvalDetails?.approvedAt) throw new AdjustmentApprovalError();
+}
+
 type JournalHeaderInput = {
   name?: string;
   date?: Date;
@@ -123,7 +141,7 @@ function storedAcknowledgements(flags: StoredFlag[] | undefined): RuleAcknowledg
 }
 
 function toGuardDraft(
-  journal: { header?: { date?: Date }; lineIds?: any[]; voucherType?: string; createdBy?: unknown; ruleFlags?: StoredFlag[]; payrollRunId?: unknown },
+  journal: { header?: { date?: Date; ref?: string }; lineIds?: any[]; voucherType?: string; createdBy?: unknown; ruleFlags?: StoredFlag[]; payrollRunId?: unknown },
   origin: JournalOrigin,
 ): JournalDraft {
   return {
@@ -133,6 +151,7 @@ function toGuardDraft(
     payrollRunId: journal.payrollRunId ? String(journal.payrollRunId) : null,
     createdBy: journal.createdBy ? String(journal.createdBy) : undefined,
     acknowledgements: storedAcknowledgements(journal.ruleFlags),
+    ...(isAdjustmentRef(journal.header?.ref) ? { isAdjustment: true, reason: journal.header!.ref!.slice(ADJUSTMENT_REF_PREFIX.length) } : {}),
     lines: (journal.lineIds ?? []).map((l: any) => ({
       accountId: String(l.accountId?._id ?? l.accountId ?? ""),
       debitMinor: toMinor(l.debit),
@@ -396,6 +415,7 @@ export async function createJournalEntry(
     const willPost = payload.status === DOCUMENT_STATUS.POSTED;
     if (willPost) {
       await assertFiscalYearsOpen(input.tenantId, [payload.header.date], session); // ACC-15 AT-29
+      assertAdjustmentApproved(payload);
       if (!hasExplicitName) {
         payload.header.name = await nextJournalEntryName({
           tenantId: input.tenantId,
@@ -466,6 +486,12 @@ export async function updateJournalEntry(
     const patch: Record<string, any> = { ...set };
     const existing = await JournalEntry.findOne({ _id: id, tenantId }, null, { session });
     if (!existing) return null;
+    if (existing.approvalRequired && isAdjustmentRef(existing.header?.ref)) {
+      // COA-09: an adjustment awaiting approval keeps its tag and its approval requirement until it posts.
+      delete patch.approvalRequired;
+      if (patch.header?.ref !== undefined) patch.header = { ...patch.header, ref: existing.header.ref };
+      if (patch["header.ref"] !== undefined) patch["header.ref"] = existing.header.ref;
+    }
     const next = {
       status: patch.status ?? existing.status,
       voucherStatus: patch.voucherStatus ?? existing.voucherStatus,
@@ -501,7 +527,14 @@ export async function updateJournalEntry(
     const transitioningToPosted = !wasPosted && finalStatus === DOCUMENT_STATUS.POSTED;
     // ACC-15 AT-29: neither the year a posted journal leaves nor the year it lands in may be closed.
     const newDate = patch.header?.date ?? patch["header.date"] ?? existing.header?.date;
-    if (transitioningToPosted) await assertFiscalYearsOpen(tenantId, [newDate], session);
+    if (transitioningToPosted) {
+      await assertFiscalYearsOpen(tenantId, [newDate], session);
+      assertAdjustmentApproved({
+        header: { ref: patch.header?.ref ?? patch["header.ref"] ?? existing.header?.ref },
+        approvalRequired: existing.approvalRequired,
+        approvalDetails: { approvedAt: patch.approvalDetails?.approvedAt ?? patch["approvalDetails.approvedAt"] ?? existing.approvalDetails?.approvedAt },
+      });
+    }
     else if (wasPosted && (patch.lineIds !== undefined || patch.header !== undefined || patch["header.date"] !== undefined || (patch.status && patch.status !== DOCUMENT_STATUS.POSTED))) {
       await assertFiscalYearsOpen(tenantId, [existing.header?.date, newDate], session);
     }

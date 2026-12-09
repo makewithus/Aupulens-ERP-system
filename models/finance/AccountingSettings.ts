@@ -21,6 +21,8 @@ export interface IAccountingSettings extends Document {
     preventFutureDated: boolean;
     requireReference: boolean;
     maxDescriptionLength: number;
+    /** COA-09 (D16.11): an Adjust balance change above this many paise needs approval; 0 = every adjustment does. */
+    adjustBalanceApprovalMinor: number;
   };
   currency: {
     baseCurrency: string;
@@ -72,6 +74,7 @@ const AccountingSettingsSchema: Schema<IAccountingSettings> = new Schema(
       preventFutureDated: { type: Boolean, default: false },
       requireReference: { type: Boolean, default: false },
       maxDescriptionLength: { type: Number, default: 500 },
+      adjustBalanceApprovalMinor: { type: Number, default: 0, min: 0 },
     },
     currency: {
       baseCurrency: { type: String, default: "INR" },
