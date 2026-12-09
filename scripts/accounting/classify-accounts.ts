@@ -1,10 +1,12 @@
 /**
- * ACC-07 (+COA-04), M1 DRY RUN ONLY: writes a classification, M1 target mapping and duplicate report
- * per tenant (JSON) and prints a summary. It never writes to the database. Applying/renumbering requires
- * owner approval of the dry-run report.
+ * ACC-07 (+COA-04), M1: by default a DRY RUN that writes a classification, M1 target mapping and duplicate report per
+ * tenant (JSON) and prints a summary, writing nothing to the database. `--apply` (owner approval Q-A..Q-F,
+ * 2026-12-09) runs `applyClassification` per tenant: account_id_map, merges with every reference re-pointed, classes,
+ * ledger-store rebuild for cut-over tenants, and the checks; the result goes to `<tenant>.apply.json`. Codes are not
+ * renumbered (`--renumber` stays refused).
  *
  *   MONGODB_URI=mongodb://127.0.0.1:27183/aupulens_test_x npx tsx scripts/accounting/classify-accounts.ts \
- *     --confirm-db=aupulens_test_x (--tenant=<id>[,<id>] | --all-tenants) [--additions=services,trading] [--out=<dir>]
+ *     --confirm-db=aupulens_test_x (--tenant=<id>[,<id>] | --all-tenants) [--additions=services,trading] [--out=<dir>] [--apply]
  *
  * Safety: refuses the production clusters outright, refuses any database whose name is not recognisably
  * non-production (development-only target check), and needs --confirm-db naming the target.
@@ -18,8 +20,8 @@ const PRODUCTION_HOSTS = /uchpvpd\.mongodb\.net|yliw2l1\.mongodb\.net/i;
 
 /** Why this run must not start, or null. Pure; checked before any connection. */
 export function refuseUnsafeRun(env: Record<string, string | undefined>, argv: string[]): string | null {
-  if (argv.some((a) => /^--(apply|renumber|write)\b/.test(a))) {
-    return "Refusing: this script is dry-run only. Applying classes or merges needs the owner's approval of the report, and renumbering waits for client decision D10.";
+  if (argv.some((a) => /^--(renumber|write)\b/.test(a))) {
+    return "Refusing: renumbering is not part of this apply (the legacy seeders and code lookups still read the old codes).";
   }
   const uri = env.MONGODB_URI ?? "";
   const host = /^mongodb(?:\+srv)?:\/\/(?:[^@/]*@)?([^/?]+)/.exec(uri)?.[1] ?? "";
@@ -44,6 +46,9 @@ async function main() {
   try {
     // Imported after connecting so the models bind to this connection.
     const { buildClassificationReport } = await import("@/lib/accounting/classifyAccounts");
+    const apply = process.argv.includes("--apply");
+    if (apply) await (await import("./loadAllModels")).loadAllModels();
+    const { applyClassification } = await import("@/lib/accounting/applyClassification");
     const { IN_COA_PACK, inStartingChart } = await import("@/lib/accounting/startingChart");
     const Account = (await import("@/models/finance/Account")).default;
     const rawAdditions = arg("additions")?.split(",").map((s) => s.trim()).filter(Boolean) ?? [];
@@ -57,6 +62,19 @@ async function main() {
     if (tenants.length === 0) console.log("No accounts found in this database: nothing to classify.");
     fs.mkdirSync(outDir, { recursive: true });
     for (const tenantId of tenants) {
+      if (apply) {
+        const result = await applyClassification(tenantId, { targetChart });
+        const file = path.join(outDir, `${tenantId.replace(/[^a-zA-Z0-9_-]/g, "_")}.apply.json`);
+        fs.writeFileSync(file, JSON.stringify(result, null, 2));
+        const s = result.summary;
+        console.log(
+          `${tenantId}: APPLIED ${s.accounts} accounts — classified ${s.classified} (groups ${s.grouped}), merged ${s.merge}, suspense ${s.suspense}, review ${s.review},` +
+            ` unclassed ${s.unclassed}; entries changed ${result.entryCheck.changed.length}/${result.entryCheck.entries}; INV-1 ${result.invariants.inv1} INV-2 ${result.invariants.inv2}` +
+            ` INV-3 ${result.invariants.inv3}; errors ${result.errors.length}; alerts ${result.alerts.length} → ${file}`,
+        );
+        if (result.entryCheck.changed.length || result.errors.length) process.exitCode = 1;
+        continue;
+      }
       const report = await buildClassificationReport(tenantId, { targetChart });
       const file = path.join(outDir, `${tenantId.replace(/[^a-zA-Z0-9_-]/g, "_")}.json`);
       fs.writeFileSync(file, JSON.stringify(report, null, 2));

@@ -27,15 +27,15 @@ describe("class proposals", () => {
     expect(row(r, "assets")).toMatchObject({ proposedClass: "group", proposedCode: null, confidence: 0.9, action: "classify" });
     expect(row(r, "ar")).toMatchObject({ proposedClass: "trade_receivable", proposedCode: "112110", confidence: 0.95, action: "merge" });
     expect(row(r, "tds")).toMatchObject({ proposedClass: "tax_input", proposedCode: "113310", confidence: 0.9, action: "merge" });
-    expect(row(r, "misc")).toMatchObject({ proposedClass: "other_receivable", confidence: 0.7, action: "review" });
+    expect(row(r, "misc")).toMatchObject({ proposedClass: "other_receivable", confidence: 0.9, action: "classify" }); // owner Q-A
     expect(row(r, "grp")).toMatchObject({ proposedClass: "other_receivable", confidence: 0.5, action: "review" });
     expect(row(r, "none")).toMatchObject({ proposedClass: null, proposedCode: "999910", confidence: 0, action: "review" });
     expect(row(r, "none").flags).toContain("unclassifiable: route to Suspense 999910 with controller alert (no guessing)");
-    expect(r.summary).toMatchObject({ accounts: 6, keep: 0, classify: 1, merge: 2, review: 3, unclassifiable: 1, suspenseRouted: 1 });
+    expect(r.summary).toMatchObject({ accounts: 6, keep: 0, classify: 2, merge: 2, review: 2, unclassifiable: 1, suspenseRouted: 1 });
     expect(r).toMatchObject({ mode: "dry-run", codes: "m1-dry-run" });
   });
 
-  it("keeps a stored explicit class; flags a stored inferred class that today's inference disagrees with", () => {
+  it("keeps a stored explicit class; reclassifies a stored inferred class to today's confident inference (Q-C); headers become groups (Q-B)", () => {
     const r = report([
       { id: "rent", code: "610310", name: "Rent", accountClass: "other_expense", classSource: "explicit" },
       { id: "x", code: "1300", name: "Stock", account_type: "asset_current", accountClass: "other_receivable", classSource: "inferred_type" },
@@ -43,9 +43,9 @@ describe("class proposals", () => {
       { id: "kid", code: "1100", name: "Petty cash", account_type: "asset_cash", parentCode: "1000", accountClass: "cash", classSource: "inferred_name" },
     ]);
     expect(row(r, "rent")).toMatchObject({ proposedClass: "other_expense", confidence: 1, action: "keep" });
-    expect(row(r, "x")).toMatchObject({ currentClass: "other_receivable", action: "review" });
-    expect(row(r, "x").flags[0]).toMatch(/stored class other_receivable differs from today's inference inventory/);
-    expect(row(r, "hdr")).toMatchObject({ proposedClass: "group", action: "review" });
+    expect(row(r, "x")).toMatchObject({ currentClass: "other_receivable", proposedClass: "inventory" });
+    expect(row(r, "x").flags[0]).toMatch(/reclassified: stored other_receivable \(inferred_type\) becomes inventory/);
+    expect(row(r, "hdr")).toMatchObject({ proposedClass: "group", action: "classify" });
     expect(row(r, "hdr").flags).toContain("parent of other accounts but classed as a posting class");
     expect(row(r, "kid")).toMatchObject({ proposedClass: "cash", proposedCode: "110110", action: "merge" });
   });
@@ -96,8 +96,8 @@ describe("duplicates", () => {
     // same name, different class: not merged
     expect(row(r, "d1").action === "merge" || row(r, "d2").action === "merge").toBe(false);
     expect([...row(r, "d1").flags, ...row(r, "d2").flags].join()).toMatch(/same name as .* but a different class/);
-    // Broad default (0.7) keeps s1 in review under §67.5 while linking both survivor s2 and §67 target 410210
-    expect(row(r, "s1")).toMatchObject({ action: "review", mergeInto: "s2", proposedCode: "410210" });
+    // Owner Q-A: the broad default is accepted, so s1 merges (survivor s2, §67 target 410210)
+    expect(row(r, "s1")).toMatchObject({ action: "merge", mergeInto: "s2", proposedCode: "410210" });
     // shared code: not merged automatically (different accounts), sent to review for D10
     expect(row(r, "p2")).toMatchObject({ action: "review", mergeInto: null });
     expect(row(r, "p2").flags.join()).toMatch(/shares code Payroll-005/);
@@ -106,10 +106,12 @@ describe("duplicates", () => {
 
 describe("classify-accounts script safety (checked before connecting)", () => {
   const local = { MONGODB_URI: "mongodb://127.0.0.1:27183/aupulens_test_x" };
-  it("refuses apply, renumber and write flags", () => {
-    for (const flag of ["--apply", "--renumber", "--write"]) {
-      expect(refuseUnsafeRun(local, ["node", "s", "--all-tenants", flag])).toMatch(/dry-run only/);
+  it("refuses renumber and write flags; allows --apply locally (owner approval Q-A..Q-F) but never on production", () => {
+    for (const flag of ["--renumber", "--write"]) {
+      expect(refuseUnsafeRun(local, ["node", "s", "--all-tenants", flag])).toMatch(/renumbering is not part/);
     }
+    expect(refuseUnsafeRun(local, ["node", "s", "--tenant=t1", "--apply"])).toBeNull();
+    expect(refuseUnsafeRun({ MONGODB_URI: "mongodb+srv://u:p@aupulens-erp.uchpvpd.mongodb.net/x" }, ["node", "s", "--tenant=t1", "--apply"])).toMatch(/production cluster/);
   });
   it("refuses both production clusters, with or without credentials in the URI", () => {
     for (const uri of [
@@ -143,8 +145,8 @@ describe("M1 retarget (§67 chart targets, payroll map, +10 codes, Suspense 9999
 
     expect(row(r, "cash")).toMatchObject({ proposedClass: "cash", proposedCode: "110110", action: "merge" });
     expect(row(r, "ar")).toMatchObject({ proposedClass: "trade_receivable", proposedCode: "112110", action: "merge" });
-    // Broad type default (0.7) keeps action="review" while pointing to the §67 M1 alias target
-    expect(row(r, "sales")).toMatchObject({ proposedClass: "revenue", proposedCode: "410210", action: "review" });
+    // Owner Q-A: broad type default accepted; merges to the §67 M1 alias target
+    expect(row(r, "sales")).toMatchObject({ proposedClass: "revenue", proposedCode: "410210", action: "merge" });
     expect(row(r, "salExp")).toMatchObject({ proposedClass: "employee_cost", proposedCode: "710110", action: "merge" });
     expect(row(r, "pf")).toMatchObject({ proposedClass: "employee_cost", proposedCode: "710210", action: "merge" });
     expect(row(r, "salPay")).toMatchObject({ proposedClass: "employee_payable", proposedCode: "212110", action: "merge" });
@@ -187,7 +189,7 @@ describe("M1 retarget (§67 chart targets, payroll map, +10 codes, Suspense 9999
       undefined,
       { targetChart: inStartingChart(["services"]) },
     );
-    expect(row(servicesReport, "s")).toMatchObject({ proposedClass: "revenue", proposedCode: "410110", action: "review" });
+    expect(row(servicesReport, "s")).toMatchObject({ proposedClass: "revenue", proposedCode: "410110", action: "merge" });
 
     // Every target code referenced by PAYROLL_NAME_MAP and SEEDER_ALIASES exists in at least one §67 pack with the same class
     const allPackRows = new Map<string, string>();

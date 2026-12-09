@@ -4,7 +4,7 @@
  * (`packs/in/coa/`), map payroll accounts by name, allocate next free +10 codes in each block for unmerged
  * classified accounts, and route unclassifiable accounts to Suspense 999910 with a controller alert.
  *
- * Reads only; writes nothing. Applying classes/merges/renumbering requires owner approval of the dry-run report.
+ * Reads only; writes nothing. The owner approved applying it (Q-A..Q-F, 2026-12-09): `applyClassification.ts`.
  *
  * Confidence (0.9 is the §67.5 "highlight for a person" threshold):
  *   stored explicit class 1.0 · legacy type maps to one class 0.95 · type refined by name 0.9 ·
@@ -122,12 +122,18 @@ export interface TenantClassificationReport {
 export interface ClassifyOptions {
   now?: Date;
   targetChart?: ChartRow[];
+  /** ACC-07 apply: accounts an earlier apply retired (merged or sent to Suspense) are left out. */
+  excludeIds?: string[];
 }
 
 const EMPTY_USAGE: AccountUsage = { postedLines: 0, draftLines: 0, debitMinor: 0, creditMinor: 0 };
 const round2 = (n: number) => Math.round(n * 100) / 100;
 const label = (a: AccountInput) => a.name || a.accountName || null;
 const isGenuineCode = (c?: string | null) => Boolean(c && !/^SYS-/i.test(c));
+/** Flags that only inform; any other flag sends the account to a person. */
+const isBlocking = (f: string, cls: string | null) =>
+  !f.startsWith("duplicate") && f !== "inactive" && !f.startsWith("reclassified:") &&
+  !(cls === "group" && f === "parent of other accounts but classed as a posting class");
 
 export function propose(a: AccountInput, isParent: boolean): { cls: string | null; confidence: number; basis: string } {
   if (isParent) return { cls: "group", confidence: 0.9, basis: "parent of other accounts (retire in M1)" };
@@ -136,7 +142,8 @@ export function propose(a: AccountInput, isParent: boolean): { cls: string | nul
   if (inferred) {
     const via = a.account_type ? `account_type ${a.account_type}` : `account type "${a.typeName ?? a.typeSegment}"`;
     if (inferred.source === "name") return { cls: inferred.accountClass, confidence: 0.9, basis: `${via}, refined by name` };
-    if (inferred.broad) return { cls: inferred.accountClass, confidence: 0.7, basis: `${via} (broad default, no name rule)` };
+    // Owner Q-A (2026-12-09): broad type defaults are accepted as confident.
+    if (inferred.broad) return { cls: inferred.accountClass, confidence: 0.9, basis: `${via} (broad default, accepted per owner Q-A)` };
     return { cls: inferred.accountClass, confidence: 0.95, basis: via };
   }
   if (a.internal_group) {
@@ -196,11 +203,16 @@ export function classifyAccounts(
       basis = "stored class, set explicitly";
       if (isParent && current !== "group") flags.push("parent of other accounts but classed as a posting class");
     } else if (current) {
-      if (guess.cls && guess.cls !== current) flags.push(`stored class ${current} differs from today's inference ${guess.cls}`);
+      // Owner Q-C: a class that was only inferred gives way to today's confident inference (dividend, drawings, opening difference...).
+      const adopt = !isParent && guess.cls && guess.cls !== current && guess.confidence >= REVIEW_THRESHOLD;
+      if (adopt) flags.push(`reclassified: stored ${current} (${a.classSource ?? "source unknown"}) becomes ${guess.cls}`);
+      else if (!isParent && guess.cls && guess.cls !== current) flags.push(`stored class ${current} differs from today's inference ${guess.cls}`);
       if (isParent && current !== "group") flags.push("parent of other accounts but classed as a posting class");
-      if (!isParent) proposedClass = current;
-      basis = `stored class (${a.classSource ?? "source unknown"}); ${guess.basis}`;
+      if (!isParent && !adopt) proposedClass = current;
+      basis = adopt ? guess.basis : `stored class (${a.classSource ?? "source unknown"}); ${guess.basis}`;
     }
+    // Owner Q-C: "Investments" under equity may be an asset; a person checks.
+    if (proposedClass === "share_capital" && /invest/i.test(label(a) ?? "")) flags.push("named like an investment but classed as equity: a person checks asset or equity");
     if (isParent && u.postedLines > 0) flags.push("parent account has posted lines");
     if (isParent && u.draftLines > 0) flags.push("parent account has draft lines");
     if (isParent && roles.length > 0) flags.push("parent account is a role target");
@@ -398,8 +410,8 @@ export function classifyAccounts(
 
     if (r.proposedClass === "group") {
       r.proposedCode = null;
-      const blocking = r.flags.some((f) => !f.startsWith("duplicate") && f !== "inactive");
-      r.action = blocking || r.confidence < REVIEW_THRESHOLD ? "review" : "classify";
+      const blocking = r.flags.some((f) => isBlocking(f, r.proposedClass));
+      r.action = blocking || r.confidence < REVIEW_THRESHOLD ? "review" : r.currentClass === "group" ? "keep" : "classify";
       continue;
     }
 
@@ -420,15 +432,15 @@ export function classifyAccounts(
       }
     }
 
-    const blocking = r.flags.some((f) => !f.startsWith("duplicate") && f !== "inactive");
+    const blocking = r.flags.some((f) => isBlocking(f, r.proposedClass));
     if (blocking || r.confidence < REVIEW_THRESHOLD) {
       r.action = "review";
     } else if (r.mergeTarget || r.mergeInto) {
       r.action = "merge";
-    } else if (isAlreadySeededTarget && r.currentClass) {
+    } else if (isAlreadySeededTarget && r.currentClass === r.proposedClass) {
       r.action = "keep";
     } else {
-      r.action = r.currentClass && isGenuineCode(trimmedCode) && /^\d{6}$/.test(trimmedCode!) ? "keep" : "classify";
+      r.action = r.currentClass === r.proposedClass && isGenuineCode(trimmedCode) && /^\d{6}$/.test(trimmedCode!) ? "keep" : "classify";
     }
   }
 
@@ -490,7 +502,7 @@ export async function buildClassificationReport(
 ): Promise<TenantClassificationReport> {
   const opts: ClassifyOptions = nowOrOpts instanceof Date ? { now: nowOrOpts } : nowOrOpts;
   const [accounts, types, roles] = [
-    await Account.find({ tenantId }).lean<any[]>(),
+    await Account.find({ tenantId, ...(opts.excludeIds?.length ? { _id: { $nin: opts.excludeIds } } : {}) }).lean<any[]>(),
     await AccountType.find({ tenantId }).select("name segment").lean<any[]>(),
     await AccountRole.find({ tenantId }).lean<any[]>(),
   ];
