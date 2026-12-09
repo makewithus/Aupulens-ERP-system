@@ -32,6 +32,7 @@ import { useAuthStore, clearAllStores } from "@/store/authStore";
 import { signOut } from "next-auth/react";
 import { HeaderActions } from "./HeaderActions";
 import { GlobalSearch } from "./GlobalSearch";
+import { FINANCE_LANDING } from "@/lib/navigation/legacyRedirects";
 import { WorkspaceSwitcher } from "./WorkspaceSwitcher";
 import { ModuleTabs } from "./ModuleTabs";
 import { ThemeToggle } from "@/components/ThemeToggle";
@@ -55,9 +56,8 @@ const MASTER_MODULES = [
     title: "Finance",
     icon: DollarSign,
     config: financeSidebarConfig,
-    // Selecting the module jumps straight into Chart of Accounts instead of
-    // just previewing the sidebar sections.
-    landingHref: "/finance/accounting",
+    // COA-10 (PRD §67.6): Finance opens on Today, the work queue, not on the chart.
+    landingHref: FINANCE_LANDING,
   },
   {
     id: "inventory",

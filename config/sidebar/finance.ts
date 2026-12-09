@@ -28,6 +28,8 @@ export const financeSidebarConfig: SidebarSection[] = [
   {
     title: "Overview",
     items: [
+      // COA-10 (PRD §67.6): Finance opens here.
+      { title: "Today", href: "/finance/today", icon: FileCheck },
       {
         title: "Dashboard",
         href: "/finance/summary",

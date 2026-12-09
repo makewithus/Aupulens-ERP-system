@@ -1,7 +1,6 @@
 import { redirect } from "next/navigation";
 
-// Accounting's entry point is the Chart of Accounts view directly — no
-// intermediate list of links (mirrors the same fix applied to /sales).
+// COA-10 (PRD §67.6): Accounting's entry point is the Accounts screen (the old chart page redirects there too).
 export default function AccountingPage() {
-  redirect("/finance/accounting/chart-of-accounts");
+  redirect("/finance/accounting/accounts");
 }

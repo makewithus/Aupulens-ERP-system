@@ -1,4 +1,5 @@
 import type { NextConfig } from "next";
+import { LEGACY_FINANCE_REDIRECTS } from "./lib/navigation/legacyRedirects";
 
 const securityHeaders = [
   { key: "X-DNS-Prefetch-Control", value: "on" },
@@ -86,6 +87,11 @@ const nextConfig: NextConfig = {
         headers: securityHeaders,
       },
     ];
+  },
+
+  // COA-10: old Finance pages redirect to the new screens; their code stays in place.
+  async redirects() {
+    return LEGACY_FINANCE_REDIRECTS.map((r) => ({ ...r, permanent: false }));
   },
 
   async rewrites() {
