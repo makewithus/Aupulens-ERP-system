@@ -14,6 +14,7 @@ import JournalEntry from "@/models/finance/JournalEntry";
 import Customer from "@/models/sales/Customer";
 import { applyStartingChart, composeChart, inStartingChart, StartingChartError, type ChartRow } from "@/lib/accounting/startingChart";
 import { createPostedJournalEntry } from "@/lib/accounting/posting";
+import { buildStatement } from "@/lib/accounting/statements/engine";
 import { buildPostedJournalReport } from "@/lib/accounting/reports";
 import { makeRequest } from "./_helpers/routeTestUtils";
 
@@ -149,7 +150,11 @@ describe.skipIf(!run)("Starting chart loader (COA-05a)", () => {
     const row = Object.values(tb.expense.accounts).find((a) => a.id === String(rent._id));
     expect(row).toMatchObject({ code: "610310", name: "Rent", debit: 25_000 });
     expect(tb.totals.debit).toBe(tb.totals.credit);
-    // shortcut: the P&L "Other expenses" line and its note come with ACC-12 (statements by class); this proves the class placement.
+    // ACC-12: the statement engine puts it on P&L › Other expenses by its class alone. (The notes are ACC-14.)
+    const pl = await buildStatement({ tenantId: T, type: "pl", from: "2000-04-01", to: "2099-03-31" });
+    const other = pl.rows.find((r) => r.id === "pl.line.other_expenses");
+    expect(other).toMatchObject({ label: "Other expenses", cells: [expect.objectContaining({ amountMinor: 2_500_000 })] });
+    expect(pl.rows.find((r) => r.accountId === String(rent._id))).toMatchObject({ label: "610310 Rent", level: 2 });
   });
 
   it("CT-10: deleted seeded accounts are not reseeded when the Accounts screen loads", async () => {

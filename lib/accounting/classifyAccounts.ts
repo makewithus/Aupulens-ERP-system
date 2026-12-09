@@ -129,7 +129,7 @@ const round2 = (n: number) => Math.round(n * 100) / 100;
 const label = (a: AccountInput) => a.name || a.accountName || null;
 const isGenuineCode = (c?: string | null) => Boolean(c && !/^SYS-/i.test(c));
 
-function propose(a: AccountInput, isParent: boolean): { cls: string | null; confidence: number; basis: string } {
+export function propose(a: AccountInput, isParent: boolean): { cls: string | null; confidence: number; basis: string } {
   if (isParent) return { cls: "group", confidence: 0.9, basis: "parent of other accounts (retire in M1)" };
   const name = label(a) ?? "";
   const inferred = inferAccountClass({ account_type: a.account_type, typeName: a.typeName, typeSegment: a.typeSegment, name });

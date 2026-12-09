@@ -80,6 +80,24 @@ type BalanceAggBucket = {
 
 const paiseExpr = (field: string) => ({ $round: [{ $multiply: [{ $ifNull: [field, 0] }, 100] }, 0] });
 
+const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** `ledger_balances.dimsKey` is "k1=v1|k2=v2" (serializeDimensions), or "default". */
+function dimsKeyFilter(dims?: Record<string, string | null>): Record<string, unknown> {
+  const parts = Object.entries(dims ?? {}).map(([k, v]) =>
+    v === null
+      ? { dimsKey: { $not: new RegExp(`(^|\\|)${escapeRegex(k)}=`) } }
+      : { dimsKey: new RegExp(`(^|\\|)${escapeRegex(k)}=${escapeRegex(v)}(\\||$)`) },
+  );
+  return parts.length ? { $and: parts } : {};
+}
+
+function dimensionsFilter(dims?: Record<string, string | null>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(dims ?? {})) out[`dimensions.${k}`] = v === null ? { $exists: false } : v;
+  return out;
+}
+
 function drCr(minor: number): DrCrSide {
   if (minor > 0) return "Dr";
   if (minor < 0) return "Cr";
@@ -221,6 +239,10 @@ export async function getAccountBalances(
     allTime?: boolean;
     hideZero?: boolean;
     includeInactive?: boolean;
+    /** ACC-12: only lines with these dimension values (`null` = lines without that dimension). Keys as in `ALLOWED_DIMENSION_KEYS`. */
+    dims?: Record<string, string | null>;
+    /** The caller's own `isLedgerV2Reports` answer, so a multi-column statement reads one source throughout. */
+    ledgerStoreActive?: boolean;
   } = {},
 ): Promise<AccountBalancesReport> {
   const range = resolveBalanceRange(options);
@@ -235,7 +257,7 @@ export async function getAccountBalances(
     .lean<Array<Record<string, any>>>();
 
   // F16/D13: an existing tenant's history reaches the ledger store only through the rebuild CLI, which then sets the flag.
-  const ledgerStoreActive = await isLedgerV2Reports(tenantId);
+  const ledgerStoreActive = options.ledgerStoreActive ?? (await isLedgerV2Reports(tenantId));
   const bucketMap = new Map<string, BalanceAggBucket>();
   let source: BalanceSource;
 
@@ -262,7 +284,7 @@ export async function getAccountBalances(
 
   if (ledgerStoreActive && range.periodAligned) {
     source = "ledger_balances";
-    const balMatch: Record<string, unknown> = { tenantId };
+    const balMatch: Record<string, unknown> = { tenantId, ...dimsKeyFilter(options.dims) };
     if (range.endPeriod) {
       balMatch.period = { $lte: range.endPeriod };
     }
@@ -313,6 +335,7 @@ export async function getAccountBalances(
       {
         $match: {
           tenantId,
+          ...dimensionsFilter(options.dims),
           ...(range.endDate ? { accountingDate: { $lte: range.endDate } } : {}),
         },
       },
@@ -332,7 +355,7 @@ export async function getAccountBalances(
     }
   } else if (ledgerStoreActive) {
     source = "journal_lines";
-    const lineMatch: Record<string, unknown> = { tenantId };
+    const lineMatch: Record<string, unknown> = { tenantId, ...dimensionsFilter(options.dims) };
     if (range.endDate) lineMatch.accountingDate = { $lte: range.endDate };
 
     const rows = await JournalLine.aggregate<{
@@ -378,7 +401,9 @@ export async function getAccountBalances(
       jeMatch["header.date"] = { $lte: range.endDate };
     }
 
-    const rows = await JournalEntry.aggregate<{
+    // Embedded journal lines carry no dimensions, so a filter on a dimension value matches nothing here.
+    const wantsDimValue = Object.values(options.dims ?? {}).some((v) => v !== null);
+    const rows = wantsDimValue ? [] : await JournalEntry.aggregate<{
       _id: mongoose.Types.ObjectId;
       openingNetMinor: number;
       debitMinor: number;
