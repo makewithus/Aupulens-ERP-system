@@ -18,6 +18,7 @@ import {
   createPostedJournalEntry,
   markJournalsPosted,
   PostingRuleError,
+  updateJournalEntry,
 } from "@/lib/accounting/posting";
 import {
   fiscalYearLabel,
@@ -229,6 +230,34 @@ describe.skipIf(!run)("ACC-10: journal_lines, ledger_balances, int64 paise & FY 
       ],
     }, null, { emitEvent: false });
     expect(afterReject.header.name).toBe("JRN/2026-27/0003");
+  });
+
+  it("F14: posting a draft whose form echoes header.name DRAFT/... still gets the FY number", async () => {
+    const { cashId, rentId } = await setupTenant(T);
+    const draft = await createJournalEntry({
+      tenantId: T,
+      origin: "manual",
+      voucherType: "journal",
+      createdBy: USER,
+      status: DOCUMENT_STATUS.DRAFT,
+      voucherStatus: VOUCHER_STATUS.DRAFT,
+      header: { journalType: "general", date: new Date("2026-09-01T06:00:00.000Z") },
+      lineIds: [
+        { accountId: rentId, debit: 10, credit: 0 },
+        { accountId: cashId, debit: 0, credit: 10 },
+      ],
+    });
+    expect(draft.header.name).toMatch(/^DRAFT\//);
+
+    // The journal-entries page PATCHes the whole form, header.name included.
+    const header = { ...(draft.toObject() as any).header };
+    const posted = await updateJournalEntry(T, draft._id, {
+      header,
+      status: DOCUMENT_STATUS.POSTED,
+      voucherStatus: VOUCHER_STATUS.POSTED,
+    });
+    expect(posted?.header.name).toBe("JRN/2026-27/0001");
+    expect(await JournalLine.countDocuments({ tenantId: T, journalId: draft._id })).toBe(2);
   });
 
   it("AT-25 & int64 paise: rebuildLedgerStore reproduces live incremental store to the paisa without touching other tenants", async () => {

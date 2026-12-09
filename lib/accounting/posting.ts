@@ -205,6 +205,15 @@ export function makeDraftJournalName(): string {
   return `DRAFT/${new mongoose.Types.ObjectId().toString().slice(-8).toUpperCase()}`;
 }
 
+/** A real journal name; the `DRAFT/` placeholder echoed back by a form does not count (F14). */
+function explicitJournalName(...names: unknown[]): string {
+  for (const n of names) {
+    const s = typeof n === "string" ? n.trim() : "";
+    if (s && !s.startsWith("DRAFT/")) return s;
+  }
+  return "";
+}
+
 export async function nextJournalEntryName({
   tenantId,
   voucherType,
@@ -360,7 +369,7 @@ export async function createJournalEntry(
 ) {
   const basePayload: Record<string, any> = await buildJournalEntryPayload(input, tx?.session ?? null);
   const origin = journalOrigin(input);
-  const hasExplicitName = Boolean(input.header.name?.trim());
+  const hasExplicitName = Boolean(explicitJournalName(input.header.name));
   const initiallyPosted = basePayload.status === DOCUMENT_STATUS.POSTED;
 
   return withPostingTx(tx, initiallyPosted, async (activeTx) => {
@@ -486,7 +495,7 @@ export async function updateJournalEntry(
     const finalStatus = patch.status ?? existing.status;
     const transitioningToPosted = !wasPosted && finalStatus === DOCUMENT_STATUS.POSTED;
     if (transitioningToPosted) {
-      const explicitName = patch.header?.name?.trim() || patch["header.name"]?.trim();
+      const explicitName = explicitJournalName(patch.header?.name, patch["header.name"]);
       const existingName = String(existing.header?.name ?? "");
       if (!explicitName && (!existingName || existingName.startsWith("DRAFT/"))) {
         const entryDate = patch.header?.date ?? patch["header.date"] ?? existing.header?.date ?? new Date();

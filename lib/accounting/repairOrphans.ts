@@ -7,7 +7,7 @@
  * - Apply mode (`{ apply: true }`) runs inside `runFinancialTransaction`, resolves or creates the
  *   workspace's Suspense account (`999910`, `suspense` role), re-homes every orphaned line's
  *   `accountId` to Suspense, creates a structured high-severity review task for accountant follow-up,
- *   and re-checks `checkLedgerInvariants` (INV-1 must hold).
+ *   and re-checks `checkLedgerInvariants` inside the transaction (INV-1 must be unchanged).
  */
 import mongoose, { type ClientSession } from "mongoose";
 import Account from "@/models/finance/Account";
@@ -285,9 +285,13 @@ export async function repairOrphanJournalLines(
         repairedLines: 0,
         modifiedEntries: 0,
         suspenseCreated: false,
+        invariantsAfter: null as InvariantReport | null,
         suspenseAccount: null as OrphanRepairReport["suspenseAccount"],
       };
     }
+
+    // F15: legacy tenants may already hold unbalanced entries (pre-D9 tolerance); re-homing must not change INV-1.
+    const before = await checkLedgerInvariants(tenantId, { session });
 
     const { account: suspense, created: suspenseCreated } = await ensureSuspenseAccount(tenantId, {
       createdBy: opts.createdBy,
@@ -321,11 +325,23 @@ export async function repairOrphanJournalLines(
       await rebuildLedgerStore(tenantId, { session });
     }
 
+    // Checked before commit so a failure rolls the repair back.
+    const invariantsAfter = await checkLedgerInvariants(tenantId, { session });
+    const sameInv1 =
+      invariantsAfter.inv1.tenantDiffMinor === before.inv1.tenantDiffMinor &&
+      [...invariantsAfter.inv1.unbalancedEntries].sort().join() === [...before.inv1.unbalancedEntries].sort().join();
+    if (!sameInv1) {
+      throw new Error(
+        `INV-1 changed by orphan repair on tenant "${tenantId}": diff ${before.inv1.tenantDiffMinor} -> ${invariantsAfter.inv1.tenantDiffMinor} paise; rolled back`,
+      );
+    }
+
     return {
       scan,
       repairedLines,
       modifiedEntries,
       suspenseCreated,
+      invariantsAfter,
       suspenseAccount: {
         id: String(suspense._id),
         code: suspense.code,
@@ -334,12 +350,7 @@ export async function repairOrphanJournalLines(
     };
   });
 
-  const invariantsAfter = txResult.repairedLines > 0 ? await checkLedgerInvariants(tenantId) : null;
-  if (invariantsAfter && !invariantsAfter.inv1.ok) {
-    throw new Error(
-      `INV-1 failed after orphan repair on tenant "${tenantId}": diff=${invariantsAfter.inv1.tenantDiffMinor} paise`,
-    );
-  }
+  const invariantsAfter = txResult.repairedLines > 0 ? txResult.invariantsAfter : null;
 
   const reviewTask: OrphanRepairReviewTask | null =
     txResult.repairedLines > 0 && txResult.suspenseAccount

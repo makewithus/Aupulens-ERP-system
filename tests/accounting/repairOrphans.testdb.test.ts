@@ -91,6 +91,40 @@ describe.skipIf(!run)("ACC-09 orphan journal line repair (DB)", () => {
     expect(second.counts.repairedLines).toBe(0);
     expect(await Account.countDocuments({ tenantId: t, code: SUSPENSE_CODE })).toBe(1);
   });
+
+  it("F15: a tenant already holding a 1-paisa unbalanced entry is still repaired and gets its review task", async () => {
+    const t = "t-acc09-legacy-unbalanced";
+    const cash = await Account.create({
+      tenantId: t, code: "110110", accountCode: "110110", name: "Cash in hand", accountName: "Cash in hand", accountClass: "cash",
+    });
+    // Legacy entry posted under the old 0.01 tolerance (before D9): 1 paisa out.
+    await JournalEntry.create({
+      tenantId: t,
+      header: { name: "JE-LEGACY-1", date: new Date("2026-06-01"), journalType: "general" },
+      voucherType: VOUCHER_TYPE.JOURNAL,
+      status: DOCUMENT_STATUS.POSTED,
+      lineIds: [
+        { accountId: cash._id, debit: 100.01, credit: 0 },
+        { accountId: cash._id, debit: 0, credit: 100 },
+      ],
+    });
+    await JournalEntry.create({
+      tenantId: t,
+      header: { name: "JE-ORPHAN-2", date: new Date("2026-07-01"), journalType: "general" },
+      voucherType: VOUCHER_TYPE.JOURNAL,
+      status: DOCUMENT_STATUS.POSTED,
+      lineIds: [
+        { accountId: new mongoose.Types.ObjectId(), debit: 50, credit: 0 },
+        { accountId: cash._id, debit: 0, credit: 50 },
+      ],
+    });
+
+    const applied = await repairOrphanJournalLines(t, { apply: true });
+    expect(applied.counts.repairedLines).toBe(1);
+    expect(applied.reviewTask?.lineCount).toBe(1);
+    expect(applied.invariantsAfter?.inv1.tenantDiffMinor).toBe(1); // unchanged by the repair
+    expect((await findOrphanJournalLines(t)).orphanLines).toHaveLength(0);
+  });
 });
 
 describe("ACC-09 CLI safety checks", () => {
