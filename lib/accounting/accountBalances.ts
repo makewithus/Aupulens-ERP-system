@@ -92,7 +92,7 @@ function dimsKeyFilter(dims?: Record<string, string | null>): Record<string, unk
   return parts.length ? { $and: parts } : {};
 }
 
-function dimensionsFilter(dims?: Record<string, string | null>): Record<string, unknown> {
+export function dimensionsFilter(dims?: Record<string, string | null>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(dims ?? {})) out[`dimensions.${k}`] = v === null ? { $exists: false } : v;
   return out;

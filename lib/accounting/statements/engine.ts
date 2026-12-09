@@ -118,11 +118,11 @@ export type Statement = {
 
 export class StatementRequestError extends Error {}
 
-type AcctVals = { openingMinor: number; periodMinor: number; closingMinor: number };
-type ColumnData = Map<string, AcctVals>;
-type Vals = number[];
-type RowDraft = Omit<StatementRow, "cells"> & { values: Vals };
-type BuildResult = { rows: RowDraft[]; validations: StatementValidation[] };
+export type AcctVals = { openingMinor: number; periodMinor: number; closingMinor: number };
+export type ColumnData = Map<string, AcctVals>;
+export type Vals = number[];
+export type RowDraft = Omit<StatementRow, "cells"> & { values: Vals };
+export type BuildResult = { rows: RowDraft[]; validations: StatementValidation[] };
 
 const ZERO: AcctVals = { openingMinor: 0, periodMinor: 0, closingMinor: 0 };
 const toAmount = (minor: number | null) => (minor === null ? null : minor / 100);
@@ -144,6 +144,8 @@ export type CellKeyPayload = {
   k: StatementColumn["kind"];
   rev: string;
   map: string;
+  /** Compare mode, on comparative and variance cells only (ACC-13 needs it to rebuild them). */
+  c?: CompareMode;
 };
 
 export function encodeCellKey(p: CellKeyPayload): string {
@@ -499,7 +501,7 @@ function buildTB(placements: Placement[], data: ColumnData[], columnIds: string[
 
 // ───────────────────────── data loading ─────────────────────────
 
-async function loadColumnData(tenantId: string, range: DayRange, dims: Record<string, string | null>, ledgerStoreActive: boolean): Promise<ColumnData> {
+export async function loadColumnData(tenantId: string, range: DayRange, dims: Record<string, string | null>, ledgerStoreActive: boolean): Promise<ColumnData> {
   const report = await getAccountBalances(tenantId, { from: range.from, to: range.to, includeInactive: true, dims, ledgerStoreActive });
   const out: ColumnData = new Map();
   for (const r of report.accounts) {
@@ -512,7 +514,7 @@ async function loadColumnData(tenantId: string, range: DayRange, dims: Record<st
 }
 
 /** P&L budget for a column: active budgets' amounts whose period lies wholly inside it, in the ledger's debit-positive sign. */
-async function loadBudgetData(tenantId: string, range: DayRange, placements: Map<string, Placement>): Promise<ColumnData> {
+export async function loadBudgetData(tenantId: string, range: DayRange, placements: Map<string, Placement>): Promise<ColumnData> {
   const startYear = Number(fiscalYearStartDay(range.from).slice(0, 4));
   const endYear = Number(fiscalYearStartDay(range.to).slice(0, 4));
   const labels: string[] = [];
@@ -540,7 +542,7 @@ async function loadBudgetData(tenantId: string, range: DayRange, placements: Map
   return out;
 }
 
-async function ledgerRevision(tenantId: string, ledgerStoreActive: boolean): Promise<string> {
+export async function ledgerRevision(tenantId: string, ledgerStoreActive: boolean): Promise<string> {
   if (ledgerStoreActive) {
     const [r] = await LedgerBalance.aggregate<{ lines: number }>([{ $match: { tenantId } }, { $group: { _id: null, lines: { $sum: "$lineCount" } } }]);
     return `ledger:${r?.lines ?? 0}`;
@@ -556,6 +558,24 @@ async function dimensionValues(tenantId: string, key: string, range: DayRange, l
 }
 
 // ───────────────────────── entry point ─────────────────────────
+
+/** Rows of one statement over the given columns of account data (ACC-13 rebuilds single cells with it). */
+export function buildRows(type: StatementType, placements: Placement[], data: ColumnData[], ids: string[]): BuildResult {
+  return type === "pl" ? buildPL(placements, data)
+    : type === "bs" ? buildBS(placements, data, ids)
+      : type === "cf" ? buildCF(placements, data, ids)
+        : buildTB(placements, data, ids);
+}
+
+/** Accounts that have amounts but no account document (deleted) are unmapped. Returns placements in row order. */
+export function placementsWithUnknown(placementMap: Map<string, Placement>, data: ColumnData[]): Placement[] {
+  for (const d of data) {
+    for (const id of d.keys()) {
+      if (!placementMap.has(id) && mongoose.isValidObjectId(id)) placementMap.set(id, { accountId: id, code: "", name: `Unknown account ${id}`, ...UNMAPPED });
+    }
+  }
+  return [...placementMap.values()].sort(byCode);
+}
 
 export async function buildStatement(req: StatementRequest): Promise<Statement> {
   const mode = req.columns ?? "total";
@@ -627,20 +647,10 @@ export async function buildStatement(req: StatementRequest): Promise<Statement> 
     }
   }
 
-  // Accounts that have amounts but no account document (deleted) are unmapped.
-  for (const { data } of dataCols) {
-    for (const id of data.keys()) {
-      if (!placementMap.has(id) && mongoose.isValidObjectId(id)) placementMap.set(id, { accountId: id, code: "", name: `Unknown account ${id}`, ...UNMAPPED });
-    }
-  }
-  const placements = [...placementMap.values()].sort(byCode);
   const data = dataCols.map((d) => d.data);
+  const placements = placementsWithUnknown(placementMap, data);
   const ids = dataCols.map((d) => d.col.id);
-  const built =
-    req.type === "pl" ? buildPL(placements, data)
-      : req.type === "bs" ? buildBS(placements, data, ids)
-        : req.type === "cf" ? buildCF(placements, data, ids)
-          : buildTB(placements, data, ids);
+  const built = buildRows(req.type, placements, data, ids);
   // A budget column is not a ledger column: its balance checks would only repeat the budget's own gaps.
   const validations = built.validations.filter((v) => !v.columnId || dataCols.find((d) => d.col.id === v.columnId)?.col.basis === "ledger");
 
@@ -653,7 +663,7 @@ export async function buildStatement(req: StatementRequest): Promise<Statement> 
         const base = values[c.srcB as number];
         minor = base === 0 ? null : Math.round(((values[c.srcA as number] - base) / Math.abs(base)) * 10_000); // basis points
       } else minor = values[c.src as number];
-      const cellKey = encodeCellKey({ v: 1, s: req.type, r: r.id, from: c.from, to: c.to, d: c.dims, k: c.kind, rev, map: MAPPING_VERSION });
+      const cellKey = encodeCellKey({ v: 1, s: req.type, r: r.id, from: c.from, to: c.to, d: c.dims, k: c.kind, rev, map: MAPPING_VERSION, ...(compare && c.kind !== "actual" ? { c: compare } : {}) });
       return c.kind === "variance_pct"
         ? { cellKey, amountMinor: null, amount: minor === null ? null : minor / 100 } // percent with two decimals
         : { cellKey, amountMinor: minor, amount: toAmount(minor) };
