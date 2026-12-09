@@ -561,10 +561,13 @@ async function dimensionValues(tenantId: string, key: string, range: DayRange, l
 
 /** Rows of one statement over the given columns of account data (ACC-13 rebuilds single cells with it). */
 export function buildRows(type: StatementType, placements: Placement[], data: ColumnData[], ids: string[]): BuildResult {
-  return type === "pl" ? buildPL(placements, data)
+  const built = type === "pl" ? buildPL(placements, data)
     : type === "bs" ? buildBS(placements, data, ids)
       : type === "cf" ? buildCF(placements, data, ids)
         : buildTB(placements, data, ids);
+  // F19: negating a zero gives -0; `+ 0` turns it into 0 so in-process callers compare cleanly.
+  for (const r of built.rows) r.values = r.values.map((x) => x + 0);
+  return built;
 }
 
 /** Accounts that have amounts but no account document (deleted) are unmapped. Returns placements in row order. */
@@ -663,6 +666,7 @@ export async function buildStatement(req: StatementRequest): Promise<Statement> 
         const base = values[c.srcB as number];
         minor = base === 0 ? null : Math.round(((values[c.srcA as number] - base) / Math.abs(base)) * 10_000); // basis points
       } else minor = values[c.src as number];
+      if (minor !== null) minor += 0; // F19: no -0 (a variance of 0 - 0 can be -0)
       const cellKey = encodeCellKey({ v: 1, s: req.type, r: r.id, from: c.from, to: c.to, d: c.dims, k: c.kind, rev, map: MAPPING_VERSION, ...(compare && c.kind !== "actual" ? { c: compare } : {}) });
       return c.kind === "variance_pct"
         ? { cellKey, amountMinor: null, amount: minor === null ? null : minor / 100 } // percent with two decimals

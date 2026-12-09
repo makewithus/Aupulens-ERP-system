@@ -42,6 +42,8 @@ export type AccountBalanceRow = {
   creditBalance: number;
   lineCount: number;
   lastActivityAt: string | null;
+  /** COA-07 (D15.5), only when asked for: `OPEN_RULE_FLAG:<rule>` per uncleared posted-journal flag naming the account, `OPPOSITE_BALANCE`. */
+  flags?: string[];
 };
 
 export type AccountBalancesReport = {
@@ -243,6 +245,10 @@ export async function getAccountBalances(
     dims?: Record<string, string | null>;
     /** The caller's own `isLedgerV2Reports` answer, so a multi-column statement reads one source throughout. */
     ledgerStoreActive?: boolean;
+    /** COA-07: attach `flags` to each row (one extra query). */
+    flags?: boolean;
+    /** COA-07 "flagged only" (D15.5): keep only rows with a flag. Implies `flags`. */
+    flaggedOnly?: boolean;
   } = {},
 ): Promise<AccountBalancesReport> {
   const range = resolveBalanceRange(options);
@@ -532,7 +538,16 @@ export async function getAccountBalances(
   }
   const closingNetMinor = closingDebitMinor - closingCreditMinor;
 
-  const accounts = options.hideZero
+  if (options.flags || options.flaggedOnly) {
+    const open = await openRuleFlagsByAccount(tenantId);
+    for (const r of allRows) {
+      const flags = (open.get(r.id) ?? []).map((rule) => `OPEN_RULE_FLAG:${rule}`);
+      if (oppositeToNormal(r.normalBalance, r.closingMinor)) flags.push("OPPOSITE_BALANCE");
+      r.flags = flags;
+    }
+  }
+
+  const accounts = (options.hideZero
     ? allRows.filter(
         (r) =>
           r.openingMinor !== 0 ||
@@ -540,7 +555,8 @@ export async function getAccountBalances(
           r.creditMinor !== 0 ||
           r.closingMinor !== 0,
       )
-    : allRows;
+    : allRows
+  ).filter((r) => !options.flaggedOnly || (r.flags?.length ?? 0) > 0);
 
   return {
     accountingBasis: "ledger_store",
@@ -567,4 +583,21 @@ export async function getAccountBalances(
       balanced: debitMinor === creditMinor && closingDebitMinor === closingCreditMinor,
     },
   };
+}
+
+/** D15.5: a closing balance on the side opposite the class's normal balance (e.g. an expense account in credit). */
+export function oppositeToNormal(normalBalance: string | null, closingMinor: number): boolean {
+  return (normalBalance === "DEBIT" && closingMinor < 0) || (normalBalance === "CREDIT" && closingMinor > 0);
+}
+
+/** D15.5: uncleared rule flags on posted journals, by the account each flag names. */
+async function openRuleFlagsByAccount(tenantId: string): Promise<Map<string, string[]>> {
+  const open = { accountId: { $nin: [null, ""] }, clearedBy: { $exists: false } };
+  const rows = await JournalEntry.aggregate<{ _id: string; rules: string[] }>([
+    { $match: { tenantId, status: DOCUMENT_STATUS.POSTED, ruleFlags: { $elemMatch: open } } },
+    { $unwind: "$ruleFlags" },
+    { $match: { "ruleFlags.accountId": open.accountId, "ruleFlags.clearedBy": open.clearedBy } },
+    { $group: { _id: "$ruleFlags.accountId", rules: { $addToSet: "$ruleFlags.rule" } } },
+  ]);
+  return new Map(rows.map((r) => [String(r._id), r.rules.sort()]));
 }

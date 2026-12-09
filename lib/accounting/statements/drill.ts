@@ -55,7 +55,11 @@ export class DrillError extends Error {
 
 export type DrillLevel = "accounts" | "lines";
 export type DrillGroupBy = "origin" | "party" | "day";
-export type DrillOptions = { level?: DrillLevel; accountId?: string; groupBy?: DrillGroupBy; cursor?: string; limit?: number };
+export type DrillOptions = {
+  level?: DrillLevel; accountId?: string; groupBy?: DrillGroupBy; cursor?: string; limit?: number;
+  /** Server-side xlsx export only (never read from a request): one page of up to this many lines. */
+  exportRows?: number;
+};
 
 const TYPES: StatementType[] = ["pl", "bs", "cf", "tb"];
 const KINDS: CellKeyPayload["k"][] = ["actual", "comparative", "variance", "variance_pct"];
@@ -63,6 +67,8 @@ const COMPARES: CompareMode[] = ["prior_period", "prior_year", "budget"];
 const DIM_KEYS = new Set<string>(Object.values(BREAKDOWN_DIMENSIONS));
 export const DRILL_PAGE_DEFAULT = 100;
 export const DRILL_PAGE_MAX = 200;
+/** ACC-14 (D15.2): most lines in one drill or ledger xlsx file. */
+export const DRILL_EXPORT_MAX = 10_000;
 
 const rupees = (minor: number | null) => (minor === null ? null : minor / 100);
 const isObjectIdString = (v: unknown): v is string => typeof v === "string" && /^[a-f0-9]{24}$/i.test(v);
@@ -492,7 +498,7 @@ async function linesLevel(tenantId: string, r: Rebuilt, options: DrillOptions) {
   if (options.groupBy && !["origin", "party", "day"].includes(options.groupBy)) {
     throw new DrillError(400, "INVALID_GROUP_BY", "groupBy must be origin, party or day.");
   }
-  const limit = Math.max(1, Math.min(DRILL_PAGE_MAX, Math.trunc(Number(options.limit) || DRILL_PAGE_DEFAULT)));
+  const limit = pageLimit(options);
   const cursor = decodeCursor(options.cursor);
 
   const bounds = businessDayRange(r.model.ledgerRange.from, r.model.ledgerRange.to) as { $gte: Date; $lte: Date };
@@ -527,7 +533,78 @@ async function linesLevel(tenantId: string, r: Rebuilt, options: DrillOptions) {
     matchesCell: totalMinor === share.amountMinor,
     groupBy: options.groupBy ?? null,
     groups,
-    lines: page.map((x) => x.line),
+    lines: await withPartyNames(tenantId, page.map((x) => x.line)),
+    nextCursor: more && page.length ? encodeCursor(page[page.length - 1].cursor) : null,
+  };
+}
+
+function pageLimit(options: Pick<DrillOptions, "limit" | "exportRows">) {
+  if (options.exportRows) return Math.min(DRILL_EXPORT_MAX, options.exportRows);
+  return Math.max(1, Math.min(DRILL_PAGE_MAX, Math.trunc(Number(options.limit) || DRILL_PAGE_DEFAULT)));
+}
+
+/** Lines carry party ids; the screens and exports show names (customers, then vendors, in this tenant only). */
+async function withPartyNames<T extends { partyId: string | null }>(tenantId: string, lines: T[]): Promise<Array<T & { partyName: string | null }>> {
+  const ids = [...new Set(lines.map((l) => l.partyId).filter((id): id is string => isObjectIdString(id)))];
+  const names = new Map<string, string>();
+  if (ids.length) {
+    const fields = "name displayName companyName";
+    const [cs, vs] = await Promise.all([
+      Customer.find({ tenantId, _id: { $in: ids } }, fields).lean<Array<Record<string, any>>>(),
+      Vendor.find({ tenantId, _id: { $in: ids } }, fields).lean<Array<Record<string, any>>>(),
+    ]);
+    for (const p of [...vs, ...cs]) names.set(String(p._id), String(p.displayName || p.companyName || p.name || ""));
+  }
+  return lines.map((l) => ({ ...l, partyName: (l.partyId && names.get(l.partyId)) || null }));
+}
+
+// ───────────────────────── COA-07: account ledger ─────────────────────────
+
+/**
+ * COA-07 account page (§67.4): the account's opening before `from`, its lines from `from` to `to` (IST days) in
+ * date order, and its closing. Same sources as L2 (ledger store for D13 tenants, posted journals otherwise).
+ * Each line carries `balanceMinor`, the running balance after it, counted from `startBalanceMinor` (the opening on
+ * the first page; the caller passes the last running balance back with the cursor for later pages).
+ */
+export async function accountLedger(
+  tenantId: string,
+  accountId: string,
+  options: { from: string; to: string; cursor?: string; limit?: number; exportRows?: number; startBalanceMinor?: number },
+) {
+  if (!isObjectIdString(accountId)) throw new DrillError(404, "ACCOUNT_NOT_FOUND", "Account not found.");
+  if (!isDay(options.from) || !isDay(options.to) || options.from > options.to) {
+    throw new DrillError(400, "INVALID_RANGE", "from and to must be dates as YYYY-MM-DD, from not after to.");
+  }
+  const acct = await Account.findOne({ _id: accountId, tenantId }, "code accountCode name accountName accountClass isActive").lean<Record<string, any>>();
+  if (!acct) throw new DrillError(404, "ACCOUNT_NOT_FOUND", "Account not found.");
+  const active = await isLedgerV2Reports(tenantId); // D13
+  const limit = pageLimit(options);
+  const cursor = decodeCursor(options.cursor);
+  const bounds = businessDayRange(options.from, options.to) as { $gte: Date; $lte: Date };
+  const fetch = active ? ledgerStoreLines : postedJournalLines;
+  const [totals, { page, more }] = await Promise.all([
+    lineTotals(tenantId, accountId, bounds, {}, active),
+    fetch(tenantId, accountId, { $gte: bounds.$gte, $lte: bounds.$lte }, {}, cursor, limit),
+  ]);
+  if (cursor && !Number.isSafeInteger(options.startBalanceMinor)) {
+    throw new DrillError(400, "START_BALANCE_REQUIRED", "A later page needs startBalanceMinor, the running balance the previous page ended on.");
+  }
+  let running = cursor ? (options.startBalanceMinor as number) : totals.openingMinor;
+  const lines = (await withPartyNames(tenantId, page.map((x) => x.line))).map((l) => {
+    running += l.netMinor;
+    return { ...l, balanceMinor: running };
+  });
+  return {
+    account: { accountId, accountCode: String(acct.accountCode || acct.code || "") || null, accountName: String(acct.accountName || acct.name || ""), classId: acct.accountClass ?? null, isActive: acct.isActive !== false },
+    from: options.from,
+    to: options.to,
+    source: active ? "ledger_store" : "posted_journals",
+    openingMinor: totals.openingMinor,
+    debitMinor: totals.debitMinor,
+    creditMinor: totals.creditMinor,
+    closingMinor: totals.openingMinor + totals.debitMinor - totals.creditMinor,
+    lineCount: totals.lineCount,
+    lines,
     nextCursor: more && page.length ? encodeCursor(page[page.length - 1].cursor) : null,
   };
 }

@@ -29,6 +29,7 @@ export async function GET(req: NextRequest) {
     const hideZero = hideZeroParam === "1" || hideZeroParam === "true";
     const includeInactiveParam = searchParams.get("includeInactive");
     const includeInactive = includeInactiveParam === "1" || includeInactiveParam === "true";
+    const yes = (k: string) => ["1", "true"].includes(searchParams.get(k) ?? "");
 
     await connectDB();
 
@@ -40,6 +41,8 @@ export async function GET(req: NextRequest) {
       allTime,
       hideZero,
       includeInactive,
+      flags: yes("flags"),
+      flaggedOnly: yes("flaggedOnly"),
     });
 
     return NextResponse.json(result);

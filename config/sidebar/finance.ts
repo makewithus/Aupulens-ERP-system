@@ -45,8 +45,9 @@ export const financeSidebarConfig: SidebarSection[] = [
     items: [
       { title: "GST & Input Credit", href: "/finance/gst", icon: Scale },
       {
-        title: "Chart of Accounts",
-        href: "/finance/accounting/chart-of-accounts",
+        // ACC-14/COA-07 (D15.1): the menu opens the new Accounts screen; the old chart list stays reachable until COA-10.
+        title: "Accounts",
+        href: "/finance/accounting/accounts",
         icon: FileText,
       },
       {
@@ -96,17 +97,22 @@ export const financeSidebarConfig: SidebarSection[] = [
     items: [
       {
         title: "Profit & Loss",
-        href: "/finance/accounting/profit-loss",
+        href: "/finance/accounting/statements/pl",
         icon: TrendingUp,
       },
       {
         title: "Balance Sheet",
-        href: "/finance/accounting/balance-sheet",
+        href: "/finance/accounting/statements/bs",
         icon: PieChart,
       },
       {
+        title: "Cash Flow",
+        href: "/finance/accounting/statements/cf",
+        icon: Activity,
+      },
+      {
         title: "Trial Balance",
-        href: "/finance/accounting/trial-balance",
+        href: "/finance/accounting/statements/tb",
         icon: Scale,
       },
       {

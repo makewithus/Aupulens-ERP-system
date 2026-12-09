@@ -101,6 +101,9 @@ export function AccountingSubNav() {
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" className="w-48">
           <DropdownMenuItem asChild>
+            <Link href="/finance/accounting/accounts">Accounts and balances</Link>
+          </DropdownMenuItem>
+          <DropdownMenuItem asChild>
             <Link href="/finance/accounting/chart-of-accounts">Chart of Accounts</Link>
           </DropdownMenuItem>
           <DropdownMenuItem asChild>
