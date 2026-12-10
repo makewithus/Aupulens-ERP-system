@@ -72,7 +72,8 @@ export function dateStr(d: Date | string | undefined): string {
   return date.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
 }
 
-export function buildUpiUri(payeeName: string, upiId: string | undefined, amount: number, note: string): string | null {
+/** `ref`: the Aupulens invoice id, sent as the UPI transaction reference `tr` (INT-07, §64.7 key 1). */
+export function buildUpiUri(payeeName: string, upiId: string | undefined, amount: number, note: string, ref?: string): string | null {
   if (!upiId) return null;
   const params = new URLSearchParams({
     pa: upiId,
@@ -80,6 +81,7 @@ export function buildUpiUri(payeeName: string, upiId: string | undefined, amount
     am: amount.toFixed(2),
     cu: "INR",
     tn: note,
+    ...(ref && /^[A-Za-z0-9]{1,35}$/.test(ref) ? { tr: ref } : {}),
   });
   return `upi://pay?${params.toString()}`;
 }

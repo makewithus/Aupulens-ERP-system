@@ -61,3 +61,28 @@ describe("Razorpay connector (INT-06)", () => {
     expect(razorpay.normalize({ objectType: "recon_row", objectId: "x", eventId: null, eventType: "", occurredAt: null, data: row(1, { fee: 0 }) }, nctx)).toEqual([]);
   });
 });
+
+describe("Outbound references (INT-07)", () => {
+  it("every payment request names its invoice: notes refuse a missing id; UPI intents carry it as tr", async () => {
+    const { invoiceRefNotes, assertInvoiceRef } = await import("@/lib/connect/sdk");
+    const { buildUpiUri } = await import("@/lib/invoiceTemplates/helpers");
+    const id = "6650f0c0a1b2c3d4e5f60718";
+    expect(invoiceRefNotes(id, { invoice_id: "spoofed", invoice_number: "INV-1" })).toEqual({ invoice_id: id, invoice_number: "INV-1" });
+    expect(() => invoiceRefNotes(undefined)).toThrow(/invoice id/);
+    expect(() => assertInvoiceRef({})).toThrow(/notes.invoice_id/);
+    expect(new URL(buildUpiUri("Acme", "acme@hdfc", 1180, "Invoice INV-1042", id)!.replace("upi://", "http://x/")).searchParams.get("tr")).toBe(id);
+    expect(buildUpiUri("Acme", "acme@hdfc", 1180, "Invoice INV-1042")).not.toContain("tr=");
+  });
+
+  it("act refuses a link without an invoice and posts notes.invoice_id with reference_id", async () => {
+    const f = vi.fn(async () => json({ id: "plink_1" }));
+    vi.stubGlobal("fetch", f);
+    await expect(razorpay.act!(ctx, { action: "payment_links.create", idempotencyKey: "k", input: { amountMinor: 100 } })).rejects.toThrow(/invoice id/);
+    expect(f).not.toHaveBeenCalled();
+    const out = await razorpay.act!(ctx, { action: "payment_links.create", idempotencyKey: "inv-6650f0c0a1b2c3d4e5f60718-1", input: { invoiceId: "6650f0c0a1b2c3d4e5f60718", invoiceNumber: "INV-1042", amountMinor: 11800000, currency: "INR" } });
+    expect(out).toEqual({ ok: true, providerId: "plink_1" });
+    const [url, init] = f.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("https://api.razorpay.com/v1/payment_links");
+    expect(JSON.parse(String(init.body))).toMatchObject({ amount: 11800000, currency: "INR", reference_id: "inv-6650f0c0a1b2c3d4e5f60718-1", notes: { invoice_id: "6650f0c0a1b2c3d4e5f60718", invoice_number: "INV-1042" } });
+  });
+});

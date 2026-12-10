@@ -149,3 +149,20 @@ export function connectorProblems(c: Connector): string[] {
   if (typeof c.normalize !== "function") p.push("normalize missing");
   return p.map((x) => `${c.manifest?.id ?? "?"}: ${x}`);
 }
+
+/** INT-07 (§64.7 key 1): the notes key every outbound payment request carries (Razorpay `notes`, Stripe `metadata`). */
+export const INVOICE_REF_KEY = "invoice_id";
+export class OutboundRefError extends Error {}
+const OBJECT_ID = /^[a-f0-9]{24}$/i;
+
+/** Notes for an outbound payment request: the caller's extras plus the Aupulens invoice id, which no extra overrides. */
+export function invoiceRefNotes(invoiceId: unknown, extra: Record<string, string> = {}): Record<string, string> {
+  const id = String(invoiceId ?? "");
+  if (!OBJECT_ID.test(id)) throw new OutboundRefError("An outbound payment request needs the Aupulens invoice id.");
+  return { ...extra, [INVOICE_REF_KEY]: id };
+}
+
+/** Refuses an outbound payment request whose notes do not name an invoice. */
+export function assertInvoiceRef(notes: Record<string, unknown> | undefined): void {
+  if (!OBJECT_ID.test(String(notes?.[INVOICE_REF_KEY] ?? ""))) throw new OutboundRefError(`Outbound payment request without notes.${INVOICE_REF_KEY}.`);
+}

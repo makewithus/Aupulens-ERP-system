@@ -2,9 +2,10 @@
  * Razorpay (§64.10 wave 1, India first gateway; INT-06): webhooks for payments, payment links, refunds, disputes
  * and settlements; fetch() for fetch-on-notify; list() for backfill and the settlement recon rows that carry
  * fees and GST on fees (`GET /v1/settlements/recon/combined`); health() is a real authenticated probe.
+ * act() creates payment links that always carry notes.invoice_id and reference_id (INT-07, key 1).
  * Posting rules live in lib/connect/postingRules.ts, never here.
  */
-import { defaultDedupeKey, isoTime, jsonBody, verifyWithSecrets, type ConnCtx, type Connector, type ConnectorManifest, type ProviderObject } from "@/lib/connect/sdk";
+import { assertInvoiceRef, defaultDedupeKey, invoiceRefNotes, isoTime, jsonBody, verifyWithSecrets, type ConnCtx, type Connector, type ConnectorManifest, type ProviderObject } from "@/lib/connect/sdk";
 import { normalize } from "./normalize";
 
 const API = "https://api.razorpay.com/v1";
@@ -28,7 +29,7 @@ const manifest: ConnectorManifest = {
     webhook: { header: "x-razorpay-signature", scheme: "hmac_sha256_hex", secretField: "webhookSecret", keepHeaders: ["content-type", "user-agent", "x-razorpay-event-id"] },
     poll: { objects: ["payments", "refunds", "disputes", "settlements", "settlement_recon"], minIntervalSec: 900 },
   },
-  capabilities: ["payments.read", "refunds.read", "disputes.read", "payouts.read", "webhooks.inbound"],
+  capabilities: ["payments.read", "refunds.read", "disputes.read", "payouts.read", "webhooks.inbound", "payment_links.write"],
   rateLimit: { perSecond: 10, burst: 20 },
   sensitiveActions: [],
 };
@@ -45,11 +46,12 @@ const PATHS: Record<string, { path: string; objectType: string }> = {
   payment_links: { path: "payment_links", objectType: "payment_link" },
 };
 
-export async function razorpayGet(ctx: ConnCtx, path: string): Promise<any> {
+export async function razorpayGet(ctx: ConnCtx, path: string, post?: unknown): Promise<any> {
   const { keyId, keySecret } = ctx.credentials;
   if (!keyId || !keySecret) throw new Error("Razorpay key id and secret are not set on this connection.");
-  const res = await fetch(`${API}/${path}`, { headers: { Authorization: `Basic ${Buffer.from(`${keyId}:${keySecret}`).toString("base64")}` } });
-  if (!res.ok) throw new Error(`Razorpay GET /${path.split("?")[0]} failed: ${res.status}`);
+  const headers: Record<string, string> = { Authorization: `Basic ${Buffer.from(`${keyId}:${keySecret}`).toString("base64")}` };
+  const res = await fetch(`${API}/${path}`, post === undefined ? { headers } : { method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify(post) });
+  if (!res.ok) throw new Error(`Razorpay ${post === undefined ? "GET" : "POST"} /${path.split("?")[0]} failed: ${res.status}`);
   return res.json();
 }
 
@@ -96,6 +98,20 @@ export const razorpay: Connector = {
     const page = await razorpayGet(ctx, `${p.path}?count=${PAGE}&skip=${skip}`);
     const rows: any[] = page?.items ?? [];
     return { items: rows.map((r) => toObject(p.objectType, r)), ...(rows.length === PAGE ? { next: String(skip + PAGE) } : {}) };
+  },
+  async act(ctx, action) {
+    if (action.action !== "payment_links.create") return { ok: false, error: `Unknown action ${action.action}.` };
+    const i = action.input as { invoiceId?: string; invoiceNumber?: string; amountMinor?: number; currency?: string };
+    if (!Number.isSafeInteger(i.amountMinor) || i.amountMinor! <= 0) return { ok: false, error: "amountMinor must be a positive integer." };
+    const notes = invoiceRefNotes(i.invoiceId, i.invoiceNumber ? { invoice_number: i.invoiceNumber } : {});
+    assertInvoiceRef(notes);
+    const body = { amount: i.amountMinor, currency: i.currency ?? "INR", reference_id: action.idempotencyKey.slice(0, 40), description: `Invoice ${i.invoiceNumber ?? i.invoiceId}`, notes };
+    try {
+      const link = await razorpayGet(ctx, "payment_links", body);
+      return { ok: true, providerId: String(link.id) };
+    } catch (e) {
+      return { ok: false, error: (e as Error).message };
+    }
   },
   async health(ctx) {
     const checkedAt = new Date().toISOString();

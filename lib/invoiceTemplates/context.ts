@@ -109,7 +109,7 @@ export async function buildTemplateContext(input: BuildContextInput): Promise<Te
   };
 
   let upiQrDataUrl: string | null = null;
-  const upiUri = bank?.upiId ? buildUpiUri(company.name, bank.upiId, totals.totalAmount, `Invoice ${invoice.number}`) : null;
+  const upiUri = bank?.upiId ? buildUpiUri(company.name, bank.upiId, totals.totalAmount, `Invoice ${invoice.number}`, invoice._id ? String(invoice._id) : undefined) : null;
   if (upiUri) {
     try {
       upiQrDataUrl = await QRCode.toDataURL(upiUri, { margin: 1, width: 200 });
