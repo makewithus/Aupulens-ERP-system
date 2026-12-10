@@ -5,6 +5,13 @@ import connectDB from "@/lib/db";
 import Organization from "@/models/admin/Organization";
 import { resolveEntitlements } from "@/lib/platform/entitlements/resolve";
 import { getAccessibleModules } from "@/lib/middleware/moduleGate";
+import {
+  assertCountryPackMutable,
+  CountryPackError,
+  normalizeCountryToPackId,
+  packIdToCountryName,
+  resolveAccountingStandard,
+} from "@/lib/country-packs";
 
 /**
  * Real workspace settings read/write (Phase 3) — Organization.settings had
@@ -85,6 +92,50 @@ export async function PATCH(req: NextRequest) {
 
   const org = await Organization.findOne({ subdomain: session.user.tenantId });
   if (!org) return NextResponse.json({ success: false, message: "Organization not found" }, { status: 404 });
+
+  try {
+    const incomingCountry = body.settings?.country;
+    const incomingPack = body.settings?.countryPack;
+    const currentPackId = org.settings?.countryPack?.packId ?? normalizeCountryToPackId(org.settings?.country);
+    const currentStandard = resolveAccountingStandard(currentPackId, org.settings?.countryPack?.accountingStandard);
+
+    const nextCountryChanged =
+      typeof incomingCountry === "string" && incomingCountry.trim() !== (org.settings?.country ?? "").trim();
+    const nextPackRequested = incomingPack && typeof incomingPack === "object" ? incomingPack.packId : undefined;
+    const nextStdRequested = incomingPack && typeof incomingPack === "object" ? incomingPack.accountingStandard : undefined;
+
+    if (nextPackRequested !== undefined || nextStdRequested !== undefined || nextCountryChanged) {
+      const targetPackId =
+        nextPackRequested !== undefined
+          ? nextPackRequested
+          : nextCountryChanged
+            ? normalizeCountryToPackId(incomingCountry)
+            : currentPackId;
+      if (targetPackId !== "IN" && targetPackId !== "US") {
+        throw new CountryPackError("INVALID_COUNTRY_PACK", 422, `Unsupported country pack "${String(targetPackId)}".`);
+      }
+      const targetStd = resolveAccountingStandard(
+        targetPackId,
+        nextStdRequested ?? (targetPackId === currentPackId ? currentStandard : undefined),
+      );
+      if (targetPackId !== currentPackId || targetStd !== currentStandard || nextCountryChanged) {
+        await assertCountryPackMutable(session.user.tenantId);
+      }
+      org.settings.countryPack = {
+        packId: targetPackId,
+        version: 1,
+        accountingStandard: targetStd,
+      };
+      if (!nextCountryChanged && targetPackId !== currentPackId) {
+        org.settings.country = packIdToCountryName(targetPackId);
+      }
+    }
+  } catch (err) {
+    if (err instanceof CountryPackError) {
+      return NextResponse.json({ success: false, message: err.message, code: err.code }, { status: err.status });
+    }
+    throw err;
+  }
 
   if (typeof body.name === "string" && body.name.trim()) {
     org.name = body.name.trim();

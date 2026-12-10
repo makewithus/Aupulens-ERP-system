@@ -1,0 +1,103 @@
+{
+  "packId": "IN",
+  "version": 1,
+  "name": "India",
+  "status": "active",
+  "supportedStandards": ["IND_AS", "IGAAP"],
+  "defaultAccountingStandard": "IND_AS",
+  "presentation": {
+    "currency": "INR",
+    "currencySymbol": "₹",
+    "digitGrouping": "lakh_crore",
+    "dateFormat": "DD-MM-YYYY",
+    "fiscalYearDefault": {
+      "startMonth": 4,
+      "startDay": 1,
+      "configurable": false
+    },
+    "measurement": "metric",
+    "terminology": {
+      "ap.label": "Trade payables / Sundry creditors",
+      "ar.label": "Trade receivables / Sundry debtors",
+      "tax.registration": "GSTIN",
+      "tax.withholding": "TDS / TCS",
+      "statement.pl": "Statement of profit and loss",
+      "statement.bs": "Balance sheet",
+      "statement.equity": "Other equity"
+    }
+  },
+  "statementLayouts": [
+    { "layoutId": "IN-S3-DIV2-BS", "standard": "IND_AS", "statementType": "bs", "title": "Schedule III Division II Balance Sheet" },
+    { "layoutId": "IN-S3-DIV2-PL", "standard": "IND_AS", "statementType": "pl", "title": "Schedule III Division II Statement of Profit and Loss" },
+    { "layoutId": "IN-S3-DIV2-CF", "standard": "IND_AS", "statementType": "cf", "title": "Schedule III Division II Cash Flow Statement" },
+    { "layoutId": "IN-S3-DIV2-SOCE", "standard": "IND_AS", "statementType": "soce", "title": "Schedule III Division II Statement of Changes in Equity" },
+    { "layoutId": "IN-S3-DIV1-BS", "standard": "IGAAP", "statementType": "bs", "title": "Schedule III Division I Balance Sheet" },
+    { "layoutId": "IN-S3-DIV1-PL", "standard": "IGAAP", "statementType": "pl", "title": "Schedule III Division I Statement of Profit and Loss" },
+    { "layoutId": "IN-S3-DIV1-CF", "standard": "IGAAP", "statementType": "cf", "title": "Schedule III Division I Cash Flow Statement" }
+  ],
+  "coaTemplateRef": { "packId": "in.coa.base", "version": 1 },
+  "classificationRulesRef": { "packId": "in.classification", "version": 1 },
+  "revenueRules": {
+    "standard": "Ind AS 115",
+    "sspMethod": "adjusted_market",
+    "contractBalances": {
+      "contractAssetAccount": "113420",
+      "contractLiabilityAccount": "213110"
+    }
+  },
+  "taxEngines": {
+    "indirect": {
+      "engine": "in_gst",
+      "rateTables": ["gst_rates", "hsn_sac"]
+    },
+    "withholding": {
+      "engine": "in_tds_tcs",
+      "rateTables": ["tds_rates", "tcs_rates"]
+    },
+    "incomeTaxHooks": ["advance_tax", "tds_credits", "mat_credits"]
+  },
+  "identifiers": [
+    { "code": "PAN", "label": "PAN" },
+    { "code": "GSTIN", "label": "GSTIN" },
+    { "code": "TAN", "label": "TAN" },
+    { "code": "UDYAM", "label": "Udyam Registration" }
+  ],
+  "payroll": {
+    "engine": "in_labour_codes",
+    "rateTables": ["payroll_statutory"]
+  },
+  "eDocuments": ["e_invoice_irn", "e_way_bill"],
+  "trade": {
+    "customsSystem": "ICEGATE",
+    "hsCodeDigits": 8,
+    "exporterId": "IEC"
+  },
+  "inventory": {
+    "allowedCostMethods": ["FIFO", "WEIGHTED_AVERAGE"],
+    "writeDown": "nrv"
+  },
+  "privacy": {
+    "framework": "DPDP_ACT"
+  },
+  "calendar": [
+    { "id": "in_gstr1", "title": "GSTR-1 Filing", "cadence": "monthly", "dueDay": 11 },
+    { "id": "in_gstr3b", "title": "GSTR-3B Filing", "cadence": "monthly", "dueDay": 20 },
+    { "id": "in_tds_challan", "title": "TDS Challan Remittance", "cadence": "monthly", "dueDay": 7 }
+  ],
+  "printFormats": {
+    "invoice": "in_tax_invoice_gst_v1",
+    "bill": "in_purchase_bill_v1",
+    "credit_note": "in_gst_credit_note_v1"
+  },
+  "nav": [],
+  "agents": {
+    "workflows": ["gst_reconciliation", "tds_compliance"],
+    "neverAutonomous": [
+      "file_gst_return",
+      "file_tds_return",
+      "pay_tds_challan"
+    ]
+  },
+  "fixtures": ["GT-A", "GT-B", "GT-C", "GT-D", "GT-E", "GT-F"]
+}
+

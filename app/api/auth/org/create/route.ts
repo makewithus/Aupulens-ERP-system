@@ -17,6 +17,7 @@ function isValidSubdomain(value: string): boolean {
 }
 
 import { isReservedSubdomain } from "@/lib/tenant/reservedSubdomains";
+import { buildInitialCountryPack } from "@/lib/country-packs/contract";
 
 export async function POST(req: NextRequest) {
   try {
@@ -32,7 +33,7 @@ export async function POST(req: NextRequest) {
     }
 
     const body = await req.json();
-    const { name, subdomain, coaAdditions } = body;
+    const { name, subdomain, coaAdditions, country } = body;
 
     if (!name || !subdomain) {
       return NextResponse.json(
@@ -85,7 +86,10 @@ export async function POST(req: NextRequest) {
       subdomain: normalizedSubdomain,
       ownerUserId: temporaryOwnerUserId,
       // tier / maxUsers / aiCallsPerMonth use schema defaults (starter)
-      settings: { ledger: { v2: { reports: true } } }, // D13: new workspaces start on the ledger store
+      settings: {
+        ledger: { v2: { reports: true } }, // D13: new workspaces start on the ledger store
+        countryPack: buildInitialCountryPack(country),
+      },
     });
 
     const ownerUser = await User.create({

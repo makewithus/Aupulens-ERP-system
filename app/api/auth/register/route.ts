@@ -7,6 +7,7 @@ import Organization from "@/models/admin/Organization";
 import { ENTITY_STATUS, SUBSCRIPTION_EVENT_TYPE } from "@/lib/constants/statuses";
 import { appendSubscriptionEvent } from "@/lib/billing/appendSubscriptionEvent";
 import { getCountryInfo } from "@/lib/constants/countries";
+import { buildInitialCountryPack } from "@/lib/country-packs/contract";
 import { isReservedSubdomain } from "@/lib/tenant/reservedSubdomains";
 import { createSignupToken } from "@/lib/auth/signupToken";
 
@@ -119,6 +120,7 @@ export async function POST(req: NextRequest) {
           isGstRegistered: !!isGstRegistered,
           enabledModules: enabledModules || [],
           ledger: { v2: { reports: true } }, // D13: new workspaces start on the ledger store
+          countryPack: buildInitialCountryPack(country),
         },
       });
     } catch (error: unknown) {

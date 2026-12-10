@@ -69,6 +69,13 @@ export interface IOrganization extends Document {
     enabledModules?: string[];
     // D13 (Finance tech guide "Feature flags"): reports read the ledger store only once set; never set by clients.
     ledger?: { v2?: { reports?: boolean } };
+    // LOC-01 (§62.4 / §62.5): country pack & accounting standard, immutable after first posting.
+    countryPack?: {
+      packId?: "IN" | "US";
+      version?: number;
+      accountingStandard?: "IND_AS" | "IGAAP" | "US_GAAP";
+      lockedAt?: Date;
+    };
     // Per-workspace AI preferences
     ai?: {
       usagePolicy?: AiWindowPolicy;
@@ -147,6 +154,13 @@ const OrganizationSchema: Schema<IOrganization> = new Schema(
       enabledModules: { type: [String], default: [] },
       // D13: no default, so organisations created before the ledger store read as not cut over.
       ledger: { v2: { reports: { type: Boolean } } },
+      // LOC-01: no schema-level default so pre-LOC-01 test fixtures & legacy orgs stay untouched; loader resolves India default.
+      countryPack: {
+        packId: { type: String, enum: ["IN", "US"] },
+        version: { type: Number, min: 1 },
+        accountingStandard: { type: String, enum: ["IND_AS", "IGAAP", "US_GAAP"] },
+        lockedAt: { type: Date },
+      },
       // Per-workspace AI preferences (Phase 2 — Step 7; Azure OpenAI migration Phase 0)
       // `model` is an Azure OpenAI deployment name override. No schema-level
       // default is set deliberately — deployment names are environment-specific,

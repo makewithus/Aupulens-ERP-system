@@ -19,6 +19,12 @@ const ACCOUNT_CODE_BAN = {
   selector: "Literal[value=/^([0-9][0-9][0-9][0-9]|[0-9][0-9][0-9][0-9][0-9][0-9]|Payroll-[0-9][0-9][0-9])$/]",
   message: "No account code literals in posting code: use getRoleAccount(tenantId, role) from lib/accounting/accountRoles.ts.",
 };
+// LOC-01 / AC-CP-02 (PRD §62.4, CP-P1): finance modules read country behaviour via getPack(), never country literals.
+const COUNTRY_BRANCH_BAN = {
+  selector:
+    "BinaryExpression[operator=/^(===|!==|==|!=)$/]:matches([left.value=/^(IN|US|India|United States|USA)$/],[right.value=/^(IN|US|India|United States|USA)$/]), SwitchCase[test.value=/^(IN|US|India|United States|USA)$/]",
+  message: "No country code branches outside lib/country-packs/: use getPack(tenantId, entityId) (CP-P1).",
+};
 // Posting code outside lib/accounting/ (lib/accounting/** itself is covered below).
 const POSTING_FILES_OUTSIDE_LIB_ACCOUNTING = [
   "app/api/finance/bills/**/*.ts",
@@ -49,7 +55,12 @@ const eslintConfig = defineConfig([
   {
     // A later block replaces the rule's options, so these files carry both bans.
     files: POSTING_FILES_OUTSIDE_LIB_ACCOUNTING,
-    rules: { "no-restricted-syntax": ["error", JOURNAL_WRITE_BAN, ACCOUNT_CODE_BAN] },
+    rules: { "no-restricted-syntax": ["error", JOURNAL_WRITE_BAN, ACCOUNT_CODE_BAN, COUNTRY_BRANCH_BAN] },
+  },
+  {
+    files: ["app/api/finance/**/*.ts", "app/api/tax/**/*.ts", "app/api/v1/**/*.ts", "lib/tax/**/*.ts"],
+    ignores: ["app/api/finance/bills/**", "app/api/finance/expenses/**", "app/api/admin/fix-accounting/**"],
+    rules: { "no-restricted-syntax": ["error", JOURNAL_WRITE_BAN, COUNTRY_BRANCH_BAN] },
   },
   {
     files: ["lib/accounting/**/*.ts"],
@@ -63,7 +74,18 @@ const eslintConfig = defineConfig([
       "lib/accounting/accountRoles.ts",
       "lib/accounting/startingChart.ts",
     ],
-    rules: { "no-restricted-syntax": ["error", ACCOUNT_CODE_BAN] },
+    rules: { "no-restricted-syntax": ["error", ACCOUNT_CODE_BAN, COUNTRY_BRANCH_BAN] },
+  },
+  {
+    files: [
+      "lib/accounting/coa-seeder.ts",
+      "lib/accounting/coa-feature-seeder.ts",
+      "lib/accounting/classes/**",
+      "lib/accounting/accountLifecycle.ts",
+      "lib/accounting/accountRoles.ts",
+      "lib/accounting/startingChart.ts",
+    ],
+    rules: { "no-restricted-syntax": ["error", COUNTRY_BRANCH_BAN] },
   },
   {
     files: ["electron/**/*.js"],

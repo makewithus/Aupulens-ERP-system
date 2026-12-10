@@ -6,6 +6,7 @@ import User from "@/models/auth/User";
 import OrganizationType from "@/models/platform/OrganizationType";
 import { appendSubscriptionEvent } from "@/lib/billing/appendSubscriptionEvent";
 import { getCountryInfo } from "@/lib/constants/countries";
+import { buildInitialCountryPack } from "@/lib/country-packs/contract";
 import {
   ADMIN_CAPABILITY,
   ENTITY_STATUS,
@@ -131,6 +132,7 @@ export async function createOrganization(
       enabledModules: orgType?.defaultConfig.enabledModules ?? [],
       taxJurisdiction: input.taxJurisdiction || countryInfo.taxJurisdictionLabel,
       ledger: { v2: { reports: true } }, // D13: new workspaces start on the ledger store
+      countryPack: buildInitialCountryPack(input.country),
     },
   });
 

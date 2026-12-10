@@ -37,6 +37,13 @@ export interface IOrgUnit extends Document {
   parentId?: mongoose.Types.ObjectId | null;
   path: mongoose.Types.ObjectId[]; // ancestor ids, root-first (excludes self)
   localization: OrgLocalization;
+  /** LOC-01 (§62.4 / P9): per-entity country pack on Company-level units; immutable after first posting. */
+  countryPack?: {
+    packId?: "IN" | "US";
+    version?: number;
+    accountingStandard?: "IND_AS" | "IGAAP" | "US_GAAP";
+    lockedAt?: Date;
+  };
   linkedDepartmentId?: mongoose.Types.ObjectId;
   linkedEmployeeId?: mongoose.Types.ObjectId;
   createdBy: mongoose.Types.ObjectId;
@@ -57,6 +64,12 @@ const OrgUnitSchema = new Schema<IOrgUnit>(
       language: { type: String },
       timezone: { type: String },
       taxRegime: { type: String },
+    },
+    countryPack: {
+      packId: { type: String, enum: ["IN", "US"] },
+      version: { type: Number, min: 1 },
+      accountingStandard: { type: String, enum: ["IND_AS", "IGAAP", "US_GAAP"] },
+      lockedAt: { type: Date },
     },
     linkedDepartmentId: { type: Schema.Types.ObjectId, ref: "Department" },
     linkedEmployeeId: { type: Schema.Types.ObjectId, ref: "Employee" },

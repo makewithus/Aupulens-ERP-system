@@ -1,0 +1,93 @@
+{
+  "packId": "US",
+  "version": 1,
+  "name": "United States",
+  "status": "provision",
+  "supportedStandards": ["US_GAAP"],
+  "defaultAccountingStandard": "US_GAAP",
+  "presentation": {
+    "currency": "USD",
+    "currencySymbol": "$",
+    "digitGrouping": "thousands_millions",
+    "dateFormat": "MM/DD/YYYY",
+    "fiscalYearDefault": {
+      "startMonth": 1,
+      "startDay": 1,
+      "configurable": true
+    },
+    "measurement": "us_customary",
+    "terminology": {
+      "ap.label": "Accounts payable",
+      "ar.label": "Accounts receivable",
+      "tax.registration": "EIN / State Tax ID",
+      "tax.withholding": "1099 / Backup withholding",
+      "statement.pl": "Income statement",
+      "statement.bs": "Classified balance sheet",
+      "statement.equity": "Stockholders' equity"
+    }
+  },
+  "statementLayouts": [
+    { "layoutId": "US-BS", "standard": "US_GAAP", "statementType": "bs", "title": "US GAAP Classified Balance Sheet" },
+    { "layoutId": "US-IS", "standard": "US_GAAP", "statementType": "pl", "title": "US GAAP Multi-Step Income Statement" },
+    { "layoutId": "US-CI", "standard": "US_GAAP", "statementType": "ci", "title": "US GAAP Comprehensive Income" },
+    { "layoutId": "US-SE", "standard": "US_GAAP", "statementType": "soce", "title": "US GAAP Stockholders' Equity" },
+    { "layoutId": "US-CF", "standard": "US_GAAP", "statementType": "cf", "title": "US GAAP Cash Flows (ASC 230)" }
+  ],
+  "coaTemplateRef": { "packId": "us.coa.provision", "version": 1 },
+  "classificationRulesRef": { "packId": "us.classification.provision", "version": 1 },
+  "revenueRules": {
+    "standard": "ASC 606",
+    "sspMethod": "adjusted_market",
+    "contractBalances": {
+      "contractAssetAccount": "contract_asset",
+      "contractLiabilityAccount": "deferred_revenue"
+    }
+  },
+  "taxEngines": {
+    "indirect": {
+      "engine": "us_sales_use_tax_provision",
+      "rateTables": []
+    },
+    "withholding": {
+      "engine": "us_1099_provision",
+      "rateTables": []
+    },
+    "incomeTaxHooks": ["asc_740_provision"]
+  },
+  "identifiers": [
+    { "code": "EIN", "label": "EIN" },
+    { "code": "SSN_ITIN", "label": "SSN / ITIN (masked)" }
+  ],
+  "payroll": {
+    "engine": "us_flsa_provision",
+    "rateTables": []
+  },
+  "eDocuments": [],
+  "trade": {
+    "customsSystem": "ACE",
+    "hsCodeDigits": 10,
+    "exporterId": "EEI_AES"
+  },
+  "inventory": {
+    "allowedCostMethods": ["FIFO", "WEIGHTED_AVERAGE", "LIFO"],
+    "writeDown": "lcm_or_nrv"
+  },
+  "privacy": {
+    "framework": "CCPA_CPRA"
+  },
+  "calendar": [],
+  "printFormats": {
+    "invoice": "us_invoice_v1"
+  },
+  "nav": [],
+  "agents": {
+    "workflows": ["sales_tax_nexus_monitor", "form_1099_readiness"],
+    "neverAutonomous": [
+      "submit_1099",
+      "file_payroll_tax_return",
+      "remit_sales_tax"
+    ]
+  },
+  "fixtures": ["GT-US-A"]
+}
+

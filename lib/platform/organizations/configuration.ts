@@ -4,6 +4,12 @@ import { ADMIN_CAPABILITY, PLATFORM_EVENT_CATEGORY, PLATFORM_EVENT_TYPE, PLATFOR
 import { AdminActor } from "@/lib/platform/auth/types";
 import { requireCapability } from "@/lib/platform/auth/adminRbac";
 import { emitPlatformAuditEvent } from "@/lib/platform/audit/emit";
+import {
+  assertCountryPackMutable,
+  CountryPackError,
+  normalizeCountryToPackId,
+  resolveAccountingStandard,
+} from "@/lib/country-packs";
 
 export class OrganizationConfigurationError extends Error {
   constructor(
@@ -52,6 +58,23 @@ export async function updateOrganizationConfiguration(
   const organization = await Organization.findOne({ subdomain });
   if (!organization) {
     throw new OrganizationConfigurationError("Organisation not found.", 404);
+  }
+
+  if (update.country !== undefined && update.country.trim() !== (organization.settings?.country ?? "").trim()) {
+    try {
+      await assertCountryPackMutable(subdomain, "Country");
+    } catch (err) {
+      if (err instanceof CountryPackError) {
+        throw new OrganizationConfigurationError(err.message, err.status);
+      }
+      throw err;
+    }
+    const nextPackId = normalizeCountryToPackId(update.country);
+    organization.settings.countryPack = {
+      packId: nextPackId,
+      version: 1,
+      accountingStandard: resolveAccountingStandard(nextPackId),
+    };
   }
 
   const before = {
