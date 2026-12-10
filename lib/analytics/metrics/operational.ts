@@ -1,5 +1,5 @@
 /**
- * CH-08 / CH-09 (PRD §63.6): metrics that are not a statement row. Server only.
+ * CH-08 / CH-09 / CH-10 / CH-12 (PRD §63.6): metrics that are not a statement row. Server only.
  *
  * Each loader returns rows keyed by IST business day (`d`), optionally by member (`k`): a numerator `n`
  * (minor units for INR metrics) and, for rates, a denominator `den`. `service.ts` turns them into buckets:
@@ -13,9 +13,12 @@ import SalesQuotation from "@/models/sales/SalesQuotation";
 import { SalesInvoice } from "@/models/sales/SalesInvoice";
 import Stock from "@/models/inventory/Stock";
 import StockMove from "@/models/inventory/StockMove";
+import ManufacturingOrder from "@/models/manufacturing/ManufacturingOrder";
+import Employee from "@/models/hr/Employee";
+import Project from "@/models/shared/Project";
 import { EFFECTIVE_QUANTITY, NOT_RESERVED } from "@/lib/inventory/stockQuantity";
 import { BUSINESS_TIMEZONE, businessDayRange } from "@/lib/accounting/reportDate";
-import { DOCUMENT_STATUS, QUOTE_STATUS, SALES_INVOICE_STATUS, SALES_ORDER_STATUS, STOCK_MOVE_STATUS } from "@/lib/constants/statuses";
+import { DOCUMENT_STATUS, PRODUCTION_STATUS, PROJECT_STATUS, QUOTE_STATUS, SALES_INVOICE_STATUS, SALES_ORDER_STATUS, STOCK_MOVE_STATUS } from "@/lib/constants/statuses";
 import type { Placement } from "@/lib/accounting/statements/placement";
 import type { DayRange } from "@/lib/accounting/statements/periods";
 import type { MetricId } from "./registry";
@@ -24,11 +27,15 @@ export type DayRow = { d: string; k?: string; n: number; den?: number };
 export type OpCtx = { tenantId: string; to: string; ledgerStoreActive: boolean; placementMap: Map<string, Placement> };
 export type Reconcile = { report: string; line: string; valueMinor: number };
 type OpMetric = {
-  load: (ctx: OpCtx) => Promise<DayRow[]>;
+  load?: (ctx: OpCtx) => Promise<DayRow[]>;
+  /** Instead of `load`: the balance of these ledger accounts, from the same movement read as the statements (service.ts). */
+  ledgerAccounts?: { match: (p: Placement) => boolean; line: string };
   /** Independent figure for the whole requested range, compared with the metric's total (stamp.reconciles). */
   reconcile?: (ctx: OpCtx, range: DayRange) => Promise<Reconcile>;
   /** Closing balance to compare with: the BS accounts of this class at the range end (service.ts reads them from the ledger). */
   controlClass?: { classId: string; line: string };
+  /** Period movement to compare with: the P&L accounts of this class over the range (service.ts, excludes year-end close). */
+  flowClass?: { classId: string; line: string };
 };
 
 const dayOf = (date: unknown) => ({ $dateToString: { format: "%Y-%m-%d", date, timezone: BUSINESS_TIMEZONE } });
@@ -79,8 +86,33 @@ export const BOOKED_ORDER = {
 /** Issued sales invoices (posted to the GL once they leave draft; cancelled ones are reversed). */
 const ISSUED_INVOICE = { status: { $nin: [SALES_INVOICE_STATUS.DRAFT, SALES_INVOICE_STATUS.CANCELLED] } };
 
-const revenueAccountIds = (ctx: OpCtx) =>
-  [...ctx.placementMap.values()].filter((p) => p.classId === "revenue").map((p) => new mongoose.Types.ObjectId(p.accountId));
+const classAccountIds = (ctx: OpCtx, classId: string) =>
+  [...ctx.placementMap.values()].filter((p) => p.classId === classId).map((p) => new mongoose.Types.ObjectId(p.accountId));
+
+/**
+ * Lines of posted journals with this origin on these accounts, by journal date (IST), in paise, debit-positive
+ * times `sign`; journal_lines for D13 cut-over tenants, posted journals otherwise.
+ */
+async function originLines(ctx: OpCtx, origin: string, ids: mongoose.Types.ObjectId[], sign: 1 | -1): Promise<DayRow[]> {
+  const end = endOf(ctx.to);
+  if (ctx.ledgerStoreActive) {
+    return rows(await JournalLine.aggregate([
+      { $match: { tenantId: ctx.tenantId, origin, accountId: { $in: ids }, accountingDate: { $lte: end } } },
+      { $project: { d: dayOf("$accountingDate"), n: { $multiply: ["$netMinor", sign] } } },
+      groupByDay,
+    ]));
+  }
+  return rows(await JournalEntry.aggregate([
+    { $match: { tenantId: ctx.tenantId, status: DOCUMENT_STATUS.POSTED, origin, "header.date": { $lte: end } } },
+    { $unwind: "$lineIds" },
+    { $match: { "lineIds.accountId": { $in: ids } } },
+    { $project: { d: dayOf("$header.date"), n: { $multiply: [{ $subtract: [paise("$lineIds.debit"), paise("$lineIds.credit")] }, sign] } } },
+    groupByDay,
+  ]));
+}
+
+/** A Work-in-progress stock account (inventory class; capital work-in-progress is its own class, `cwip`). */
+export const isWipAccount = (p: Placement) => p.classId === "inventory" && /work[\s-]*in[\s-]*progress|\bwip\b/i.test(p.name);
 
 export const OPERATIONAL: Partial<Record<MetricId, OpMetric>> = {
   // Confirmed orders ex-GST by order date (IST).
@@ -96,24 +128,7 @@ export const OPERATIONAL: Partial<Record<MetricId, OpMetric>> = {
   // Posted sales-invoice revenue lines (origin "sales" on revenue-from-operations accounts), credit positive,
   // by journal date = invoice date (IST); journal_lines for D13 cut-over tenants, posted journals otherwise.
   "sales.invoiced": {
-    load: async (ctx) => {
-      const ids = revenueAccountIds(ctx);
-      const end = endOf(ctx.to);
-      if (ctx.ledgerStoreActive) {
-        return rows(await JournalLine.aggregate([
-          { $match: { tenantId: ctx.tenantId, origin: "sales", accountId: { $in: ids }, accountingDate: { $lte: end } } },
-          { $project: { d: dayOf("$accountingDate"), n: { $multiply: ["$netMinor", -1] } } },
-          groupByDay,
-        ]));
-      }
-      return rows(await JournalEntry.aggregate([
-        { $match: { tenantId: ctx.tenantId, status: DOCUMENT_STATUS.POSTED, origin: "sales", "header.date": { $lte: end } } },
-        { $unwind: "$lineIds" },
-        { $match: { "lineIds.accountId": { $in: ids } } },
-        { $project: { d: dayOf("$header.date"), n: { $subtract: [paise("$lineIds.credit"), paise("$lineIds.debit")] } } },
-        groupByDay,
-      ]));
-    },
+    load: (ctx) => originLines(ctx, "sales", classAccountIds(ctx, "revenue"), -1),
     // The sales subledger: issued invoices' ex-GST amount (what postSalesInvoiceJournal credits to revenue).
     reconcile: async ({ tenantId }, r) => {
       const [x] = await SalesInvoice.aggregate([
@@ -193,4 +208,72 @@ export const OPERATIONAL: Partial<Record<MetricId, OpMetric>> = {
         groupByDayKey,
       ])),
   },
+
+  // CH-10: work-in-progress value = the balance of the Work-in-progress stock account(s), as the BS carries it.
+  // Manufacturing posts no journals yet (D-04c/d), so this is 0 / empty until a WIP account is used.
+  "mfg.wip_value": { ledgerAccounts: { match: isWipAccount, line: "wip_account" } },
+
+  // Finished quantity of manufacturing orders, by the day they reached Finished Goods (IST).
+  "mfg.output_qty": {
+    load: async ({ tenantId, to }) =>
+      rows(await ManufacturingOrder.aggregate([
+        { $match: { tenantId, productionStatus: PRODUCTION_STATUS.FINISHED } },
+        { $addFields: { at: { $ifNull: ["$finishedAt", "$updatedAt"] } } },
+        { $match: { at: { $lte: endOf(to) } } },
+        { $project: { d: dayOf("$at"), n: { $ifNull: ["$header.quantity", 0] } } },
+        groupByDay,
+      ])),
+  },
+
+  // Payroll cost: posted payroll journals' lines on employee-cost accounts (debit positive), by journal date (IST).
+  // Ties to "Employee benefits expense" on the P&L when every salary expense comes from payroll runs.
+  "hr.payroll_cost": {
+    load: (ctx) => originLines(ctx, "payroll", classAccountIds(ctx, "employee_cost"), 1),
+    flowClass: { classId: "employee_cost", line: "pl.line.employee_benefits_expense" },
+  },
+
+  // Headcount as at each bucket end: +1 on the joining day, -1 after the last working day of an exited employee.
+  "hr.headcount": {
+    load: async ({ tenantId, to }) => {
+      const end = endOf(to);
+      const [joined, left] = await Promise.all([
+        Employee.aggregate([
+          { $match: { tenantId, lifecycleStatus: { $ne: "candidate" }, dateOfJoining: { $lte: end } } },
+          { $project: { d: dayOf("$dateOfJoining"), n: { $literal: 1 } } },
+          groupByDay,
+        ]),
+        Employee.aggregate([
+          { $match: { tenantId, lifecycleStatus: "exited" } },
+          { $addFields: { at: { $ifNull: ["$exitDetails.lastWorkingDate", "$updatedAt"] } } },
+          { $match: { at: { $lte: end } } },
+          // Counted on the last working day, gone from the next day: shift by one day in IST.
+          { $project: { d: dayOf({ $dateAdd: { startDate: "$at", unit: "day", amount: 1, timezone: BUSINESS_TIMEZONE } }), n: { $literal: -1 } } },
+          groupByDay,
+        ]),
+      ]);
+      return [...rows(joined), ...rows(left)];
+    },
+  },
+
+  // Of the projects completed in a period, the share finished by their due date. Projects without a due date
+  // cannot be judged and are left out. shortcut: completion date = last update (Project stores no completedAt); add one when projects get a status history.
+  "proj.on_time_rate": {
+    load: async ({ tenantId, to }) =>
+      rows(await Project.aggregate([
+        { $match: { tenantId, status: PROJECT_STATUS.COMPLETED, dueDate: { $ne: null }, updatedAt: { $lte: endOf(to) } } },
+        {
+          $project: {
+            d: dayOf("$updatedAt"),
+            den: { $literal: 1 },
+            // On time = completed on or before the due date's IST day.
+            n: { $cond: [{ $lte: [dayOf("$updatedAt"), dayOf("$dueDate")] }, 1, 0] },
+          },
+        },
+        groupByDay,
+      ])),
+  },
+
+  // Budget burn needs project budgets and posted project-dimension costs: neither exists yet (Project has no
+  // budget field; postings carry no project dimension, F18). Empty, never invented, until they do.
+  "proj.budget_burn": { load: async () => [] },
 };

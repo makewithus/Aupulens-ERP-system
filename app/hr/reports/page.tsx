@@ -22,6 +22,8 @@ import {
   IndianRupee,
 } from "lucide-react";
 import { CanonicalCategoricalChart } from "@/components/charts/CanonicalCategoricalChart";
+import { PayrollCharts } from "@/components/charts/OperationsCharts";
+import { formatMoney } from "@/lib/format/money";
 
 const AnalyticsExplorerChart = dynamic(
   () => import("@/components/charts/AnalyticsExplorerChart").then((m) => m.AnalyticsExplorerChart),
@@ -135,11 +137,14 @@ export default function HRReportsPage() {
               </Card>
               <Card className="border-border/40">
                 <CardContent className="p-4 text-center">
-                  <p className="text-3xl font-black font-sans tabular-nums text-primary">₹{((data?.payrollSummary?.totalGross || data?.stats?.monthlyPayroll || 0) / 100000).toFixed(1)}L</p>
+                  <p className="text-3xl font-black font-sans tabular-nums text-primary">₹{formatMoney(data?.payrollSummary?.totalGross || data?.stats?.monthlyPayroll || 0, { style: "axis" })}</p>
                   <p className="text-xs text-muted-foreground">Monthly Payroll</p>
                 </CardContent>
               </Card>
             </div>
+
+            {/* CH-10: payroll cost (posted payroll journals) and headcount from the metrics layer */}
+            <PayrollCharts />
 
             {/* Attendance & Shift Velocity Chart (Canonical AnalyticsExplorerChart) */}
             {data?.dailyAttendance && data.dailyAttendance.length > 0 && (

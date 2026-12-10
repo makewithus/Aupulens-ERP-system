@@ -391,7 +391,17 @@ export async function computeSeries(tenantId: string, queries: SeriesQuery[]): P
   // Operational metrics: one load per metric id (rows up to the last day asked for), reconciliations per query.
   const opCtx: OpCtx = { tenantId, to: last, ledgerStoreActive, placementMap };
   const opIds = [...new Set(queries.map((q) => q.metric).filter((m) => OPERATIONAL[m]))];
-  const opRows = new Map(await Promise.all(opIds.map(async (m) => [m, await OPERATIONAL[m]!.load(opCtx)] as const)));
+  const opRows = new Map(await Promise.all(opIds.map(async (m) => {
+    const op = OPERATIONAL[m]!;
+    if (!op.ledgerAccounts) return [m, op.load ? await op.load(opCtx) : []] as const;
+    // Account balance metrics (WIP) read the same movements as the statements; pre-split history is one opening row.
+    const rs: DayRow[] = [];
+    for (const r of movements) {
+      const p = placementMap.get(String(r._id.a));
+      if (p && op.ledgerAccounts.match(p)) rs.push({ d: r._id.d ?? "0000-00-00", n: r.net });
+    }
+    return [m, rs] as const;
+  })));
   const ctx: Ctx = { placementMap, withYearEnd: new DailyLedger(movements, true), tradingOnly: new DailyLedger(movements, false) };
   const opRec = await Promise.all(queries.map(async (q): Promise<Reconcile | undefined> => {
     const op = OPERATIONAL[q.metric];
@@ -402,6 +412,22 @@ export async function computeSeries(tenantId: string, queries: SeriesQuery[]): P
         if (placementMap.get(id)?.classId === op.controlClass.classId) valueMinor += v.closingMinor;
       }
       return { report: "bs", line: op.controlClass.line, valueMinor };
+    }
+    if (op?.ledgerAccounts) {
+      let valueMinor = 0;
+      for (const [id, v] of ctx.withYearEnd.column({ from: q.to, to: q.to })) {
+        const p = placementMap.get(id);
+        if (p && op.ledgerAccounts.match(p)) valueMinor += v.closingMinor;
+      }
+      return { report: "bs", line: op.ledgerAccounts.line, valueMinor };
+    }
+    if (op?.flowClass) {
+      // P&L movement (debit-positive) of the class's accounts over the range, year-end close left out as on the P&L.
+      let valueMinor = 0;
+      for (const [id, v] of ctx.tradingOnly.column({ from: q.from, to: q.to })) {
+        if (placementMap.get(id)?.classId === op.flowClass.classId) valueMinor += v.periodMinor;
+      }
+      return { report: "pl", line: op.flowClass.line, valueMinor };
     }
     return op?.reconcile?.(opCtx, { from: q.from, to: q.to });
   }));

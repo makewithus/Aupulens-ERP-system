@@ -214,9 +214,9 @@ describe.skipIf(!run)("CH-01..03 metrics service (ledger tie-out, D13 parity, IS
     expect([unknown.status, (await unknown.json()).error]).toEqual([400, "UNKNOWN_METRIC"]);
     expect((await seriesGET(url("metric=fin.revenue&from=2026-12-01&to=2026-11-30"))).status).toBe(400);
     expect((await seriesGET(url("metric=fin.revenue&from=2026-11-01&to=2026-11-30&tenantId=x"))).status).toBe(400); // strict: no tenant from the client
-    expect((await seriesGET(url("metric=mfg.wip_value&from=2026-11-01&to=2026-11-30"))).status).toBe(403); // a finance user has no manufacturing scope
+    expect((await seriesGET(url("metric=crm.win_rate&from=2026-11-01&to=2026-11-30"))).status).toBe(403); // a finance user has no CRM scope
     asSession(TF, "admin");
-    expect((await seriesGET(url("metric=mfg.wip_value&from=2026-11-01&to=2026-11-30"))).status).toBe(501);
+    expect((await seriesGET(url("metric=crm.win_rate&from=2026-11-01&to=2026-11-30"))).status).toBe(501);
     const ok = await seriesGET(url("metric=fin.revenue&from=2026-11-01&to=2026-11-30"));
     expect([ok.status, (await ok.json()).total]).toEqual([200, 999.99]);
 

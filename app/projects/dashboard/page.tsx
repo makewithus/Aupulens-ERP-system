@@ -35,6 +35,7 @@ import {
 } from "lucide-react";
 import { businessDate } from "@/lib/accounting/reportDate";
 import { CanonicalDonutChart } from "@/components/charts/CanonicalDonutChart";
+import { ProjectRateCharts } from "@/components/charts/OperationsCharts";
 import { useThemeStore } from "@/store/themeStore";
 import { BRAND_COLORS, BRAND_ACCENT_PALETTE } from "@/lib/constants/brandColors";
 import { cn } from "@/lib/utils";
@@ -120,7 +121,6 @@ export default function ProjectsDashboardPage() {
             name: p.name,
             lead: p.ownerId?.name || "Project Lead",
             progress: p.progress || 0,
-            budgetConsumed: "Configured",
             milestone: p.status || "Active",
             dueDate: p.dueDate ? new Date(p.dueDate).toLocaleDateString() : "Ongoing",
             status: p.status === "completed" ? "Completed" : p.status === "in_progress" ? "On Schedule" : "In Review",
@@ -385,6 +385,9 @@ export default function ProjectsDashboardPage() {
           </div>
         </div>
 
+        {/* CH-10: on-time rate from project records; budget burn stays empty until projects carry budgets and posted costs (F18) */}
+        <ProjectRateCharts />
+
         {/* Section 3: Critical Path Deliverables & Sprint Task Risks */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           {/* Critical Path Projects */}
@@ -420,7 +423,6 @@ export default function ProjectsDashboardPage() {
                       <tr>
                         <th className="p-3 pl-5">Project / Lead</th>
                         <th className="p-3">Current Milestone</th>
-                        <th className="p-3">Budget</th>
                         <th className="p-3">Progress</th>
                         <th className="p-3 pr-5 text-right">Status</th>
                       </tr>
@@ -428,7 +430,7 @@ export default function ProjectsDashboardPage() {
                     <tbody className="divide-y divide-border/40">
                       {criticalProjectsList.length === 0 ? (
                         <tr>
-                          <td colSpan={5} className="py-12 text-center text-muted-foreground font-mono">
+                          <td colSpan={4} className="py-12 text-center text-muted-foreground font-mono">
                             No active capital projects registered for this organization.
                           </td>
                         </tr>
@@ -443,7 +445,6 @@ export default function ProjectsDashboardPage() {
                               <div>{prj.milestone}</div>
                               <div className="text-[10px] text-muted-foreground/80">Target: {prj.dueDate}</div>
                             </td>
-                            <td className="p-3 font-semibold text-foreground">{prj.budgetConsumed}</td>
                             <td className="p-3">
                               <div className="flex items-center gap-2">
                                 <div className="w-16 h-1.5 bg-border/40 overflow-hidden">

@@ -37,6 +37,8 @@ import { StatCard } from "@/components/finance/StatCard";
 import { useThemeStore } from "@/store/themeStore";
 import { BRAND_COLORS, BRAND_ACCENT_PALETTE } from "@/lib/constants/brandColors";
 import { cn } from "@/lib/utils";
+import { PayrollCharts } from "@/components/charts/OperationsCharts";
+import { formatMoney } from "@/lib/format/money";
 
 export default function HRDashboardPage() {
   const { data: session } = useSession();
@@ -154,13 +156,7 @@ export default function HRDashboardPage() {
     }));
   }, [pendingLeavesList]);
 
-  const formatCurrency = (val: number) => {
-    return new Intl.NumberFormat("en-IN", {
-      style: "currency",
-      currency: "INR",
-      maximumFractionDigits: 0,
-    }).format(val);
-  };
+  const formatCurrency = (val: number) => `₹${formatMoney(val)}`;
 
   return (
     <div className="space-y-6 min-w-0 max-w-full font-mono">
@@ -255,6 +251,9 @@ export default function HRDashboardPage() {
           }
         />
       </div>
+
+      {/* CH-10: payroll cost from posted payroll journals and headcount (metrics layer) */}
+      <PayrollCharts />
 
       {/* Section 2 & 3: Balanced Two-Column Operational & Queue Layout */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">

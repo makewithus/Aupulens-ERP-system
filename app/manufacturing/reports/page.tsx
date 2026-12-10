@@ -15,6 +15,7 @@ import { StatCard } from '@/components/admin/StatCard';
 import { CanonicalCategoricalChart } from '@/components/charts/CanonicalCategoricalChart';
 import { toast } from 'sonner';
 import { buildMonthlyShipmentsChartData } from '@/lib/manufacturing/reportTransform';
+import { ManufacturingCharts } from '@/components/charts/OperationsCharts';
 
 function downloadCsv(title: string, headers: string[], rows: (string | number)[][]) {
   const csv = [headers.join(','), ...rows.map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(','))].join('\n');
@@ -266,6 +267,9 @@ export default function ReportsPage() {
             iconTone={stats.customsDelays > 0 ? "destructive" : "muted"}
           />
         </div>
+
+        {/* CH-10: WIP value and finished output from the metrics layer */}
+        <ManufacturingCharts />
 
         <Card>
           <CardHeader>

@@ -64,15 +64,16 @@ export const METRICS: Record<MetricId, MetricDefinition> = {
   "inv.stock_value": { id: "inv.stock_value", label: "Stock value", unit: "INR", source: "subledger", basis: "closing_balance", reconcilesTo: { report: "bs", line: "bs.line.inventories" }, scope: "inventory", status: "built" },
   "inv.stock_qty": { id: "inv.stock_qty", label: "Stock quantity", unit: "qty", source: "operational", basis: "closing_balance", scope: "inventory", status: "built" },
   "inv.movement_qty": { id: "inv.movement_qty", label: "Movement quantity", unit: "qty", source: "operational", basis: "period_sum", scope: "inventory", status: "built" },
-  "mfg.wip_value": planned("mfg.wip_value", "WIP value", "INR", "subledger", "closing_balance", "manufacturing", "CH-10"),
-  "mfg.output_qty": planned("mfg.output_qty", "Output quantity", "qty", "operational", "period_sum", "manufacturing", "CH-10"),
-  "hr.payroll_cost": planned("hr.payroll_cost", "Payroll cost", "INR", "subledger", "period_sum", "hr", "CH-10"),
-  "hr.headcount": planned("hr.headcount", "Headcount", "count", "operational", "count", "hr", "CH-10"),
+  // CH-10 (operational.ts): WIP is the Work-in-progress account balance; payroll ties to the P&L employee benefits line.
+  "mfg.wip_value": { id: "mfg.wip_value", label: "WIP value", unit: "INR", source: "subledger", basis: "closing_balance", reconcilesTo: { report: "bs", line: "wip_account" }, scope: "manufacturing", status: "built" },
+  "mfg.output_qty": { id: "mfg.output_qty", label: "Output quantity", unit: "qty", source: "operational", basis: "period_sum", scope: "manufacturing", status: "built" },
+  "hr.payroll_cost": { id: "hr.payroll_cost", label: "Payroll cost", unit: "INR", source: "subledger", basis: "period_sum", reconcilesTo: { report: "pl", line: "pl.line.employee_benefits_expense" }, scope: "hr", status: "built" },
+  "hr.headcount": { id: "hr.headcount", label: "Headcount", unit: "count", source: "operational", basis: "closing_balance", scope: "hr", status: "built" },
   "crm.pipeline_value": planned("crm.pipeline_value", "Pipeline value", "INR", "operational", "closing_balance", "crm", "CH-12"),
   "crm.win_rate": planned("crm.win_rate", "Win rate", "percent", "operational", "ratio", "crm", "CH-12"),
   "crm.renewal_rate": planned("crm.renewal_rate", "Renewal rate", "percent", "operational", "ratio", "crm", "CH-12"),
-  "proj.on_time_rate": planned("proj.on_time_rate", "On-time rate", "percent", "operational", "ratio", "project", "CH-10"),
-  "proj.budget_burn": planned("proj.budget_burn", "Budget burn", "percent", "operational", "ratio", "project", "CH-10"),
+  "proj.on_time_rate": { id: "proj.on_time_rate", label: "On-time rate", unit: "percent", source: "operational", basis: "ratio", scope: "project", status: "built" },
+  "proj.budget_burn": { id: "proj.budget_burn", label: "Budget burn", unit: "percent", source: "operational", basis: "ratio", scope: "project", status: "built" },
 };
 
 export const isMetricId = (v: unknown): v is MetricId => typeof v === "string" && (METRIC_IDS as readonly string[]).includes(v);
