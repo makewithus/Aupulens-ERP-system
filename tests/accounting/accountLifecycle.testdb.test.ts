@@ -71,6 +71,25 @@ describe.skipIf(!run)("Account lifecycle through the API (ACC-03, AT-11..18)", (
     expect(await Account.countDocuments({ tenantId: T, accountName: "Mystery" })).toBe(0);
   });
 
+  it("AC-COA-AD-02: an account with no taxonomy is refused with the classification proposal, and classify returns it", async () => {
+    as();
+    const res = await create({ accountName: "Zoom subscription" });
+    expect(res.status).toBe(422);
+    expect((await res.json()).proposal).toMatchObject({ element: "EXPENSE", traditionalClass: "NOMINAL", statementLines: { "IN-S3-DIV2": "PL.IV.g" } });
+    expect(await Account.countDocuments({ tenantId: T, accountName: "Zoom subscription" })).toBe(0);
+
+    const classify = await import("@/app/api/v1/coa/accounts/[id]/classify/route");
+    const zoom = await Account.create({ tenantId: T, accountName: "Zoom subscription", accountClass: "other_expense" });
+    const call = (id: unknown) => classify.POST(makeRequest(`http://localhost/api/v1/coa/accounts/${id}/classify`, json({})), { params: Promise.resolve({ id: String(id) }) });
+    const body = await (await call(zoom._id)).json();
+    expect(body.data.proposal).toMatchObject({ subtype: "OTHER_EXPENSE", statementLines: { "IN-S3-DIV2": "PL.IV.g" } });
+    expect(body.data.proposal.confidence).toBeGreaterThan(0);
+    expect(body.data.current.accountClass).toBe("other_expense");
+    const other = await Account.collection.insertOne({ tenantId: "tenant-other", accountName: "Zoom", accountClass: "other_expense" });
+    expect((await call(other.insertedId)).status).toBe(404);
+    await Account.collection.deleteOne({ _id: other.insertedId });
+  });
+
   it("AT-12: an accountType id that does not exist (or belongs to another workspace) is rejected", async () => {
     as();
     const foreign = await AccountType.create({ tenantId: "tenant-other", name: "Expense", segment: "Expense", createdBy: USER });

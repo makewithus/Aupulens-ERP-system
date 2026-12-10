@@ -9,9 +9,10 @@ import JournalEntry from "@/models/finance/JournalEntry";
 import { DOCUMENT_STATUS } from "@/lib/constants/statuses";
 import { getAccountClass, isAccountClassId, type AccountClassId } from "./classes/registry";
 import { inferAccountClass } from "./classes/inferFromLegacy";
+import { classifyAccountName } from "./classes/classificationRules";
 
 export class AccountRuleError extends Error {
-  constructor(readonly code: string, readonly status: number, message: string) {
+  constructor(readonly code: string, readonly status: number, message: string, readonly details?: Record<string, unknown>) {
     super(message);
   }
 }
@@ -19,8 +20,8 @@ export class AccountRuleError extends Error {
 const MAX_DEPTH = 6;
 
 /** Maps a lifecycle or model validation error to an HTTP answer; null for anything else. */
-export function accountErrorResponse(error: unknown): { status: number; body: { error: string; code: string } } | null {
-  if (error instanceof AccountRuleError) return { status: error.status, body: { error: error.message, code: error.code } };
+export function accountErrorResponse(error: unknown): { status: number; body: { error: string; code: string } & Record<string, unknown> } | null {
+  if (error instanceof AccountRuleError) return { status: error.status, body: { error: error.message, code: error.code, ...error.details } };
   if (error instanceof mongoose.Error.ValidationError) {
     const classError = error.errors.accountClass;
     if (classError?.message === "ACCOUNT_CLASS_REQUIRED") {
@@ -44,7 +45,8 @@ export async function requestedClass(
     ? await AccountType.findOne({ _id: input.accountType, tenantId }).select("name segment").lean<{ name?: string; segment?: string }>()
     : null;
   const inferred = type ? inferAccountClass({ typeName: type.name, typeSegment: type.segment, name: input.name }) : null;
-  if (!inferred) throw new AccountRuleError("ACCOUNT_CLASS_REQUIRED", 422, "Choose an account class (or an account type that names one)");
+  // AC-COA-AD-02: nothing saves without a class; the classificationRules proposal is shown for a person to confirm.
+  if (!inferred) throw new AccountRuleError("ACCOUNT_CLASS_REQUIRED", 422, "Choose an account class (or an account type that names one)", { proposal: classifyAccountName(input.name ?? "") });
   return { accountClass: inferred.accountClass, classSource: inferred.source === "name" ? "inferred_name" : "inferred_type" };
 }
 
