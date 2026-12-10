@@ -2369,6 +2369,8 @@ export const PLATFORM_ALERT_TYPE = {
   PAYMENT_FAILURE: "payment_failure",
   // ACC-11: nightly reconciliation detected journal_entries != journal_lines != ledger_balances.
   LEDGER_RECONCILIATION_MISMATCH: "ledger_reconciliation_mismatch",
+  // INT-03: a Connect raw event failed 10 times and is dead (replay after the fix).
+  CONNECT_EVENT_DEAD: "connect_event_dead",
 } as const;
 export const PLATFORM_ALERT_TYPE_VALUES = Object.values(PLATFORM_ALERT_TYPE);
 export type PlatformAlertType = (typeof PLATFORM_ALERT_TYPE)[keyof typeof PLATFORM_ALERT_TYPE];

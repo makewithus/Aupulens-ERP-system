@@ -28,6 +28,7 @@ import MigrationBatch from "@/models/admin/MigrationBatch";
 import { processMigrationWorker } from "@/lib/migration/worker";
 import { runScheduledBillingOperations } from "@/lib/platform/billing/scheduledWorker";
 import { runLedgerReconcileJob } from "@/jobs/ledgerReconcile";
+import { runConnectWorker } from "@/lib/connect/worker";
 
 export interface JobDefinition {
   jobId: string;
@@ -406,6 +407,17 @@ export const JOB_REGISTRY: JobDefinition[] = [
     intervalMinutes: 24 * 60,
     handler: async () => {
       return runLedgerReconcileJob();
+    },
+  },
+  {
+    // INT-03 interim (D19): cron + lease until Service Bus; each run drains due raw_events within its budget.
+    jobId: "connect-worker",
+    description: "Process received Connect raw events under a lease (normalize; posting with INT-04), retry with backoff, mark dead after 10 failures.",
+    owner: "integrations",
+    scheduleLabel: "every 5 minutes",
+    intervalMinutes: 5,
+    handler: async () => {
+      return runConnectWorker({ budgetMs: 50_000 });
     },
   },
 ];

@@ -9,7 +9,7 @@ import mongoose, { Model, Schema } from "mongoose";
 export const RAW_EVENT_STATUSES = ["received", "normalized", "posted", "parked", "ignored", "failed", "dead"] as const;
 export type RawEventStatus = (typeof RAW_EVENT_STATUSES)[number];
 /** The only fields that change after insert. */
-export const RAW_EVENT_MUTABLE = new Set(["status", "attempts", "nextAttemptAt", "lastError", "canonicalIds", "updatedAt"]);
+export const RAW_EVENT_MUTABLE = new Set(["status", "attempts", "nextAttemptAt", "lastError", "canonicalIds", "leaseOwner", "leaseUntil", "updatedAt"]);
 
 export interface IRawEvent {
   tenantId: string;
@@ -35,6 +35,9 @@ export interface IRawEvent {
   nextAttemptAt: Date;
   lastError: string | null;
   canonicalIds: string[];
+  /** INT-03 worker lease: who holds the event and until when (an expired lease is free to take). */
+  leaseOwner: string | null;
+  leaseUntil: Date | null;
 }
 
 const RawEventSchema = new Schema<IRawEvent>(
@@ -59,6 +62,8 @@ const RawEventSchema = new Schema<IRawEvent>(
     nextAttemptAt: { type: Date, required: true },
     lastError: { type: String, default: null },
     canonicalIds: { type: [String], default: [] },
+    leaseOwner: { type: String, default: null },
+    leaseUntil: { type: Date, default: null },
   },
   { timestamps: true, collection: "raw_events", minimize: false },
 );
