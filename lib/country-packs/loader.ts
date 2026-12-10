@@ -2,10 +2,12 @@ import mongoose, { Types } from "mongoose";
 import Account from "@/models/finance/Account";
 import JournalEntry from "@/models/finance/JournalEntry";
 import CountryPack from "@/models/finance/CountryPack";
+import CountryPackRate from "@/models/finance/CountryPackRate";
 import Organization from "@/models/admin/Organization";
 import OrgUnit from "@/models/admin/OrgUnit";
 import { DOCUMENT_STATUS } from "@/lib/constants/statuses";
 import { getBuiltInPack, listBuiltInPacks } from "./builtIn";
+import { type RateRow, effectiveRows, getBuiltInRateTable, listBuiltInRateTables, rateDay } from "./rateTables";
 import {
   type AccountingStandard,
   type CountryPackDefinition,
@@ -259,3 +261,63 @@ export async function setEntityCountryPack(input: {
   return getPack(input.tenantId, input.entityId);
 }
 
+/** Seed the bundled rate tables into `country_pack_rates`; never overwrites a stored row (LOC-02). */
+export async function ensureBuiltInCountryPackRates(): Promise<void> {
+  for (const t of listBuiltInRateTables()) {
+    if (t.rows.length === 0) continue;
+    await CountryPackRate.bulkWrite(
+      t.rows.map((row) => ({
+        updateOne: {
+          filter: { packId: t.packId, table: t.table, key: row.key, effectiveFrom: row.effectiveFrom },
+          update: { $setOnInsert: { effectiveTo: row.effectiveTo ?? null, tableVersion: t.version, value: row.value } },
+          upsert: true,
+        },
+      })),
+    );
+  }
+}
+
+export interface ResolvedRates {
+  packId: CountryPackId;
+  packVersion: number;
+  table: string;
+  tableVersion: number;
+  asOf: string;
+  source: "db" | "builtin";
+  rows: RateRow[];
+}
+
+/**
+ * Rates of the entity's pack in force on `asOf` (§62.5.1: a rate is read for the transaction date).
+ * Stored rows win; the bundled table is the fallback when none are stored. Only tables the pack declares.
+ */
+export async function getRates(input: {
+  tenantId: string;
+  entityId?: string;
+  table: string;
+  asOf?: Date | string;
+  key?: string;
+}): Promise<ResolvedRates> {
+  const asOf = rateDay(input.asOf);
+  const resolved = await getPack(input.tenantId, input.entityId);
+  const { pack } = resolved;
+  const declared = [...pack.taxEngines.indirect.rateTables, ...pack.taxEngines.withholding.rateTables, ...pack.payroll.rateTables];
+  if (!declared.includes(input.table)) {
+    throw new CountryPackError("UNKNOWN_RATE_TABLE", 404, `Pack ${pack.packId} has no rate table "${input.table}" (tables: ${declared.join(", ") || "none"}).`);
+  }
+  const filter = { packId: pack.packId, table: input.table, effectiveFrom: { $lte: asOf }, ...(input.key ? { key: input.key } : {}) };
+  const stored = await CountryPackRate.find(filter).sort({ _id: 1 }).lean();
+  const builtIn = getBuiltInRateTable(pack.packId, input.table);
+  const rows: RateRow[] = stored.length > 0
+    ? stored.map((r) => ({ key: r.key, effectiveFrom: r.effectiveFrom, effectiveTo: r.effectiveTo ?? null, value: r.value }))
+    : (builtIn?.rows ?? []).filter((r) => !input.key || r.key === input.key);
+  return {
+    packId: pack.packId,
+    packVersion: resolved.selection.version,
+    table: input.table,
+    tableVersion: stored.length > 0 ? Math.max(...stored.map((r) => r.tableVersion)) : builtIn?.version ?? 0,
+    asOf,
+    source: stored.length > 0 ? "db" : "builtin",
+    rows: effectiveRows(rows, asOf),
+  };
+}

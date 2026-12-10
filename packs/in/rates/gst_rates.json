@@ -1,0 +1,465 @@
+{
+  "packId": "IN",
+  "table": "gst_rates",
+  "version": 1,
+  "rows": [
+    {
+      "key": "goods:61:1",
+      "effectiveFrom": "2017-07-01",
+      "value": {
+        "chapter": "61",
+        "type": "goods",
+        "description": "Articles of apparel and clothing accessories, knitted or crocheted (e.g. Cotton T-shirt)",
+        "cgst": 2.5,
+        "sgst": 2.5,
+        "igst": 5,
+        "cess": 0,
+        "treatment": "taxable",
+        "conditions": [
+          "Sale value not exceeding Rs. 1000 per piece"
+        ],
+        "sourceNotification": "Notification No. 1/2017-Central Tax (Rate)",
+        "verificationStatus": "CONDITIONAL"
+      }
+    },
+    {
+      "key": "goods:61:2",
+      "effectiveFrom": "2017-07-01",
+      "value": {
+        "chapter": "61",
+        "type": "goods",
+        "description": "Articles of apparel and clothing accessories, knitted or crocheted (e.g. Cotton T-shirt)",
+        "cgst": 6,
+        "sgst": 6,
+        "igst": 12,
+        "cess": 0,
+        "treatment": "taxable",
+        "conditions": [
+          "Sale value exceeding Rs. 1000 per piece"
+        ],
+        "sourceNotification": "Notification No. 1/2017-Central Tax (Rate)",
+        "verificationStatus": "CONDITIONAL"
+      }
+    },
+    {
+      "key": "goods:1006:1",
+      "effectiveFrom": "2022-07-18",
+      "value": {
+        "chapter": "10",
+        "heading": "1006",
+        "type": "goods",
+        "description": "Rice (e.g. Basmati rice) - other than pre-packaged and labelled",
+        "cgst": 0,
+        "sgst": 0,
+        "igst": 0,
+        "cess": 0,
+        "treatment": "exempt",
+        "sourceNotification": "Notification No. 2/2017-Central Tax (Rate)",
+        "verificationStatus": "EXEMPT_OR_NIL"
+      }
+    },
+    {
+      "key": "goods:1006:2",
+      "effectiveFrom": "2022-07-18",
+      "value": {
+        "chapter": "10",
+        "heading": "1006",
+        "type": "goods",
+        "description": "Rice - pre-packaged and labelled",
+        "cgst": 2.5,
+        "sgst": 2.5,
+        "igst": 5,
+        "cess": 0,
+        "treatment": "taxable",
+        "sourceNotification": "Notification No. 1/2017-Central Tax (Rate)",
+        "verificationStatus": "CONDITIONAL"
+      }
+    },
+    {
+      "key": "goods:2106:1",
+      "effectiveFrom": "2017-07-01",
+      "value": {
+        "chapter": "21",
+        "heading": "2106",
+        "type": "goods",
+        "description": "Food preparations not elsewhere specified or included (Packaged food)",
+        "cgst": 9,
+        "sgst": 9,
+        "igst": 18,
+        "cess": 0,
+        "treatment": "taxable",
+        "sourceNotification": "Notification No. 1/2017-Central Tax (Rate)",
+        "verificationStatus": "VERIFIED"
+      }
+    },
+    {
+      "key": "goods:8471:1",
+      "effectiveFrom": "2017-07-01",
+      "value": {
+        "chapter": "84",
+        "heading": "8471",
+        "type": "goods",
+        "description": "Automatic data processing machines and units thereof (Laptop computer)",
+        "cgst": 9,
+        "sgst": 9,
+        "igst": 18,
+        "cess": 0,
+        "treatment": "taxable",
+        "sourceNotification": "Notification No. 1/2017-Central Tax (Rate)",
+        "verificationStatus": "VERIFIED"
+      }
+    },
+    {
+      "key": "goods:8517:1",
+      "effectiveFrom": "2017-07-01",
+      "value": {
+        "chapter": "85",
+        "heading": "8517",
+        "type": "goods",
+        "description": "Telephones for cellular networks or for other wireless networks (Mobile phone)",
+        "cgst": 6,
+        "sgst": 6,
+        "igst": 12,
+        "cess": 0,
+        "treatment": "taxable",
+        "sourceNotification": "Notification No. 1/2017-Central Tax (Rate)",
+        "verificationStatus": "VERIFIED"
+      }
+    },
+    {
+      "key": "goods:8544:1",
+      "effectiveFrom": "2017-07-01",
+      "value": {
+        "chapter": "85",
+        "heading": "8544",
+        "type": "goods",
+        "description": "Insulated (including enamelled or anodised) wire, cable (Electrical cable)",
+        "cgst": 9,
+        "sgst": 9,
+        "igst": 18,
+        "cess": 0,
+        "treatment": "taxable",
+        "sourceNotification": "Notification No. 1/2017-Central Tax (Rate)",
+        "verificationStatus": "VERIFIED"
+      }
+    },
+    {
+      "key": "goods:2523:1",
+      "effectiveFrom": "2017-07-01",
+      "value": {
+        "chapter": "25",
+        "heading": "2523",
+        "type": "goods",
+        "description": "Portland cement, aluminous cement, slag cement, supersulphate cement and similar hydraulic cements",
+        "cgst": 14,
+        "sgst": 14,
+        "igst": 28,
+        "cess": 0,
+        "treatment": "taxable",
+        "sourceNotification": "Notification No. 1/2017-Central Tax (Rate)",
+        "verificationStatus": "VERIFIED"
+      }
+    },
+    {
+      "key": "goods:7304:1",
+      "effectiveFrom": "2017-07-01",
+      "value": {
+        "chapter": "73",
+        "heading": "7304",
+        "type": "goods",
+        "description": "Tubes, pipes and hollow profiles, seamless, of iron (other than cast iron) or steel",
+        "cgst": 9,
+        "sgst": 9,
+        "igst": 18,
+        "cess": 0,
+        "treatment": "taxable",
+        "sourceNotification": "Notification No. 1/2017-Central Tax (Rate)",
+        "verificationStatus": "VERIFIED"
+      }
+    },
+    {
+      "key": "goods:7305:1",
+      "effectiveFrom": "2017-07-01",
+      "value": {
+        "chapter": "73",
+        "heading": "7305",
+        "type": "goods",
+        "description": "Other tubes and pipes, of iron or steel",
+        "cgst": 9,
+        "sgst": 9,
+        "igst": 18,
+        "cess": 0,
+        "treatment": "taxable",
+        "sourceNotification": "Notification No. 1/2017-Central Tax (Rate)",
+        "verificationStatus": "VERIFIED"
+      }
+    },
+    {
+      "key": "goods:7306:1",
+      "effectiveFrom": "2017-07-01",
+      "value": {
+        "chapter": "73",
+        "heading": "7306",
+        "type": "goods",
+        "description": "Other tubes, pipes and hollow profiles, of iron or steel",
+        "cgst": 9,
+        "sgst": 9,
+        "igst": 18,
+        "cess": 0,
+        "treatment": "taxable",
+        "sourceNotification": "Notification No. 1/2017-Central Tax (Rate)",
+        "verificationStatus": "VERIFIED"
+      }
+    },
+    {
+      "key": "goods:4820:1",
+      "effectiveFrom": "2017-07-01",
+      "value": {
+        "chapter": "48",
+        "heading": "4820",
+        "type": "goods",
+        "description": "Registers, account books, note books, order books, receipt books...",
+        "cgst": 6,
+        "sgst": 6,
+        "igst": 12,
+        "cess": 0,
+        "treatment": "taxable",
+        "sourceNotification": "Notification No. 1/2017-Central Tax (Rate)",
+        "verificationStatus": "VERIFIED"
+      }
+    },
+    {
+      "key": "goods:9401:1",
+      "effectiveFrom": "2017-07-01",
+      "value": {
+        "chapter": "94",
+        "heading": "9401",
+        "type": "goods",
+        "description": "Seats (other than those of heading 94.02), whether or not convertible into beds, and parts thereof",
+        "cgst": 9,
+        "sgst": 9,
+        "igst": 18,
+        "cess": 0,
+        "treatment": "taxable",
+        "sourceNotification": "Notification No. 1/2017-Central Tax (Rate)",
+        "verificationStatus": "VERIFIED"
+      }
+    },
+    {
+      "key": "goods:7113:1",
+      "effectiveFrom": "2017-07-01",
+      "value": {
+        "chapter": "71",
+        "heading": "7113",
+        "type": "goods",
+        "description": "Articles of jewellery and parts thereof, of precious metal or of metal clad with precious metal",
+        "cgst": 1.5,
+        "sgst": 1.5,
+        "igst": 3,
+        "cess": 0,
+        "treatment": "taxable",
+        "sourceNotification": "Notification No. 1/2017-Central Tax (Rate)",
+        "verificationStatus": "VERIFIED"
+      }
+    },
+    {
+      "key": "goods:8712:1",
+      "effectiveFrom": "2017-07-01",
+      "value": {
+        "chapter": "87",
+        "heading": "8712",
+        "type": "goods",
+        "description": "Bicycles and other cycles (including delivery tricycles), not motorised",
+        "cgst": 2.5,
+        "sgst": 2.5,
+        "igst": 5,
+        "cess": 0,
+        "treatment": "taxable",
+        "sourceNotification": "Notification No. 1/2017-Central Tax (Rate)",
+        "verificationStatus": "VERIFIED"
+      }
+    },
+    {
+      "key": "goods:0401:1",
+      "effectiveFrom": "2017-07-01",
+      "value": {
+        "chapter": "04",
+        "heading": "0401",
+        "type": "goods",
+        "description": "Fresh Milk & Curd (Unpackaged/Unlabeled)",
+        "cgst": 0,
+        "sgst": 0,
+        "igst": 0,
+        "cess": 0,
+        "treatment": "exempt",
+        "sourceNotification": "Notification No. 2/2017-Central Tax (Rate)",
+        "verificationStatus": "EXEMPT_OR_NIL"
+      }
+    },
+    {
+      "key": "goods:0403:1",
+      "effectiveFrom": "2017-07-01",
+      "value": {
+        "chapter": "04",
+        "heading": "0403",
+        "type": "goods",
+        "description": "Curd (Unpackaged/Unlabeled)",
+        "cgst": 0,
+        "sgst": 0,
+        "igst": 0,
+        "cess": 0,
+        "treatment": "exempt",
+        "sourceNotification": "Notification No. 2/2017-Central Tax (Rate)",
+        "verificationStatus": "EXEMPT_OR_NIL"
+      }
+    },
+    {
+      "key": "goods:7102:1",
+      "effectiveFrom": "2017-07-01",
+      "value": {
+        "chapter": "71",
+        "heading": "7102",
+        "type": "goods",
+        "description": "Rough Diamonds (Unworked/Uncut)",
+        "cgst": 0.125,
+        "sgst": 0.125,
+        "igst": 0.25,
+        "cess": 0,
+        "treatment": "taxable",
+        "sourceNotification": "Notification No. 1/2017-Central Tax (Rate)",
+        "verificationStatus": "VERIFIED"
+      }
+    },
+    {
+      "key": "goods:3004:1",
+      "effectiveFrom": "2017-07-01",
+      "value": {
+        "chapter": "30",
+        "heading": "3004",
+        "type": "goods",
+        "description": "Medicaments/General Drugs (Retail packs)",
+        "cgst": 2.5,
+        "sgst": 2.5,
+        "igst": 5,
+        "cess": 0,
+        "treatment": "taxable",
+        "sourceNotification": "Notification No. 1/2017-Central Tax (Rate)",
+        "verificationStatus": "VERIFIED"
+      }
+    },
+    {
+      "key": "goods:8539:1",
+      "effectiveFrom": "2017-07-01",
+      "value": {
+        "chapter": "85",
+        "heading": "8539",
+        "type": "goods",
+        "description": "LED Lamps & Bulbs",
+        "cgst": 6,
+        "sgst": 6,
+        "igst": 12,
+        "cess": 0,
+        "treatment": "taxable",
+        "sourceNotification": "Notification No. 1/2017-Central Tax (Rate)",
+        "verificationStatus": "VERIFIED"
+      }
+    },
+    {
+      "key": "goods:3401:1",
+      "effectiveFrom": "2017-07-01",
+      "value": {
+        "chapter": "34",
+        "heading": "3401",
+        "type": "goods",
+        "description": "Toilet Soap",
+        "cgst": 9,
+        "sgst": 9,
+        "igst": 18,
+        "cess": 0,
+        "treatment": "taxable",
+        "sourceNotification": "Notification No. 1/2017-Central Tax (Rate)",
+        "verificationStatus": "VERIFIED"
+      }
+    },
+    {
+      "key": "service:9954:1",
+      "effectiveFrom": "2017-07-01",
+      "value": {
+        "serviceCode": "9954",
+        "type": "service",
+        "description": "Construction services",
+        "cgst": 9,
+        "sgst": 9,
+        "igst": 18,
+        "cess": 0,
+        "treatment": "taxable",
+        "sourceNotification": "Notification No. 11/2017-Central Tax (Rate)",
+        "verificationStatus": "VERIFIED"
+      }
+    },
+    {
+      "key": "service:9954:2",
+      "effectiveFrom": "2019-04-01",
+      "value": {
+        "serviceCode": "9954",
+        "type": "service",
+        "description": "Construction of affordable residential apartments",
+        "cgst": 0.5,
+        "sgst": 0.5,
+        "igst": 1,
+        "cess": 0,
+        "treatment": "taxable",
+        "sourceNotification": "Notification No. 3/2019-Central Tax (Rate)",
+        "verificationStatus": "CONDITIONAL"
+      }
+    },
+    {
+      "key": "service:9982:1",
+      "effectiveFrom": "2017-07-01",
+      "value": {
+        "serviceCode": "9982",
+        "type": "service",
+        "description": "Legal and accounting services",
+        "cgst": 9,
+        "sgst": 9,
+        "igst": 18,
+        "cess": 0,
+        "treatment": "taxable",
+        "sourceNotification": "Notification No. 11/2017-Central Tax (Rate)",
+        "verificationStatus": "VERIFIED"
+      }
+    },
+    {
+      "key": "service:998314:1",
+      "effectiveFrom": "2017-07-01",
+      "value": {
+        "serviceCode": "998314",
+        "type": "service",
+        "description": "Information technology (IT) design and development services (Software subscription)",
+        "cgst": 9,
+        "sgst": 9,
+        "igst": 18,
+        "cess": 0,
+        "treatment": "taxable",
+        "sourceNotification": "Notification No. 11/2017-Central Tax (Rate)",
+        "verificationStatus": "VERIFIED"
+      }
+    },
+    {
+      "key": "service:9987:1",
+      "effectiveFrom": "2017-07-01",
+      "value": {
+        "serviceCode": "9987",
+        "type": "service",
+        "description": "Maintenance, repair and installation (except construction) services",
+        "cgst": 9,
+        "sgst": 9,
+        "igst": 18,
+        "cess": 0,
+        "treatment": "taxable",
+        "sourceNotification": "Notification No. 11/2017-Central Tax (Rate)",
+        "verificationStatus": "VERIFIED"
+      }
+    }
+  ]
+}

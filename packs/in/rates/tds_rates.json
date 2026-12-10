@@ -1,0 +1,358 @@
+{
+  "packId": "IN",
+  "table": "tds_rates",
+  "version": 1,
+  "source": "Income-tax Act 2025 as amended by Finance Act 2026, s. 393",
+  "rows": [
+    {
+      "key": "393(1):192A:taxable_provident_fund_withdrawal",
+      "effectiveFrom": "2026-04-01",
+      "value": {
+        "description": "Taxable provident fund withdrawal",
+        "legacy": "192A",
+        "rate": 10,
+        "sectionCode": "393(1)"
+      }
+    },
+    {
+      "key": "393(1):193:interest_on_securities",
+      "effectiveFrom": "2026-04-01",
+      "value": {
+        "description": "Interest on securities",
+        "legacy": "193",
+        "rate": 10,
+        "sectionCode": "393(1)"
+      }
+    },
+    {
+      "key": "393(1):194:dividends",
+      "effectiveFrom": "2026-04-01",
+      "value": {
+        "description": "Dividends",
+        "legacy": "194",
+        "rate": 10,
+        "sectionCode": "393(1)"
+      }
+    },
+    {
+      "key": "393(1):194A:interest_other_than_securities",
+      "effectiveFrom": "2026-04-01",
+      "value": {
+        "description": "Interest other than securities",
+        "legacy": "194A",
+        "rate": 10,
+        "sectionCode": "393(1)"
+      }
+    },
+    {
+      "key": "393(1):194B:lottery_gambling_winnings",
+      "effectiveFrom": "2026-04-01",
+      "value": {
+        "description": "Lottery / gambling winnings",
+        "legacy": "194B",
+        "rate": 30,
+        "sectionCode": "393(1)"
+      }
+    },
+    {
+      "key": "393(1):194BA:online_game_winnings",
+      "effectiveFrom": "2026-04-01",
+      "value": {
+        "description": "Online game winnings",
+        "legacy": "194BA",
+        "rate": 30,
+        "sectionCode": "393(1)"
+      }
+    },
+    {
+      "key": "393(1):194BB:horse_race_winnings",
+      "effectiveFrom": "2026-04-01",
+      "value": {
+        "description": "Horse race winnings",
+        "legacy": "194BB",
+        "rate": 30,
+        "sectionCode": "393(1)"
+      }
+    },
+    {
+      "key": "393(1):194C:contractor_individual_huf",
+      "effectiveFrom": "2026-04-01",
+      "value": {
+        "description": "Contractor - individual/HUF",
+        "legacy": "194C",
+        "rate": 1,
+        "sectionCode": "393(1)"
+      }
+    },
+    {
+      "key": "393(1):194C:contractor_others",
+      "effectiveFrom": "2026-04-01",
+      "value": {
+        "description": "Contractor - others",
+        "legacy": "194C",
+        "rate": 2,
+        "sectionCode": "393(1)"
+      }
+    },
+    {
+      "key": "393(1):194D:insurance_commission_non_company",
+      "effectiveFrom": "2026-04-01",
+      "value": {
+        "description": "Insurance commission - non-company",
+        "legacy": "194D",
+        "rate": 5,
+        "sectionCode": "393(1)"
+      }
+    },
+    {
+      "key": "393(1):194D:insurance_commission_company",
+      "effectiveFrom": "2026-04-01",
+      "value": {
+        "description": "Insurance commission - company",
+        "legacy": "194D",
+        "rate": 10,
+        "sectionCode": "393(1)"
+      }
+    },
+    {
+      "key": "393(1):194DA:life_insurance_income",
+      "effectiveFrom": "2026-04-01",
+      "value": {
+        "description": "Life insurance income",
+        "legacy": "194DA",
+        "rate": 2,
+        "sectionCode": "393(1)"
+      }
+    },
+    {
+      "key": "393(1):194EE:national_savings_scheme",
+      "effectiveFrom": "2026-04-01",
+      "value": {
+        "description": "National Savings Scheme",
+        "legacy": "194EE",
+        "rate": 10,
+        "sectionCode": "393(1)"
+      }
+    },
+    {
+      "key": "393(1):194G:lottery_ticket_commission",
+      "effectiveFrom": "2026-04-01",
+      "value": {
+        "description": "Lottery ticket commission",
+        "legacy": "194G",
+        "rate": 2,
+        "sectionCode": "393(1)"
+      }
+    },
+    {
+      "key": "393(1):194H:commission_brokerage",
+      "effectiveFrom": "2026-04-01",
+      "value": {
+        "description": "Commission / brokerage",
+        "legacy": "194H",
+        "rate": 2,
+        "sectionCode": "393(1)"
+      }
+    },
+    {
+      "key": "393(1):194I:rent_plant_machinery",
+      "effectiveFrom": "2026-04-01",
+      "value": {
+        "description": "Rent - plant / machinery",
+        "legacy": "194I",
+        "rate": 2,
+        "sectionCode": "393(1)"
+      }
+    },
+    {
+      "key": "393(1):194I:rent_land_building",
+      "effectiveFrom": "2026-04-01",
+      "value": {
+        "description": "Rent - land / building",
+        "legacy": "194I",
+        "rate": 10,
+        "sectionCode": "393(1)"
+      }
+    },
+    {
+      "key": "393(1):194IA:immovable_property",
+      "effectiveFrom": "2026-04-01",
+      "value": {
+        "description": "Immovable property",
+        "legacy": "194IA",
+        "rate": 1,
+        "sectionCode": "393(1)"
+      }
+    },
+    {
+      "key": "393(1):194IB:rent_by_individual_huf",
+      "effectiveFrom": "2026-04-01",
+      "value": {
+        "description": "Rent by individual / HUF",
+        "legacy": "194IB",
+        "rate": 2,
+        "sectionCode": "393(1)"
+      }
+    },
+    {
+      "key": "393(1):194IC:joint_development_consideration",
+      "effectiveFrom": "2026-04-01",
+      "value": {
+        "description": "Joint development consideration",
+        "legacy": "194IC",
+        "rate": 10,
+        "sectionCode": "393(1)"
+      }
+    },
+    {
+      "key": "393(1):194J:technical_services_call_centre_film_royalty",
+      "effectiveFrom": "2026-04-01",
+      "value": {
+        "description": "Technical services / call centre / film royalty",
+        "legacy": "194J",
+        "rate": 2,
+        "sectionCode": "393(1)"
+      }
+    },
+    {
+      "key": "393(1):194J:professional_fees_other_royalty",
+      "effectiveFrom": "2026-04-01",
+      "value": {
+        "description": "Professional fees / other royalty",
+        "legacy": "194J",
+        "rate": 10,
+        "sectionCode": "393(1)"
+      }
+    },
+    {
+      "key": "393(1):194K:unit_income",
+      "effectiveFrom": "2026-04-01",
+      "value": {
+        "description": "Unit income",
+        "legacy": "194K",
+        "rate": 10,
+        "sectionCode": "393(1)"
+      }
+    },
+    {
+      "key": "393(1):194LA:compulsory_acquisition_compensation",
+      "effectiveFrom": "2026-04-01",
+      "value": {
+        "description": "Compulsory acquisition compensation",
+        "legacy": "194LA",
+        "rate": 10,
+        "sectionCode": "393(1)"
+      }
+    },
+    {
+      "key": "393(1):194LBA:business_trust_resident",
+      "effectiveFrom": "2026-04-01",
+      "value": {
+        "description": "Business trust - resident",
+        "legacy": "194LBA",
+        "rate": 10,
+        "sectionCode": "393(1)"
+      }
+    },
+    {
+      "key": "393(1):194LBB:investment_fund_resident",
+      "effectiveFrom": "2026-04-01",
+      "value": {
+        "description": "Investment fund - resident",
+        "legacy": "194LBB",
+        "rate": 10,
+        "sectionCode": "393(1)"
+      }
+    },
+    {
+      "key": "393(1):194LBC:securitisation_trust_resident",
+      "effectiveFrom": "2026-04-01",
+      "value": {
+        "description": "Securitisation trust - resident",
+        "legacy": "194LBC",
+        "rate": 10,
+        "sectionCode": "393(1)"
+      }
+    },
+    {
+      "key": "393(1):194M:individual_huf_contractual_payments",
+      "effectiveFrom": "2026-04-01",
+      "value": {
+        "description": "Individual / HUF contractual payments",
+        "legacy": "194M",
+        "rate": 2,
+        "sectionCode": "393(1)"
+      }
+    },
+    {
+      "key": "393(1):194N:cash_withdrawals_standard",
+      "effectiveFrom": "2026-04-01",
+      "value": {
+        "description": "Cash withdrawals - standard",
+        "legacy": "194N",
+        "rate": 2,
+        "sectionCode": "393(1)"
+      }
+    },
+    {
+      "key": "393(1):194N:cash_withdrawals_higher_band",
+      "effectiveFrom": "2026-04-01",
+      "value": {
+        "description": "Cash withdrawals - higher band",
+        "legacy": "194N",
+        "rate": 5,
+        "sectionCode": "393(1)"
+      }
+    },
+    {
+      "key": "393(1):194O:e_commerce_participant",
+      "effectiveFrom": "2026-04-01",
+      "value": {
+        "description": "E-commerce participant",
+        "legacy": "194O",
+        "rate": 0.1,
+        "sectionCode": "393(1)"
+      }
+    },
+    {
+      "key": "393(1):194Q:purchase_of_goods",
+      "effectiveFrom": "2026-04-01",
+      "value": {
+        "description": "Purchase of goods",
+        "legacy": "194Q",
+        "rate": 0.1,
+        "sectionCode": "393(1)"
+      }
+    },
+    {
+      "key": "393(1):194R:business_benefits_perquisites",
+      "effectiveFrom": "2026-04-01",
+      "value": {
+        "description": "Business benefits / perquisites",
+        "legacy": "194R",
+        "rate": 10,
+        "sectionCode": "393(1)"
+      }
+    },
+    {
+      "key": "393(1):194S:virtual_digital_assets",
+      "effectiveFrom": "2026-04-01",
+      "value": {
+        "description": "Virtual digital assets",
+        "legacy": "194S",
+        "rate": 1,
+        "sectionCode": "393(1)"
+      }
+    },
+    {
+      "key": "393(1):194T:payments_to_partners",
+      "effectiveFrom": "2026-04-01",
+      "value": {
+        "description": "Payments to partners",
+        "legacy": "194T",
+        "rate": 10,
+        "sectionCode": "393(1)"
+      }
+    }
+  ]
+}

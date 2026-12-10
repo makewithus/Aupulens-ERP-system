@@ -1,0 +1,16 @@
+{
+  "packId": "IN",
+  "table": "payroll_statutory",
+  "version": 1,
+  "verificationStatus": "REVIEW_REQUIRED",
+  "note": "Verify (CA, ASM-CP-002). Not read by payroll yet: payroll takes per-employee PF/ESI/PT amounts until LOC-03 wraps HR statutory code. Professional tax is state-specific and not listed here.",
+  "rows": [
+    { "key": "epf.employee_rate", "effectiveFrom": "2014-09-01", "value": { "ratePercent": 12, "basis": "EPF wages up to the wage ceiling" } },
+    { "key": "epf.employer_rate", "effectiveFrom": "2014-09-01", "value": { "ratePercent": 12, "basis": "EPF wages; includes the EPS share" } },
+    { "key": "eps.employer_rate", "effectiveFrom": "2014-09-01", "value": { "ratePercent": 8.33, "basis": "EPS wages up to the wage ceiling, out of the employer share" } },
+    { "key": "epf.wage_ceiling", "effectiveFrom": "2014-09-01", "value": { "amountMinor": 1500000, "period": "month" } },
+    { "key": "esi.employee_rate", "effectiveFrom": "2019-07-01", "value": { "ratePercent": 0.75 } },
+    { "key": "esi.employer_rate", "effectiveFrom": "2019-07-01", "value": { "ratePercent": 3.25 } },
+    { "key": "esi.wage_threshold", "effectiveFrom": "2017-01-01", "value": { "amountMinor": 2100000, "period": "month" } }
+  ]
+}

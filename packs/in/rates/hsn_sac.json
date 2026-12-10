@@ -1,0 +1,107 @@
+{
+  "packId": "IN",
+  "table": "hsn_sac",
+  "version": 1,
+  "note": "Curated descriptions merged over the HSN/SAC master in hsn/master_hsn_sac.json (nomenclature, not dated rates).",
+  "rows": [
+    {
+      "key": "goods:85285200",
+      "effectiveFrom": "2017-07-01",
+      "value": {
+        "code": "85285200",
+        "type": "goods",
+        "description": "Monitors capable of directly connecting to and designed for use with an automatic data processing machine of heading 8471, including computer monitors and display monitors"
+      }
+    },
+    {
+      "key": "goods:9401",
+      "effectiveFrom": "2017-07-01",
+      "value": {
+        "code": "9401",
+        "type": "goods",
+        "description": "Seats and chairs, including swivel seats, office chairs, executive chairs, leather chairs and adjustable chairs"
+      }
+    },
+    {
+      "key": "goods:1001",
+      "effectiveFrom": "2017-07-01",
+      "value": {
+        "code": "1001",
+        "type": "goods",
+        "description": "Wheat and meslin other than pre-packaged and labelled, including fresh unbranded wheat grain"
+      }
+    },
+    {
+      "key": "goods:4820",
+      "effectiveFrom": "2017-07-01",
+      "value": {
+        "code": "4820",
+        "type": "goods",
+        "description": "Registers, account books, note books, order books, receipt books, letter pads, memorandum pads, diaries and similar articles, exercise books, blotting-pads, binders (loose-leaf or other), folders, file covers, manifold business forms, interleaved carbon sets and other articles of stationery, of paper or paperboard, hard-cover ruled notebook for writing"
+      }
+    },
+    {
+      "key": "goods:48201010",
+      "effectiveFrom": "2017-07-01",
+      "value": {
+        "code": "48201010",
+        "type": "goods",
+        "description": "Registers, account books"
+      }
+    },
+    {
+      "key": "goods:6109",
+      "effectiveFrom": "2017-07-01",
+      "value": {
+        "code": "6109",
+        "type": "goods",
+        "description": "T-shirts, shirts and other vests, knitted or crocheted (Men's or Women's)"
+      }
+    },
+    {
+      "key": "goods:4819",
+      "effectiveFrom": "2017-07-01",
+      "value": {
+        "code": "4819",
+        "type": "goods",
+        "description": "Cartons, boxes, cases, bags and other packing containers, of paper, paperboard, cellulose wadding or webs of cellulose fibres (e.g. Corrugated packaging box)"
+      }
+    },
+    {
+      "key": "service:998311",
+      "effectiveFrom": "2017-07-01",
+      "value": {
+        "code": "998311",
+        "type": "service",
+        "description": "Management consulting and management services including financial, strategic, human resources, marketing, operations and supply chain management"
+      }
+    },
+    {
+      "key": "service:998222",
+      "effectiveFrom": "2017-07-01",
+      "value": {
+        "code": "998222",
+        "type": "service",
+        "description": "Accounting and bookkeeping consultancy services"
+      }
+    },
+    {
+      "key": "service:99822",
+      "effectiveFrom": "2017-07-01",
+      "value": {
+        "code": "99822",
+        "type": "service",
+        "description": "Accounting, auditing and bookkeeping services"
+      }
+    },
+    {
+      "key": "service:998314",
+      "effectiveFrom": "2017-07-01",
+      "value": {
+        "code": "998314",
+        "type": "service",
+        "description": "Information technology (IT) design and development services (Software development service)"
+      }
+    }
+  ]
+}

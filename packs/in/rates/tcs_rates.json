@@ -1,0 +1,108 @@
+{
+  "packId": "IN",
+  "table": "tcs_rates",
+  "version": 1,
+  "source": "Income-tax Act 2025 as amended by Finance Act 2026, s. 394",
+  "rows": [
+    {
+      "key": "394(1) Table 1:alcoholic_liquor",
+      "effectiveFrom": "2026-04-01",
+      "value": {
+        "description": "Alcoholic liquor",
+        "legacy": null,
+        "rate": 2,
+        "sectionCode": "394(1) Table 1"
+      }
+    },
+    {
+      "key": "394(1) Table 2:tendu_leaves",
+      "effectiveFrom": "2026-04-01",
+      "value": {
+        "description": "Tendu leaves",
+        "legacy": null,
+        "rate": 2,
+        "sectionCode": "394(1) Table 2"
+      }
+    },
+    {
+      "key": "394(1) Table 3:timber_forest_produce",
+      "effectiveFrom": "2026-04-01",
+      "value": {
+        "description": "Timber / forest produce",
+        "legacy": null,
+        "rate": 2,
+        "sectionCode": "394(1) Table 3"
+      }
+    },
+    {
+      "key": "394(1) Table 4:scrap",
+      "effectiveFrom": "2026-04-01",
+      "value": {
+        "description": "Scrap",
+        "legacy": null,
+        "rate": 2,
+        "sectionCode": "394(1) Table 4"
+      }
+    },
+    {
+      "key": "394(1) Table 5:coal_lignite_iron_ore",
+      "effectiveFrom": "2026-04-01",
+      "value": {
+        "description": "Coal / lignite / iron ore",
+        "legacy": null,
+        "rate": 2,
+        "sectionCode": "394(1) Table 5"
+      }
+    },
+    {
+      "key": "394(1) Table 6:motor_vehicles_notified_goods_above_threshold",
+      "effectiveFrom": "2026-04-01",
+      "value": {
+        "description": "Motor vehicles / notified goods above threshold",
+        "legacy": null,
+        "rate": 1,
+        "sectionCode": "394(1) Table 6"
+      }
+    },
+    {
+      "key": "394(1) Table 7:lrs_education_medical_taxable_excess",
+      "effectiveFrom": "2026-04-01",
+      "value": {
+        "description": "LRS education / medical - taxable excess",
+        "legacy": null,
+        "rate": 2,
+        "sectionCode": "394(1) Table 7"
+      }
+    },
+    {
+      "key": "394(1) Table 7:lrs_other_purposes_taxable_excess",
+      "effectiveFrom": "2026-04-01",
+      "value": {
+        "description": "LRS other purposes - taxable excess",
+        "legacy": null,
+        "rate": 20,
+        "sectionCode": "394(1) Table 7"
+      }
+    },
+    {
+      "key": "394(1) Table 8:overseas_tour_package",
+      "effectiveFrom": "2026-04-01",
+      "value": {
+        "description": "Overseas tour package",
+        "legacy": null,
+        "rate": 2,
+        "sectionCode": "394(1) Table 8"
+      }
+    },
+    {
+      "key": "394(1) Table 9:parking_toll_mining_quarry_lease",
+      "effectiveFrom": "2026-04-01",
+      "value": {
+        "description": "Parking / toll / mining / quarry lease",
+        "legacy": null,
+        "rate": 2,
+        "sectionCode": "394(1) Table 9"
+      }
+    }
+  ]
+}

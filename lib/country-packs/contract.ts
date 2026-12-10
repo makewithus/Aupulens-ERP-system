@@ -89,7 +89,9 @@ export type CountryPackErrorCode =
   | "INCOMPATIBLE_STANDARD"
   | "COUNTRY_PACK_LOCKED"
   | "ENTITY_NOT_FOUND"
-  | "COMPANY_LEVEL_REQUIRED";
+  | "COMPANY_LEVEL_REQUIRED"
+  | "UNKNOWN_RATE_TABLE"
+  | "INVALID_AS_OF";
 
 export class CountryPackError extends Error {
   constructor(

@@ -1,6 +1,7 @@
 import fs from "fs";
 import path from "path";
 import { resolveGstRate, GstRateRule } from "./gstRateMaster";
+import { builtInRates } from "@/lib/country-packs/rateTables";
 
 export interface HsnSacRecord {
   code: string;
@@ -48,63 +49,8 @@ function tokenize(text: string): string[] {
     .filter((token) => token.length > 1 && !STOP_WORDS.has(token));
 }
 
-const HSN_SAC_DATA: HsnSacRecord[] = [
-  {
-    code: "85285200",
-    type: "goods",
-    description: "Monitors capable of directly connecting to and designed for use with an automatic data processing machine of heading 8471, including computer monitors and display monitors",
-  },
-  {
-    code: "9401",
-    type: "goods",
-    description: "Seats and chairs, including swivel seats, office chairs, executive chairs, leather chairs and adjustable chairs",
-  },
-  {
-    code: "1001",
-    type: "goods",
-    description: "Wheat and meslin other than pre-packaged and labelled, including fresh unbranded wheat grain",
-  },
-  {
-    code: "4820",
-    type: "goods",
-    description: "Registers, account books, note books, order books, receipt books, letter pads, memorandum pads, diaries and similar articles, exercise books, blotting-pads, binders (loose-leaf or other), folders, file covers, manifold business forms, interleaved carbon sets and other articles of stationery, of paper or paperboard, hard-cover ruled notebook for writing",
-  },
-  {
-    code: "48201010",
-    type: "goods",
-    description: "Registers, account books",
-  },
-  {
-    code: "6109",
-    type: "goods",
-    description: "T-shirts, shirts and other vests, knitted or crocheted (Men's or Women's)",
-  },
-  {
-    code: "4819",
-    type: "goods",
-    description: "Cartons, boxes, cases, bags and other packing containers, of paper, paperboard, cellulose wadding or webs of cellulose fibres (e.g. Corrugated packaging box)",
-  },
-  {
-    code: "998311",
-    type: "service",
-    description: "Management consulting and management services including financial, strategic, human resources, marketing, operations and supply chain management",
-  },
-  {
-    code: "998222",
-    type: "service",
-    description: "Accounting and bookkeeping consultancy services",
-  },
-  {
-    code: "99822",
-    type: "service",
-    description: "Accounting, auditing and bookkeeping services",
-  },
-  {
-    code: "998314",
-    type: "service",
-    description: "Information technology (IT) design and development services (Software development service)",
-  }
-];
+// Curated descriptions merged over the HSN/SAC master (LOC-02: data in packs/in/rates/hsn_sac.json).
+const HSN_SAC_DATA: HsnSacRecord[] = builtInRates<HsnSacRecord>("IN", "hsn_sac").map((row) => row.value);
 
 // Lazy load and in-memory index for the dataset
 let _masterHsnSac: HsnSacRecord[] | null = null;
