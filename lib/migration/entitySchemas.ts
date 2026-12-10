@@ -17,6 +17,7 @@ export type FieldValidator =
   | "phone"
   | "gstin"
   | "number"
+  | "money"
   | "date"
   | "nonEmpty";
 
@@ -64,7 +65,7 @@ const CUSTOMER_SCHEMA: EntitySchema = {
     { key: "paymentTerms", label: "Payment Terms", required: false, aliases: ["payment_terms", "paymentterms", "payment terms", "terms"] },
     { key: "entityType", label: "Entity Type", required: false, aliases: ["entity_type", "entitytype", "entity type", "legaltype", "legal type"] },
     { key: "zip", label: "Pincode / ZIP", required: false, aliases: ["zip", "pincode", "pin", "postal", "postcode"] },
-    { key: "openingBalance", label: "Opening Balance", required: false, aliases: ["openingbalance", "opening balance", "balance", "outstanding"], validate: "number" },
+    { key: "openingBalance", label: "Opening Balance", required: false, aliases: ["openingbalance", "opening balance", "balance", "outstanding"], validate: "money" },
     { key: "status", label: "Status", required: false, aliases: ["status", "customerstatus", "customer status", "active", "is_active", "is active", "active flag"] },
   ],
 };
@@ -100,8 +101,8 @@ const PRODUCT_SCHEMA: EntitySchema = {
     { key: "subcategory", label: "Subcategory", required: false, aliases: ["subcategory", "sub category", "subcat"] },
     { key: "brand", label: "Brand", required: false, aliases: ["brand", "manufacturer", "make"] },
     { key: "type", label: "Type (consu/service/combo)", required: false, aliases: ["type", "item_type", "itemtype", "item type", "producttype", "product type", "kind"] },
-    { key: "salesPrice", label: "Sales Price", required: false, aliases: ["salesprice", "sales price", "unitprice", "unit price", "listprice", "list price inr", "list_price_inr", "price", "rate", "mrp", "sellingprice", "selling price"], validate: "number" },
-    { key: "cost", label: "Cost Price", required: false, aliases: ["cost", "costprice", "purchaseprice", "standardprice", "buyprice"], validate: "number" },
+    { key: "salesPrice", label: "Sales Price", required: false, aliases: ["salesprice", "sales price", "unitprice", "unit price", "listprice", "list price inr", "list_price_inr", "price", "rate", "mrp", "sellingprice", "selling price"], validate: "money" },
+    { key: "cost", label: "Cost Price", required: false, aliases: ["cost", "costprice", "purchaseprice", "standardprice", "buyprice"], validate: "money" },
     { key: "stockQuantity", label: "Stock Quantity", required: false, aliases: ["stockquantity", "stock quantity", "opening_stock_qty", "opening stock qty", "openingstockqty", "availablequantity", "available quantity", "qty", "quantity", "onhand", "on hand"], validate: "number" },
     { key: "preferredVendor", label: "Preferred Vendor", required: false, aliases: ["preferred_vendor", "preferredvendor", "preferred vendor", "vendor_id", "vendorid"] },
     { key: "currency", label: "Currency", required: false, aliases: ["currency", "currencycode", "currency code"] },
@@ -121,7 +122,7 @@ const SALES_ORDER_SCHEMA: EntitySchema = {
     { key: "number", label: "Sales Order Number", required: true, aliases: ["salesorderno", "sales order no", "salesordernumber", "sales order number", "order_id", "orderid", "orderno", "order no", "orderref", "order ref"], validate: "nonEmpty" },
     { key: "customerName", label: "Customer Name / Code", required: true, aliases: ["customer", "customername", "customer name", "customercode", "customer code", "client", "buyer"], validate: "nonEmpty" },
     { key: "orderDate", label: "Order Date", required: true, aliases: ["date", "orderdate", "order date", "salesorderdate", "sales order date"], validate: "date" },
-    { key: "totalAmount", label: "Order Total", required: false, aliases: ["total", "amount", "ordertotal", "order total", "grandtotal"], validate: "number" },
+    { key: "totalAmount", label: "Order Total", required: false, aliases: ["total", "amount", "ordertotal", "order total", "grandtotal"], validate: "money" },
     { key: "status", label: "Status", required: false, aliases: ["status", "orderstatus", "order status", "state"] },
   ],
 };
@@ -135,8 +136,8 @@ const SALES_ORDER_LINE_SCHEMA: EntitySchema = {
     { key: "productSourceId", label: "Product Code / ID", required: false, aliases: ["productcode", "product code", "itemcode", "item code", "sku", "product_id"] },
     { key: "productName", label: "Product Name", required: false, aliases: ["itemname", "item name", "product", "productname", "product name", "description"] },
     { key: "qty", label: "Quantity", required: true, aliases: ["quantity", "qty"], validate: "number" },
-    { key: "unitPrice", label: "Unit Price", required: true, aliases: ["rate", "price", "unitprice", "unit price"], validate: "number" },
-    { key: "lineTotal", label: "Line Total", required: false, aliases: ["amount", "total", "linetotal", "line total"], validate: "number" },
+    { key: "unitPrice", label: "Unit Price", required: true, aliases: ["rate", "price", "unitprice", "unit price"], validate: "money" },
+    { key: "lineTotal", label: "Line Total", required: false, aliases: ["amount", "total", "linetotal", "line total"], validate: "money" },
     { key: "discount", label: "Discount", required: false, aliases: ["discount", "disc"], validate: "number" },
     { key: "taxRate", label: "Tax Rate %", required: false, aliases: ["taxrate", "tax rate", "gst", "tax"], validate: "number" },
     { key: "hsn", label: "HSN / SAC", required: false, aliases: ["hsn", "sac", "hsncode"] },
@@ -154,9 +155,9 @@ const SALES_INVOICE_SCHEMA: EntitySchema = {
     { key: "invoiceDate", label: "Invoice Date", required: true, aliases: ["date", "invoicedate", "docdate"], validate: "date" },
     { key: "dueDate", label: "Due Date", required: false, aliases: ["due_date", "due date", "duedate"], validate: "date" },
     { key: "currency", label: "Currency", required: false, aliases: ["currency", "currency code"] },
-    { key: "subtotalAmount", label: "Subtotal", required: false, aliases: ["subtotal_inr", "subtotal inr", "subtotal", "taxable amount"], validate: "number" },
-    { key: "taxAmount", label: "Tax Amount", required: false, aliases: ["tax_inr", "tax inr", "tax amount"], validate: "number" },
-    { key: "totalAmount", label: "Total Amount", required: false, aliases: ["total_inr", "total inr", "total", "amount", "netamount", "grandtotal"], validate: "number" },
+    { key: "subtotalAmount", label: "Subtotal", required: false, aliases: ["subtotal_inr", "subtotal inr", "subtotal", "taxable amount"], validate: "money" },
+    { key: "taxAmount", label: "Tax Amount", required: false, aliases: ["tax_inr", "tax inr", "tax amount"], validate: "money" },
+    { key: "totalAmount", label: "Total Amount", required: false, aliases: ["total_inr", "total inr", "total", "amount", "netamount", "grandtotal"], validate: "money" },
     { key: "status", label: "Status", required: false, aliases: ["status", "invoice status"] },
     { key: "reference", label: "External Reference", required: false, aliases: ["external_reference", "external reference", "reference"] },
   ],
@@ -171,8 +172,8 @@ const INVOICE_ITEM_SCHEMA: EntitySchema = {
     { key: "productSourceId", label: "Product Code / ID", required: false, aliases: ["productcode", "itemcode", "sku", "product_id", "productlegacyid", "product legacy id"] },
     { key: "productName", label: "Product Name", required: false, aliases: ["itemname", "product", "item", "description", "particulars"] },
     { key: "qty", label: "Quantity", required: true, aliases: ["quantity", "qty"], validate: "number" },
-    { key: "unitPrice", label: "Unit Price", required: true, aliases: ["rate", "price", "unitprice"], validate: "number" },
-    { key: "lineTotal", label: "Line Total", required: false, aliases: ["amount", "total", "linetotal"], validate: "number" },
+    { key: "unitPrice", label: "Unit Price", required: true, aliases: ["rate", "price", "unitprice"], validate: "money" },
+    { key: "lineTotal", label: "Line Total", required: false, aliases: ["amount", "total", "linetotal"], validate: "money" },
     { key: "discount", label: "Discount", required: false, aliases: ["discount", "disc"] },
     { key: "taxRate", label: "Tax Rate %", required: false, aliases: ["taxrate", "gst", "tax"] },
     { key: "hsn", label: "HSN / SAC", required: false, aliases: ["hsn", "sac", "hsncode"] },
@@ -188,7 +189,7 @@ const PURCHASE_INVOICE_SCHEMA: EntitySchema = {
     { key: "number", label: "Bill / Invoice Number", required: true, aliases: ["bill_id", "billid", "bill id", "billno", "invoice_id", "invoiceid", "invoice id", "invoicenumber", "invoice number", "invno", "invoiceno", "invoice no", "docnum", "voucherno"], validate: "nonEmpty" },
     { key: "vendorName", label: "Vendor Name", required: true, aliases: ["vendor_id", "vendorid", "vendor id", "vendor", "supplier", "party", "creditor"], validate: "nonEmpty" },
     { key: "invoiceDate", label: "Bill Date", required: true, aliases: ["bill_date", "billdate", "bill date", "date", "docdate"], validate: "date" },
-    { key: "totalAmount", label: "Total Amount", required: true, aliases: ["total_inr", "totalinr", "total inr", "total", "amount", "netamount", "grandtotal"], validate: "number" },
+    { key: "totalAmount", label: "Total Amount", required: true, aliases: ["total_inr", "totalinr", "total inr", "total", "amount", "netamount", "grandtotal"], validate: "money" },
   ],
 };
 
@@ -201,7 +202,7 @@ const PAYMENT_SCHEMA: EntitySchema = {
     { key: "type", label: "Type (Payment/Receipt)", required: false, aliases: ["payment_method", "paymentmethod", "payment method", "type", "vouchertype", "paymentdirection", "payment direction", "paymentmode", "payment mode", "mode", "receipt"] },
     { key: "partyName", label: "Party Name", required: false, aliases: ["customer_id", "customerid", "customer id", "party", "customer", "vendor", "account", "customercode", "customer code", "customerlegacyid", "customer legacy id", "vendorlegacyid", "vendor legacy id"] },
     { key: "invoiceSourceId", label: "Invoice Number / ID", required: false, aliases: ["invoicenumber", "invoice number", "invoiceno", "invoice no", "invoice_id", "invoicelegacyid", "invoice legacy id"] },
-    { key: "amount", label: "Amount", required: true, aliases: ["amount_inr", "amountinr", "amount inr", "amount", "value", "total"], validate: "number" },
+    { key: "amount", label: "Amount", required: true, aliases: ["amount_inr", "amountinr", "amount inr", "amount", "value", "total"], validate: "money" },
     { key: "date", label: "Date", required: true, aliases: ["receipt_date", "receiptdate", "receipt date", "date", "paymentdate"], validate: "date" },
     { key: "reference", label: "Reference / Cheque No", required: false, aliases: ["ref", "reference", "referenceno", "reference no", "cheque", "utr", "legacypaymentid", "legacy payment id"] },
   ],
@@ -215,7 +216,7 @@ const EXPENSE_SCHEMA: EntitySchema = {
     { key: "sourceId", label: "Source / External ID", required: false, aliases: ["sourceid", "source id", "guid", "externalid", "external id", "legacyid", "legacy id"] },
     { key: "date", label: "Date", required: true, aliases: ["date", "expensedate"], validate: "date" },
     { key: "expenseAccount", label: "Expense Account", required: true, aliases: ["account", "category", "head", "expensehead"] },
-    { key: "amount", label: "Amount", required: true, aliases: ["amount", "value"], validate: "number" },
+    { key: "amount", label: "Amount", required: true, aliases: ["amount", "value"], validate: "money" },
     { key: "reference", label: "Reference", required: false, aliases: ["ref", "billno", "reference"] },
     { key: "paidThrough", label: "Paid Through (Bank/Cash)", required: false, aliases: ["paidfrom", "bank", "cash"] },
   ],
@@ -231,7 +232,7 @@ const ACCOUNT_SCHEMA: EntitySchema = {
     { key: "accountCode", label: "Account Code", required: false, aliases: ["code", "accountcode", "ledgercode"] },
     { key: "accountType", label: "Account Type / Group", required: false, aliases: ["account_type", "accounttype", "type", "group", "under", "category"] },
     { key: "normalBalance", label: "Normal Balance", required: false, aliases: ["normal_balance", "normal balance", "balance nature"] },
-    { key: "openingBalance", label: "Opening Balance", required: false, aliases: ["openingbalance", "balance", "opbal"], validate: "number" },
+    { key: "openingBalance", label: "Opening Balance", required: false, aliases: ["openingbalance", "balance", "opbal"], validate: "money" },
   ],
 };
 

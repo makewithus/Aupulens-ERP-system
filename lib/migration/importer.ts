@@ -30,11 +30,18 @@ import {
   dedupeSignature,
 } from "@/lib/migration/validation";
 import { ensureDepartmentForTenant } from "@/lib/migration/employeeDepartmentSync";
+import { minorToMajor, parseMoney } from "@/lib/parse/money";
 
 function num(v: string): number | undefined {
   if (!v) return undefined;
   const n = Number(v.replace(/,/g, ""));
   return Number.isNaN(n) ? undefined : n;
+}
+
+/** Signed rupees from source text (lib/parse/money); blank is undefined, unreadable throws. */
+function money(v: unknown): number | undefined {
+  const parsed = parseMoney(v);
+  return parsed ? minorToMajor(parsed.minor) : undefined;
 }
 
 function statusFromText(value: string | undefined, fallback: string): string {
@@ -250,7 +257,7 @@ const HANDLERS: Record<string, EntityHandler> = {
       },
       gstin: rec.gstin ? rec.gstin.toUpperCase() : undefined,
       pan: rec.pan || undefined,
-      openingBalance: num(rec.openingBalance) ?? 0,
+      openingBalance: money(rec.openingBalance) ?? 0,
       currency: rec.currency || undefined,
       customFields: rec.entityType ? { sourceEntityType: rec.entityType } : undefined,
       sales_purchase_tab: { property_payment_term_id: rec.paymentTerms || undefined },
@@ -334,8 +341,8 @@ const HANDLERS: Record<string, EntityHandler> = {
         tab_general_information: {
           type,
           default_code: rec.sku || undefined,
-          list_price: num(rec.salesPrice) ?? 1,
-          standard_price: num(rec.cost) ?? 0,
+          list_price: money(rec.salesPrice) ?? 1,
+          standard_price: money(rec.cost) ?? 0,
           description: descriptionParts.length ? descriptionParts.join("\n") : undefined,
         },
         status: statusFromText(rec.status, PRODUCT_STATUS.PUBLISHED),
@@ -378,9 +385,9 @@ const HANDLERS: Record<string, EntityHandler> = {
         orderLines: [],
         otherInfo: { clientOrderRef: rec.sourceId || undefined },
         totals: {
-          amountUntaxed: num(rec.totalAmount) ?? 0,
+          amountUntaxed: money(rec.totalAmount) ?? 0,
           amountTax: 0,
-          amountTotal: num(rec.totalAmount) ?? 0,
+          amountTotal: money(rec.totalAmount) ?? 0,
         },
         status: "draft",
         q2cStatus: "sales_order",
@@ -409,7 +416,7 @@ const HANDLERS: Record<string, EntityHandler> = {
         productId = await ctx.resolveRef(MIGRATION_ENTITY.PRODUCT, rec.productSourceId);
       }
       const qty = num(rec.qty) ?? 1;
-      const priceUnit = num(rec.unitPrice) ?? 0;
+      const priceUnit = money(rec.unitPrice) ?? 0;
 
       return {
         _id: orderId,
@@ -422,7 +429,7 @@ const HANDLERS: Record<string, EntityHandler> = {
         discountMode: "percent",
         taxRate: num(rec.taxRate) ?? 0,
         hsn: rec.hsn || undefined,
-        priceSubtotal: num(rec.lineTotal) ?? qty * priceUnit,
+        priceSubtotal: money(rec.lineTotal) ?? qty * priceUnit,
       };
     },
     existingFilter: () => null,
@@ -444,9 +451,9 @@ const HANDLERS: Record<string, EntityHandler> = {
     transform: async (rec, ctx) => {
       const customerId = await ctx.resolveRef(MIGRATION_ENTITY.CUSTOMER, rec.customerName)
         || await ensurePlaceholderCustomer(ctx.tenantId, ctx.userId, rec.customerName);
-      const subtotal = num(rec.subtotalAmount);
-      const tax = num(rec.taxAmount) ?? 0;
-      const total = num(rec.totalAmount) ?? ((subtotal ?? 0) + tax);
+      const subtotal = money(rec.subtotalAmount);
+      const tax = money(rec.taxAmount) ?? 0;
+      const total = money(rec.totalAmount) ?? ((subtotal ?? 0) + tax);
       const importedStatus = rec.status.trim().toLowerCase().replace(/[_-]+/g, " ");
       const status = importedStatus === "paid"
         ? "paid"
@@ -505,8 +512,8 @@ const HANDLERS: Record<string, EntityHandler> = {
         name: rec.productName || rec.productSourceId || "Imported line item",
         itemId: productId || undefined,
         qty: num(rec.qty) ?? 1,
-        unitPrice: num(rec.unitPrice) ?? 0,
-        lineTotal: num(rec.lineTotal) ?? 0,
+        unitPrice: money(rec.unitPrice) ?? 0,
+        lineTotal: money(rec.lineTotal) ?? 0,
         discount: num(rec.discount) ?? 0,
         discountMode: "percent",
         taxRate: num(rec.taxRate) ?? 0,
@@ -551,8 +558,8 @@ const HANDLERS: Record<string, EntityHandler> = {
         vendorId,
         migrationVendorSourceId: rec.vendorName,
         invoiceDate: rec.invoiceDate ? new Date(rec.invoiceDate) : new Date(),
-        amountTotal: num(rec.totalAmount) ?? 0,
-        amountUntaxed: num(rec.totalAmount) ?? 0,
+        amountTotal: money(rec.totalAmount) ?? 0,
+        amountUntaxed: money(rec.totalAmount) ?? 0,
         state: DOCUMENT_STATUS.POSTED,
         invoiceLines: [],
         createdBy: new mongoose.Types.ObjectId(ctx.userId),
@@ -621,7 +628,7 @@ const HANDLERS: Record<string, EntityHandler> = {
         }
       }
       customerId = customerId || await ensurePlaceholderCustomer(ctx.tenantId, ctx.userId, rec.partyName || rec.invoiceSourceId || rec.sourceId || "unknown");
-      const amount = num(rec.amount) ?? 0;
+      const amount = money(rec.amount) ?? 0;
 
       return {
         tenantId: ctx.tenantId,
@@ -675,7 +682,7 @@ const HANDLERS: Record<string, EntityHandler> = {
       return {
         tenantId: ctx.tenantId,
         date: rec.date ? new Date(rec.date) : new Date(),
-        amount: num(rec.amount) ?? 0,
+        amount: money(rec.amount) ?? 0,
         reference: rec.reference || undefined,
         description: rec.expenseAccount,
         categoryId: expenseAccountId,
@@ -752,8 +759,8 @@ const HANDLERS: Record<string, EntityHandler> = {
         const accountCode = String(line.account_code ?? "").trim();
         const accountId = await ctx.resolveRef(MIGRATION_ENTITY.ACCOUNT, accountCode);
         if (!accountId) throw new Error(`Missing account code '${accountCode}' for journal '${rec.journalId}'.`);
-        const debit = num(String(line.debit_inr ?? "")) ?? 0;
-        const credit = num(String(line.credit_inr ?? "")) ?? 0;
+        const debit = money(line.debit_inr) ?? 0;
+        const credit = money(line.credit_inr) ?? 0;
         debitTotal += debit;
         creditTotal += credit;
         lineIds.push({

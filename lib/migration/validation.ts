@@ -12,6 +12,26 @@ import {
   type EntitySchema,
   type FieldValidator,
 } from "@/lib/migration/entitySchemas";
+import { minorToMajor, parseMoney } from "@/lib/parse/money";
+
+/** Signed rupees for a business-rule check; NaN when blank or unreadable (the format check reports those). */
+function amountValue(value: string | undefined): number {
+  try {
+    const parsed = parseMoney(value);
+    return parsed ? minorToMajor(parsed.minor) : NaN;
+  } catch {
+    return NaN;
+  }
+}
+
+/** Journal line amount in paise: blank is 0, unreadable is null. */
+function lineMinor(value: unknown): bigint | null {
+  try {
+    return parseMoney(value)?.minor ?? BigInt(0);
+  } catch {
+    return null;
+  }
+}
 
 export interface ValidationIssue {
   rowIndex: number;
@@ -141,6 +161,13 @@ function checkFormat(validator: FieldValidator, value: string): string | null {
       return /\d/.test(value) ? null : "does not contain any digits";
     case "number":
       return Number.isNaN(Number(value.replace(/,/g, ""))) ? "is not a number" : null;
+    case "money":
+      try {
+        parseMoney(value);
+        return null;
+      } catch {
+        return "is not a valid amount (use digits with Indian or Western grouping, up to 2 decimals, optional ₹ and Dr/Cr)";
+      }
     case "date":
       return isStrictCalendarDate(value) ? null : "is not a valid calendar date";
     case "gstin": {
@@ -203,7 +230,7 @@ export function validateRows(
       if (value && f.validate) {
         const err = checkFormat(f.validate, value);
         if (err) {
-          const severity = f.validate === "date" || f.validate === "email" ? "error" : "warning";
+          const severity = f.validate === "date" || f.validate === "email" || f.validate === "money" ? "error" : "warning";
           issues.push({ rowIndex, field: f.key, severity, message: `${f.label} ${err}.` });
         }
       }
@@ -238,7 +265,7 @@ function validateBusinessRules(entity: string, rec: Record<string, string>): str
   const issues: string[] = [];
 
   if (entity === "salesInvoice" || entity === "purchaseInvoice") {
-    const total = Number(rec.totalAmount?.replace(/,/g, ""));
+    const total = amountValue(rec.totalAmount);
     if (!isNaN(total) && total < 0) {
       issues.push("Invoice total amount cannot be negative.");
     }
@@ -248,7 +275,7 @@ function validateBusinessRules(entity: string, rec: Record<string, string>): str
   }
 
   if (entity === "payment") {
-    const amt = Number(rec.amount?.replace(/,/g, ""));
+    const amt = amountValue(rec.amount);
     if (!isNaN(amt) && amt <= 0) {
       issues.push("Payment amount must be strictly greater than zero.");
     }
@@ -298,7 +325,7 @@ function validateBusinessRules(entity: string, rec: Record<string, string>): str
       issues.push("This row looks like a financial/accounting transaction, not a product master. Import it through the appropriate accounting entity instead of Products.");
     }
 
-    const price = Number(rec.salesPrice?.replace(/,/g, ""));
+    const price = amountValue(rec.salesPrice);
     if (!isNaN(price) && price < 0) {
       issues.push("Product sales price cannot be negative.");
     }
@@ -309,13 +336,13 @@ function validateBusinessRules(entity: string, rec: Record<string, string>): str
   }
 
   if (entity === "salesOrder") {
-    const total = Number(rec.totalAmount?.replace(/,/g, ""));
+    const total = amountValue(rec.totalAmount);
     if (!isNaN(total) && total < 0) issues.push("Sales order total amount cannot be negative.");
   }
 
   if (entity === "salesOrderLine") {
     const qty = Number(rec.qty?.replace(/,/g, ""));
-    const unitPrice = Number(rec.unitPrice?.replace(/,/g, ""));
+    const unitPrice = amountValue(rec.unitPrice);
     if (!isNaN(qty) && qty <= 0) issues.push("Sales order line quantity must be greater than zero.");
     if (!isNaN(unitPrice) && unitPrice < 0) issues.push("Sales order line unit price cannot be negative.");
   }
@@ -333,14 +360,15 @@ function validateBusinessRules(entity: string, rec: Record<string, string>): str
       issues.push("Journal lines are malformed; expected generated JSON line data.");
     }
 
-    let debits = 0;
-    let credits = 0;
+    const zero = BigInt(0);
+    let debits = zero;
+    let credits = zero;
     const lineNumbers = new Set<string>();
     for (const [index, line] of lines.entries()) {
-      const debit = Number(String(line.debit_inr ?? "").replace(/,/g, ""));
-      const credit = Number(String(line.credit_inr ?? "").replace(/,/g, ""));
+      const debit = lineMinor(line.debit_inr);
+      const credit = lineMinor(line.credit_inr);
       if (!String(line.account_code ?? "").trim()) issues.push(`Journal line ${index + 1} has no account code.`);
-      if (!Number.isFinite(debit) || !Number.isFinite(credit) || debit < 0 || credit < 0 || (debit > 0 && credit > 0) || debit + credit <= 0) {
+      if (debit === null || credit === null || debit < zero || credit < zero || (debit > zero && credit > zero) || debit + credit <= zero) {
         issues.push(`Journal line ${index + 1} must have one non-negative debit or credit amount.`);
       }
       if (line.line_no !== undefined && line.line_no !== "") {
@@ -348,11 +376,11 @@ function validateBusinessRules(entity: string, rec: Record<string, string>): str
         if (lineNumbers.has(lineNo)) issues.push(`Journal line number ${lineNo} is duplicated.`);
         lineNumbers.add(lineNo);
       }
-      if (Number.isFinite(debit) && debit >= 0) debits += debit;
-      if (Number.isFinite(credit) && credit >= 0) credits += credit;
+      if (debit !== null && debit >= zero) debits += debit;
+      if (credit !== null && credit >= zero) credits += credit;
     }
-    if (lines.length >= 2 && Math.abs(debits - credits) > 0.01) {
-      issues.push(`Journal entry is out of balance (debits ${debits.toFixed(2)}, credits ${credits.toFixed(2)}).`);
+    if (lines.length >= 2 && debits !== credits) {
+      issues.push(`Journal entry is out of balance (debits ${minorToMajor(debits).toFixed(2)}, credits ${minorToMajor(credits).toFixed(2)}).`);
     }
     const normalizedStatus = rec.status?.trim().toLowerCase();
     if (normalizedStatus && !["posted", "draft", "cancelled"].includes(normalizedStatus)) {

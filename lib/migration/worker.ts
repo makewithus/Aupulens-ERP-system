@@ -5,6 +5,7 @@ import MigrationRecord from "@/models/admin/MigrationRecord";
 import Customer from "@/models/sales/Customer";
 import { ensureOpeningStockMovement, getHandler } from "@/lib/migration/importer";
 import { toCanonicalRecord, validateRows } from "@/lib/migration/validation";
+import { minorToMajor, parseMoney } from "@/lib/parse/money";
 import { getEntitySchema } from "@/lib/migration/entitySchemas";
 import { resolveEntityReference, validateRelationships } from "@/lib/migration/resolver";
 import MigrationIdentityMap from "@/models/admin/MigrationIdentityMap";
@@ -261,6 +262,15 @@ function normalizeCanonicalRecord(entityType: string, canonical: Record<string, 
     const parsed = Number(String(value || "").replace(/,/g, ""));
     return Number.isFinite(parsed) ? parsed : 0;
   };
+  // Unreadable amounts are reported by validation; 0 here only fills a derived line total.
+  const amount = (value?: string) => {
+    try {
+      const parsed = parseMoney(value);
+      return parsed ? minorToMajor(parsed.minor) : 0;
+    } catch {
+      return 0;
+    }
+  };
 
   if (entityType === MIGRATION_ENTITY.EMPLOYEE && canonical.firstName && !canonical.lastName && canonical.firstName.includes(" ")) {
     const parts = canonical.firstName.trim().split(/\s+/);
@@ -288,11 +298,11 @@ function normalizeCanonicalRecord(entityType: string, canonical: Record<string, 
   }
   if (entityType === MIGRATION_ENTITY.INVOICE_ITEM) {
     if (!canonical.productName && canonical.productSourceId) canonical.productName = canonical.productSourceId;
-    if (!canonical.lineTotal) canonical.lineTotal = String(numeric(canonical.qty) * numeric(canonical.unitPrice));
+    if (!canonical.lineTotal) canonical.lineTotal = (numeric(canonical.qty) * amount(canonical.unitPrice)).toFixed(2);
   }
   if (entityType === MIGRATION_ENTITY.SALES_ORDER_LINE) {
     if (!canonical.productName && canonical.productSourceId) canonical.productName = canonical.productSourceId;
-    if (!canonical.lineTotal) canonical.lineTotal = String(numeric(canonical.qty) * numeric(canonical.unitPrice));
+    if (!canonical.lineTotal) canonical.lineTotal = (numeric(canonical.qty) * amount(canonical.unitPrice)).toFixed(2);
   }
   if (entityType === MIGRATION_ENTITY.PAYMENT) {
     const type = canonical.type?.trim().toLowerCase();
