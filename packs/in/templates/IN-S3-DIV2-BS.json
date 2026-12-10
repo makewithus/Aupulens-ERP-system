@@ -1,0 +1,685 @@
+{
+ "templateId": "IN-S3-DIV2-BS",
+ "version": 1,
+ "packId": "IN",
+ "layoutId": "IN-S3-DIV2",
+ "statement": "BS",
+ "verify": false,
+ "source": "Schedule III to the Companies Act, 2013 (MCA notification of 24 March 2021); PRD §62.1.2",
+ "generatedFrom": "lib/accounting/classes/registry.ts TEMPLATE_LEAVES (scripts/statements/generate-templates.ts)",
+ "lines": [
+  {
+   "line_id": "BS.A",
+   "label": "ASSETS",
+   "parent": null,
+   "kind": "HEADER",
+   "level": 0,
+   "applicability": [
+    "DIV2"
+   ]
+  },
+  {
+   "line_id": "BS.A1",
+   "label": "Non-current assets",
+   "parent": "BS.A",
+   "kind": "HEADER",
+   "level": 1,
+   "applicability": [
+    "DIV2"
+   ]
+  },
+  {
+   "line_id": "BS.A1.a",
+   "label": "Property, plant and equipment",
+   "parent": "BS.A1",
+   "kind": "LEAF",
+   "sign": "natural",
+   "level": 2,
+   "applicability": [
+    "DIV2"
+   ],
+   "classes": [
+    "ppe",
+    "accumulated_depreciation"
+   ]
+  },
+  {
+   "line_id": "BS.A1.b",
+   "label": "Capital work-in-progress",
+   "parent": "BS.A1",
+   "kind": "LEAF",
+   "sign": "natural",
+   "level": 2,
+   "applicability": [
+    "DIV2"
+   ],
+   "classes": [
+    "cwip"
+   ]
+  },
+  {
+   "line_id": "BS.A1.c",
+   "label": "Investment property",
+   "parent": "BS.A1",
+   "kind": "LEAF",
+   "sign": "natural",
+   "level": 2,
+   "applicability": [
+    "DIV2"
+   ]
+  },
+  {
+   "line_id": "BS.A1.d",
+   "label": "Goodwill",
+   "parent": "BS.A1",
+   "kind": "LEAF",
+   "sign": "natural",
+   "level": 2,
+   "applicability": [
+    "DIV2"
+   ]
+  },
+  {
+   "line_id": "BS.A1.e",
+   "label": "Other intangible assets",
+   "parent": "BS.A1",
+   "kind": "LEAF",
+   "sign": "natural",
+   "level": 2,
+   "applicability": [
+    "DIV2"
+   ],
+   "classes": [
+    "intangible"
+   ]
+  },
+  {
+   "line_id": "BS.A1.f",
+   "label": "Intangible assets under development",
+   "parent": "BS.A1",
+   "kind": "LEAF",
+   "sign": "natural",
+   "level": 2,
+   "applicability": [
+    "DIV2"
+   ]
+  },
+  {
+   "line_id": "BS.A1.g",
+   "label": "Biological assets other than bearer plants",
+   "parent": "BS.A1",
+   "kind": "LEAF",
+   "sign": "natural",
+   "level": 2,
+   "applicability": [
+    "DIV2"
+   ]
+  },
+  {
+   "line_id": "BS.A1.h1",
+   "label": "Financial assets: investments",
+   "parent": "BS.A1",
+   "kind": "LEAF",
+   "sign": "natural",
+   "level": 2,
+   "applicability": [
+    "DIV2"
+   ],
+   "classes": [
+    "investment"
+   ]
+  },
+  {
+   "line_id": "BS.A1.h2",
+   "label": "Financial assets: trade receivables",
+   "parent": "BS.A1",
+   "kind": "LEAF",
+   "sign": "natural",
+   "level": 2,
+   "applicability": [
+    "DIV2"
+   ]
+  },
+  {
+   "line_id": "BS.A1.h3",
+   "label": "Financial assets: loans",
+   "parent": "BS.A1",
+   "kind": "LEAF",
+   "sign": "natural",
+   "level": 2,
+   "applicability": [
+    "DIV2"
+   ]
+  },
+  {
+   "line_id": "BS.A1.h4",
+   "label": "Financial assets: others",
+   "parent": "BS.A1",
+   "kind": "LEAF",
+   "sign": "natural",
+   "level": 2,
+   "applicability": [
+    "DIV2"
+   ],
+   "classes": [
+    "deposit"
+   ]
+  },
+  {
+   "line_id": "BS.A1.i",
+   "label": "Deferred tax assets (net)",
+   "parent": "BS.A1",
+   "kind": "LEAF",
+   "sign": "natural",
+   "level": 2,
+   "applicability": [
+    "DIV2"
+   ],
+   "classes": [
+    "deferred_tax_asset"
+   ]
+  },
+  {
+   "line_id": "BS.A1.j",
+   "label": "Other non-current assets",
+   "parent": "BS.A1",
+   "kind": "LEAF",
+   "sign": "natural",
+   "level": 2,
+   "applicability": [
+    "DIV2"
+   ]
+  },
+  {
+   "line_id": "BS.A1.T",
+   "label": "Total non-current assets",
+   "parent": "BS.A1",
+   "kind": "SUBTOTAL",
+   "formula": "sum(BS.A1)",
+   "level": 2,
+   "applicability": [
+    "DIV2"
+   ]
+  },
+  {
+   "line_id": "BS.A2",
+   "label": "Current assets",
+   "parent": "BS.A",
+   "kind": "HEADER",
+   "level": 1,
+   "applicability": [
+    "DIV2"
+   ]
+  },
+  {
+   "line_id": "BS.A2.a",
+   "label": "Inventories",
+   "parent": "BS.A2",
+   "kind": "LEAF",
+   "sign": "natural",
+   "level": 2,
+   "applicability": [
+    "DIV2"
+   ],
+   "classes": [
+    "inventory"
+   ]
+  },
+  {
+   "line_id": "BS.A2.b1",
+   "label": "Financial assets: investments",
+   "parent": "BS.A2",
+   "kind": "LEAF",
+   "sign": "natural",
+   "level": 2,
+   "applicability": [
+    "DIV2"
+   ]
+  },
+  {
+   "line_id": "BS.A2.b2",
+   "label": "Financial assets: trade receivables",
+   "parent": "BS.A2",
+   "kind": "LEAF",
+   "sign": "natural",
+   "level": 2,
+   "applicability": [
+    "DIV2"
+   ],
+   "classes": [
+    "trade_receivable",
+    "ecl_allowance"
+   ]
+  },
+  {
+   "line_id": "BS.A2.b3",
+   "label": "Financial assets: cash and cash equivalents",
+   "parent": "BS.A2",
+   "kind": "LEAF",
+   "sign": "natural",
+   "level": 2,
+   "applicability": [
+    "DIV2"
+   ],
+   "classes": [
+    "cash",
+    "bank"
+   ]
+  },
+  {
+   "line_id": "BS.A2.b4",
+   "label": "Financial assets: bank balances other than cash and cash equivalents",
+   "parent": "BS.A2",
+   "kind": "LEAF",
+   "sign": "natural",
+   "level": 2,
+   "applicability": [
+    "DIV2"
+   ]
+  },
+  {
+   "line_id": "BS.A2.b5",
+   "label": "Financial assets: loans",
+   "parent": "BS.A2",
+   "kind": "LEAF",
+   "sign": "natural",
+   "level": 2,
+   "applicability": [
+    "DIV2"
+   ]
+  },
+  {
+   "line_id": "BS.A2.b6",
+   "label": "Financial assets: others",
+   "parent": "BS.A2",
+   "kind": "LEAF",
+   "sign": "natural",
+   "level": 2,
+   "applicability": [
+    "DIV2"
+   ],
+   "classes": [
+    "other_receivable"
+   ]
+  },
+  {
+   "line_id": "BS.A2.c",
+   "label": "Current tax assets (net)",
+   "parent": "BS.A2",
+   "kind": "LEAF",
+   "sign": "natural",
+   "level": 2,
+   "applicability": [
+    "DIV2"
+   ]
+  },
+  {
+   "line_id": "BS.A2.d",
+   "label": "Other current assets",
+   "parent": "BS.A2",
+   "kind": "LEAF",
+   "sign": "natural",
+   "level": 2,
+   "applicability": [
+    "DIV2"
+   ],
+   "classes": [
+    "advance_to_supplier",
+    "prepaid",
+    "accrued_income",
+    "tax_input"
+   ]
+  },
+  {
+   "line_id": "BS.A2.T",
+   "label": "Total current assets",
+   "parent": "BS.A2",
+   "kind": "SUBTOTAL",
+   "formula": "sum(BS.A2)",
+   "level": 2,
+   "applicability": [
+    "DIV2"
+   ]
+  },
+  {
+   "line_id": "BS.X",
+   "label": "Unmapped accounts (no class; S3-V-001)",
+   "parent": "BS.A",
+   "kind": "LEAF",
+   "sign": "natural",
+   "unmapped": true,
+   "level": 1,
+   "applicability": [
+    "DIV2"
+   ]
+  },
+  {
+   "line_id": "BS.A.T",
+   "label": "Total assets",
+   "parent": "BS.A",
+   "kind": "TOTAL",
+   "formula": "BS.A1.T + BS.A2.T + BS.X",
+   "level": 1,
+   "applicability": [
+    "DIV2"
+   ]
+  },
+  {
+   "line_id": "BS.E",
+   "label": "EQUITY AND LIABILITIES",
+   "parent": null,
+   "kind": "HEADER",
+   "level": 0,
+   "applicability": [
+    "DIV2"
+   ]
+  },
+  {
+   "line_id": "BS.E1",
+   "label": "Equity",
+   "parent": "BS.E",
+   "kind": "HEADER",
+   "level": 1,
+   "applicability": [
+    "DIV2"
+   ]
+  },
+  {
+   "line_id": "BS.E1.a",
+   "label": "Equity share capital",
+   "parent": "BS.E1",
+   "kind": "LEAF",
+   "sign": "reversed",
+   "level": 2,
+   "applicability": [
+    "DIV2"
+   ],
+   "classes": [
+    "share_capital",
+    "drawings"
+   ]
+  },
+  {
+   "line_id": "BS.E1.b",
+   "label": "Other equity",
+   "parent": "BS.E1",
+   "kind": "LEAF",
+   "sign": "reversed",
+   "unclosedProfit": true,
+   "level": 2,
+   "applicability": [
+    "DIV2"
+   ],
+   "classes": [
+    "reserves",
+    "retained_earnings",
+    "dividend",
+    "opening_difference"
+   ]
+  },
+  {
+   "line_id": "BS.E1.T",
+   "label": "Total equity",
+   "parent": "BS.E1",
+   "kind": "SUBTOTAL",
+   "formula": "sum(BS.E1)",
+   "level": 2,
+   "applicability": [
+    "DIV2"
+   ]
+  },
+  {
+   "line_id": "BS.L1",
+   "label": "Non-current liabilities",
+   "parent": "BS.E",
+   "kind": "HEADER",
+   "level": 1,
+   "applicability": [
+    "DIV2"
+   ]
+  },
+  {
+   "line_id": "BS.L1.a",
+   "label": "Financial liabilities: borrowings",
+   "parent": "BS.L1",
+   "kind": "LEAF",
+   "sign": "reversed",
+   "level": 2,
+   "applicability": [
+    "DIV2"
+   ],
+   "classes": [
+    "borrowing"
+   ]
+  },
+  {
+   "line_id": "BS.L1.b",
+   "label": "Financial liabilities: lease liabilities",
+   "parent": "BS.L1",
+   "kind": "LEAF",
+   "sign": "reversed",
+   "level": 2,
+   "applicability": [
+    "DIV2"
+   ],
+   "classes": [
+    "lease_liability"
+   ]
+  },
+  {
+   "line_id": "BS.L1.c",
+   "label": "Financial liabilities: trade payables",
+   "parent": "BS.L1",
+   "kind": "LEAF",
+   "sign": "reversed",
+   "level": 2,
+   "applicability": [
+    "DIV2"
+   ]
+  },
+  {
+   "line_id": "BS.L1.d",
+   "label": "Financial liabilities: other financial liabilities",
+   "parent": "BS.L1",
+   "kind": "LEAF",
+   "sign": "reversed",
+   "level": 2,
+   "applicability": [
+    "DIV2"
+   ]
+  },
+  {
+   "line_id": "BS.L1.e",
+   "label": "Provisions",
+   "parent": "BS.L1",
+   "kind": "LEAF",
+   "sign": "reversed",
+   "level": 2,
+   "applicability": [
+    "DIV2"
+   ]
+  },
+  {
+   "line_id": "BS.L1.f",
+   "label": "Deferred tax liabilities (net)",
+   "parent": "BS.L1",
+   "kind": "LEAF",
+   "sign": "reversed",
+   "level": 2,
+   "applicability": [
+    "DIV2"
+   ],
+   "classes": [
+    "deferred_tax_liability"
+   ]
+  },
+  {
+   "line_id": "BS.L1.g",
+   "label": "Other non-current liabilities",
+   "parent": "BS.L1",
+   "kind": "LEAF",
+   "sign": "reversed",
+   "level": 2,
+   "applicability": [
+    "DIV2"
+   ]
+  },
+  {
+   "line_id": "BS.L1.T",
+   "label": "Total non-current liabilities",
+   "parent": "BS.L1",
+   "kind": "SUBTOTAL",
+   "formula": "sum(BS.L1)",
+   "level": 2,
+   "applicability": [
+    "DIV2"
+   ]
+  },
+  {
+   "line_id": "BS.L2",
+   "label": "Current liabilities",
+   "parent": "BS.E",
+   "kind": "HEADER",
+   "level": 1,
+   "applicability": [
+    "DIV2"
+   ]
+  },
+  {
+   "line_id": "BS.L2.a",
+   "label": "Financial liabilities: borrowings",
+   "parent": "BS.L2",
+   "kind": "LEAF",
+   "sign": "reversed",
+   "level": 2,
+   "applicability": [
+    "DIV2"
+   ]
+  },
+  {
+   "line_id": "BS.L2.b",
+   "label": "Financial liabilities: lease liabilities",
+   "parent": "BS.L2",
+   "kind": "LEAF",
+   "sign": "reversed",
+   "level": 2,
+   "applicability": [
+    "DIV2"
+   ]
+  },
+  {
+   "line_id": "BS.L2.c1",
+   "label": "Trade payables: total outstanding dues of micro and small enterprises",
+   "parent": "BS.L2",
+   "kind": "LEAF",
+   "sign": "reversed",
+   "level": 2,
+   "applicability": [
+    "DIV2"
+   ]
+  },
+  {
+   "line_id": "BS.L2.c2",
+   "label": "Trade payables: total outstanding dues of creditors other than micro and small enterprises",
+   "parent": "BS.L2",
+   "kind": "LEAF",
+   "sign": "reversed",
+   "level": 2,
+   "applicability": [
+    "DIV2"
+   ],
+   "classes": [
+    "trade_payable"
+   ]
+  },
+  {
+   "line_id": "BS.L2.d",
+   "label": "Financial liabilities: other financial liabilities",
+   "parent": "BS.L2",
+   "kind": "LEAF",
+   "sign": "reversed",
+   "level": 2,
+   "applicability": [
+    "DIV2"
+   ]
+  },
+  {
+   "line_id": "BS.L2.e",
+   "label": "Other current liabilities",
+   "parent": "BS.L2",
+   "kind": "LEAF",
+   "sign": "reversed",
+   "level": 2,
+   "applicability": [
+    "DIV2"
+   ],
+   "classes": [
+    "customer_advance",
+    "tax_output",
+    "employee_payable",
+    "accrued_expense"
+   ]
+  },
+  {
+   "line_id": "BS.L2.f",
+   "label": "Provisions",
+   "parent": "BS.L2",
+   "kind": "LEAF",
+   "sign": "reversed",
+   "level": 2,
+   "applicability": [
+    "DIV2"
+   ],
+   "classes": [
+    "provision"
+   ]
+  },
+  {
+   "line_id": "BS.L2.g",
+   "label": "Current tax liabilities (net)",
+   "parent": "BS.L2",
+   "kind": "LEAF",
+   "sign": "reversed",
+   "level": 2,
+   "applicability": [
+    "DIV2"
+   ]
+  },
+  {
+   "line_id": "BS.L2.S",
+   "label": "Suspense (must be cleared)",
+   "parent": "BS.L2",
+   "kind": "LEAF",
+   "sign": "reversed",
+   "level": 2,
+   "applicability": [
+    "DIV2"
+   ],
+   "classes": [
+    "suspense"
+   ]
+  },
+  {
+   "line_id": "BS.L2.T",
+   "label": "Total current liabilities",
+   "parent": "BS.L2",
+   "kind": "SUBTOTAL",
+   "formula": "sum(BS.L2)",
+   "level": 2,
+   "applicability": [
+    "DIV2"
+   ]
+  },
+  {
+   "line_id": "BS.EL.T",
+   "label": "Total equity and liabilities",
+   "parent": "BS.E",
+   "kind": "TOTAL",
+   "formula": "BS.E1.T + BS.L1.T + BS.L2.T",
+   "level": 1,
+   "applicability": [
+    "DIV2"
+   ]
+  }
+ ]
+}

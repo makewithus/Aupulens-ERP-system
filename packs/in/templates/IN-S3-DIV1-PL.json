@@ -1,0 +1,265 @@
+{
+ "templateId": "IN-S3-DIV1-PL",
+ "version": 1,
+ "packId": "IN",
+ "layoutId": "IN-S3-DIV1",
+ "statement": "PL",
+ "verify": true,
+ "source": "Schedule III to the Companies Act, 2013 (MCA notification of 24 March 2021); PRD §62.1.5 (Verify: CA)",
+ "generatedFrom": "lib/accounting/classes/registry.ts TEMPLATE_LEAVES (scripts/statements/generate-templates.ts)",
+ "lines": [
+  {
+   "line_id": "PL1.I",
+   "label": "Revenue from operations",
+   "parent": null,
+   "kind": "LEAF",
+   "sign": "reversed",
+   "level": 0,
+   "applicability": [
+    "DIV1"
+   ],
+   "classes": [
+    "revenue"
+   ]
+  },
+  {
+   "line_id": "PL1.II",
+   "label": "Other income",
+   "parent": null,
+   "kind": "LEAF",
+   "sign": "reversed",
+   "level": 0,
+   "applicability": [
+    "DIV1"
+   ],
+   "classes": [
+    "other_income"
+   ]
+  },
+  {
+   "line_id": "PL1.III",
+   "label": "Total revenue",
+   "parent": null,
+   "kind": "SUBTOTAL",
+   "formula": "PL1.I + PL1.II",
+   "level": 0,
+   "applicability": [
+    "DIV1"
+   ]
+  },
+  {
+   "line_id": "PL1.IV",
+   "label": "Expenses",
+   "parent": null,
+   "kind": "HEADER",
+   "level": 0,
+   "applicability": [
+    "DIV1"
+   ]
+  },
+  {
+   "line_id": "PL1.IV.a",
+   "label": "Cost of materials consumed",
+   "parent": "PL1.IV",
+   "kind": "LEAF",
+   "sign": "natural",
+   "level": 1,
+   "applicability": [
+    "DIV1"
+   ],
+   "classes": [
+    "material_cost"
+   ]
+  },
+  {
+   "line_id": "PL1.IV.b",
+   "label": "Purchases of stock-in-trade",
+   "parent": "PL1.IV",
+   "kind": "LEAF",
+   "sign": "natural",
+   "level": 1,
+   "applicability": [
+    "DIV1"
+   ]
+  },
+  {
+   "line_id": "PL1.IV.c",
+   "label": "Changes in inventories of finished goods, work-in-progress and stock-in-trade",
+   "parent": "PL1.IV",
+   "kind": "LEAF",
+   "sign": "natural",
+   "level": 1,
+   "applicability": [
+    "DIV1"
+   ],
+   "classes": [
+    "inventory_change"
+   ]
+  },
+  {
+   "line_id": "PL1.IV.d",
+   "label": "Employee benefits expense",
+   "parent": "PL1.IV",
+   "kind": "LEAF",
+   "sign": "natural",
+   "level": 1,
+   "applicability": [
+    "DIV1"
+   ],
+   "classes": [
+    "employee_cost"
+   ]
+  },
+  {
+   "line_id": "PL1.IV.e",
+   "label": "Finance costs",
+   "parent": "PL1.IV",
+   "kind": "LEAF",
+   "sign": "natural",
+   "level": 1,
+   "applicability": [
+    "DIV1"
+   ],
+   "classes": [
+    "finance_cost"
+   ]
+  },
+  {
+   "line_id": "PL1.IV.f",
+   "label": "Depreciation and amortisation expense",
+   "parent": "PL1.IV",
+   "kind": "LEAF",
+   "sign": "natural",
+   "level": 1,
+   "applicability": [
+    "DIV1"
+   ],
+   "classes": [
+    "depreciation_expense"
+   ]
+  },
+  {
+   "line_id": "PL1.IV.g",
+   "label": "Other expenses",
+   "parent": "PL1.IV",
+   "kind": "LEAF",
+   "sign": "natural",
+   "level": 1,
+   "applicability": [
+    "DIV1"
+   ],
+   "classes": [
+    "other_expense"
+   ]
+  },
+  {
+   "line_id": "PL1.IV.T",
+   "label": "Total expenses",
+   "parent": "PL1.IV",
+   "kind": "SUBTOTAL",
+   "formula": "sum(PL1.IV)",
+   "level": 1,
+   "applicability": [
+    "DIV1"
+   ]
+  },
+  {
+   "line_id": "PL1.V",
+   "label": "Profit before exceptional and extraordinary items and tax",
+   "parent": null,
+   "kind": "SUBTOTAL",
+   "formula": "PL1.III - PL1.IV.T",
+   "level": 0,
+   "applicability": [
+    "DIV1"
+   ]
+  },
+  {
+   "line_id": "PL1.VI",
+   "label": "Exceptional items",
+   "parent": null,
+   "kind": "LEAF",
+   "sign": "natural",
+   "level": 0,
+   "applicability": [
+    "DIV1"
+   ],
+   "classes": [
+    "exceptional_item"
+   ]
+  },
+  {
+   "line_id": "PL1.VII",
+   "label": "Profit before extraordinary items and tax",
+   "parent": null,
+   "kind": "SUBTOTAL",
+   "formula": "PL1.V - PL1.VI",
+   "level": 0,
+   "applicability": [
+    "DIV1"
+   ]
+  },
+  {
+   "line_id": "PL1.VIII",
+   "label": "Extraordinary items",
+   "parent": null,
+   "kind": "LEAF",
+   "sign": "natural",
+   "level": 0,
+   "applicability": [
+    "DIV1"
+   ]
+  },
+  {
+   "line_id": "PL1.IX",
+   "label": "Profit before tax",
+   "parent": null,
+   "kind": "SUBTOTAL",
+   "formula": "PL1.VII - PL1.VIII",
+   "level": 0,
+   "applicability": [
+    "DIV1"
+   ]
+  },
+  {
+   "line_id": "PL1.X",
+   "label": "Tax expense",
+   "parent": null,
+   "kind": "LEAF",
+   "sign": "natural",
+   "level": 0,
+   "applicability": [
+    "DIV1"
+   ],
+   "classes": [
+    "tax_expense"
+   ]
+  },
+  {
+   "line_id": "PL1.XI",
+   "label": "Profit/(loss) for the period",
+   "parent": null,
+   "kind": "TOTAL",
+   "formula": "PL1.IX - PL1.X",
+   "level": 0,
+   "applicability": [
+    "DIV1"
+   ]
+  },
+  {
+   "line_id": "PL1.M",
+   "label": "Memo: Ind AS-only items (other comprehensive income), not part of Division I profit",
+   "parent": null,
+   "kind": "LEAF",
+   "sign": "reversed",
+   "memo": true,
+   "level": 0,
+   "applicability": [
+    "DIV1"
+   ],
+   "classes": [
+    "oci_item"
+   ]
+  }
+ ]
+}

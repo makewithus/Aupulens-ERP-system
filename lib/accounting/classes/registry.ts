@@ -418,3 +418,66 @@ export function getAccountClass(id: string): AccountClassDef | undefined;
 export function getAccountClass(id: string): AccountClassDef | undefined {
   return isAccountClassId(id) ? ACCOUNT_CLASSES[id] : undefined;
 }
+
+// ───────────────────────── §62 Schedule III template leaves ─────────────────────────
+
+/** §62.1 statement templates (pack data in `packs/in/templates/`). */
+export type TemplateLayoutId = "IN-S3-DIV2" | "IN-S3-DIV1";
+export const TEMPLATE_LAYOUT_IDS: readonly TemplateLayoutId[] = ["IN-S3-DIV2", "IN-S3-DIV1"];
+
+/**
+ * Default mapping (mapping version 0): the leaf line each class fills in each layout, in the BS
+ * template for asset/liability/equity classes and the P&L template for income/expense classes
+ * (whose closing balances also land on the BS "other equity" / "reserves and surplus" leaf until
+ * year-end close). Split-by-maturity classes take one side until maturity schedules exist (§62.5.3
+ * step 3); a mapping version moves an account to the other side. Division I lines are Verify (CA).
+ */
+export const TEMPLATE_LEAVES: Readonly<Record<Exclude<AccountClassId, "group">, Record<TemplateLayoutId, string>>> = {
+  cash: { "IN-S3-DIV2": "BS.A2.b3", "IN-S3-DIV1": "BS1.A2.d" },
+  bank: { "IN-S3-DIV2": "BS.A2.b3", "IN-S3-DIV1": "BS1.A2.d" },
+  trade_receivable: { "IN-S3-DIV2": "BS.A2.b2", "IN-S3-DIV1": "BS1.A2.c" },
+  ecl_allowance: { "IN-S3-DIV2": "BS.A2.b2", "IN-S3-DIV1": "BS1.A2.c" },
+  advance_to_supplier: { "IN-S3-DIV2": "BS.A2.d", "IN-S3-DIV1": "BS1.A2.e" },
+  prepaid: { "IN-S3-DIV2": "BS.A2.d", "IN-S3-DIV1": "BS1.A2.f" },
+  accrued_income: { "IN-S3-DIV2": "BS.A2.d", "IN-S3-DIV1": "BS1.A2.f" },
+  other_receivable: { "IN-S3-DIV2": "BS.A2.b6", "IN-S3-DIV1": "BS1.A2.e" },
+  tax_input: { "IN-S3-DIV2": "BS.A2.d", "IN-S3-DIV1": "BS1.A2.f" },
+  inventory: { "IN-S3-DIV2": "BS.A2.a", "IN-S3-DIV1": "BS1.A2.b" },
+  investment: { "IN-S3-DIV2": "BS.A1.h1", "IN-S3-DIV1": "BS1.A1.b" },
+  ppe: { "IN-S3-DIV2": "BS.A1.a", "IN-S3-DIV1": "BS1.A1.a1" },
+  accumulated_depreciation: { "IN-S3-DIV2": "BS.A1.a", "IN-S3-DIV1": "BS1.A1.a1" },
+  cwip: { "IN-S3-DIV2": "BS.A1.b", "IN-S3-DIV1": "BS1.A1.a3" },
+  intangible: { "IN-S3-DIV2": "BS.A1.e", "IN-S3-DIV1": "BS1.A1.a2" },
+  deposit: { "IN-S3-DIV2": "BS.A1.h4", "IN-S3-DIV1": "BS1.A1.d" },
+  deferred_tax_asset: { "IN-S3-DIV2": "BS.A1.i", "IN-S3-DIV1": "BS1.A1.c" },
+  trade_payable: { "IN-S3-DIV2": "BS.L2.c2", "IN-S3-DIV1": "BS1.L2.b2" },
+  customer_advance: { "IN-S3-DIV2": "BS.L2.e", "IN-S3-DIV1": "BS1.L2.c" },
+  tax_output: { "IN-S3-DIV2": "BS.L2.e", "IN-S3-DIV1": "BS1.L2.c" },
+  employee_payable: { "IN-S3-DIV2": "BS.L2.e", "IN-S3-DIV1": "BS1.L2.c" },
+  accrued_expense: { "IN-S3-DIV2": "BS.L2.e", "IN-S3-DIV1": "BS1.L2.c" },
+  provision: { "IN-S3-DIV2": "BS.L2.f", "IN-S3-DIV1": "BS1.L2.d" },
+  borrowing: { "IN-S3-DIV2": "BS.L1.a", "IN-S3-DIV1": "BS1.L1.a" },
+  lease_liability: { "IN-S3-DIV2": "BS.L1.b", "IN-S3-DIV1": "BS1.L1.c" },
+  deferred_tax_liability: { "IN-S3-DIV2": "BS.L1.f", "IN-S3-DIV1": "BS1.L1.b" },
+  share_capital: { "IN-S3-DIV2": "BS.E1.a", "IN-S3-DIV1": "BS1.E1.a" },
+  drawings: { "IN-S3-DIV2": "BS.E1.a", "IN-S3-DIV1": "BS1.E1.a" },
+  reserves: { "IN-S3-DIV2": "BS.E1.b", "IN-S3-DIV1": "BS1.E1.b" },
+  retained_earnings: { "IN-S3-DIV2": "BS.E1.b", "IN-S3-DIV1": "BS1.E1.b" },
+  dividend: { "IN-S3-DIV2": "BS.E1.b", "IN-S3-DIV1": "BS1.E1.b" },
+  opening_difference: { "IN-S3-DIV2": "BS.E1.b", "IN-S3-DIV1": "BS1.E1.b" },
+  suspense: { "IN-S3-DIV2": "BS.L2.S", "IN-S3-DIV1": "BS1.L2.S" },
+  revenue: { "IN-S3-DIV2": "PL.I", "IN-S3-DIV1": "PL1.I" },
+  other_income: { "IN-S3-DIV2": "PL.II", "IN-S3-DIV1": "PL1.II" },
+  material_cost: { "IN-S3-DIV2": "PL.IV.a", "IN-S3-DIV1": "PL1.IV.a" },
+  inventory_change: { "IN-S3-DIV2": "PL.IV.c", "IN-S3-DIV1": "PL1.IV.c" },
+  employee_cost: { "IN-S3-DIV2": "PL.IV.d", "IN-S3-DIV1": "PL1.IV.d" },
+  finance_cost: { "IN-S3-DIV2": "PL.IV.e", "IN-S3-DIV1": "PL1.IV.e" },
+  depreciation_expense: { "IN-S3-DIV2": "PL.IV.f", "IN-S3-DIV1": "PL1.IV.f" },
+  other_expense: { "IN-S3-DIV2": "PL.IV.g", "IN-S3-DIV1": "PL1.IV.g" },
+  tax_expense: { "IN-S3-DIV2": "PL.VIII", "IN-S3-DIV1": "PL1.X" },
+  exceptional_item: { "IN-S3-DIV2": "PL.VI", "IN-S3-DIV1": "PL1.VI" },
+  oci_item: { "IN-S3-DIV2": "PL.XIV", "IN-S3-DIV1": "PL1.M" },
+};
+
+/** §62.1.5: Ind AS-only classes map to their nearest Division I line and are flagged there (AC-STM-02). */
+export const IND_AS_ONLY_CLASSES: readonly AccountClassId[] = ["lease_liability", "oci_item"];
