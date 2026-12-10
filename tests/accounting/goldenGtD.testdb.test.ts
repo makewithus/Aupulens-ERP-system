@@ -4,8 +4,8 @@
  * the ACC-15 close of FY 2024-25, then FY 2025-26 journals that give the GT-D trial balance and the cash flow
  * facts (capex, new lease, CWIP transfer, tax paid, gratuity paid). Lines Schedule III needs finer than an
  * account class (right-of-use assets, MSME payables, deferred tax, OCI tax, interest received) come from one
- * approved mapping version. Every presented value must equal the GT-D tables; S3-V-001/002/004/005 pass.
- * Not covered here: S3-V-006 and the notes (Batch 2D), AC-GT-D-03/04.
+ * approved mapping version. Every presented value must equal the GT-D tables; S3-V-001/002/004/005/006 pass
+ * (S3-V-006: the trade receivables and payables ageing notes equal their lines). AC-GT-D-03/04 are in statementRuns.testdb.
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import mongoose from "mongoose";
@@ -199,7 +199,12 @@ describe.skipIf(!run)("GT-D: complete Division II statements from the NIMBUS-IN 
     expect(row("SOCE.6")).toEqual({ SC: 0, RE: -150, OCI: 0, OR: 0 });
     expect(row("SOCE.9")).toEqual({ SC: 500, RE: 775.59, OCI: -10.49, OR: 0 });
 
-    expect(Object.fromEntries(r.validations.map((v) => [v.id, v.status]))).toEqual({ "S3-V-001": "pass", "S3-V-002": "pass", "S3-V-004": "pass", "S3-V-005": "pass", "COA-AD-V04": "pass" });
+    const status = Object.fromEntries(r.validations.map((v) => [v.id, v.status]));
+    expect(["S3-V-001", "S3-V-002", "S3-V-004", "S3-V-005", "S3-V-006", "COA-AD-V04"].map((id) => status[id])).toEqual(["pass", "pass", "pass", "pass", "pass", "pass"]);
+    // Person-given notes and the questionnaire are not in the GT-D facts: FINAL stays blocked until a person completes them.
+    expect([status["S3-V-010"], status["S3-V-015"], r.status]).toEqual(["warn", "warn", "DRAFT"]);
+    const note = (id: string) => r.notes.find((n) => n.noteId === id)!;
+    expect([note("N04").applicable, note("N05").applicable, note("N18").applicable]).toEqual([true, true, true]);
     expect(r.roundingLog).toEqual([]);
     expect(r.comparative).toMatchObject({ period: { from: "2024-04-01", to: "2025-03-31" }, reclassificationNote: null });
 

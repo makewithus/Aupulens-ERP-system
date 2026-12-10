@@ -11,6 +11,7 @@ import div1Pl from "@/packs/in/templates/IN-S3-DIV1-PL.json";
 import div2Cf from "@/packs/in/templates/IN-S3-DIV2-CF.json";
 import div1Cf from "@/packs/in/templates/IN-S3-DIV1-CF.json";
 import div2Soce from "@/packs/in/templates/IN-S3-DIV2-SOCE.json";
+import inNotes from "@/packs/in/templates/IN-S3-NOTES.json";
 import {
   ACCOUNT_CLASS_IDS,
   IND_AS_ONLY_CLASSES,
@@ -99,6 +100,11 @@ export function listTemplates(): StatementTemplate[] {
 
 export function listSoceTemplates(): SoceTemplate[] {
   return SOCE_TEMPLATES;
+}
+
+/** §62.1.6 notes templates (one per pack; built by `notes.ts`). */
+export function listNoteTemplates() {
+  return [inNotes];
 }
 
 export function getTemplate(templateId: string): StatementTemplate | undefined {

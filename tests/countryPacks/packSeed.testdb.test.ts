@@ -8,7 +8,7 @@ import StatementTemplate from "@/models/finance/StatementTemplate";
 import ClassificationRuleSet from "@/models/finance/ClassificationRuleSet";
 import CoaArchetype from "@/models/finance/CoaArchetype";
 import { applyPackSeed, planPackSeed } from "@/lib/country-packs/seed";
-import { listSoceTemplates, listTemplates } from "@/lib/accounting/statements/templates";
+import { listNoteTemplates, listSoceTemplates, listTemplates } from "@/lib/accounting/statements/templates";
 
 const run = process.env.QA_RUN_DB_TESTS === "1";
 const MODELS = [CountryPack, CountryPackRate, StatementTemplate, ClassificationRuleSet, CoaArchetype] as const;
@@ -26,7 +26,7 @@ describe.skipIf(!run)("country pack seeder", () => {
   it("plans, applies once, then reports stored drift without overwriting it", async () => {
     const dry = await planPackSeed();
     expect(dry.map((p) => [p.collection, p.same, p.drift.length])).toEqual([["country_packs", 0, 0], ["country_pack_rates", 0, 0], ["statement_templates", 0, 0], ["classification_rules", 0, 0], ["coa_archetypes", 0, 0]]);
-    const templateCount = listTemplates().length + listSoceTemplates().length;
+    const templateCount = listTemplates().length + listSoceTemplates().length + listNoteTemplates().length;
     expect(dry[2].missing).toHaveLength(templateCount);
     expect(dry[3].missing).toEqual(["in.classification/1"]);
     expect(dry[4].missing).toHaveLength(8); // base + 7 additions (§62.3.2 archetypes)

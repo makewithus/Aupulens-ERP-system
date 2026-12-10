@@ -7,8 +7,11 @@
  * finalize route by a person, with no failed validation and an unchanged ledger.
  * Reporting-date reclassifications (§62.5.3 step 3, AC-COA-AD-03; `reclassify.ts`) use the run's facts:
  * current portions for split-by-maturity leaves, explanations for wrong-side balances (COA-AD-V04).
+ * Notes (§62.1.6, `notes.ts`) add S3-V-006/010/011/015; a person approves each applicable note (approveRunNote).
+ * A run with a failed validation is stored FAILED and never becomes FINAL (AC-GT-D-03).
  */
 import crypto from "node:crypto";
+import Account from "@/models/finance/Account";
 import StatementRun, { STATEMENT_RUN_UNITS, type IStatementRun, type RunFacts, type RunFactsBase, type RunLine, type RunValidation, type StatementRunUnit } from "@/models/finance/StatementRun";
 import { IND_AS_ONLY_CLASSES } from "@/lib/accounting/classes/registry";
 import { getPack } from "@/lib/country-packs";
@@ -23,6 +26,7 @@ import { isDay, priorYear, type DayRange } from "./periods";
 import { DEFAULT_RUN_UNIT, presentLines, roundSteps, UNIT_STEPS } from "./rounding";
 import { reportingReclassifications, type ReclassResult } from "./reclassify";
 import { isPartyControl, itemsForEntry, loadOpenItems } from "./openItems";
+import { buildNotes, disclosureValidation, notesTemplate, type NoteDef } from "./notes";
 import { Schedule3Error, loadPartyBalances, loadPeriodJournals, loadScheduleInputs } from "./scheduleInputs";
 import { fillSoce, type SoceLine } from "./soce";
 import { fillTemplate, templatesForLayout, type FilledLine, type FillResult } from "./templates";
@@ -55,9 +59,33 @@ function parseFactsBase(raw: unknown, path: string): RunFactsBase {
   return out;
 }
 
+/** Notes facts: texts keyed by note, answers by questionnaire item, explanations by ratio, party id lists. */
+function parseNoteFacts(r: Record<string, unknown>, facts: RunFacts) {
+  const tpl = notesTemplate();
+  const texts = (key: "disclosures" | "questionnaire" | "ratioExplanations", ids: string[], max: number) => {
+    if (r[key] === undefined) return;
+    if (typeof r[key] !== "object" || r[key] === null || Array.isArray(r[key])) throw new Schedule3Error("INVALID_FACTS", 400, `facts.${key} must be an object.`);
+    const entries = Object.entries(r[key] as Record<string, unknown>);
+    for (const [id, v] of entries) {
+      if (!ids.includes(id) || typeof v !== "string" || !v.trim() || v.length > max) throw new Schedule3Error("INVALID_FACTS", 400, `facts.${key}.${id} must be text of 1 to ${max} characters for one of: ${ids.join(", ")}.`);
+    }
+    facts[key] = Object.fromEntries(entries.sort(([a], [b]) => a.localeCompare(b))) as Record<string, string>;
+  };
+  texts("disclosures", tpl.notes.map((n) => n.id), 5000);
+  texts("questionnaire", tpl.questionnaire.map((q) => q.id), 1000);
+  texts("ratioExplanations", [...new Set(Object.values(tpl.ratios).flat().map((x) => x.id))], 1000);
+  for (const key of ["msmePartyIds", "disputedPartyIds"] as const) {
+    if (r[key] === undefined) continue;
+    const v = r[key];
+    if (!Array.isArray(v) || v.some((x) => typeof x !== "string" || !OBJECT_ID.test(x))) throw new Schedule3Error("INVALID_FACTS", 400, `facts.${key} must be a list of party ids.`);
+    facts[key] = [...new Set(v as string[])].sort();
+  }
+}
+
 /** Validates the person-given reporting facts of a run (trust boundary: request body). */
 export function parseRunFacts(raw: unknown): RunFacts {
   const facts: RunFacts = parseFactsBase(raw, "facts");
+  if (raw && typeof raw === "object") parseNoteFacts(raw as Record<string, unknown>, facts);
   const previous = parseFactsBase((raw as Record<string, unknown> | null | undefined)?.previous, "facts.previous");
   if (Object.keys(previous).length) facts.previous = previous;
   return facts;
@@ -129,7 +157,7 @@ async function computeSet(tenantId: string, layoutId: TemplateLayoutId, range: D
     const roleAccounts = new Map([...found].filter(([, a]) => a).map(([r, a]) => [r as string, String(a!._id)]));
     soce = fillSoce({ template: templates.SOCE, pl: templates.PL, placements: inputs.placements, overrides: mapping.overrides, roleAccounts, opening, journals, profitMinor, ociMinor: amountOf(pl.lines, templates.PL.ociLine) });
   }
-  return { templates, inputs, reclass, bs, pl, cf, soce, profitMinor };
+  return { templates, inputs, reclass, bs, pl, cf, soce, profitMinor, journals };
 }
 
 function soceValidation(soce: SoceLine[] | null, bs: FillResult, template: ReturnType<typeof templatesForLayout>): RunValidation[] {
@@ -219,8 +247,23 @@ export async function generateStatementRun(input: { tenantId: string; layoutId: 
     mappingVersionAtPeriodEnd: pyMapping.version,
     reclassificationNote: asReported ? { fromMappingVersion: pyMapping.version, toMappingVersion: mapping.version, lines: noteLines } : null,
   };
-  const validations = [...validationsFor(layoutId, cy.bs, cy.pl, cy.cf.errors), ...soceValidation(cy.soce, cy.bs, templates), ...reclassValidations(cy.reclass)];
-  const valuesHash = crypto.createHash("sha256").update(JSON.stringify({ statements, validations, roundingLog, comparative })).digest("hex");
+  const notesTpl = notesTemplate(resolved.pack.packId);
+  const ageingClasses = new Set((notesTpl.notes as NoteDef[]).filter((d) => d.kind === "ageing").flatMap((d) => d.classes ?? []));
+  const ageingAccounts = [...new Set(cy.bs.lines.flatMap((l) => (l.accounts ?? []).filter((a) => a.classId && ageingClasses.has(a.classId)).map((a) => a.accountId)))];
+  const noteSubtypes = [...new Set((notesTpl.notes as NoteDef[]).flatMap((d) => d.subtypes ?? []))];
+  const [openItems, subtypeDocs] = await Promise.all([
+    loadOpenItems(tenantId, ageingAccounts, to),
+    noteSubtypes.length ? Account.find({ tenantId, subtype: { $in: noteSubtypes } }, "subtype").lean<Array<{ _id: unknown; subtype: string }>>() : [],
+  ]);
+  const built = buildNotes({
+    layoutId, to, standard: resolved.selection.accountingStandard, placements: cy.inputs.placements,
+    subtypes: new Map(subtypeDocs.map((a) => [String(a._id), a.subtype] as [string, string])),
+    bs: cy.inputs.bs, pl: cy.inputs.pl, opening: new Map([...cy.inputs.cfData].map(([id, v]) => [id, v.openingMinor])), journals: cy.journals,
+    bsLines: cy.bs.lines, plLines: cy.pl.lines, pyBsLines: py.bs.lines, pyPlLines: py.pl.lines, openItems, facts,
+  }, resolved.pack.packId);
+  const notes = built.notes;
+  const validations = [...validationsFor(layoutId, cy.bs, cy.pl, cy.cf.errors), ...soceValidation(cy.soce, cy.bs, templates), ...reclassValidations(cy.reclass), ...built.validations];
+  const valuesHash = crypto.createHash("sha256").update(JSON.stringify({ statements, validations, roundingLog, comparative, notes })).digest("hex");
 
   const doc = await StatementRun.create({
     tenantId,
@@ -231,7 +274,7 @@ export async function generateStatementRun(input: { tenantId: string; layoutId: 
     packVersion: resolved.selection.version,
     accountingStandard: resolved.selection.accountingStandard,
     statutory: resolved.selection.accountingStandard === LAYOUT_STANDARD[layoutId],
-    templates: runTemplates.map((t) => ({ templateId: t.templateId, version: t.version })),
+    templates: [...runTemplates, notesTpl].map((t) => ({ templateId: t.templateId, version: t.version })),
     mappingVersion: mapping.version,
     unit,
     facts,
@@ -241,6 +284,7 @@ export async function generateStatementRun(input: { tenantId: string; layoutId: 
     statements,
     roundingLog,
     validations,
+    notes,
     valuesHash,
     status: validations.some((v) => v.status === "fail") ? "FAILED" : "DRAFT",
     createdBy: userId,
@@ -270,7 +314,9 @@ export async function finalizeStatementRun(input: { tenantId: string; runId: str
   // AC-GT-D-03: a FAILED run is never finalised; the failed checks are named below.
   const failed = run.validations.filter((v) => v.status === "fail").map((v) => v.id);
   if (failed.length) throw new Schedule3Error("VALIDATION_FAILED", 422, `Fix ${failed.join(", ")} and generate again before marking FINAL.`);
-  const blocking = run.validations.filter((v) => v.blocksFinal).map((v) => v.id);
+  // S3-V-015 is read from the notes themselves, so a concurrent approval can never leave it stale.
+  const blocking = run.validations.filter((v) => v.blocksFinal && v.id !== "S3-V-015").map((v) => v.id);
+  if ((run.notes ?? []).some((n) => n.applicable && !n.approvedBy)) blocking.push("S3-V-015");
   if (blocking.length) throw new Schedule3Error("VALIDATION_BLOCKS_FINAL", 422, `${blocking.join(", ")} must be resolved (or explained in the run's facts) before marking FINAL.`);
   const now = await ledgerRevision(input.tenantId, await isLedgerV2Reports(input.tenantId));
   if (now !== run.ledgerRevision) throw new Schedule3Error("STALE_RUN", 409, "The ledger changed after this run was generated; generate it again.");
@@ -281,6 +327,27 @@ export async function finalizeStatementRun(input: { tenantId: string; runId: str
   ).lean();
   if (!updated) throw new Schedule3Error("ALREADY_FINAL", 409, "This statement run is already FINAL.");
   return updated;
+}
+
+/** S3-V-015: a person approves one applicable note of a DRAFT run (its text or answers must be in the run's facts). */
+export async function approveRunNote(input: { tenantId: string; runId: string; noteId: string; userId: string }) {
+  const run = await getStatementRun(input.tenantId, input.runId);
+  if (run.status !== "DRAFT") throw new Schedule3Error("RUN_NOT_DRAFT", 409, `Notes of a ${run.status} run cannot be approved.`);
+  const note = (run.notes ?? []).find((n) => n.noteId === input.noteId && n.applicable);
+  if (!note) throw new Schedule3Error("NOTE_NOT_FOUND", 404, `Note ${input.noteId} does not apply to this run.`);
+  if (note.needsInput) throw new Schedule3Error("NOTE_NEEDS_INPUT", 422, `Note ${input.noteId} needs its text or answers in the run's facts; generate the run again with them.`);
+  if (!note.approvedBy) {
+    const res = await StatementRun.updateOne(
+      { _id: input.runId, tenantId: input.tenantId, status: "DRAFT" },
+      { $set: { "notes.$[n].approvedBy": input.userId, "notes.$[n].approvedAt": new Date() } },
+      { arrayFilters: [{ "n.noteId": input.noteId, "n.approvedBy": null }] },
+    );
+    if (!res.matchedCount) throw new Schedule3Error("RUN_NOT_DRAFT", 409, "This run is no longer a DRAFT.");
+  }
+  const fresh = await getStatementRun(input.tenantId, input.runId);
+  const validations = fresh.validations.map((v) => (v.id === "S3-V-015" ? disclosureValidation(fresh.notes) : v));
+  await StatementRun.updateOne({ _id: input.runId, tenantId: input.tenantId, status: "DRAFT" }, { $set: { validations } });
+  return { ...fresh, validations };
 }
 
 /** §62.5.2 trace: a line's formula operands or mapped accounts, with links to the account ledger and ACC-13 drill. */

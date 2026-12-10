@@ -1,0 +1,87 @@
+{
+  "templateId": "IN-S3-NOTES",
+  "version": 1,
+  "packId": "IN",
+  "layoutId": "IN-S3",
+  "statement": "NOTES",
+  "verify": true,
+  "source": "PRD 05 §62.1.6 notes (pp. 8-9) and §62.3.4 (p. 21). Ageing buckets, CSR thresholds, the ratio list and the 25% change rule follow Schedule III and section 135 as read on 10 Dec 2026: Verify with the CA before it ships.",
+  "ageing": {
+    "receivables": [
+      { "id": "lt6m", "label": "Less than 6 months", "maxDays": 182 },
+      { "id": "6m1y", "label": "6 months to 1 year", "maxDays": 365 },
+      { "id": "1y2y", "label": "1 to 2 years", "maxDays": 730 },
+      { "id": "2y3y", "label": "2 to 3 years", "maxDays": 1095 },
+      { "id": "gt3y", "label": "More than 3 years", "maxDays": null }
+    ],
+    "payables": [
+      { "id": "lt1y", "label": "Less than 1 year", "maxDays": 365 },
+      { "id": "1y2y", "label": "1 to 2 years", "maxDays": 730 },
+      { "id": "2y3y", "label": "2 to 3 years", "maxDays": 1095 },
+      { "id": "gt3y", "label": "More than 3 years", "maxDays": null }
+    ]
+  },
+  "msmeLines": ["BS.L2.c1", "BS1.L2.b1"],
+  "ratioChangePercent": 25,
+  "csr": { "netWorthMinor": 500000000000, "turnoverMinor": 1000000000000, "netProfitMinor": 5000000000 },
+  "notes": [
+    { "id": "N01", "title": "Significant accounting policies", "kind": "person", "applies": { "always": true } },
+    { "id": "N02", "title": "Property, plant and equipment", "kind": "movement", "classes": ["ppe", "accumulated_depreciation"], "applies": { "balance": ["ppe"] } },
+    { "id": "N03", "title": "Capital work-in-progress ageing", "kind": "ageing", "ageing": "payables", "classes": ["cwip"], "applies": { "balance": ["cwip"] } },
+    { "id": "N04", "title": "Trade receivables ageing", "kind": "ageing", "ageing": "receivables", "classes": ["trade_receivable"], "applies": { "balance": ["trade_receivable"] } },
+    { "id": "N05", "title": "Trade payables ageing", "kind": "ageing", "ageing": "payables", "classes": ["trade_payable"], "msme": true, "applies": { "balance": ["trade_payable"] } },
+    { "id": "N06", "title": "Borrowings (security, terms, defaults)", "kind": "movement", "classes": ["borrowing"], "person": true, "applies": { "balance": ["borrowing"] } },
+    { "id": "N07", "title": "Share capital", "kind": "movement", "classes": ["share_capital"], "person": true, "applies": { "always": true } },
+    { "id": "N08", "title": "Other equity", "kind": "movement", "classes": ["reserves", "retained_earnings", "dividend", "drawings"], "applies": { "always": true } },
+    { "id": "N09", "title": "Revenue disaggregation (contract balances follow with revenue schedules)", "kind": "breakdown", "classes": ["revenue"], "applies": { "pl": ["revenue"], "standard": "IND_AS" } },
+    { "id": "N10", "title": "Employee benefits", "kind": "person", "applies": { "balance": ["provision"], "namePattern": "gratuity|leave" } },
+    { "id": "N11", "title": "Leases", "kind": "movement", "classes": ["lease_liability"], "subtypes": ["ROU"], "applies": { "balance": ["lease_liability"], "subtypes": ["ROU"] } },
+    { "id": "N12", "title": "Income taxes", "kind": "movement", "classes": ["deferred_tax_asset", "deferred_tax_liability"], "person": true, "applies": { "always": true } },
+    { "id": "N13", "title": "Other expenses", "kind": "breakdown", "classes": ["other_expense"], "threshold": true, "applies": { "pl": ["other_expense"] } },
+    { "id": "N14", "title": "Related party transactions", "kind": "person", "applies": { "given": true } },
+    { "id": "N15", "title": "Contingent liabilities and commitments", "kind": "person", "applies": { "always": true } },
+    { "id": "N16", "title": "Dues to micro and small enterprises (MSMED Act)", "kind": "msme", "person": true, "applies": { "msme": true } },
+    { "id": "N17", "title": "Corporate social responsibility", "kind": "person", "applies": { "csr": true } },
+    { "id": "N18", "title": "Additional regulatory information", "kind": "regulatory", "applies": { "always": true } },
+    { "id": "N19", "title": "Events after the reporting period", "kind": "person", "applies": { "always": true } }
+  ],
+  "questionnaire": [
+    { "id": "title_deeds", "label": "Title deeds of immovable property not held in the company's name" },
+    { "id": "revaluation", "label": "Revaluation of property, plant and equipment or intangible assets" },
+    { "id": "loans_to_promoters", "label": "Loans or advances to promoters, directors, KMPs and related parties" },
+    { "id": "benami", "label": "Proceedings for benami property" },
+    { "id": "wilful_defaulter", "label": "Declared a wilful defaulter by a bank or lender" },
+    { "id": "struck_off", "label": "Transactions with struck-off companies" },
+    { "id": "charge_registration", "label": "Charges or satisfaction yet to be registered" },
+    { "id": "layers", "label": "Compliance with the number of layers of companies" },
+    { "id": "schemes", "label": "Schemes of arrangement" },
+    { "id": "borrowed_funds", "label": "Use of borrowed funds and share premium (intermediaries)" },
+    { "id": "undisclosed_income", "label": "Undisclosed income surrendered in tax assessments" },
+    { "id": "crypto", "label": "Crypto currency or virtual currency held or traded" },
+    { "id": "dscr_roi", "label": "Debt service coverage ratio and return on investment (needs loan schedules and investment returns: give the values and reasons for changes above 25%)" }
+  ],
+  "ratios": {
+    "IN-S3-DIV2": [
+      { "id": "current_ratio", "label": "Current ratio", "num": "BS.A2.T", "den": "BS.L2.T" },
+      { "id": "debt_equity", "label": "Debt-equity ratio", "num": "BS.L1.a + BS.L2.a + BS.L1.b + BS.L2.b", "den": "BS.E1.T" },
+      { "id": "return_on_equity", "label": "Return on equity (%)", "num": "PL.XIII", "den": "BS.E1.T", "percent": true },
+      { "id": "inventory_turnover", "label": "Inventory turnover ratio", "num": "PL.IV.a + PL.IV.b + PL.IV.c", "den": "BS.A2.a" },
+      { "id": "receivables_turnover", "label": "Trade receivables turnover ratio", "num": "PL.I", "den": "BS.A1.h2 + BS.A2.b2" },
+      { "id": "payables_turnover", "label": "Trade payables turnover ratio", "num": "PL.IV.a + PL.IV.b + PL.IV.g", "den": "BS.L1.c + BS.L2.c1 + BS.L2.c2" },
+      { "id": "net_capital_turnover", "label": "Net capital turnover ratio", "num": "PL.I", "den": "BS.A2.T - BS.L2.T" },
+      { "id": "net_profit_ratio", "label": "Net profit ratio (%)", "num": "PL.XIII", "den": "PL.I", "percent": true },
+      { "id": "roce", "label": "Return on capital employed (%)", "num": "PL.VII + PL.IV.e", "den": "BS.E1.T + BS.L1.a + BS.L2.a + BS.L1.b + BS.L2.b + BS.L1.f", "percent": true }
+    ],
+    "IN-S3-DIV1": [
+      { "id": "current_ratio", "label": "Current ratio", "num": "BS1.A2.T", "den": "BS1.L2.T" },
+      { "id": "debt_equity", "label": "Debt-equity ratio", "num": "BS1.L1.a + BS1.L2.a", "den": "BS1.E1.T" },
+      { "id": "return_on_equity", "label": "Return on equity (%)", "num": "PL1.XI", "den": "BS1.E1.T", "percent": true },
+      { "id": "inventory_turnover", "label": "Inventory turnover ratio", "num": "PL1.IV.a + PL1.IV.b + PL1.IV.c", "den": "BS1.A2.b" },
+      { "id": "receivables_turnover", "label": "Trade receivables turnover ratio", "num": "PL1.I", "den": "BS1.A2.c" },
+      { "id": "payables_turnover", "label": "Trade payables turnover ratio", "num": "PL1.IV.a + PL1.IV.b + PL1.IV.g", "den": "BS1.L2.b1 + BS1.L2.b2" },
+      { "id": "net_capital_turnover", "label": "Net capital turnover ratio", "num": "PL1.I", "den": "BS1.A2.T - BS1.L2.T" },
+      { "id": "net_profit_ratio", "label": "Net profit ratio (%)", "num": "PL1.XI", "den": "PL1.I", "percent": true },
+      { "id": "roce", "label": "Return on capital employed (%)", "num": "PL1.IX + PL1.IV.e", "den": "BS1.E1.T + BS1.L1.a + BS1.L2.a + BS1.L1.b", "percent": true }
+    ]
+  }
+}

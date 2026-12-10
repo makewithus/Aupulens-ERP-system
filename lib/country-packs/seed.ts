@@ -13,7 +13,7 @@ import ClassificationRuleSet from "@/models/finance/ClassificationRuleSet";
 import CoaArchetype from "@/models/finance/CoaArchetype";
 import { CLASSIFICATION_RULES } from "@/lib/accounting/classes/classificationRules";
 import { IN_COA_PACK } from "@/lib/accounting/startingChart";
-import { listSoceTemplates, listTemplates } from "@/lib/accounting/statements/templates";
+import { listNoteTemplates, listSoceTemplates, listTemplates } from "@/lib/accounting/statements/templates";
 import { listBuiltInPacks } from "./builtIn";
 import { listBuiltInRateTables } from "./rateTables";
 
@@ -52,7 +52,7 @@ function desired(): Record<string, { model: SeedModel; docs: Desired[] }> {
     },
     statement_templates: {
       model: StatementTemplate,
-      docs: [...listTemplates(), ...listSoceTemplates()].map((t) => ({
+      docs: [...listTemplates(), ...listSoceTemplates(), ...listNoteTemplates()].map((t) => ({
         key: { templateId: t.templateId, version: t.version },
         doc: { templateId: t.templateId, version: t.version, packId: t.packId, layoutId: t.layoutId, statement: t.statement, definition: t as unknown as Record<string, unknown> },
       })),

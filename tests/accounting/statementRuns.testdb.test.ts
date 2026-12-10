@@ -23,10 +23,12 @@ import { applyStartingChart, inStartingChart } from "@/lib/accounting/startingCh
 import { createPostedJournalEntry } from "@/lib/accounting/posting";
 import { buildStatement } from "@/lib/accounting/statements/engine";
 import { decideMappingVersion, proposeMappingChange } from "@/lib/accounting/statements/mappingVersions";
-import { finalizeStatementRun, generateStatementRun, traceStatementLine } from "@/lib/accounting/statements/statementRuns";
+import { approveRunNote, finalizeStatementRun, generateStatementRun, traceStatementLine } from "@/lib/accounting/statements/statementRuns";
 import { POST as generatePOST } from "@/app/api/v1/statement-runs/route";
 import { POST as finalizePOST } from "@/app/api/v1/statement-runs/[id]/finalize/route";
 import { GET as traceGET } from "@/app/api/v1/statement-runs/[id]/lines/[lineId]/trace/route";
+import { POST as approvePOST } from "@/app/api/v1/statement-runs/[id]/notes/[noteId]/approve/route";
+import { listNoteTemplates } from "@/lib/accounting/statements/templates";
 
 const run = process.env.QA_RUN_DB_TESTS === "1";
 const TENANTS = ["t-s3-runs-flag", "t-s3-runs-legacy"];
@@ -147,10 +149,30 @@ describe.skipIf(!run)("statement_runs", () => {
     await fixtures[T].post("2026-07-01T06:00:00Z", fixtures[T].expense, fixtures[T].bank, 10);
     await expect(finalizeStatementRun({ tenantId: T, runId: String(stale._id), userId: A })).rejects.toMatchObject({ code: "STALE_RUN" });
 
-    const res = await generatePOST(json({ layoutId: "IN-S3-DIV2", ...PERIOD }));
+    // Notes (S3-V-010/015): without the person-given texts and answers, notes cannot be approved and FINAL is blocked.
+    const bare = (await (await generatePOST(json({ layoutId: "IN-S3-DIV2", ...PERIOD }))).json()).data;
+    await expect(approveRunNote({ tenantId: T, runId: String(bare._id), noteId: "N01", userId: A })).rejects.toMatchObject({ code: "NOTE_NEEDS_INPUT" });
+    await expect(finalizeStatementRun({ tenantId: T, runId: String(bare._id), userId: A })).rejects.toMatchObject({ code: "VALIDATION_BLOCKS_FINAL" });
+    const tpl = listNoteTemplates()[0];
+    const noteFacts = {
+      disclosures: Object.fromEntries(tpl.notes.filter((n) => n.id !== "N14").map((n) => [n.id, `Nil (${n.title}).`])),
+      questionnaire: Object.fromEntries(tpl.questionnaire.map((q) => [q.id, "Not applicable"])),
+    };
+    expect((await generatePOST(json({ layoutId: "IN-S3-DIV2", ...PERIOD, facts: { questionnaire: { nope: "x" } } }))).status).toBe(400);
+
+    const res = await generatePOST(json({ layoutId: "IN-S3-DIV2", ...PERIOD, facts: noteFacts }));
     expect(res.status).toBe(201);
-    const id = String((await res.json()).data._id);
+    const created = (await res.json()).data;
+    const id = String(created._id);
     const ctx = { params: Promise.resolve({ id }) };
+    expect(created.validations.find((x: any) => x.id === "S3-V-010").status).toBe("pass");
+    const applicable = created.notes.filter((n: any) => n.applicable).map((n: any) => n.noteId);
+    expect(applicable).toEqual(expect.arrayContaining(["N01", "N06", "N13", "N18", "N19"]));
+    expect(applicable).not.toContain("N14");
+    await expect(finalizeStatementRun({ tenantId: T, runId: id, userId: A })).rejects.toMatchObject({ code: "VALIDATION_BLOCKS_FINAL" });
+    for (const noteId of applicable) expect((await approvePOST(json({}), { params: Promise.resolve({ id, noteId }) })).status).toBe(200);
+    expect((await approvePOST(json({}), { params: Promise.resolve({ id, noteId: "N14" }) })).status).toBe(404);
+    expect((await StatementRun.findById(id).lean<any>()).validations.find((x: any) => x.id === "S3-V-015").status).toBe("pass");
     const fin = await finalizePOST(json({}), ctx);
     expect(fin.status).toBe(200);
     expect((await fin.json()).data).toMatchObject({ status: "FINAL", finalizedBy: A });

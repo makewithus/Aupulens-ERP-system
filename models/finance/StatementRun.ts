@@ -26,6 +26,24 @@ export type RunLine = {
   previous?: { amountMinor: number | null; presented: number | null; cells?: Record<string, number>; presentedCells?: Record<string, number> };
   accounts?: Array<{ accountId: string; code: string; name: string; classId: string | null; amountMinor: number; reclass?: string; partyIds?: string[] }>;
 };
+/** §62.1.6 note of a run (`statements/notes.ts`): ledger rows in exact paise, person text from the facts, approval by a person (S3-V-015). */
+export type RunNote = {
+  noteId: string;
+  title: string;
+  kind: string;
+  applicable: boolean;
+  /** A person must give text or answers in the run's facts before the note can be approved. */
+  needsInput: boolean;
+  text?: string | null;
+  columns?: string[];
+  rows?: Array<{ label: string; accountId?: string; values: Record<string, number> }>;
+  totalMinor?: number;
+  thresholdMinor?: number;
+  questionnaire?: Array<{ id: string; label: string; answer: string | null }>;
+  ratios?: Array<{ id: string; label: string; current: number | null; previous: number | null; changePercent: number | null; explanation: string | null }>;
+  approvedBy: string | null;
+  approvedAt: Date | null;
+};
 export type RunValidation = { id: string; status: "pass" | "fail" | "warn"; message: string; accountIds?: string[]; blocksFinal?: boolean };
 /** Reporting-date facts a person gives for a run (stored so regeneration is identical); `previous` is for the comparative column. */
 export type RunFactsBase = {
@@ -37,7 +55,15 @@ export type RunFactsBase = {
   weightedAverageShares?: number;
   dilutedWeightedAverageShares?: number;
 };
-export type RunFacts = RunFactsBase & { previous?: RunFactsBase };
+/** Notes facts (current year only): person-written note texts, questionnaire answers, ratio explanations, MSME and disputed parties. */
+export type RunNoteFacts = {
+  disclosures?: Record<string, string>;
+  questionnaire?: Record<string, string>;
+  ratioExplanations?: Record<string, string>;
+  msmePartyIds?: string[];
+  disputedPartyIds?: string[];
+};
+export type RunFacts = RunFactsBase & RunNoteFacts & { previous?: RunFactsBase };
 
 export interface IStatementRun extends Document {
   tenantId: string;
@@ -66,6 +92,7 @@ export interface IStatementRun extends Document {
   statements: Array<{ templateId: string; statement: "BS" | "PL" | "CF" | "SOCE"; columns?: Array<{ id: string; label: string }>; lines: RunLine[] }>;
   roundingLog: Array<{ templateId: string; column?: "previous"; totalLineId: string; leafLineId: string; adjustmentUnits: number }>;
   validations: RunValidation[];
+  notes: RunNote[];
   valuesHash: string;
   /** FAILED (AC-GT-D-03, spec VALIDATION_FAILED): a validation failed at generation; it can never be FINAL. */
   status: "DRAFT" | "FAILED" | "FINAL";
@@ -95,6 +122,7 @@ const StatementRunSchema = new Schema<IStatementRun>(
     statements: { type: Schema.Types.Mixed, required: true },
     roundingLog: { type: Schema.Types.Mixed, default: [] },
     validations: { type: Schema.Types.Mixed, default: [] },
+    notes: { type: Schema.Types.Mixed, default: [] },
     valuesHash: { type: String, required: true },
     status: { type: String, enum: ["DRAFT", "FAILED", "FINAL"], required: true, default: "DRAFT" },
     createdBy: { type: String, required: true },
