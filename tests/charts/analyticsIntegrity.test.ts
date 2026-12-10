@@ -191,7 +191,8 @@ describe("calendar presets and opt-in flow grouping (Phase 3 Batch 3.1, A-06)", 
 
   it("keeps grouping opt-in, and only on flow series (never balances)", () => {
     // Every screen that passes flowTimeframes, with the flow it groups. Add a screen here only after checking its series is a flow.
-    const FLOW_SCREENS = ["app/finance/analytics/page.tsx"]; // daily cash inflow, monthly revenue
+    // CH-06 (2026-12-10): /finance/analytics moved to AupulensChart on the metrics layer (server buckets), so no screen groups on the client today.
+    const FLOW_SCREENS: string[] = [];
     const users = [...walk(join(root, "app")), ...walk(join(root, "components"))]
       .map((f) => posix(f).slice(posix(root).length + 1))
       .filter((f) => !f.startsWith("components/charts/") && /\bflowTimeframes\b/.test(read(f)));

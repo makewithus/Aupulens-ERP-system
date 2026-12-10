@@ -59,6 +59,16 @@ export default function StatementPage() {
   const [formulaShown, setFormulaShown] = useState<Set<string>>(new Set());
   const [drill, setDrill] = useState<DrillLevel | null>(null);
 
+  // CH-06: a chart bar links here with ?from=&to= (its bucket), so the statement opens on that period.
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search);
+    const f = q.get("from");
+    const tt = q.get("to");
+    const day = /^\d{4}-\d{2}-\d{2}$/;
+    if (f && day.test(f)) setFrom(f);
+    if (tt && day.test(tt)) setTo(tt);
+  }, []);
+
   const query = useMemo(() => {
     const q = new URLSearchParams({ from: asAt ? fiscalYearStartDay(to) : from, to, columns });
     if (compare) q.set("compare", compare);

@@ -27,6 +27,7 @@ import { chartSeriesResponseSchema, type SeriesQuery } from "@/lib/analytics/met
 import { GET as seriesGET } from "@/app/api/analytics/v1/series/route";
 import { POST as batchPOST } from "@/app/api/analytics/v1/batch/route";
 import { makeRequest } from "../accounting/_helpers/routeTestUtils";
+import { plDrill } from "@/components/finance/charts/FinanceCharts";
 
 const run = process.env.QA_RUN_DB_TESTS === "1";
 const TF = "t-ch01-flagged"; // cut over (D13): reads journal_lines
@@ -178,6 +179,28 @@ describe.skipIf(!run)("CH-01..03 metrics service (ledger tie-out, D13 parity, IS
     await computeSeries(TF, [q("fin.revenue"), q("fin.expense"), q("fin.net_income"), q("fin.cash_balance"), q("fin.cash_flow"), q("fin.current_ratio"), q("fin.quick_ratio"), q("fin.opex_by_account")]);
     expect(spies.reduce((a, s) => a + s.mock.calls.length, 0)).toBe(2);
     spies.forEach((s) => s.mockRestore());
+  });
+
+  it("CH-06 (AC-CH-06a/b): the Finance home batch for November 2026 equals the P&L and BS; a revenue bar's drill link opens a P&L whose total income is the bar", async () => {
+    const home = (metric: SeriesQuery["metric"]) => q(metric, { from: "2025-12-01", to: "2026-11-30", compare: "prev_period" });
+    for (const T of [TF, TU]) {
+      const [rev, exp, net, cash] = await computeSeries(T, [home("fin.revenue"), home("fin.expense"), home("fin.net_income"), home("fin.cash_balance")]);
+      const [nov, oct, bsNov] = await Promise.all([
+        buildStatement({ tenantId: T, type: "pl", from: "2026-11-01", to: "2026-11-30" }),
+        buildStatement({ tenantId: T, type: "pl", from: "2026-10-01", to: "2026-10-31" }),
+        buildStatement({ tenantId: T, type: "bs", from: "2026-04-01", to: "2026-11-30" }),
+      ]);
+      const cell = (s: any, id: string) => s.rows.find((r: any) => r.id === id)?.cells[0].amountMinor ?? 0;
+      const kpi = (r: any) => r.buckets.at(-1);
+      expect([minor(kpi(rev).value), minor(kpi(rev).compare), kpi(rev).compareStart]).toEqual([cell(nov, "pl.total_income"), cell(oct, "pl.total_income"), "2026-10-01"]);
+      expect(minor(kpi(exp).value)).toBe(cell(nov, "pl.total_expenses"));
+      expect(minor(kpi(net).value)).toBe(cell(nov, "pl.profit_for_the_period"));
+      expect(minor(kpi(cash).value)).toBe(cell(bsNov, "bs.line.cash_and_cash_equivalents"));
+      // AC-CH-06b: the drill link carries the bar's own dates.
+      const url = new URL(plDrill(kpi(rev)), "http://x");
+      const drilled = await buildStatement({ tenantId: T, type: "pl", from: url.searchParams.get("from")!, to: url.searchParams.get("to")! });
+      expect(minor(kpi(rev).value)).toBe(cell(drilled, "pl.total_income"));
+    }
   });
 
   it("routes: 401 without a session, 403 without a finance role, 400 unknown metric or bad range, 501 planned metric; tenant comes from the session", async () => {

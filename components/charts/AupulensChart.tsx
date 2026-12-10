@@ -27,7 +27,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
 import { formatMetricValue, NO_VALUE, percentChange } from "@/lib/format/money";
 import { formatBucketLabel, formatBucketRange } from "@/lib/format/date";
-import type { Bucket, ChartSeriesResponse } from "@/lib/analytics/metrics/contract";
+import { OTHER_MEMBER, type Bucket, type ChartSeriesResponse } from "@/lib/analytics/metrics/contract";
 
 export type ChartKind = "line" | "area" | "bar" | "grouped_bar" | "stacked_bar" | "bar_line" | "donut" | "ageing_bar" | "waterfall";
 
@@ -252,11 +252,11 @@ export function AupulensChart(props: AupulensChartProps) {
         {legend}
       </PieChart>
     );
-  } else if (kind === "donut") {
-    // Too many slices or too narrow: a sorted bar of the totals (§63.5).
+  } else if (kind === "donut" || (kind === "bar" && rows.length === 1 && list.length === 1 && Boolean(list[0].buckets[0]?.series))) {
+    // Shares of one period as a bar, or a donut with too many slices / too little width: a sorted bar of the totals (§63.5).
     const sorted = keys
       .map((k) => ({ label: k.name, value: rows.reduce((a, r) => a + Number(r[k.key] ?? 0), 0) }))
-      .sort((a, b) => b.value - a.value);
+      .sort((a, b) => Number(a.label === OTHER_MEMBER) - Number(b.label === OTHER_MEMBER) || b.value - a.value);
     plot = (
       <ComposedChart data={sorted} layout="vertical" margin={{ top: 8, right: 12, bottom: 4, left: 4 }}>
         <CartesianGrid stroke={GRID} horizontal={false} />

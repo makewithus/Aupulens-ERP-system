@@ -26,19 +26,13 @@ import {
   TableRow,
   TableCell,
 } from "@/components/ui/table";
-import { StatsRowSkeleton } from "@/components/ui/loading-skeletons";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import {
-  TrendingUp,
-  DollarSign,
-  Wallet,
   Receipt,
   CreditCard,
-  Activity,
   FileText,
   Undo2,
-  Users,
   Scale,
   RefreshCw,
   Plus,
@@ -46,15 +40,14 @@ import {
   ArrowRight,
   BarChart3,
 } from "lucide-react";
-import { StatCard as FinanceStatCard } from "@/components/finance/StatCard";
 import {
   getWorkingCapitalBadge,
   getCashRunwayBadge,
   getOperatingMarginBadge,
 } from "@/lib/finance/solvencyBadges";
 
-const AnalyticsExplorerChart = dynamic(
-  () => import("@/components/charts/AnalyticsExplorerChart").then((m) => m.AnalyticsExplorerChart),
+const FinanceHomeCharts = dynamic(
+  () => import("@/components/finance/charts/FinanceCharts").then((m) => m.FinanceHomeCharts),
   { ssr: false, loading: () => <Skeleton className="h-[640px] w-full rounded-none" /> },
 );
 
@@ -310,59 +303,7 @@ export default function FinanceSummaryPage() {
           </div>
         )}
 
-        {/* ── 2. TOP 4 CORE KPI STAT CARDS (UI Kit Stat Cards Row) ── */}
-        {isLoading ? (
-          <StatsRowSkeleton count={4} />
-        ) : summary ? (
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4 items-stretch">
-            <FinanceStatCard
-              title="Revenue (30D)"
-              value={formatCurrency(summary.revenue.current)}
-              icon={DollarSign}
-              change={{
-                value: `${summary.revenue.change >= 0 ? "+" : ""}${summary.revenue.change.toFixed(1)}%`,
-                isPositive: summary.revenue.change >= 0,
-              }}
-              accentColor="success"
-              className="chart-animate-in chart-delay-1"
-            />
-            <FinanceStatCard
-              title="Operating Expenses"
-              value={formatCurrency(summary.expenses.current)}
-              icon={CreditCard}
-              change={{
-                value: `${summary.expenses.change >= 0 ? "+" : ""}${summary.expenses.change.toFixed(1)}%`,
-                isPositive: summary.expenses.change <= 0,
-              }}
-              accentColor="destructive"
-              className="chart-animate-in chart-delay-2"
-            />
-            <FinanceStatCard
-              title="Net Operating Income"
-              value={formatCurrency(summary.netIncome.current)}
-              icon={Wallet}
-              change={{
-                value: `${summary.netIncome.change >= 0 ? "+" : ""}${summary.netIncome.change.toFixed(1)}%`,
-                isPositive: summary.netIncome.change >= 0,
-              }}
-              accentColor="warning"
-              className="chart-animate-in chart-delay-3"
-            />
-            <FinanceStatCard
-              title="Operating Cash Flow"
-              value={formatCurrency(summary.cashFlow.current)}
-              icon={Activity}
-              change={{
-                value: `${summary.cashFlow.change >= 0 ? "+" : ""}${summary.cashFlow.change.toFixed(1)}%`,
-                isPositive: summary.cashFlow.change >= 0,
-              }}
-              accentColor="primary"
-              className="chart-animate-in chart-delay-4"
-            />
-          </div>
-        ) : null}
-
-        {/* ── 3. VISUAL TELEMETRY & ANALYTICS EXPLORER ── */}
+        {/* ── 2–3. KPIs AND CHARTS (CH-06): ledger metrics that equal the P&L and balance sheet ── */}
         <div className="space-y-3 font-mono">
           <div className="border-b border-border pb-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
@@ -370,29 +311,22 @@ export default function FinanceSummaryPage() {
                 Charts &amp; Analytics
               </p>
               <h2 className="mt-1 font-sans text-2xl tracking-[-0.05em] text-foreground">
-                Consolidated Run-Rate &amp; Cash Velocity
+                This month vs last month
               </h2>
               <p className="mt-1 font-mono text-[13px] text-muted-foreground">
-                Interactive historical explorer. Scroll to zoom, drag to pan, use the navigator strip to jump through history.
+                Posted figures, IST calendar months; every number equals its statement line. Click a bar to open the P&amp;L for that month.
               </p>
             </div>
             <div className="flex items-center gap-2">
               <Button asChild variant="outline" size="sm">
                 <Link href="/finance/analytics">
-                  Full Analytics Explorer
+                  Full analytics
                   <ArrowRight className="ml-1.5 h-4 w-4" />
                 </Link>
               </Button>
             </div>
           </div>
-
-          <AnalyticsExplorerChart
-            defaultType="area"
-            data={summary?.revenueTimeline}
-            metricLabel="Financial Inflow"
-            loading={isLoading && !summary}
-            error={error}
-          />
+          <FinanceHomeCharts />
         </div>
 
         {/* ── 5. SOLVENCY, LIQUIDITY & CAPITAL HEALTH MATRIX ── */}
@@ -406,7 +340,7 @@ export default function FinanceSummaryPage() {
             </span>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
             {/* Working Capital */}
             {(() => {
               const wcBadge = getWorkingCapitalBadge(summary?.matrices?.workingCapital);
@@ -428,34 +362,6 @@ export default function FinanceSummaryPage() {
                 </div>
               );
             })()}
-
-            {/* Current Ratio */}
-            <div className="border border-border bg-card p-5 chart-animate-in chart-delay-2">
-              <div className="flex justify-between items-start">
-                <span className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
-                  Current Liquidity Ratio
-                </span>
-                <span className="h-2 w-2 rounded-full bg-(--accent-blue)" />
-              </div>
-              <div className={cn("mt-3 font-mono text-2xl font-medium tabular-nums", summary?.matrices?.currentRatio == null ? "text-muted-foreground" : "text-(--accent-blue)")}>
-                {summary?.matrices?.currentRatio == null ? "No data" : `${summary.matrices.currentRatio.toFixed(2)}x`}
-              </div>
-              <div className="mt-3 flex items-center justify-between text-xs text-muted-foreground">
-                <span>Benchmark: &gt; 1.50x</span>
-                <Badge
-                  variant="outline"
-                  className={
-                    summary?.matrices?.currentRatio == null
-                      ? "border-border text-muted-foreground"
-                      : summary.matrices.currentRatio >= 1.5
-                        ? "border-(--positive)/40 text-(--positive)"
-                        : "border-(--warning)/40 text-(--warning)"
-                  }
-                >
-                  {summary?.matrices?.currentRatio == null ? "No data" : summary.matrices.currentRatio >= 1.5 ? "Healthy" : "Watch"}
-                </Badge>
-              </div>
-            </div>
 
             {/* Cash Runway */}
             {(() => {
