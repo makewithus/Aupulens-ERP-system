@@ -11,5 +11,14 @@ export const LEGACY_FINANCE_REDIRECTS: Array<{ source: string; destination: stri
   { source: "/finance/accounting/trial-balance", destination: "/finance/accounting/statements/tb" },
 ];
 
+/**
+ * INT-14 (PRD §64.12): the old payment-gateway settings and CRM integration pages fold into Aupulens Connect.
+ * Read by next.config.ts with the finance list; temporary (307) like those.
+ */
+export const LEGACY_CONNECT_REDIRECTS: Array<{ source: string; destination: string }> = [
+  { source: "/sales/payments/online-payment-settings", destination: "/integrations" },
+  { source: "/crm/integrations", destination: "/integrations" },
+];
+
 /** Where Finance opens from the top bar (§67.6: Today, not the chart). */
 export const FINANCE_LANDING = "/finance/today";
