@@ -21,6 +21,9 @@ import SaleOrder from "@/models/sales/SaleOrder";
 import { SalesInvoice } from "@/models/sales/SalesInvoice";
 import JournalEntry from "@/models/finance/JournalEntry";
 import { convertQuoteToInvoice } from "@/lib/sales/quoteInvoice";
+import Account from "@/models/finance/Account";
+import AccountRole from "@/models/finance/AccountRole";
+import { applyStartingChart, inStartingChart } from "@/lib/accounting/startingChart";
 
 const TENANT_A = "tenant-crm-workflow-a";
 const TENANT_B = "tenant-crm-workflow-b";
@@ -63,6 +66,8 @@ describe("Comprehensive CRM Workflow Regression Suite (Priority 5)", () => {
       SaleOrder.deleteMany({ tenantId: { $in: [TENANT_A, TENANT_B] } }),
       SalesInvoice.deleteMany({ tenantId: { $in: [TENANT_A, TENANT_B] } }),
       JournalEntry.deleteMany({ tenantId: { $in: [TENANT_A, TENANT_B] } }),
+      Account.deleteMany({ tenantId: { $in: [TENANT_A, TENANT_B] } }),
+      AccountRole.deleteMany({ tenantId: { $in: [TENANT_A, TENANT_B] } }),
     ]);
   });
 
@@ -258,6 +263,8 @@ describe("Comprehensive CRM Workflow Regression Suite (Priority 5)", () => {
 
   // 6 & 7. Accepted Sales quotation conversion to order, invoice, and journal entry
   it("Workflow 6 & 7: Quote conversion, journal posting, and retry idempotency", async () => {
+    // F25: posting resolves accounts by role (ACC-02/COA-05b), so the tenant needs a seeded chart.
+    await applyStartingChart({ tenantId: TENANT_A, createdBy: USER_A_STR, rows: inStartingChart(["trading"]) });
     const cust = await Customer.create({
       tenantId: TENANT_A,
       header: { name: "Star Labs", displayName: "Star Labs" },
