@@ -77,7 +77,7 @@ describe.skipIf(!run)("statement_runs", () => {
 
   it.each(TENANTS)("%s: Division II run fills the template, passes S3-V-001/002/005 and matches the ACC-12 engine", async (T) => {
     const r = await generateStatementRun({ tenantId: T, layoutId: "IN-S3-DIV2", ...PERIOD, userId: A });
-    expect(r).toMatchObject({ status: "DRAFT", unit: "lakhs", mappingVersion: 0, packId: "IN", statutory: true, templates: [{ templateId: "IN-S3-DIV2-BS", version: 1 }, { templateId: "IN-S3-DIV2-PL", version: 1 }] });
+    expect(r).toMatchObject({ status: "DRAFT", unit: "lakhs", mappingVersion: 0, packId: "IN", statutory: true, templates: [{ templateId: "IN-S3-DIV2-BS", version: 2 }, { templateId: "IN-S3-DIV2-PL", version: 1 }] });
     expect(["S3-V-001", "S3-V-002", "S3-V-005"].map((id) => v(r, id))).toEqual(["pass", "pass", "pass"]);
     expect(line(r, "BS.A.T").amountMinor).toBe(2_566_717);
     expect(line(r, "BS.EL.T").amountMinor).toBe(2_566_717);
@@ -148,5 +148,36 @@ describe.skipIf(!run)("statement_runs", () => {
     expect((await finalizePOST(json({}), ctx)).status).toBe(409);
     expect((await traceGET(json({}), { params: Promise.resolve({ id, lineId: "BS.A.T" }) })).status).toBe(200);
     expect((await traceGET(json({}), { params: Promise.resolve({ id: "x", lineId: "BS.A.T" }) })).status).toBe(404);
+  });
+
+  it("AC-COA-AD-03 on the ledger: a vendor's debit balance shows under other current assets; maturity facts; COA-AD-V04 blocks FINAL until explained", async () => {
+    const T = TENANTS[0];
+    const f = fixtures[T];
+    const find = async (classes: string[]) => String((await Account.findOne({ tenantId: T, accountClass: { $in: classes } }).sort({ code: 1 }).lean<any>())._id);
+    const ap = await find(["trade_payable"]);
+    const asset = await find(["prepaid", "tax_input", "advance_to_supplier", "other_receivable"]);
+    const v1 = new mongoose.Types.ObjectId().toString();
+    const v2 = new mongoose.Types.ObjectId().toString();
+    const postLines = (date: string, lines: any[]) => createPostedJournalEntry({ tenantId: T, origin: "manual", voucherType: "journal", createdBy: A, header: { journalType: "general", date: new Date(date) }, lineIds: lines } as any, null, { emitEvent: false });
+    await postLines("2026-08-01T06:00:00Z", [{ accountId: f.expense, debit: 1_000, credit: 0 }, { accountId: ap, debit: 0, credit: 1_000, partnerId: v1 }]);
+    await postLines("2026-08-02T06:00:00Z", [{ accountId: ap, debit: 300, credit: 0, partnerId: v2 }, { accountId: f.bank, debit: 0, credit: 300 }]);
+
+    const r = await generateStatementRun({ tenantId: T, layoutId: "IN-S3-DIV2", ...PERIOD, facts: { currentPortions: { [f.borrowing]: 5_000_00 } }, userId: A });
+    expect(line(r, "BS.L2.c2").amountMinor).toBe(1_000_00);
+    expect(line(r, "BS.A2.d").accounts.find((a: any) => a.reclass)).toMatchObject({ accountId: ap, amountMinor: 300_00, partyIds: [v2] });
+    // The borrowing sits on the current leaf by the approved mapping version; the facts move the non-current part back.
+    expect([line(r, "BS.L1.a").amountMinor, line(r, "BS.L2.a").amountMinor]).toEqual([2_000_000, 500_000]);
+    expect([v(r, "S3-V-002"), v(r, "COA-AD-V04"), v(r, "MATURITY-SPLIT")]).toEqual(["pass", "pass", undefined]);
+    expect(r.facts).toEqual({ currentPortions: { [f.borrowing]: 5_000_00 } });
+
+    vi.mocked(auth).mockResolvedValue({ user: { id: A, tenantId: T, role: "finance" } } as never);
+    expect((await generatePOST(json({ layoutId: "IN-S3-DIV2", ...PERIOD, facts: { currentPortions: { [f.borrowing]: -1 } } }))).status).toBe(400);
+
+    await postLines("2026-08-03T06:00:00Z", [{ accountId: f.expense, debit: 10, credit: 0 }, { accountId: asset, debit: 0, credit: 10 }]);
+    const flagged = await generateStatementRun({ tenantId: T, layoutId: "IN-S3-DIV2", ...PERIOD, userId: A });
+    expect(flagged.validations.find((x) => x.id === "COA-AD-V04")).toMatchObject({ status: "warn", blocksFinal: true, accountIds: [asset] });
+    await expect(finalizeStatementRun({ tenantId: T, runId: String(flagged._id), userId: A })).rejects.toMatchObject({ code: "VALIDATION_BLOCKS_FINAL" });
+    const explained = await generateStatementRun({ tenantId: T, layoutId: "IN-S3-DIV2", ...PERIOD, facts: { explanations: { [asset]: "Refund due from vendor, booked in error; reversal in April" } }, userId: A });
+    expect(v(explained, "COA-AD-V04")).toBe("pass");
   });
 });

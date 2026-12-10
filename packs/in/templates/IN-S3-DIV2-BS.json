@@ -1,6 +1,6 @@
 {
  "templateId": "IN-S3-DIV2-BS",
- "version": 1,
+ "version": 2,
  "packId": "IN",
  "layoutId": "IN-S3-DIV2",
  "statement": "BS",
@@ -331,6 +331,17 @@
    ]
   },
   {
+   "line_id": "BS.A2.S",
+   "label": "Suspense, debit balance (must be cleared)",
+   "parent": "BS.A2",
+   "kind": "LEAF",
+   "level": 2,
+   "sign": "natural",
+   "applicability": [
+    "DIV2"
+   ]
+  },
+  {
    "line_id": "BS.A2.T",
    "label": "Total current assets",
    "parent": "BS.A2",
@@ -448,6 +459,8 @@
    "applicability": [
     "DIV2"
    ],
+   "term": "NON_CURRENT",
+   "maturityPair": "BS.L2.a",
    "classes": [
     "borrowing"
    ]
@@ -462,6 +475,8 @@
    "applicability": [
     "DIV2"
    ],
+   "term": "NON_CURRENT",
+   "maturityPair": "BS.L2.b",
    "classes": [
     "lease_liability"
    ]
@@ -497,7 +512,9 @@
    "level": 2,
    "applicability": [
     "DIV2"
-   ]
+   ],
+   "term": "NON_CURRENT",
+   "maturityPair": "BS.L2.f"
   },
   {
    "line_id": "BS.L1.f",
@@ -554,7 +571,9 @@
    "level": 2,
    "applicability": [
     "DIV2"
-   ]
+   ],
+   "term": "CURRENT",
+   "maturityPair": "BS.L1.a"
   },
   {
    "line_id": "BS.L2.b",
@@ -565,7 +584,9 @@
    "level": 2,
    "applicability": [
     "DIV2"
-   ]
+   ],
+   "term": "CURRENT",
+   "maturityPair": "BS.L1.b"
   },
   {
    "line_id": "BS.L2.c1",
@@ -630,6 +651,8 @@
    "applicability": [
     "DIV2"
    ],
+   "term": "CURRENT",
+   "maturityPair": "BS.L1.e",
    "classes": [
     "provision"
    ]
@@ -680,6 +703,39 @@
    "applicability": [
     "DIV2"
    ]
+  }
+ ],
+ "wrongSide": [
+  {
+   "classes": [
+    "trade_payable"
+   ],
+   "perParty": true,
+   "to": "BS.A2.d",
+   "reason": "Vendor debit balances (advances) shown as other current assets"
+  },
+  {
+   "classes": [
+    "trade_receivable"
+   ],
+   "perParty": true,
+   "to": "BS.L2.e",
+   "reason": "Customer credit balances (advances) shown as other current liabilities"
+  },
+  {
+   "classes": [
+    "bank",
+    "cash"
+   ],
+   "to": "BS.L2.a",
+   "reason": "Overdrawn bank shown as current borrowings"
+  },
+  {
+   "classes": [
+    "suspense"
+   ],
+   "to": "BS.A2.S",
+   "reason": "Debit suspense shown as a current asset until cleared"
   }
  ]
 }

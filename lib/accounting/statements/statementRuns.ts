@@ -4,11 +4,11 @@
  * validations S3-V-001 (unmapped accounts), S3-V-002 (balance sheet balances) and S3-V-005 (cash flow
  * ties, from the ACC-12 cash flow). DRAFT on demand (agents may generate); FINAL only through the
  * finalize route by a person, with no failed validation and an unchanged ledger.
- * Not yet: wrong-side reclassification (§62.5.3 step 3, AC-COA-AD-03), comparatives, SOCE/CF
- * templates, notes, S3-V-004/006+ (later §62 tickets).
+ * Reporting-date reclassifications (§62.5.3 step 3, AC-COA-AD-03; `reclassify.ts`) use the run's facts:
+ * current portions for split-by-maturity leaves, explanations for wrong-side balances (COA-AD-V04).
  */
 import crypto from "node:crypto";
-import StatementRun, { STATEMENT_RUN_UNITS, type IStatementRun, type RunLine, type RunValidation, type StatementRunUnit } from "@/models/finance/StatementRun";
+import StatementRun, { STATEMENT_RUN_UNITS, type IStatementRun, type RunFacts, type RunFactsBase, type RunLine, type RunValidation, type StatementRunUnit } from "@/models/finance/StatementRun";
 import { IND_AS_ONLY_CLASSES } from "@/lib/accounting/classes/registry";
 import { getPack } from "@/lib/country-packs";
 import { isLedgerV2Reports } from "@/lib/accounting/ledgerCutover";
@@ -16,8 +16,61 @@ import { buildRows, ledgerRevision } from "./engine";
 import { assertLayout, overridesInForce, tenantEntityId } from "./mappingVersions";
 import { isDay } from "./periods";
 import { DEFAULT_RUN_UNIT, presentLines, UNIT_STEPS } from "./rounding";
-import { Schedule3Error, loadScheduleInputs } from "./scheduleInputs";
+import { reportingReclassifications, type ReclassResult } from "./reclassify";
+import { Schedule3Error, loadPartyBalances, loadScheduleInputs } from "./scheduleInputs";
 import { fillTemplate, templatesForLayout, type FillResult } from "./templates";
+
+const OBJECT_ID = /^[a-f0-9]{24}$/i;
+
+function parseFactsBase(raw: unknown, path: string): RunFactsBase {
+  if (raw === undefined || raw === null) return {};
+  if (typeof raw !== "object" || Array.isArray(raw)) throw new Schedule3Error("INVALID_FACTS", 400, `${path} must be an object.`);
+  const r = raw as Record<string, unknown>;
+  const out: RunFactsBase = {};
+  const byAccount = <T>(key: string, check: (v: unknown) => v is T, what: string): Record<string, T> | undefined => {
+    if (r[key] === undefined) return undefined;
+    if (typeof r[key] !== "object" || r[key] === null || Array.isArray(r[key])) throw new Schedule3Error("INVALID_FACTS", 400, `${path}.${key} must map account ids to ${what}.`);
+    const entries = Object.entries(r[key] as Record<string, unknown>);
+    for (const [id, v] of entries) {
+      if (!OBJECT_ID.test(id) || !check(v)) throw new Schedule3Error("INVALID_FACTS", 400, `${path}.${key}.${id} must be ${what} for an account id.`);
+    }
+    return Object.fromEntries(entries.sort(([a], [b]) => a.localeCompare(b))) as Record<string, T>;
+  };
+  const portions = byAccount("currentPortions", (v): v is number => Number.isSafeInteger(v) && (v as number) >= 0, "a whole number of paise, 0 or more");
+  if (portions) out.currentPortions = portions;
+  const explanations = byAccount("explanations", (v): v is string => typeof v === "string" && v.trim().length > 0 && v.length <= 500, "a reason of 1 to 500 characters");
+  if (explanations) out.explanations = explanations;
+  for (const key of ["weightedAverageShares", "dilutedWeightedAverageShares"] as const) {
+    if (r[key] === undefined) continue;
+    if (!Number.isSafeInteger(r[key]) || (r[key] as number) <= 0) throw new Schedule3Error("INVALID_FACTS", 400, `${path}.${key} must be a whole number of shares above 0.`);
+    out[key] = r[key] as number;
+  }
+  return out;
+}
+
+/** Validates the person-given reporting facts of a run (trust boundary: request body). */
+export function parseRunFacts(raw: unknown): RunFacts {
+  const facts: RunFacts = parseFactsBase(raw, "facts");
+  const previous = parseFactsBase((raw as Record<string, unknown> | null | undefined)?.previous, "facts.previous");
+  if (Object.keys(previous).length) facts.previous = previous;
+  return facts;
+}
+
+function reclassValidations(r: ReclassResult): RunValidation[] {
+  const out: RunValidation[] = [];
+  if (r.unexplained.length) {
+    out.push({ id: "COA-AD-V04", status: "warn", blocksFinal: true, message: `${r.unexplained.length} asset or liability account(s) are on the wrong side of their normal balance with no explanation; correct them or explain them before FINAL.`, accountIds: r.unexplained });
+  } else {
+    const n = r.reclassified.length;
+    out.push({ id: "COA-AD-V04", status: "pass", message: n || r.explained.length ? `${n} wrong-side balance(s) reclassified to the other side, ${r.explained.length} explained.` : "No balance is on the wrong side of its normal balance.", ...(n ? { accountIds: r.reclassified.map((x) => x.accountId) } : {}) });
+  }
+  if (r.maturityInvalid.length) {
+    out.push({ id: "MATURITY-SPLIT", status: "fail", message: "A current portion is larger than the balance or names an account that is not split by maturity.", accountIds: r.maturityInvalid });
+  } else if (r.maturityMissing.length) {
+    out.push({ id: "MATURITY-SPLIT", status: "warn", message: `${r.maturityMissing.length} borrowing, lease or provision balance(s) have no current portion; shown on their default side.`, accountIds: r.maturityMissing });
+  }
+  return out;
+}
 
 const LAYOUT_STANDARD: Record<string, string> = { "IN-S3-DIV2": "IND_AS", "IN-S3-DIV1": "IGAAP" };
 
@@ -43,12 +96,13 @@ function validationsFor(layoutId: string, bs: FillResult, pl: FillResult, cfErro
   return out;
 }
 
-export async function generateStatementRun(input: { tenantId: string; layoutId: string; from: string; to: string; unit?: string; userId: string }): Promise<IStatementRun> {
+export async function generateStatementRun(input: { tenantId: string; layoutId: string; from: string; to: string; unit?: string; facts?: unknown; userId: string }): Promise<IStatementRun> {
   const { tenantId, from, to, userId } = input;
   const layoutId = assertLayout(input.layoutId);
   if (!isDay(from) || !isDay(to) || from > to) throw new Schedule3Error("INVALID_PERIOD", 400, "from and to must be dates as YYYY-MM-DD, from not after to.");
   const unit = (input.unit ?? DEFAULT_RUN_UNIT) as StatementRunUnit;
   if (!STATEMENT_RUN_UNITS.includes(unit)) throw new Schedule3Error("INVALID_UNIT", 400, `unit must be one of ${STATEMENT_RUN_UNITS.join(", ")}.`);
+  const facts = parseRunFacts(input.facts);
 
   const templates = templatesForLayout(layoutId);
   const resolved = await getPack(tenantId);
@@ -59,7 +113,10 @@ export async function generateStatementRun(input: { tenantId: string; layoutId: 
 
   // shortcut: reads are separate queries, not one readConcern-snapshot session; the stored ledger revision lets finalize refuse a run whose ledger changed. Upgrade with the §37A snapshot reader.
   const [mapping, inputs] = await Promise.all([overridesInForce(tenantId, layoutId, to), loadScheduleInputs(tenantId, { from, to })]);
-  const bs = fillTemplate({ template: templates.BS, placements: inputs.placements, balances: inputs.bs, overrides: mapping.overrides });
+  const perPartyClasses = new Set((templates.BS.wrongSide ?? []).filter((r) => r.perParty).flatMap((r) => r.classes));
+  const partyBalances = await loadPartyBalances(tenantId, inputs.placements.filter((p) => p.classId && perPartyClasses.has(p.classId) && inputs.bs.get(p.accountId)).map((p) => p.accountId), to);
+  const reclass = reportingReclassifications({ template: templates.BS, placements: inputs.placements, balances: inputs.bs, overrides: mapping.overrides, partyBalances, currentPortions: facts.currentPortions, explanations: facts.explanations });
+  const bs = fillTemplate({ template: templates.BS, placements: inputs.placements, balances: inputs.bs, overrides: mapping.overrides, splits: reclass.splits });
   const pl = fillTemplate({ template: templates.PL, placements: inputs.placements, balances: inputs.pl, overrides: mapping.overrides });
   const cfErrors = buildRows("cf", inputs.placements, [inputs.cfData], ["run"]).validations.filter((v) => v.code === "CF_NOT_RECONCILED").map((v) => v.message);
 
@@ -76,7 +133,7 @@ export async function generateStatementRun(input: { tenantId: string; layoutId: 
     }));
     return { templateId: template.templateId, statement: template.statement, lines };
   });
-  const validations = validationsFor(layoutId, bs, pl, cfErrors);
+  const validations = [...validationsFor(layoutId, bs, pl, cfErrors), ...reclassValidations(reclass)];
   const valuesHash = crypto.createHash("sha256").update(JSON.stringify({ statements, validations, roundingLog })).digest("hex");
 
   const doc = await StatementRun.create({
@@ -91,6 +148,7 @@ export async function generateStatementRun(input: { tenantId: string; layoutId: 
     templates: [templates.BS, templates.PL].map((t) => ({ templateId: t.templateId, version: t.version })),
     mappingVersion: mapping.version,
     unit,
+    facts,
     ledgerRevision: inputs.ledgerRevision,
     source: inputs.source,
     statements,
@@ -124,6 +182,8 @@ export async function finalizeStatementRun(input: { tenantId: string; runId: str
   if (run.status === "FINAL") throw new Schedule3Error("ALREADY_FINAL", 409, "This statement run is already FINAL.");
   const failed = run.validations.filter((v) => v.status === "fail").map((v) => v.id);
   if (failed.length) throw new Schedule3Error("VALIDATION_FAILED", 422, `Fix ${failed.join(", ")} and generate again before marking FINAL.`);
+  const blocking = run.validations.filter((v) => v.blocksFinal).map((v) => v.id);
+  if (blocking.length) throw new Schedule3Error("VALIDATION_BLOCKS_FINAL", 422, `${blocking.join(", ")} must be resolved (or explained in the run's facts) before marking FINAL.`);
   const now = await ledgerRevision(input.tenantId, await isLedgerV2Reports(input.tenantId));
   if (now !== run.ledgerRevision) throw new Schedule3Error("STALE_RUN", 409, "The ledger changed after this run was generated; generate it again.");
   const updated = await StatementRun.findOneAndUpdate(

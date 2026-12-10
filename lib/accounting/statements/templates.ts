@@ -37,7 +37,12 @@ export type TemplateLine = {
   unmapped?: boolean;
   /** Shown but outside every total (Division I memo of Ind AS-only items). */
   memo?: boolean;
+  /** BS LEAF split by maturity at the reporting date: its side and the leaf that takes the other part. */
+  term?: "CURRENT" | "NON_CURRENT";
+  maturityPair?: string;
 };
+/** BS: balances of these classes on the wrong side of their normal balance go to `to` (per party when `perParty`). */
+export type WrongSideRule = { classes: AccountClassId[]; perParty?: boolean; to: string; reason: string };
 export type StatementTemplate = {
   templateId: string;
   version: number;
@@ -46,6 +51,7 @@ export type StatementTemplate = {
   statement: "BS" | "PL";
   verify: boolean;
   source: string;
+  wrongSide?: WrongSideRule[];
   generatedFrom: string;
   lines: TemplateLine[];
 };
@@ -92,7 +98,7 @@ export function leafFor(template: StatementTemplate, p: Placement, override?: st
   return leaves.find((l) => l.classes?.includes(p.classId!))?.line_id ?? null;
 }
 
-export type LineAccount = { accountId: string; code: string; name: string; classId: AccountClassId | null; amountMinor: number };
+export type LineAccount = { accountId: string; code: string; name: string; classId: AccountClassId | null; amountMinor: number; reclass?: string; partyIds?: string[] };
 export type FilledLine = TemplateLine & { amountMinor: number | null; accounts?: LineAccount[] };
 export type FillResult = {
   lines: FilledLine[];
@@ -145,8 +151,10 @@ export function fillTemplate(input: {
   placements: Placement[];
   balances: ReadonlyMap<string, number>;
   overrides?: ReadonlyMap<string, string>;
+  /** Reporting-date reclassifications (`reclassify.ts`): parts of a balance shown on other leaves. */
+  splits?: ReadonlyMap<string, ReadonlyArray<{ lineId: string; amountMinor: number; reason: string; partyIds?: string[] }>>;
 }): FillResult {
-  const { template, placements, balances, overrides } = input;
+  const { template, placements, balances, overrides, splits } = input;
   const byLeaf = new Map<string, LineAccount[]>();
   const unmappedAccountIds: string[] = [];
   const indAsOnlyAccountIds: string[] = [];
@@ -164,9 +172,15 @@ export function fillTemplate(input: {
       continue;
     }
     if (raw !== 0 && template.layoutId === "IN-S3-DIV1" && p.classId && IND_AS_ONLY_CLASSES.includes(p.classId)) indAsOnlyAccountIds.push(p.accountId);
-    const list = byLeaf.get(leaf) ?? [];
-    list.push({ accountId: p.accountId, code: p.code, name: p.name, classId: p.classId, amountMinor: raw * signOf.get(leaf)! + 0 });
-    byLeaf.set(leaf, list);
+    const add = (lineId: string, minor: number, extra?: Pick<LineAccount, "reclass" | "partyIds">) => {
+      if (!signOf.has(lineId)) throw new Error(`${template.templateId} has no line ${lineId}.`);
+      const list = byLeaf.get(lineId) ?? [];
+      list.push({ accountId: p.accountId, code: p.code, name: p.name, classId: p.classId, amountMinor: minor * signOf.get(lineId)! + 0, ...extra });
+      byLeaf.set(lineId, list);
+    };
+    const parts = splits?.get(p.accountId) ?? [];
+    add(leaf, raw - parts.reduce((s, x) => s + x.amountMinor, 0));
+    for (const x of parts) add(x.lineId, x.amountMinor, { reclass: x.reason, ...(x.partyIds ? { partyIds: x.partyIds } : {}) });
   }
 
   const leafAmounts = new Map<string, number>();

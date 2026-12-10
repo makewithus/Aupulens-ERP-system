@@ -21,7 +21,18 @@ export type RunLine = {
   presented: number | null;
   accounts?: Array<{ accountId: string; code: string; name: string; classId: string | null; amountMinor: number }>;
 };
-export type RunValidation = { id: string; status: "pass" | "fail" | "warn"; message: string; accountIds?: string[] };
+export type RunValidation = { id: string; status: "pass" | "fail" | "warn"; message: string; accountIds?: string[]; blocksFinal?: boolean };
+/** Reporting-date facts a person gives for a run (stored so regeneration is identical); `previous` is for the comparative column. */
+export type RunFactsBase = {
+  /** accountId → current portion in paise (due within 12 months) of a split-by-maturity balance. */
+  currentPortions?: Record<string, number>;
+  /** accountId → why a wrong-side balance stands (COA-AD-V04). */
+  explanations?: Record<string, string>;
+  /** Ind AS 33 / AS 20 weighted average equity shares; EPS is shown only when given. */
+  weightedAverageShares?: number;
+  dilutedWeightedAverageShares?: number;
+};
+export type RunFacts = RunFactsBase & { previous?: RunFactsBase };
 
 export interface IStatementRun extends Document {
   tenantId: string;
@@ -35,6 +46,7 @@ export interface IStatementRun extends Document {
   templates: Array<{ templateId: string; version: number }>;
   mappingVersion: number;
   unit: StatementRunUnit;
+  facts: RunFacts;
   ledgerRevision: string;
   source: string;
   statements: Array<{ templateId: string; statement: "BS" | "PL"; lines: RunLine[] }>;
@@ -61,6 +73,7 @@ const StatementRunSchema = new Schema<IStatementRun>(
     templates: { type: [{ _id: false, templateId: String, version: Number }], required: true },
     mappingVersion: { type: Number, required: true, min: 0 },
     unit: { type: String, enum: STATEMENT_RUN_UNITS, required: true },
+    facts: { type: Schema.Types.Mixed, default: {} },
     ledgerRevision: { type: String, required: true },
     source: { type: String, required: true },
     statements: { type: Schema.Types.Mixed, required: true },
