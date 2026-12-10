@@ -24,6 +24,7 @@ export async function GET(req: NextRequest) {
     avgSatData,
     avgResTimeData,
     escalationsTodayData,
+    slaTrackedCases,
   ] = await Promise.all([
     CrmCase.countDocuments({ tenantId, status: { $nin: ['Resolved', 'Closed'] } }),
     CrmCase.countDocuments({ tenantId, status: { $nin: ['Resolved', 'Closed'] }, sla_target_at: { $lt: now } }),
@@ -46,6 +47,8 @@ export async function GET(req: NextRequest) {
       { $match: { "escalation_history.timestamp": { $gte: startOfDay } } },
       { $count: "count" },
     ]),
+    // CH-11: the SLA page's compliance needs the cases that have an SLA target.
+    CrmCase.countDocuments({ tenantId, sla_target_at: { $ne: null } }),
   ]);
 
   const avgSatScore = avgSatData.length > 0 ? avgSatData[0].avgScore.toFixed(1) : 0;
@@ -68,6 +71,7 @@ export async function GET(req: NextRequest) {
       avgSatScore,
       escalations,
       escalationsToday,
+      slaTrackedCases,
     }
   });
 }

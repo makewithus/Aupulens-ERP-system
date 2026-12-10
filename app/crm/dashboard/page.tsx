@@ -121,7 +121,7 @@ export default function CRMDashboardPage() {
 
   const totalRenewalValue = renewalData?.renewalPipelineValue90Days || 0;
   const totalExpansionValue = expansionData?.summary?.totalExpansionPipeline || 0;
-  const retentionRate = expansionData?.summary?.renewalSuccessRate || 0;
+  const retentionRate: number | null = expansionData?.summary?.renewalSuccessRate ?? null; // CH-11: null = no renewals or expiries yet
   const totalChurnRisk = (churnData?.high || 0) + (churnData?.critical || 0);
 
   return (
@@ -137,7 +137,7 @@ export default function CRMDashboardPage() {
               ·
             </span>
             <span className="text-[11px] font-mono uppercase tracking-wider text-positive">
-              Retention {retentionRate > 0 ? `${retentionRate}%` : "100%"}
+              Retention {retentionRate === null ? "--" : `${retentionRate}%`}
             </span>
           </div>
           <h1 className={PAGE_TITLE_CLASS}>
@@ -383,7 +383,7 @@ export default function CRMDashboardPage() {
                   <div>
                     <span className="text-muted-foreground text-[10px] uppercase">Renewal Rate</span>
                     <div className="text-base font-bold text-emerald-400 mt-0.5">
-                      {retentionRate}%
+                      {retentionRate === null ? "--" : `${retentionRate}%`}
                     </div>
                   </div>
                   <div>

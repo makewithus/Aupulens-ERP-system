@@ -342,10 +342,6 @@ export function SubsystemTransactionVolumeChart({ data: propData }: SubsystemTra
             Real-time message broker volume across ERP microservices, database writes, and integration triggers.
           </p>
         </div>
-        <div className="flex items-center gap-2 self-start sm:self-auto px-2.5 py-0.5 bg-(--ai)/10 border border-(--ai)/30 text-(--ai) text-[10px] uppercase font-mono">
-          <span className="h-1.5 w-1.5 rounded-none bg-(--positive)" />
-          <span>100% Operational</span>
-        </div>
       </div>
 
       <div className="flex flex-col xl:flex-row items-center justify-between gap-8 flex-1 min-h-[380px]">

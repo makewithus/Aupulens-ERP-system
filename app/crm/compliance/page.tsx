@@ -33,8 +33,9 @@ export default function ComplianceCenterPage() {
       <div className="grid grid-cols-3 gap-4">
         <div className="bg-card border border-border p-4 rounded-lg flex flex-col items-center justify-center">
           <Activity className="w-6 h-6 text-green-600 dark:text-green-400 mb-2" />
-          <div className="text-2xl font-bold font-sans tabular-nums">100%</div>
-          <div className="text-xs text-muted-foreground">Spec Completion</div>
+          {/* CH-11: a count of the listed modules, not an unmeasured completion percentage. */}
+          <div className="text-2xl font-bold font-sans tabular-nums">{modules.filter((m) => m.status === "Implemented").length} of {modules.length}</div>
+          <div className="text-xs text-muted-foreground">Listed modules marked implemented</div>
         </div>
         <div className="bg-card border border-border p-4 rounded-lg flex flex-col items-center justify-center">
           <Key className="w-6 h-6 text-blue-600 dark:text-blue-400 mb-2" />

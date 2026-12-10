@@ -38,7 +38,8 @@ export interface ForecastResult {
     totalExpansionPipeline: number;
     totalForecastedRevenue: number;
     avgMonthlyRevenue: number;
-    renewalSuccessRate: number;
+    /** null when no contract was renewed or expired yet (CH-11: never show a rate with nothing behind it). */
+    renewalSuccessRate: number | null;
     atRiskRenewalValue: number;
   };
 }
@@ -202,7 +203,7 @@ export async function computeExpansionForecast(
   const renewalSuccessRate =
     renewedCount + expiredCount > 0
       ? Math.round((renewedCount / (renewedCount + expiredCount)) * 100)
-      : 0;
+      : null;
 
   return {
     monthly,

@@ -1,28 +1,43 @@
 'use client';
 
-import { useState, useEffect } from "react";
-import { TrendingUp, BarChart3, AlertCircle, ShieldAlert, Target, Users } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Target } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
+import { cachedFetch } from "@/lib/api/cachedFetch";
+import { formatMoney } from "@/lib/format/money";
 
+/**
+ * CH-11 (PRD §63.6): the executive page calls the CRM APIs instead of rendering a timed mock
+ * (forecast, coverage, "retention 94%", "governance 88"). Missing figures show "--".
+ */
 export default function ExecutiveCommandCenter() {
-  const [data, setData] = useState<any>(null);
+  const [pipe, setPipe] = useState<any>(null);
+  const [exp, setExp] = useState<any>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    // In a full implementation, this calls an aggregate API leveraging the engines
-    setTimeout(() => {
-      setData({
-        forecast: { best: 1200000, likely: 850000, worst: 450000, accuracy: 92 },
-        pipeline: { coverage: 3.2, gap: 0 },
-        retention: { rate: 94, churnRiskTotal: 120000 },
-        governance: { score: 88, orphans: 12 }
-      });
+    const get = (url: string) => cachedFetch(url).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+    Promise.all([get("/api/crm/pipeline/analytics"), get("/api/crm/expansion")]).then(([p, e]) => {
+      if (p?.success) setPipe(p.data);
+      if (e?.success) setExp(e.data);
+      if (!p?.success && !e?.success) setError("Couldn't load executive figures. Try refreshing.");
       setLoading(false);
-    }, 1000);
+    });
   }, []);
 
-  if (loading) return <div className="p-10 text-center text-muted-foreground">Compiling enterprise analytics...</div>;
+  const won = Number(pipe?.wonDeals ?? 0);
+  const lost = Number(pipe?.lostDeals ?? 0);
+  const winRate = won + lost > 0 ? Math.round((won / (won + lost)) * 1000) / 10 : null;
+  const renewal: number | null = exp?.summary?.renewalSuccessRate ?? null;
+  const rupees = (v: unknown) => (typeof v === "number" ? `₹${formatMoney(v, { style: "axis" })}` : "--");
+
+  const tiles: Array<[string, string, string]> = [
+    ["Open Pipeline Value", rupees(pipe?.totalPipelineValue), "Open opportunities"],
+    ["Win Rate", winRate === null ? "--" : `${winRate}%`, won + lost > 0 ? `${won} won, ${lost} lost` : "No closed deals yet"],
+    ["Renewal Rate", renewal === null ? "--" : `${renewal}%`, renewal === null ? "No renewals or expiries yet" : "Renewed ÷ (renewed + expired)"],
+    ["Renewals At Risk", rupees(exp?.summary?.atRiskRenewalValue), "Renewal value flagged at risk"],
+  ];
 
   return (
     <div className="p-6 space-y-6 max-w-7xl mx-auto">
@@ -30,51 +45,21 @@ export default function ExecutiveCommandCenter() {
         <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.04em] text-foreground flex items-center gap-2">
           <Target className="w-8 h-8 text-blue-500" /> Executive Command Center
         </h1>
-        <p className="text-muted-foreground mt-1">Real-time revenue intelligence, forecast accuracy, and enterprise health.</p>
+        <p className="text-muted-foreground mt-1">Pipeline, win rate and renewals from your CRM records.</p>
       </div>
+
+      {error && <p role="alert" className="font-mono text-sm text-(--negative-text)">{error}</p>}
 
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-        <Card className="bg-card border-border">
-          <CardHeader className="pb-2"><CardTitle className="text-sm font-medium text-muted-foreground">Likely Forecast (Q3)</CardTitle></CardHeader>
-          <CardContent>
-            <div className="text-2xl font-sans tabular-nums font-bold text-green-400">₹{data.forecast.likely.toLocaleString()}</div>
-            <p className="text-xs text-muted-foreground mt-1">Best Case: ₹{data.forecast.best.toLocaleString()}</p>
-          </CardContent>
-        </Card>
-        <Card className="bg-card border-border">
-          <CardHeader className="pb-2"><CardTitle className="text-sm font-medium text-muted-foreground">Pipeline Coverage</CardTitle></CardHeader>
-          <CardContent>
-            <div className="text-2xl font-sans tabular-nums font-bold">{data.pipeline.coverage}x</div>
-            <p className="text-xs text-green-500 mt-1">Healthy target achieved</p>
-          </CardContent>
-        </Card>
-        <Card className="bg-card border-border">
-          <CardHeader className="pb-2"><CardTitle className="text-sm font-medium text-muted-foreground">Retention Rate</CardTitle></CardHeader>
-          <CardContent>
-            <div className="text-2xl font-sans tabular-nums font-bold text-blue-400">{data.retention.rate}%</div>
-            <p className="text-xs text-red-400 mt-1">₹{data.retention.churnRiskTotal.toLocaleString()} At Risk</p>
-          </CardContent>
-        </Card>
-        <Card className="bg-card border-border">
-          <CardHeader className="pb-2"><CardTitle className="text-sm font-medium text-muted-foreground">Data Governance</CardTitle></CardHeader>
-          <CardContent>
-            <div className="text-2xl font-sans tabular-nums font-bold">{data.governance.score}/100</div>
-            <p className="text-xs text-yellow-500 mt-1">{data.governance.orphans} Orphan Records</p>
-          </CardContent>
-        </Card>
-      </div>
-
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        <Card className="bg-card border-border h-80 flex flex-col items-center justify-center">
-          <BarChart3 className="w-12 h-12 text-muted-foreground mb-4" />
-          <h3 className="text-muted-foreground font-medium">Revenue Trend vs Forecast</h3>
-          <p className="text-xs text-muted-foreground">Historical plotting goes here</p>
-        </Card>
-        <Card className="bg-card border-border h-80 flex flex-col items-center justify-center">
-          <ShieldAlert className="w-12 h-12 text-muted-foreground mb-4" />
-          <h3 className="text-muted-foreground font-medium">Top Deal Risks & Competitor Threats</h3>
-          <p className="text-xs text-muted-foreground">Aggregated from DealLossAnalytics</p>
-        </Card>
+        {tiles.map(([title, value, note]) => (
+          <Card key={title} className="bg-card border-border">
+            <CardHeader className="pb-2"><CardTitle className="text-sm font-medium text-muted-foreground">{title}</CardTitle></CardHeader>
+            <CardContent>
+              <div className="text-2xl font-sans tabular-nums">{loading ? "…" : value}</div>
+              <p className="text-xs text-muted-foreground mt-1">{note}</p>
+            </CardContent>
+          </Card>
+        ))}
       </div>
     </div>
   );

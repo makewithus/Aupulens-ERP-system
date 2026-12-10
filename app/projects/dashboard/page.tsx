@@ -58,7 +58,7 @@ export default function ProjectsDashboardPage() {
     activeProjects: 0,
     planningProjects: 0,
     onHoldProjects: 0,
-    milestoneOnTimeRate: 0,
+    milestoneOnTimeRate: null as number | null,
     avgProgress: 0,
     totalBudgetAllocated: 0,
     totalBudgetConsumed: 0,
@@ -83,6 +83,12 @@ export default function ProjectsDashboardPage() {
       const planning = projects.filter((p: any) => p.status === "planning").length;
       const onHold = projects.filter((p: any) => p.status === "on_hold").length;
       const completed = projects.filter((p: any) => p.status === "completed").length;
+      // CH-11: on schedule = open projects with a due date not yet past (IST). There is no completion date,
+      // so finished projects cannot be judged on time; with nothing to measure the rate is null ("--").
+      const todayIst = businessDate(new Date());
+      const openDated = projects.filter((p: any) => p.status !== "completed" && p.status !== "cancelled" && p.dueDate);
+      const overdue = openDated.filter((p: any) => (businessDate(p.dueDate) ?? "") < (todayIst ?? "")).length;
+      const onScheduleRate = openDated.length ? Math.round(((openDated.length - overdue) / openDated.length) * 1000) / 10 : null;
       const avgProg = total > 0 ? Math.round(projects.reduce((acc: number, p: any) => acc + (p.progress || 0), 0) / total) : 0;
 
       setStats({
@@ -90,14 +96,14 @@ export default function ProjectsDashboardPage() {
         activeProjects: active,
         planningProjects: planning,
         onHoldProjects: onHold,
-        milestoneOnTimeRate: total > 0 ? 100 : 0,
+        milestoneOnTimeRate: onScheduleRate,
         avgProgress: avgProg,
         totalBudgetAllocated: 0,
         totalBudgetConsumed: 0,
         budgetUtilization: 0,
-        overdueTasksCount: 0,
-        criticalPathBlockers: 0,
-        sprintVelocityPoints: completed * 10,
+        overdueTasksCount: overdue,
+        criticalPathBlockers: overdue,
+        sprintVelocityPoints: completed,
       });
 
       if (total > 0) {
@@ -203,9 +209,11 @@ export default function ProjectsDashboardPage() {
               <span className="px-2.5 py-0.5 text-[10px] tracking-wider uppercase font-semibold bg-purple-500/10 text-purple-400 border border-purple-500/20">
                 Portfolio Governance
               </span>
-              <span className="px-2.5 py-0.5 text-[10px] tracking-wider uppercase font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                On-Time 91.8%
-              </span>
+              {stats.milestoneOnTimeRate !== null && (
+                <span className="px-2.5 py-0.5 text-[10px] tracking-wider uppercase font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                  On schedule {stats.milestoneOnTimeRate}%
+                </span>
+              )}
             </div>
             <h1 className={PAGE_TITLE_CLASS}>
               Projects & Deliverables Dashboard
@@ -265,23 +273,23 @@ export default function ProjectsDashboardPage() {
           </div>
           <div className="chart-animate-in chart-delay-2 h-full">
             <StatCard
-              title="Milestone Delivery Rate"
-              value={`${stats.milestoneOnTimeRate}%`}
+              title="Open Projects On Schedule"
+              value={stats.milestoneOnTimeRate === null ? "--" : `${stats.milestoneOnTimeRate}%`}
               subtitle={`Avg progress across portfolio: ${stats.avgProgress}%`}
               icon={CheckCircle2}
               iconTone="success"
               bottomRight={
                 <span className="border border-emerald-500/25 bg-emerald-500/10 text-emerald-500 inline-flex items-center px-2 py-0.5 font-mono text-[11px] font-medium whitespace-nowrap">
-                  On Time
+                  Due dates
                 </span>
               }
             />
           </div>
           <div className="chart-animate-in chart-delay-3 h-full">
             <StatCard
-              title="Completed Velocity Points"
-              value={`${stats.sprintVelocityPoints} pts`}
-              subtitle="Sprint completion telemetry"
+              title="Completed Projects"
+              value={`${stats.sprintVelocityPoints} completed`}
+              subtitle="Projects with status Completed"
               icon={Target}
               iconTone="info"
               bottomRight={
@@ -293,9 +301,9 @@ export default function ProjectsDashboardPage() {
           </div>
           <div className="chart-animate-in chart-delay-4 h-full">
             <StatCard
-              title="Delivery Blockers & Risks"
-              value={`${stats.criticalPathBlockers} Blockers`}
-              subtitle={`${stats.overdueTasksCount} overdue sprint deliverables`}
+              title="Overdue Projects"
+              value={`${stats.criticalPathBlockers} overdue`}
+              subtitle="Open projects past their due date (IST)"
               icon={ShieldAlert}
               iconTone={stats.criticalPathBlockers > 0 ? "destructive" : "muted"}
               bottomRight={
