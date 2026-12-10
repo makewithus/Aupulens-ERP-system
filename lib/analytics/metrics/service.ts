@@ -392,8 +392,19 @@ export async function computeSeries(tenantId: string, queries: SeriesQuery[]): P
   const opCtx: OpCtx = { tenantId, to: last, ledgerStoreActive, placementMap };
   const opIds = [...new Set(queries.map((q) => q.metric).filter((m) => OPERATIONAL[m]))];
   const opRows = new Map(await Promise.all(opIds.map(async (m) => [m, await OPERATIONAL[m]!.load(opCtx)] as const)));
-  const opRec = await Promise.all(queries.map((q) => OPERATIONAL[q.metric]?.reconcile?.(opCtx, { from: q.from, to: q.to })));
   const ctx: Ctx = { placementMap, withYearEnd: new DailyLedger(movements, true), tradingOnly: new DailyLedger(movements, false) };
+  const opRec = await Promise.all(queries.map(async (q): Promise<Reconcile | undefined> => {
+    const op = OPERATIONAL[q.metric];
+    if (op?.controlClass) {
+      // Closing balance of the control accounts (debit-positive) at the range end, from the same ledger read.
+      let valueMinor = 0;
+      for (const [id, v] of ctx.withYearEnd.column({ from: q.to, to: q.to })) {
+        if (placementMap.get(id)?.classId === op.controlClass.classId) valueMinor += v.closingMinor;
+      }
+      return { report: "bs", line: op.controlClass.line, valueMinor };
+    }
+    return op?.reconcile?.(opCtx, { from: q.from, to: q.to });
+  }));
   const ledgerSeq = Number(rev.split(":")[1]) || 0;
   const source = ledgerStoreActive ? "ledger_store" : "posted_journals";
   return queries.map((q, i) => {

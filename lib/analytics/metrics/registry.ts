@@ -60,9 +60,10 @@ export const METRICS: Record<MetricId, MetricDefinition> = {
   "sales.bookings": { id: "sales.bookings", label: "Bookings", unit: "INR", source: "operational", basis: "period_sum", scope: "sales", status: "built" },
   "sales.invoiced": { id: "sales.invoiced", label: "Invoiced", unit: "INR", source: "subledger", basis: "period_sum", reconcilesTo: { report: "pl", line: "pl.line.revenue_from_operations" }, scope: "sales", status: "built" },
   "sales.quote_conversion": { id: "sales.quote_conversion", label: "Quote conversion", unit: "percent", source: "operational", basis: "ratio", scope: "sales", status: "built" },
-  "inv.stock_value": planned("inv.stock_value", "Stock value", "INR", "subledger", "closing_balance", "inventory", "CH-09"),
-  "inv.stock_qty": planned("inv.stock_qty", "Stock quantity", "qty", "operational", "closing_balance", "inventory", "CH-09"),
-  "inv.movement_qty": planned("inv.movement_qty", "Movement quantity", "qty", "operational", "period_sum", "inventory", "CH-09"),
+  // CH-09 (operational.ts): members are warehouses (value, quantity) or move types (movements).
+  "inv.stock_value": { id: "inv.stock_value", label: "Stock value", unit: "INR", source: "subledger", basis: "closing_balance", reconcilesTo: { report: "bs", line: "bs.line.inventories" }, scope: "inventory", status: "built" },
+  "inv.stock_qty": { id: "inv.stock_qty", label: "Stock quantity", unit: "qty", source: "operational", basis: "closing_balance", scope: "inventory", status: "built" },
+  "inv.movement_qty": { id: "inv.movement_qty", label: "Movement quantity", unit: "qty", source: "operational", basis: "period_sum", scope: "inventory", status: "built" },
   "mfg.wip_value": planned("mfg.wip_value", "WIP value", "INR", "subledger", "closing_balance", "manufacturing", "CH-10"),
   "mfg.output_qty": planned("mfg.output_qty", "Output quantity", "qty", "operational", "period_sum", "manufacturing", "CH-10"),
   "hr.payroll_cost": planned("hr.payroll_cost", "Payroll cost", "INR", "subledger", "period_sum", "hr", "CH-10"),

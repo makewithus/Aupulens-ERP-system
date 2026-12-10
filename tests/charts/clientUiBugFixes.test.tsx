@@ -267,7 +267,7 @@ describe("Client fix #7: Uniform plain-border KPI cards with colorful icons acro
     "app/crm/campaigns/dashboard/page.tsx",
     "app/crm/ai/dashboard/page.tsx",
     "components/admin/DashboardStats.tsx",
-    "app/inventory/analytics/page.tsx",
+    "components/inventory/InventoryCharts.tsx",
     "app/admin/users/page.tsx",
     "app/crm/pipeline/page.tsx",
     "app/finance/accounting/chart-of-accounts/page.tsx",
