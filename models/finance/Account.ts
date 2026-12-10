@@ -2,6 +2,7 @@ import mongoose, { Schema, Document } from "mongoose";
 import { ACCOUNT_CLASS_IDS, isAccountClassId, type AccountClassId } from "@/lib/accounting/classes/registry";
 import { inferAccountClass } from "@/lib/accounting/classes/inferFromLegacy";
 import { classDerivedFields, legacyFallbackFields } from "@/lib/accounting/classes/accountFields";
+import { deriveTaxonomy, taxonomyGaps } from "@/lib/accounting/classes/classificationRules";
 import AccountType from "./AccountType";
 
 export interface IAccount extends Document {
@@ -11,6 +12,9 @@ export interface IAccount extends Document {
   classSource?: "explicit" | "inferred_type" | "inferred_name";
   nature?: string;
   element?: string | null;
+  /** §62.3.1 taxonomy (`nature` is the traditional class): derived from the class by classificationRules, never from a request. */
+  subtype?: string;
+  statementLines?: Record<string, string>;
   normalBalance?: string;
   controlRole?: string;
   partyType?: string | null;
@@ -68,6 +72,8 @@ const AccountSchema: Schema<IAccount> = new Schema(
     classSource: { type: String, enum: ["explicit", "inferred_type", "inferred_name"] },
     nature: { type: String },
     element: { type: String },
+    subtype: { type: String },
+    statementLines: { type: Schema.Types.Mixed },
     normalBalance: { type: String },
     controlRole: { type: String },
     partyType: { type: String },
@@ -187,6 +193,18 @@ AccountSchema.pre("validate", async function () {
   if (!this.accountClass) return;
 
   Object.assign(this, classDerivedFields(this.accountClass));
+  if (this.accountClass !== "group") {
+    // §62.3.3 / COA-AD-V02: no account saves without element, subtype and statement lines. A pack row's
+    // finer subtype (ROU, OCI) is kept; a class change resets it to the class default.
+    const tax = deriveTaxonomy(this.accountClass, !this.isNew && this.isModified("accountClass") ? null : this.subtype);
+    const gaps = taxonomyGaps(tax);
+    if (gaps.length) {
+      this.invalidate("accountClass", `COA_AD_V02: the ${this.accountClass} class gives no ${gaps.join(", ")}.`);
+      return;
+    }
+    this.subtype = tax.subtype!;
+    this.statementLines = tax.statementLines as Record<string, string>;
+  }
   const legacy = legacyFallbackFields(this.accountClass);
   if (!this.isNew && this.isModified("accountClass")) {
     // ACC-03: a class change (allowed only before postings) moves the legacy statement group with it

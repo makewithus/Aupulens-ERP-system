@@ -27,7 +27,7 @@ export interface ChartRow {
   accountClass: string;
   /** §67.8 "stays inactive until used": created with status inactive. */
   inactive?: boolean;
-  /** §67.8 note placement (ROU, OCI). Kept in the pack; written once the account schema has a subtype (COA-02). */
+  /** §67.8 note placement (ROU, OCI). Written to the account; other subtypes come from classificationRules (§62.3). */
   subtype?: string;
 }
 
@@ -195,6 +195,7 @@ export async function applyStartingChart(opts: {
       name: row.name,
       accountName: row.name,
       accountClass: row.accountClass as AccountClassId,
+      ...(row.subtype ? { subtype: row.subtype } : {}),
       classSource: "explicit",
       status: row.inactive ? "inactive" : "active",
       isActive: !row.inactive,

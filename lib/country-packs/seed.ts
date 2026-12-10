@@ -1,6 +1,6 @@
 /**
- * D17(7a): seed the bundled country pack data into `country_packs`, `country_pack_rates` and
- * `statement_templates`. `planPackSeed` reads only and reports, per collection, what is missing, what is
+ * D17(7a): seed the bundled country pack data into `country_packs`, `country_pack_rates`,
+ * `statement_templates`, `classification_rules` and `coa_archetypes` (§62.3). `planPackSeed` reads only and reports, per collection, what is missing, what is
  * already stored as bundled and what is stored differently (drift); `applyPackSeed` inserts only the
  * missing documents ($setOnInsert): stored documents are versioned data and are never overwritten, so
  * drift is reported for a person to resolve (a change ships as a new pack, table or template version).
@@ -9,6 +9,10 @@
 import CountryPack from "@/models/finance/CountryPack";
 import CountryPackRate from "@/models/finance/CountryPackRate";
 import StatementTemplate from "@/models/finance/StatementTemplate";
+import ClassificationRuleSet from "@/models/finance/ClassificationRuleSet";
+import CoaArchetype from "@/models/finance/CoaArchetype";
+import { CLASSIFICATION_RULES } from "@/lib/accounting/classes/classificationRules";
+import { IN_COA_PACK } from "@/lib/accounting/startingChart";
 import { listSoceTemplates, listTemplates } from "@/lib/accounting/statements/templates";
 import { listBuiltInPacks } from "./builtIn";
 import { listBuiltInRateTables } from "./rateTables";
@@ -29,7 +33,9 @@ export function canonical(value: unknown): string {
   return JSON.stringify(norm(value));
 }
 
-function desired(): Record<string, { model: typeof CountryPack | typeof CountryPackRate | typeof StatementTemplate; docs: Desired[] }> {
+type SeedModel = typeof CountryPack | typeof CountryPackRate | typeof StatementTemplate | typeof ClassificationRuleSet | typeof CoaArchetype;
+
+function desired(): Record<string, { model: SeedModel; docs: Desired[] }> {
   return {
     country_packs: {
       model: CountryPack,
@@ -49,6 +55,17 @@ function desired(): Record<string, { model: typeof CountryPack | typeof CountryP
       docs: [...listTemplates(), ...listSoceTemplates()].map((t) => ({
         key: { templateId: t.templateId, version: t.version },
         doc: { templateId: t.templateId, version: t.version, packId: t.packId, layoutId: t.layoutId, statement: t.statement, definition: t as unknown as Record<string, unknown> },
+      })),
+    },
+    classification_rules: {
+      model: ClassificationRuleSet,
+      docs: CLASSIFICATION_RULES.map((r) => ({ key: { rulesId: r.id, version: r.version }, doc: { rulesId: r.id, version: r.version, packId: r.packId, definition: r as unknown as Record<string, unknown> } })),
+    },
+    coa_archetypes: {
+      model: CoaArchetype,
+      docs: [{ kind: "base" as const, f: IN_COA_PACK.base as { id: string; version: number } }, ...Object.values(IN_COA_PACK.additions).map((f) => ({ kind: "addition" as const, f: f as { id: string; version: number } }))].map(({ kind, f }) => ({
+        key: { archetypeId: f.id, version: f.version },
+        doc: { archetypeId: f.id, version: f.version, packId: "IN", kind, definition: f as unknown as Record<string, unknown> },
       })),
     },
   };
