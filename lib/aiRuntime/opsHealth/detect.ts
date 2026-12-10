@@ -8,7 +8,7 @@ import AiEvent from "@/models/ai/AiEvent";
 import AiSchedule, { AI_SCHEDULE_STATUS } from "@/models/ai/AiSchedule";
 import AiTaxTransaction from "@/models/ai/AiTaxTransaction";
 import FxRate from "@/models/finance/FxRate";
-import Integration, { INTEGRATION_STATUS } from "@/models/shared/Integration";
+import Connection, { CONNECTION_STATUS } from "@/models/shared/Connection";
 import { DOCUMENT_STATUS, AI_RUN_STATUS, AI_EVENT_STATUS } from "@/lib/constants/statuses";
 
 /**
@@ -91,8 +91,8 @@ export interface FailedIntegrationIssue {
 
 export async function findFailedIntegrations(tenantId: string): Promise<FailedIntegrationIssue[]> {
   await connectDB();
-  const integrations = await Integration.find({ tenantId, enabled: true }).select("connectorId name status lastError").lean();
-  return integrations.filter((i) => i.status === INTEGRATION_STATUS.ERROR).map((i) => ({ integrationId: String(i._id), connectorId: i.connectorId, name: i.name, lastError: i.lastError ?? null }));
+  const integrations = await Connection.find({ tenantId, mode: { $ne: "paused" } }).select("connectorId name status lastError").lean();
+  return integrations.filter((i) => i.status === CONNECTION_STATUS.ERROR).map((i) => ({ integrationId: String(i._id), connectorId: i.connectorId, name: i.name, lastError: i.lastError ?? null }));
 }
 
 export interface StaleDataIssue {

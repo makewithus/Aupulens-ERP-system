@@ -18,7 +18,7 @@ import { registerTool } from "@/lib/aiRuntime/tools/registry";
  * **"Re-run a failed idempotent integration sync" is NOT wired here** — a real finding, not a
  * shortcut. The only re-runnable operation that exists for a third-party connector is
  * `lib/integrations/connectionService.ts::testConnection()`, and it mutates and saves the
- * `Integration` document (`models/shared/Integration.ts`) — a model whose name does not start
+ * `Connection` document (`models/shared/Connection.ts`, formerly `Integration`) — a model whose name does not start
  * with "Ai". `tests/ai/aiRuntime/safety.test.ts`'s own structural rule ("every write call inside
  * an internal_state handler targets a model whose name starts with Ai") would correctly reject
  * that as a tool, and the alternative — routing it through the NORMAL write path instead of
@@ -26,7 +26,7 @@ import { registerTool } from "@/lib/aiRuntime/tools/registry";
  * real human `userId` for any non-internal_state write (`routePermissionCheck` fails closed with
  * "no acting user id provided" otherwise), and AI-30's `ai.sweep.hourly` trigger has no human in
  * the loop. There is structurally no safe way for an autonomous AI-30 repair to touch
- * `Integration` today. Declared in this workflow's own `checksNotImplemented`, same as orphan
+ * `Connection` today. Declared in this workflow's own `checksNotImplemented`, same as orphan
  * relink — not silently dropped.
  */
 

@@ -169,7 +169,7 @@ export default function IntegrationsPage() {
                     <div className="flex items-center gap-2 font-medium">
                       {STATUS_ICON[c.status]} {c.name}
                       <span className="text-xs text-muted-foreground">({c.connectorName})</span>
-                      {!c.enabled && <span className="text-xs rounded bg-muted px-1.5 py-0.5">disabled</span>}
+                      {!c.enabled && <span className="text-xs rounded bg-muted px-1.5 py-0.5">paused</span>}
                     </div>
                     {c.lastError && <p className="text-xs text-red-500 mt-1">{c.lastError}</p>}
                     {c.webhookUrl && (

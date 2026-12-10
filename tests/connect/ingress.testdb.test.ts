@@ -12,11 +12,10 @@ process.env.ENCRYPTION_KEY ??= crypto.randomBytes(32).toString("base64");
 delete process.env.CONNECT_RAW_BODY_BLOB_SAS_URL;
 
 import connectDB from "@/lib/db";
-import Integration from "@/models/shared/Integration";
+import Connection from "@/models/shared/Connection";
 import RawEvent from "@/models/shared/RawEvent";
 import RawEventBody from "@/models/shared/RawEventBody";
-import { getConnector } from "@/lib/integrations/registry";
-import { encryptCredentials, newWebhookToken } from "@/lib/integrations/connectionService";
+import { newWebhookToken, storeCredentials } from "@/lib/integrations/connectionService";
 import { signForScheme } from "@/lib/integrations/webhookVerify";
 import { bodyStore } from "@/lib/connect/bodyStore";
 
@@ -29,10 +28,9 @@ let oldRoute: typeof import("@/app/api/public/integrations/webhooks/[connectionI
 
 async function connection(connectorId: "razorpay" | "stripe" | "generic_webhook", secretField: string) {
   const token = newWebhookToken();
-  const job = await Integration.create({
-    tenantId: T, connectorId, name: connectorId, enabled: true, webhookToken: token, createdBy: new mongoose.Types.ObjectId(),
-    credentials: encryptCredentials(getConnector(connectorId)!, { [secretField]: SECRET }),
-  });
+  const job = new Connection({ tenantId: T, entityId: T, connectorId, connectorVersion: "1.0.0", externalAccountId: token, name: connectorId, webhookToken: token, createdBy: new mongoose.Types.ObjectId() });
+  await storeCredentials(job, { [secretField]: SECRET });
+  await job.save();
   return { id: String(job._id), token };
 }
 
@@ -46,7 +44,7 @@ describe.skipIf(!run)("ingress v2 (INT-02)", () => {
 
   beforeAll(async () => {
     await connectDB();
-    await Promise.all([RawEvent.init(), RawEventBody.init()]);
+    await Promise.all([RawEvent.init(), RawEventBody.init(), Connection.init()]);
     route = await import("@/app/api/public/connect/webhooks/[connectionId]/[token]/route");
     oldRoute = await import("@/app/api/public/integrations/webhooks/[connectionId]/[token]/route");
     rzp = await connection("razorpay", "webhookSecret");
@@ -92,7 +90,7 @@ describe.skipIf(!run)("ingress v2 (INT-02)", () => {
     const res = await send(route, rzp, body, headers);
     expect(res.status).toBe(503);
     expect(res.headers.get("retry-after")).toBe("60");
-    const lookup = vi.spyOn(Integration, "findOne").mockImplementationOnce(() => { throw down; });
+    const lookup = vi.spyOn(Connection, "findOne").mockImplementationOnce(() => { throw down; });
     expect((await send(route, rzp, body, headers)).status).toBe(503);
     spy.mockRestore();
     lookup.mockRestore();
@@ -124,11 +122,15 @@ describe.skipIf(!run)("ingress v2 (INT-02)", () => {
     await expect(row!.save()).rejects.toThrow(/RAW_EVENT_IMMUTABLE/);
   });
 
-  it("a disabled connection is refused before anything is stored", async () => {
-    await Integration.updateOne({ _id: rzp.id }, { $set: { enabled: false } });
-    const before = await RawEvent.countDocuments();
-    expect((await send(route, rzp, razorpayBody, { "x-razorpay-signature": signForScheme("hmac_sha256_hex", razorpayBody, SECRET) })).status).toBe(403);
-    expect(await RawEvent.countDocuments()).toBe(before);
-    await Integration.updateOne({ _id: rzp.id }, { $set: { enabled: true } });
+  it("a paused connection (kill switch) keeps receiving and storing events", async () => {
+    const conn = (await Connection.findById(rzp.id))!;
+    conn.mode = "paused";
+    await conn.save();
+    const body = razorpayBody.replace("pay_INT02", "pay_PAUSED");
+    const res = await send(route, rzp, body, { "x-razorpay-signature": signForScheme("hmac_sha256_hex", body, SECRET), "x-razorpay-event-id": "evt_PAUSED" });
+    expect(res.status).toBe(200);
+    expect(await RawEvent.countDocuments({ tenantId: T, providerEventId: "evt_PAUSED", status: "received" })).toBe(1);
+    conn.mode = "test";
+    await conn.save();
   });
 });

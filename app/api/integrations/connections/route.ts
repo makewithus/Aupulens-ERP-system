@@ -1,13 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import dbConnect from "@/lib/db";
-import Integration from "@/models/shared/Integration";
+import Connection from "@/models/shared/Connection";
 import { getConnector } from "@/lib/integrations/registry";
-import {
-  encryptCredentials,
-  toClientView,
-  newWebhookToken,
-} from "@/lib/integrations/connectionService";
+import { getConnectConnector } from "@/lib/connect/connectors";
+import { ConnectionChangeError, newWebhookToken, removeCredentials, storeCredentials, toClientView } from "@/lib/integrations/connectionService";
 
 function baseUrlOf(req: NextRequest): string {
   const proto = req.headers.get("x-forwarded-proto") || "http";
@@ -20,31 +17,37 @@ export async function GET(req: NextRequest) {
   const session = await auth();
   if (!session?.user?.tenantId) return NextResponse.json({ success: false }, { status: 401 });
   await dbConnect();
-  const jobs = await Integration.find({ tenantId: session.user.tenantId }).sort({ createdAt: -1 });
-  return NextResponse.json({ success: true, data: jobs.map((j) => toClientView(j, baseUrlOf(req))) });
+  const conns = await Connection.find({ tenantId: session.user.tenantId }).sort({ createdAt: -1 });
+  return NextResponse.json({ success: true, data: conns.map((c) => toClientView(c, baseUrlOf(req))) });
 }
 
-// POST /api/integrations/connections — create a connection for a connector.
+// POST /api/integrations/connections — create a connection (mode test) for a connector; secrets go to the vault.
 export async function POST(req: NextRequest) {
   const session = await auth();
   if (!session?.user?.tenantId || !session.user.id) return NextResponse.json({ success: false }, { status: 401 });
 
-  const body = await req.json();
+  const body = await req.json().catch(() => ({}));
   const connector = getConnector(body.connectorId);
   if (!connector) return NextResponse.json({ success: false, message: "Unknown connector." }, { status: 400 });
-  const name = (body.name as string)?.trim() || connector.name;
-
-  const credentials = encryptCredentials(connector, (body.credentials || {}) as Record<string, string>);
+  const name = (typeof body.name === "string" && body.name.trim()) || connector.name;
+  const tenantId = session.user.tenantId;
 
   await dbConnect();
-  const job = await Integration.create({
-    tenantId: session.user.tenantId,
-    connectorId: connector.id,
-    name,
-    credentials,
-    webhookToken: newWebhookToken(),
-    createdBy: session.user.id,
+  const externalAccountId = typeof body.externalAccountId === "string" ? body.externalAccountId.trim().slice(0, 120) : "";
+  const conn = new Connection({
+    tenantId, entityId: tenantId, connectorId: connector.id, connectorVersion: getConnectConnector(connector.id)?.manifest.version ?? "0.0.0",
+    externalAccountId, name, mode: "test", webhookToken: newWebhookToken(), createdBy: session.user.id,
   });
-
-  return NextResponse.json({ success: true, data: toClientView(job, baseUrlOf(req)) });
+  try {
+    await storeCredentials(conn, (body.credentials || {}) as Record<string, unknown>);
+    await conn.save();
+  } catch (error) {
+    await removeCredentials(conn).catch(() => {});
+    if ((error as { code?: number }).code === 11000) {
+      return NextResponse.json({ success: false, message: "This workspace already has a connection for that connector and account; give the provider account id to add another." }, { status: 409 });
+    }
+    if (error instanceof ConnectionChangeError) return NextResponse.json({ success: false, message: error.message, code: error.code }, { status: error.status });
+    throw error;
+  }
+  return NextResponse.json({ success: true, data: toClientView(conn, baseUrlOf(req)) });
 }

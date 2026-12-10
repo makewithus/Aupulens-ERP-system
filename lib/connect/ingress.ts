@@ -11,7 +11,7 @@
 import crypto from "node:crypto";
 import mongoose from "mongoose";
 import connectDB from "@/lib/db";
-import Integration from "@/models/shared/Integration";
+import Connection from "@/models/shared/Connection";
 import RawEvent from "@/models/shared/RawEvent";
 import { INTEGRATION_EVENT_DIRECTION, INTEGRATION_EVENT_STATUS } from "@/models/shared/IntegrationEvent";
 import { logEvent, resolveWebhookSecret } from "@/lib/integrations/connectionService";
@@ -37,15 +37,15 @@ export async function receiveWebhook(input: { connectionId: string; token: strin
   // An unknown id or token is an ambiguous 404 (never says which); a database error is thrown (503).
   if (!mongoose.isValidObjectId(input.connectionId) || !/^[A-Za-z0-9]{16,128}$/.test(input.token)) return { status: 404, body: { error: "Not found" } };
   await connectDB();
-  const job = await Integration.findOne({ _id: input.connectionId, webhookToken: input.token });
+  const job = await Connection.findOne({ _id: input.connectionId, webhookToken: input.token });
   if (!job) return { status: 404, body: { error: "Not found" } };
   const connector = getConnectConnector(job.connectorId);
   const spec = connector?.manifest.ingress.webhook;
   if (!connector || !spec) return { status: 400, body: { error: "Connector does not accept webhooks" } };
-  if (!job.enabled) return { status: 403, body: { error: "Connection disabled" } };
+  // A paused connection (the kill switch) keeps receiving and storing; the worker never posts for it.
 
   const req: RawRequest = { headers: Object.fromEntries([...input.headers.entries()].map(([k, v]) => [k.toLowerCase(), v])), body: input.body };
-  const verdict = connector.verify(req, [resolveWebhookSecret(job) ?? ""]);
+  const verdict = connector.verify(req, [(await resolveWebhookSecret(job)) ?? ""]);
   if (!verdict.valid) return { status: 401, body: { error: verdict.reason ?? "Invalid signature" } };
 
   let events: ProviderEvent[] = [];
@@ -63,7 +63,7 @@ export async function receiveWebhook(input: { connectionId: string; token: strin
   const now = new Date();
   const headers = Object.fromEntries((spec.keepHeaders ?? []).filter((h) => req.headers[h] !== undefined).map((h) => [h, req.headers[h].slice(0, 500)]));
   const base = {
-    tenantId, entityId: tenantId, connectionId: job._id, provider: connector.manifest.id, connectorVersion: connector.manifest.version,
+    tenantId, entityId: job.entityId, connectionId: job._id, provider: connector.manifest.id, connectorVersion: connector.manifest.version,
     receivedAt: now, signature: { verdict: "valid" as const }, headers, bodyRef, bodyDigest: digest, attempts: 0, nextAttemptAt: now, canonicalIds: [],
   };
   const docs = events.length
@@ -72,7 +72,7 @@ export async function receiveWebhook(input: { connectionId: string; token: strin
   const stored = await insertNew(docs);
 
   if (stored) {
-    await Integration.updateOne({ _id: job._id, tenantId }, { $set: { lastEventAt: now } });
+    await Connection.updateOne({ _id: job._id, tenantId }, { $set: { lastEventAt: now } });
     await logEvent({
       tenantId, integrationId: job._id, connectorId: job.connectorId, direction: INTEGRATION_EVENT_DIRECTION.INBOUND,
       eventType: docs[0].eventType, status: INTEGRATION_EVENT_STATUS.SUCCESS, message: `Verified webhook stored (${stored} new event(s))`, payloadDigest: digest.slice(0, 32),

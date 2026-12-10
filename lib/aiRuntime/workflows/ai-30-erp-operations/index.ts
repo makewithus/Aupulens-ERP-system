@@ -42,7 +42,7 @@ const NOT_IMPLEMENTED = [
   },
   {
     what: "retry_integration_connection",
-    reason: 'the only re-runnable operation for a third-party connector, testConnection(), mutates and saves the Integration document (models/shared/Integration.ts) — not an Ai* model, so it cannot be an internal_state tool; the normal write path requires a real human userId (routePermissionCheck fails closed without one), which AI-30\'s autonomous "ai.sweep.hourly" trigger never has. No safe write path exists for this repair today (lib/aiRuntime/tools/opsHealthTools.ts).',
+    reason: 'the only re-runnable operation for a third-party connector, testConnection(), mutates and saves the Connection document (models/shared/Connection.ts) — not an Ai* model, so it cannot be an internal_state tool; the normal write path requires a real human userId (routePermissionCheck fails closed without one), which AI-30\'s autonomous "ai.sweep.hourly" trigger never has. No safe write path exists for this repair today (lib/aiRuntime/tools/opsHealthTools.ts).',
   },
 ];
 

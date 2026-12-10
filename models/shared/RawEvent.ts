@@ -41,7 +41,7 @@ const RawEventSchema = new Schema<IRawEvent>(
   {
     tenantId: { type: String, required: true },
     entityId: { type: String, required: true },
-    connectionId: { type: Schema.Types.ObjectId, ref: "Integration", required: true },
+    connectionId: { type: Schema.Types.ObjectId, ref: "Connection", required: true },
     provider: { type: String, required: true },
     connectorVersion: { type: String, required: true },
     dedupeKey: { type: String, required: true },

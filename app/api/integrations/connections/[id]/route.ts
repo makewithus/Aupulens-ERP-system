@@ -1,10 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
+import mongoose from "mongoose";
 import { auth } from "@/auth";
 import dbConnect from "@/lib/db";
-import Integration from "@/models/shared/Integration";
+import Connection from "@/models/shared/Connection";
 import IntegrationEvent from "@/models/shared/IntegrationEvent";
-import { getConnector } from "@/lib/integrations/registry";
-import { encryptCredentials, toClientView } from "@/lib/integrations/connectionService";
+import { applyConnectionChanges, ConnectionChangeError, removeCredentials, storeCredentials, toClientView } from "@/lib/integrations/connectionService";
 
 function baseUrlOf(req: NextRequest): string {
   const proto = req.headers.get("x-forwarded-proto") || "http";
@@ -12,52 +12,47 @@ function baseUrlOf(req: NextRequest): string {
   return `${proto}://${host}`;
 }
 
+async function load(id: string) {
+  const session = await auth();
+  if (!session?.user?.tenantId) return { error: NextResponse.json({ success: false }, { status: 401 }) };
+  if (!mongoose.isValidObjectId(id)) return { error: NextResponse.json({ success: false }, { status: 404 }) };
+  await dbConnect();
+  const conn = await Connection.findOne({ _id: id, tenantId: session.user.tenantId });
+  return conn ? { conn } : { error: NextResponse.json({ success: false }, { status: 404 }) };
+}
+
 export async function GET(req: NextRequest, props: { params: Promise<{ id: string }> }) {
-  const { id } = await props.params;
-  const session = await auth();
-  if (!session?.user?.tenantId) return NextResponse.json({ success: false }, { status: 401 });
-  await dbConnect();
-  const job = await Integration.findOne({ _id: id, tenantId: session.user.tenantId });
-  if (!job) return NextResponse.json({ success: false }, { status: 404 });
-  return NextResponse.json({ success: true, data: toClientView(job, baseUrlOf(req)) });
+  const r = await load((await props.params).id);
+  if (r.error) return r.error;
+  return NextResponse.json({ success: true, data: toClientView(r.conn!, baseUrlOf(req)) });
 }
 
-// PATCH — rename and/or update credentials. Only fields actually supplied are
-// changed, so re-saving without re-entering a secret keeps the stored one.
+// PATCH — name, credentials (blank keeps the stored secret), settings (account ids), cutoverAt and mode.
+// Live needs the clearing, fee and bank accounts (AC-INT-05b).
 export async function PATCH(req: NextRequest, props: { params: Promise<{ id: string }> }) {
-  const { id } = await props.params;
-  const session = await auth();
-  if (!session?.user?.tenantId) return NextResponse.json({ success: false }, { status: 401 });
-
-  await dbConnect();
-  const job = await Integration.findOne({ _id: id, tenantId: session.user.tenantId });
-  if (!job) return NextResponse.json({ success: false }, { status: 404 });
-
-  const connector = getConnector(job.connectorId);
-  if (!connector) return NextResponse.json({ success: false, message: "Unknown connector." }, { status: 400 });
-
-  const body = await req.json();
-  if (typeof body.name === "string" && body.name.trim()) job.name = body.name.trim();
-
-  if (body.credentials && typeof body.credentials === "object") {
-    const incoming = encryptCredentials(connector, body.credentials as Record<string, string>);
-    job.credentials = { ...(job.credentials as Record<string, string>), ...incoming };
-    job.markModified("credentials");
+  const r = await load((await props.params).id);
+  if (r.error) return r.error;
+  const conn = r.conn!;
+  const body = await req.json().catch(() => ({}));
+  try {
+    await applyConnectionChanges(conn, body);
+    if (body.credentials && typeof body.credentials === "object") await storeCredentials(conn, body.credentials as Record<string, unknown>);
+    await conn.save();
+  } catch (error) {
+    if (error instanceof ConnectionChangeError) return NextResponse.json({ success: false, message: error.message, code: error.code }, { status: error.status });
+    if (error instanceof mongoose.Error.ValidationError) return NextResponse.json({ success: false, message: error.message, code: "INVALID_CONNECTION" }, { status: 422 });
+    throw error;
   }
-
-  await job.save();
-  return NextResponse.json({ success: true, data: toClientView(job, baseUrlOf(req)) });
+  return NextResponse.json({ success: true, data: toClientView(conn, baseUrlOf(req)) });
 }
 
-// DELETE — remove the connection and its event history.
+// DELETE — remove the connection, its vault secrets and its event history (raw events are kept: immutable).
 export async function DELETE(_req: NextRequest, props: { params: Promise<{ id: string }> }) {
-  const { id } = await props.params;
-  const session = await auth();
-  if (!session?.user?.tenantId) return NextResponse.json({ success: false }, { status: 401 });
-  await dbConnect();
-  const job = await Integration.findOne({ _id: id, tenantId: session.user.tenantId });
-  if (!job) return NextResponse.json({ success: false }, { status: 404 });
-  await IntegrationEvent.deleteMany({ tenantId: session.user.tenantId, integrationId: job._id });
-  await job.deleteOne();
+  const r = await load((await props.params).id);
+  if (r.error) return r.error;
+  const conn = r.conn!;
+  await removeCredentials(conn);
+  await IntegrationEvent.deleteMany({ tenantId: conn.tenantId, integrationId: conn._id });
+  await conn.deleteOne();
   return NextResponse.json({ success: true });
 }
