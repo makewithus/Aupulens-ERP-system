@@ -22,6 +22,7 @@ import { assertLayout, overridesInForce, tenantEntityId } from "./mappingVersion
 import { isDay, priorYear, type DayRange } from "./periods";
 import { DEFAULT_RUN_UNIT, presentLines, roundSteps, UNIT_STEPS } from "./rounding";
 import { reportingReclassifications, type ReclassResult } from "./reclassify";
+import { isPartyControl, itemsForEntry, loadOpenItems } from "./openItems";
 import { Schedule3Error, loadPartyBalances, loadPeriodJournals, loadScheduleInputs } from "./scheduleInputs";
 import { fillSoce, type SoceLine } from "./soce";
 import { fillTemplate, templatesForLayout, type FilledLine, type FillResult } from "./templates";
@@ -300,6 +301,16 @@ export async function traceStatementLine(tenantId: string, runId: string, lineId
         })
       : [];
     const ledgerRange = s.statement === "BS" ? `to=${run.period.to}` : `from=${run.period.from}&to=${run.period.to}`;
+    // AC-GT-D-04: receivable / payable control accounts trace on to their open items at the period end and each item's source document.
+    const control = s.statement === "BS" ? (line.accounts ?? []).filter((a) => isPartyControl(a.classId)) : [];
+    const items = control.length ? await loadOpenItems(tenantId, [...new Set(control.map((a) => a.accountId))], run.period.to) : [];
+    const openItems = control.flatMap((a) =>
+      itemsForEntry(items, a).map((i) => ({
+        accountId: i.accountId, partyId: i.partyId, date: i.day, openMinor: i.openMinor, journalId: i.journalId,
+        journalUrl: `/api/finance/journals/${i.journalId}`,
+        sourceUrl: i.sourceId ? `/api/finance/sources/${i.origin ?? "manual"}/${i.sourceId}` : null,
+      })),
+    );
     return {
       runId: String(run._id),
       templateId: s.templateId,
@@ -307,6 +318,7 @@ export async function traceStatementLine(tenantId: string, runId: string, lineId
       lineage: { mappingVersion: run.mappingVersion, ledgerRevision: run.ledgerRevision, source: run.source, period: run.period },
       operands,
       accounts: (line.accounts ?? []).map((a) => ({ ...a, ledgerUrl: `/api/finance/accounting/accounts/${a.accountId}/ledger?${ledgerRange}` })),
+      ...(control.length ? { openItems } : {}),
     };
   }
   throw new Schedule3Error("LINE_NOT_FOUND", 404, `Line ${lineId} is not in this run.`);

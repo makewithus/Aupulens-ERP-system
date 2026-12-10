@@ -12,6 +12,8 @@ import AccountRole from "@/models/finance/AccountRole";
 import AccountingSettings from "@/models/finance/AccountingSettings";
 import Counter from "@/models/shared/Counter";
 import JournalEntry from "@/models/finance/JournalEntry";
+import Invoice from "@/models/finance/Invoice";
+import { getSourceView } from "@/lib/accounting/statements/drill";
 import JournalLine from "@/models/finance/JournalLine";
 import LedgerBalance from "@/models/finance/LedgerBalance";
 import MappingVersion from "@/models/finance/MappingVersion";
@@ -41,7 +43,7 @@ const v = (r: any, id: string) => r.validations.find((x: any) => x.id === id)?.s
 async function clean() {
   const q = { tenantId: { $in: [...TENANTS, T_PY, T_X] } };
   await Promise.all([
-    Account.deleteMany(q), AccountRole.deleteMany(q), AccountingSettings.deleteMany(q), Counter.deleteMany(q), JournalEntry.deleteMany(q),
+    Account.deleteMany(q), AccountRole.deleteMany(q), AccountingSettings.deleteMany(q), Counter.deleteMany(q), JournalEntry.deleteMany(q), Invoice.deleteMany(q),
     JournalLine.deleteMany(q), LedgerBalance.deleteMany(q), MappingVersion.deleteMany(q), StatementRun.deleteMany(q),
     Organization.deleteMany({ subdomain: { $in: [...TENANTS, T_PY, T_X] } }),
   ]);
@@ -197,6 +199,28 @@ describe.skipIf(!run)("statement_runs", () => {
     expect(line(r, "BS.X").amountMinor).toBe(940);
     expect(r.status).toBe("FAILED");
     await expect(finalizeStatementRun({ tenantId: T_X, runId: String(r._id), userId: A })).rejects.toMatchObject({ code: "VALIDATION_FAILED" });
+  });
+
+  it("AC-GT-D-04: Trade payables traces to the AP open items at the period end and their source bills", async () => {
+    const ap = String((await Account.findOne({ tenantId: T_X, accountClass: "trade_payable" }).lean<any>())._id);
+    const exp = String((await Account.findOne({ tenantId: T_X, accountClass: "other_expense" }).lean<any>())._id);
+    const bank = String((await Account.findOne({ tenantId: T_X, accountClass: "bank" }).lean<any>())._id);
+    const vendor = new mongoose.Types.ObjectId();
+    const { insertedId: bill } = await Invoice.collection.insertOne({ tenantId: T_X, name: "BILL/0001", moveType: "in_invoice", state: "posted", amountTotal: 700, invoiceDate: new Date("2026-08-05T06:00:00Z") });
+    const postLines = (date: string, origin: string, lines: any[]) => createPostedJournalEntry({ tenantId: T_X, origin, voucherType: "journal", createdBy: A, header: { journalType: "general", date: new Date(date) }, lineIds: lines } as any, null, { emitEvent: false });
+    await postLines("2026-08-05T06:00:00Z", "purchase", [{ accountId: exp, debit: 700, credit: 0 }, { accountId: ap, debit: 0, credit: 700, partnerId: vendor, sourceId: bill }]);
+    await postLines("2026-08-06T06:00:00Z", "manual", [{ accountId: exp, debit: 200, credit: 0 }, { accountId: ap, debit: 0, credit: 200, partnerId: vendor }]);
+    await postLines("2026-09-01T06:00:00Z", "manual", [{ accountId: ap, debit: 650, credit: 0, partnerId: vendor }, { accountId: bank, debit: 0, credit: 650 }]);
+    await postLines("2026-10-02T06:00:00Z", "manual", [{ accountId: ap, debit: 250, credit: 0, partnerId: vendor }, { accountId: bank, debit: 0, credit: 250 }]);
+
+    const r = await generateStatementRun({ tenantId: T_X, layoutId: "IN-S3-DIV2", ...PERIOD, userId: A });
+    const t: any = await traceStatementLine(T_X, String(r._id), "BS.L2.c2");
+    // FIFO at 30 Sep: the payment of 650 settles the bill's 700 first, so 50 of the bill and the 200 stay open; October is after the period.
+    expect(t.openItems.map((i: any) => [i.date, i.openMinor])).toEqual([["2026-08-05", -5_000], ["2026-08-06", -20_000]]);
+    expect(t.openItems.reduce((s: number, i: any) => s + i.openMinor, 0)).toBe(-t.line.amountMinor);
+    expect(t.openItems[0].sourceUrl).toBe(`/api/finance/sources/purchase/${bill}`);
+    expect(t.openItems[1].journalUrl).toMatch(/^\/api\/finance\/journals\/[a-f0-9]{24}$/);
+    expect(await getSourceView(T_X, "purchase", String(bill))).toMatchObject({ sourceType: "invoice", number: "BILL/0001" });
   });
 
   it("§62.1.7 comparatives: previous year under the run's mapping, with a reclassification note", async () => {

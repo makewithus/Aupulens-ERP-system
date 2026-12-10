@@ -24,7 +24,7 @@ export type RunLine = {
   presentedCells?: Record<string, number>;
   /** §62.1.7 comparative: the same line for the same period a year earlier, under the run's mapping version. */
   previous?: { amountMinor: number | null; presented: number | null; cells?: Record<string, number>; presentedCells?: Record<string, number> };
-  accounts?: Array<{ accountId: string; code: string; name: string; classId: string | null; amountMinor: number }>;
+  accounts?: Array<{ accountId: string; code: string; name: string; classId: string | null; amountMinor: number; reclass?: string; partyIds?: string[] }>;
 };
 export type RunValidation = { id: string; status: "pass" | "fail" | "warn"; message: string; accountIds?: string[]; blocksFinal?: boolean };
 /** Reporting-date facts a person gives for a run (stored so regeneration is identical); `previous` is for the comparative column. */
