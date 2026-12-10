@@ -1,0 +1,93 @@
+{
+ "templateId": "IN-S3-DIV2-SOCE",
+ "version": 1,
+ "packId": "IN",
+ "layoutId": "IN-S3-DIV2",
+ "statement": "SOCE",
+ "verify": false,
+ "source": "Schedule III Division II statement of changes in equity; PRD §62.1.4 (S3-V-004)",
+ "equityLine": "BS.E1.T",
+ "columns": [
+  {
+   "id": "SC",
+   "label": "Equity share capital",
+   "classes": [
+    "share_capital",
+    "drawings"
+   ],
+   "bsLine": "BS.E1.a"
+  },
+  {
+   "id": "RE",
+   "label": "Retained earnings",
+   "classes": [
+    "retained_earnings",
+    "dividend",
+    "opening_difference"
+   ],
+   "profit": true
+  },
+  {
+   "id": "OCI",
+   "label": "Other comprehensive income reserve",
+   "roles": [
+    "oci_reserve"
+   ],
+   "oci": true
+  },
+  {
+   "id": "OR",
+   "label": "Other reserves",
+   "classes": [
+    "reserves"
+   ]
+  }
+ ],
+ "rows": [
+  {
+   "id": "SOCE.1",
+   "label": "Balance at the beginning of the period",
+   "kind": "OPENING"
+  },
+  {
+   "id": "SOCE.2",
+   "label": "Changes in accounting policy or prior period errors",
+   "kind": "POLICY"
+  },
+  {
+   "id": "SOCE.3",
+   "label": "Restated balance at the beginning of the period",
+   "kind": "RESTATED"
+  },
+  {
+   "id": "SOCE.4",
+   "label": "Profit for the period",
+   "kind": "PROFIT"
+  },
+  {
+   "id": "SOCE.5",
+   "label": "Other comprehensive income for the period",
+   "kind": "OCI"
+  },
+  {
+   "id": "SOCE.6",
+   "label": "Dividends",
+   "kind": "DIVIDENDS"
+  },
+  {
+   "id": "SOCE.7",
+   "label": "Issue of shares / buy-back",
+   "kind": "ISSUES"
+  },
+  {
+   "id": "SOCE.8",
+   "label": "Transfers and other movements",
+   "kind": "OTHER"
+  },
+  {
+   "id": "SOCE.9",
+   "label": "Balance at the end of the period",
+   "kind": "CLOSING"
+  }
+ ]
+}

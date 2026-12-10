@@ -1,6 +1,6 @@
 {
  "templateId": "IN-S3-DIV1-PL",
- "version": 1,
+ "version": 2,
  "packId": "IN",
  "layoutId": "IN-S3-DIV1",
  "statement": "PL",
@@ -120,6 +120,7 @@
    "applicability": [
     "DIV1"
    ],
+   "cf": "CF.C.4",
    "classes": [
     "finance_cost"
    ]
@@ -134,6 +135,7 @@
    "applicability": [
     "DIV1"
    ],
+   "cfAdjust": "CF.A.1.a",
    "classes": [
     "depreciation_expense"
    ]
@@ -231,6 +233,7 @@
    "applicability": [
     "DIV1"
    ],
+   "cf": "CF.A.T",
    "classes": [
     "tax_expense"
    ]
@@ -260,6 +263,29 @@
    "classes": [
     "oci_item"
    ]
+  },
+  {
+   "line_id": "PL1.XII",
+   "label": "Earnings per equity share: basic (₹)",
+   "parent": null,
+   "kind": "EPS",
+   "level": 0,
+   "eps": "basic",
+   "applicability": [
+    "DIV1"
+   ]
+  },
+  {
+   "line_id": "PL1.XIII",
+   "label": "Earnings per equity share: diluted (₹)",
+   "parent": null,
+   "kind": "EPS",
+   "level": 0,
+   "eps": "diluted",
+   "applicability": [
+    "DIV1"
+   ]
   }
- ]
+ ],
+ "profitLine": "PL1.XI"
 }

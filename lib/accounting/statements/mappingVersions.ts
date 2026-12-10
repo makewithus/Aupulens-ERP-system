@@ -74,8 +74,10 @@ export async function proposeMappingChange(input: {
     let toLineId = c.lineId ?? defaultLeaf;
     if (c.lineId) {
       const line = template.lines.find((l) => l.line_id === c.lineId);
-      if (!line || line.kind !== "LEAF" || line.unmapped || line.unclosedProfit) {
-        throw new Schedule3Error("INVALID_LINE", 422, `${c.lineId} is not a leaf line of ${template.templateId} that accounts can be mapped to.`);
+      // A cash-flow leaf moves only the account's cash flow line (e.g. interest income → interest received).
+      const cfLine = templates.CF.lines.find((l) => l.line_id === c.lineId && l.kind === "LEAF" && !l.cfSource);
+      if (!cfLine && (!line || line.kind !== "LEAF" || line.unmapped || line.unclosedProfit)) {
+        throw new Schedule3Error("INVALID_LINE", 422, `${c.lineId} is not a leaf line of ${template.templateId} or ${templates.CF.templateId} that accounts can be mapped to.`);
       }
       toLineId = c.lineId;
     }

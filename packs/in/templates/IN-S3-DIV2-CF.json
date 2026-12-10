@@ -1,0 +1,441 @@
+{
+ "templateId": "IN-S3-DIV2-CF",
+ "version": 1,
+ "packId": "IN",
+ "layoutId": "IN-S3-DIV2",
+ "statement": "CF",
+ "verify": false,
+ "source": "Ind AS 7, indirect method; PRD §62.1.4 (India pack defaults: interest paid and dividends paid in financing, interest received in investing, income taxes in operating; Verify the entity's policy choice)",
+ "generatedFrom": "Hand-written; BS and P&L leaves carry the `cf` line their movements feed (scripts/statements/generate-templates.ts keeps the format)",
+ "lines": [
+  {
+   "line_id": "CF.A",
+   "label": "Cash flows from operating activities",
+   "parent": null,
+   "kind": "HEADER",
+   "level": 0,
+   "applicability": [
+    "DIV2"
+   ]
+  },
+  {
+   "line_id": "CF.A.0",
+   "label": "Profit before tax",
+   "parent": "CF.A",
+   "kind": "LEAF",
+   "level": 1,
+   "sign": "natural",
+   "cfSource": "PBT",
+   "applicability": [
+    "DIV2"
+   ]
+  },
+  {
+   "line_id": "CF.A.1",
+   "label": "Adjustments for:",
+   "parent": "CF.A",
+   "kind": "HEADER",
+   "level": 1,
+   "applicability": [
+    "DIV2"
+   ]
+  },
+  {
+   "line_id": "CF.A.1.a",
+   "label": "Depreciation and amortisation expense",
+   "parent": "CF.A.1",
+   "kind": "LEAF",
+   "level": 2,
+   "sign": "natural",
+   "applicability": [
+    "DIV2"
+   ]
+  },
+  {
+   "line_id": "CF.A.1.b",
+   "label": "Finance costs",
+   "parent": "CF.A.1",
+   "kind": "LEAF",
+   "level": 2,
+   "sign": "natural",
+   "applicability": [
+    "DIV2"
+   ]
+  },
+  {
+   "line_id": "CF.A.1.c",
+   "label": "Interest income",
+   "parent": "CF.A.1",
+   "kind": "LEAF",
+   "level": 2,
+   "sign": "natural",
+   "applicability": [
+    "DIV2"
+   ]
+  },
+  {
+   "line_id": "CF.A.1.d",
+   "label": "Other non-cash items",
+   "parent": "CF.A.1",
+   "kind": "LEAF",
+   "level": 2,
+   "sign": "natural",
+   "applicability": [
+    "DIV2"
+   ]
+  },
+  {
+   "line_id": "CF.A.2",
+   "label": "Operating profit before working capital changes",
+   "parent": "CF.A",
+   "kind": "SUBTOTAL",
+   "level": 1,
+   "formula": "CF.A.0 + sum(CF.A.1)",
+   "applicability": [
+    "DIV2"
+   ]
+  },
+  {
+   "line_id": "CF.A.3",
+   "label": "Working capital changes:",
+   "parent": "CF.A",
+   "kind": "HEADER",
+   "level": 1,
+   "applicability": [
+    "DIV2"
+   ]
+  },
+  {
+   "line_id": "CF.A.3.a",
+   "label": "(Increase)/decrease in inventories",
+   "parent": "CF.A.3",
+   "kind": "LEAF",
+   "level": 2,
+   "sign": "natural",
+   "applicability": [
+    "DIV2"
+   ]
+  },
+  {
+   "line_id": "CF.A.3.b",
+   "label": "(Increase)/decrease in trade receivables",
+   "parent": "CF.A.3",
+   "kind": "LEAF",
+   "level": 2,
+   "sign": "natural",
+   "applicability": [
+    "DIV2"
+   ]
+  },
+  {
+   "line_id": "CF.A.3.c",
+   "label": "(Increase)/decrease in other assets",
+   "parent": "CF.A.3",
+   "kind": "LEAF",
+   "level": 2,
+   "sign": "natural",
+   "applicability": [
+    "DIV2"
+   ]
+  },
+  {
+   "line_id": "CF.A.3.d",
+   "label": "(Increase)/decrease in other financial assets",
+   "parent": "CF.A.3",
+   "kind": "LEAF",
+   "level": 2,
+   "sign": "natural",
+   "applicability": [
+    "DIV2"
+   ]
+  },
+  {
+   "line_id": "CF.A.3.e",
+   "label": "Increase/(decrease) in trade payables",
+   "parent": "CF.A.3",
+   "kind": "LEAF",
+   "level": 2,
+   "sign": "natural",
+   "applicability": [
+    "DIV2"
+   ]
+  },
+  {
+   "line_id": "CF.A.3.f",
+   "label": "Increase/(decrease) in other financial liabilities",
+   "parent": "CF.A.3",
+   "kind": "LEAF",
+   "level": 2,
+   "sign": "natural",
+   "applicability": [
+    "DIV2"
+   ]
+  },
+  {
+   "line_id": "CF.A.3.g",
+   "label": "Increase/(decrease) in other liabilities",
+   "parent": "CF.A.3",
+   "kind": "LEAF",
+   "level": 2,
+   "sign": "natural",
+   "applicability": [
+    "DIV2"
+   ]
+  },
+  {
+   "line_id": "CF.A.3.h",
+   "label": "Increase/(decrease) in provisions",
+   "parent": "CF.A.3",
+   "kind": "LEAF",
+   "level": 2,
+   "sign": "natural",
+   "applicability": [
+    "DIV2"
+   ]
+  },
+  {
+   "line_id": "CF.A.4",
+   "label": "Cash generated from operations",
+   "parent": "CF.A",
+   "kind": "SUBTOTAL",
+   "level": 1,
+   "formula": "CF.A.2 + sum(CF.A.3)",
+   "applicability": [
+    "DIV2"
+   ]
+  },
+  {
+   "line_id": "CF.A.T",
+   "label": "Income taxes paid (net)",
+   "parent": "CF.A",
+   "kind": "LEAF",
+   "level": 1,
+   "sign": "natural",
+   "applicability": [
+    "DIV2"
+   ]
+  },
+  {
+   "line_id": "CF.A.X",
+   "label": "Other movements without a cash flow class",
+   "parent": "CF.A",
+   "kind": "LEAF",
+   "level": 1,
+   "sign": "natural",
+   "applicability": [
+    "DIV2"
+   ]
+  },
+  {
+   "line_id": "CF.A.N",
+   "label": "Net cash from operating activities (A)",
+   "parent": "CF.A",
+   "kind": "SUBTOTAL",
+   "level": 1,
+   "formula": "CF.A.4 + CF.A.T + CF.A.X",
+   "applicability": [
+    "DIV2"
+   ]
+  },
+  {
+   "line_id": "CF.B",
+   "label": "Cash flows from investing activities",
+   "parent": null,
+   "kind": "HEADER",
+   "level": 0,
+   "applicability": [
+    "DIV2"
+   ]
+  },
+  {
+   "line_id": "CF.B.1",
+   "label": "Purchase of property, plant and equipment and capital work-in-progress (net)",
+   "parent": "CF.B",
+   "kind": "LEAF",
+   "level": 1,
+   "sign": "natural",
+   "applicability": [
+    "DIV2"
+   ]
+  },
+  {
+   "line_id": "CF.B.2",
+   "label": "Purchase of intangible assets, including under development (net)",
+   "parent": "CF.B",
+   "kind": "LEAF",
+   "level": 1,
+   "sign": "natural",
+   "applicability": [
+    "DIV2"
+   ]
+  },
+  {
+   "line_id": "CF.B.3",
+   "label": "Investments (net)",
+   "parent": "CF.B",
+   "kind": "LEAF",
+   "level": 1,
+   "sign": "natural",
+   "applicability": [
+    "DIV2"
+   ]
+  },
+  {
+   "line_id": "CF.B.4",
+   "label": "Bank deposits not treated as cash equivalents (net)",
+   "parent": "CF.B",
+   "kind": "LEAF",
+   "level": 1,
+   "sign": "natural",
+   "applicability": [
+    "DIV2"
+   ]
+  },
+  {
+   "line_id": "CF.B.5",
+   "label": "Loans given (net)",
+   "parent": "CF.B",
+   "kind": "LEAF",
+   "level": 1,
+   "sign": "natural",
+   "applicability": [
+    "DIV2"
+   ]
+  },
+  {
+   "line_id": "CF.B.6",
+   "label": "Interest received",
+   "parent": "CF.B",
+   "kind": "LEAF",
+   "level": 1,
+   "sign": "natural",
+   "cfAdjust": "CF.A.1.c",
+   "applicability": [
+    "DIV2"
+   ]
+  },
+  {
+   "line_id": "CF.B.N",
+   "label": "Net cash from investing activities (B)",
+   "parent": "CF.B",
+   "kind": "SUBTOTAL",
+   "level": 1,
+   "formula": "sum(CF.B)",
+   "applicability": [
+    "DIV2"
+   ]
+  },
+  {
+   "line_id": "CF.C",
+   "label": "Cash flows from financing activities",
+   "parent": null,
+   "kind": "HEADER",
+   "level": 0,
+   "applicability": [
+    "DIV2"
+   ]
+  },
+  {
+   "line_id": "CF.C.1",
+   "label": "Proceeds from / (repayment of) borrowings (net)",
+   "parent": "CF.C",
+   "kind": "LEAF",
+   "level": 1,
+   "sign": "natural",
+   "applicability": [
+    "DIV2"
+   ]
+  },
+  {
+   "line_id": "CF.C.2",
+   "label": "Payment of lease liabilities",
+   "parent": "CF.C",
+   "kind": "LEAF",
+   "level": 1,
+   "sign": "natural",
+   "applicability": [
+    "DIV2"
+   ]
+  },
+  {
+   "line_id": "CF.C.3",
+   "label": "Proceeds from issue of share capital (net)",
+   "parent": "CF.C",
+   "kind": "LEAF",
+   "level": 1,
+   "sign": "natural",
+   "applicability": [
+    "DIV2"
+   ]
+  },
+  {
+   "line_id": "CF.C.4",
+   "label": "Interest paid",
+   "parent": "CF.C",
+   "kind": "LEAF",
+   "level": 1,
+   "sign": "natural",
+   "cfAdjust": "CF.A.1.b",
+   "applicability": [
+    "DIV2"
+   ]
+  },
+  {
+   "line_id": "CF.C.5",
+   "label": "Dividends paid and other equity movements",
+   "parent": "CF.C",
+   "kind": "LEAF",
+   "level": 1,
+   "sign": "natural",
+   "applicability": [
+    "DIV2"
+   ]
+  },
+  {
+   "line_id": "CF.C.N",
+   "label": "Net cash from financing activities (C)",
+   "parent": "CF.C",
+   "kind": "SUBTOTAL",
+   "level": 1,
+   "formula": "sum(CF.C)",
+   "applicability": [
+    "DIV2"
+   ]
+  },
+  {
+   "line_id": "CF.D",
+   "label": "Net increase/(decrease) in cash and cash equivalents (A + B + C)",
+   "parent": null,
+   "kind": "TOTAL",
+   "level": 0,
+   "formula": "CF.A.N + CF.B.N + CF.C.N",
+   "applicability": [
+    "DIV2"
+   ]
+  },
+  {
+   "line_id": "CF.E",
+   "label": "Cash and cash equivalents at the beginning of the period",
+   "parent": null,
+   "kind": "LEAF",
+   "level": 0,
+   "sign": "natural",
+   "cfSource": "OPENING_CASH",
+   "applicability": [
+    "DIV2"
+   ]
+  },
+  {
+   "line_id": "CF.F",
+   "label": "Cash and cash equivalents at the end of the period",
+   "parent": null,
+   "kind": "TOTAL",
+   "level": 0,
+   "formula": "CF.E + CF.D",
+   "applicability": [
+    "DIV2"
+   ]
+  }
+ ],
+ "pbtLine": "PL.VII"
+}

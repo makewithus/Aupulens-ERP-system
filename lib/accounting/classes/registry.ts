@@ -474,9 +474,9 @@ export const TEMPLATE_LEAVES: Readonly<Record<Exclude<AccountClassId, "group">, 
   finance_cost: { "IN-S3-DIV2": "PL.IV.e", "IN-S3-DIV1": "PL1.IV.e" },
   depreciation_expense: { "IN-S3-DIV2": "PL.IV.f", "IN-S3-DIV1": "PL1.IV.f" },
   other_expense: { "IN-S3-DIV2": "PL.IV.g", "IN-S3-DIV1": "PL1.IV.g" },
-  tax_expense: { "IN-S3-DIV2": "PL.VIII", "IN-S3-DIV1": "PL1.X" },
+  tax_expense: { "IN-S3-DIV2": "PL.VIII.a", "IN-S3-DIV1": "PL1.X" },
   exceptional_item: { "IN-S3-DIV2": "PL.VI", "IN-S3-DIV1": "PL1.VI" },
-  oci_item: { "IN-S3-DIV2": "PL.XIV", "IN-S3-DIV1": "PL1.M" },
+  oci_item: { "IN-S3-DIV2": "PL.XIV.A.i", "IN-S3-DIV1": "PL1.M" },
 };
 
 /** §62.1.5: Ind AS-only classes map to their nearest Division I line and are flagged there (AC-STM-02). */

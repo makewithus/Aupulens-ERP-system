@@ -19,6 +19,9 @@ export type RunLine = {
   memo?: boolean;
   amountMinor: number | null;
   presented: number | null;
+  /** SOCE rows: exact and presented amount per equity column. */
+  cells?: Record<string, number>;
+  presentedCells?: Record<string, number>;
   accounts?: Array<{ accountId: string; code: string; name: string; classId: string | null; amountMinor: number }>;
 };
 export type RunValidation = { id: string; status: "pass" | "fail" | "warn"; message: string; accountIds?: string[]; blocksFinal?: boolean };
@@ -49,7 +52,7 @@ export interface IStatementRun extends Document {
   facts: RunFacts;
   ledgerRevision: string;
   source: string;
-  statements: Array<{ templateId: string; statement: "BS" | "PL"; lines: RunLine[] }>;
+  statements: Array<{ templateId: string; statement: "BS" | "PL" | "CF" | "SOCE"; columns?: Array<{ id: string; label: string }>; lines: RunLine[] }>;
   roundingLog: Array<{ templateId: string; totalLineId: string; leafLineId: string; adjustmentUnits: number }>;
   validations: RunValidation[];
   valuesHash: string;

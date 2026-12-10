@@ -7,7 +7,7 @@ import JournalEntry from "@/models/finance/JournalEntry";
 import { DOCUMENT_STATUS } from "@/lib/constants/statuses";
 import { isLedgerV2Reports } from "@/lib/accounting/ledgerCutover";
 import { businessDayRange } from "@/lib/accounting/reportDate";
-import { type ColumnData, ledgerRevision, loadColumnData, placementsWithUnknown } from "./engine";
+import { type ColumnData, ledgerRevision, loadColumnData, placementsWithUnknown, YEAR_END_CLOSE_ORIGINS } from "./engine";
 import { loadPlacements, type Placement } from "./placement";
 import { fiscalYearStartDay, type DayRange } from "./periods";
 
@@ -78,4 +78,25 @@ export async function loadPartyBalances(tenantId: string, accountIds: string[], 
     out.get(a)!.set(String(r._id.p), r.net);
   }
   return out;
+}
+
+/**
+ * Legs of every posted journal dated in `range` (IST days), year-end close left out, debit-positive paise,
+ * for the run's cash flow and SOCE. Posted journals are the source of truth before and after the D13 cut-over.
+ * shortcut: loads the period's journals into memory (one projection, no lines kept but account and amount);
+ * upgrade to a `journal_lines` aggregation by journal when a tenant's year exceeds what a run can hold.
+ */
+export async function loadPeriodJournals(tenantId: string, range: DayRange): Promise<Array<Array<{ accountId: string; minor: number }>>> {
+  const bounds = businessDayRange(range.from, range.to)!;
+  const docs = await JournalEntry.find(
+    { tenantId, status: DOCUMENT_STATUS.POSTED, "header.date": bounds, origin: { $nin: YEAR_END_CLOSE_ORIGINS } },
+    { "lineIds.accountId": 1, "lineIds.debit": 1, "lineIds.credit": 1 },
+  )
+    .sort({ _id: 1 })
+    .lean<Array<{ lineIds?: Array<{ accountId?: unknown; debit?: number; credit?: number }> }>>();
+  return docs.map((d) =>
+    (d.lineIds ?? [])
+      .filter((l) => l.accountId)
+      .map((l) => ({ accountId: String(l.accountId), minor: Math.round((l.debit ?? 0) * 100) - Math.round((l.credit ?? 0) * 100) })),
+  );
 }

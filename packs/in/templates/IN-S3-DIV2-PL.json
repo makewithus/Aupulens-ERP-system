@@ -1,6 +1,6 @@
 {
  "templateId": "IN-S3-DIV2-PL",
- "version": 1,
+ "version": 2,
  "packId": "IN",
  "layoutId": "IN-S3-DIV2",
  "statement": "PL",
@@ -120,6 +120,7 @@
    "applicability": [
     "DIV2"
    ],
+   "cf": "CF.C.4",
    "classes": [
     "finance_cost"
    ]
@@ -134,6 +135,7 @@
    "applicability": [
     "DIV2"
    ],
+   "cfAdjust": "CF.A.1.a",
    "classes": [
     "depreciation_expense"
    ]
@@ -203,14 +205,38 @@
    "line_id": "PL.VIII",
    "label": "Tax expense",
    "parent": null,
-   "kind": "LEAF",
-   "sign": "natural",
+   "kind": "SUBTOTAL",
    "level": 0,
+   "formula": "sum(PL.VIII)",
+   "applicability": [
+    "DIV2"
+   ]
+  },
+  {
+   "line_id": "PL.VIII.a",
+   "label": "Current tax",
+   "parent": "PL.VIII",
+   "kind": "LEAF",
+   "level": 1,
+   "sign": "natural",
+   "cf": "CF.A.T",
    "applicability": [
     "DIV2"
    ],
    "classes": [
     "tax_expense"
+   ]
+  },
+  {
+   "line_id": "PL.VIII.b",
+   "label": "Deferred tax",
+   "parent": "PL.VIII",
+   "kind": "LEAF",
+   "level": 1,
+   "sign": "natural",
+   "cf": "CF.A.T",
+   "applicability": [
+    "DIV2"
    ]
   },
   {
@@ -233,7 +259,8 @@
    "level": 0,
    "applicability": [
     "DIV2"
-   ]
+   ],
+   "cf": "CF.A.X"
   },
   {
    "line_id": "PL.XIII",
@@ -248,16 +275,60 @@
   },
   {
    "line_id": "PL.XIV",
-   "label": "Other comprehensive income",
+   "label": "Other comprehensive income, net of tax",
    "parent": null,
-   "kind": "LEAF",
-   "sign": "reversed",
+   "kind": "SUBTOTAL",
    "level": 0,
+   "formula": "sum(PL.XIV)",
+   "applicability": [
+    "DIV2"
+   ]
+  },
+  {
+   "line_id": "PL.XIV.A.i",
+   "label": "A (i) Items that will not be reclassified to profit or loss",
+   "parent": "PL.XIV",
+   "kind": "LEAF",
+   "level": 1,
+   "sign": "reversed",
    "applicability": [
     "DIV2"
    ],
    "classes": [
     "oci_item"
+   ]
+  },
+  {
+   "line_id": "PL.XIV.A.ii",
+   "label": "A (ii) Income tax relating to items that will not be reclassified to profit or loss",
+   "parent": "PL.XIV",
+   "kind": "LEAF",
+   "level": 1,
+   "sign": "reversed",
+   "applicability": [
+    "DIV2"
+   ]
+  },
+  {
+   "line_id": "PL.XIV.B.i",
+   "label": "B (i) Items that will be reclassified to profit or loss",
+   "parent": "PL.XIV",
+   "kind": "LEAF",
+   "level": 1,
+   "sign": "reversed",
+   "applicability": [
+    "DIV2"
+   ]
+  },
+  {
+   "line_id": "PL.XIV.B.ii",
+   "label": "B (ii) Income tax relating to items that will be reclassified to profit or loss",
+   "parent": "PL.XIV",
+   "kind": "LEAF",
+   "level": 1,
+   "sign": "reversed",
+   "applicability": [
+    "DIV2"
    ]
   },
   {
@@ -270,6 +341,30 @@
    "applicability": [
     "DIV2"
    ]
+  },
+  {
+   "line_id": "PL.XVI",
+   "label": "Earnings per equity share: basic (₹)",
+   "parent": null,
+   "kind": "EPS",
+   "level": 0,
+   "eps": "basic",
+   "applicability": [
+    "DIV2"
+   ]
+  },
+  {
+   "line_id": "PL.XVII",
+   "label": "Earnings per equity share: diluted (₹)",
+   "parent": null,
+   "kind": "EPS",
+   "level": 0,
+   "eps": "diluted",
+   "applicability": [
+    "DIV2"
+   ]
   }
- ]
+ ],
+ "profitLine": "PL.XIII",
+ "ociLine": "PL.XIV"
 }

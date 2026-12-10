@@ -24,7 +24,7 @@ export function roundSteps(minor: number, stepMinor: number): number {
 }
 
 /** Leaves under a line with their coefficient (+1/-1) in it. */
-function leafCoefficients(lines: TemplateLine[], lineId: string, coef = 1, out = new Map<string, number>()): Map<string, number> {
+export function leafCoefficients(lines: TemplateLine[], lineId: string, coef = 1, out = new Map<string, number>()): Map<string, number> {
   const line = lines.find((l) => l.line_id === lineId);
   if (!line) return out;
   if (line.kind === "LEAF") {
@@ -66,7 +66,8 @@ export function presentLines(filled: FilledLine[], unit: StatementRunUnit): { pr
 
   const all = computeFormulas(filled, steps);
   return {
-    presented: new Map(filled.map((l) => [l.line_id, l.kind === "HEADER" ? null : (all.get(l.line_id) ?? 0) / 10 ** decimals + 0])),
+    // EPS is per share in rupees and paise whatever the unit (Ind AS 33 / AS 20).
+    presented: new Map(filled.map((l) => [l.line_id, l.kind === "HEADER" ? null : l.kind === "EPS" ? (l.amountMinor === null ? null : l.amountMinor / 100) : (all.get(l.line_id) ?? 0) / 10 ** decimals + 0])),
     log,
   };
 }

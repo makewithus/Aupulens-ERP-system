@@ -8,6 +8,9 @@ import div2Bs from "@/packs/in/templates/IN-S3-DIV2-BS.json";
 import div2Pl from "@/packs/in/templates/IN-S3-DIV2-PL.json";
 import div1Bs from "@/packs/in/templates/IN-S3-DIV1-BS.json";
 import div1Pl from "@/packs/in/templates/IN-S3-DIV1-PL.json";
+import div2Cf from "@/packs/in/templates/IN-S3-DIV2-CF.json";
+import div1Cf from "@/packs/in/templates/IN-S3-DIV1-CF.json";
+import div2Soce from "@/packs/in/templates/IN-S3-DIV2-SOCE.json";
 import {
   ACCOUNT_CLASS_IDS,
   IND_AS_ONLY_CLASSES,
@@ -17,7 +20,8 @@ import {
 } from "@/lib/accounting/classes/registry";
 import type { Placement } from "./placement";
 
-export type TemplateLineKind = "HEADER" | "LEAF" | "SUBTOTAL" | "TOTAL";
+/** EPS: per-share value computed after the fill (Ind AS 33 / AS 20), outside every total. */
+export type TemplateLineKind = "HEADER" | "LEAF" | "SUBTOTAL" | "TOTAL" | "EPS";
 export type TemplateLine = {
   line_id: string;
   label: string;
@@ -40,6 +44,17 @@ export type TemplateLine = {
   /** BS LEAF split by maturity at the reporting date: its side and the leaf that takes the other part. */
   term?: "CURRENT" | "NON_CURRENT";
   maturityPair?: string;
+  /**
+   * Cash flow (`cashFlow.ts`). BS LEAF: the CF line its accounts' movements feed ("CASH" = cash and cash
+   * equivalents). P&L LEAF inside profit before tax: the CF line its cash settlements move to (e.g. interest
+   * paid), with the add-back on that line's `cfAdjust`; P&L LEAF outside profit before tax: its CF line
+   * (tax); none = outside the cash flow (OCI). CF LEAF `cfAdjust`: the operating add-back paired with it.
+   */
+  cf?: string;
+  cfAdjust?: string;
+  /** CF LEAF filled from profit before tax or opening cash instead of movements. */
+  cfSource?: "PBT" | "OPENING_CASH";
+  eps?: "basic" | "diluted";
 };
 /** BS: balances of these classes on the wrong side of their normal balance go to `to` (per party when `perParty`). */
 export type WrongSideRule = { classes: AccountClassId[]; perParty?: boolean; to: string; reason: string };
@@ -48,27 +63,51 @@ export type StatementTemplate = {
   version: number;
   packId: string;
   layoutId: TemplateLayoutId;
-  statement: "BS" | "PL";
+  statement: "BS" | "PL" | "CF";
   verify: boolean;
   source: string;
   wrongSide?: WrongSideRule[];
+  /** PL: the profit for the period and OCI lines (EPS, SOCE). CF: the P&L line that is profit before tax. */
+  profitLine?: string;
+  ociLine?: string;
+  pbtLine?: string;
   generatedFrom: string;
   lines: TemplateLine[];
 };
 
-const TEMPLATES = [div2Bs, div2Pl, div1Bs, div1Pl] as StatementTemplate[];
+const TEMPLATES = [div2Bs, div2Pl, div2Cf, div1Bs, div1Pl, div1Cf] as StatementTemplate[];
+
+/** §62.1.4 statement of changes in equity: one column per equity component, rows by movement (Division II only). */
+export type SoceTemplate = {
+  templateId: string;
+  version: number;
+  packId: string;
+  layoutId: TemplateLayoutId;
+  statement: "SOCE";
+  verify: boolean;
+  source: string;
+  /** BS line the closing total must equal (S3-V-004). */
+  equityLine: string;
+  columns: Array<{ id: string; label: string; classes?: AccountClassId[]; roles?: string[]; profit?: boolean; oci?: boolean; bsLine?: string }>;
+  rows: Array<{ id: string; label: string; kind: "OPENING" | "POLICY" | "RESTATED" | "PROFIT" | "OCI" | "DIVIDENDS" | "ISSUES" | "OTHER" | "CLOSING" }>;
+};
+const SOCE_TEMPLATES = [div2Soce] as SoceTemplate[];
 
 export function listTemplates(): StatementTemplate[] {
   return TEMPLATES;
+}
+
+export function listSoceTemplates(): SoceTemplate[] {
+  return SOCE_TEMPLATES;
 }
 
 export function getTemplate(templateId: string): StatementTemplate | undefined {
   return TEMPLATES.find((t) => t.templateId === templateId);
 }
 
-export function templatesForLayout(layoutId: TemplateLayoutId): { BS: StatementTemplate; PL: StatementTemplate } {
-  const pick = (s: "BS" | "PL") => TEMPLATES.find((t) => t.layoutId === layoutId && t.statement === s)!;
-  return { BS: pick("BS"), PL: pick("PL") };
+export function templatesForLayout(layoutId: TemplateLayoutId): { BS: StatementTemplate; PL: StatementTemplate; CF: StatementTemplate; SOCE: SoceTemplate | null } {
+  const pick = (s: "BS" | "PL" | "CF") => TEMPLATES.find((t) => t.layoutId === layoutId && t.statement === s)!;
+  return { BS: pick("BS"), PL: pick("PL"), CF: pick("CF"), SOCE: SOCE_TEMPLATES.find((t) => t.layoutId === layoutId) ?? null };
 }
 
 /** The template with every LEAF's `classes` recomputed from the registry (the generator's output). */
@@ -192,7 +231,7 @@ export function fillTemplate(input: {
   return {
     lines: template.lines.map((l) => ({
       ...l,
-      amountMinor: l.kind === "HEADER" ? null : amounts.get(l.line_id) ?? 0,
+      amountMinor: l.kind === "HEADER" || l.kind === "EPS" ? null : amounts.get(l.line_id) ?? 0,
       ...(l.kind === "LEAF" ? { accounts: (byLeaf.get(l.line_id) ?? []).sort((a, b) => a.code.localeCompare(b.code) || a.accountId.localeCompare(b.accountId)) } : {}),
     })),
     unmappedAccountIds,

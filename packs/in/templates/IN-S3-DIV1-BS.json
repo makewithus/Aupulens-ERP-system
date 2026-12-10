@@ -38,6 +38,7 @@
    "applicability": [
     "DIV1"
    ],
+   "cf": "CF.C.3",
    "classes": [
     "share_capital",
     "drawings"
@@ -54,6 +55,7 @@
    "applicability": [
     "DIV1"
    ],
+   "cf": "CF.C.5",
    "classes": [
     "reserves",
     "retained_earnings",
@@ -70,7 +72,8 @@
    "level": 2,
    "applicability": [
     "DIV1"
-   ]
+   ],
+   "cf": "CF.C.3"
   },
   {
    "line_id": "BS1.E1.T",
@@ -92,7 +95,8 @@
    "level": 1,
    "applicability": [
     "DIV1"
-   ]
+   ],
+   "cf": "CF.C.3"
   },
   {
    "line_id": "BS1.L1",
@@ -116,6 +120,7 @@
    ],
    "term": "NON_CURRENT",
    "maturityPair": "BS1.L2.a",
+   "cf": "CF.C.1",
    "classes": [
     "borrowing"
    ]
@@ -130,6 +135,7 @@
    "applicability": [
     "DIV1"
    ],
+   "cf": "CF.A.T",
    "classes": [
     "deferred_tax_liability"
    ]
@@ -146,6 +152,7 @@
    ],
    "term": "NON_CURRENT",
    "maturityPair": "BS1.L2.c",
+   "cf": "CF.C.2",
    "classes": [
     "lease_liability"
    ]
@@ -161,7 +168,8 @@
     "DIV1"
    ],
    "term": "NON_CURRENT",
-   "maturityPair": "BS1.L2.d"
+   "maturityPair": "BS1.L2.d",
+   "cf": "CF.A.3.h"
   },
   {
    "line_id": "BS1.L1.T",
@@ -195,7 +203,8 @@
     "DIV1"
    ],
    "term": "CURRENT",
-   "maturityPair": "BS1.L1.a"
+   "maturityPair": "BS1.L1.a",
+   "cf": "CF.C.1"
   },
   {
    "line_id": "BS1.L2.b1",
@@ -206,7 +215,8 @@
    "level": 2,
    "applicability": [
     "DIV1"
-   ]
+   ],
+   "cf": "CF.A.3.e"
   },
   {
    "line_id": "BS1.L2.b2",
@@ -218,6 +228,7 @@
    "applicability": [
     "DIV1"
    ],
+   "cf": "CF.A.3.e",
    "classes": [
     "trade_payable"
    ]
@@ -234,6 +245,7 @@
    ],
    "term": "CURRENT",
    "maturityPair": "BS1.L1.c",
+   "cf": "CF.A.3.g",
    "classes": [
     "customer_advance",
     "tax_output",
@@ -253,6 +265,7 @@
    ],
    "term": "CURRENT",
    "maturityPair": "BS1.L1.d",
+   "cf": "CF.A.3.h",
    "classes": [
     "provision"
    ]
@@ -267,6 +280,7 @@
    "applicability": [
     "DIV1"
    ],
+   "cf": "CF.A.X",
    "classes": [
     "suspense"
    ]
@@ -323,6 +337,7 @@
    "applicability": [
     "DIV1"
    ],
+   "cf": "CF.B.1",
    "classes": [
     "ppe",
     "accumulated_depreciation"
@@ -338,6 +353,7 @@
    "applicability": [
     "DIV1"
    ],
+   "cf": "CF.B.2",
    "classes": [
     "intangible"
    ]
@@ -352,6 +368,7 @@
    "applicability": [
     "DIV1"
    ],
+   "cf": "CF.B.1",
    "classes": [
     "cwip"
    ]
@@ -365,7 +382,8 @@
    "level": 2,
    "applicability": [
     "DIV1"
-   ]
+   ],
+   "cf": "CF.B.2"
   },
   {
    "line_id": "BS1.A1.b",
@@ -377,6 +395,7 @@
    "applicability": [
     "DIV1"
    ],
+   "cf": "CF.B.3",
    "classes": [
     "investment"
    ]
@@ -391,6 +410,7 @@
    "applicability": [
     "DIV1"
    ],
+   "cf": "CF.A.T",
    "classes": [
     "deferred_tax_asset"
    ]
@@ -405,6 +425,7 @@
    "applicability": [
     "DIV1"
    ],
+   "cf": "CF.A.3.d",
    "classes": [
     "deposit"
    ]
@@ -418,7 +439,8 @@
    "level": 2,
    "applicability": [
     "DIV1"
-   ]
+   ],
+   "cf": "CF.A.3.c"
   },
   {
    "line_id": "BS1.A1.T",
@@ -450,7 +472,8 @@
    "level": 2,
    "applicability": [
     "DIV1"
-   ]
+   ],
+   "cf": "CF.B.3"
   },
   {
    "line_id": "BS1.A2.b",
@@ -462,6 +485,7 @@
    "applicability": [
     "DIV1"
    ],
+   "cf": "CF.A.3.a",
    "classes": [
     "inventory"
    ]
@@ -476,6 +500,7 @@
    "applicability": [
     "DIV1"
    ],
+   "cf": "CF.A.3.b",
    "classes": [
     "trade_receivable",
     "ecl_allowance"
@@ -491,6 +516,7 @@
    "applicability": [
     "DIV1"
    ],
+   "cf": "CASH",
    "classes": [
     "cash",
     "bank"
@@ -506,6 +532,7 @@
    "applicability": [
     "DIV1"
    ],
+   "cf": "CF.A.3.c",
    "classes": [
     "advance_to_supplier",
     "other_receivable"
@@ -521,6 +548,7 @@
    "applicability": [
     "DIV1"
    ],
+   "cf": "CF.A.3.c",
    "classes": [
     "prepaid",
     "accrued_income",
@@ -536,7 +564,8 @@
    "sign": "natural",
    "applicability": [
     "DIV1"
-   ]
+   ],
+   "cf": "CF.A.X"
   },
   {
    "line_id": "BS1.A2.T",
@@ -559,7 +588,8 @@
    "level": 1,
    "applicability": [
     "DIV1"
-   ]
+   ],
+   "cf": "CF.A.X"
   },
   {
    "line_id": "BS1.A.T",

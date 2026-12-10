@@ -1,8 +1,9 @@
 /**
  * §62.5.2 / §62.5.3 statement runs (D17(4)(5)(6)): generate a Schedule III balance sheet and profit
  * and loss for a tenant (entity scope = tenant), period and layout; store values, lineage, rounding and
- * validations S3-V-001 (unmapped accounts), S3-V-002 (balance sheet balances) and S3-V-005 (cash flow
- * ties, from the ACC-12 cash flow). DRAFT on demand (agents may generate); FINAL only through the
+ * validations S3-V-001 (unmapped accounts), S3-V-002 (balance sheet balances), S3-V-004 (SOCE ties to
+ * the balance sheet) and S3-V-005 (cash flow ties). Statements: BS, P&L (with EPS when the run's facts give
+ * the share count), cash flow (`cashFlow.ts`) and, for Division II, SOCE (`soce.ts`). DRAFT on demand (agents may generate); FINAL only through the
  * finalize route by a person, with no failed validation and an unchanged ledger.
  * Reporting-date reclassifications (§62.5.3 step 3, AC-COA-AD-03; `reclassify.ts`) use the run's facts:
  * current portions for split-by-maturity leaves, explanations for wrong-side balances (COA-AD-V04).
@@ -12,13 +13,18 @@ import StatementRun, { STATEMENT_RUN_UNITS, type IStatementRun, type RunFacts, t
 import { IND_AS_ONLY_CLASSES } from "@/lib/accounting/classes/registry";
 import { getPack } from "@/lib/country-packs";
 import { isLedgerV2Reports } from "@/lib/accounting/ledgerCutover";
-import { buildRows, ledgerRevision } from "./engine";
+import type { AccountRoleId } from "@/lib/accounting/accountRoles";
+import { resolveRoleAccounts } from "@/lib/accounting/accountRoles";
+import type { TemplateLayoutId } from "@/lib/accounting/classes/registry";
+import { fillCashFlow } from "./cashFlow";
+import { ledgerRevision } from "./engine";
 import { assertLayout, overridesInForce, tenantEntityId } from "./mappingVersions";
-import { isDay } from "./periods";
-import { DEFAULT_RUN_UNIT, presentLines, UNIT_STEPS } from "./rounding";
+import { isDay, type DayRange } from "./periods";
+import { DEFAULT_RUN_UNIT, presentLines, roundSteps, UNIT_STEPS } from "./rounding";
 import { reportingReclassifications, type ReclassResult } from "./reclassify";
-import { Schedule3Error, loadPartyBalances, loadScheduleInputs } from "./scheduleInputs";
-import { fillTemplate, templatesForLayout, type FillResult } from "./templates";
+import { Schedule3Error, loadPartyBalances, loadPeriodJournals, loadScheduleInputs } from "./scheduleInputs";
+import { fillSoce, type SoceLine } from "./soce";
+import { fillTemplate, templatesForLayout, type FilledLine, type FillResult } from "./templates";
 
 const OBJECT_ID = /^[a-f0-9]{24}$/i;
 
@@ -96,6 +102,67 @@ function validationsFor(layoutId: string, bs: FillResult, pl: FillResult, cfErro
   return out;
 }
 
+type Mapping = { version: number; overrides: Map<string, string> };
+
+/** Steps 2-5 of §62.5.3 for one period: read, reclassify, fill BS/P&L/CF/SOCE, EPS (exact paise). */
+async function computeSet(tenantId: string, layoutId: TemplateLayoutId, range: DayRange, mapping: Mapping, facts: RunFactsBase) {
+  const templates = templatesForLayout(layoutId);
+  const [inputs, journals] = await Promise.all([loadScheduleInputs(tenantId, range), loadPeriodJournals(tenantId, range)]);
+  const perPartyClasses = new Set((templates.BS.wrongSide ?? []).filter((r) => r.perParty).flatMap((r) => r.classes));
+  const partyBalances = await loadPartyBalances(tenantId, inputs.placements.filter((p) => p.classId && perPartyClasses.has(p.classId) && inputs.bs.get(p.accountId)).map((p) => p.accountId), range.to);
+  const reclass = reportingReclassifications({ template: templates.BS, placements: inputs.placements, balances: inputs.bs, overrides: mapping.overrides, partyBalances, currentPortions: facts.currentPortions, explanations: facts.explanations });
+  const bs = fillTemplate({ template: templates.BS, placements: inputs.placements, balances: inputs.bs, overrides: mapping.overrides, splits: reclass.splits });
+  const pl = fillTemplate({ template: templates.PL, placements: inputs.placements, balances: inputs.pl, overrides: mapping.overrides });
+  const amountOf = (lines: FilledLine[], id: string | undefined) => (id ? lines.find((l) => l.line_id === id)?.amountMinor ?? 0 : 0);
+  const profitMinor = amountOf(pl.lines, templates.PL.profitLine);
+  const eps = (shares?: number) => (shares ? roundSteps(profitMinor, shares) : null);
+  for (const l of pl.lines) if (l.eps) l.amountMinor = eps(l.eps === "diluted" ? facts.dilutedWeightedAverageShares ?? facts.weightedAverageShares : facts.weightedAverageShares);
+
+  const opening = new Map([...inputs.cfData].map(([id, v]) => [id, v.openingMinor]));
+  const closing = new Map([...inputs.cfData].map(([id, v]) => [id, v.closingMinor]));
+  const cf = fillCashFlow({ cf: templates.CF, bs: templates.BS, pl: templates.PL, placements: inputs.placements, overrides: mapping.overrides, journals, opening, closing });
+  let soce: SoceLine[] | null = null;
+  if (templates.SOCE) {
+    const roles = templates.SOCE.columns.flatMap((c) => c.roles ?? []) as AccountRoleId[];
+    const found = await resolveRoleAccounts(tenantId, roles, { persist: false });
+    const roleAccounts = new Map([...found].filter(([, a]) => a).map(([r, a]) => [r as string, String(a!._id)]));
+    soce = fillSoce({ template: templates.SOCE, pl: templates.PL, placements: inputs.placements, overrides: mapping.overrides, roleAccounts, opening, journals, profitMinor, ociMinor: amountOf(pl.lines, templates.PL.ociLine) });
+  }
+  return { templates, inputs, reclass, bs, pl, cf, soce, profitMinor };
+}
+
+function soceValidation(soce: SoceLine[] | null, bs: FillResult, template: ReturnType<typeof templatesForLayout>): RunValidation[] {
+  if (!soce || !template.SOCE) return [];
+  const closing = soce.find((r) => r.kind === "CLOSING")!;
+  const equityTotal = bs.lines.find((l) => l.line_id === template.SOCE!.equityLine)?.amountMinor ?? null;
+  const problems: string[] = [];
+  if (closing.amountMinor !== equityTotal) problems.push(`SOCE closing equity ${closing.amountMinor / 100} is not balance sheet total equity ${(equityTotal ?? 0) / 100}.`);
+  for (const c of template.SOCE.columns.filter((x) => x.bsLine)) {
+    const bsAmount = bs.lines.find((l) => l.line_id === c.bsLine)?.amountMinor ?? 0;
+    if (closing.cells[c.id] !== bsAmount) problems.push(`SOCE ${c.label} ${closing.cells[c.id] / 100} is not the balance sheet line ${c.bsLine} ${bsAmount / 100}.`);
+  }
+  return [problems.length ? { id: "S3-V-004", status: "fail", message: problems.join(" ") } : { id: "S3-V-004", status: "pass", message: "SOCE closing balances equal the balance sheet equity lines." }];
+}
+
+function toRunLines(filled: FilledLine[], presented: Map<string, number | null>): RunLine[] {
+  return filled.map((l) => ({
+    lineId: l.line_id, label: l.label, parent: l.parent, level: l.level, kind: l.kind,
+    ...(l.formula ? { formula: l.formula } : {}), ...(l.memo ? { memo: true } : {}),
+    amountMinor: l.amountMinor, presented: presented.get(l.line_id) ?? null,
+    ...(l.accounts ? { accounts: l.accounts } : {}),
+  }));
+}
+
+/** SOCE cells rounded one by one; row totals are sums of the rounded cells. */
+function presentSoce(rows: SoceLine[], unit: StatementRunUnit): RunLine[] {
+  const { stepMinor, decimals } = UNIT_STEPS[unit];
+  return rows.map((r) => {
+    const presentedCells = Object.fromEntries(Object.entries(r.cells).map(([k, v]) => [k, roundSteps(v, stepMinor) / 10 ** decimals + 0]));
+    const presented = Math.round(Object.values(presentedCells).reduce((s, x) => s + x, 0) * 10 ** decimals) / 10 ** decimals + 0;
+    return { lineId: r.line_id, label: r.label, parent: null, level: 0, kind: r.kind, amountMinor: r.amountMinor, presented, cells: r.cells, presentedCells };
+  });
+}
+
 export async function generateStatementRun(input: { tenantId: string; layoutId: string; from: string; to: string; unit?: string; facts?: unknown; userId: string }): Promise<IStatementRun> {
   const { tenantId, from, to, userId } = input;
   const layoutId = assertLayout(input.layoutId);
@@ -107,33 +174,27 @@ export async function generateStatementRun(input: { tenantId: string; layoutId: 
   const templates = templatesForLayout(layoutId);
   const resolved = await getPack(tenantId);
   const declared = new Set(resolved.pack.statementLayouts.map((l) => l.layoutId));
-  if (!declared.has(templates.BS.templateId) || !declared.has(templates.PL.templateId)) {
-    throw new Schedule3Error("LAYOUT_NOT_IN_PACK", 422, `The ${resolved.pack.packId} pack has no ${layoutId} layout.`);
+  const runTemplates = [templates.BS, templates.PL, templates.CF, ...(templates.SOCE ? [templates.SOCE] : [])];
+  const missing = runTemplates.filter((t) => !declared.has(t.templateId));
+  if (missing.length) {
+    throw new Schedule3Error("LAYOUT_NOT_IN_PACK", 422, `The ${resolved.pack.packId} pack has no ${missing.map((t) => t.templateId).join(", ")} layout.`);
   }
 
   // shortcut: reads are separate queries, not one readConcern-snapshot session; the stored ledger revision lets finalize refuse a run whose ledger changed. Upgrade with the §37A snapshot reader.
-  const [mapping, inputs] = await Promise.all([overridesInForce(tenantId, layoutId, to), loadScheduleInputs(tenantId, { from, to })]);
-  const perPartyClasses = new Set((templates.BS.wrongSide ?? []).filter((r) => r.perParty).flatMap((r) => r.classes));
-  const partyBalances = await loadPartyBalances(tenantId, inputs.placements.filter((p) => p.classId && perPartyClasses.has(p.classId) && inputs.bs.get(p.accountId)).map((p) => p.accountId), to);
-  const reclass = reportingReclassifications({ template: templates.BS, placements: inputs.placements, balances: inputs.bs, overrides: mapping.overrides, partyBalances, currentPortions: facts.currentPortions, explanations: facts.explanations });
-  const bs = fillTemplate({ template: templates.BS, placements: inputs.placements, balances: inputs.bs, overrides: mapping.overrides, splits: reclass.splits });
-  const pl = fillTemplate({ template: templates.PL, placements: inputs.placements, balances: inputs.pl, overrides: mapping.overrides });
-  const cfErrors = buildRows("cf", inputs.placements, [inputs.cfData], ["run"]).validations.filter((v) => v.code === "CF_NOT_RECONCILED").map((v) => v.message);
+  const mapping = await overridesInForce(tenantId, layoutId, to);
+  const cy = await computeSet(tenantId, layoutId, { from, to }, mapping, facts);
 
   const roundingLog: IStatementRun["roundingLog"] = [];
-  const statements = [templates.BS, templates.PL].map((template, i) => {
-    const filled = (i === 0 ? bs : pl).lines;
+  const statements: IStatementRun["statements"] = [cy.bs.lines, cy.pl.lines, cy.cf.lines].map((filled, i) => {
+    const template = [templates.BS, templates.PL, templates.CF][i];
     const { presented, log } = presentLines(filled, unit);
     roundingLog.push(...log.map((e) => ({ templateId: template.templateId, ...e })));
-    const lines: RunLine[] = filled.map((l) => ({
-      lineId: l.line_id, label: l.label, parent: l.parent, level: l.level, kind: l.kind,
-      ...(l.formula ? { formula: l.formula } : {}), ...(l.memo ? { memo: true } : {}),
-      amountMinor: l.amountMinor, presented: presented.get(l.line_id) ?? null,
-      ...(l.accounts ? { accounts: l.accounts } : {}),
-    }));
-    return { templateId: template.templateId, statement: template.statement, lines };
+    return { templateId: template.templateId, statement: template.statement, lines: toRunLines(filled, presented) };
   });
-  const validations = [...validationsFor(layoutId, bs, pl, cfErrors), ...reclassValidations(reclass)];
+  if (cy.soce && templates.SOCE) {
+    statements.push({ templateId: templates.SOCE.templateId, statement: "SOCE", columns: templates.SOCE.columns.map((c) => ({ id: c.id, label: c.label })), lines: presentSoce(cy.soce, unit) });
+  }
+  const validations = [...validationsFor(layoutId, cy.bs, cy.pl, cy.cf.errors), ...soceValidation(cy.soce, cy.bs, templates), ...reclassValidations(cy.reclass)];
   const valuesHash = crypto.createHash("sha256").update(JSON.stringify({ statements, validations, roundingLog })).digest("hex");
 
   const doc = await StatementRun.create({
@@ -145,12 +206,12 @@ export async function generateStatementRun(input: { tenantId: string; layoutId: 
     packVersion: resolved.selection.version,
     accountingStandard: resolved.selection.accountingStandard,
     statutory: resolved.selection.accountingStandard === LAYOUT_STANDARD[layoutId],
-    templates: [templates.BS, templates.PL].map((t) => ({ templateId: t.templateId, version: t.version })),
+    templates: runTemplates.map((t) => ({ templateId: t.templateId, version: t.version })),
     mappingVersion: mapping.version,
     unit,
     facts,
-    ledgerRevision: inputs.ledgerRevision,
-    source: inputs.source,
+    ledgerRevision: cy.inputs.ledgerRevision,
+    source: cy.inputs.source,
     statements,
     roundingLog,
     validations,

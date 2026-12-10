@@ -77,8 +77,13 @@ describe.skipIf(!run)("statement_runs", () => {
 
   it.each(TENANTS)("%s: Division II run fills the template, passes S3-V-001/002/005 and matches the ACC-12 engine", async (T) => {
     const r = await generateStatementRun({ tenantId: T, layoutId: "IN-S3-DIV2", ...PERIOD, userId: A });
-    expect(r).toMatchObject({ status: "DRAFT", unit: "lakhs", mappingVersion: 0, packId: "IN", statutory: true, templates: [{ templateId: "IN-S3-DIV2-BS", version: 2 }, { templateId: "IN-S3-DIV2-PL", version: 1 }] });
-    expect(["S3-V-001", "S3-V-002", "S3-V-005"].map((id) => v(r, id))).toEqual(["pass", "pass", "pass"]);
+    expect(r).toMatchObject({ status: "DRAFT", unit: "lakhs", mappingVersion: 0, packId: "IN", statutory: true, templates: [{ templateId: "IN-S3-DIV2-BS", version: 2 }, { templateId: "IN-S3-DIV2-PL", version: 2 }, { templateId: "IN-S3-DIV2-CF", version: 1 }, { templateId: "IN-S3-DIV2-SOCE", version: 1 }] });
+    expect(["S3-V-001", "S3-V-002", "S3-V-004", "S3-V-005"].map((id) => v(r, id))).toEqual(["pass", "pass", "pass", "pass"]);
+    // Cash flow from the journals: loan received in financing, the trading result in operating.
+    expect(["CF.A.0", "CF.A.N", "CF.C.1", "CF.D", "CF.E", "CF.F"].map((id) => line(r, id).amountMinor)).toEqual([66_717, 66_717, 2_500_000, 2_566_717, 0, 2_566_717]);
+    const soce = r.statements.find((x: any) => x.statement === "SOCE")!;
+    expect(soce.lines.find((x: any) => x.lineId === "SOCE.9")).toMatchObject({ amountMinor: 66_717, cells: { SC: 0, RE: 66_717, OCI: 0, OR: 0 } });
+    expect(line(r, "PL.XVI")).toMatchObject({ amountMinor: null, presented: null }); // no share count given
     expect(line(r, "BS.A.T").amountMinor).toBe(2_566_717);
     expect(line(r, "BS.EL.T").amountMinor).toBe(2_566_717);
     expect(line(r, "BS.L1.a").amountMinor).toBe(2_500_000);
