@@ -6,7 +6,6 @@ import { toCanonicalRecord } from "@/lib/migration/validation";
 import { resolveTenantAiSettings, callClaudeForTenant } from "@/lib/ai/tenantAi";
 import { deterministicMapping } from "@/lib/migration/deterministicMapping";
 import { migrationErrorsContainDuplicate } from "@/lib/migration/duplicateResolution";
-import { isDateFormat, parseDate, type DateFormat } from "@/lib/parse/date";
 
 function sourceColumnFor(mapping: Record<string, string>, field: string) {
   return mapping[field];
@@ -122,26 +121,10 @@ function hasRevalidatableSystemError(errors: unknown) {
     && errors.some((error: any) => /is required but empty|Pre-migration write check failed|Product type must be one of|Vendor outbound payment migration|Missing reference: Sales invoice|Missing account code .* for journal|Journal account code .* is not available/i.test(String(error?.message || "")));
 }
 
-/**
- * Dates must never be guessed or rewritten with `new Date(text)` or day/month
- * clamping (MIG-01). Validate against the batch's declared format and leave
- * unparseable dates untouched for explicit user review.
- */
-function repairDateValue(value: unknown, dateFormat?: DateFormat | null): string | null {
-  const text = String(value ?? "").trim();
-  if (!text || !isDateFormat(dateFormat)) return null;
-  try {
-    return parseDate(text, dateFormat).toISOString().slice(0, 10);
-  } catch {
-    return null;
-  }
-}
-
 export function deterministicMigrationRepair(
   entityType: string,
   sourceData: Record<string, unknown>,
   mapping: Record<string, string>,
-  dateFormat?: DateFormat | null,
 ) {
   const schema = getEntitySchema(entityType);
   if (!schema) return sourceData;
@@ -165,15 +148,9 @@ export function deterministicMigrationRepair(
     }
   }
 
-  for (const field of schema.fields) {
-    if (field.validate !== "date") continue;
-    const current = toCanonicalRecord(schema, repaired, mapping)[field.key];
-    if (!current) continue;
-    const repairedDate = repairDateValue(current, dateFormat);
-    if (repairedDate && repairedDate !== String(current).trim()) {
-      setMappedSource(repaired, mapping, field.key, repairedDate);
-    }
-  }
+  // MIG-01: dates are never rewritten here. A date that parses in the batch's declared
+  // format is already valid, and the importer reads it in that format; a rewrite to ISO
+  // would fail revalidation. Unparseable dates stay for the user to edit.
 
   if (entityType === "product") {
     const canonical = toCanonicalRecord(schema, repaired, mapping);
@@ -278,7 +255,7 @@ export async function fixMigrationRecordWithAi(batchId: string, tenantId: string
   const originalMapping = (job.mapping || {}) as Record<string, string>;
   const mapping = repairKnownStaleMapping(record.entityType, sourceData, mergeDeterministicMapping(record.entityType, sourceData, originalMapping));
   const mappingChanged = jsonStable(mapping) !== jsonStable(originalMapping);
-  const deterministic = deterministicMigrationRepair(record.entityType, sourceData, mapping, batch.dateFormat);
+  const deterministic = deterministicMigrationRepair(record.entityType, sourceData, mapping);
   const deterministicChanged = jsonStable(deterministic) !== jsonStable(sourceData);
   const hasStaleSystemError = hasRevalidatableSystemError(record.errors);
   const aiResult = deterministicChanged
@@ -286,7 +263,7 @@ export async function fixMigrationRecordWithAi(batchId: string, tenantId: string
     : hasStaleSystemError
       ? { sourceData, aiUsed: false }
       : await aiRepairWithTimeout(tenantId, record, job, sourceData);
-  const repaired = deterministicMigrationRepair(record.entityType, aiResult.sourceData, mapping, batch.dateFormat);
+  const repaired = deterministicMigrationRepair(record.entityType, aiResult.sourceData, mapping);
   const repairedChanged = jsonStable(repaired) !== jsonStable(sourceData) || mappingChanged;
 
   if (!repairedChanged && !hasStaleSystemError) {
@@ -343,7 +320,7 @@ export async function fastFixMigrationRecord(batchId: string, tenantId: string, 
   const sourceData = { ...(record.sourceData || {}) };
   const originalMapping = (job.mapping || {}) as Record<string, string>;
   const mapping = repairKnownStaleMapping(record.entityType, sourceData, mergeDeterministicMapping(record.entityType, sourceData, originalMapping));
-  const repaired = deterministicMigrationRepair(record.entityType, sourceData, mapping, batch.dateFormat);
+  const repaired = deterministicMigrationRepair(record.entityType, sourceData, mapping);
   const changed = jsonStable(repaired) !== jsonStable(sourceData) || jsonStable(mapping) !== jsonStable(originalMapping);
   const hasStaleSystemError = hasRevalidatableSystemError(record.errors);
   if (!changed && !hasStaleSystemError) return { fixed: false, changed: false, message: "No automatic repair was available for this row." };
