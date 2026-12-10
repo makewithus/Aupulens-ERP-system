@@ -11,7 +11,7 @@
 import crypto from "node:crypto";
 import mongoose from "mongoose";
 import Account from "@/models/finance/Account";
-import { CONNECTION_MODES, CONNECTION_STATUS, LIVE_REQUIRED_ACCOUNTS, type ConnectionMode, type IConnection } from "@/models/shared/Connection";
+import { CONNECTION_MODES, CONNECTION_STATUS, liveGaps, type ConnectionMode, type IConnection } from "@/models/shared/Connection";
 import IntegrationEvent, {
   INTEGRATION_EVENT_DIRECTION,
   INTEGRATION_EVENT_STATUS,
@@ -109,8 +109,7 @@ export async function applyConnectionChanges(conn: IConnection, body: Record<str
     if (!(CONNECTION_MODES as readonly string[]).includes(body.mode as string)) throw new ConnectionChangeError("INVALID_MODE", 400, `mode must be one of ${CONNECTION_MODES.join(", ")}.`);
     setMode(conn, body.mode as ConnectionMode);
   }
-  const live = conn.mode === "live" || (conn.mode === "paused" && conn.resumeMode === "live");
-  const gaps = live ? LIVE_REQUIRED_ACCOUNTS.filter((k) => !conn.settings?.[k]) : [];
+  const gaps = liveGaps(conn);
   if (gaps.length) throw new ConnectionChangeError("LIVE_NEEDS_ACCOUNTS", 422, `Live needs ${gaps.join(", ")} set first (AC-INT-05b).`);
 }
 

@@ -1,0 +1,56 @@
+{
+  "name": "ICICI CSV: UPI credit + cheque debit",
+  "source": "Synthetic statement in the bank's export layout (not a customer file)",
+  "delivery": {
+    "headers": {},
+    "body": "DETAILED STATEMENT,,,,,,,\nOpening Balance,\"25,000.00\",,,,,,\nS No.,Value Date,Transaction Date,Cheque Number,Transaction Remarks,Withdrawal Amount (INR ),Deposit Amount (INR ),Balance (INR )\n1,01/12/2025,01/12/2025,,UPI/534512345678/Payment from Ravi,0.00,\"1,500.00\",\"26,500.00\"\n2,03/12/2025,03/12/2025,000123,CHQ PAID-RENT DECEMBER,\"10,000.00\",0.00,\"16,500.00\"\nClosing Balance,\"16,500.00\",,,,,,\n"
+  },
+  "expected": [
+    {
+      "type": "bank.line",
+      "tenantId": "t-fixture",
+      "entityId": "t-fixture",
+      "connectionId": "c-fixture",
+      "source": {
+        "provider": "bank_statement",
+        "objectType": "bank_line",
+        "objectId": "c-fixture:bl_1f6bcff28fd71cdd6516702a3df0071e",
+        "eventId": null
+      },
+      "occurredAt": "2025-12-01T06:30:00.000Z",
+      "amountMinor": 150000,
+      "currency": "INR",
+      "fields": {
+        "direction": "credit",
+        "utr": null,
+        "ref": null,
+        "narration": "UPI/XXXX5678/Payment from Ravi",
+        "balanceMinor": 2650000,
+        "statement": "icici"
+      }
+    },
+    {
+      "type": "bank.line",
+      "tenantId": "t-fixture",
+      "entityId": "t-fixture",
+      "connectionId": "c-fixture",
+      "source": {
+        "provider": "bank_statement",
+        "objectType": "bank_line",
+        "objectId": "c-fixture:bl_05a4dc1c4968d809d204a03facdb228c",
+        "eventId": null
+      },
+      "occurredAt": "2025-12-03T06:30:00.000Z",
+      "amountMinor": -1000000,
+      "currency": "INR",
+      "fields": {
+        "direction": "debit",
+        "utr": null,
+        "ref": "000123",
+        "narration": "CHQ PAID-RENT DECEMBER",
+        "balanceMinor": 1650000,
+        "statement": "icici"
+      }
+    }
+  ]
+}

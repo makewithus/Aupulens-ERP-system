@@ -22,7 +22,7 @@ import type { ProviderEvent, RawRequest } from "./sdk";
 export type IngressResult = { status: number; body: Record<string, unknown> };
 
 /** Mongo insertMany with ordered:false: how many rows were new, treating duplicate-key errors as redeliveries. */
-async function insertNew(docs: object[]): Promise<number> {
+export async function insertNew(docs: object[]): Promise<number> {
   try {
     return (await RawEvent.insertMany(docs, { ordered: false })).length;
   } catch (e) {

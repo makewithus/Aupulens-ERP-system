@@ -1,0 +1,56 @@
+{
+  "name": "SBI CSV: NEFT credit (UTR) + IMPS debit, CR balances",
+  "source": "Synthetic statement in the bank's export layout (not a customer file)",
+  "delivery": {
+    "headers": {},
+    "body": "Account Number :,XXXXXXX9876,,,,,\nOpening Balance :,\"5,00,000.00 CR\",,,,,\nTxn Date,Value Date,Description,Ref No./Cheque No.,Debit,Credit,Balance\n1 Dec 2025,1 Dec 2025,BY TRANSFER-NEFT*SBIN0001234*SBINR52025120100001*ACME,TRANSFER FROM 3199,,\"20,000.00\",\"5,20,000.00 CR\"\n5 Dec 2025,5 Dec 2025,TO TRANSFER-INB IMPS/P2A/534012345678,TRANSFER TO 4897,\"5,000.00\",,\"5,15,000.00 CR\"\nClosing Balance :,\"5,15,000.00 CR\",,,,,\n"
+  },
+  "expected": [
+    {
+      "type": "bank.line",
+      "tenantId": "t-fixture",
+      "entityId": "t-fixture",
+      "connectionId": "c-fixture",
+      "source": {
+        "provider": "bank_statement",
+        "objectType": "bank_line",
+        "objectId": "c-fixture:bl_cb2bf7b52a8c0d93aa681c19f677ec4a",
+        "eventId": null
+      },
+      "occurredAt": "2025-12-01T06:30:00.000Z",
+      "amountMinor": 2000000,
+      "currency": "INR",
+      "fields": {
+        "direction": "credit",
+        "utr": "SBINR52025120100001",
+        "ref": "TRANSFER FROM 3199",
+        "narration": "BY TRANSFER-NEFT*SBIN0001234*SBINR52025120100001*ACME",
+        "balanceMinor": 52000000,
+        "statement": "sbi"
+      }
+    },
+    {
+      "type": "bank.line",
+      "tenantId": "t-fixture",
+      "entityId": "t-fixture",
+      "connectionId": "c-fixture",
+      "source": {
+        "provider": "bank_statement",
+        "objectType": "bank_line",
+        "objectId": "c-fixture:bl_662d24011326bf2078d1643e0c0ade4f",
+        "eventId": null
+      },
+      "occurredAt": "2025-12-05T06:30:00.000Z",
+      "amountMinor": -500000,
+      "currency": "INR",
+      "fields": {
+        "direction": "debit",
+        "utr": null,
+        "ref": "TRANSFER TO 4897",
+        "narration": "TO TRANSFER-INB IMPS/P2A/XXXX5678",
+        "balanceMinor": 51500000,
+        "statement": "sbi"
+      }
+    }
+  ]
+}

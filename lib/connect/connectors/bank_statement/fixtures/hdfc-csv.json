@@ -1,0 +1,79 @@
+{
+  "name": "HDFC CSV: Razorpay settlement NEFT credit (UTR) + SMS charges + NEFT debit",
+  "source": "Synthetic statement in the bank's export layout (not a customer file)",
+  "delivery": {
+    "headers": {},
+    "body": "HDFC BANK Ltd.\nStatement of account,,,,,,\nDate,Narration,Chq./Ref.No.,Value Dt,Withdrawal Amt.,Deposit Amt.,Closing Balance\n********,********,********,********,********,********,********\n12/12/25,NEFT CR-HDFC0000001-RAZORPAY SOFTWARE PVT LTD-HDFCR52025121012345,HDFCR52025121012345,12/12/25,,\"1,15,640.00\",\"2,15,640.00\"\n13/12/25,SMS CHARGES INCL GST,0000000000000000,13/12/25,17.70,,\"2,15,622.30\"\n14/12/25,NEFT DR-ICIC0000002-ACME SUPPLIES-50100012345678,N348250012345678,14/12/25,\"50,000.00\",,\"1,65,622.30\"\nSTATEMENT SUMMARY :-,,,,,,\nOpening Balance,Dr Count,Cr Count,Debits,Credits,Closing Bal,\n\"1,00,000.00\",2,1,\"50,017.70\",\"1,15,640.00\",\"1,65,622.30\",\n"
+  },
+  "expected": [
+    {
+      "type": "bank.line",
+      "tenantId": "t-fixture",
+      "entityId": "t-fixture",
+      "connectionId": "c-fixture",
+      "source": {
+        "provider": "bank_statement",
+        "objectType": "bank_line",
+        "objectId": "c-fixture:bl_57e88a69afbddd5fa3b516fba7aab113",
+        "eventId": null
+      },
+      "occurredAt": "2025-12-12T06:30:00.000Z",
+      "amountMinor": 11564000,
+      "currency": "INR",
+      "fields": {
+        "direction": "credit",
+        "utr": "HDFCR52025121012345",
+        "ref": "HDFCR52025121012345",
+        "narration": "NEFT CR-HDFC0000001-RAZORPAY SOFTWARE PVT LTD-HDFCR52025121012345",
+        "balanceMinor": 21564000,
+        "statement": "hdfc"
+      }
+    },
+    {
+      "type": "bank.line",
+      "tenantId": "t-fixture",
+      "entityId": "t-fixture",
+      "connectionId": "c-fixture",
+      "source": {
+        "provider": "bank_statement",
+        "objectType": "bank_line",
+        "objectId": "c-fixture:bl_c6eef71b7725b835cb84ade9d8ee2efb",
+        "eventId": null
+      },
+      "occurredAt": "2025-12-13T06:30:00.000Z",
+      "amountMinor": -1770,
+      "currency": "INR",
+      "fields": {
+        "direction": "debit",
+        "utr": null,
+        "ref": "0000000000000000",
+        "narration": "SMS CHARGES INCL GST",
+        "balanceMinor": 21562230,
+        "statement": "hdfc"
+      }
+    },
+    {
+      "type": "bank.line",
+      "tenantId": "t-fixture",
+      "entityId": "t-fixture",
+      "connectionId": "c-fixture",
+      "source": {
+        "provider": "bank_statement",
+        "objectType": "bank_line",
+        "objectId": "c-fixture:bl_9b890f419530c12027b52ddb916fe04b",
+        "eventId": null
+      },
+      "occurredAt": "2025-12-14T06:30:00.000Z",
+      "amountMinor": -5000000,
+      "currency": "INR",
+      "fields": {
+        "direction": "debit",
+        "utr": null,
+        "ref": "N348250012345678",
+        "narration": "NEFT DR-ICIC0000002-ACME SUPPLIES-XXXX5678",
+        "balanceMinor": 16562230,
+        "statement": "hdfc"
+      }
+    }
+  ]
+}

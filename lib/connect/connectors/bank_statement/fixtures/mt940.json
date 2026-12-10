@@ -1,0 +1,56 @@
+{
+  "name": "MT940: :60F: + two :61:/:86: lines + :62F:",
+  "source": "Synthetic statement in the bank's export layout (not a customer file)",
+  "delivery": {
+    "headers": {},
+    "body": ":20:STMT251212\n:25:HDFC0000001/XXXX5678\n:28C:00001/001\n:60F:C251211INR100000,00\n:61:2512121212C115640,00NTRFNONREF//HDFCR52025121012345\n:86:NEFT CR RAZORPAY SOFTWARE PVT LTD\n:61:2512131213D17,70NCHGNONREF\n:86:SMS CHARGES\nINCL GST\n:62F:C251213INR215622,30\n-\n"
+  },
+  "expected": [
+    {
+      "type": "bank.line",
+      "tenantId": "t-fixture",
+      "entityId": "t-fixture",
+      "connectionId": "c-fixture",
+      "source": {
+        "provider": "bank_statement",
+        "objectType": "bank_line",
+        "objectId": "c-fixture:bl_551b9d4fcf2a6acaaaf4d2338d9aeee3",
+        "eventId": null
+      },
+      "occurredAt": "2025-12-12T06:30:00.000Z",
+      "amountMinor": 11564000,
+      "currency": "INR",
+      "fields": {
+        "direction": "credit",
+        "utr": "HDFCR52025121012345",
+        "ref": "NONREF HDFCR52025121012345",
+        "narration": "NEFT CR RAZORPAY SOFTWARE PVT LTD",
+        "balanceMinor": null,
+        "statement": "mt940"
+      }
+    },
+    {
+      "type": "bank.line",
+      "tenantId": "t-fixture",
+      "entityId": "t-fixture",
+      "connectionId": "c-fixture",
+      "source": {
+        "provider": "bank_statement",
+        "objectType": "bank_line",
+        "objectId": "c-fixture:bl_473216f2ee21edc441daa02e3804299d",
+        "eventId": null
+      },
+      "occurredAt": "2025-12-13T06:30:00.000Z",
+      "amountMinor": -1770,
+      "currency": "INR",
+      "fields": {
+        "direction": "debit",
+        "utr": null,
+        "ref": "NONREF",
+        "narration": "SMS CHARGES INCL GST",
+        "balanceMinor": null,
+        "statement": "mt940"
+      }
+    }
+  ]
+}

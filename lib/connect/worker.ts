@@ -59,7 +59,7 @@ export const normalizeRawEvent: Processor = async (ev, ctx) => {
   if (!connector) throw new Error(`No connector ${ev.provider}.`);
   const body = await bodyStore().get(ev.tenantId, ev.bodyRef);
   let obj: ProviderObject | null;
-  if (ev.origin === "poll") obj = JSON.parse(body) as ProviderObject;
+  if (ev.origin === "poll" || ev.origin === "file") obj = JSON.parse(body) as ProviderObject;
   else {
     const event = connector.parse({ headers: ev.headers ?? {}, body }).find((e) => connector.dedupeKey(e) === ev.dedupeKey);
     if (!event) throw new Error("The stored body has no event with this dedupe key.");

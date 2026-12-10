@@ -95,9 +95,11 @@ ConnectionSchema.index({ tenantId: 1, createdAt: -1 });
 ConnectionSchema.index({ webhookToken: 1 });
 
 /** Live (or resuming to live) without the required accounts: the missing keys. */
-export function liveGaps(c: Pick<IConnection, "mode" | "resumeMode" | "settings">): string[] {
+export function liveGaps(c: Pick<IConnection, "mode" | "resumeMode" | "settings" | "connectorId">): string[] {
   const live = c.mode === "live" || (c.mode === "paused" && c.resumeMode === "live");
-  return live ? LIVE_REQUIRED_ACCOUNTS.filter((k) => !c.settings?.[k]) : [];
+  // A bank statement connection is one bank account: it has no gateway clearing or fee account (INT-10).
+  const required = c.connectorId === "bank_statement" ? (["bankAccountId"] as const) : LIVE_REQUIRED_ACCOUNTS;
+  return live ? required.filter((k) => !c.settings?.[k]) : [];
 }
 
 ConnectionSchema.pre("validate", function () {

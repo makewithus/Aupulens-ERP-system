@@ -4,7 +4,7 @@
  *   J1 payment.captured  Dr Razorpay clearing / Cr Trade receivables, Acme   1,18,000.00
  *   J2 fee.charged       Dr gateway charges 2,000 + input GST pending 2B 360 / Cr clearing 2,360.00 (recon row, pulled)
  *   J3 payout.paid       Dr cash in transit / Cr clearing                     1,15,640.00 (settlement.processed, UTR)
- *   J4 bank.line         Dr HDFC / Cr cash in transit                         1,15,640.00 (same UTR)
+ *   J4 bank.line         Dr HDFC / Cr cash in transit                         1,15,640.00 (same UTR; HDFC statement uploaded, INT-10)
  * AC-INT-06a: exactly these journals. AC-INT-06b: clearing (and in transit) end at 0. Razorpay is never called:
  * fetch is mocked for the recon pull. Skipped unless QA_RUN_DB_TESTS=1.
  */
@@ -32,6 +32,7 @@ import { loadFixtures } from "@/lib/connect/harness";
 import { runConnectWorker } from "@/lib/connect/worker";
 import { pullObjects } from "@/lib/connect/poll";
 import { postCanonicalEvents } from "@/lib/connect/postEvents";
+import { ingestStatementFile } from "@/lib/connect/fileIngest";
 
 const run = process.env.QA_RUN_DB_TESTS === "1";
 const T = "t-gt-int-rzp";
@@ -108,13 +109,17 @@ describe.skipIf(!run)("GT-INT-RZP: Razorpay end to end (INT-06)", () => {
     expect((f.mock.calls[0] as any)[1].headers.Authorization).toBe(`Basic ${Buffer.from("rzp_test_gt:gt-secret").toString("base64")}`);
     expect(await runConnectWorker({ owner: "W" })).toMatchObject({ claimed: 1, done: 1 });
 
-    // J4: the HDFC statement line with the same UTR (a bank connector arrives later; the line is fed to the bridge).
-    const bankConn = { _id: new mongoose.Types.ObjectId(), tenantId: T, mode: "live" as const, cutoverAt: null, settings: {} };
-    const bankLine = {
-      type: "bank.line" as const, tenantId: T, entityId: T, connectionId: String(bankConn._id), source: { provider: "hdfc_statement", objectType: "bank_line", objectId: "hdfc-2025-12-12-001", eventId: null },
-      occurredAt: "2025-12-12T05:00:00.000Z", amountMinor: 11564000, currency: "INR", fields: { utr: UTR, narration: `NEFT ${UTR} RAZORPAY` },
-    };
-    expect(await postCanonicalEvents({ rawEventId: new mongoose.Types.ObjectId(), conn: bankConn, events: [bankLine] })).toMatchObject({ status: "posted" });
+    // J4: the HDFC statement (INT-10) is uploaded; its NEFT line carries the settlement UTR. The other lines wait for matching.
+    const bankConn = await Connection.create({ tenantId: T, entityId: T, connectorId: "bank_statement", connectorVersion: "1.0.0", name: "HDFC current", mode: "live", webhookToken: crypto.randomBytes(24).toString("hex"), createdBy: USER, settings: { bankAccountId: acc.hdfc } });
+    const hdfc = Buffer.from(String(loadFixtures("bank_statement").find((x) => x.file === "hdfc-csv.json")!.delivery.body));
+    const unbalanced = Buffer.from(hdfc.toString().replace('"1,65,622.30",\n', '"1,65,622.31",\n'));
+    expect(await ingestStatementFile({ tenantId: T, connectionId: String(bankConn._id), filename: "bad.csv", buffer: unbalanced })).toMatchObject({ status: 422, body: { error: "STATEMENT_REJECTED" } });
+    expect(await RawEvent.countDocuments({ tenantId: T, connectionId: bankConn._id })).toBe(0); // AC-INT-10a: zero writes
+    expect(await ingestStatementFile({ tenantId: "t-other", connectionId: String(bankConn._id), filename: "hdfc.csv", buffer: hdfc })).toMatchObject({ status: 404 });
+    expect(await ingestStatementFile({ tenantId: T, connectionId: String(bankConn._id), filename: "hdfc.csv", buffer: hdfc })).toMatchObject({ status: 200, body: { format: "hdfc", lines: 3, stored: 3 } });
+    expect(await ingestStatementFile({ tenantId: T, connectionId: String(bankConn._id), filename: "hdfc.csv", buffer: hdfc })).toMatchObject({ status: 200, body: { stored: 0, duplicates: 3 } });
+    expect(await runConnectWorker({ owner: "W" })).toMatchObject({ claimed: 3, done: 3 });
+    expect(await CanonicalEvent.countDocuments({ tenantId: T, type: "bank.line", connectionId: bankConn._id, state: "pending" })).toBe(2); // charges and the debit
 
     const ar = (await findRoleAccount(T, "ar_control"))!._id;
     const js = await JournalEntry.find({ tenantId: T, status: "posted" }).sort({ "header.date": 1, createdAt: 1 }).lean<any[]>();
