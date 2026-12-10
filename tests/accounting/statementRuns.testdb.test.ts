@@ -83,7 +83,7 @@ describe.skipIf(!run)("statement_runs", () => {
 
   it.each(TENANTS)("%s: Division II run fills the template, passes S3-V-001/002/005 and matches the ACC-12 engine", async (T) => {
     const r = await generateStatementRun({ tenantId: T, layoutId: "IN-S3-DIV2", ...PERIOD, userId: A });
-    expect(r).toMatchObject({ status: "DRAFT", unit: "lakhs", mappingVersion: 0, packId: "IN", statutory: true, templates: [{ templateId: "IN-S3-DIV2-BS", version: 2 }, { templateId: "IN-S3-DIV2-PL", version: 2 }, { templateId: "IN-S3-DIV2-CF", version: 1 }, { templateId: "IN-S3-DIV2-SOCE", version: 1 }] });
+    expect(r).toMatchObject({ status: "DRAFT", unit: "lakhs", mappingVersion: 0, packId: "IN", statutory: true, templates: [{ templateId: "IN-S3-DIV2-BS", version: 2 }, { templateId: "IN-S3-DIV2-PL", version: 2 }, { templateId: "IN-S3-DIV2-CF", version: 1 }, { templateId: "IN-S3-DIV2-SOCE", version: 1 }, { templateId: "IN-S3-NOTES", version: 1 }] });
     expect(["S3-V-001", "S3-V-002", "S3-V-004", "S3-V-005"].map((id) => v(r, id))).toEqual(["pass", "pass", "pass", "pass"]);
     // Cash flow from the journals: loan received in financing, the trading result in operating.
     expect(["CF.A.0", "CF.A.N", "CF.C.1", "CF.D", "CF.E", "CF.F"].map((id) => line(r, id).amountMinor)).toEqual([66_717, 66_717, 2_500_000, 2_566_717, 0, 2_566_717]);
@@ -145,10 +145,6 @@ describe.skipIf(!run)("statement_runs", () => {
     expect((await generatePOST(json({ layoutId: "IN-S3-DIV2", ...PERIOD }))).status).toBe(403);
     vi.mocked(auth).mockResolvedValue({ user: { id: A, tenantId: T, role: "finance" } } as never);
     expect((await generatePOST(json({ layoutId: "IN-S3-DIV2", ...PERIOD, unit: "millions" }))).status).toBe(400);
-    const stale = (await (await generatePOST(json({ layoutId: "IN-S3-DIV2", ...PERIOD }))).json()).data;
-    await fixtures[T].post("2026-07-01T06:00:00Z", fixtures[T].expense, fixtures[T].bank, 10);
-    await expect(finalizeStatementRun({ tenantId: T, runId: String(stale._id), userId: A })).rejects.toMatchObject({ code: "STALE_RUN" });
-
     // Notes (S3-V-010/015): without the person-given texts and answers, notes cannot be approved and FINAL is blocked.
     const bare = (await (await generatePOST(json({ layoutId: "IN-S3-DIV2", ...PERIOD }))).json()).data;
     await expect(approveRunNote({ tenantId: T, runId: String(bare._id), noteId: "N01", userId: A })).rejects.toMatchObject({ code: "NOTE_NEEDS_INPUT" });
@@ -159,6 +155,12 @@ describe.skipIf(!run)("statement_runs", () => {
       questionnaire: Object.fromEntries(tpl.questionnaire.map((q) => [q.id, "Not applicable"])),
     };
     expect((await generatePOST(json({ layoutId: "IN-S3-DIV2", ...PERIOD, facts: { questionnaire: { nope: "x" } } }))).status).toBe(400);
+
+    // A run that would otherwise finalise is refused once the ledger changes after it was generated.
+    const stale = (await (await generatePOST(json({ layoutId: "IN-S3-DIV2", ...PERIOD, facts: noteFacts }))).json()).data;
+    for (const n of stale.notes.filter((x: any) => x.applicable)) await approveRunNote({ tenantId: T, runId: String(stale._id), noteId: n.noteId, userId: A });
+    await fixtures[T].post("2026-07-01T06:00:00Z", fixtures[T].expense, fixtures[T].bank, 10);
+    await expect(finalizeStatementRun({ tenantId: T, runId: String(stale._id), userId: A })).rejects.toMatchObject({ code: "STALE_RUN" });
 
     const res = await generatePOST(json({ layoutId: "IN-S3-DIV2", ...PERIOD, facts: noteFacts }));
     expect(res.status).toBe(201);
