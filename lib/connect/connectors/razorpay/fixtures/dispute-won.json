@@ -1,0 +1,73 @@
+{
+  "name": "payment.dispute.won → dispute.closed, outcome won",
+  "source": "Shape from the provider's public webhook documentation (synthetic ids and amounts; not a live recording)",
+  "delivery": {
+    "headers": {
+      "x-razorpay-event-id": "EvDisp0001",
+      "content-type": "application/json"
+    },
+    "body": {
+      "entity": "event",
+      "account_id": "acc_FIXTURE01",
+      "event": "payment.dispute.won",
+      "contains": [
+        "payment",
+        "dispute"
+      ],
+      "payload": {
+        "payment": {
+          "entity": {
+            "id": "pay_LINK0001",
+            "entity": "payment",
+            "amount": 11800000,
+            "currency": "INR",
+            "status": "captured",
+            "order_id": "order_LINK01",
+            "invoice_id": null,
+            "method": "upi",
+            "fee": 236000,
+            "tax": 36000,
+            "notes": {},
+            "created_at": 1765350000
+          }
+        },
+        "dispute": {
+          "entity": {
+            "id": "disp_FIXTURE01",
+            "entity": "dispute",
+            "payment_id": "pay_LINK0001",
+            "amount": 500000,
+            "currency": "INR",
+            "amount_deducted": 500000,
+            "reason_code": "chargeback",
+            "status": "won",
+            "created_at": 1765522800
+          }
+        }
+      },
+      "created_at": 1765350010
+    }
+  },
+  "expected": [
+    {
+      "type": "dispute.closed",
+      "tenantId": "t-fixture",
+      "entityId": "t-fixture",
+      "connectionId": "c-fixture",
+      "source": {
+        "provider": "razorpay",
+        "objectType": "dispute",
+        "objectId": "disp_FIXTURE01",
+        "eventId": "EvDisp0001"
+      },
+      "occurredAt": "2025-12-12T07:00:00.000Z",
+      "amountMinor": 500000,
+      "currency": "INR",
+      "fields": {
+        "paymentId": "pay_LINK0001",
+        "outcome": "won",
+        "reason": "chargeback"
+      }
+    }
+  ]
+}

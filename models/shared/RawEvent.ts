@@ -24,6 +24,8 @@ export interface IRawEvent {
   objectType: string | null;
   objectId: string | null;
   receivedAt: Date;
+  /** webhook: the body is the delivery; poll: the body is one ProviderObject read from the provider's API (§64.8). */
+  origin: "webhook" | "poll";
   signature: { verdict: "valid" };
   /** The manifest's keepHeaders only; never signature or auth headers. */
   headers: Record<string, string>;
@@ -53,6 +55,7 @@ const RawEventSchema = new Schema<IRawEvent>(
     objectType: { type: String, default: null },
     objectId: { type: String, default: null },
     receivedAt: { type: Date, required: true },
+    origin: { type: String, enum: ["webhook", "poll"], default: "webhook" },
     signature: { verdict: { type: String, enum: ["valid"], required: true } },
     headers: { type: Schema.Types.Mixed, default: {} },
     bodyRef: { type: String, required: true },

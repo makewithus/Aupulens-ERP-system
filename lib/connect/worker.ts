@@ -19,7 +19,7 @@ import { PLATFORM_ALERT_TYPE, PLATFORM_SEVERITY } from "@/lib/constants/statuses
 import { canonicalEventProblems } from "./canonical";
 import { getConnectConnector } from "./connectors";
 import { bodyStore } from "./bodyStore";
-import { toProviderObject } from "./sdk";
+import { toProviderObject, type ProviderObject } from "./sdk";
 import { postCanonicalEvents, type PostingConnection } from "./postEvents";
 
 export const MAX_ATTEMPTS = 10;
@@ -58,9 +58,13 @@ export const normalizeRawEvent: Processor = async (ev, ctx) => {
   const connector = getConnectConnector(ev.provider);
   if (!connector) throw new Error(`No connector ${ev.provider}.`);
   const body = await bodyStore().get(ev.tenantId, ev.bodyRef);
-  const event = connector.parse({ headers: ev.headers ?? {}, body }).find((e) => connector.dedupeKey(e) === ev.dedupeKey);
-  if (!event) throw new Error("The stored body has no event with this dedupe key.");
-  const obj = toProviderObject(event);
+  let obj: ProviderObject | null;
+  if (ev.origin === "poll") obj = JSON.parse(body) as ProviderObject;
+  else {
+    const event = connector.parse({ headers: ev.headers ?? {}, body }).find((e) => connector.dedupeKey(e) === ev.dedupeKey);
+    if (!event) throw new Error("The stored body has no event with this dedupe key.");
+    obj = toProviderObject(event);
+  }
   const canonical = obj ? connector.normalize(obj, { tenantId: ev.tenantId, entityId: conn.entityId, connectionId: String(ev.connectionId) }) : [];
   const problems = canonical.flatMap(canonicalEventProblems);
   if (problems.length) throw new Error(`Invalid canonical event: ${problems.join("; ")}`);

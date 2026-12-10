@@ -1,0 +1,55 @@
+{
+  "name": "settlement.processed → payout.paid with its UTR (J3)",
+  "source": "Shape from the provider's public webhook documentation (synthetic ids and amounts; not a live recording)",
+  "delivery": {
+    "headers": {
+      "x-razorpay-event-id": "EvSetl0001",
+      "content-type": "application/json"
+    },
+    "body": {
+      "entity": "event",
+      "account_id": "acc_FIXTURE01",
+      "event": "settlement.processed",
+      "contains": [
+        "settlement"
+      ],
+      "payload": {
+        "settlement": {
+          "entity": {
+            "id": "setl_FIXTURE01",
+            "entity": "settlement",
+            "amount": 11564000,
+            "status": "processed",
+            "fees": 236000,
+            "tax": 36000,
+            "utr": "HDFCR52025121012345",
+            "created_at": 1765440000
+          }
+        }
+      },
+      "created_at": 1765350010
+    }
+  },
+  "expected": [
+    {
+      "type": "payout.paid",
+      "tenantId": "t-fixture",
+      "entityId": "t-fixture",
+      "connectionId": "c-fixture",
+      "source": {
+        "provider": "razorpay",
+        "objectType": "settlement",
+        "objectId": "setl_FIXTURE01",
+        "eventId": "EvSetl0001"
+      },
+      "occurredAt": "2025-12-11T08:00:00.000Z",
+      "amountMinor": 11564000,
+      "currency": "INR",
+      "fields": {
+        "utr": "HDFCR52025121012345",
+        "feesMinor": 236000,
+        "taxMinor": 36000
+      }
+    }
+  ]
+}

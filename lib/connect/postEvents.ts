@@ -8,6 +8,9 @@
  *  - occurredAt before the connection's `cutoverAt`: linked in `external_ids` only, never posted (§64.6 Cutover).
  *  - shadow: the journal is computed into `proposal` and parked; no ledger write (§64.8).
  *  - test / live: posts when every account resolves and the currency is the pack's; else parked with a note.
+ *  - INT-06 matching inputs: a payment naming an invoice of this workspace (key 1, `fields.invoiceRef`) credits
+ *    Trade receivables of its customer; a bank line with a posted payout's UTR and amount posts J4 with the
+ *    payout connection's accounts; anything else follows the unmatched rule.
  *  - a reversing type (refund.failed, payout.failed) reverses the posted event it names; if that event is not
  *    posted yet the processor throws, so the worker retries with backoff (out-of-order delivery, §64.8).
  * `reverseCanonicalEvents` is the person's undo by event id or by connection and date range (§64.11).
@@ -17,7 +20,8 @@ import mongoose from "mongoose";
 import RawEvent from "@/models/shared/RawEvent";
 import CanonicalEvent, { type CanonicalState, type ICanonicalEvent, type ProposalLine } from "@/models/shared/CanonicalEvent";
 import ExternalId from "@/models/shared/ExternalId";
-import type { ConnectionMode, ConnectionSettings } from "@/models/shared/Connection";
+import Connection, { type ConnectionMode, type ConnectionSettings } from "@/models/shared/Connection";
+import { SalesInvoice } from "@/models/sales/SalesInvoice";
 import { createPostedJournalEntry, reverseJournal, type PostingTx } from "@/lib/accounting/posting";
 import { runFinancialTransaction } from "@/lib/accounting/financialTransaction";
 import { assertTransactionNotLocked } from "@/lib/accounting/transactionLock";
@@ -47,16 +51,42 @@ async function resolveAccount(ref: string, conn: PostingConnection, session: mon
     const id = conn.settings?.[key as keyof ConnectionSettings];
     return id ? String(id) : null;
   }
-  const acc = await findRoleAccount(conn.tenantId, key as AccountRoleId, { session });
+  const acc = await findRoleAccount(conn.tenantId, key as AccountRoleId, { session }).catch(() => null); // ambiguous role → unresolved, parked
   return acc ? String(acc._id) : null;
 }
 
-async function decidePosting(c: Canonical, rule: PostingRule, conn: PostingConnection, rawEventId: unknown, tx: PostingTx | null): Promise<Decision> {
+type Match = { fields: Record<string, boolean>; accountsConn?: PostingConnection; invoice?: { _id: unknown; customerId: unknown; number: string } };
+
+/** What a rule's `when` and `party` need: key-1 invoice for a payment, the payout a bank line pays in. */
+async function matchFor(c: Canonical, conn: PostingConnection, session: mongoose.ClientSession | null): Promise<Match> {
+  const tenantId = conn.tenantId;
+  if (c.type === "payment.captured") {
+    const ref = c.fields.invoiceRef;
+    const invoice = typeof ref === "string" && mongoose.isValidObjectId(ref)
+      ? await SalesInvoice.findOne({ _id: ref, tenantId }, "customerId number").session(session).lean<Match["invoice"]>()
+      : null;
+    return { fields: { invoiceMatched: Boolean(invoice) }, invoice: invoice ?? undefined };
+  }
+  if (c.type === "bank.line" && c.fields.utr) {
+    const payout = await CanonicalEvent.findOne({ tenantId, type: "payout.paid", state: "posted", "payload.utr": c.fields.utr, amountMinor: c.amountMinor, currency: c.currency }, "connectionId").session(session).lean<{ connectionId: unknown }>();
+    const accountsConn = payout ? await Connection.findOne({ _id: payout.connectionId, tenantId }, "tenantId mode cutoverAt settings").session(session).lean<PostingConnection>() : null;
+    return { fields: { payoutMatched: Boolean(accountsConn) }, accountsConn: accountsConn ?? undefined };
+  }
+  return { fields: {} };
+}
+
+async function decidePosting(c: Canonical, rule: PostingRule, conn: PostingConnection, match: Match, rawEventId: unknown, tx: PostingTx | null): Promise<Decision> {
   const session = tx?.session ?? null;
   const lines = ruleAmounts(rule, c);
   if (!lines?.length) return { state: "parked", ruleVersion: rule.version, note: "The event has no usable amount for its posting rule." };
+  const accountsConn = match.accountsConn ?? conn;
   const proposal: ProposalLine[] = [];
-  for (const l of lines) proposal.push({ side: l.side, account: l.account, accountId: await resolveAccount(l.account, conn, session), amountMinor: l.amountMinor });
+  for (const l of lines) {
+    let account: string = l.account;
+    let accountId = await resolveAccount(l.account, accountsConn, session);
+    if (!accountId && l.fallback) accountId = await resolveAccount((account = l.fallback), accountsConn, session);
+    proposal.push({ side: l.side, account, accountId, amountMinor: l.amountMinor });
+  }
   if (conn.mode === "shadow") return { state: "parked", ruleVersion: rule.version, note: "shadow: proposal only, no journal", proposal };
   const missing = proposal.filter((p) => !p.accountId).map((p) => p.account);
   if (missing.length) return { state: "parked", ruleVersion: rule.version, note: `Set these accounts first: ${[...new Set(missing)].join(", ")}`, proposal };
@@ -71,7 +101,10 @@ async function decidePosting(c: Canonical, rule: PostingRule, conn: PostingConne
     voucherType: "journal",
     origin: "banking",
     header: { date, journalType: "bank", ref: label },
-    lineIds: proposal.map((p) => ({ accountId: p.accountId, label, debit: p.side === "Dr" ? toMajor(p.amountMinor) : 0, credit: p.side === "Cr" ? toMajor(p.amountMinor) : 0 })),
+    lineIds: proposal.map((p, i) => ({
+      accountId: p.accountId, label, debit: p.side === "Dr" ? toMajor(p.amountMinor) : 0, credit: p.side === "Cr" ? toMajor(p.amountMinor) : 0,
+      ...(lines[i].party === "invoice" && match.invoice ? { partnerId: match.invoice.customerId, sourceDocument: match.invoice.number, sourceId: match.invoice._id } : {}),
+    })),
     rawEventId: rawEventId as mongoose.Types.ObjectId,
     providerObjectId: c.source.objectId,
     ruleVersion: rule.version,
@@ -97,9 +130,10 @@ async function decideReversal(c: Canonical, rule: ReversalRule, conn: PostingCon
 }
 
 async function decide(c: Canonical, conn: PostingConnection, rawEventId: unknown, tx: PostingTx | null): Promise<Decision> {
-  const rule = ruleFor(c);
+  const match = await matchFor(c, conn, tx?.session ?? null);
+  const rule = ruleFor({ type: c.type, fields: { ...c.fields, ...match.fields } });
   if (!rule) return POSTING_TYPES.has(c.type) ? { state: "parked", note: `No posting rule matches this ${c.type}.` } : { state: "pending" };
-  return "reverses" in rule ? decideReversal(c, rule, conn, rawEventId, tx) : decidePosting(c, rule, conn, rawEventId, tx);
+  return "reverses" in rule ? decideReversal(c, rule, conn, rawEventId, tx) : decidePosting(c, rule, conn, match, rawEventId, tx);
 }
 
 /** Stores and posts one raw event's canonical events; see the file comment. `owner` is the worker's lease. */

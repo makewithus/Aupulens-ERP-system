@@ -50,7 +50,9 @@
         "invoiceId": null,
         "method": "card",
         "feeMinor": null,
-        "taxMinor": null
+        "taxMinor": null,
+        "invoiceRef": null,
+        "paymentLinkId": null
       }
     }
   ]

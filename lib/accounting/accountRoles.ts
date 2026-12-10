@@ -52,6 +52,8 @@ export const ACCOUNT_ROLES = {
   tds_receivable: { label: "TDS Receivable", accountClass: "tax_input", legacy: [{ code: "1210" }] },
   tds_payable: { label: "TDS Payable", accountClass: "tax_output", legacy: [] },
   tcs_payable: { label: "TCS Payable", accountClass: "tax_output", legacy: [{ code: "2170" }] },
+  // §64.6: gateway-fee GST waits here until it appears in GSTR-2B; never filled from the class (falls back by rule).
+  gst_input_pending_2b: { label: "Input GST pending GSTR-2B", accountClass: "tax_input", legacy: [{ name: /pending.*2b|2b.*pending/i, unique: true }], noClassFallback: true },
   customer_advance: { label: "Customer Advances", accountClass: "customer_advance", legacy: [{ code: "2150" }] },
   bank_charges: { label: "Bank Charges", accountClass: "other_expense", legacy: [{ code: "5150" }] },
   inventory: {

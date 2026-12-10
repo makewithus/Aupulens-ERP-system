@@ -1,10 +1,18 @@
-/** Razorpay (§64.10 wave 1, India first gateway). Ingress and normalize only; fetch/list/posting rules arrive with INT-03/INT-06. */
-import { defaultDedupeKey, isoTime, jsonBody, verifyWithSecrets, type Connector, type ConnectorManifest } from "@/lib/connect/sdk";
+/**
+ * Razorpay (§64.10 wave 1, India first gateway; INT-06): webhooks for payments, payment links, refunds, disputes
+ * and settlements; fetch() for fetch-on-notify; list() for backfill and the settlement recon rows that carry
+ * fees and GST on fees (`GET /v1/settlements/recon/combined`); health() is a real authenticated probe.
+ * Posting rules live in lib/connect/postingRules.ts, never here.
+ */
+import { defaultDedupeKey, isoTime, jsonBody, verifyWithSecrets, type ConnCtx, type Connector, type ConnectorManifest, type ProviderObject } from "@/lib/connect/sdk";
 import { normalize } from "./normalize";
+
+const API = "https://api.razorpay.com/v1";
+const PAGE = 100;
 
 const manifest: ConnectorManifest = {
   id: "razorpay",
-  version: "1.0.0",
+  version: "1.1.0",
   countries: ["IN"],
   modules: ["finance"],
   category: "payments",
@@ -16,22 +24,86 @@ const manifest: ConnectorManifest = {
       { key: "webhookSecret", label: "Webhook Secret", secret: true },
     ],
   },
-  ingress: { webhook: { header: "x-razorpay-signature", scheme: "hmac_sha256_hex", secretField: "webhookSecret", keepHeaders: ["content-type", "user-agent", "x-razorpay-event-id"] } },
-  capabilities: ["payments.read", "webhooks.inbound"],
+  ingress: {
+    webhook: { header: "x-razorpay-signature", scheme: "hmac_sha256_hex", secretField: "webhookSecret", keepHeaders: ["content-type", "user-agent", "x-razorpay-event-id"] },
+    poll: { objects: ["payments", "refunds", "disputes", "settlements", "settlement_recon"], minIntervalSec: 900 },
+  },
+  capabilities: ["payments.read", "refunds.read", "disputes.read", "payouts.read", "webhooks.inbound"],
   rateLimit: { perSecond: 10, burst: 20 },
   sensitiveActions: [],
 };
+
+/** The entity a delivery is about: a dispute or refund delivery also carries its payment, a link payment its link. */
+const ENTITY_ORDER = ["dispute", "refund", "settlement", "payment"];
+
+/** Razorpay collection paths for list()/fetch(); `settlement_recon` is listed per day (cursor YYYY-MM-DD). */
+const PATHS: Record<string, { path: string; objectType: string }> = {
+  payments: { path: "payments", objectType: "payment" },
+  refunds: { path: "refunds", objectType: "refund" },
+  disputes: { path: "disputes", objectType: "dispute" },
+  settlements: { path: "settlements", objectType: "settlement" },
+  payment_links: { path: "payment_links", objectType: "payment_link" },
+};
+
+export async function razorpayGet(ctx: ConnCtx, path: string): Promise<any> {
+  const { keyId, keySecret } = ctx.credentials;
+  if (!keyId || !keySecret) throw new Error("Razorpay key id and secret are not set on this connection.");
+  const res = await fetch(`${API}/${path}`, { headers: { Authorization: `Basic ${Buffer.from(`${keyId}:${keySecret}`).toString("base64")}` } });
+  if (!res.ok) throw new Error(`Razorpay GET /${path.split("?")[0]} failed: ${res.status}`);
+  return res.json();
+}
+
+const toObject = (objectType: string, data: any, objectId = String(data?.id ?? "")): ProviderObject => ({
+  objectType, objectId, eventId: null, eventType: `${objectType}.fetched`, occurredAt: isoTime(data?.created_at), data,
+});
 
 export const razorpay: Connector = {
   manifest,
   verify: (req, secrets) => verifyWithSecrets(manifest.ingress.webhook!, req, secrets),
   parse(req) {
-    // One event per delivery: { event, contains: ["payment", ...], payload: { payment: { entity } }, created_at }.
+    // One event per delivery: { event, contains: [...], payload: { <entity>: { entity } }, created_at }.
     const b = jsonBody(req);
-    const objectType = String(b.contains?.[0] ?? "unknown");
-    const entity = b.payload?.[objectType]?.entity ?? null;
+    const contains: string[] = Array.isArray(b.contains) ? b.contains.map(String) : [];
+    const objectType = ENTITY_ORDER.find((t) => contains.includes(t) && b.payload?.[t]?.entity) ?? String(contains[0] ?? "unknown");
+    let entity = b.payload?.[objectType]?.entity ?? null;
+    const link = b.payload?.payment_link?.entity;
+    if (entity && objectType === "payment" && link) entity = { ...entity, _link: { id: link.id ?? null, reference_id: link.reference_id ?? null, notes: link.notes ?? {} } };
     return [{ eventId: req.headers["x-razorpay-event-id"] || null, type: String(b.event ?? "unknown"), objectType, objectId: entity?.id ? String(entity.id) : null, occurredAt: isoTime(b.created_at), object: entity }];
   },
   dedupeKey: defaultDedupeKey,
   normalize,
+  async fetch(ctx, ref) {
+    const p = Object.values(PATHS).find((x) => x.objectType === ref.objectType);
+    if (!p) throw new Error(`Razorpay cannot fetch ${ref.objectType}.`);
+    return toObject(p.objectType, await razorpayGet(ctx, `${p.path}/${encodeURIComponent(ref.objectId)}`));
+  },
+  async list(ctx, object, cursor) {
+    if (object === "settlement_recon") {
+      // cursor = the IST day to read (YYYY-MM-DD); one call per day, paged inside.
+      const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(cursor ?? "");
+      if (!m) throw new Error("settlement_recon needs a YYYY-MM-DD cursor.");
+      const items: ProviderObject[] = [];
+      for (let skip = 0; ; skip += PAGE) {
+        const page = await razorpayGet(ctx, `settlements/recon/combined?year=${m[1]}&month=${Number(m[2])}&day=${Number(m[3])}&count=${PAGE}&skip=${skip}`);
+        const rows: any[] = page?.items ?? [];
+        items.push(...rows.map((r) => toObject("recon_row", r, `${r.settlement_id ?? "unsettled"}:${r.type}:${r.entity_id}`)));
+        if (rows.length < PAGE) return { items };
+      }
+    }
+    const p = PATHS[object];
+    if (!p) throw new Error(`Razorpay cannot list ${object}.`);
+    const skip = Number(cursor ?? 0) || 0;
+    const page = await razorpayGet(ctx, `${p.path}?count=${PAGE}&skip=${skip}`);
+    const rows: any[] = page?.items ?? [];
+    return { items: rows.map((r) => toObject(p.objectType, r)), ...(rows.length === PAGE ? { next: String(skip + PAGE) } : {}) };
+  },
+  async health(ctx) {
+    const checkedAt = new Date().toISOString();
+    try {
+      await razorpayGet(ctx, "payments?count=1");
+      return { ok: true, checkedAt };
+    } catch (e) {
+      return { ok: false, checkedAt, detail: (e as Error).message };
+    }
+  },
 };

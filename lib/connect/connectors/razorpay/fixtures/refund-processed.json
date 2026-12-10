@@ -1,0 +1,69 @@
+{
+  "name": "refund.processed → refund.created (the refund leaves clearing)",
+  "source": "Shape from the provider's public webhook documentation (synthetic ids and amounts; not a live recording)",
+  "delivery": {
+    "headers": {
+      "x-razorpay-event-id": "EvRefund0001",
+      "content-type": "application/json"
+    },
+    "body": {
+      "entity": "event",
+      "account_id": "acc_FIXTURE01",
+      "event": "refund.processed",
+      "contains": [
+        "refund",
+        "payment"
+      ],
+      "payload": {
+        "refund": {
+          "entity": {
+            "id": "rfnd_FIXTURE01",
+            "entity": "refund",
+            "amount": 1800000,
+            "currency": "INR",
+            "payment_id": "pay_LINK0001",
+            "status": "processed",
+            "created_at": 1765436400
+          }
+        },
+        "payment": {
+          "entity": {
+            "id": "pay_LINK0001",
+            "entity": "payment",
+            "amount": 11800000,
+            "currency": "INR",
+            "status": "captured",
+            "order_id": "order_LINK01",
+            "invoice_id": null,
+            "method": "upi",
+            "fee": 236000,
+            "tax": 36000,
+            "notes": {},
+            "created_at": 1765350000
+          }
+        }
+      },
+      "created_at": 1765350010
+    }
+  },
+  "expected": [
+    {
+      "type": "refund.created",
+      "tenantId": "t-fixture",
+      "entityId": "t-fixture",
+      "connectionId": "c-fixture",
+      "source": {
+        "provider": "razorpay",
+        "objectType": "refund",
+        "objectId": "rfnd_FIXTURE01",
+        "eventId": "EvRefund0001"
+      },
+      "occurredAt": "2025-12-11T07:00:00.000Z",
+      "amountMinor": 1800000,
+      "currency": "INR",
+      "fields": {
+        "paymentId": "pay_LINK0001"
+      }
+    }
+  ]
+}

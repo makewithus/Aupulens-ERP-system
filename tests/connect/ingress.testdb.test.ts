@@ -59,7 +59,7 @@ describe.skipIf(!run)("ingress v2 (INT-02)", () => {
     expect(statuses.every((s) => s === 200)).toBe(true);
     const rows = await RawEvent.find({ tenantId: T, providerEventId: "evt_INT02_1" }).lean();
     expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ provider: "razorpay", connectorVersion: "1.0.0", dedupeKey: "evt:evt_INT02_1", eventType: "payment.captured", objectType: "payment", objectId: "pay_INT02", status: "received", attempts: 0 });
+    expect(rows[0]).toMatchObject({ provider: "razorpay", connectorVersion: "1.1.0", dedupeKey: "evt:evt_INT02_1", eventType: "payment.captured", objectType: "payment", objectId: "pay_INT02", status: "received", attempts: 0 });
     expect(rows[0].headers).toEqual({ "content-type": "application/json", "x-razorpay-event-id": "evt_INT02_1" });
     expect(await RawEventBody.countDocuments({ tenantId: T })).toBe(1);
     const stored = await RawEventBody.findOne({ tenantId: T }).lean();

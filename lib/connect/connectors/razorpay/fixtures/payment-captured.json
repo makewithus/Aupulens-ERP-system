@@ -55,7 +55,9 @@
         "invoiceId": null,
         "method": "upi",
         "feeMinor": 2360,
-        "taxMinor": 360
+        "taxMinor": 360,
+        "invoiceRef": null,
+        "paymentLinkId": null
       }
     }
   ]
