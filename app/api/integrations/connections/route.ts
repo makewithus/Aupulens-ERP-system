@@ -4,7 +4,7 @@ import dbConnect from "@/lib/db";
 import Connection from "@/models/shared/Connection";
 import { getConnector } from "@/lib/integrations/registry";
 import { getConnectConnector } from "@/lib/connect/connectors";
-import { ConnectionChangeError, newWebhookToken, removeCredentials, storeCredentials, toClientView } from "@/lib/integrations/connectionService";
+import { applyConnectionChanges, ConnectionChangeError, newWebhookToken, removeCredentials, storeCredentials, toClientView } from "@/lib/integrations/connectionService";
 
 function baseUrlOf(req: NextRequest): string {
   const proto = req.headers.get("x-forwarded-proto") || "http";
@@ -39,6 +39,8 @@ export async function POST(req: NextRequest) {
     externalAccountId, name, mode: "test", webhookToken: newWebhookToken(), createdBy: session.user.id,
   });
   try {
+    // INT-11 wizard: accounts and cutover in the same call; a new connection always starts in test (§64.11).
+    await applyConnectionChanges(conn, { settings: body.settings, cutoverAt: body.cutoverAt });
     await storeCredentials(conn, (body.credentials || {}) as Record<string, unknown>);
     await conn.save();
   } catch (error) {

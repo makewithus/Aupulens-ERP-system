@@ -14,7 +14,7 @@
  * webhook verification, by contrast, is fully real and unit-tested.
  */
 
-export type AuthType = "api_key" | "oauth2" | "hmac_secret" | "webhook_only";
+export type AuthType = "api_key" | "oauth2" | "hmac_secret" | "webhook_only" | "file_upload";
 
 export type SignatureScheme =
   | "hmac_sha256_hex" // sig = hex(HMAC-SHA256(body, secret))  — Razorpay, generic
@@ -142,6 +142,16 @@ const CONNECTORS: Connector[] = [
     credentials: [{ key: "signingSecret", label: "Signing Secret", secret: true }],
     webhook: { header: "x-aupulens-signature", scheme: "hmac_sha256_hex", secretField: "signingSecret" },
     capabilities: ["webhooks.inbound"],
+  },
+  {
+    // INT-10/11: no credentials and no webhook; statements arrive by upload on the Connect screen.
+    id: "bank_statement",
+    name: "Bank statement",
+    category: "finance",
+    blurb: "Upload HDFC, ICICI or SBI statements (CSV, XLS, PDF) or MT940; each line becomes a bank line matched to payouts.",
+    authType: "file_upload",
+    credentials: [],
+    capabilities: ["statements.upload"],
   },
 ];
 

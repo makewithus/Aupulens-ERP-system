@@ -1,127 +1,84 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
+import { Fragment, useCallback, useEffect, useState } from "react";
 import { useSession, signOut } from "next-auth/react";
+import { toast } from "sonner";
+import { Copy, Loader2, Plug, RefreshCw, Upload } from "lucide-react";
 import { DashboardLayout } from "@/components/dashboard/DashboardLayout";
 import { AuthSplash } from "@/components/dashboard/AuthSplash";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { adminSidebarConfig } from "@/config/sidebar/admin";
-import { toast } from "sonner";
+import { inputClass, money, selectClass, today } from "@/components/finance/statements/shared";
+import { formatBusinessDate } from "@/lib/accounting/reportDate";
 import {
-  Plug,
-  Loader2,
-  CheckCircle2,
-  XCircle,
-  Circle,
-  Copy,
-  Trash2,
-  Power,
-  Activity,
-} from "lucide-react";
+  CONNECTION_MODES, REPLAYABLE, SETTING_LABELS, WIZARD_STEPS, healthTiles, type ConnectionHealth,
+} from "@/components/integrations/connectHealth";
 
 /**
- * Aupulens Connect (vNext Expansion Module 2) — the iPaaS console.
- * Browse connectors, configure a connection (credentials encrypted at rest),
- * test it, copy the signed inbound webhook URL, toggle it, and watch a live
- * health feed. All operations tenant-scoped server-side by /api/integrations/*.
+ * Aupulens Connect v2 (INT-11, PRD §64.9–64.11): catalogue for the workspace's country pack, a 3-step wizard
+ * (catalogue + 3 = 4 screens, AC-INT-11a) with accounts pre-filled from the chart, per-connection health exactly
+ * as `/api/integrations/health` returns it (AC-INT-11b), mode and cutover controls, statement upload, events with
+ * their journals (replay / reverse), recon runs and the shadow diff. Every number comes from the server.
  */
 
 interface CredField { key: string; label: string; secret: boolean; placeholder?: string }
 interface Connector {
-  id: string; name: string; category: string; blurb: string; authType: string;
-  credentials: CredField[]; hasWebhook: boolean; capabilities: string[]; docsUrl?: string;
+  id: string; name: string; category: string; blurb: string; credentials: CredField[];
+  hasWebhook: boolean; fileUpload: boolean; accountSettings: string[];
 }
+interface Account { id: string; code: string; name: string }
+interface Catalogue { country: string; connectors: Connector[]; accounts: Account[]; suggestions: Record<string, string | null> }
 interface Connection {
-  _id: string; connectorId: string; connectorName: string; name: string;
-  status: string; enabled: boolean; credentialsSet: Record<string, boolean>;
-  hasWebhook: boolean; webhookUrl: string | null; lastTestAt?: string; lastEventAt?: string; lastError?: string;
+  _id: string; connectorId: string; connectorName: string; name: string; status: string; mode: string;
+  cutoverAt: string | null; settings: Record<string, string | null>; webhookUrl: string | null; lastError?: string;
 }
-interface EventRow {
-  _id: string; connectorId: string; direction: string; eventType: string; status: string; message?: string; createdAt: string;
+interface Journal { _id: string; name: string; status: string }
+interface Canonical { _id: string; type: string; state: string; amountMinor: number | null; currency: string | null; note: string | null; journals: Journal[] }
+interface RawEventRow {
+  _id: string; eventType: string; objectId: string | null; origin: string; status: string; attempts: number;
+  lastError: string | null; receivedAt: string; canonical: Canonical[];
 }
+interface ReconRow { _id: string; check: string; key: string; status: string; expectedMinor: number | null; matchedMinor: number | null; residualMinor: number | null; runAt: string }
+interface ShadowRow { canonicalId: string; objectId: string; type: string; occurredAt: string; status: string }
 
-const STATUS_ICON: Record<string, React.ReactNode> = {
-  connected: <CheckCircle2 className="h-4 w-4 text-emerald-500" />,
-  error: <XCircle className="h-4 w-4 text-red-500" />,
-  disconnected: <Circle className="h-4 w-4 text-muted-foreground" />,
-};
+const istMidnight = (d: string) => (d ? `${d}T00:00:00+05:30` : null);
+const dayOf = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }) : "");
+const when = (iso: string) => new Date(iso).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" });
+
+async function call(url: string, init?: RequestInit) {
+  const res = await fetch(url, init);
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok || json.success === false) throw new Error(json.message || `Request failed (${res.status})`);
+  return json.data;
+}
+const jsonInit = (method: string, body: unknown): RequestInit => ({ method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 
 export default function IntegrationsPage() {
   const { data: session, status } = useSession();
-  const [catalog, setCatalog] = useState<Connector[]>([]);
+  const [catalogue, setCatalogue] = useState<Catalogue | null>(null);
   const [connections, setConnections] = useState<Connection[]>([]);
-  const [events, setEvents] = useState<EventRow[]>([]);
-  const [summary, setSummary] = useState({ success: 0, failed: 0 });
+  const [health, setHealth] = useState<ConnectionHealth[]>([]);
   const [loading, setLoading] = useState(true);
-  const [busy, setBusy] = useState<string | null>(null);
-  const [adding, setAdding] = useState<Connector | null>(null);
-  const [creds, setCreds] = useState<Record<string, string>>({});
-  const [name, setName] = useState("");
+  const [selected, setSelected] = useState<string | null>(null);
+  const [wizard, setWizard] = useState<Connector | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [cat, conn, ev] = await Promise.all([
-        fetch("/api/integrations/connectors").then((r) => r.json()),
-        fetch("/api/integrations/connections").then((r) => r.json()),
-        fetch("/api/integrations/events?limit=25").then((r) => r.json()),
-      ]);
-      if (cat.success) setCatalog(cat.data);
-      if (conn.success) setConnections(conn.data);
-      if (ev.success) { setEvents(ev.data.events); setSummary(ev.data.summary); }
-    } catch {
-      toast.error("Failed to load integrations");
+      const [cat, conns, h] = await Promise.all([call("/api/integrations/connectors"), call("/api/integrations/connections"), call("/api/integrations/health")]);
+      setCatalogue(cat); setConnections(conns); setHealth(h);
+    } catch (e) {
+      toast.error((e as Error).message);
     } finally {
       setLoading(false);
     }
   }, []);
-
   useEffect(() => { load(); }, [load]);
 
-  const startAdd = (c: Connector) => { setAdding(c); setCreds({}); setName(c.name); };
-
-  const createConnection = async () => {
-    if (!adding) return;
-    setBusy("create");
-    try {
-      const res = await fetch("/api/integrations/connections", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ connectorId: adding.id, name, credentials: creds }),
-      });
-      const json = await res.json();
-      if (!json.success) return toast.error(json.message || "Failed");
-      toast.success(`${adding.name} connection created`);
-      setAdding(null);
-      await load();
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  const act = async (id: string, action: "test" | "toggle", label: string) => {
-    setBusy(id + action);
-    try {
-      const res = await fetch(`/api/integrations/connections/${id}/${action}`, { method: "POST" });
-      const json = await res.json();
-      if (!json.success) return toast.error(json.message || `${label} failed`);
-      if (action === "test") { if (json.data.ok) toast.success(json.data.message); else toast.error(json.data.message); }
-      await load();
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  const del = async (id: string) => {
-    if (!confirm("Delete this connection and its event history?")) return;
-    const res = await fetch(`/api/integrations/connections/${id}`, { method: "DELETE" });
-    const json = await res.json();
-    if (!json.success) return toast.error("Delete failed");
-    await load();
-  };
-
-  const copy = (url: string) => { navigator.clipboard.writeText(url); toast.success("Webhook URL copied"); };
-
   if (status === "loading") return <AuthSplash />;
+  const current = connections.find((c) => c._id === selected) ?? null;
+  const connectorOf = (id: string) => catalogue?.connectors.find((c) => c.id === id);
 
   return (
     <DashboardLayout
@@ -131,151 +88,353 @@ export default function IntegrationsPage() {
       breadcrumbs={[{ label: "Admin", href: "/admin/dashboard" }, { label: "Aupulens Connect" }]}
       userName={session?.user?.name || ""}
       userEmail={session?.user?.email || ""}
-      userRole={(session?.user as any)?.role}
+      userRole={(session?.user as { role?: string } | undefined)?.role}
       onSignOut={() => signOut({ callbackUrl: "/auth/admin" })}
       onRefresh={load}
     >
-    <div className="max-w-6xl mx-auto">
-      <div className="mb-6">
-        <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.04em] text-foreground flex items-center gap-2">
-          <Plug className="h-6 w-6 text-sky-500" /> Aupulens Connect
-        </h1>
-        <p className="text-sm text-muted-foreground mt-1">
-          Connect payments, messaging and commerce systems. Credentials are encrypted at rest; inbound webhooks are HMAC-verified.
-        </p>
-      </div>
+      <div className="max-w-6xl mx-auto space-y-8">
+        <header>
+          <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.05em] text-foreground flex items-center gap-2">
+            <Plug className="h-6 w-6" /> Aupulens Connect
+          </h1>
+          <p className="font-mono text-sm text-muted-foreground mt-1">
+            Payment gateways and bank statements post to the books by rule. Secrets live in the vault; webhooks are signature-checked.
+          </p>
+        </header>
 
-      {/* Health summary */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-6">
-        <Stat label="Connections" value={connections.length} />
-        <Stat label="Connected" value={connections.filter((c) => c.status === "connected").length} tone="emerald" />
-        <Stat label="Events (24h) ✓" value={summary.success} tone="emerald" />
-        <Stat label="Events (24h) ✗" value={summary.failed} tone="red" />
-      </div>
+        <section>
+          <h2 className="text-xl font-normal tracking-[-0.05em] mb-3">Your connections</h2>
+          {loading && !connections.length ? (
+            <p className="text-sm text-muted-foreground flex items-center gap-2"><Loader2 className="h-4 w-4 animate-spin" /> Loading…</p>
+          ) : !connections.length ? (
+            <p className="text-sm text-muted-foreground">No connections yet. Add one from the catalogue below.</p>
+          ) : (
+            <div className="rounded-lg border divide-y">
+              {connections.map((c) => (
+                <button key={c._id} onClick={() => setSelected(selected === c._id ? null : c._id)}
+                  className={`w-full flex items-center gap-3 px-4 py-2 text-left text-sm hover:bg-accent ${selected === c._id ? "bg-accent" : ""}`}>
+                  <span className="flex-1 font-medium">{c.name} <span className="font-mono text-xs text-muted-foreground">{c.connectorName}</span></span>
+                  <Badge variant="outline" className="font-mono uppercase">{c.mode}</Badge>
+                  <span className="font-mono text-xs text-muted-foreground w-24 text-right">{c.status}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </section>
 
-      {/* My connections */}
-      <section className="mb-8">
-        <h2 className="font-semibold mb-3">Your connections</h2>
-        {loading ? (
-          <div className="text-sm text-muted-foreground flex items-center gap-2"><Loader2 className="h-4 w-4 animate-spin" /> Loading…</div>
-        ) : connections.length === 0 ? (
-          <p className="text-sm text-muted-foreground">No connections yet. Add one from the catalog below.</p>
-        ) : (
-          <div className="space-y-3">
-            {connections.map((c) => (
-              <div key={c._id} className="rounded-xl border bg-card p-4">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2 font-medium">
-                      {STATUS_ICON[c.status]} {c.name}
-                      <span className="text-xs text-muted-foreground">({c.connectorName})</span>
-                      {!c.enabled && <span className="text-xs rounded bg-muted px-1.5 py-0.5">paused</span>}
-                    </div>
-                    {c.lastError && <p className="text-xs text-red-500 mt-1">{c.lastError}</p>}
-                    {c.webhookUrl && (
-                      <div className="mt-2 flex items-center gap-2 text-xs">
-                        <code className="truncate max-w-md rounded bg-muted px-2 py-1">{c.webhookUrl}</code>
-                        <button onClick={() => copy(c.webhookUrl!)} className="text-muted-foreground hover:text-foreground" title="Copy webhook URL"><Copy className="h-3.5 w-3.5" /></button>
-                      </div>
-                    )}
-                  </div>
-                  <div className="flex items-center gap-1 shrink-0">
-                    <button onClick={() => act(c._id, "test", "Test")} disabled={!!busy} className="inline-flex items-center gap-1 text-xs rounded-md border px-2 py-1 hover:bg-accent disabled:opacity-50">
-                      {busy === c._id + "test" ? <Loader2 className="h-3 w-3 animate-spin" /> : <Activity className="h-3 w-3" />} Test
-                    </button>
-                    <button onClick={() => act(c._id, "toggle", "Toggle")} disabled={!!busy} className="inline-flex items-center gap-1 text-xs rounded-md border px-2 py-1 hover:bg-accent disabled:opacity-50" title="Enable/disable">
-                      <Power className="h-3 w-3" />
-                    </button>
-                    <button onClick={() => del(c._id)} className="inline-flex items-center gap-1 text-xs rounded-md border px-2 py-1 hover:bg-accent text-red-500" title="Delete">
-                      <Trash2 className="h-3 w-3" />
-                    </button>
-                  </div>
+        {current && (
+          <ConnectionPanel
+            key={current._id}
+            conn={current}
+            connector={connectorOf(current.connectorId)}
+            health={health.find((h) => h.connectionId === current._id)}
+            onChanged={load}
+            onDeleted={() => { setSelected(null); load(); }}
+          />
+        )}
+
+        <section>
+          <h2 className="text-xl font-normal tracking-[-0.05em] mb-3">
+            Catalogue {catalogue && <span className="font-mono text-xs text-muted-foreground uppercase">pack {catalogue.country}</span>}
+          </h2>
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {catalogue?.connectors.map((c) => (
+              <div key={c.id} className="rounded-lg border bg-card p-4 flex flex-col gap-2">
+                <div className="flex items-center justify-between">
+                  <span className="font-medium">{c.name}</span>
+                  <span className="font-mono text-[10px] uppercase text-muted-foreground">{c.category}</span>
                 </div>
+                <p className="font-mono text-xs text-muted-foreground flex-1">{c.blurb}</p>
+                <Button size="sm" onClick={() => setWizard(c)}>Connect</Button>
               </div>
             ))}
           </div>
-        )}
-      </section>
+        </section>
+      </div>
 
-      {/* Catalog */}
-      <section className="mb-8">
-        <h2 className="font-semibold mb-3">Connector catalog</h2>
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {catalog.map((c) => (
-            <div key={c.id} className="rounded-xl border bg-card p-4 flex flex-col gap-2">
-              <div className="flex items-center justify-between">
-                <span className="font-medium">{c.name}</span>
-                <span className="text-[10px] uppercase tracking-wide text-muted-foreground">{c.category}</span>
-              </div>
-              <p className="text-xs text-muted-foreground flex-1">{c.blurb}</p>
-              <button onClick={() => startAdd(c)} className="mt-1 inline-flex items-center justify-center gap-1 rounded-md bg-sky-600 hover:bg-sky-700 text-white px-3 py-1.5 text-sm font-medium">
-                Connect
-              </button>
-            </div>
-          ))}
-        </div>
-      </section>
-
-      {/* Activity feed */}
-      <section>
-        <h2 className="font-semibold mb-3">Recent activity</h2>
-        {events.length === 0 ? (
-          <p className="text-sm text-muted-foreground">No activity yet. Test a connection or send a webhook.</p>
-        ) : (
-          <div className="rounded-xl border bg-card divide-y">
-            {events.map((e) => (
-              <div key={e._id} className="flex items-center gap-3 px-4 py-2 text-sm">
-                {e.status === "success" ? <CheckCircle2 className="h-4 w-4 text-emerald-500 shrink-0" /> : <XCircle className="h-4 w-4 text-red-500 shrink-0" />}
-                <span className="font-mono text-xs w-20 shrink-0">{e.connectorId}</span>
-                <span className="text-xs w-16 shrink-0 text-muted-foreground">{e.direction}</span>
-                <span className="flex-1 truncate">{e.eventType}{e.message ? ` — ${e.message}` : ""}</span>
-                <span className="text-xs text-muted-foreground shrink-0">{new Date(e.createdAt).toLocaleString()}</span>
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
-
-      {/* Add-connection modal */}
-      {adding && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={() => setAdding(null)}>
-          <div className="w-full max-w-md rounded-xl border bg-card p-5" onClick={(e) => e.stopPropagation()}>
-            <h3 className="font-semibold mb-1">Connect {adding.name}</h3>
-            <p className="text-xs text-muted-foreground mb-4">{adding.blurb}</p>
-            <label className="block text-xs font-medium mb-1">Connection name</label>
-            <input className="w-full border rounded-md px-3 py-2 bg-background text-sm mb-3" value={name} onChange={(e) => setName(e.target.value)} />
-            {adding.credentials.map((f) => (
-              <div key={f.key} className="mb-3">
-                <label className="block text-xs font-medium mb-1">{f.label}{f.secret && <span className="text-muted-foreground"> (encrypted)</span>}</label>
-                <input
-                  type={f.secret ? "password" : "text"}
-                  placeholder={f.placeholder}
-                  className="w-full border rounded-md px-3 py-2 bg-background text-sm"
-                  value={creds[f.key] ?? ""}
-                  onChange={(e) => setCreds({ ...creds, [f.key]: e.target.value })}
-                />
-              </div>
-            ))}
-            <div className="flex justify-end gap-2 mt-4">
-              <button onClick={() => setAdding(null)} className="rounded-md border px-3 py-1.5 text-sm hover:bg-accent">Cancel</button>
-              <button onClick={createConnection} disabled={busy === "create"} className="inline-flex items-center gap-1 rounded-md bg-sky-600 hover:bg-sky-700 text-white px-4 py-1.5 text-sm font-medium disabled:opacity-50">
-                {busy === "create" ? <Loader2 className="h-4 w-4 animate-spin" /> : null} Create
-              </button>
-            </div>
-          </div>
-        </div>
+      {wizard && catalogue && (
+        <Wizard connector={wizard} catalogue={catalogue} onClose={() => setWizard(null)}
+          onCreated={(id) => { setWizard(null); setSelected(id); load(); }} />
       )}
-    </div>
     </DashboardLayout>
   );
 }
 
-function Stat({ label, value, tone }: { label: string; value: number; tone?: "emerald" | "red" }) {
-  const color = tone === "emerald" ? "text-emerald-500" : tone === "red" ? "text-red-500" : "text-foreground";
+function AccountSelect({ value, accounts, onChange }: { value: string; accounts: Account[]; onChange: (v: string) => void }) {
   return (
-    <div className="rounded-xl border bg-card p-3">
-      <div className={`text-2xl font-bold ${color}`}>{value}</div>
-      <div className="text-xs text-muted-foreground">{label}</div>
+    <select className={`${selectClass} w-full`} value={value} onChange={(e) => onChange(e.target.value)}>
+      <option value="">Not set</option>
+      {accounts.map((a) => <option key={a.id} value={a.id}>{a.code ? `${a.code} · ` : ""}{a.name}</option>)}
+    </select>
+  );
+}
+
+function Wizard({ connector, catalogue, onClose, onCreated }: { connector: Connector; catalogue: Catalogue; onClose: () => void; onCreated: (id: string) => void }) {
+  const [step, setStep] = useState(0);
+  const [name, setName] = useState(connector.name);
+  const [creds, setCreds] = useState<Record<string, string>>({});
+  const [settings, setSettings] = useState<Record<string, string>>(() =>
+    Object.fromEntries(connector.accountSettings.map((k) => [k, catalogue.suggestions[k] ?? ""])));
+  const [cutover, setCutover] = useState(today());
+  const [busy, setBusy] = useState(false);
+  const accountName = (id: string) => catalogue.accounts.find((a) => a.id === id)?.name ?? "Not set";
+
+  const create = async () => {
+    setBusy(true);
+    try {
+      const data = await call("/api/integrations/connections", jsonInit("POST", {
+        connectorId: connector.id, name, credentials: creds, cutoverAt: istMidnight(cutover),
+        settings: Object.fromEntries(Object.entries(settings).map(([k, v]) => [k, v || null])),
+      }));
+      toast.success(`${connector.name} connected in test mode`);
+      onCreated(String(data._id));
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" onClick={onClose}>
+      <div role="dialog" aria-label={`Connect ${connector.name}`} className="w-full max-w-lg rounded-lg border bg-card p-5" onClick={(e) => e.stopPropagation()}>
+        <h3 className="text-lg font-normal tracking-[-0.05em]">Connect {connector.name}</h3>
+        <ol className="flex gap-3 font-mono text-[11px] uppercase my-3">
+          {WIZARD_STEPS.map((s, i) => <li key={s} className={i === step ? "text-foreground" : "text-muted-foreground"}>{i + 1}. {s}</li>)}
+        </ol>
+
+        {step === 0 && (
+          <div className="space-y-3">
+            <Field label="Connection name"><input className={`${inputClass} w-full`} value={name} onChange={(e) => setName(e.target.value)} /></Field>
+            {connector.credentials.map((f) => (
+              <Field key={f.key} label={f.label + (f.secret ? " (kept in the vault)" : "")}>
+                <input type={f.secret ? "password" : "text"} placeholder={f.placeholder} className={`${inputClass} w-full`}
+                  value={creds[f.key] ?? ""} onChange={(e) => setCreds({ ...creds, [f.key]: e.target.value })} />
+              </Field>
+            ))}
+            {!connector.credentials.length && <p className="font-mono text-xs text-muted-foreground">No credentials needed: statements are uploaded on the connection.</p>}
+          </div>
+        )}
+
+        {step === 1 && (
+          <div className="space-y-3">
+            {connector.accountSettings.map((k) => (
+              <Field key={k} label={SETTING_LABELS[k] ?? k}>
+                <AccountSelect value={settings[k] ?? ""} accounts={catalogue.accounts} onChange={(v) => setSettings({ ...settings, [k]: v })} />
+              </Field>
+            ))}
+            {!connector.accountSettings.length && <p className="font-mono text-xs text-muted-foreground">This connector does not post to the books.</p>}
+            <Field label="Cutover (events before this day are recorded, never posted)">
+              <input type="date" className={inputClass} value={cutover} onChange={(e) => setCutover(e.target.value)} />
+            </Field>
+          </div>
+        )}
+
+        {step === 2 && (
+          <dl className="grid grid-cols-[auto,1fr] gap-x-4 gap-y-1 font-mono text-xs">
+            <dt className="text-muted-foreground">Name</dt><dd>{name}</dd>
+            <dt className="text-muted-foreground">Mode</dt><dd>test (change it on the connection)</dd>
+            {connector.credentials.map((f) => <Fragment key={f.key}><dt className="text-muted-foreground">{f.label}</dt><dd>{creds[f.key] ? (f.secret ? "set" : creds[f.key]) : "not set"}</dd></Fragment>)}
+            {connector.accountSettings.map((k) => <Fragment key={k}><dt className="text-muted-foreground">{SETTING_LABELS[k]}</dt><dd>{accountName(settings[k])}</dd></Fragment>)}
+            <dt className="text-muted-foreground">Cutover</dt><dd>{cutover || "none"}</dd>
+          </dl>
+        )}
+
+        <div className="flex justify-between mt-5">
+          <Button variant="outline" size="sm" onClick={step ? () => setStep(step - 1) : onClose}>{step ? "Back" : "Cancel"}</Button>
+          {step < WIZARD_STEPS.length - 1
+            ? <Button size="sm" onClick={() => setStep(step + 1)}>Next</Button>
+            : <Button size="sm" onClick={create} disabled={busy}>{busy && <Loader2 className="h-4 w-4 animate-spin mr-1" />}Create</Button>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Field({ label, children }: { label: string; children: React.ReactNode }) {
+  return <label className="block"><span className="block font-mono text-xs mb-1">{label}</span>{children}</label>;
+}
+
+type Tab = "events" | "recon" | "shadow";
+
+function ConnectionPanel({ conn, connector, health, onChanged, onDeleted }: {
+  conn: Connection; connector?: Connector; health?: ConnectionHealth; onChanged: () => void; onDeleted: () => void;
+}) {
+  const [mode, setMode] = useState(conn.mode);
+  const [cutover, setCutover] = useState(dayOf(conn.cutoverAt));
+  const [busy, setBusy] = useState<string | null>(null);
+  const [tab, setTab] = useState<Tab>("events");
+  const [events, setEvents] = useState<RawEventRow[] | null>(null);
+  const [recon, setRecon] = useState<ReconRow[] | null>(null);
+  const [shadow, setShadow] = useState<{ rows: ShadowRow[]; summary: Record<string, number> } | null>(null);
+
+  const run = async (key: string, fn: () => Promise<unknown>, ok?: string) => {
+    setBusy(key);
+    try {
+      await fn();
+      if (ok) toast.success(ok);
+      onChanged();
+      await loadTab(tab);
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const loadTab = useCallback(async (t: Tab) => {
+    try {
+      if (t === "events") setEvents(await call(`/api/integrations/raw-events?connectionId=${conn._id}&limit=50`));
+      if (t === "recon") setRecon(await call(`/api/integrations/recon?connectionId=${conn._id}`));
+      if (t === "shadow") {
+        const to = new Date();
+        setShadow(await call(`/api/integrations/shadow-diff?connectionId=${conn._id}&from=${new Date(+to - 7 * 86_400_000).toISOString()}&to=${to.toISOString()}`));
+      }
+    } catch (e) {
+      toast.error((e as Error).message);
+    }
+  }, [conn._id]);
+  useEffect(() => { loadTab(tab); }, [tab, loadTab]);
+
+  const patch = (body: object) => call(`/api/integrations/connections/${conn._id}`, jsonInit("PATCH", body));
+  const upload = (file: File) => run("upload", async () => {
+    const form = new FormData();
+    form.append("file", file);
+    const data = await call(`/api/integrations/connections/${conn._id}/statements`, { method: "POST", body: form });
+    toast.success(`Statement accepted: ${data?.stored ?? 0} new lines`);
+  });
+
+  return (
+    <section className="rounded-lg border p-4 space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-xl font-normal tracking-[-0.05em]">{conn.name}</h2>
+        {conn.lastError && <span className="font-mono text-xs text-[#F56868]">{conn.lastError}</span>}
+      </div>
+
+      {health ? (
+        <dl className="grid grid-cols-2 sm:grid-cols-4 gap-px rounded-lg border bg-border overflow-hidden">
+          {healthTiles(health).map((t) => (
+            <div key={t.key} className="bg-card p-3" data-health={t.key}>
+              <dt className="font-mono text-[11px] uppercase text-muted-foreground">{t.label}</dt>
+              <dd className="font-mono text-lg tabular-nums">{t.value}</dd>
+            </div>
+          ))}
+        </dl>
+      ) : <p className="font-mono text-xs text-muted-foreground">--</p>}
+
+      <div className="flex flex-wrap items-end gap-3">
+        <Field label="Mode">
+          <select className={selectClass} value={mode} onChange={(e) => setMode(e.target.value)}>
+            {CONNECTION_MODES.map((m) => <option key={m} value={m}>{m}</option>)}
+          </select>
+        </Field>
+        <Field label="Cutover">
+          <input type="date" className={inputClass} value={cutover} onChange={(e) => setCutover(e.target.value)} />
+        </Field>
+        <Button size="sm" variant="outline" disabled={!!busy || (mode === conn.mode && cutover === dayOf(conn.cutoverAt))}
+          onClick={() => {
+            if (mode === "live" && conn.mode !== "live" && !confirm("Go live? Automatic journals will post to the books.")) return;
+            run("save", () => patch({ mode, cutoverAt: istMidnight(cutover) }), "Connection saved");
+          }}>Save</Button>
+        <Button size="sm" variant="outline" disabled={!!busy} onClick={() => run("test", async () => {
+          const r = await call(`/api/integrations/connections/${conn._id}/test`, { method: "POST" });
+          (r.ok ? toast.success : toast.error)(r.message);
+        })}>{busy === "test" && <Loader2 className="h-3 w-3 animate-spin mr-1" />}Test</Button>
+        {connector?.fileUpload && (
+          <label className="inline-flex items-center gap-1 h-9 rounded-md border px-3 text-sm cursor-pointer hover:bg-accent">
+            {busy === "upload" ? <Loader2 className="h-3 w-3 animate-spin" /> : <Upload className="h-3 w-3" />} Upload statement
+            <input type="file" className="sr-only" accept=".csv,.xls,.xlsx,.pdf,.sta,.txt,.mt940"
+              onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) upload(f); }} />
+          </label>
+        )}
+        {conn.webhookUrl && (
+          <Button size="sm" variant="outline" onClick={() => { navigator.clipboard.writeText(conn.webhookUrl!); toast.success("Webhook URL copied"); }}>
+            <Copy className="h-3 w-3 mr-1" /> Webhook URL
+          </Button>
+        )}
+        <Button size="sm" variant="outline" className="text-[#F56868]" disabled={!!busy}
+          onClick={() => confirm("Delete this connection? Raw events and journals are kept.") && run("delete", async () => {
+            await call(`/api/integrations/connections/${conn._id}`, { method: "DELETE" });
+            onDeleted();
+          })}>Delete</Button>
+      </div>
+
+      <div className="flex items-center gap-1 border-b">
+        {(["events", "recon", "shadow"] as Tab[]).map((t) => (
+          <button key={t} onClick={() => setTab(t)} className={`px-3 py-1.5 font-mono text-xs uppercase border-b-2 -mb-px ${tab === t ? "border-foreground" : "border-transparent text-muted-foreground"}`}>
+            {t === "events" ? "Events" : t === "recon" ? "Reconciliation" : "Shadow diff"}
+          </button>
+        ))}
+        <Button size="sm" variant="ghost" className="ml-auto" onClick={() => loadTab(tab)} aria-label="Refresh"><RefreshCw className="h-3 w-3" /></Button>
+      </div>
+
+      {tab === "events" && (
+        <Table head={["Received", "Event", "Origin", "Status", "Canonical", "Journals", ""]} empty={events?.length === 0} loading={!events}>
+          {events?.map((e) => (
+            <tr key={e._id} className="border-t align-top">
+              <td className="p-2 whitespace-nowrap">{when(e.receivedAt)}</td>
+              <td className="p-2">{e.eventType}<div className="text-muted-foreground">{e.objectId}</div></td>
+              <td className="p-2">{e.origin}</td>
+              <td className="p-2">{e.status}{e.lastError && <div className="text-[#F56868]">{e.lastError}</div>}</td>
+              <td className="p-2">{e.canonical.map((c) => (
+                <div key={c._id}>{c.type} · {c.state}{c.amountMinor !== null && <span className="tabular-nums"> · {money(c.amountMinor)} {c.currency}</span>}</div>
+              ))}</td>
+              <td className="p-2">{e.canonical.flatMap((c) => c.journals).map((j) => <div key={j._id}>{j.name} ({j.status})</div>)}</td>
+              <td className="p-2 text-right whitespace-nowrap">
+                {REPLAYABLE.includes(e.status) && (
+                  <Button size="sm" variant="outline" disabled={!!busy} onClick={() => run(`replay${e._id}`, () => call(`/api/integrations/raw-events/${e._id}/replay`, { method: "POST" }), "Queued for replay")}>Replay</Button>
+                )}
+                {e.canonical.filter((c) => c.state === "posted").map((c) => (
+                  <Button key={c._id} size="sm" variant="outline" className="ml-1" disabled={!!busy}
+                    onClick={() => confirm(`Reverse the journals of ${c.type}?`) && run(`rev${c._id}`, () => call("/api/integrations/canonical-events/reverse", jsonInit("POST", { ids: [c._id] })), "Reversed")}>Reverse</Button>
+                ))}
+              </td>
+            </tr>
+          ))}
+        </Table>
+      )}
+
+      {tab === "recon" && (
+        <Table head={["Check", "Key", "Status", "Expected", "Matched", "Residual", "Run"]} empty={recon?.length === 0} loading={!recon}>
+          {recon?.map((r) => (
+            <tr key={r._id} className="border-t">
+              <td className="p-2">{r.check}</td><td className="p-2">{r.key}</td>
+              <td className={`p-2 ${r.status === "pass" ? "" : "text-[#F56868]"}`}>{r.status}</td>
+              <td className="p-2 text-right tabular-nums">{money(r.expectedMinor)}</td>
+              <td className="p-2 text-right tabular-nums">{money(r.matchedMinor)}</td>
+              <td className="p-2 text-right tabular-nums">{money(r.residualMinor)}</td>
+              <td className="p-2 whitespace-nowrap">{when(r.runAt)}</td>
+            </tr>
+          ))}
+        </Table>
+      )}
+
+      {tab === "shadow" && (
+        <>
+          {shadow && <p className="font-mono text-xs text-muted-foreground">Last 7 days: {shadow.summary.same} same · {shadow.summary.different} different · {shadow.summary.missing} missing</p>}
+          <Table head={["Occurred", "Type", "Object", "Result"]} empty={shadow?.rows.length === 0} loading={!shadow}>
+            {shadow?.rows.map((r) => (
+              <tr key={r.canonicalId} className="border-t">
+                <td className="p-2 whitespace-nowrap">{formatBusinessDate(r.occurredAt)}</td><td className="p-2">{r.type}</td>
+                <td className="p-2">{r.objectId}</td><td className={`p-2 ${r.status === "same" ? "" : "text-[#F56868]"}`}>{r.status}</td>
+              </tr>
+            ))}
+          </Table>
+        </>
+      )}
+    </section>
+  );
+}
+
+function Table({ head, empty, loading, children }: { head: string[]; empty?: boolean; loading: boolean; children: React.ReactNode }) {
+  if (loading) return <p className="text-sm text-muted-foreground flex items-center gap-2"><Loader2 className="h-4 w-4 animate-spin" /> Loading…</p>;
+  if (empty) return <p className="text-sm text-muted-foreground">Nothing yet.</p>;
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full font-mono text-xs">
+        <thead><tr className="text-left text-muted-foreground uppercase">{head.map((h, i) => <th key={i} className="p-2 font-normal">{h}</th>)}</tr></thead>
+        <tbody>{children}</tbody>
+      </table>
     </div>
   );
 }
