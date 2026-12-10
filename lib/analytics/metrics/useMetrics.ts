@@ -3,10 +3,10 @@
 import { useCallback, useEffect, useState } from "react";
 import type { ChartSeriesResponse, SeriesQuery } from "./contract";
 
-type Query = Pick<SeriesQuery, "metric" | "from" | "to"> & Partial<Pick<SeriesQuery, "grain" | "compare">>;
+export type MetricQuery = Pick<SeriesQuery, "metric" | "from" | "to"> & Partial<Pick<SeriesQuery, "grain" | "compare">>;
 
 /** CH-05: one batch request per screen (§63.5 Performance); results in query order. */
-export function useMetrics(queries: Query[]) {
+export function useMetrics(queries: MetricQuery[]) {
   const key = JSON.stringify(queries);
   const [data, setData] = useState<ChartSeriesResponse[] | null>(null);
   const [loading, setLoading] = useState(true);

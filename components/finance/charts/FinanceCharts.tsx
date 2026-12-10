@@ -6,7 +6,7 @@
  */
 import { useMemo, useState } from "react";
 import { AupulensChart, MetricKpi } from "@/components/charts/AupulensChart";
-import { useMetrics } from "@/lib/analytics/metrics/useMetrics";
+import { useMetrics, type MetricQuery } from "@/lib/analytics/metrics/useMetrics";
 import type { Bucket, CompareMode, Grain } from "@/lib/analytics/metrics/contract";
 import { fiscalYearStartDay } from "@/lib/accounting/statements/periods";
 import { selectClass, today } from "@/components/finance/statements/shared";
@@ -36,9 +36,9 @@ export function FinanceHomeCharts() {
   const from = monthStart(t, 12);
   const to = monthEnd(t); // whole current month, so "vs previous month" compares whole months
   const queries = useMemo(
-    () =>
+    (): MetricQuery[] =>
       (["fin.revenue", "fin.expense", "fin.net_income", "fin.cash_balance"] as const)
-        .map((metric) => ({ metric, from, to, grain: "month" as const, compare: "prev_period" as const }))
+        .map((metric): MetricQuery => ({ metric, from, to, grain: "month", compare: "prev_period" }))
         .concat((["fin.current_ratio", "fin.quick_ratio"] as const).map((metric) => ({ metric, from: monthStart(t), to, grain: "month" as const, compare: "none" as const }))),
     [from, to, t],
   );

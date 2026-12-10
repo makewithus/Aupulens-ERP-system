@@ -6,7 +6,7 @@
  * themes (no theme store, no gradients), "View data" table, keyboard (arrows move, Enter drills),
  * role="img" with an aria-label stating title, period and total, and en-IN lakh/crore formatting.
  */
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactElement } from "react";
 import {
   Bar,
   CartesianGrid,
@@ -220,7 +220,7 @@ export function AupulensChart(props: AupulensChartProps) {
   );
   const legend = <Legend verticalAlign="bottom" wrapperStyle={{ fontSize: 12, color: TEXT }} />;
 
-  let plot: JSX.Element;
+  let plot: ReactElement;
   if (kind === "waterfall" && list[0]) {
     const steps = waterfallSteps(list[0]);
     plot = (
