@@ -22,6 +22,8 @@ export type RunLine = {
   /** SOCE rows: exact and presented amount per equity column. */
   cells?: Record<string, number>;
   presentedCells?: Record<string, number>;
+  /** §62.1.7 comparative: the same line for the same period a year earlier, under the run's mapping version. */
+  previous?: { amountMinor: number | null; presented: number | null; cells?: Record<string, number>; presentedCells?: Record<string, number> };
   accounts?: Array<{ accountId: string; code: string; name: string; classId: string | null; amountMinor: number }>;
 };
 export type RunValidation = { id: string; status: "pass" | "fail" | "warn"; message: string; accountIds?: string[]; blocksFinal?: boolean };
@@ -50,10 +52,19 @@ export interface IStatementRun extends Document {
   mappingVersion: number;
   unit: StatementRunUnit;
   facts: RunFacts;
+  /**
+   * The previous-year column: its period, the mapping version in force at its end and, when that differs from
+   * the run's, the note of lines reclassified (as previously reported → as now presented, §62.1.7, COA-AD-V05).
+   */
+  comparative: {
+    period: { from: string; to: string };
+    mappingVersionAtPeriodEnd: number;
+    reclassificationNote: null | { fromMappingVersion: number; toMappingVersion: number; lines: Array<{ templateId: string; lineId: string; label: string; asReportedMinor: number | null; reclassifiedMinor: number | null }> };
+  };
   ledgerRevision: string;
   source: string;
   statements: Array<{ templateId: string; statement: "BS" | "PL" | "CF" | "SOCE"; columns?: Array<{ id: string; label: string }>; lines: RunLine[] }>;
-  roundingLog: Array<{ templateId: string; totalLineId: string; leafLineId: string; adjustmentUnits: number }>;
+  roundingLog: Array<{ templateId: string; column?: "previous"; totalLineId: string; leafLineId: string; adjustmentUnits: number }>;
   validations: RunValidation[];
   valuesHash: string;
   status: "DRAFT" | "FINAL";
@@ -77,6 +88,7 @@ const StatementRunSchema = new Schema<IStatementRun>(
     mappingVersion: { type: Number, required: true, min: 0 },
     unit: { type: String, enum: STATEMENT_RUN_UNITS, required: true },
     facts: { type: Schema.Types.Mixed, default: {} },
+    comparative: { type: Schema.Types.Mixed, required: true },
     ledgerRevision: { type: String, required: true },
     source: { type: String, required: true },
     statements: { type: Schema.Types.Mixed, required: true },

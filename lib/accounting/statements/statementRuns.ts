@@ -19,7 +19,7 @@ import type { TemplateLayoutId } from "@/lib/accounting/classes/registry";
 import { fillCashFlow } from "./cashFlow";
 import { ledgerRevision } from "./engine";
 import { assertLayout, overridesInForce, tenantEntityId } from "./mappingVersions";
-import { isDay, type DayRange } from "./periods";
+import { isDay, priorYear, type DayRange } from "./periods";
 import { DEFAULT_RUN_UNIT, presentLines, roundSteps, UNIT_STEPS } from "./rounding";
 import { reportingReclassifications, type ReclassResult } from "./reclassify";
 import { Schedule3Error, loadPartyBalances, loadPeriodJournals, loadScheduleInputs } from "./scheduleInputs";
@@ -183,19 +183,43 @@ export async function generateStatementRun(input: { tenantId: string; layoutId: 
   // shortcut: reads are separate queries, not one readConcern-snapshot session; the stored ledger revision lets finalize refuse a run whose ledger changed. Upgrade with the §37A snapshot reader.
   const mapping = await overridesInForce(tenantId, layoutId, to);
   const cy = await computeSet(tenantId, layoutId, { from, to }, mapping, facts);
+  // §62.1.7: the previous year is always shown, under this run's mapping; if the mapping in force at its end
+  // was another version, the lines it moves are listed in the reclassification note.
+  const pyRange = priorYear({ from, to });
+  const pyMapping = await overridesInForce(tenantId, layoutId, pyRange.to);
+  const py = await computeSet(tenantId, layoutId, pyRange, mapping, facts.previous ?? {});
+  const asReported = pyMapping.version !== mapping.version ? await computeSet(tenantId, layoutId, pyRange, pyMapping, facts.previous ?? {}) : null;
 
   const roundingLog: IStatementRun["roundingLog"] = [];
-  const statements: IStatementRun["statements"] = [cy.bs.lines, cy.pl.lines, cy.cf.lines].map((filled, i) => {
-    const template = [templates.BS, templates.PL, templates.CF][i];
+  const noteLines: NonNullable<IStatementRun["comparative"]["reclassificationNote"]>["lines"] = [];
+  const statements: IStatementRun["statements"] = (["bs", "pl", "cf"] as const).map((key) => {
+    const template = templates[key.toUpperCase() as "BS" | "PL" | "CF"];
+    const filled = key === "cf" ? cy.cf.lines : cy[key].lines;
+    const pyFilled = key === "cf" ? py.cf.lines : py[key].lines;
     const { presented, log } = presentLines(filled, unit);
-    roundingLog.push(...log.map((e) => ({ templateId: template.templateId, ...e })));
-    return { templateId: template.templateId, statement: template.statement, lines: toRunLines(filled, presented) };
+    const pyPresented = presentLines(pyFilled, unit);
+    roundingLog.push(...log.map((e) => ({ templateId: template.templateId, ...e })), ...pyPresented.log.map((e) => ({ templateId: template.templateId, column: "previous" as const, ...e })));
+    if (asReported) {
+      const was = key === "cf" ? asReported.cf.lines : asReported[key].lines;
+      pyFilled.forEach((l, i) => {
+        if (l.amountMinor !== was[i].amountMinor) noteLines.push({ templateId: template.templateId, lineId: l.line_id, label: l.label, asReportedMinor: was[i].amountMinor, reclassifiedMinor: l.amountMinor });
+      });
+    }
+    const lines = toRunLines(filled, presented).map((l, i) => ({ ...l, previous: { amountMinor: pyFilled[i].amountMinor, presented: pyPresented.presented.get(pyFilled[i].line_id) ?? null } }));
+    return { templateId: template.templateId, statement: template.statement, lines };
   });
-  if (cy.soce && templates.SOCE) {
-    statements.push({ templateId: templates.SOCE.templateId, statement: "SOCE", columns: templates.SOCE.columns.map((c) => ({ id: c.id, label: c.label })), lines: presentSoce(cy.soce, unit) });
+  if (cy.soce && py.soce && templates.SOCE) {
+    const pySoce = presentSoce(py.soce, unit);
+    const lines = presentSoce(cy.soce, unit).map((l, i) => ({ ...l, previous: { amountMinor: pySoce[i].amountMinor, presented: pySoce[i].presented, cells: pySoce[i].cells, presentedCells: pySoce[i].presentedCells } }));
+    statements.push({ templateId: templates.SOCE.templateId, statement: "SOCE", columns: templates.SOCE.columns.map((c) => ({ id: c.id, label: c.label })), lines });
   }
+  const comparative: IStatementRun["comparative"] = {
+    period: pyRange,
+    mappingVersionAtPeriodEnd: pyMapping.version,
+    reclassificationNote: asReported ? { fromMappingVersion: pyMapping.version, toMappingVersion: mapping.version, lines: noteLines } : null,
+  };
   const validations = [...validationsFor(layoutId, cy.bs, cy.pl, cy.cf.errors), ...soceValidation(cy.soce, cy.bs, templates), ...reclassValidations(cy.reclass)];
-  const valuesHash = crypto.createHash("sha256").update(JSON.stringify({ statements, validations, roundingLog })).digest("hex");
+  const valuesHash = crypto.createHash("sha256").update(JSON.stringify({ statements, validations, roundingLog, comparative })).digest("hex");
 
   const doc = await StatementRun.create({
     tenantId,
@@ -210,6 +234,7 @@ export async function generateStatementRun(input: { tenantId: string; layoutId: 
     mappingVersion: mapping.version,
     unit,
     facts,
+    comparative,
     ledgerRevision: cy.inputs.ledgerRevision,
     source: cy.inputs.source,
     statements,

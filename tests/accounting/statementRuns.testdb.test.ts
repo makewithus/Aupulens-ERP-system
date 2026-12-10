@@ -28,6 +28,7 @@ import { GET as traceGET } from "@/app/api/v1/statement-runs/[id]/lines/[lineId]
 
 const run = process.env.QA_RUN_DB_TESTS === "1";
 const TENANTS = ["t-s3-runs-flag", "t-s3-runs-legacy"];
+const T_PY = "t-s3-runs-py";
 const A = new mongoose.Types.ObjectId().toString();
 const B = new mongoose.Types.ObjectId().toString();
 const PERIOD = { from: "2026-04-01", to: "2026-09-30" };
@@ -37,11 +38,11 @@ const line = (r: any, id: string) => r.statements.flatMap((s: any) => s.lines).f
 const v = (r: any, id: string) => r.validations.find((x: any) => x.id === id)?.status;
 
 async function clean() {
-  const q = { tenantId: { $in: TENANTS } };
+  const q = { tenantId: { $in: [...TENANTS, T_PY] } };
   await Promise.all([
     Account.deleteMany(q), AccountRole.deleteMany(q), AccountingSettings.deleteMany(q), Counter.deleteMany(q), JournalEntry.deleteMany(q),
     JournalLine.deleteMany(q), LedgerBalance.deleteMany(q), MappingVersion.deleteMany(q), StatementRun.deleteMany(q),
-    Organization.deleteMany({ subdomain: { $in: TENANTS } }),
+    Organization.deleteMany({ subdomain: { $in: [...TENANTS, T_PY] } }),
   ]);
 }
 
@@ -184,5 +185,30 @@ describe.skipIf(!run)("statement_runs", () => {
     await expect(finalizeStatementRun({ tenantId: T, runId: String(flagged._id), userId: A })).rejects.toMatchObject({ code: "VALIDATION_BLOCKS_FINAL" });
     const explained = await generateStatementRun({ tenantId: T, layoutId: "IN-S3-DIV2", ...PERIOD, facts: { explanations: { [asset]: "Refund due from vendor, booked in error; reversal in April" } }, userId: A });
     expect(v(explained, "COA-AD-V04")).toBe("pass");
+  });
+
+  it("§62.1.7 comparatives: previous year under the run's mapping, with a reclassification note", async () => {
+    const f = await seed(T_PY, true);
+    await f.post("2025-06-10T06:00:00Z", f.bank, f.borrowing, 1_000);
+    const { version } = await proposeMappingChange({ tenantId: T_PY, layoutId: "IN-S3-DIV2", changes: [{ accountId: f.borrowing, lineId: "BS.L2.a" }], reason: "Repayable on demand", effectiveFrom: "2026-04-01", userId: A });
+    await decideMappingVersion({ tenantId: T_PY, layoutId: "IN-S3-DIV2", version: version.version, userId: B, decision: "approved" });
+    const r = await generateStatementRun({ tenantId: T_PY, layoutId: "IN-S3-DIV2", ...PERIOD, unit: "rupees", facts: { weightedAverageShares: 1_000 }, userId: A });
+    expect(r.comparative).toMatchObject({ period: { from: "2025-04-01", to: "2025-09-30" }, mappingVersionAtPeriodEnd: 0 });
+    expect(r.comparative.reclassificationNote).toEqual({
+      fromMappingVersion: 0, toMappingVersion: version.version,
+      lines: [
+        { templateId: "IN-S3-DIV2-BS", lineId: "BS.L1.a", label: expect.any(String), asReportedMinor: 100_000, reclassifiedMinor: 0 },
+        { templateId: "IN-S3-DIV2-BS", lineId: "BS.L1.T", label: expect.any(String), asReportedMinor: 100_000, reclassifiedMinor: 0 },
+        { templateId: "IN-S3-DIV2-BS", lineId: "BS.L2.a", label: expect.any(String), asReportedMinor: 0, reclassifiedMinor: 100_000 },
+        { templateId: "IN-S3-DIV2-BS", lineId: "BS.L2.T", label: expect.any(String), asReportedMinor: 0, reclassifiedMinor: 100_000 },
+      ],
+    });
+    // Current year: the whole loan on the current side (no current portion given for it this year).
+    expect([line(r, "BS.L2.a").amountMinor, line(r, "BS.L2.a").previous]).toEqual([2_600_000, { amountMinor: 100_000, presented: 1_000 }]);
+    expect(line(r, "BS.L1.a").previous).toEqual({ amountMinor: 0, presented: 0 });
+    expect(line(r, "CF.C.1").previous).toEqual({ amountMinor: 100_000, presented: 1_000 });
+    expect(line(r, "CF.F").previous).toEqual({ amountMinor: 100_000, presented: 1_000 });
+    expect(line(r, "PL.XVI")).toMatchObject({ amountMinor: 67, presented: 0.67, previous: { amountMinor: null, presented: null } }); // 667.17 / 1,000 shares
+    expect(r.statements.find((x: any) => x.statement === "SOCE")!.lines.find((x: any) => x.lineId === "SOCE.9").previous).toMatchObject({ amountMinor: 0 });
   });
 });
