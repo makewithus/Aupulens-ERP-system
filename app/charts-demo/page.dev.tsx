@@ -3,15 +3,11 @@
 import { useState } from "react";
 import { DailyBrickBarChart } from "@/components/charts/DailyBrickBarChart";
 import { TradingLineChart } from "@/components/charts/TradingLineChart";
-import { CanvasBarChart, CanvasComposedChart } from "@/components/inventory/CanvasCharts";
-import { TopModulesShowcase } from "@/components/charts/TopModulesBarChart";
-import { PipelineTrendChart } from "@/components/crm/PipelineTrendChart";
 import { RevenueTrendChart } from "@/components/crm/RevenueTrendChart";
 import { CampaignROIChart } from "@/components/crm/CampaignROIChart";
 import { UpcomingRenewalsChart } from "@/components/crm/UpcomingRenewalsChart";
 import { SupportPerformanceChart } from "@/components/crm/SupportPerformanceChart";
 import { ChurnRiskChart } from "@/components/crm/ChurnRiskChart";
-import { FinanceVisualization } from "@/components/finance/FinanceVisualization";
 import { DraggableVisualization } from "@/components/finance/DraggableVisualization";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -24,34 +20,6 @@ export default function ChartsDemoPage() {
   const isDark = theme !== "light";
   const [showDraggable, setShowDraggable] = useState(false);
   const [draggableChartType, setDraggableChartType] = useState<"bar" | "line">("bar");
-
-  // Demo inventory canvas data
-  const warehouseUtilizationData = [
-    { warehouse: "Mumbai Central Hub", utilization: 76, capacity: 15000, used: 11400 },
-    { warehouse: "Bhiwandi Ctr", utilization: 79, capacity: 25000, used: 19800 },
-    { warehouse: "Pune Depot", utilization: 61, capacity: 8000, used: 4900 },
-    { warehouse: "Ahmedabad Park", utilization: 68, capacity: 12000, used: 8200 },
-    { warehouse: "Bengaluru South", utilization: 78, capacity: 18000, used: 14200 },
-  ];
-
-  const stockByWarehouseData = [
-    { warehouse: "Mumbai Central", totalItems: 240, totalQuantity: 14200, totalValue: 4800 },
-    { warehouse: "Bhiwandi Ctr", totalItems: 380, totalQuantity: 28900, totalValue: 9200 },
-    { warehouse: "Pune Depot", totalItems: 160, totalQuantity: 9400, totalValue: 3100 },
-    { warehouse: "Ahmedabad Park", totalItems: 190, totalQuantity: 11200, totalValue: 3900 },
-    { warehouse: "Bengaluru South", totalItems: 290, totalQuantity: 19800, totalValue: 6700 },
-  ];
-
-  const topItemsData = [
-    { name: "Ball Bearing 6205", quantity: 3450, value: 1449 },
-    { name: "Industrial Film Roll", quantity: 1820, value: 1547 },
-    { name: "Gear Lubricant ISO 220", quantity: 950, value: 1140 },
-    { name: "Control Valve Solenoid", quantity: 780, value: 2652 },
-    { name: "Ergonomic Task Chair", quantity: 640, value: 4160 },
-    { name: "Pallet Rack Unit", quantity: 420, value: 4116 },
-    { name: "Induction Motor 7.5HP", quantity: 210, value: 5985 },
-    { name: "Solar Inverter 5kW", quantity: 180, value: 7560 },
-  ];
 
   return (
     <div
@@ -191,115 +159,6 @@ export default function ChartsDemoPage() {
         </section>
 
         {/* ========================================================================= */}
-        {/* 3. BRAND ARCHITECTURE & WORKFLOW VOLUME (IMAGES 4 & 5 SHOWCASE)           */}
-        {/* ========================================================================= */}
-        <section className="space-y-4">
-          <div className="flex items-center justify-between border-l-4 border-[#A77DFF] pl-3">
-            <div>
-              <h2 className="text-lg font-bold tracking-wide uppercase flex items-center gap-2">
-                <Sparkles className="w-4 h-4 text-[#A77DFF]" />
-                3. Brand Enterprise Subsystems &amp; Workflow Metrics (Images 4 &amp; 5)
-              </h2>
-              <p className="text-[11px] text-[#757575]">
-                Branded Purple Module Visualizations (Image 4 Top 10 Source/Target Modules) &amp; Subsystem Workflows Donut (Image 5).
-              </p>
-            </div>
-            <span className="text-[10px] font-mono text-[#A77DFF] bg-[#A77DFF]/10 px-2 py-1 border border-[#A77DFF]/20">
-              Exact Brand Specification
-            </span>
-          </div>
-
-          {/* Image 4: Top 10 Source Modules & Top 10 Target Modules */}
-          <TopModulesShowcase />
-        </section>
-
-        {/* ========================================================================= */}
-        {/* 4. INVENTORY CANVAS CHARTS (SEGMENTED BRICKS + COMPOSED)                  */}
-        {/* ========================================================================= */}
-        <section className="space-y-4">
-          <div className="border-l-4 border-[#6CADF5] pl-3">
-            <h2 className="text-lg font-bold tracking-wide uppercase flex items-center gap-2">
-              <Layers className="w-4 h-4 text-[#6CADF5]" />
-              4. Inventory Canvas Charts (Vertical &amp; Horizontal Segmented Bricks)
-            </h2>
-            <p className="text-[11px] text-[#757575]">
-              Used on <code>/inventory/analytics</code> for warehouse utilization, top stock items, and composed stock levels.
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            {/* Warehouse Utilization - Vertical Segmented Brick Bar */}
-            <Card className={cn(
-              "rounded-none border shadow-sm transition-colors",
-              isDark ? "bg-[#0A0A0A] border-[#272727] text-[#F2F2F2]" : "bg-white border-[#e5e5e5] text-slate-900"
-            )}>
-              <CardHeader className="pb-2">
-                <CardTitle className="text-xs font-semibold uppercase tracking-wider text-[#757575]">
-                  Warehouse Utilization (%) — Vertical Segmented Brick Bar
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="h-[300px]">
-                <CanvasBarChart
-                  data={warehouseUtilizationData}
-                  xAxisKey="warehouse"
-                  series={[{ key: "utilization", name: "Utilization %", color: "#A77DFF" }]}
-                  layout="vertical"
-                  isDark={isDark}
-                />
-              </CardContent>
-            </Card>
-
-            {/* Top Items by Quantity - Horizontal Segmented Brick Bar */}
-            <Card className={cn(
-              "rounded-none border shadow-sm transition-colors",
-              isDark ? "bg-[#0A0A0A] border-[#272727] text-[#F2F2F2]" : "bg-white border-[#e5e5e5] text-slate-900"
-            )}>
-              <CardHeader className="pb-2">
-                <CardTitle className="text-xs font-semibold uppercase tracking-wider text-[#757575]">
-                  Top Stock Items — Horizontal Segmented Brick Bar
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="h-[300px]">
-                <CanvasBarChart
-                  data={topItemsData}
-                  xAxisKey="name"
-                  series={[
-                    { key: "quantity", name: "Quantity", color: "#A77DFF" },
-                    { key: "value", name: "Value (₹K)", color: "#8AE06C" },
-                  ]}
-                  layout="horizontal"
-                  isDark={isDark}
-                />
-              </CardContent>
-            </Card>
-          </div>
-
-          {/* Stock Levels by Warehouse - Composed Segmented Bricks + Line */}
-          <Card className={cn(
-            "rounded-none border shadow-sm transition-colors",
-            isDark ? "bg-[#0A0A0A] border-[#272727] text-[#F2F2F2]" : "bg-white border-[#e5e5e5] text-slate-900"
-          )}>
-            <CardHeader className="pb-2">
-              <CardTitle className="text-xs font-semibold uppercase tracking-wider text-[#757575]">
-                Stock Levels by Warehouse — Composed Brick Stack + Trend Line
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="h-[320px]">
-              <CanvasComposedChart
-                data={stockByWarehouseData}
-                xAxisKey="warehouse"
-                barSeries={[
-                  { key: "totalItems", name: "Total Items", color: "#A77DFF" },
-                  { key: "totalQuantity", name: "Total Quantity", color: "#6CADF5" },
-                ]}
-                lineSeries={{ key: "totalValue", name: "Value (₹K)", color: "#F1DF38" }}
-                isDark={isDark}
-              />
-            </CardContent>
-          </Card>
-        </section>
-
-        {/* ========================================================================= */}
         {/* 5. CRM REPORTS CHARTS SHOWCASE                                            */}
         {/* ========================================================================= */}
         <section className="space-y-4">
@@ -314,7 +173,6 @@ export default function ChartsDemoPage() {
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            <PipelineTrendChart />
             <RevenueTrendChart />
           </div>
 
@@ -336,34 +194,6 @@ export default function ChartsDemoPage() {
               <ChurnRiskChart />
             </div>
           </div>
-        </section>
-
-        {/* ========================================================================= */}
-        {/* 6. FINANCE DATA VISUALIZATION COMPONENT                                   */}
-        {/* ========================================================================= */}
-        <section className="space-y-4">
-          <div className="border-l-4 border-[#8AE06C] pl-3">
-            <h2 className="text-lg font-bold tracking-wide uppercase flex items-center gap-2">
-              <BarChart3 className="w-4 h-4 text-[#8AE06C]" />
-              6. Finance Multi-Mode Visualization (Switch Between Brick Bar, Line, Pie)
-            </h2>
-            <p className="text-[11px] text-[#757575]">
-              Select any data source and switch between Bar Chart (Discrete Bricks), Line Chart (Binance Style), or Pie Chart.
-            </p>
-          </div>
-
-          <FinanceVisualization
-            availableDataTypes={[
-              { value: "revenue-expenses", label: "Revenue vs Expenses" },
-              { value: "cashflow", label: "Cash Flow Inflow/Outflow" },
-              { value: "category-breakdown", label: "Expense Breakdown by Category" },
-              { value: "receivables-payables", label: "Receivables vs Payables" },
-            ]}
-            defaultDataType="revenue-expenses"
-            defaultChartType="bar"
-            title="Finance Operational Analytics"
-            isDemo={true}
-          />
         </section>
       </main>
 

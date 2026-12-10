@@ -1,8 +1,4 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import {
-  buildStockByWarehouseData,
-  buildWarehouseFilterNames,
-} from "@/lib/inventory/warehouseStockView";
 
 const {
   mockAuth,
@@ -208,14 +204,6 @@ describe("Canonical Inventory Source-of-Truth & Signed Reconciliation", () => {
     const totalCatalogVal = body.catalogItems.reduce((s: number, r: any) => s + r.totalValue, 0);
     expect(totalCatalogVal).toBe(-4937);
 
-    // Warehouse breakdown reconciles signed totals & excludes zero-stock placeholder from Main Warehouse SKU count
-    const breakdown = buildStockByWarehouseData([{ name: "Pune Depot" }, { name: "Mumbai Hub" }], body.catalogItems);
-    expect(breakdown).toEqual([
-      { warehouse: "Pune Depot", totalItems: 2, totalQuantity: 5, totalValue: -5 }, // (-5000 + 105) / 1000 -> -5K
-      { warehouse: "Mumbai Hub", totalItems: 1, totalQuantity: -4, totalValue: 0 }, // -42 / 1000 -> 0K
-    ]);
-    expect(breakdown.reduce((s, r) => s + r.totalQuantity, 0)).toBe(totalCatalogQty);
-
     // Positive-only presentation keeps Mixed Frame (+6) and omits negative net Negative Frame (-5)
     const { qtyDonut, valDonut } = buildPositiveCategorySlices(body.catalogItems);
     expect(qtyDonut).toEqual([{ name: "Storable", value: 1 }]);
@@ -268,37 +256,6 @@ describe("Canonical Inventory Source-of-Truth & Signed Reconciliation", () => {
     expect(mockStockAggregate.mock.calls[0][0][0].$match.tenantId).toBe("tenant-isolated");
     expect(mockStockAggregate.mock.calls[1][0][0].$match.tenantId).toBe("tenant-isolated");
     expect(mockProductFind).toHaveBeenCalledWith({ tenantId: "tenant-isolated" });
-  });
-
-  it("reconciles Main Warehouse canonical stock alongside configured warehouses without counting zero-stock placeholders", () => {
-    const warehouses = [{ name: "Pune Depot" }, { name: "Delhi Hub" }];
-    const catalogItems = [
-      { productId: "p1", itemCode: "S1", warehouse: "Main Warehouse", quantity: 30, totalValue: 15000, hasStockRecords: true },
-      { productId: "p2", itemCode: "S2", warehouse: "Pune Depot", quantity: 20, totalValue: 40000, hasStockRecords: true },
-      // Zero-stock Product without Stock rows must NOT increment Main Warehouse totalItems
-      { productId: "p3", itemCode: "S3", warehouse: "Main Warehouse", quantity: 0, totalValue: 0, hasStockRecords: false },
-    ];
-
-    expect(buildWarehouseFilterNames(warehouses, catalogItems)).toEqual([
-      "Pune Depot",
-      "Delhi Hub",
-      "Main Warehouse",
-    ]);
-
-    const breakdown = buildStockByWarehouseData(warehouses, catalogItems);
-    expect(breakdown).toEqual([
-      { warehouse: "Pune Depot", totalItems: 1, totalQuantity: 20, totalValue: 40 },
-      { warehouse: "Delhi Hub", totalItems: 0, totalQuantity: 0, totalValue: 0 },
-      { warehouse: "Main Warehouse", totalItems: 1, totalQuantity: 30, totalValue: 15 },
-    ]);
-
-    const totalWarehouseQty = breakdown.reduce((sum, r) => sum + r.totalQuantity, 0);
-    const totalCatalogQty = catalogItems.reduce((sum, item) => sum + item.quantity, 0);
-    expect(totalWarehouseQty).toBe(totalCatalogQty);
-
-    expect(
-      buildWarehouseFilterNames(warehouses, [{ warehouse: "Main Warehouse", quantity: 0, totalValue: 0, hasStockRecords: false }]),
-    ).toEqual(["Pune Depot", "Delhi Hub"]);
   });
 
   it("keeps legacy InventoryItem alerts API working cleanly for existing consumers", async () => {

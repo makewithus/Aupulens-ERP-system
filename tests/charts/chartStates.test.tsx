@@ -7,7 +7,6 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, it, expect } from "vitest";
 import { TradingLineChart } from "@/components/charts/TradingLineChart";
 import { DailyBrickBarChart } from "@/components/charts/DailyBrickBarChart";
-import { CanvasComposedChart } from "@/components/inventory/CanvasCharts";
 import { DraggableVisualization } from "@/components/finance/DraggableVisualization";
 
 const html = (el: React.ReactElement) => renderToStaticMarkup(el);
@@ -51,20 +50,6 @@ describe.each([
 });
 
 describe("clickable legends (Batch 3.2)", () => {
-  it("CanvasComposedChart lists every series as a pressed toggle button", () => {
-    const m = html(
-      <CanvasComposedChart
-        data={[{ m: "Oct", a: 1, b: 2, c: 3 }]}
-        xAxisKey="m"
-        barSeries={[{ key: "a", name: "Receipts", color: "#7c3aed" }, { key: "b", name: "Issues", color: "#ef4444" }]}
-        lineSeries={{ key: "c", name: "Net", color: "#f59e0b" }}
-      />,
-    );
-    for (const name of ["Receipts", "Issues", "Net"]) {
-      expect(m).toMatch(new RegExp(`<button type="button" aria-pressed="true" title="Hide ${name}"`));
-    }
-  });
-
   it("DraggableVisualization shows a series picker for several series, with the first plotted", () => {
     const keys = [
       { key: "amount", name: "Amount (₹)", color: "#7c3aed" },

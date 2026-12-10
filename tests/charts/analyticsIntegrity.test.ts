@@ -95,9 +95,10 @@ describe("Campaign ROI uses the real trend endpoint (C-01, D-02)", () => {
 });
 
 describe("no production screen generates chart data (C-01..C-03)", () => {
-  // Generator definitions live in components/charts; the demo page is labelled; these files have no importers (checked below).
+  // Generator definitions live in components/charts; the demo page is labelled and development-only (CH-14).
+  // CH-14 deleted the unused chart files this list used to allowlist; keep it empty rather than hide a screen.
   const ALLOWED_PREFIXES = ["components/charts/", "app/charts-demo/"];
-  const UNUSED = ["components/admin/Analytics.tsx", "components/crm/ModuleRegistrationsChart.tsx", "components/crm/IntegrationPipelinesChart.tsx"];
+  const UNUSED: string[] = [];
   const FORBIDDEN: [string, RegExp][] = [
     ["generate730HistoricalData", /generate730HistoricalData\s*\(/],
     ["generate365DailyData", /generate365DailyData\s*\(/],
@@ -128,13 +129,13 @@ describe("no production screen generates chart data (C-01..C-03)", () => {
   });
 
   it("has no inline synthesis left in the pipeline and ROI charts", () => {
-    for (const f of ["components/crm/PipelineTrendChart.tsx", "components/crm/CampaignROIChart.tsx"]) {
+    for (const f of ["components/crm/CampaignROIChart.tsx"]) { // PipelineTrendChart replaced by CrmMetricCharts (CH-12), deleted (CH-14)
       expect(read(f), f).not.toMatch(/Math\.(sin|random)\(/);
     }
   });
 
   it("labels the demo page as demo data", () => {
-    expect(read("app/charts-demo/page.tsx")).toMatch(/Demo Data/);
+    expect(read("app/charts-demo/page.dev.tsx")).toMatch(/Demo Data/);
   });
 });
 

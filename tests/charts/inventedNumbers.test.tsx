@@ -28,8 +28,8 @@ const ALLOWED: Record<string, RegExp> = {
   "app/sales/products/popup/ProductPopup.tsx": /^\s*(0|0\.25|3|5|12|18|28)%( — Nil \/ Exempt)?\s*$/,
   "app/sales/sale-orders/popup/SaleOrderPopup.tsx": /^Taxes \(18%\):$/,
   "components/finance/purchase-orders/PurchaseOrderPopupContent.tsx": /^Tax \(18%\)$/,
-  "app/ui-kit/page.tsx": /./,
-  "app/charts-demo/page.tsx": /./,
+  "app/ui-kit/page.dev.tsx": /./,
+  "app/charts-demo/page.dev.tsx": /./,
 };
 
 describe("CH-11 invented numbers", () => {
