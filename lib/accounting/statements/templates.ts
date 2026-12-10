@@ -142,7 +142,8 @@ export function fillTemplate(input: {
   for (const p of placements) {
     const raw = balances.get(p.accountId) ?? 0;
     const leaf = leafFor(template, p, overrides?.get(p.accountId));
-    if (raw !== 0 && (!p.classId || p.classBasis === "unmapped")) unmappedAccountIds.push(p.accountId);
+    const unmappedLeaf = !leaf || template.lines.find((l) => l.line_id === leaf)?.unmapped;
+    if (raw !== 0 && (!p.classId || p.classBasis === "unmapped") && unmappedLeaf && template.statement === "BS") unmappedAccountIds.push(p.accountId);
     if (!leaf) {
       const belongsHere = template.statement === "BS" || isPL(p);
       if (raw !== 0 && belongsHere && p.classId) unplacedAccountIds.push(p.accountId);

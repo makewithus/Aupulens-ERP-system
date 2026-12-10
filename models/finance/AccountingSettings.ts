@@ -23,6 +23,8 @@ export interface IAccountingSettings extends Document {
     maxDescriptionLength: number;
     /** COA-09 (D16.11): an Adjust balance change above this many paise needs approval; 0 = every adjustment does. */
     adjustBalanceApprovalMinor: number;
+    /** §62 mapping_versions (D17(3)): a mapping change moving more than this many paise needs a second approver; 0 = any balance. */
+    mappingMaterialityMinor: number;
   };
   currency: {
     baseCurrency: string;
@@ -75,6 +77,7 @@ const AccountingSettingsSchema: Schema<IAccountingSettings> = new Schema(
       requireReference: { type: Boolean, default: false },
       maxDescriptionLength: { type: Number, default: 500 },
       adjustBalanceApprovalMinor: { type: Number, default: 0, min: 0 },
+      mappingMaterialityMinor: { type: Number, default: 0, min: 0 },
     },
     currency: {
       baseCurrency: { type: String, default: "INR" },
