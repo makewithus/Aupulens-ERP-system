@@ -177,6 +177,7 @@ describe("migration worker E2E workflow", () => {
         tenantId: TENANT,
         userId: String(USER_ID),
         batchId: "vendor-bill-rollback-test",
+        dateFormat: "YYYY-MM-DD",
         resolveRef: async (entity, sourceId) => entity === MIGRATION_ENTITY.VENDOR && sourceId === "VEND-001" ? vendor._id : null,
       },
     );
@@ -196,6 +197,7 @@ describe("migration worker E2E workflow", () => {
     const batch = await MigrationBatch.create({
       tenantId: TENANT,
       sourceSystem: "tally",
+      dateFormat: "YYYY-MM-DD",
       status: "validating",
       createdBy: USER_ID,
       totalFiles: 5,
@@ -295,6 +297,7 @@ describe("migration worker E2E workflow", () => {
     const batch = await MigrationBatch.create({
       tenantId: TENANT,
       sourceSystem: "odoo",
+      dateFormat: "YYYY-MM-DD",
       status: "validating",
       createdBy: USER_ID,
       totalFiles: 4,
@@ -349,6 +352,7 @@ describe("migration worker E2E workflow", () => {
     const batch = await MigrationBatch.create({
       tenantId: TENANT,
       sourceSystem: "odoo",
+      dateFormat: "YYYY-MM-DD",
       status: "validating",
       createdBy: USER_ID,
       totalFiles: 1,
@@ -383,6 +387,7 @@ describe("migration worker E2E workflow", () => {
     const batch = await MigrationBatch.create({
       tenantId: TENANT,
       sourceSystem: "odoo",
+      dateFormat: "YYYY-MM-DD",
       status: "validating",
       createdBy: USER_ID,
       totalFiles: 2,
@@ -424,6 +429,7 @@ describe("migration worker E2E workflow", () => {
     const batch = await MigrationBatch.create({
       tenantId: TENANT,
       sourceSystem: "excel",
+      dateFormat: "YYYY-MM-DD",
       status: "validating",
       createdBy: USER_ID,
       totalFiles: 3,
@@ -472,6 +478,7 @@ describe("migration worker E2E workflow", () => {
     const batch = await MigrationBatch.create({
       tenantId: TENANT,
       sourceSystem: "tally",
+      dateFormat: "YYYY-MM-DD",
       status: "validating",
       createdBy: USER_ID,
       totalFiles: 4,
@@ -605,6 +612,7 @@ describe("migration worker E2E workflow", () => {
     const batch = await MigrationBatch.create({
       tenantId: TENANT,
       sourceSystem: "excel",
+      dateFormat: "DD/MM/YYYY",
       status: "validating",
       createdBy: USER_ID,
       totalFiles: 4,
@@ -672,7 +680,7 @@ describe("migration worker E2E workflow", () => {
     const invalidRecords = await MigrationRecord.find({ batchId: batch._id, status: "invalid" }).select("entityType errors").lean();
     expect(invalidRecords).toHaveLength(2);
     expect(invalidRecords.some((record) => record.entityType === MIGRATION_ENTITY.PRODUCT && /stock quantity cannot be negative/.test(record.errors?.[0]?.message || ""))).toBe(true);
-    expect(invalidRecords.some((record) => record.entityType === MIGRATION_ENTITY.SALES_INVOICE && /valid calendar date/.test(record.errors?.[0]?.message || ""))).toBe(true);
+    expect(invalidRecords.some((record) => record.entityType === MIGRATION_ENTITY.SALES_INVOICE && /valid .*calendar date/.test(record.errors?.[0]?.message || ""))).toBe(true);
   });
 
   it("reconciles verified concurrent-write failures without changing business records", async () => {
@@ -829,6 +837,7 @@ describe("migration worker E2E workflow", () => {
     const batch = await MigrationBatch.create({
       tenantId: TENANT,
       sourceSystem: "excel",
+      dateFormat: "YYYY-MM-DD",
       status: "validating",
       createdBy: USER_ID,
       totalFiles: prepared.length,
@@ -1109,7 +1118,7 @@ describe("migration worker E2E workflow", () => {
   });
 
   it("shares in-flight account lookups across concurrent journal validation rows", async () => {
-    const batch = await MigrationBatch.create({ tenantId: TENANT, sourceSystem: "excel", status: "validating", createdBy: USER_ID });
+    const batch = await MigrationBatch.create({ tenantId: TENANT, sourceSystem: "excel", dateFormat: "YYYY-MM-DD", status: "validating", createdBy: USER_ID });
     await Account.create({ tenantId: TENANT, accountName: "Revenue", accountCode: "4100", code: "4100", name: "Revenue", account_type: "income", internal_group: "income" });
     await Account.create({ tenantId: TENANT, accountName: "Depreciation Expense", accountCode: "6600", code: "6600", name: "Depreciation Expense", account_type: "expense", internal_group: "expense" });
     await createJobWithRecords(batch._id, MIGRATION_ENTITY.JOURNAL_ENTRY, "journals.csv",
@@ -1129,7 +1138,7 @@ describe("migration worker E2E workflow", () => {
   });
 
   it("resumes a legacy batch at 99% using bounded final-check pages and retains target errors", async () => {
-    const batch = await MigrationBatch.create({ tenantId: TENANT, sourceSystem: "excel", status: "validating", progress: 99, createdBy: USER_ID });
+    const batch = await MigrationBatch.create({ tenantId: TENANT, sourceSystem: "excel", dateFormat: "YYYY-MM-DD", status: "validating", progress: 99, createdBy: USER_ID });
     const job = await createJobWithRecords(batch._id, MIGRATION_ENTITY.JOURNAL_ENTRY, "journals.csv", {}, Array.from({ length: 201 }, (_, index) => ({ index })));
     const rows = await MigrationRecord.find({ jobId: job._id }).sort({ _id: 1 });
     for (const [index, row] of rows.entries()) {
@@ -1176,7 +1185,7 @@ describe("migration worker E2E workflow", () => {
   });
 
   it.each(["update", "create"] as const)("imports approved %s Accounts before journals across chunk boundaries and preserves source references", async (action) => {
-    const batch = await MigrationBatch.create({ tenantId: TENANT, sourceSystem: "excel", status: "running", createdBy: USER_ID, totalFiles: 2, totalRecords: 2, totalModules: 2 });
+    const batch = await MigrationBatch.create({ tenantId: TENANT, sourceSystem: "excel", dateFormat: "YYYY-MM-DD", status: "running", createdBy: USER_ID, totalFiles: 2, totalRecords: 2, totalModules: 2 });
     await Account.create({ tenantId: TENANT, accountName: "Revenue", accountCode: "4100", code: "4100", name: "Revenue", account_type: "income", internal_group: "income" });
     const existing = await Account.create({ tenantId: TENANT, accountName: "Depreciation Expense", accountCode: action === "update" ? "DEP-OLD" : "6600", code: action === "update" ? "DEP-OLD" : "6600", name: "Depreciation Expense", account_type: "expense", internal_group: "expense" });
     // Insert the journal first, and use a one-row chunk. Sorting a limited
@@ -1218,7 +1227,7 @@ describe("migration worker E2E workflow", () => {
   });
 
   it("validates master references first even when the journal sheet is uploaded first", async () => {
-    const batch = await MigrationBatch.create({ tenantId: TENANT, sourceSystem: "excel", status: "validating", createdBy: USER_ID, totalFiles: 2, totalRecords: 3, totalModules: 2 });
+    const batch = await MigrationBatch.create({ tenantId: TENANT, sourceSystem: "excel", dateFormat: "YYYY-MM-DD", status: "validating", createdBy: USER_ID, totalFiles: 2, totalRecords: 3, totalModules: 2 });
     await createJobWithRecords(batch._id, MIGRATION_ENTITY.JOURNAL_ENTRY, "journals.csv",
       { journalId: "journal_id", journalDate: "journal_date", status: "status", linesJson: "lines_json" },
       [{ journal_id: "JE-REVERSED", journal_date: "2026-03-31", status: "Posted", lines_json: JSON.stringify([
@@ -1462,6 +1471,7 @@ describe("migration worker E2E workflow", () => {
     const batch = await MigrationBatch.create({
       tenantId: TENANT,
       sourceSystem: "excel",
+      dateFormat: "YYYY-MM-DD",
       status: "preview",
       createdBy: USER_ID,
       totalFiles: 1,
@@ -1546,6 +1556,7 @@ describe("migration worker E2E workflow", () => {
     const batch = await MigrationBatch.create({
       tenantId: TENANT,
       sourceSystem: "excel",
+      dateFormat: "YYYY-MM-DD",
       status: "validating",
       createdBy: USER_ID,
       totalFiles: 1,
@@ -1580,6 +1591,7 @@ describe("migration worker E2E workflow", () => {
     const batch = await MigrationBatch.create({
       tenantId: TENANT,
       sourceSystem: "excel",
+      dateFormat: "YYYY-MM-DD",
       status: "validating",
       createdBy: USER_ID,
       totalFiles: 2,
@@ -1666,6 +1678,7 @@ describe("migration worker E2E workflow", () => {
     const batch = await MigrationBatch.create({
       tenantId: TENANT,
       sourceSystem: "excel",
+      dateFormat: "YYYY-MM-DD",
       status: "validating",
       createdBy: USER_ID,
       totalFiles: 1,
@@ -1719,6 +1732,7 @@ describe("migration worker E2E workflow", () => {
     const batch = await MigrationBatch.create({
       tenantId: TENANT,
       sourceSystem: "excel",
+      dateFormat: "YYYY-MM-DD",
       status: "validating",
       createdBy: USER_ID,
       totalFiles: 1,
@@ -1860,6 +1874,7 @@ describe("migration worker E2E workflow", () => {
     const batch = await MigrationBatch.create({
       tenantId: TENANT,
       sourceSystem: "excel",
+      dateFormat: "YYYY-MM-DD",
       status: "running",
       createdBy: USER_ID,
       totalFiles: 1,

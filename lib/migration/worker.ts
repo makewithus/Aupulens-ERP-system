@@ -6,6 +6,7 @@ import Customer from "@/models/sales/Customer";
 import { ensureOpeningStockMovement, getHandler } from "@/lib/migration/importer";
 import { toCanonicalRecord, validateRows } from "@/lib/migration/validation";
 import { minorToMajor, parseMoney } from "@/lib/parse/money";
+import { MIGRATION_WORKER_SECRET_HEADER } from "@/lib/migration/workerAuth";
 import { getEntitySchema } from "@/lib/migration/entitySchemas";
 import { resolveEntityReference, validateRelationships } from "@/lib/migration/resolver";
 import MigrationIdentityMap from "@/models/admin/MigrationIdentityMap";
@@ -125,26 +126,6 @@ function duplicateFieldsFromSignatures(signatures: DuplicateSignature[]): string
   return [...new Set(signatures.flatMap((signature) => signature.fields))];
 }
 
-function duplicateFiltersFromSignatures(
-  batch: any,
-  canonical: Record<string, string>,
-  signatures: DuplicateSignature[],
-  currentRecordId: any,
-) {
-  return signatures.map((signature) => {
-    const filter: Record<string, unknown> = {
-      batchId: batch._id,
-      tenantId: batch.tenantId,
-      _id: { $ne: currentRecordId },
-      status: { $in: ["valid", "duplicate", "migrated"] },
-    };
-    for (const field of signature.fields) {
-      filter[`mappedData.${field}`] = canonical[field];
-    }
-    return filter;
-  });
-}
-
 function valueAtPath(value: any, path: string): any {
   return path.split(".").reduce((current, key) => current?.[key], value);
 }
@@ -165,42 +146,143 @@ function mongoFilterMatches(document: any, filter: Record<string, any>): boolean
   });
 }
 
-async function findExistingTargetIds(handler: any, tenantId: string, candidates: Array<{ recordId: string; canonical: Record<string, string> }>) {
-  const filters = candidates.flatMap(({ canonical }) => {
-    const filter = handler.existingFilter(canonical, tenantId);
-    return filter ? [filter] : [];
-  });
-  if (filters.length === 0) return new Map<string, any>();
+function indexDocsByPath(docs: any[], paths: string[]) {
+  const index = new Map<string, any[]>();
+  for (const doc of docs) {
+    for (const path of paths) {
+      const value = valueAtPath(doc, path);
+      if (value === undefined || value === null) continue;
+      const key = `${path}\0${String(value)}`;
+      const bucket = index.get(key);
+      if (bucket) bucket.push(doc);
+      else index.set(key, [doc]);
+    }
+  }
+  return index;
+}
 
-  const paths = [...new Set(filters.flatMap((filter) => {
-    const clauses = Array.isArray(filter.$or) ? filter.$or : [filter];
-    return clauses.flatMap((clause: Record<string, any>) => Object.keys(clause));
-  }))];
-  const projection = Object.fromEntries([...paths.map((path) => [path, 1]), ["_id", 1]]);
-  const existing = await handler.model.find({ $or: filters }).select(projection).lean();
-  const results = new Map<string, any>();
-  for (const candidate of candidates) {
-    const filter = handler.existingFilter(candidate.canonical, tenantId);
+function clausesForFilter(filter: Record<string, any>): Record<string, unknown>[] {
+  if (Array.isArray(filter.$or)) return filter.$or as Record<string, unknown>[];
+  const rest = { ...filter };
+  delete rest.tenantId;
+  return [rest];
+}
+
+function buildLeafInQuery(clauses: Record<string, unknown>[]) {
+  const valuesByPath = new Map<string, Set<unknown>>();
+  for (const clause of clauses) {
+    const entries = Object.entries(clause).filter(([, v]) =>
+      v !== undefined &&
+      v !== null &&
+      !(v instanceof RegExp) &&
+      (typeof v !== "object" || v instanceof mongoose.Types.ObjectId || v instanceof Date),
+    );
+    if (entries.length === 0) continue;
+    // Narrow on the first scalar key (e.g. `name` on `{ name, moveType }` or single-key leaf).
+    const [path, val] = entries[0];
+    const set = valuesByPath.get(path) ?? new Set<unknown>();
+    set.add(val);
+    valuesByPath.set(path, set);
+  }
+  return [...valuesByPath.entries()].map(([path, values]) => ({ [path]: { $in: [...values] } }));
+}
+
+async function findExistingTargetIds(handler: any, tenantId: string, candidates: Array<{ recordId: string; canonical: Record<string, string> }>) {
+  const perCandidate: Array<{ recordId: string; filter: Record<string, any>; clauses: Record<string, unknown>[] }> = [];
+  const allClauses: Record<string, unknown>[] = [];
+  for (const { recordId, canonical } of candidates) {
+    const filter = handler.existingFilter(canonical, tenantId);
     if (!filter) continue;
-    const match = existing.find((document: any) => mongoFilterMatches(document, filter));
-    if (match) results.set(candidate.recordId, match._id);
+    const clauses = clausesForFilter(filter);
+    perCandidate.push({ recordId, filter, clauses });
+    allClauses.push(...clauses);
+  }
+  if (allClauses.length === 0) return new Map<string, any>();
+
+  const paths = [...new Set(allClauses.flatMap((clause) => Object.keys(clause)))];
+  const leafIn = buildLeafInQuery(allClauses);
+  const projection = Object.fromEntries([...paths.map((path) => [path, 1]), ["_id", 1]]);
+  const existing = leafIn.length > 0
+    ? await handler.model.find({ tenantId, $or: leafIn }).select(projection).lean()
+    : [];
+  const docIndex = indexDocsByPath(existing, paths);
+  const results = new Map<string, any>();
+  for (const candidate of perCandidate) {
+    let matchedId: any = null;
+    for (const clause of candidate.clauses) {
+      const entries = Object.entries(clause);
+      if (entries.length === 0) continue;
+      const [firstPath, firstVal] = entries[0];
+      const bucket = docIndex.get(`${firstPath}\0${String(firstVal)}`) ?? [];
+      const match = bucket.find((doc: any) => mongoFilterMatches(doc, candidate.filter));
+      if (match) {
+        matchedId = match._id;
+        break;
+      }
+    }
+    if (matchedId) results.set(candidate.recordId, matchedId);
   }
   return results;
 }
 
 async function findExistingUploadDuplicates(batch: any, candidates: Array<{ rec: any; canonical: Record<string, string>; signatures: DuplicateSignature[] }>) {
-  const filters = candidates.flatMap(({ rec, canonical, signatures }) => duplicateFiltersFromSignatures(batch, canonical, signatures, rec._id));
-  if (filters.length === 0) return new Set<string>();
+  const leadValuesByField = new Map<string, Set<string>>();
+  const signatureFieldSets = new Map<string, string[]>();
+  for (const candidate of candidates) {
+    for (const sig of candidate.signatures) {
+      if (sig.fields.length === 0) continue;
+      const sigId = sig.fields.join("+");
+      if (!signatureFieldSets.has(sigId)) signatureFieldSets.set(sigId, sig.fields);
+      const leadField = sig.fields[0];
+      const val = candidate.canonical[leadField];
+      if (val) {
+        const set = leadValuesByField.get(leadField) ?? new Set<string>();
+        set.add(val);
+        leadValuesByField.set(leadField, set);
+      }
+    }
+  }
+  if (leadValuesByField.size === 0) return new Set<string>();
 
-  const existing = await MigrationRecord.find({ $or: filters }).select("_id mappedData").lean();
+  const orClauses = [...leadValuesByField.entries()].map(([field, vals]) => ({
+    [`mappedData.${field}`]: { $in: [...vals] },
+  }));
+  const existing = await MigrationRecord.find({
+    batchId: batch._id,
+    tenantId: batch.tenantId,
+    status: { $in: ["valid", "duplicate", "migrated"] },
+    $or: orClauses,
+  }).select("_id mappedData").lean();
+
+  // Map "<sigId>\0<v1>\0<v2>..." -> Set<recordIdString> for O(1) lookup without quadratic $or scans.
+  const seenKeys = new Map<string, Set<string>>();
+  for (const doc of existing as Array<{ _id: any; mappedData?: Record<string, unknown> }>) {
+    const mapped = doc.mappedData || {};
+    const docId = String(doc._id);
+    for (const [sigId, fields] of signatureFieldSets) {
+      const vals = fields.map((f) => (mapped[f] === undefined || mapped[f] === null ? "" : String(mapped[f])));
+      if (vals.some((v) => !v)) continue;
+      const composite = `${sigId}\0${vals.join("\0")}`;
+      let ids = seenKeys.get(composite);
+      if (!ids) {
+        ids = new Set<string>();
+        seenKeys.set(composite, ids);
+      }
+      ids.add(docId);
+    }
+  }
+
   const duplicateIds = new Set<string>();
   for (const candidate of candidates) {
-    const mappedFilters = candidate.signatures.map((signature) => Object.fromEntries(
-      signature.fields.map((field) => [field, candidate.canonical[field]]),
-    ));
-    if (existing.some((document: any) => mappedFilters.some((filter) => mongoFilterMatches(document.mappedData || {}, filter)))) {
-      duplicateIds.add(candidate.rec._id.toString());
-    }
+    const currentId = candidate.rec._id.toString();
+    const matched = candidate.signatures.some((sig) => {
+      if (sig.fields.length === 0) return false;
+      const composite = `${sig.fields.join("+")}\0${sig.fields.map((f) => candidate.canonical[f] ?? "").join("\0")}`;
+      const ids = seenKeys.get(composite);
+      if (!ids) return false;
+      return ids.size > 1 || !ids.has(currentId);
+    });
+    if (matched) duplicateIds.add(currentId);
   }
   return duplicateIds;
 }
@@ -424,6 +506,7 @@ export async function runWriteReadinessCheck(batch: any, selectedRecords?: any[]
           userId: batch.createdBy.toString(),
           batchId: batch._id.toString(),
           dryRun: true,
+          dateFormat: batch.dateFormat,
           resolveRef: async () => new mongoose.Types.ObjectId(),
         });
         const doc = new handler.model(transformed);
@@ -476,20 +559,22 @@ async function promoteExistingUniqueConflictsToReview(batch: any, recordIds: any
     });
     if (candidates.length === 0) continue;
 
-    // Query all target-side conflict keys for this entity in one database round
-    // trip instead of issuing one findOne per migration row.
-    const paths = [...new Set(candidates.flatMap(({ clause }) => Object.keys(clause)))];
+    // Query all target-side conflict keys using compact $in clauses + an in-memory path index.
+    const clauses = candidates.map(({ clause }) => clause);
+    const paths = [...new Set(clauses.flatMap((clause) => Object.keys(clause)))];
+    const leafIn = buildLeafInQuery(clauses);
     const projection = Object.fromEntries([...paths.map((path) => [path, 1]), ["_id", 1]]);
-    const targets = await handler.model.find({
-      tenantId: batch.tenantId,
-      $or: candidates.map(({ clause }) => clause),
-    }).select(projection).lean();
-    const valueAtPath = (value: any, path: string): any => path.split(".").reduce((current, key) => current?.[key], value);
+    const targets = leafIn.length > 0
+      ? await handler.model.find({ tenantId: batch.tenantId, $or: leafIn }).select(projection).lean()
+      : [];
+    const targetIndex = indexDocsByPath(targets, paths);
     const targetForRecord = new Map<string, any>();
     for (const candidate of candidates) {
       if (targetForRecord.has(String(candidate.record._id))) continue;
-      const target = targets.find((doc: any) => Object.entries(candidate.clause)
-        .every(([path, expected]) => valueAtPath(doc, path) === expected));
+      const entries = Object.entries(candidate.clause);
+      if (entries.length === 0) continue;
+      const bucket = targetIndex.get(`${entries[0][0]}\0${String(entries[0][1])}`) ?? [];
+      const target = bucket.find((doc: any) => entries.every(([path, expected]) => valueAtPath(doc, path) === expected));
       if (target) targetForRecord.set(String(candidate.record._id), { target, conflict: candidate.conflict });
     }
 
@@ -517,13 +602,25 @@ async function promoteExistingUniqueConflictsToReview(batch: any, recordIds: any
   return conflicts;
 }
 
+/** Back-off and cap for chain hops that process nothing (another worker holds the lease, or waiting). */
+const WORKER_CHAIN_IDLE_DELAY_MS = 2_000;
+const WORKER_CHAIN_IDLE_LIMIT = 90;
+
 export async function startWorkerDaemon(batchId: string, origin: string) {
   const workerLock = new mongoose.Types.ObjectId().toString();
   await MigrationBatch.findByIdAndUpdate(batchId, {
     workerLock,
     workerHeartbeat: new Date()
   });
+  scheduleWorkerChunk(batchId, workerLock, origin);
+}
 
+/**
+ * Process one 500-row chunk after the response, then call the worker route
+ * again with the internal secret header (MIG-01: no browser tab needed). A
+ * newer start replaces workerLock, which ends an older chain.
+ */
+export function scheduleWorkerChunk(batchId: string, workerLock: string, origin: string, idleHops = 0) {
   after(async () => {
     try {
       const freshBatch = await MigrationBatch.findById(batchId).select("workerLock").lean();
@@ -533,16 +630,29 @@ export async function startWorkerDaemon(batchId: string, origin: string) {
       }
 
       const result = await processMigrationWorker(batchId, 500);
+      if (result.done) return;
 
-      if (!result.done) {
-        await MigrationBatch.updateOne(
-          { _id: batchId, workerLock },
-          { $set: { workerHeartbeat: new Date() } }
-        );
-        // Chain the next chunk
-        const url = `${origin}/api/migration/batches/${batchId}/worker`;
-        fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ workerLock }) }).catch(e => console.error("Worker fetch failed:", e));
+      const nextIdle = result.processed ? 0 : idleHops + 1;
+      // Past the cap the page's polling or a new start resumes the batch.
+      if (nextIdle > WORKER_CHAIN_IDLE_LIMIT) return;
+      if (!result.processed) await new Promise((resolve) => setTimeout(resolve, WORKER_CHAIN_IDLE_DELAY_MS));
+
+      await MigrationBatch.updateOne(
+        { _id: batchId, workerLock },
+        { $set: { workerHeartbeat: new Date() } }
+      );
+      const secret = process.env.CRON_SECRET;
+      if (!secret) {
+        console.error("Migration worker chain stopped: CRON_SECRET is not set, so the batch continues only while its page is open.");
+        return;
       }
+      const url = `${origin}/api/migration/batches/${batchId}/worker`;
+      const res = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", [MIGRATION_WORKER_SECRET_HEADER]: secret },
+        body: JSON.stringify({ workerLock, idleHops: nextIdle }),
+      });
+      if (!res.ok) console.error(`Worker chain call failed with HTTP ${res.status}`);
     } catch (e) {
       console.error("Worker chunk error:", e);
       await markBatchFailed(batchId, e);
@@ -626,6 +736,8 @@ async function runValidationChunk(batch: any, limit: number) {
     const { valid, invalid, duplicate } = await computeMigrationReviewSummary(batch._id, batch.tenantId);
     batch.summary = { ...batch.summary, valid, invalid, duplicate };
     batch.progress = 100;
+    batch.workerLock = null;
+    batch.workerHeartbeat = null;
     await batch.save();
     return { done: true, processed: 0 };
   }
@@ -694,9 +806,9 @@ async function runValidationChunk(batch: any, limit: number) {
       const chunk = jobRecords.slice(i, i + 50);
       const chunkResults = await Promise.all(chunk.map(async (rec) => {
         const canonical = normalizeCanonicalRecord(job.entityType, toCanonicalRecord(schema, rec.sourceData, mapping));
-        const validation = validateRows(job.entityType, [rec.sourceData as Record<string, unknown>], mapping);
+        const validation = validateRows(job.entityType, [rec.sourceData as Record<string, unknown>], mapping, batch.dateFormat);
         const rowValidationErrors = validation.issues
-          .filter((issue) => issue.rowIndex === 0 && issue.severity === "error")
+          .filter((issue) => (issue.rowIndex === 0 || issue.rowIndex === -1) && issue.severity === "error")
           .map((issue) => ({ field: issue.field, message: issue.message }));
         const rowValidationWarnings = validation.issues
           .filter((issue) => issue.rowIndex === 0 && issue.severity === "warning")
@@ -864,6 +976,7 @@ async function runMigrationChunk(batch: any, limit: number) {
       tenantId: batch.tenantId, 
       userId: batch.createdBy.toString(),
       batchId: batch._id.toString(),
+      dateFormat: batch.dateFormat,
       resolveRef: (entityType: string, sourceId: string) => resolveEntityReference(batch.tenantId, batch._id.toString(), entityType, sourceId, resolveCache)
     };
 

@@ -20,6 +20,7 @@ export async function POST(_req: NextRequest, props: { params: Promise<{ id: str
     job.entityType,
     (job.rows || []) as Record<string, unknown>[],
     (job.mapping || {}) as Record<string, string>,
+    job.dateFormat,
   );
 
   job.validation = {

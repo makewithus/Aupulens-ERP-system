@@ -9,6 +9,7 @@ import {
   MIGRATION_MAX_ROWS,
 } from "@/lib/migration/constants";
 import { parseSourceFile, validateSourceFile } from "@/lib/migration/sourceAdapters";
+import { DATE_FORMATS, isDateFormat } from "@/lib/parse/date";
 
 // GET /api/migration/jobs — list this tenant's migration jobs (newest first).
 export async function GET() {
@@ -37,6 +38,7 @@ export async function POST(req: NextRequest) {
   const name = (form.get("name") as string)?.trim();
   const sourceSystem = form.get("sourceSystem") as string;
   const entityType = form.get("entityType") as string;
+  const dateFormat = (form.get("dateFormat") as string | null) || undefined;
 
   if (!file) return NextResponse.json({ success: false, message: "No file provided." }, { status: 400 });
   if (!name) return NextResponse.json({ success: false, message: "A job name is required." }, { status: 400 });
@@ -45,6 +47,9 @@ export async function POST(req: NextRequest) {
   }
   if (!MIGRATION_ENTITY_VALUES.includes(entityType as never)) {
     return NextResponse.json({ success: false, message: "Invalid entity type." }, { status: 400 });
+  }
+  if (dateFormat !== undefined && !isDateFormat(dateFormat)) {
+    return NextResponse.json({ success: false, message: `Invalid date format. Use one of ${DATE_FORMATS.join(", ")}.` }, { status: 400 });
   }
 
   const fileError = validateSourceFile(file.name);
@@ -76,6 +81,7 @@ export async function POST(req: NextRequest) {
     tenantId: session.user.tenantId,
     name,
     sourceSystem,
+    dateFormat,
     entityType,
     status: MIGRATION_JOB_STATUS.CREATED,
     fileName: file.name,

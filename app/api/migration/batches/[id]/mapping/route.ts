@@ -5,6 +5,9 @@ import MigrationBatch from "@/models/admin/MigrationBatch";
 import MigrationJob from "@/models/admin/MigrationJob";
 import { deterministicMapping } from "@/lib/migration/fieldMapping";
 import { getEntitySchema } from "@/lib/migration/entitySchemas";
+import { entityNeedsDateFormat } from "@/lib/migration/validation";
+import { startWorkerDaemon } from "@/lib/migration/worker";
+import { DATE_FORMATS, isDateFormat } from "@/lib/parse/date";
 
 export async function GET(req: NextRequest, props: { params: Promise<{ id: string }> }) {
   const { id } = await props.params;
@@ -62,6 +65,20 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
   const batch = await MigrationBatch.findOne({ _id: id, tenantId: session.user.tenantId });
   if (!batch) return NextResponse.json({ success: false }, { status: 404 });
 
+  // MIG-01: dated files must declare their date format; rows are never guessed or defaulted to today.
+  if (body.dateFormat !== undefined && !isDateFormat(body.dateFormat)) {
+    return NextResponse.json({ success: false, message: `Invalid date format. Use one of ${DATE_FORMATS.join(", ")}.` }, { status: 400 });
+  }
+  const dateFormat = body.dateFormat ?? batch.dateFormat;
+  if (!dateFormat) {
+    const jobs = await MigrationJob.find({ batchId: batch._id, tenantId: session.user.tenantId }).select("_id entityType").lean();
+    const mappedByJob = new Map(jobMappings.map((jm: { jobId?: unknown; mapping?: Record<string, string> }) => [String(jm.jobId), jm.mapping]));
+    if (jobs.some((job) => entityNeedsDateFormat(job.entityType, mappedByJob.get(String(job._id))))) {
+      return NextResponse.json({ success: false, message: "Declare the files' date format (DD/MM/YYYY, MM/DD/YYYY, YYYY-MM-DD or YYYYMMDD) before validating." }, { status: 400 });
+    }
+  }
+  batch.dateFormat = dateFormat;
+
   await Promise.all(jobMappings.map((jm) =>
     MigrationJob.updateOne(
       { _id: jm.jobId, batchId: batch._id, tenantId: session.user.tenantId },
@@ -72,6 +89,8 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
   batch.status = "validating";
   batch.progress = 1;
   await batch.save();
+
+  await startWorkerDaemon(id, req.nextUrl.origin);
 
   return NextResponse.json({ success: true });
 }

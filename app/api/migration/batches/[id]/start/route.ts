@@ -2,12 +2,15 @@ import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import dbConnect from "@/lib/db";
 import MigrationBatch from "@/models/admin/MigrationBatch";
+import MigrationJob from "@/models/admin/MigrationJob";
 import MigrationRecord from "@/models/admin/MigrationRecord";
 import { startWorkerDaemon, runWriteReadinessCheck } from "@/lib/migration/worker";
 import { productionMigrationError } from "@/lib/migration/errors";
 import { unresolvedDuplicateFilter } from "@/lib/migration/duplicateResolution";
 import { checkJournalAccountDependencies } from "@/lib/migration/dependencyCheck";
 import { computeMigrationReviewSummary } from "@/lib/migration/summary";
+import { entityNeedsDateFormat } from "@/lib/migration/validation";
+import { isDateFormat } from "@/lib/parse/date";
 
 export async function POST(req: NextRequest, props: { params: Promise<{ id: string }> }) {
   const { id } = await props.params;
@@ -24,6 +27,16 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
         { success: false, message: "Wait for validation and preview review to finish before starting migration." },
         { status: 400 },
       );
+    }
+
+    if (!isDateFormat(batch.dateFormat)) {
+      const jobs = await MigrationJob.find({ batchId: batch._id, tenantId: session.user.tenantId }).select("entityType mapping").lean();
+      if (jobs.some((job) => entityNeedsDateFormat(job.entityType, (job.mapping || {}) as Record<string, string>))) {
+        return NextResponse.json(
+          { success: false, message: "Declare the files' date format (DD/MM/YYYY, MM/DD/YYYY, YYYY-MM-DD or YYYYMMDD) before starting migration." },
+          { status: 400 },
+        );
+      }
     }
 
     const pendingRecords = await MigrationRecord.countDocuments({

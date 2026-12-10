@@ -4,6 +4,7 @@ import dbConnect from "@/lib/db";
 import MigrationJob from "@/models/admin/MigrationJob";
 import { MIGRATION_JOB_STATUS } from "@/lib/migration/constants";
 import { getEntitySchema } from "@/lib/migration/entitySchemas";
+import { DATE_FORMATS, isDateFormat } from "@/lib/parse/date";
 
 // GET /api/migration/jobs/[id] — full job incl. columns, mapping, a row sample.
 export async function GET(_req: NextRequest, props: { params: Promise<{ id: string }> }) {
@@ -42,6 +43,17 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ id: str
 
   const body = await req.json();
   if (typeof body.name === "string" && body.name.trim()) job.name = body.name.trim();
+  if (body.dateFormat !== undefined) {
+    if (!isDateFormat(body.dateFormat)) {
+      return NextResponse.json({ success: false, message: `Invalid date format. Use one of ${DATE_FORMATS.join(", ")}.` }, { status: 400 });
+    }
+    if (body.dateFormat !== job.dateFormat) {
+      job.dateFormat = body.dateFormat;
+      // A new date format invalidates any prior validation/preview.
+      job.validation = undefined;
+      job.preview = undefined;
+    }
+  }
 
   if (body.mapping && typeof body.mapping === "object") {
     const schema = getEntitySchema(job.entityType);

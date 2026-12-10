@@ -8,6 +8,7 @@ import {
   type MigrationSourceSystem,
   type MigrationEntity,
 } from "@/lib/migration/constants";
+import { DATE_FORMATS, type DateFormat } from "@/lib/parse/date";
 
 /** One record written during an import — retained so a job can be rolled back. */
 export interface IMigrationImportedRef {
@@ -27,6 +28,8 @@ export interface IMigrationJob extends mongoose.Document {
   batchId?: mongoose.Types.ObjectId;
   name: string;
   sourceSystem: MigrationSourceSystem;
+  /** Declared date format of the file (MIG-01). */
+  dateFormat?: DateFormat;
   entityType: MigrationEntity;
   status: MigrationJobStatus;
   fileName: string;
@@ -67,6 +70,7 @@ const MigrationJobSchema = new Schema<IMigrationJob>(
     batchId: { type: Schema.Types.ObjectId, ref: "MigrationBatch", index: true },
     name: { type: String, required: true, trim: true },
     sourceSystem: { type: String, enum: MIGRATION_SOURCE_SYSTEM_VALUES, required: true },
+    dateFormat: { type: String, enum: DATE_FORMATS },
     entityType: { type: String, enum: MIGRATION_ENTITY_VALUES, required: true },
     status: {
       type: String,

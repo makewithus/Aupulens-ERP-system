@@ -13,6 +13,7 @@ import {
   type FieldValidator,
 } from "@/lib/migration/entitySchemas";
 import { minorToMajor, parseMoney } from "@/lib/parse/money";
+import { isDateFormat, parseDate, type DateFormat } from "@/lib/parse/date";
 
 /** Signed rupees for a business-rule check; NaN when blank or unreadable (the format check reports those). */
 function amountValue(value: string | undefined): number {
@@ -56,27 +57,10 @@ const VALID_STATE_CODES = new Set(
 );
 const OPTIONAL_MISSING_WARNING_FIELDS = new Set(["email", "phone", "mobile", "contactEmail", "brand", "category"]);
 
-function parseStrictDateParts(value: string): { year: number; month: number; day: number } | null {
-  const text = value.trim();
-  let match = text.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
-  if (match) {
-    return { year: Number(match[1]), month: Number(match[2]), day: Number(match[3]) };
-  }
-  match = text.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
-  if (match) {
-    return { year: Number(match[3]), month: Number(match[2]), day: Number(match[1]) };
-  }
-  return null;
-}
-
-function isStrictCalendarDate(value: string): boolean {
-  const parts = parseStrictDateParts(value);
-  if (!parts) return !Number.isNaN(Date.parse(value));
-  const date = new Date(Date.UTC(parts.year, parts.month - 1, parts.day));
-  return (
-    date.getUTCFullYear() === parts.year &&
-    date.getUTCMonth() === parts.month - 1 &&
-    date.getUTCDate() === parts.day
+/** True when the entity has a required date field or an optional date field present in `mapping` (MIG-01). */
+export function entityNeedsDateFormat(entity: string, mapping?: Record<string, string>): boolean {
+  return !!getEntitySchema(entity)?.fields.some(
+    (f) => f.validate === "date" && (f.required || (mapping !== undefined && Boolean(mapping[f.key]))),
   );
 }
 
@@ -151,7 +135,7 @@ export function toCanonicalRecord(
   return rec;
 }
 
-function checkFormat(validator: FieldValidator, value: string): string | null {
+function checkFormat(validator: FieldValidator, value: string, dateFormat?: DateFormat | null): string | null {
   switch (validator) {
     case "nonEmpty":
       return value.trim() ? null : "must not be empty";
@@ -169,7 +153,12 @@ function checkFormat(validator: FieldValidator, value: string): string | null {
         return "is not a valid amount (use digits with Indian or Western grouping, up to 2 decimals, optional ₹ and Dr/Cr)";
       }
     case "date":
-      return isStrictCalendarDate(value) ? null : "is not a valid calendar date";
+      try {
+        parseDate(value, dateFormat);
+        return null;
+      } catch (err) {
+        return isDateFormat(dateFormat) ? `is not a valid ${dateFormat} calendar date` : (err as Error).message;
+      }
     case "gstin": {
       const up = value.toUpperCase();
       if (!GSTIN_RE.test(up)) return "is not a valid GSTIN (format check failed)";
@@ -196,6 +185,7 @@ export function validateRows(
   entity: string,
   rows: Record<string, unknown>[],
   mapping: Record<string, string>,
+  dateFormat?: DateFormat | null,
 ): ValidationResult {
   const schema = getEntitySchema(entity);
   const issues: ValidationIssue[] = [];
@@ -209,6 +199,10 @@ export function validateRows(
     if (f.required && !mapping[f.key]) {
       issues.push({ rowIndex: -1, field: f.key, severity: "error", message: `Required field "${f.label}" is not mapped to any column.` });
     }
+  }
+
+  if (entityNeedsDateFormat(entity, mapping) && !isDateFormat(dateFormat)) {
+    issues.push({ rowIndex: -1, severity: "error", message: "Declare the file's date format (DD/MM/YYYY, MM/DD/YYYY, YYYY-MM-DD or YYYYMMDD) before validating or importing." });
   }
 
   const seen = new Map<string, number>();
@@ -228,7 +222,7 @@ export function validateRows(
         continue;
       }
       if (value && f.validate) {
-        const err = checkFormat(f.validate, value);
+        const err = checkFormat(f.validate, value, dateFormat);
         if (err) {
           const severity = f.validate === "date" || f.validate === "email" || f.validate === "money" ? "error" : "warning";
           issues.push({ rowIndex, field: f.key, severity, message: `${f.label} ${err}.` });

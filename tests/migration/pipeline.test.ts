@@ -345,9 +345,9 @@ describe("migration package preparation", () => {
     const journals = prepared.find((file) => file.entityType === "journalEntry")!;
     const journalMap = deterministicMapping(getEntitySchema("journalEntry")!, journals.columns);
     expect(journalMap).toMatchObject({ journalId: "journal_id", sourceReference: "source_id", journalDate: "journal_date", linesJson: "lines_json" });
-    expect(validateRows("journalEntry", journals.rows, journalMap).errorCount).toBe(0);
     const firstJournal = JSON.parse(String(journals.rows[0].lines_json));
     expect(firstJournal).toHaveLength(2);
+    expect(validateRows("journalEntry", journals.rows, journalMap, "YYYY-MM-DD").errorCount).toBe(0);
 
     const billFile = prepared.find((file) => file.entityType === "purchaseInvoice")!;
     const billMap = deterministicMapping(getEntitySchema("purchaseInvoice")!, billFile.columns);
@@ -555,9 +555,10 @@ describe("validation.validateRows", () => {
       "salesInvoice",
       [{ "Invoice No": "INV-V3-91019", "Customer Code": "CUSV3-41019", "Invoice Date": "31/02/2026" }],
       { number: "Invoice No", customerName: "Customer Code", invoiceDate: "Invoice Date" },
+      "DD/MM/YYYY",
     );
     expect(res.errorCount).toBeGreaterThan(0);
-    expect(res.issues.some((i) => i.field === "invoiceDate" && /valid calendar date/.test(i.message))).toBe(true);
+    expect(res.issues.some((i) => i.field === "invoiceDate" && /valid .*calendar date/.test(i.message))).toBe(true);
   });
 
   it("detects in-file duplicates", () => {
@@ -587,15 +588,15 @@ describe("validation.validateRows", () => {
         { line_no: 2, account_code: "4000", debit_inr: 0, credit_inr: 100 },
       ]),
     };
-    expect(validateRows("journalEntry", [base], mapping).errorCount).toBe(0);
+    expect(validateRows("journalEntry", [base], mapping, "YYYY-MM-DD").errorCount).toBe(0);
     const unbalanced = validateRows("journalEntry", [{
       ...base,
       lines_json: JSON.stringify([
         { line_no: 1, account_code: "1000", debit_inr: 100, credit_inr: 0 },
         { line_no: 2, account_code: "4000", debit_inr: 0, credit_inr: 99 },
       ]),
-    }], mapping);
+    }], mapping, "YYYY-MM-DD");
     expect(unbalanced.issues.some((issue) => /out of balance/.test(issue.message))).toBe(true);
-    expect(validateRows("journalEntry", [{ ...base, lines_json: "not-json" }], mapping).errorCount).toBeGreaterThan(0);
+    expect(validateRows("journalEntry", [{ ...base, lines_json: "not-json" }], mapping, "YYYY-MM-DD").errorCount).toBeGreaterThan(0);
   });
 });

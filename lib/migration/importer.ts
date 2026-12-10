@@ -31,6 +31,7 @@ import {
 } from "@/lib/migration/validation";
 import { ensureDepartmentForTenant } from "@/lib/migration/employeeDepartmentSync";
 import { minorToMajor, parseMoney } from "@/lib/parse/money";
+import { parseDate, type DateFormat } from "@/lib/parse/date";
 
 function num(v: string): number | undefined {
   if (!v) return undefined;
@@ -198,6 +199,8 @@ export interface ImportContext {
   batchId?: string;
   resolveRef: (entityType: string, sourceId: string) => Promise<mongoose.Types.ObjectId | null>;
   dryRun?: boolean;
+  /** The file's declared date format (MIG-01); dated rows fail without it, never default to today. */
+  dateFormat?: DateFormat | null;
 }
 
 /** Create an opening stock movement once per tenant/product, including on retries. */
@@ -380,7 +383,7 @@ const HANDLERS: Record<string, EntityHandler> = {
         header: {
           name: rec.number,
           partnerId: customerId,
-          dateOrder: rec.orderDate ? new Date(rec.orderDate) : new Date(),
+          dateOrder: parseDate(rec.orderDate, ctx.dateFormat),
         },
         orderLines: [],
         otherInfo: { clientOrderRef: rec.sourceId || undefined },
@@ -472,8 +475,8 @@ const HANDLERS: Record<string, EntityHandler> = {
         tenantId: ctx.tenantId,
         number: rec.number,
         customerId,
-        invoiceDate: rec.invoiceDate ? new Date(rec.invoiceDate) : new Date(),
-        dueDate: rec.dueDate ? new Date(rec.dueDate) : undefined,
+        invoiceDate: parseDate(rec.invoiceDate, ctx.dateFormat),
+        dueDate: rec.dueDate ? parseDate(rec.dueDate, ctx.dateFormat) : undefined,
         currency: rec.currency || "INR",
         reference: rec.reference || undefined,
         totalAmount: total,
@@ -557,7 +560,7 @@ const HANDLERS: Record<string, EntityHandler> = {
         partnerId,
         vendorId,
         migrationVendorSourceId: rec.vendorName,
-        invoiceDate: rec.invoiceDate ? new Date(rec.invoiceDate) : new Date(),
+        invoiceDate: parseDate(rec.invoiceDate, ctx.dateFormat),
         amountTotal: money(rec.totalAmount) ?? 0,
         amountUntaxed: money(rec.totalAmount) ?? 0,
         state: DOCUMENT_STATUS.POSTED,
@@ -634,7 +637,7 @@ const HANDLERS: Record<string, EntityHandler> = {
         tenantId: ctx.tenantId,
         customerId,
         paymentNumber: rec.sourceId || rec.reference || `MIG-${new mongoose.Types.ObjectId().toString().slice(-8)}`,
-        paymentDate: rec.date ? new Date(rec.date) : new Date(),
+        paymentDate: parseDate(rec.date, ctx.dateFormat),
         amountReceived: amount,
         bankCharges: 0,
         mode: "Cash",
@@ -681,7 +684,7 @@ const HANDLERS: Record<string, EntityHandler> = {
       
       return {
         tenantId: ctx.tenantId,
-        date: rec.date ? new Date(rec.date) : new Date(),
+        date: parseDate(rec.date, ctx.dateFormat),
         amount: money(rec.amount) ?? 0,
         reference: rec.reference || undefined,
         description: rec.expenseAccount,
@@ -776,8 +779,7 @@ const HANDLERS: Record<string, EntityHandler> = {
       }
       const sourceStatus = rec.status.trim().toLowerCase();
       const status = sourceStatus === "posted" ? "posted" : sourceStatus === "cancelled" ? "cancelled" : "draft";
-      const date = new Date(rec.journalDate);
-      if (Number.isNaN(date.getTime())) throw new Error(`Journal '${rec.journalId}' has an invalid date.`);
+      const date = parseDate(rec.journalDate, ctx.dateFormat);
       return {
         tenantId: ctx.tenantId,
         createdBy: new mongoose.Types.ObjectId(ctx.userId),
@@ -817,7 +819,7 @@ const HANDLERS: Record<string, EntityHandler> = {
         employeeCode: rec.employeeId || rec.sourceId || `MIG-${new mongoose.Types.ObjectId().toString().slice(-8)}`,
         departmentId,
         designation: rec.designation || undefined,
-        dateOfJoining: rec.joiningDate ? new Date(rec.joiningDate) : new Date(),
+        dateOfJoining: rec.joiningDate ? parseDate(rec.joiningDate, ctx.dateFormat) : new Date(),
         employmentType: "full-time",
         lifecycleStatus: "active",
         status: entityStatusFromText(rec.status),
@@ -890,7 +892,13 @@ export async function previewImport(
       willSkip += 1;
     } else {
       willCreate += 1;
-      if (sample.length < 5) sample.push(await handler.transform(rec, { ...ctx, dryRun: true }));
+      if (sample.length < 5) {
+        try {
+          sample.push(await handler.transform(rec, { ...ctx, dryRun: true }));
+        } catch {
+          // An unreadable value (e.g. a date not in the declared format) is reported by validateRows.
+        }
+      }
     }
   }
 
@@ -988,15 +996,91 @@ export async function executeImport(
   return { created, failed, errors, importedRefs };
 }
 
+export class MigrationRollbackRefusedError extends Error {
+  readonly status = 409;
+  readonly code = "ROLLBACK_REFUSED_POSTED_JOURNALS";
+  constructor(message = "Rollback refused: this migration includes posted journal entries, which cannot be deleted. Reverse them instead.") {
+    super(message);
+    this.name = "MigrationRollbackRefusedError";
+  }
+}
+
+/**
+ * Refuse rollback before any deletion when the refs include posted journal entries,
+ * imported accounts referenced by posted journals, or posted journals linked to imported docs (AC-MIG-01c).
+ */
+export async function assertNoPostedJournalsForRollback(
+  importedRefs: { model: string; id: mongoose.Types.ObjectId | string }[],
+  tenantId: string,
+): Promise<void> {
+  const byModel = new Map<string, (mongoose.Types.ObjectId | string)[]>();
+  for (const ref of importedRefs) {
+    if (!byModel.has(ref.model)) byModel.set(ref.model, []);
+    byModel.get(ref.model)!.push(ref.id);
+  }
+
+  const journalIds: unknown[] = [...(byModel.get("JournalEntry") ?? [])];
+  const salesInvoiceIds = byModel.get("SalesInvoice") ?? [];
+  const paymentIds = byModel.get("Payment") ?? [];
+  const expenseIds = byModel.get("Expense") ?? [];
+
+  const [salesInvoices, payments, expenses] = await Promise.all([
+    salesInvoiceIds.length > 0
+      ? SalesInvoice.find({ _id: { $in: salesInvoiceIds }, tenantId }).select("journalEntryIds").lean()
+      : Promise.resolve([]),
+    paymentIds.length > 0
+      ? Payment.find({ _id: { $in: paymentIds }, tenantId }).select("journalEntryIds").lean()
+      : Promise.resolve([]),
+    expenseIds.length > 0
+      ? Expense.find({ _id: { $in: expenseIds }, tenantId }).select("journalEntryId").lean()
+      : Promise.resolve([]),
+  ]);
+  for (const doc of salesInvoices as Array<{ journalEntryIds?: unknown[] }>) {
+    if (Array.isArray(doc.journalEntryIds)) journalIds.push(...doc.journalEntryIds);
+  }
+  for (const doc of payments as Array<{ journalEntryIds?: unknown[] }>) {
+    if (Array.isArray(doc.journalEntryIds)) journalIds.push(...doc.journalEntryIds);
+  }
+  for (const doc of expenses as Array<{ journalEntryId?: unknown }>) {
+    if (doc.journalEntryId) journalIds.push(doc.journalEntryId);
+  }
+
+  if (journalIds.length > 0) {
+    const posted = await JournalEntry.exists({
+      _id: { $in: journalIds },
+      tenantId,
+      status: DOCUMENT_STATUS.POSTED,
+    });
+    if (posted) throw new MigrationRollbackRefusedError();
+  }
+
+  const accountIds = byModel.get("Account") ?? [];
+  if (accountIds.length > 0) {
+    const referenced = await JournalEntry.exists({
+      tenantId,
+      status: DOCUMENT_STATUS.POSTED,
+      "lineIds.accountId": { $in: accountIds },
+    });
+    if (referenced) {
+      throw new MigrationRollbackRefusedError(
+        "Rollback refused: imported accounts are referenced by posted journal entries.",
+      );
+    }
+  }
+}
+
 /**
  * Undo an import: delete exactly the records this job created, scoped to the
  * job's tenant as a defense-in-depth guard so a job can never delete another
- * tenant's data even if its refs were tampered with.
+ * tenant's data even if its refs were tampered with. Refuses before any write
+ * if any posted journal entries are affected (AC-MIG-01c).
  */
 export async function rollbackImport(
   importedRefs: { model: string; id: mongoose.Types.ObjectId | string }[],
   tenantId: string,
 ): Promise<{ deleted: number }> {
+  await assertNoPostedJournalsForRollback(importedRefs, tenantId);
+
   let deleted = 0;
   const byModel = new Map<string, (mongoose.Types.ObjectId | string)[]>();
   for (const ref of importedRefs) {

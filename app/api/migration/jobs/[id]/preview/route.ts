@@ -23,6 +23,7 @@ export async function POST(_req: NextRequest, props: { params: Promise<{ id: str
     job.entityType,
     (job.rows || []) as Record<string, unknown>[],
     (job.mapping || {}) as Record<string, string>,
+    job.dateFormat,
   );
   const structuralErrors = validation.issues.filter((i) => i.rowIndex === -1 && i.severity === "error");
   if (structuralErrors.length > 0) {
@@ -39,6 +40,7 @@ export async function POST(_req: NextRequest, props: { params: Promise<{ id: str
     { 
       tenantId: session.user.tenantId, 
       userId: session.user.id,
+      dateFormat: job.dateFormat,
       resolveRef: (entityType: string, sourceId: string) => resolveEntityReference(session.user.tenantId, "000000000000000000000000", entityType, sourceId)
     },
   );

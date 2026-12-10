@@ -15,6 +15,11 @@ import {
   verifyAdminSessionTokenEdge,
 } from "@/lib/platform/auth/adminSessionEdge";
 import { getTenantFromHost } from "@/lib/tenant/host";
+import {
+  isMigrationWorkerPath,
+  isValidMigrationWorkerSecret,
+  MIGRATION_WORKER_SECRET_HEADER,
+} from "@/lib/migration/workerAuth";
 
 const { auth } = NextAuth(authConfig);
 
@@ -137,8 +142,15 @@ export default auth(async (req) => {
   const isTenantBillingApi =
     pathname.startsWith("/api/platform/billing") && !pathname.startsWith("/api/platform/billing/admin");
   const isPlatformSurface = (pathname.startsWith("/platform") || isPlatformApi) && !isTenantBillingApi;
+  // Chained chunks of a migration batch run without a browser session, carrying CRON_SECRET.
+  // Require !user so a logged-in non-admin session cannot bypass role checks via the header.
+  const isMigrationWorkerCall =
+    !user &&
+    req.method === "POST" &&
+    isMigrationWorkerPath(pathname) &&
+    isValidMigrationWorkerSecret(req.headers.get(MIGRATION_WORKER_SECRET_HEADER));
   const isPublicApi =
-    pathname === "/api/tenant/status" || isCronApi || isInternalApi || isPublicSignedApi || isPlatformApi;
+    pathname === "/api/tenant/status" || isCronApi || isInternalApi || isPublicSignedApi || isPlatformApi || isMigrationWorkerCall;
 
   if (isStaleTenantSession && !isPlatformSurface) {
     if (pathname.startsWith("/auth") || pathname.startsWith("/onboarding")) {

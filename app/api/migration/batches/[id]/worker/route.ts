@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import dbConnect from "@/lib/db";
-import { markBatchFailed, processMigrationWorker } from "@/lib/migration/worker";
+import { markBatchFailed, processMigrationWorker, scheduleWorkerChunk } from "@/lib/migration/worker";
+import { isValidMigrationWorkerSecret, MIGRATION_WORKER_SECRET_HEADER } from "@/lib/migration/workerAuth";
 import MigrationBatch from "@/models/admin/MigrationBatch";
 import { productionMigrationError } from "@/lib/migration/errors";
 
@@ -11,7 +12,7 @@ const WORKER_TIME_BUDGET_MS = 1500;
 export async function POST(req: NextRequest, props: { params: Promise<{ id: string }> }) {
   const { id } = await props.params;
   const session = await auth();
-  let body: { workerLock?: string } = {};
+  let body: { workerLock?: string; idleHops?: number } = {};
   try {
     body = await req.json();
   } catch {
@@ -19,13 +20,23 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
   }
 
   await dbConnect();
-  const batch = session?.user?.tenantId
-    ? await MigrationBatch.findOne({ _id: id, tenantId: session.user.tenantId })
-    : await MigrationBatch.findOne({ _id: id, workerLock: body.workerLock });
-  if (!batch) return NextResponse.json({ success: false }, { status: 404 });
-  if (!session?.user?.tenantId && (!body.workerLock || body.workerLock !== batch.workerLock)) {
-    return NextResponse.json({ success: false }, { status: 401 });
+  if (!session?.user?.tenantId) {
+    // MIG-01: the worker's own chained call. It carries CRON_SECRET (refused when
+    // unset) and the batch's current workerLock; it never runs as a user.
+    if (!isValidMigrationWorkerSecret(req.headers.get(MIGRATION_WORKER_SECRET_HEADER)) || typeof body.workerLock !== "string" || !body.workerLock) {
+      return NextResponse.json({ success: false }, { status: 401 });
+    }
+    const chained = await MigrationBatch.findOne({ _id: id, workerLock: body.workerLock }).select("_id status").lean();
+    if (!chained) return NextResponse.json({ success: false }, { status: 404 });
+    if (chained.status !== "validating" && chained.status !== "running") {
+      return NextResponse.json({ success: true, message: "Worker not needed right now.", done: true });
+    }
+    scheduleWorkerChunk(id, body.workerLock, req.nextUrl.origin, Number(body.idleHops) || 0);
+    return NextResponse.json({ success: true, message: "Worker chunk scheduled." }, { status: 202 });
   }
+
+  const batch = await MigrationBatch.findOne({ _id: id, tenantId: session.user.tenantId });
+  if (!batch) return NextResponse.json({ success: false }, { status: 404 });
 
   if (batch.status !== "validating" && batch.status !== "running") {
     return NextResponse.json({ success: true, message: "Worker not needed right now.", done: true });

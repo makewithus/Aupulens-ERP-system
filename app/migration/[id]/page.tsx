@@ -13,6 +13,7 @@ import { PreviewAndResolution } from "@/components/migration/PreviewAndResolutio
 import { InvalidRecordsEditor } from "@/components/migration/InvalidRecordsEditor";
 import { AupulensPreview } from "@/components/migration/AupulensPreview";
 import { productionMigrationError } from "@/lib/migration/errors";
+import { DATE_FORMATS } from "@/lib/parse/date";
 
 const STEPS = [
   "UPLOAD",
@@ -113,6 +114,8 @@ export default function MigrationWizardPage({ params }: { params: Promise<{ id: 
   const id = resolvedParams.id;
   const { data: session, status: sessionStatus } = useSession();
   const [batch, setBatch] = useState<any>(null);
+  // MIG-01: the files' date format must be declared; dates are never guessed.
+  const [dateFormat, setDateFormat] = useState<string>("");
   const [jobs, setJobs] = useState<any[]>([]);
   const [failedRecords, setFailedRecords] = useState<any[]>([]);
   const [progressDetail, setProgressDetail] = useState<any>(null);
@@ -269,7 +272,7 @@ export default function MigrationWizardPage({ params }: { params: Promise<{ id: 
       const res = await fetch(`/api/migration/batches/${id}/mapping`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ jobMappings: mappings.map(m => ({ jobId: m.jobId, mapping: m.mapping })) })
+        body: JSON.stringify({ jobMappings: mappings.map(m => ({ jobId: m.jobId, mapping: m.mapping })), dateFormat: dateFormat || batch?.dateFormat || undefined })
       });
       const data = await res.json();
       if (res.ok && data.success) {
@@ -475,7 +478,17 @@ export default function MigrationWizardPage({ params }: { params: Promise<{ id: 
               );
             })}
             
-            <div className="flex justify-end pt-2">
+            <div className="flex justify-end items-center gap-3 pt-2">
+              <label htmlFor="migration-date-format" className="text-sm text-slate-700">Date format in these files</label>
+              <select
+                id="migration-date-format"
+                value={dateFormat || batch?.dateFormat || ""}
+                onChange={(e) => setDateFormat(e.target.value)}
+                className="border rounded-md px-2 py-2 text-sm"
+              >
+                <option value="">Choose…</option>
+                {DATE_FORMATS.map((format) => <option key={format} value={format}>{format}</option>)}
+              </select>
               <button onClick={saveMapping} disabled={saving || fetchingMappings || mappings.length === 0} className="bg-emerald-600 hover:bg-emerald-700 text-white px-6 py-2 rounded-md font-medium text-sm flex items-center gap-2">
                 {saving && <Loader2 className="w-4 h-4 animate-spin" />} Save & Validate
               </button>
