@@ -111,7 +111,8 @@ describe("Phase 2 Admin analytics fixes", () => {
     expect(computeCustomWindowTotal(rows, series, [], "sum", "revenue")).toBe(0);
 
     const adminSrc = readSource("app/admin/analytics/page.tsx");
-    expect(adminSrc).toContain("primaryMetricKey={activeTab === 'finance' || activeTab === 'overview' ? 'revenue' : undefined}");
+    // CH-07: the overview tab draws fin.revenue through RevenueOverview (AupulensChart); only the finance tab keeps this explorer.
+    expect(adminSrc).toContain("primaryMetricKey={activeTab === 'finance' ? 'revenue' : undefined}");
   });
 });
 
