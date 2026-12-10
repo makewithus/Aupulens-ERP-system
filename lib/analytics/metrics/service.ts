@@ -26,7 +26,9 @@ import { fiscalYearStartDay, type DayRange } from "@/lib/accounting/statements/p
 import { BUSINESS_TIMEZONE, businessDayRange } from "@/lib/accounting/reportDate";
 import { DOCUMENT_STATUS } from "@/lib/constants/statuses";
 import { METRICS, type MetricId } from "./registry";
+import { ageOpenItems, todayIst, type AgeingSide } from "./ageing";
 import {
+  AGEING_BUCKETS,
   MAX_BREAKDOWN_MEMBERS,
   OTHER_MEMBER,
   compareRange,
@@ -129,6 +131,9 @@ const STATEMENT_OF: Partial<Record<MetricId, StatementType>> = {
   "fin.cash_flow": "cf",
 };
 
+const AGEING_OF: Partial<Record<MetricId, AgeingSide>> = { "fin.ar_ageing": "ar", "fin.ap_ageing": "ap" };
+const CONTROL_CLASS: Record<AgeingSide, string> = { ar: "trade_receivable", ap: "trade_payable" };
+
 const toRupees = (minor: number) => minor / 100;
 const ratio = (num: number, den: number) => (den === 0 ? null : Math.round((num / den) * 10_000) / 10_000);
 
@@ -178,6 +183,44 @@ function metricColumns(id: MetricId, s: ReturnType<typeof statementRows>): { val
 const CF_PARTS: Array<[string, string]> = [
   ["opening", "cf.opening_cash"], ["operating", "cf.net_operating"], ["investing", "cf.net_investing"], ["financing", "cf.net_financing"], ["closing", "cf.closing_cash"],
 ];
+
+/**
+ * CH-07 ageing: one bucket as at today, its members the fixed ageing buckets. Reconciles to the closing
+ * balance of the control accounts (class trade_receivable / trade_payable, gross of any ECL allowance)
+ * read from the same ledger movements (AC-CH-07a).
+ */
+function ageingSeries(ctx: Ctx, q: SeriesQuery, items: Awaited<ReturnType<typeof ageOpenItems>>, ledgerSeq: number, source: "ledger_store" | "posted_journals"): ChartSeriesResponse {
+  const side = AGEING_OF[q.metric] as AgeingSide;
+  const def = METRICS[q.metric];
+  let controlMinor = 0;
+  for (const [id, v] of ctx.withYearEnd.column({ from: items.today, to: items.today })) {
+    if (ctx.placementMap.get(id)?.classId === CONTROL_CLASS[side]) controlMinor += v.closingMinor;
+  }
+  if (side === "ap") controlMinor = -controlMinor; // credit balance
+  const diff = items.totalMinor - controlMinor;
+  return {
+    metric: q.metric,
+    label: def.label,
+    unit: "INR",
+    currency: "INR",
+    grain: q.grain,
+    timeZone: BUSINESS_TIMEZONE,
+    buckets: [{
+      start: items.today,
+      end: items.today,
+      value: toRupees(items.totalMinor),
+      series: Object.fromEntries(AGEING_BUCKETS.map((b) => [b.label, toRupees(items.buckets[b.id])])),
+    }],
+    total: toRupees(items.totalMinor),
+    stamp: {
+      ledgerSeq,
+      computedAt: new Date().toISOString(),
+      source,
+      reconciles: { report: "bs", line: def.reconcilesTo?.line ?? "", value: toRupees(controlMinor), diff: toRupees(diff) },
+    },
+    state: diff !== 0 ? "partial" : items.totalMinor !== 0 ? "ok" : "empty",
+  };
+}
 
 function oneSeries(ctx: Ctx, q: SeriesQuery, ledgerSeq: number, source: "ledger_store" | "posted_journals"): ChartSeriesResponse {
   const def = METRICS[q.metric];
@@ -265,8 +308,15 @@ function oneSeries(ctx: Ctx, q: SeriesQuery, ledgerSeq: number, source: "ledger_
 export async function computeSeries(tenantId: string, queries: SeriesQuery[]): Promise<ChartSeriesResponse[]> {
   for (const q of queries) {
     const def = METRICS[q.metric];
-    if (def.status !== "built" || !STATEMENT_OF[q.metric]) {
+    if (def.status !== "built" || !(STATEMENT_OF[q.metric] || AGEING_OF[q.metric])) {
       throw new MetricRequestError("METRIC_NOT_BUILT", `${q.metric} is not built yet (${def.ticket ?? "later ticket"}).`, 501);
+    }
+  }
+  // Ageing reads today's open items (amountResidual has no history), so it is only "as at today".
+  const today = todayIst();
+  for (const q of queries) {
+    if (AGEING_OF[q.metric] && (q.to < today || q.compare !== "none")) {
+      throw new MetricRequestError("AGEING_AS_AT_TODAY", `${q.metric} is as at today: \`to\` must not be before ${today} and compare must be none.`);
     }
   }
   const starts: string[] = [];
@@ -281,13 +331,18 @@ export async function computeSeries(tenantId: string, queries: SeriesQuery[]): P
   const last = queries.map((q) => q.to).sort().at(-1) as string;
 
   const ledgerStoreActive = await isLedgerV2Reports(tenantId); // D13: one answer for the whole call
-  const [placementMap, rev, movements] = await Promise.all([
+  const sides = [...new Set(queries.map((q) => AGEING_OF[q.metric]).filter((s): s is AgeingSide => Boolean(s)))];
+  const [placementMap, rev, movements, aged] = await Promise.all([
     loadPlacements(tenantId),
     ledgerRevision(tenantId, ledgerStoreActive),
     loadMovements(tenantId, split, last, ledgerStoreActive),
+    Promise.all(sides.map(async (s) => [s, await ageOpenItems(tenantId, s, today)] as const)).then((e) => new Map(e)),
   ]);
   const ctx: Ctx = { placementMap, withYearEnd: new DailyLedger(movements, true), tradingOnly: new DailyLedger(movements, false) };
   const ledgerSeq = Number(rev.split(":")[1]) || 0;
   const source = ledgerStoreActive ? "ledger_store" : "posted_journals";
-  return queries.map((q) => oneSeries(ctx, q, ledgerSeq, source));
+  return queries.map((q) => {
+    const side = AGEING_OF[q.metric];
+    return side ? ageingSeries(ctx, q, aged.get(side)!, ledgerSeq, source) : oneSeries(ctx, q, ledgerSeq, source);
+  });
 }

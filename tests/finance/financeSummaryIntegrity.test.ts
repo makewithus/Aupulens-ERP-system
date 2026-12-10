@@ -5,7 +5,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const h = vi.hoisted(() => ({
-  auth: vi.fn(), journal: vi.fn(), cash: vi.fn(), aged: vi.fn(), income: vi.fn(), daily: vi.fn(), category: vi.fn(),
+  auth: vi.fn(), journal: vi.fn(), cash: vi.fn(), aged: vi.fn(),
   chain: () => { const c: any = {}; for (const k of ["populate", "sort", "limit", "select"]) c[k] = () => c; c.lean = async () => []; return c; },
 }));
 
@@ -14,10 +14,9 @@ vi.mock("@/lib/db", () => ({ default: async () => {} }));
 vi.mock("@/models/finance/Invoice", () => ({ default: { find: () => h.chain() } }));
 vi.mock("@/models/finance/Expense", () => ({ default: { find: () => h.chain() } }));
 vi.mock("@/models/inventory/StockTransfer", () => ({ default: { find: () => h.chain() } }));
-vi.mock("@/lib/accounting/reports", () => ({
-  buildPostedJournalReport: h.journal, buildPostedCashFlowTotals: h.cash, buildAgedPartnerReport: h.aged,
-  buildPostedIncomeExpenseSeries: h.income, buildPostedCashFlowSeries: h.daily, buildPostedCategoryBreakdown: h.category,
-}));
+vi.mock("@/lib/accounting/reports", () => ({ buildPostedJournalReport: h.journal, buildPostedCashFlowTotals: h.cash }));
+// F22 (CH-07): AR/AP come from the subledger open items, as the ageing metrics do.
+vi.mock("@/lib/analytics/metrics/ageing", () => ({ ageOpenItems: h.aged }));
 
 import { GET } from "@/app/api/finance/summary/route";
 
@@ -25,7 +24,12 @@ const NO_DATA_FIELDS = ["currentRatio", "quickRatio", "profitMargin", "avgCollec
 const report = (income = 0, expense = 0, expenseAccounts: Record<string, any> = {}) => ({
   income: { total: income, accounts: {} }, expense: { total: expense, accounts: expenseAccounts }, asset: { total: 0, accounts: {} },
 });
-const aged = (total: number) => ({ totals: { total, current: total, "1-30": 0, "31-60": 0, "61-90": 0, "90+": 0 } });
+/** Rupees per bucket (not due, 1–30, 31–60, 61–90, 90+) in the ageOpenItems shape (minor units). */
+const agedBuckets = (...r: number[]) => {
+  const [not_due, b1, b2, b3, b4] = r.map((x) => x * 100);
+  return { today: "2026-12-10", buckets: { not_due, "1_30": b1, "31_60": b2, "61_90": b3, "90_plus": b4 }, totalMinor: [not_due, b1, b2, b3, b4].reduce((a, x) => a + x, 0) };
+};
+const aged = (total: number) => agedBuckets(total, 0, 0, 0, 0);
 const summary = async () => (await (await GET()).json()).summary;
 
 beforeEach(() => {
@@ -34,9 +38,6 @@ beforeEach(() => {
   h.journal.mockResolvedValue(report());
   h.cash.mockResolvedValue({ inflow: 0, outflow: 0, net: 0 });
   h.aged.mockResolvedValue(aged(0));
-  h.income.mockResolvedValue([]);
-  h.daily.mockResolvedValue([]);
-  h.category.mockResolvedValue([]);
 });
 
 describe("finance summary with no ledger data", () => {
@@ -50,8 +51,9 @@ describe("finance summary with no ledger data", () => {
   it("invents no chart data or expense categories", async () => {
     const s = await summary();
     expect(s.expenseBreakdown).toEqual([]);
-    expect(s.monthlyPerformance).toEqual([]);
-    expect(s.revenueTimeline).toEqual([]);
+    // F22: the 12-month and 90-day series moved to the metrics layer (CH-06); the route no longer sends them.
+    expect(s.monthlyPerformance).toBeUndefined();
+    expect(s.revenueTimeline).toBeUndefined();
   });
 
   it("contains none of the removed fabricated figures", async () => {
@@ -63,10 +65,9 @@ describe("finance summary with no ledger data", () => {
 describe("finance summary with posted data", () => {
   beforeEach(() => {
     h.journal.mockResolvedValue(report(1000000, 400000, { rent: { name: "Rent", amount: 400000 } }));
-    h.aged.mockImplementation(async ({ type }: { type: string }) => aged(type === "receivable" ? 300000 : 150000));
+    h.aged.mockImplementation(async (_t: string, side: string) => aged(side === "ar" ? 300000 : 150000));
     // The all-dates call has no startDate; the 30-day calls do.
     h.cash.mockImplementation(async (a: { startDate?: Date }) => (a.startDate ? { inflow: 1000, outflow: 900, net: 100 } : { inflow: 900000, outflow: 100000, net: 800000 }));
-    h.income.mockResolvedValue([{ date: "Oct", period: "2026-10", revenue: 1000000, expenses: 400000 }]);
   });
 
   it("takes cash from the whole posted history, not the 30-day window", async () => {
@@ -81,15 +82,13 @@ describe("finance summary with posted data", () => {
     });
   });
 
-  it("keeps real series and expense accounts", async () => {
+  it("keeps real expense accounts", async () => {
     const s = await summary();
     expect(s.expenseBreakdown).toEqual([{ name: "Rent", value: 400000 }]);
-    // A-05: the month label carries its year (the 12-month window spans two years); value stays gross revenue.
-    expect(s.monthlyPerformance).toEqual([{ date: "Oct 2026", period: "2026-10", revenue: 1000000, expenses: 400000, value: 1000000, net: 600000 }]);
   });
 
   it("labels each aging bucket with the days-past-due range it holds (A-01)", async () => {
-    h.aged.mockResolvedValue({ totals: { total: 15, current: 1, "1-30": 2, "31-60": 3, "61-90": 4, "90+": 5 } });
+    h.aged.mockResolvedValue(agedBuckets(1, 2, 3, 4, 5));
     const s = await summary();
     for (const side of [s.accountsReceivable, s.accountsPayable]) {
       expect(side.buckets.map((b: any) => [b.label, b.amount])).toEqual([
@@ -108,7 +107,8 @@ describe("finance summary with posted data", () => {
 
   it("is scoped to the caller's tenant, and other roles are refused", async () => {
     await summary();
-    for (const [args] of [...h.journal.mock.calls, ...h.cash.mock.calls, ...h.aged.mock.calls]) expect(args.tenantId).toBe("t1");
+    for (const [args] of [...h.journal.mock.calls, ...h.cash.mock.calls]) expect(args.tenantId).toBe("t1");
+    for (const [t] of h.aged.mock.calls) expect(t).toBe("t1");
     h.auth.mockResolvedValue({ user: { id: "u", role: "sales", tenantId: "t1" } });
     expect((await GET()).status).toBe(401);
   });

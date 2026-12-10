@@ -14,10 +14,13 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { DateRangeFilter } from '@/components/shared/DateRangeFilter';
 import { Badge } from '@/components/ui/badge';
-import { Plus, CreditCard, BarChart3, DollarSign, Clock, CheckCircle, AlertCircle, Search } from 'lucide-react';
+import { Plus, CreditCard, Search } from 'lucide-react';
 import { StatsRowSkeleton, TableSkeleton } from '@/components/ui/loading-skeletons';
 import { FinancePageHeader } from '@/components/finance/FinancePageHeader';
-import { DraggableVisualization } from '@/components/finance/DraggableVisualization';
+import dynamic from 'next/dynamic';
+import { AGEING_BUCKETS } from '@/lib/analytics/metrics/contract';
+
+const AgeingCharts = dynamic(() => import('@/components/finance/charts/FinanceCharts').then((m) => m.AgeingCharts), { ssr: false });
 
 interface Invoice {
   _id: string;
@@ -37,10 +40,6 @@ export default function ReceivablesPage() {
   const router = useRouter();
   const [isLoading, setIsLoading] = useState(true);
   const [invoices, setInvoices] = useState<Invoice[]>([]);
-  // Separate, unpaginated fetch used only for the KPI cards + Visualize
-  // dialog — those need totals across every matching invoice, not just the
-  // current page of 10 shown in the table below.
-  const [allInvoices, setAllInvoices] = useState<Invoice[]>([]);
   const [error, setError] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [query, setQuery] = useState('');
@@ -52,9 +51,10 @@ export default function ReceivablesPage() {
   const [totalPages, setTotalPages] = useState(1);
   const LIMIT = 10;
 
-  // Visualization state
-  const [isVizOpen, setIsVizOpen] = useState(false);
-  const [vizData, setVizData] = useState<Record<string, string | number>[]>([]);
+  // CH-07: ?ageing=<bucket> (from an ageing bar) narrows the list to that bucket's open invoices.
+  const [ageing, setAgeing] = useState<string | null>(null);
+  useEffect(() => setAgeing(new URLSearchParams(window.location.search).get('ageing') ?? ''), []);
+
 
   useEffect(() => {
     if (status === "authenticated") {
@@ -78,7 +78,7 @@ export default function ReceivablesPage() {
   // page used to read from the deprecated models/Invoice.ts collection
   // via /api/finance/invoices, which no longer receives new invoices now
   // that /finance/invoices redirects to /sales/invoices.
-  const fetchInvoices = useCallback(async (currentPage: number, search: string, statusF: string, from: string, to: string) => {
+  const fetchInvoices = useCallback(async (currentPage: number, search: string, statusF: string, from: string, to: string, ageingF = '') => {
     try {
       setIsLoading(true);
       const params = new URLSearchParams({ page: String(currentPage), limit: String(LIMIT) });
@@ -86,6 +86,7 @@ export default function ReceivablesPage() {
       if (search) params.append('search', search);
       if (from) params.append('dateFrom', from);
       if (to) params.append('dateTo', to);
+      if (ageingF) params.append('ageing', ageingF);
 
       const res = await cachedFetch(`/api/sales/invoices?${params.toString()}`, undefined, { noCache: true });
       if (!res.ok) throw new Error('Failed to fetch invoices');
@@ -115,43 +116,10 @@ export default function ReceivablesPage() {
   }, []);
 
   useEffect(() => {
-    if (status === 'authenticated') {
-      fetchInvoices(page, debouncedQuery, statusFilter, dateFrom, dateTo);
+    if (status === 'authenticated' && ageing !== null) {
+      fetchInvoices(page, debouncedQuery, statusFilter, dateFrom, dateTo, ageing);
     }
-  }, [status, fetchInvoices, page, debouncedQuery, statusFilter, dateFrom, dateTo]);
-
-  const fetchAllInvoicesForStats = useCallback(async (statusF: string, from: string, to: string) => {
-    try {
-      const params = new URLSearchParams({ page: '1', limit: '1000' });
-      if (statusF && statusF !== 'all') params.append('status', statusF);
-      if (from) params.append('dateFrom', from);
-      if (to) params.append('dateTo', to);
-      const res = await cachedFetch(`/api/sales/invoices?${params.toString()}`, undefined, { noCache: true });
-      if (!res.ok) return;
-      const data = await res.json();
-      const mapped: Invoice[] = (data.data || []).map((inv: any) => ({
-        _id: inv._id,
-        invoiceNumber: inv.number,
-        customerId: inv.customerId?._id || inv.customerId,
-        customerName: inv.customerId?.header?.displayName || inv.customerId?.header?.name || 'Unknown',
-        customerEmail: inv.customerId?.contact_details?.email || '',
-        total: inv.totalAmount || 0,
-        currency: 'INR',
-        status: inv.status,
-        issueDate: inv.invoiceDate,
-        dueDate: inv.dueDate,
-      }));
-      setAllInvoices(mapped);
-    } catch (err) {
-      console.error('Error fetching invoice stats:', err);
-    }
-  }, []);
-
-  useEffect(() => {
-    if (status === 'authenticated') {
-      fetchAllInvoicesForStats(statusFilter, dateFrom, dateTo);
-    }
-  }, [status, fetchAllInvoicesForStats, statusFilter, dateFrom, dateTo]);
+  }, [status, fetchInvoices, page, debouncedQuery, statusFilter, dateFrom, dateTo, ageing]);
 
   const formatCurrency = (amount: number) => {
     return `₹${amount.toLocaleString('en-IN')}`;
@@ -234,7 +202,7 @@ export default function ReceivablesPage() {
       userEmail={session?.user?.email || ''}
       userRole={session?.user?.role}
       onSignOut={() => signOut({ callbackUrl: '/auth/finance' })}
-      onRefresh={() => { fetchInvoices(page, debouncedQuery, statusFilter, dateFrom, dateTo); fetchAllInvoicesForStats(statusFilter, dateFrom, dateTo); }}
+      onRefresh={() => fetchInvoices(page, debouncedQuery, statusFilter, dateFrom, dateTo, ageing ?? '')}
     >
       <div className="p-0 sm:p-2 lg:p-6 w-full max-w-full min-w-0 space-y-4 sm:space-y-6">
         <FinancePageHeader
@@ -242,24 +210,6 @@ export default function ReceivablesPage() {
           description="Track customer invoices and manage payments"
           actions={
             <>
-              <Button
-                variant="outline"
-                onClick={() => {
-                  const paidTotal = allInvoices.filter(inv => inv.status === 'paid').reduce((sum, inv) => sum + inv.total, 0);
-                  const unpaidTotal = allInvoices.filter(inv => inv.status === 'saved' || inv.status === 'partially_paid' || inv.status === 'draft').reduce((sum, inv) => sum + inv.total, 0);
-                  const overdueTotal = allInvoices.filter(inv => inv.status === 'overdue').reduce((sum, inv) => sum + inv.total, 0);
-
-                  setVizData([
-                    { category: 'Paid', amount: paidTotal, count: allInvoices.filter(inv => inv.status === 'paid').length },
-                    { category: 'Unpaid', amount: unpaidTotal, count: allInvoices.filter(inv => inv.status === 'saved' || inv.status === 'partially_paid' || inv.status === 'draft').length },
-                    { category: 'Overdue', amount: overdueTotal, count: allInvoices.filter(inv => inv.status === 'overdue').length },
-                  ]);
-                  setIsVizOpen(true);
-                }}
-              >
-                <BarChart3 className="mr-2 h-4 w-4" />
-                Visualize
-              </Button>
               <Button asChild>
                 <Link href="/sales/invoices/new">
                   <Plus className="mr-2 h-4 w-4" />
@@ -270,45 +220,14 @@ export default function ReceivablesPage() {
           }
         />
 
-        {/* Stats Cards */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-          <Card>
-            <CardHeader className="flex flex-row items-center justify-between pb-2">
-              <CardTitle className="text-sm font-medium">Total Receivable</CardTitle>
-              <DollarSign className="h-4 w-4 text-foreground/70" />
-            </CardHeader>
-            <CardContent>
-              <div className="text-2xl font-bold font-sans tabular-nums">₹{allInvoices.reduce((sum, inv) => sum + inv.total, 0).toLocaleString('en-IN')}</div>
-            </CardContent>
-          </Card>
-          <Card>
-            <CardHeader className="flex flex-row items-center justify-between pb-2">
-              <CardTitle className="text-sm font-medium">Pending</CardTitle>
-              <Clock className="h-4 w-4 text-yellow-600" />
-            </CardHeader>
-            <CardContent>
-              <div className="text-2xl font-bold text-yellow-600">{allInvoices.filter(inv => inv.status === 'saved' || inv.status === 'partially_paid').length}</div>
-            </CardContent>
-          </Card>
-          <Card>
-            <CardHeader className="flex flex-row items-center justify-between pb-2">
-              <CardTitle className="text-sm font-medium">Paid</CardTitle>
-              <CheckCircle className="h-4 w-4 text-blue-600" />
-            </CardHeader>
-            <CardContent>
-              <div className="text-2xl font-bold text-blue-600">{allInvoices.filter(inv => inv.status === 'paid').length}</div>
-            </CardContent>
-          </Card>
-          <Card>
-            <CardHeader className="flex flex-row items-center justify-between pb-2">
-              <CardTitle className="text-sm font-medium">Overdue</CardTitle>
-              <AlertCircle className="h-4 w-4 text-red-600" />
-            </CardHeader>
-            <CardContent>
-              <div className="text-2xl font-bold text-red-600">{allInvoices.filter(inv => inv.status === 'overdue').length}</div>
-            </CardContent>
-          </Card>
-        </div>
+        {/* CH-07: server ageing from open items (replaces the 1,000-row browser fetch and its cards). */}
+        <AgeingCharts sides={['ar']} />
+        {ageing && (
+          <div className="flex items-center justify-between border border-border px-4 py-2 font-mono text-[12px]">
+            <span>Showing open invoices: {AGEING_BUCKETS.find((b) => b.id === ageing)?.label ?? ageing} (days past due)</span>
+            <Link href="/finance/receivables" className="underline">Show all</Link>
+          </div>
+        )}
 
         {error && (
           <div className="p-4 text-sm text-red-600 bg-red-50 dark:bg-red-950/30 rounded-none border border-red-200 dark:border-red-900">
@@ -440,19 +359,6 @@ export default function ReceivablesPage() {
           </CardContent>
         </Card>
 
-        {/* Draggable Visualization */}
-        <DraggableVisualization
-          isOpen={isVizOpen}
-          onClose={() => setIsVizOpen(false)}
-          data={vizData}
-          title="Receivables: Paid vs Unpaid vs Overdue"
-          chartType="bar"
-          xAxisKey="category"
-          dataKeys={[
-            { key: 'amount', name: 'Amount (₹)', color: 'hsl(var(--primary))' },
-            { key: 'count', name: 'Count', color: 'hsl(142, 76%, 36%)' },
-          ]}
-        />
       </div>
     </DashboardLayout>
   );

@@ -93,6 +93,26 @@ export function fitGrain(from: string, to: string, grain: Grain): Grain {
   return GRAINS[i];
 }
 
+/** CH-07 (§63.5): the fixed ageing buckets, by days past the due date (IST business days). */
+export const AGEING_BUCKETS = [
+  { id: "not_due", label: "Not due", min: -Infinity, max: 0 },
+  { id: "1_30", label: "1–30", min: 1, max: 30 },
+  { id: "31_60", label: "31–60", min: 31, max: 60 },
+  { id: "61_90", label: "61–90", min: 61, max: 90 },
+  { id: "90_plus", label: "90+", min: 91, max: Infinity },
+] as const;
+export type AgeingBucketId = (typeof AGEING_BUCKETS)[number]["id"];
+
+export const daysPastDue = (dueDay: string, today: string) => Math.round((Date.parse(today) - Date.parse(dueDay)) / 86_400_000);
+export const ageingBucketOf = (dpd: number) => AGEING_BUCKETS.find((b) => dpd <= b.max) ?? AGEING_BUCKETS[4];
+
+/** Due days [from, to] ("" = open end) whose items sit in bucket `id` on `today`; null for an unknown id. */
+export function ageingDueWindow(id: string, today: string): { from: string; to: string } | null {
+  const b = AGEING_BUCKETS.find((x) => x.id === id);
+  if (!b) return null;
+  return { from: Number.isFinite(b.max) ? addDays(today, -b.max) : "", to: Number.isFinite(b.min) ? addDays(today, -b.min) : "" };
+}
+
 /** The compare bucket aligned with `b`: the same days a year earlier, or the same-length period just before. */
 export function compareRange(b: DayRange, mode: CompareMode): DayRange | null {
   if (mode === "none") return null;

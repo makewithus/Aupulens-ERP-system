@@ -7,6 +7,7 @@ import { NextRequest, NextResponse } from "next/server";
 import connectDB from "@/lib/db";
 import { auth } from "@/auth";
 import { SalesInvoice } from "@/models/sales/SalesInvoice";
+import { OPEN_SALES_INVOICE, ageingDueFilter } from "@/lib/analytics/metrics/ageing";
 import { computeInvoiceTotals } from "@/lib/sales/invoiceMath";
 import { generateInvoiceNumber } from "@/lib/sales/invoiceNumbering";
 import { resolveInvoiceStatus } from "@/lib/sales/invoiceStatus";
@@ -73,6 +74,14 @@ export async function GET(request: NextRequest) {
       ];
     } else if (status && status !== "all") {
       query.status = status;
+    }
+
+    // CH-07: a click on an ageing bucket lists that bucket's open invoices (due date in IST days).
+    const ageing = searchParams.get("ageing");
+    if (ageing) {
+      const due = ageingDueFilter(ageing);
+      if (!due) return NextResponse.json({ success: false, message: "Unknown ageing bucket" }, { status: 400 });
+      Object.assign(query, OPEN_SALES_INVOICE, due);
     }
 
     const customerId = searchParams.get("customerId");

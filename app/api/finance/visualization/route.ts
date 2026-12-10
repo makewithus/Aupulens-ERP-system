@@ -174,6 +174,7 @@ await connectDB();
       case 'invoice-timeline':
         const timelineInvoices = await Invoice.find({
           tenantId,
+          moveType: 'out_invoice', // receivables only; bills have their own bill-timeline (AC-CH-07c)
           dueDate: { $gte: startDate },
         })
           .sort({ dueDate: 1 })

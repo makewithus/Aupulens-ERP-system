@@ -53,8 +53,9 @@ export const METRICS: Record<MetricId, MetricDefinition> = {
   "fin.current_ratio": ledger("fin.current_ratio", "Current ratio", "ratio", "ratio", ["bs.group.current_assets.total", "bs.group.current_liabilities.total"]),
   "fin.quick_ratio": ledger("fin.quick_ratio", "Quick ratio", "ratio", "ratio", ["bs.group.current_assets.total", "bs.line.inventories", "bs.group.current_liabilities.total"]),
   "fin.opex_by_account": ledger("fin.opex_by_account", "Expenses by account", "period_sum", "INR", ["pl.total_expenses"], { report: "pl", line: "pl.total_expenses" }),
-  "fin.ar_ageing": planned("fin.ar_ageing", "Receivables ageing", "INR", "subledger", "closing_balance", "finance", "CH-07"),
-  "fin.ap_ageing": planned("fin.ap_ageing", "Payables ageing", "INR", "subledger", "closing_balance", "finance", "CH-07"),
+  // CH-07: open items (amountResidual) by due date as at today; the total ties to the control accounts' BS balance.
+  "fin.ar_ageing": { id: "fin.ar_ageing", label: "Receivables ageing", unit: "INR", source: "subledger", basis: "closing_balance", reconcilesTo: { report: "bs", line: "ar_control" }, scope: "finance", status: "built" },
+  "fin.ap_ageing": { id: "fin.ap_ageing", label: "Payables ageing", unit: "INR", source: "subledger", basis: "closing_balance", reconcilesTo: { report: "bs", line: "ap_control" }, scope: "finance", status: "built" },
   "sales.bookings": planned("sales.bookings", "Bookings", "INR", "operational", "period_sum", "sales", "CH-08"),
   "sales.invoiced": planned("sales.invoiced", "Invoiced", "INR", "subledger", "period_sum", "sales", "CH-08"),
   "sales.quote_conversion": planned("sales.quote_conversion", "Quote conversion", "percent", "operational", "ratio", "sales", "CH-08"),

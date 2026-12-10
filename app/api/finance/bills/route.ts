@@ -7,6 +7,7 @@ import { requireTenantId } from "@/lib/auth/requireTenantId";
 import { auth } from "@/auth";
 import dbConnect from "@/lib/db";
 import Invoice from "@/models/finance/Invoice";
+import { ageingDueFilter } from "@/lib/analytics/metrics/ageing";
 import { getNextSequenceAtLeast } from "@/lib/sales/invoiceNumbering";
 import Customer from "@/models/sales/Customer";
 import Product from "@/models/inventory/Product";
@@ -104,6 +105,14 @@ export async function GET(req: NextRequest) {
       query.paymentState = state;
     } else if (state && DOCUMENT_STATUS_VALUES.includes(state as any)) {
       query.state = state;
+    }
+
+    // CH-07: a click on an ageing bucket lists that bucket's open posted bills (due date in IST days).
+    const ageing = searchParams.get("ageing");
+    if (ageing) {
+      const due = ageingDueFilter(ageing);
+      if (!due) return NextResponse.json({ error: "Unknown ageing bucket" }, { status: 400 });
+      Object.assign(query, { state: DOCUMENT_STATUS.POSTED, amountResidual: { $gt: 0 } }, due);
     }
 
     const dateFrom = searchParams.get("dateFrom");

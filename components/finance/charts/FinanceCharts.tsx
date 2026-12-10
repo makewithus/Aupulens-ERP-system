@@ -7,7 +7,7 @@
 import { useMemo, useState } from "react";
 import { AupulensChart, MetricKpi } from "@/components/charts/AupulensChart";
 import { useMetrics, type MetricQuery } from "@/lib/analytics/metrics/useMetrics";
-import type { Bucket, CompareMode, Grain } from "@/lib/analytics/metrics/contract";
+import { AGEING_BUCKETS, type Bucket, type CompareMode, type Grain } from "@/lib/analytics/metrics/contract";
 import { fiscalYearStartDay } from "@/lib/accounting/statements/periods";
 import { selectClass, today } from "@/components/finance/statements/shared";
 
@@ -83,6 +83,66 @@ export function FinanceHomeCharts() {
         <MetricKpi response={cr} loading={loading} title="Current ratio (current assets ÷ current liabilities)" />
         <MetricKpi response={qr} loading={loading} title="Quick ratio (current assets less inventories ÷ current liabilities)" />
       </div>
+    </div>
+  );
+}
+
+/** Admin overview (§63.6 p.10): the same Revenue KPI and a 6-month line as Finance home, from fin.revenue. */
+export function RevenueOverview() {
+  const t = today();
+  const queries = useMemo(
+    (): MetricQuery[] => [
+      { metric: "fin.revenue", from: monthStart(t), to: monthEnd(t), grain: "month", compare: "prev_period" },
+      { metric: "fin.revenue", from: monthStart(t, 5), to: monthEnd(t), grain: "month", compare: "none" },
+    ],
+    [t],
+  );
+  const { data, loading, error, reload } = useMetrics(queries);
+  const [kpi, line] = data ?? [];
+  return (
+    <div className="space-y-4">
+      <MetricKpi response={kpi} loading={loading} />
+      <AupulensChart kind="line" title="Revenue" subtitle="Posted, by month (IST), last 6 months" data={line} drillTo={plDrill} loading={loading} error={error} onRetry={reload} emptyReason="No posted revenue in the last 6 months" emptyAction={NO_POSTINGS} />
+    </div>
+  );
+}
+
+const AGEING_LIST = { ar: "/finance/receivables", ap: "/finance/payables" } as const;
+/** CH-07: a bucket bar opens the receivables / payables list filtered to that bucket. */
+export const ageingDrill = (side: "ar" | "ap") => (_b: Bucket, label?: string) => {
+  const id = AGEING_BUCKETS.find((x) => x.label === label)?.id;
+  return id ? `${AGEING_LIST[side]}?ageing=${id}` : AGEING_LIST[side];
+};
+const AGEING_TEXT = {
+  ar: { metric: "fin.ar_ageing", title: "Receivables ageing", empty: "No unpaid customer invoices" },
+  ap: { metric: "fin.ap_ageing", title: "Payables ageing", empty: "No unpaid posted bills" },
+} as const;
+
+/** CH-07: AR and/or AP ageing by due date as at today (one batch request); totals tie to the control accounts. */
+export function AgeingCharts({ sides = ["ar", "ap"] }: { sides?: Array<"ar" | "ap"> }) {
+  const t = today();
+  const key = sides.join(",");
+  const queries = useMemo(
+    (): MetricQuery[] => key.split(",").map((s) => ({ metric: AGEING_TEXT[s as "ar" | "ap"].metric, from: t, to: t, grain: "day", compare: "none" })),
+    [key, t],
+  );
+  const { data, loading, error, reload } = useMetrics(queries);
+  return (
+    <div className={sides.length > 1 ? "grid grid-cols-1 gap-6 xl:grid-cols-2" : undefined}>
+      {sides.map((s, i) => (
+        <AupulensChart
+          key={s}
+          kind="ageing_bar"
+          title={AGEING_TEXT[s].title}
+          subtitle="Unpaid amounts by days past due, as at today (IST); click a bar for its documents"
+          data={data?.[i]}
+          drillTo={ageingDrill(s)}
+          loading={loading}
+          error={error}
+          onRetry={reload}
+          emptyReason={AGEING_TEXT[s].empty}
+        />
+      ))}
     </div>
   );
 }

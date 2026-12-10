@@ -15,10 +15,13 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { DateRangeFilter } from '@/components/shared/DateRangeFilter';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogDescription } from '@/components/ui/dialog';
 import { Badge } from '@/components/ui/badge';
-import { Plus, CheckCircle, BarChart3, DollarSign, Clock, AlertCircle, Search } from 'lucide-react';
+import { Plus, CheckCircle, DollarSign, Clock, AlertCircle, Search } from 'lucide-react';
 import { StatsRowSkeleton, TableSkeleton } from '@/components/ui/loading-skeletons';
 import { FinancePageHeader } from '@/components/finance/FinancePageHeader';
-import { DraggableVisualization } from '@/components/finance/DraggableVisualization';
+import dynamic from 'next/dynamic';
+import { AGEING_BUCKETS } from '@/lib/analytics/metrics/contract';
+
+const AgeingCharts = dynamic(() => import('@/components/finance/charts/FinanceCharts').then((m) => m.AgeingCharts), { ssr: false });
 
 interface Bill {
   _id: string;
@@ -37,10 +40,6 @@ export default function PayablesPage() {
   const router = useRouter();
   const [isLoading, setIsLoading] = useState(true);
   const [bills, setBills] = useState<Bill[]>([]);
-  // Separate, unpaginated fetch used only for the KPI cards + Visualize
-  // dialog — those need totals across every matching bill, not just the
-  // current page of 10 shown in the table below.
-  const [allBills, setAllBills] = useState<Bill[]>([]);
   const [error, setError] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [query, setQuery] = useState('');
@@ -53,9 +52,9 @@ export default function PayablesPage() {
   const LIMIT = 10;
   const [isAddDialogOpen, setIsAddDialogOpen] = useState(false);
 
-  // Visualization state
-  const [isVizOpen, setIsVizOpen] = useState(false);
-  const [vizData, setVizData] = useState<Record<string, string | number>[]>([]);
+  // CH-07: ?ageing=<bucket> (from an ageing bar) narrows the list to that bucket's open posted bills.
+  const [ageing, setAgeing] = useState<string | null>(null);
+  useEffect(() => setAgeing(new URLSearchParams(window.location.search).get('ageing') ?? ''), []);
   const [statsData, setStatsData] = useState<{ totalPayable: number; pendingCount: number; paidCount: number; overdueCount: number } | null>(null);
   
   const [newBill, setNewBill] = useState({
@@ -74,7 +73,7 @@ export default function PayablesPage() {
     dueDate: '',
   });
 
-  const fetchBills = useCallback(async (currentPage: number, search: string, statusF: string, from: string, to: string) => {
+  const fetchBills = useCallback(async (currentPage: number, search: string, statusF: string, from: string, to: string, ageingF = '') => {
     try {
       setIsLoading(true);
       const params = new URLSearchParams({ page: String(currentPage), limit: String(LIMIT) });
@@ -82,6 +81,7 @@ export default function PayablesPage() {
       if (search) params.append('search', search);
       if (from) params.append('dateFrom', from);
       if (to) params.append('dateTo', to);
+      if (ageingF) params.append('ageing', ageingF);
 
       const res = await cachedFetch(`/api/finance/bills?${params.toString()}`);
       if (!res.ok) throw new Error('Failed to fetch bills');
@@ -99,22 +99,6 @@ export default function PayablesPage() {
     }
   }, []);
 
-  const fetchAllBillsForStats = useCallback(async (from: string, to: string) => {
-    try {
-      const params = new URLSearchParams({ page: '1', limit: '1000' });
-      // KPI cards reflect overall tenant payables for the selected date range, NOT filtered by table status
-      if (from) params.append('dateFrom', from);
-      if (to) params.append('dateTo', to);
-      const res = await cachedFetch(`/api/finance/bills?${params.toString()}`);
-      if (!res.ok) return;
-      const data = await res.json();
-      setAllBills(data.bills || []);
-      if (data.stats) setStatsData(data.stats);
-    } catch (err) {
-      console.error('Error fetching bill stats:', err);
-    }
-  }, []);
-
   useEffect(() => {
     const t = setTimeout(() => setDebouncedQuery(query), 300);
     return () => clearTimeout(t);
@@ -129,14 +113,11 @@ export default function PayablesPage() {
       if (session?.user?.role !== 'finance' && session?.user?.role !== 'admin') {
         router.push('/auth/finance');
       } else {
-        fetchBills(page, debouncedQuery, statusFilter, dateFrom, dateTo);
+        if (ageing !== null) fetchBills(page, debouncedQuery, statusFilter, dateFrom, dateTo, ageing);
       }
     }
-  }, [status, router, session, fetchBills, page, debouncedQuery, statusFilter, dateFrom, dateTo]);
+  }, [status, router, session, fetchBills, page, debouncedQuery, statusFilter, dateFrom, dateTo, ageing]);
 
-  useEffect(() => {
-    if (status === "authenticated") fetchAllBillsForStats(dateFrom, dateTo);
-  }, [status, fetchAllBillsForStats, dateFrom, dateTo]);
 
   const handleAddItem = () => {
     setNewBill({
@@ -201,8 +182,7 @@ export default function PayablesPage() {
         issueDate: new Date().toISOString().split('T')[0],
         dueDate: '',
       });
-      fetchBills(page, debouncedQuery, statusFilter, dateFrom, dateTo);
-      fetchAllBillsForStats(dateFrom, dateTo);
+      fetchBills(page, debouncedQuery, statusFilter, dateFrom, dateTo, ageing ?? '');
     } catch (err) {
       console.error('Error creating bill:', err);
       setError('Failed to create bill');
@@ -222,8 +202,7 @@ export default function PayablesPage() {
 
       if (!res.ok) throw new Error('Failed to update bill');
 
-      fetchBills(page, debouncedQuery, statusFilter, dateFrom, dateTo);
-      fetchAllBillsForStats(dateFrom, dateTo);
+      fetchBills(page, debouncedQuery, statusFilter, dateFrom, dateTo, ageing ?? '');
     } catch (err) {
       console.error('Error updating bill:', err);
       setError('Failed to mark bill as paid');
@@ -296,7 +275,7 @@ export default function PayablesPage() {
       userEmail={session?.user?.email || ''}
       userRole={session?.user?.role}
       onSignOut={() => signOut({ callbackUrl: '/auth/finance' })}
-      onRefresh={() => { fetchBills(page, debouncedQuery, statusFilter, dateFrom, dateTo); fetchAllBillsForStats(dateFrom, dateTo); }}
+      onRefresh={() => fetchBills(page, debouncedQuery, statusFilter, dateFrom, dateTo, ageing ?? '')}
     >
       <div className="p-0 sm:p-2 lg:p-6 w-full max-w-full min-w-0 space-y-4 sm:space-y-6">
         <FinancePageHeader
@@ -304,24 +283,6 @@ export default function PayablesPage() {
           description="Manage vendor bills and track payments"
           actions={
             <>
-              <Button
-                variant="outline"
-                onClick={() => {
-                  const paidTotal = allBills.filter(b => b.status === 'paid').reduce((sum, b) => sum + b.total, 0);
-                  const unpaidTotal = allBills.filter(b => b.status === 'pending' || b.status === 'draft' || b.status === 'posted' || b.status === 'pending_approval').reduce((sum, b) => sum + b.total, 0);
-                  const overdueTotal = allBills.filter(b => b.status === 'overdue').reduce((sum, b) => sum + b.total, 0);
-
-                  setVizData([
-                    { category: 'Paid', amount: paidTotal, count: allBills.filter(b => b.status === 'paid').length },
-                    { category: 'Unpaid', amount: unpaidTotal, count: allBills.filter(b => b.status === 'pending' || b.status === 'draft' || b.status === 'posted' || b.status === 'pending_approval').length },
-                    { category: 'Overdue', amount: overdueTotal, count: allBills.filter(b => b.status === 'overdue').length },
-                  ]);
-                  setIsVizOpen(true);
-                }}
-              >
-                <BarChart3 className="mr-2 h-4 w-4" />
-                Visualize
-              </Button>
               <Dialog open={isAddDialogOpen} onOpenChange={setIsAddDialogOpen}>
                 <DialogTrigger asChild>
                   <Button>
@@ -462,15 +423,21 @@ export default function PayablesPage() {
           }
         />
 
+        {/* CH-07: server ageing from open posted bills, tied to the AP control accounts. */}
+        <AgeingCharts sides={['ap']} />
+        {ageing && (
+          <div className="flex items-center justify-between border border-border px-4 py-2 font-mono text-[12px]">
+            <span>Showing open posted bills: {AGEING_BUCKETS.find((b) => b.id === ageing)?.label ?? ageing} (days past due)</span>
+            <a href="/finance/payables" className="underline">Show all</a>
+          </div>
+        )}
+
         {(() => {
-          const computedTotalPayable = statsData?.totalPayable ?? allBills
-            .filter(b => b.status !== 'paid' && b.status !== 'cancelled' && b.status !== 'rejected')
-            .reduce((sum, bill) => sum + (bill.total || 0), 0);
-          const computedPending = statsData?.pendingCount ?? allBills
-            .filter(b => b.status !== 'paid' && b.status !== 'cancelled' && b.status !== 'rejected')
-            .length;
-          const computedPaid = statsData?.paidCount ?? allBills.filter(b => b.status === 'paid').length;
-          const computedOverdue = statsData?.overdueCount ?? allBills.filter(b => b.status === 'overdue').length;
+          // Server stats from the bills API (same date range); no browser-side recount.
+          const computedTotalPayable = statsData?.totalPayable ?? 0;
+          const computedPending = statsData?.pendingCount ?? 0;
+          const computedPaid = statsData?.paidCount ?? 0;
+          const computedOverdue = statsData?.overdueCount ?? 0;
 
           return (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
@@ -638,18 +605,6 @@ export default function PayablesPage() {
         </Card>
       </div>
 
-      <DraggableVisualization
-        isOpen={isVizOpen}
-        onClose={() => setIsVizOpen(false)}
-        data={vizData}
-        title="Payables: Paid vs Unpaid vs Overdue"
-        chartType="bar"
-        xAxisKey="category"
-        dataKeys={[
-          { key: 'amount', name: 'Amount (₹)', color: 'hsl(var(--primary))' },
-          { key: 'count', name: 'Count', color: 'hsl(142, 76%, 36%)' },
-        ]}
-      />
     </DashboardLayout>
   );
 }

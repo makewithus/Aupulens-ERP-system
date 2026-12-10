@@ -2,17 +2,20 @@ import { NextResponse } from "next/server";
 import { requireTenantId } from "@/lib/auth/requireTenantId";
 import { auth } from "@/auth";
 import connectDB from "@/lib/db";
-import { businessDayStart, businessMonthStart } from "@/lib/accounting/reportDate";
 import Invoice from "@/models/finance/Invoice";
-import {
-  buildAgedPartnerReport,
-  buildPostedCashFlowTotals,
-  buildPostedCashFlowSeries,
-  buildPostedJournalReport,
-  buildPostedIncomeExpenseSeries,
-  buildPostedCategoryBreakdown,
-} from "@/lib/accounting/reports";
+import { buildPostedCashFlowTotals, buildPostedJournalReport } from "@/lib/accounting/reports";
+import { ageOpenItems } from "@/lib/analytics/metrics/ageing";
+import { AGEING_BUCKETS } from "@/lib/analytics/metrics/contract";
 
+const RISK = ["low", "medium", "high", "critical", "critical"] as const;
+/** Bucket labels as the summary has always named them (A-01), from the CH-07 subledger ageing. */
+const BUCKET_LABELS = ["Not Yet Due", "1-30 Days Overdue", "31-60 Days Overdue", "61-90 Days Overdue", "90+ Days Overdue"];
+
+/**
+ * Finance home's matrices, AR/AP position and recent documents. F22 (CH-07): KPIs and charts come from the
+ * metrics layer, so this route reads one 30-day journal window, the all-time cash total and the subledger
+ * open items, and no other ledger history.
+ */
 export async function GET() {
   try {
     const session = await auth();
@@ -28,121 +31,27 @@ export async function GET() {
     if (tenantIdGuard) return tenantIdGuard;
     const tenantId = (session.user as any).tenantId;
 
-    // Rolling 30-day windows rather than calendar-month-to-date: a
-    // month-to-date window reads as empty for several days at the start of
-    // every calendar month (nothing posted yet in the new month), even when
-    // there is plenty of recent activity just before the month boundary.
-    // "Current" = last 30 days ending now, "previous" = the 30 days before
-    // that, so the dashboard always reflects the most recent activity.
-    const now = new Date();
-    const currentPeriodStart = new Date(now);
+    // Rolling 30-day window ending now (a month-to-date window reads as empty early in every month).
+    const currentPeriodStart = new Date();
     currentPeriodStart.setDate(currentPeriodStart.getDate() - 29);
-    const prevPeriodEnd = new Date(currentPeriodStart);
-    prevPeriodEnd.setDate(prevPeriodEnd.getDate() - 1);
-    const prevPeriodStart = new Date(prevPeriodEnd);
-    prevPeriodStart.setDate(prevPeriodStart.getDate() - 29);
 
-    // Series windows start at 00:00 IST so the first month/day bucket is whole (A-07); the series are keyed in IST too.
-    const twelveMonthsAgo = businessMonthStart(11, now);
-    const ninetyDaysAgo = businessDayStart(89, now);
-
-    const [
-      currentJournalReport,
-      prevJournalReport,
-      allTimeCash,
-      currentCash,
-      prevCash,
-      receivableAging,
-      payableAging,
-      monthlySeries,
-      dailyCashSeries,
-      categoryBreakdown,
-    ] = await Promise.all([
-      buildPostedJournalReport({
-        tenantId,
-        startDate: currentPeriodStart,
-      }),
-      buildPostedJournalReport({
-        tenantId,
-        startDate: prevPeriodStart,
-        endDate: prevPeriodEnd,
-      }),
+    const [currentJournalReport, allTimeCash, receivableAging, payableAging] = await Promise.all([
+      buildPostedJournalReport({ tenantId, startDate: currentPeriodStart }),
       buildPostedCashFlowTotals({ tenantId }),
-      buildPostedCashFlowTotals({
-        tenantId,
-        startDate: currentPeriodStart,
-      }),
-      buildPostedCashFlowTotals({
-        tenantId,
-        startDate: prevPeriodStart,
-        endDate: prevPeriodEnd,
-      }),
-      buildAgedPartnerReport({
-        tenantId,
-        type: "receivable",
-        asOfDate: now,
-      }),
-      buildAgedPartnerReport({
-        tenantId,
-        type: "payable",
-        asOfDate: now,
-      }),
-      buildPostedIncomeExpenseSeries({
-        tenantId,
-        startDate: twelveMonthsAgo,
-        groupBy: "month",
-      }),
-      buildPostedCashFlowSeries({
-        tenantId,
-        startDate: ninetyDaysAgo,
-        groupBy: "day",
-      }),
-      buildPostedCategoryBreakdown({
-        tenantId,
-        startDate: currentPeriodStart,
-      }),
+      ageOpenItems(tenantId, "ar"),
+      ageOpenItems(tenantId, "ap"),
     ]);
 
     const currentRevenue = currentJournalReport.income.total;
-    const prevRevenue = prevJournalReport.income.total;
     const currentExpenses = currentJournalReport.expense.total;
-    const prevExpenses = prevJournalReport.expense.total;
-    const currentCashFlow = currentCash.net;
-    const prevCashFlow = prevCash.net;
 
-    const receivables = {
-      total: receivableAging.totals.total,
-      overdue:
-        (receivableAging.totals["1-30"] || 0) +
-        (receivableAging.totals["31-60"] || 0) +
-        (receivableAging.totals["61-90"] || 0) +
-        (receivableAging.totals["90+"] || 0),
-      buckets: [
-        // Labels name the getAgingBucket buckets (days past due) exactly (A-01).
-        { label: "Not Yet Due", amount: receivableAging.totals.current || 0, risk: "low" },
-        { label: "1-30 Days Overdue", amount: receivableAging.totals["1-30"] || 0, risk: "medium" },
-        { label: "31-60 Days Overdue", amount: receivableAging.totals["31-60"] || 0, risk: "high" },
-        { label: "61-90 Days Overdue", amount: receivableAging.totals["61-90"] || 0, risk: "critical" },
-        { label: "90+ Days Overdue", amount: receivableAging.totals["90+"] || 0, risk: "critical" },
-      ],
-    };
-
-    const payables = {
-      total: payableAging.totals.total,
-      overdue:
-        (payableAging.totals["1-30"] || 0) +
-        (payableAging.totals["31-60"] || 0) +
-        (payableAging.totals["61-90"] || 0) +
-        (payableAging.totals["90+"] || 0),
-      buckets: [
-        // Labels name the getAgingBucket buckets (days past due) exactly (A-01).
-        { label: "Not Yet Due", amount: payableAging.totals.current || 0, risk: "low" },
-        { label: "1-30 Days Overdue", amount: payableAging.totals["1-30"] || 0, risk: "medium" },
-        { label: "31-60 Days Overdue", amount: payableAging.totals["31-60"] || 0, risk: "high" },
-        { label: "61-90 Days Overdue", amount: payableAging.totals["61-90"] || 0, risk: "critical" },
-        { label: "90+ Days Overdue", amount: payableAging.totals["90+"] || 0, risk: "critical" },
-      ],
-    };
+    const position = (aged: Awaited<ReturnType<typeof ageOpenItems>>) => ({
+      total: aged.totalMinor / 100,
+      overdue: (aged.totalMinor - aged.buckets.not_due) / 100,
+      buckets: AGEING_BUCKETS.map((b, i) => ({ label: BUCKET_LABELS[i], amount: aged.buckets[b.id] / 100, risk: RISK[i] })),
+    });
+    const receivables = position(receivableAging);
+    const payables = position(payableAging);
 
     // Cash is the whole posted history of asset_cash accounts. With no posted cash movement the balance is unknown, not zero.
     const hasPostedCash = allTimeCash.inflow !== 0 || allTimeCash.outflow !== 0;
@@ -186,14 +95,7 @@ export async function GET() {
         .lean(),
     ]);
 
-    // Helper for percentage change
-    const calcChange = (curr: number, prev: number) => {
-      if (prev === 0) return curr > 0 ? 100 : 0;
-      return ((curr - prev) / Math.abs(prev)) * 100;
-    };
-
     const currentNetIncome = currentRevenue - currentExpenses;
-    const prevNetIncome = prevRevenue - prevExpenses;
 
     // 5. Additional Financial Matrices
     const workingCapital = receivables.total - payables.total;
@@ -236,52 +138,8 @@ export async function GET() {
       }))
       .sort((a, b) => b.value - a.value);
 
-    // 7. Monthly Performance series (for discrete brick bar chart)
-    const formattedMonthlySeries = (monthlySeries && monthlySeries.length > 0)
-      ? monthlySeries.map((item) => ({
-          // "Jan 2026": the 12-month window spans two years, so the month name alone is ambiguous (A-05).
-          date: `${item.date} ${item.period.slice(0, 4)}`,
-          period: item.period,
-          revenue: item.revenue,
-          expenses: item.expenses,
-          value: item.revenue,
-          net: item.revenue - item.expenses,
-        }))
-      : [];
-
-    // 8. Daily timeline for TradingLineChart
-    const revenueTimeline = (dailyCashSeries && dailyCashSeries.length > 0)
-      ? dailyCashSeries.map((item) => ({
-          date: item.date,
-          value: item.inflow > 0 ? item.inflow : item.net > 0 ? item.net : 0,
-          inflow: item.inflow,
-          outflow: item.outflow,
-          net: item.net,
-        }))
-      : [];
-
     return NextResponse.json({
       summary: {
-        revenue: {
-          current: currentRevenue,
-          previous: prevRevenue,
-          change: calcChange(currentRevenue, prevRevenue),
-        },
-        expenses: {
-          current: currentExpenses,
-          previous: prevExpenses,
-          change: calcChange(currentExpenses, prevExpenses),
-        },
-        netIncome: {
-          current: currentNetIncome,
-          previous: prevNetIncome,
-          change: calcChange(currentNetIncome, prevNetIncome),
-        },
-        cashFlow: {
-          current: currentCashFlow,
-          previous: prevCashFlow,
-          change: calcChange(currentCashFlow, prevCashFlow),
-        },
         accountsReceivable: receivables,
         accountsPayable: payables,
         matrices: {
@@ -297,8 +155,6 @@ export async function GET() {
           effectiveCash,
         },
         expenseBreakdown,
-        monthlyPerformance: formattedMonthlySeries,
-        revenueTimeline,
         recentTransactions: {
           bills: recentBills.map((b: any) => ({
             _id: b._id,

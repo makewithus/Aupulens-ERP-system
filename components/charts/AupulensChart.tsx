@@ -241,6 +241,19 @@ export function AupulensChart(props: AupulensChartProps) {
         </Bar>
       </ComposedChart>
     );
+  } else if (kind === "ageing_bar") {
+    // CH-07: one as-at bucket whose members are the fixed ageing buckets; a bar opens that bucket's list.
+    const bars = keys.map((k) => ({ label: k.name, value: rows[0]?.[k.key] ?? null }));
+    plot = (
+      <ComposedChart data={bars} margin={{ top: 8, right: 12, bottom: 4, left: 4 }} accessibilityLayer>
+        <CartesianGrid stroke={GRID} vertical={false} />
+        <XAxis dataKey="label" {...axis} />
+        <YAxis {...axis} tickFormatter={fmtAxis} tickCount={6} width={64} domain={[(min: number) => Math.min(0, min), "auto"]} />
+        <ReferenceLine y={0} stroke={TEXT} />
+        {tooltip}
+        <Bar dataKey="value" name={list[0]?.label} fill={SERIES_COLORS[0]} isAnimationActive={false} cursor={drillTo ? "pointer" : undefined} onClick={(d: any) => drill(0, d?.label ?? d?.payload?.label)} />
+      </ComposedChart>
+    );
   } else if (kind === "donut" && !narrow && keys.length <= MAX_DONUT_SLICES) {
     const slices = keys.map((k) => ({ name: k.name, value: rows.reduce((a, r) => a + Number(r[k.key] ?? 0), 0), color: k.color }));
     plot = (

@@ -212,7 +212,6 @@ describe("analytics data and labels (Phase 3 Batch 3.1, A-02, A-05)", () => {
   it("finance analytics names its monthly bars for what they are: gross revenue (A-05)", () => {
     const src = read("app/finance/analytics/page.tsx");
     expect(src).not.toMatch(/Monthly Net Revenue/);
-    expect(read("app/api/finance/summary/route.ts")).toMatch(/value: item\.revenue/);
   });
 });
 

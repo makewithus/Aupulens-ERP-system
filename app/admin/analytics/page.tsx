@@ -21,6 +21,10 @@ import {
   buildAdminSalesChartData,
 } from '@/lib/admin/analyticsTransform';
 
+const RevenueOverview = dynamic(
+  () => import('@/components/finance/charts/FinanceCharts').then((m) => m.RevenueOverview),
+  { ssr: false, loading: () => <Skeleton className="h-[480px] w-full rounded-none" /> },
+);
 const AnalyticsExplorerChart = dynamic(
   () => import('@/components/charts/AnalyticsExplorerChart').then((m) => m.AnalyticsExplorerChart),
   { ssr: false, loading: () => <Skeleton className="h-[640px] w-full rounded-none" /> },
@@ -99,14 +103,12 @@ export default function AdminAnalytics() {
     try {
       setIsLoading(true);
       
-      // Fetch summary data for metrics
-      const [financeSummaryRes, salesSummaryRes, inventorySummaryRes] = await Promise.all([
-        fetch('/api/finance/summary').catch(() => null),
+      // Fetch summary data for metrics (finance figures come from the metrics layer, CH-07 / F22)
+      const [salesSummaryRes, inventorySummaryRes] = await Promise.all([
         fetch('/api/sales/summary').catch(() => null),
         fetch('/api/inventory/summary').catch(() => null),
       ]);
 
-      const financeSummary = financeSummaryRes && financeSummaryRes.ok ? await financeSummaryRes.json() : null;
       const salesSummary = salesSummaryRes && salesSummaryRes.ok ? await salesSummaryRes.json() : null;
       const inventorySummary = inventorySummaryRes && inventorySummaryRes.ok ? await inventorySummaryRes.json() : null;
 
@@ -172,9 +174,9 @@ export default function AdminAnalytics() {
       // Process and structure the data strictly with authentic tenant values
       setAnalyticsData({
         finance: {
-          totalRevenue: financeSummary?.summary?.revenue?.current || totalFinanceRevenue || 0,
-          totalExpenses: financeSummary?.summary?.expenses?.current || totalFinanceExpenses || 0,
-          netProfit: financeSummary?.summary?.netIncome?.current || (totalFinanceRevenue - totalFinanceExpenses) || 0,
+          totalRevenue: totalFinanceRevenue,
+          totalExpenses: totalFinanceExpenses,
+          netProfit: totalFinanceRevenue - totalFinanceExpenses,
           chartData: financeChartData,
         },
         sales: {
@@ -301,11 +303,12 @@ export default function AdminAnalytics() {
         };
       case 'overview':
       default:
+        // Revenue is in RevenueOverview (fin.revenue, same metric as Finance home).
         return {
-          primary: analyticsData.finance.totalRevenue,
-          secondary: analyticsData.sales.totalOrders,
-          tertiary: analyticsData.inventory.totalItems,
-          labels: ['Total Revenue', 'Total Orders', 'Total Items']
+          primary: analyticsData.sales.totalOrders,
+          secondary: analyticsData.inventory.totalItems,
+          tertiary: analyticsData.inventory.lowStock,
+          labels: ['Total Orders', 'Total Items', 'Low Stock']
         };
     }
   };
@@ -479,24 +482,24 @@ export default function AdminAnalytics() {
             </p>
           </div>
 
-          <AnalyticsExplorerChart
+          {activeTab === 'overview' ? <RevenueOverview /> : <AnalyticsExplorerChart
             key={activeTab}
             defaultType="area"
             data={explorerData}
             series={
-              activeTab === 'finance' || activeTab === 'overview'
+              activeTab === 'finance'
                 ? [
                     { key: 'revenue', name: 'Revenue', color: '#8AE06C' },
                     { key: 'expenses', name: 'Expenses', color: '#F56868' },
                   ]
                 : undefined
             }
-            primaryMetricKey={activeTab === 'finance' || activeTab === 'overview' ? 'revenue' : undefined}
+            primaryMetricKey={activeTab === 'finance' ? 'revenue' : undefined}
             metricLabel={metrics.labels[0]}
-            currencyPrefix={activeTab === 'finance' || activeTab === 'overview' ? '₹' : ''}
+            currencyPrefix={activeTab === 'finance' ? '₹' : ''}
             loading={isLoading && !analyticsData}
             error={failedCharts[activeTab] ? `Couldn't load ${activeTab} analytics. Try refreshing.` : null}
-          />
+          />}
         </div>
 
         {/* 3 Metric Summary Cards */}
@@ -504,7 +507,7 @@ export default function AdminAnalytics() {
           <Card className="rounded-none border-border bg-card p-6 font-mono">
             <p className="text-[11px] uppercase tracking-wider text-muted-foreground">{metrics.labels[0]}</p>
             <p className="mt-2 text-2xl font-medium tracking-tight text-foreground tabular-nums">
-              {formatValue(metrics.primary, activeTab === 'finance' || activeTab === 'overview')}
+              {formatValue(metrics.primary, activeTab === 'finance')}
             </p>
             <p className="mt-1 text-xs text-muted-foreground">Primary metric throughput</p>
           </Card>

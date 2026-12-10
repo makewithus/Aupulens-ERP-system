@@ -50,28 +50,12 @@ const FinanceHomeCharts = dynamic(
   () => import("@/components/finance/charts/FinanceCharts").then((m) => m.FinanceHomeCharts),
   { ssr: false, loading: () => <Skeleton className="h-[640px] w-full rounded-none" /> },
 );
-
-interface AgingBucket {
-  label: string;
-  amount: number;
-  risk: string;
-}
+const AgeingCharts = dynamic(
+  () => import("@/components/finance/charts/FinanceCharts").then((m) => m.AgeingCharts),
+  { ssr: false, loading: () => <Skeleton className="h-[380px] w-full rounded-none" /> },
+);
 
 interface FinanceSummary {
-  revenue: { current: number; previous: number; change: number };
-  expenses: { current: number; previous: number; change: number };
-  netIncome: { current: number; previous: number; change: number };
-  cashFlow: { current: number; previous: number; change: number };
-  accountsReceivable: {
-    total: number;
-    overdue: number;
-    buckets?: AgingBucket[];
-  };
-  accountsPayable: {
-    total: number;
-    overdue: number;
-    buckets?: AgingBucket[];
-  };
   matrices?: {
     workingCapital: number;
     // null: no data to calculate it from (shown as "No data", never as zero).
@@ -85,21 +69,6 @@ interface FinanceSummary {
     payablesTurnover: number | null;
     effectiveCash: number | null;
   };
-  expenseBreakdown?: Array<{ name: string; value: number }>;
-  monthlyPerformance?: Array<{
-    date: string;
-    revenue: number;
-    expenses: number;
-    value: number;
-    net: number;
-  }>;
-  revenueTimeline?: Array<{
-    date: string;
-    value: number;
-    inflow?: number;
-    outflow?: number;
-    net?: number;
-  }>;
   recentTransactions?: {
     bills: Array<{
       _id: string;
@@ -146,13 +115,6 @@ const STATUS_TONE: Record<string, string> = {
   pending: "border-(--warning)/40 text-(--warning)",
   rejected: "border-(--negative)/40 text-(--negative-text)",
   cancelled: "border-(--negative)/40 text-(--negative-text)",
-};
-
-const RISK_TONE: Record<string, { badge: string; bar: string }> = {
-  low: { badge: "border-(--positive)/40 text-(--positive)", bar: "bg-(--positive)" },
-  medium: { badge: "border-(--warning)/40 text-(--warning)", bar: "bg-(--warning)" },
-  high: { badge: "border-(--accent-purple)/40 text-(--accent-purple)", bar: "bg-(--accent-purple)" },
-  critical: { badge: "border-(--negative)/40 text-(--negative-text)", bar: "bg-(--negative-text)" },
 };
 
 export default function FinanceSummaryPage() {
@@ -409,110 +371,8 @@ export default function FinanceSummaryPage() {
           </div>
         </div>
 
-        {/* ── 6. AGED RECEIVABLES VS AGED PAYABLES RISK BARS ── */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          {/* Accounts Receivable Aging */}
-          <Card className="rounded-none border-border bg-card shadow-none">
-            <CardHeader className="pb-3 border-b border-border flex flex-row items-center justify-between">
-              <div>
-                <CardTitle className="font-sans text-lg tracking-[-0.05em] text-foreground">
-                  Accounts Receivable Aging Risk
-                </CardTitle>
-                <p className="font-mono text-[12px] text-muted-foreground mt-0.5">
-                  Outstanding: {formatCurrency(summary?.accountsReceivable?.total)} · Overdue: {formatCurrency(summary?.accountsReceivable?.overdue)}
-                </p>
-              </div>
-              <Button asChild variant="outline" size="sm">
-                <Link href="/finance/accounting/aged-partner">
-                  Details <ArrowRight className="ml-1 h-3.5 w-3.5" />
-                </Link>
-              </Button>
-            </CardHeader>
-            <CardContent className="p-5 space-y-4">
-              {summary?.accountsReceivable?.buckets && summary.accountsReceivable.buckets.length > 0 ? (
-                summary.accountsReceivable.buckets.map((b, idx) => {
-                  const total = summary?.accountsReceivable?.total || 1;
-                  const pct = total > 0 ? Math.min(100, Math.round((b.amount / total) * 100)) : 0;
-                  const tone = RISK_TONE[b.risk] || RISK_TONE.low;
-                  return (
-                    <div key={idx} className="space-y-1.5 font-mono">
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="text-foreground">{b.label}</span>
-                        <div className="flex items-center gap-2">
-                          <span className="tabular-nums">{formatCurrency(b.amount)}</span>
-                          <Badge variant="outline" className={tone.badge}>
-                            {pct}%
-                          </Badge>
-                        </div>
-                      </div>
-                      <div className="w-full h-1.5 bg-muted">
-                        <div
-                          className={cn("h-full transition-all duration-300", tone.bar)}
-                          style={{ width: `${Math.max(pct, b.amount > 0 ? 3 : 0)}%` }}
-                        />
-                      </div>
-                    </div>
-                  );
-                })
-              ) : (
-                <div className="text-center py-6 text-xs text-muted-foreground">
-                  No receivable aging records available
-                </div>
-              )}
-            </CardContent>
-          </Card>
-
-          {/* Accounts Payable Aging */}
-          <Card className="rounded-none border-border bg-card shadow-none">
-            <CardHeader className="pb-3 border-b border-border flex flex-row items-center justify-between">
-              <div>
-                <CardTitle className="font-sans text-lg tracking-[-0.05em] text-foreground">
-                  Accounts Payable Maturity Schedule
-                </CardTitle>
-                <p className="font-mono text-[12px] text-muted-foreground mt-0.5">
-                  Obligations: {formatCurrency(summary?.accountsPayable?.total)} · Overdue: {formatCurrency(summary?.accountsPayable?.overdue)}
-                </p>
-              </div>
-              <Button asChild variant="outline" size="sm">
-                <Link href="/finance/payables">
-                  Details <ArrowRight className="ml-1 h-3.5 w-3.5" />
-                </Link>
-              </Button>
-            </CardHeader>
-            <CardContent className="p-5 space-y-4">
-              {summary?.accountsPayable?.buckets && summary.accountsPayable.buckets.length > 0 ? (
-                summary.accountsPayable.buckets.map((b, idx) => {
-                  const total = summary?.accountsPayable?.total || 1;
-                  const pct = total > 0 ? Math.min(100, Math.round((b.amount / total) * 100)) : 0;
-                  const tone = RISK_TONE[b.risk] || RISK_TONE.critical;
-                  return (
-                    <div key={idx} className="space-y-1.5 font-mono">
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="text-foreground">{b.label}</span>
-                        <div className="flex items-center gap-2">
-                          <span className="tabular-nums">{formatCurrency(b.amount)}</span>
-                          <Badge variant="outline" className={tone.badge}>
-                            {pct}%
-                          </Badge>
-                        </div>
-                      </div>
-                      <div className="w-full h-1.5 bg-muted">
-                        <div
-                          className={cn("h-full transition-all duration-300", tone.bar)}
-                          style={{ width: `${Math.max(pct, b.amount > 0 ? 3 : 0)}%` }}
-                        />
-                      </div>
-                    </div>
-                  );
-                })
-              ) : (
-                <div className="text-center py-6 text-xs text-muted-foreground">
-                  No payable aging records available
-                </div>
-              )}
-            </CardContent>
-          </Card>
-        </div>
+        {/* ── 6. AR / AP AGEING (CH-07): subledger open items, tied to the control accounts ── */}
+        <AgeingCharts />
 
         {/* ── 7. RECENT OPERATIONAL DOCUMENTS & TRANSACTIONS (UI Kit Table Pattern) ── */}
         {!isLoading && summary && summary.recentTransactions && (
