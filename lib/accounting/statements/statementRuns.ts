@@ -241,7 +241,7 @@ export async function generateStatementRun(input: { tenantId: string; layoutId: 
     roundingLog,
     validations,
     valuesHash,
-    status: "DRAFT",
+    status: validations.some((v) => v.status === "fail") ? "FAILED" : "DRAFT",
     createdBy: userId,
   });
   return doc.toObject();
@@ -266,6 +266,7 @@ export async function listStatementRuns(tenantId: string) {
 export async function finalizeStatementRun(input: { tenantId: string; runId: string; userId: string }) {
   const run = await getStatementRun(input.tenantId, input.runId);
   if (run.status === "FINAL") throw new Schedule3Error("ALREADY_FINAL", 409, "This statement run is already FINAL.");
+  // AC-GT-D-03: a FAILED run is never finalised; the failed checks are named below.
   const failed = run.validations.filter((v) => v.status === "fail").map((v) => v.id);
   if (failed.length) throw new Schedule3Error("VALIDATION_FAILED", 422, `Fix ${failed.join(", ")} and generate again before marking FINAL.`);
   const blocking = run.validations.filter((v) => v.blocksFinal).map((v) => v.id);

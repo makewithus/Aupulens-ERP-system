@@ -67,7 +67,8 @@ export interface IStatementRun extends Document {
   roundingLog: Array<{ templateId: string; column?: "previous"; totalLineId: string; leafLineId: string; adjustmentUnits: number }>;
   validations: RunValidation[];
   valuesHash: string;
-  status: "DRAFT" | "FINAL";
+  /** FAILED (AC-GT-D-03, spec VALIDATION_FAILED): a validation failed at generation; it can never be FINAL. */
+  status: "DRAFT" | "FAILED" | "FINAL";
   createdBy: string;
   finalizedBy?: string | null;
   finalizedAt?: Date | null;
@@ -95,7 +96,7 @@ const StatementRunSchema = new Schema<IStatementRun>(
     roundingLog: { type: Schema.Types.Mixed, default: [] },
     validations: { type: Schema.Types.Mixed, default: [] },
     valuesHash: { type: String, required: true },
-    status: { type: String, enum: ["DRAFT", "FINAL"], required: true, default: "DRAFT" },
+    status: { type: String, enum: ["DRAFT", "FAILED", "FINAL"], required: true, default: "DRAFT" },
     createdBy: { type: String, required: true },
     finalizedBy: { type: String, default: null },
     finalizedAt: { type: Date, default: null },

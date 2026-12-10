@@ -29,6 +29,7 @@ import { GET as traceGET } from "@/app/api/v1/statement-runs/[id]/lines/[lineId]
 const run = process.env.QA_RUN_DB_TESTS === "1";
 const TENANTS = ["t-s3-runs-flag", "t-s3-runs-legacy"];
 const T_PY = "t-s3-runs-py";
+const T_X = "t-s3-runs-unmapped";
 const A = new mongoose.Types.ObjectId().toString();
 const B = new mongoose.Types.ObjectId().toString();
 const PERIOD = { from: "2026-04-01", to: "2026-09-30" };
@@ -38,11 +39,11 @@ const line = (r: any, id: string) => r.statements.flatMap((s: any) => s.lines).f
 const v = (r: any, id: string) => r.validations.find((x: any) => x.id === id)?.status;
 
 async function clean() {
-  const q = { tenantId: { $in: [...TENANTS, T_PY] } };
+  const q = { tenantId: { $in: [...TENANTS, T_PY, T_X] } };
   await Promise.all([
     Account.deleteMany(q), AccountRole.deleteMany(q), AccountingSettings.deleteMany(q), Counter.deleteMany(q), JournalEntry.deleteMany(q),
     JournalLine.deleteMany(q), LedgerBalance.deleteMany(q), MappingVersion.deleteMany(q), StatementRun.deleteMany(q),
-    Organization.deleteMany({ subdomain: { $in: [...TENANTS, T_PY] } }),
+    Organization.deleteMany({ subdomain: { $in: [...TENANTS, T_PY, T_X] } }),
   ]);
 }
 
@@ -185,6 +186,17 @@ describe.skipIf(!run)("statement_runs", () => {
     await expect(finalizeStatementRun({ tenantId: T, runId: String(flagged._id), userId: A })).rejects.toMatchObject({ code: "VALIDATION_BLOCKS_FINAL" });
     const explained = await generateStatementRun({ tenantId: T, layoutId: "IN-S3-DIV2", ...PERIOD, facts: { explanations: { [asset]: "Refund due from vendor, booked in error; reversal in April" } }, userId: A });
     expect(v(explained, "COA-AD-V04")).toBe("pass");
+  });
+
+  it("AC-GT-D-03: one unmapped account with 9.40 makes the run FAILED and finalise is refused", async () => {
+    const f = await seed(T_X, false);
+    const { insertedId } = await Account.collection.insertOne({ tenantId: T_X, code: "000017", accountCode: "000017", name: "Qzx", accountName: "Qzx", status: "active", isActive: true });
+    await f.post("2026-07-05T06:00:00Z", String(insertedId), f.bank, 9.4);
+    const r = await generateStatementRun({ tenantId: T_X, layoutId: "IN-S3-DIV2", ...PERIOD, userId: A });
+    expect(r.validations.find((x) => x.id === "S3-V-001")).toMatchObject({ status: "fail", accountIds: [String(insertedId)] });
+    expect(line(r, "BS.X").amountMinor).toBe(940);
+    expect(r.status).toBe("FAILED");
+    await expect(finalizeStatementRun({ tenantId: T_X, runId: String(r._id), userId: A })).rejects.toMatchObject({ code: "VALIDATION_FAILED" });
   });
 
   it("§62.1.7 comparatives: previous year under the run's mapping, with a reclassification note", async () => {
