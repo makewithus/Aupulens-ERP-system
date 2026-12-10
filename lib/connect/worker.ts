@@ -5,10 +5,10 @@
  * event) and never commits an event twice (AC-INT-03a). A failure retries with exponential backoff; the 10th
  * failure marks the event dead and raises a PlatformAlert for a person; replay puts it back (AC-INT-03b).
  *
- * The default processor re-reads the stored body, finds the event by its dedupe key and normalizes it.
- * INT-04 adds canonical_events and posting to it (idempotent by object key); until then a normalized event is
- * marked `normalized` (or `ignored` when it has no canonical meaning) and posts nothing. Paused connections
- * are deferred, never processed (the kill switch). Server only.
+ * The default processor re-reads the stored body, finds the event by its dedupe key, normalizes it and hands
+ * the canonical events to the INT-04 posting bridge (`postEvents.ts`: canonical_events by object key, journal,
+ * lease check before commit), which says posted, parked or normalized; no canonical meaning → `ignored`.
+ * Paused connections are deferred, never processed (the kill switch). Server only.
  */
 import crypto from "node:crypto";
 import RawEvent, { type IRawEvent, type RawEventStatus } from "@/models/shared/RawEvent";
@@ -20,6 +20,7 @@ import { canonicalEventProblems } from "./canonical";
 import { getConnectConnector } from "./connectors";
 import { bodyStore } from "./bodyStore";
 import { toProviderObject } from "./sdk";
+import { postCanonicalEvents, type PostingConnection } from "./postEvents";
 
 export const MAX_ATTEMPTS = 10;
 export const DEFAULT_LEASE_MS = 5 * 60_000;
@@ -29,7 +30,7 @@ export const backoffMs = (attempts: number) => Math.min(60_000 * 2 ** Math.max(0
 
 export type LeasedEvent = IRawEvent & { _id: unknown };
 export type ProcessOutcome = { status: Extract<RawEventStatus, "normalized" | "ignored" | "posted" | "parked">; canonicalIds?: string[] } | { deferUntil: Date };
-export type Processor = (ev: LeasedEvent) => Promise<ProcessOutcome>;
+export type Processor = (ev: LeasedEvent, ctx: { owner: string }) => Promise<ProcessOutcome>;
 
 const QUEUED: RawEventStatus[] = ["received", "failed"];
 const REPLAYABLE: RawEventStatus[] = ["dead", "failed", "parked", "ignored"];
@@ -50,8 +51,8 @@ export async function finishEvent(id: unknown, owner: string, set: Record<string
   return res.modifiedCount === 1;
 }
 
-export const normalizeRawEvent: Processor = async (ev) => {
-  const conn = await Connection.findOne({ _id: ev.connectionId, tenantId: ev.tenantId }, "mode entityId").lean<{ mode: string; entityId: string }>();
+export const normalizeRawEvent: Processor = async (ev, ctx) => {
+  const conn = await Connection.findOne({ _id: ev.connectionId, tenantId: ev.tenantId }, "tenantId mode entityId cutoverAt settings").lean<PostingConnection & { entityId: string }>();
   if (!conn) throw new Error("The connection was deleted.");
   if (conn.mode === "paused") return { deferUntil: new Date(Date.now() + PAUSED_RECHECK_MS) };
   const connector = getConnectConnector(ev.provider);
@@ -63,8 +64,8 @@ export const normalizeRawEvent: Processor = async (ev) => {
   const canonical = obj ? connector.normalize(obj, { tenantId: ev.tenantId, entityId: conn.entityId, connectionId: String(ev.connectionId) }) : [];
   const problems = canonical.flatMap(canonicalEventProblems);
   if (problems.length) throw new Error(`Invalid canonical event: ${problems.join("; ")}`);
-  // INT-04: persist canonical events (idempotency key by object) and post through the engine here.
-  return { status: canonical.length ? "normalized" : "ignored" };
+  if (!canonical.length) return { status: "ignored" };
+  return postCanonicalEvents({ rawEventId: ev._id, owner: ctx?.owner, conn, events: canonical });
 };
 
 export type WorkerSummary = { claimed: number; done: number; retried: number; dead: number; deferred: number; lostLeases: number };
@@ -83,7 +84,7 @@ export async function runConnectWorker(opts: { owner?: string; limit?: number; b
     let set: Record<string, unknown>;
     let died = false;
     try {
-      const out = await process(ev);
+      const out = await process(ev, { owner });
       if ("deferUntil" in out) {
         set = { nextAttemptAt: out.deferUntil };
         s.deferred += 1;

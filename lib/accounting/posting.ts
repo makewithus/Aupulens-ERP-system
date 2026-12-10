@@ -87,6 +87,10 @@ export type JournalPostingInput = {
   payrollRunId?: string | mongoose.Types.ObjectId;
   /** ACC-15: set only by lib/accounting/yearEndClose.ts on the closing journal of that fiscal year ("2025-26"). */
   closingOfFY?: string;
+  /** INT-04: set only by lib/connect/postEvents.ts (AC-INT-04b). */
+  rawEventId?: string | mongoose.Types.ObjectId;
+  providerObjectId?: string;
+  ruleVersion?: number;
 };
 
 export type CreateJournalOptions = {
@@ -613,4 +617,34 @@ export async function markJournalsPosted(tenantId: string, ids: unknown[]) {
       ledgerUpdatedAt: new Date(),
     });
   }
+}
+
+/**
+ * INT-04: posts the mirror of a posted journal and marks the original reversed (the same shape as the opening
+ * and year-end reversals). Returns null when it is already reversed. Pass `tx` so the reversal and the mark
+ * commit together; the conditional mark makes a concurrent second reversal abort.
+ */
+export async function reverseJournal(
+  tenantId: string,
+  journalId: unknown,
+  opts: { date: Date; ref: string; createdBy?: string; extra?: Pick<JournalPostingInput, "rawEventId" | "providerObjectId" | "ruleVersion"> },
+  tx: PostingTx | null = null,
+) {
+  const session = tx?.session ?? null;
+  const orig = await JournalEntry.findOne({ _id: journalId, tenantId, status: DOCUMENT_STATUS.POSTED }).session(session).lean<any>();
+  if (!orig) throw new Error(`Journal ${String(journalId)} is not a posted journal of this workspace.`);
+  if (orig.isReversed) return null;
+  const reversal = await createPostedJournalEntry({
+    tenantId,
+    voucherType: orig.voucherType ?? "journal",
+    origin: orig.origin,
+    reversedEntryId: orig._id,
+    header: { date: opts.date, journalType: orig.header.journalType, ref: opts.ref },
+    lineIds: orig.lineIds.map((l: any) => ({ accountId: l.accountId, ...(l.partnerId ? { partnerId: l.partnerId } : {}), label: `Reverse: ${l.label ?? ""}`, debit: l.credit, credit: l.debit })),
+    ...(opts.createdBy && mongoose.isValidObjectId(opts.createdBy) ? { createdBy: opts.createdBy } : {}),
+    ...opts.extra,
+  }, tx, { emitEvent: false });
+  const marked = await JournalEntry.updateOne({ _id: orig._id, tenantId, isReversed: { $ne: true } }, { $set: { isReversed: true, reversalEntryId: reversal._id } }, { session });
+  if (marked.modifiedCount !== 1) throw new Error(`Journal ${orig.header.name} was reversed concurrently.`);
+  return reversal;
 }

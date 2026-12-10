@@ -46,6 +46,10 @@ export interface IJournalEntry extends Document {
   origin?: string; // module that wrote the journal (registry SourceModule)
   payrollRunId?: mongoose.Types.ObjectId; // §67.10 D2: the Payroll run a payroll journal posts
   closingOfFY?: string; // ACC-15: the fiscal year ("2025-26") this journal closes; set only by lib/accounting/yearEndClose.ts
+  // INT-04 (AC-INT-04b): a Connect journal's raw event, provider object and posting-rule version; set only by lib/connect/postEvents.ts
+  rawEventId?: mongoose.Types.ObjectId;
+  providerObjectId?: string;
+  ruleVersion?: number;
   guard?: { mode: string; status: string; rules: string[]; checkedAt: Date };
   ruleFlags?: Array<{
     rule: string;
@@ -113,6 +117,9 @@ const JournalEntrySchema = new Schema<IJournalEntry>(
     origin: { type: String },
     payrollRunId: { type: Schema.Types.ObjectId, ref: "Payroll" },
     closingOfFY: { type: String },
+    rawEventId: { type: Schema.Types.ObjectId, ref: "RawEvent" },
+    providerObjectId: { type: String },
+    ruleVersion: { type: Number },
     guard: {
       mode: { type: String },
       status: { type: String },

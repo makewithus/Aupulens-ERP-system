@@ -1,0 +1,71 @@
+{
+  "name": "order.paid carrying its payment: the same payment.captured as the payment's own event (AC-INT-04a posts it once)",
+  "source": "Shape from the provider's public webhook documentation (synthetic ids and amounts; not a live recording)",
+  "delivery": {
+    "headers": {
+      "x-razorpay-event-id": "KfQkJm2d3Bv7Zy",
+      "content-type": "application/json"
+    },
+    "body": {
+      "entity": "event",
+      "account_id": "acc_FIXTURE01",
+      "event": "order.paid",
+      "contains": [
+        "payment",
+        "order"
+      ],
+      "payload": {
+        "payment": {
+          "entity": {
+            "id": "pay_FIXTURE0001",
+            "entity": "payment",
+            "amount": 118000,
+            "currency": "INR",
+            "status": "captured",
+            "order_id": "order_FIXTURE01",
+            "invoice_id": null,
+            "method": "upi",
+            "fee": 2360,
+            "tax": 360,
+            "email": "buyer@example.com",
+            "contact": "+919000000000",
+            "created_at": 1765350000
+          }
+        },
+        "order": {
+          "entity": {
+            "id": "order_FIXTURE01",
+            "entity": "order",
+            "amount": 118000,
+            "status": "paid"
+          }
+        }
+      },
+      "created_at": 1765350006
+    }
+  },
+  "expected": [
+    {
+      "type": "payment.captured",
+      "tenantId": "t-fixture",
+      "entityId": "t-fixture",
+      "connectionId": "c-fixture",
+      "source": {
+        "provider": "razorpay",
+        "objectType": "payment",
+        "objectId": "pay_FIXTURE0001",
+        "eventId": "KfQkJm2d3Bv7Zy"
+      },
+      "occurredAt": "2025-12-10T07:00:00.000Z",
+      "amountMinor": 118000,
+      "currency": "INR",
+      "fields": {
+        "orderId": "order_FIXTURE01",
+        "invoiceId": null,
+        "method": "upi",
+        "feeMinor": 2360,
+        "taxMinor": 360
+      }
+    }
+  ]
+}

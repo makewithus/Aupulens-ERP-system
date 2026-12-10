@@ -60,7 +60,7 @@ describe.skipIf(!run)("Connect worker (INT-03)", () => {
     const killed = a[2] as LeasedEvent;
     const count: Processor = async (ev) => {
       committed.set(String(ev._id), (committed.get(String(ev._id)) ?? 0) + 1);
-      return ok(ev);
+      return ok(ev, { owner: "B" });
     };
     // Worker B before A's lease expires: takes the two untouched events, not A's.
     expect(await runConnectWorker({ owner: "B", now: at(1_000), leaseMs: LEASE, process: count })).toMatchObject({ claimed: 2, done: 2 });
@@ -127,7 +127,8 @@ describe.skipIf(!run)("Connect worker (INT-03)", () => {
     const [captured] = await rawEvents(1, { bodyRef, headers, dedupeKey: "evt:evt_W1", objectId: "pay_W1" });
     const [wrongKey] = await rawEvents(1, { bodyRef, headers, dedupeKey: "evt:not-in-body" });
     await runConnectWorker({ owner: "W", process: normalizeRawEvent });
-    expect((await RawEvent.findById(captured).lean())!.status).toBe("normalized");
+    // INT-04: a test connection without accounts parks the payment instead of posting it.
+    expect((await RawEvent.findById(captured).lean())!.status).toBe("parked");
     expect((await RawEvent.findById(wrongKey).lean())).toMatchObject({ status: "failed", attempts: 1, lastError: expect.stringMatching(/dedupe key/) });
 
     const c = (await Connection.findById(conn))!;
