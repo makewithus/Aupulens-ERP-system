@@ -74,7 +74,7 @@ export function toClientView(job: IIntegration, baseUrl: string) {
     credentialsSet,
     hasWebhook: !!connector?.webhook,
     webhookUrl: connector?.webhook
-      ? `${baseUrl}/api/public/integrations/webhooks/${job._id}/${job.webhookToken}`
+      ? `${baseUrl}/api/public/connect/webhooks/${job._id}/${job.webhookToken}`
       : null,
     lastTestAt: job.lastTestAt,
     lastEventAt: job.lastEventAt,

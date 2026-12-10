@@ -73,6 +73,14 @@ describe("verifyWebhookSignature — stripe", () => {
     const forged = `t=${t},v1=${crypto.randomBytes(32).toString("hex")}`;
     expect(verifyWebhookSignature("stripe", BODY, forged, SECRET).valid).toBe(false);
   });
+  it("accepts a header with two v1 values (secret rotation) whichever one matches (I-04)", () => {
+    const t = Math.floor(Date.now() / 1000);
+    const mine = signForScheme("stripe", BODY, SECRET, t).split(",v1=")[1];
+    const other = crypto.randomBytes(32).toString("hex");
+    expect(verifyWebhookSignature("stripe", BODY, `t=${t},v1=${mine},v1=${other}`, SECRET).valid).toBe(true);
+    expect(verifyWebhookSignature("stripe", BODY, `t=${t},v1=${other},v1=${mine}`, SECRET).valid).toBe(true);
+    expect(verifyWebhookSignature("stripe", BODY, `t=${t},v0=${mine},v1=${other}`, SECRET).valid).toBe(false);
+  });
 });
 
 describe("digestPayload", () => {

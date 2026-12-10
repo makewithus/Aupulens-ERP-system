@@ -66,19 +66,18 @@ export function verifyWebhookSignature(
     }
 
     case "stripe": {
-      // Header format: "t=<unix>,v1=<hex>[,v1=<hex>...]"
-      const parts = Object.fromEntries(
-        header.split(",").map((kv) => {
-          const [k, ...rest] = kv.split("=");
-          return [k.trim(), rest.join("=").trim()];
-        }),
-      );
-      const t = parts["t"];
-      const v1 = parts["v1"];
-      if (!t || !v1) return { valid: false, reason: "Malformed Stripe signature header" };
+      // Header format: "t=<unix>,v1=<hex>[,v1=<hex>...]". During secret rotation Stripe sends one v1 per
+      // active secret, so every v1 is checked (§64.2 I-04: keeping only one rejected valid events).
+      const parts = header.split(",").map((kv) => {
+        const [k, ...rest] = kv.split("=");
+        return [k.trim(), rest.join("=").trim()] as const;
+      });
+      const t = parts.find(([k]) => k === "t")?.[1];
+      const v1s = parts.filter(([k, v]) => k === "v1" && v).map(([, v]) => v);
+      if (!t || !v1s.length) return { valid: false, reason: "Malformed Stripe signature header" };
       const signedPayload = `${t}.${rawBody}`;
       const expected = crypto.createHmac("sha256", secret).update(signedPayload).digest("hex");
-      if (!safeEqual(expected, v1)) return { valid: false, reason: "Signature mismatch" };
+      if (!v1s.some((v1) => safeEqual(expected, v1))) return { valid: false, reason: "Signature mismatch" };
       // Reject events older than 5 minutes (replay protection).
       const ageSec = Math.abs(Date.now() / 1000 - Number(t));
       if (Number.isNaN(ageSec) || ageSec > 300) return { valid: false, reason: "Timestamp outside tolerance" };
