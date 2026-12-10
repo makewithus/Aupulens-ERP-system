@@ -1,0 +1,84 @@
+import mongoose, { Schema, Document, Model } from "mongoose";
+
+/**
+ * §62.5.1 `statement_runs` (D17(4)(5)): a generated Schedule III statement set (balance sheet and
+ * profit and loss) for a tenant, period and layout, with the template, mapping and pack versions,
+ * the ledger revision it read, exact paise and presented values per line, lineage (accounts per
+ * leaf), rounding log and validation results. DRAFT on demand; FINAL only by a person.
+ */
+export const STATEMENT_RUN_UNITS = ["rupees", "hundreds", "thousands", "lakhs", "crores"] as const;
+export type StatementRunUnit = (typeof STATEMENT_RUN_UNITS)[number];
+
+export type RunLine = {
+  lineId: string;
+  label: string;
+  parent: string | null;
+  level: number;
+  kind: string;
+  formula?: string;
+  memo?: boolean;
+  amountMinor: number | null;
+  presented: number | null;
+  accounts?: Array<{ accountId: string; code: string; name: string; classId: string | null; amountMinor: number }>;
+};
+export type RunValidation = { id: string; status: "pass" | "fail" | "warn"; message: string; accountIds?: string[] };
+
+export interface IStatementRun extends Document {
+  tenantId: string;
+  entityId: string;
+  layoutId: string;
+  period: { from: string; to: string };
+  packId: string;
+  packVersion: number;
+  accountingStandard: string;
+  statutory: boolean;
+  templates: Array<{ templateId: string; version: number }>;
+  mappingVersion: number;
+  unit: StatementRunUnit;
+  ledgerRevision: string;
+  source: string;
+  statements: Array<{ templateId: string; statement: "BS" | "PL"; lines: RunLine[] }>;
+  roundingLog: Array<{ templateId: string; totalLineId: string; leafLineId: string; adjustmentUnits: number }>;
+  validations: RunValidation[];
+  valuesHash: string;
+  status: "DRAFT" | "FINAL";
+  createdBy: string;
+  finalizedBy?: string | null;
+  finalizedAt?: Date | null;
+  createdAt: Date;
+}
+
+const StatementRunSchema = new Schema<IStatementRun>(
+  {
+    tenantId: { type: String, required: true },
+    entityId: { type: String, required: true },
+    layoutId: { type: String, required: true },
+    period: { from: { type: String, required: true }, to: { type: String, required: true } },
+    packId: { type: String, required: true },
+    packVersion: { type: Number, required: true },
+    accountingStandard: { type: String, required: true },
+    statutory: { type: Boolean, required: true },
+    templates: { type: [{ _id: false, templateId: String, version: Number }], required: true },
+    mappingVersion: { type: Number, required: true, min: 0 },
+    unit: { type: String, enum: STATEMENT_RUN_UNITS, required: true },
+    ledgerRevision: { type: String, required: true },
+    source: { type: String, required: true },
+    statements: { type: Schema.Types.Mixed, required: true },
+    roundingLog: { type: Schema.Types.Mixed, default: [] },
+    validations: { type: Schema.Types.Mixed, default: [] },
+    valuesHash: { type: String, required: true },
+    status: { type: String, enum: ["DRAFT", "FINAL"], required: true, default: "DRAFT" },
+    createdBy: { type: String, required: true },
+    finalizedBy: { type: String, default: null },
+    finalizedAt: { type: Date, default: null },
+  },
+  { timestamps: true, collection: "statement_runs" },
+);
+
+StatementRunSchema.index({ tenantId: 1, entityId: 1, "period.to": -1, "period.from": 1, layoutId: 1 });
+
+const StatementRun: Model<IStatementRun> =
+  (mongoose.models.StatementRun as Model<IStatementRun>) ||
+  mongoose.model<IStatementRun>("StatementRun", StatementRunSchema);
+
+export default StatementRun;

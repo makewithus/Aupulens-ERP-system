@@ -122,6 +122,20 @@ export function evalFormula(formula: string, lines: TemplateLine[], amount: (lin
   return total;
 }
 
+/** Leaf amounts plus every SUBTOTAL/TOTAL evaluated from them (formulas may reference earlier or later lines). */
+export function computeFormulas(lines: TemplateLine[], leafAmounts: ReadonlyMap<string, number>): Map<string, number> {
+  const amounts = new Map(leafAmounts);
+  const formulaLines = lines.filter((l) => l.formula);
+  for (let pass = 0; pass <= formulaLines.length; pass++) {
+    for (const l of formulaLines) {
+      if (amounts.has(l.line_id)) continue;
+      const refs = [...l.formula!.matchAll(/sum\(([^)]+)\)|([A-Z0-9.]+)/g)].flatMap((m) => (m[1] ? sumMembers(lines, m[1]).map((x) => x.line_id) : [m[2]]));
+      if (refs.every((r) => amounts.has(r))) amounts.set(l.line_id, evalFormula(l.formula!, lines, (id) => amounts.get(id)!) + 0);
+    }
+  }
+  return amounts;
+}
+
 /**
  * Fill a template. `balances` are debit-positive paise per account for the statement's basis
  * (BS: closing; P&L: movement in the period). `overrides` maps accountId → LEAF line_id.
@@ -155,21 +169,11 @@ export function fillTemplate(input: {
     byLeaf.set(leaf, list);
   }
 
-  const amounts = new Map<string, number>();
+  const leafAmounts = new Map<string, number>();
   for (const l of template.lines) {
-    if (l.kind === "LEAF") amounts.set(l.line_id, (byLeaf.get(l.line_id) ?? []).reduce((s, a) => s + a.amountMinor, 0));
+    if (l.kind === "LEAF") leafAmounts.set(l.line_id, (byLeaf.get(l.line_id) ?? []).reduce((s, a) => s + a.amountMinor, 0));
   }
-  // Formulas reference earlier lines or sum() over children; evaluate until every one is known.
-  const formulaLines = template.lines.filter((l) => l.formula);
-  for (let pass = 0; pass < formulaLines.length && amounts.size < template.lines.length; pass++) {
-    for (const l of formulaLines) {
-      if (amounts.has(l.line_id)) continue;
-      const refs = [...l.formula!.matchAll(/sum\(([^)]+)\)|([A-Z0-9.]+)/g)].flatMap((m) =>
-        m[1] ? sumMembers(template.lines, m[1]).map((x) => x.line_id) : [m[2]],
-      );
-      if (refs.every((r) => amounts.has(r))) amounts.set(l.line_id, evalFormula(l.formula!, template.lines, (id) => amounts.get(id)!) + 0);
-    }
-  }
+  const amounts = computeFormulas(template.lines, leafAmounts);
 
   return {
     lines: template.lines.map((l) => ({

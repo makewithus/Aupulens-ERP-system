@@ -1,0 +1,152 @@
+/** §62.5 statement_runs (D17(4)(5)(6)): DRAFT on demand, S3-V-001/002/005, lineage + trace, identical regeneration, FINAL by a person. */
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import mongoose from "mongoose";
+
+vi.mock("@/auth", () => ({ auth: vi.fn() }));
+vi.mock("@/lib/aiRuntime/runtime/safeEmit", () => ({ safeEmitEvent: vi.fn() }));
+
+import { auth } from "@/auth";
+import connectDB from "@/lib/db";
+import Account from "@/models/finance/Account";
+import AccountRole from "@/models/finance/AccountRole";
+import AccountingSettings from "@/models/finance/AccountingSettings";
+import Counter from "@/models/shared/Counter";
+import JournalEntry from "@/models/finance/JournalEntry";
+import JournalLine from "@/models/finance/JournalLine";
+import LedgerBalance from "@/models/finance/LedgerBalance";
+import MappingVersion from "@/models/finance/MappingVersion";
+import StatementRun from "@/models/finance/StatementRun";
+import Organization from "@/models/admin/Organization";
+import { applyStartingChart, inStartingChart } from "@/lib/accounting/startingChart";
+import { createPostedJournalEntry } from "@/lib/accounting/posting";
+import { buildStatement } from "@/lib/accounting/statements/engine";
+import { decideMappingVersion, proposeMappingChange } from "@/lib/accounting/statements/mappingVersions";
+import { finalizeStatementRun, generateStatementRun, traceStatementLine } from "@/lib/accounting/statements/statementRuns";
+import { POST as generatePOST } from "@/app/api/v1/statement-runs/route";
+import { POST as finalizePOST } from "@/app/api/v1/statement-runs/[id]/finalize/route";
+import { GET as traceGET } from "@/app/api/v1/statement-runs/[id]/lines/[lineId]/trace/route";
+
+const run = process.env.QA_RUN_DB_TESTS === "1";
+const TENANTS = ["t-s3-runs-flag", "t-s3-runs-legacy"];
+const A = new mongoose.Types.ObjectId().toString();
+const B = new mongoose.Types.ObjectId().toString();
+const PERIOD = { from: "2026-04-01", to: "2026-09-30" };
+
+const json = (body: unknown) => new Request("http://t/x", { method: "POST", body: JSON.stringify(body), headers: { "Content-Type": "application/json" } }) as never;
+const line = (r: any, id: string) => r.statements.flatMap((s: any) => s.lines).find((l: any) => l.lineId === id);
+const v = (r: any, id: string) => r.validations.find((x: any) => x.id === id)?.status;
+
+async function clean() {
+  const q = { tenantId: { $in: TENANTS } };
+  await Promise.all([
+    Account.deleteMany(q), AccountRole.deleteMany(q), AccountingSettings.deleteMany(q), Counter.deleteMany(q), JournalEntry.deleteMany(q),
+    JournalLine.deleteMany(q), LedgerBalance.deleteMany(q), MappingVersion.deleteMany(q), StatementRun.deleteMany(q),
+    Organization.deleteMany({ subdomain: { $in: TENANTS } }),
+  ]);
+}
+
+async function seed(T: string, flagged: boolean) {
+  await Organization.create({ name: T, subdomain: T, ownerUserId: A, settings: flagged ? { ledger: { v2: { reports: true } } } : {} });
+  await applyStartingChart({ tenantId: T, createdBy: A, rows: inStartingChart(["trading"]) });
+  const id = async (c: string) => String((await Account.findOne({ tenantId: T, accountClass: c }).lean<any>())._id);
+  const a = { bank: await id("bank"), borrowing: await id("borrowing"), revenue: await id("revenue"), expense: await id("other_expense") };
+  const post = (date: string, dr: string, cr: string, amount: number) => createPostedJournalEntry({
+    tenantId: T, origin: "manual", voucherType: "journal", createdBy: A,
+    header: { journalType: "general", date: new Date(date) },
+    lineIds: [{ accountId: dr, debit: amount, credit: 0 }, { accountId: cr, debit: 0, credit: amount }],
+  } as any, null, { emitEvent: false });
+  await post("2026-04-10T06:00:00Z", a.bank, a.borrowing, 25_000);
+  await post("2026-05-10T06:00:00Z", a.bank, a.revenue, 1_000.5);
+  await post("2026-06-10T06:00:00Z", a.expense, a.bank, 333.33);
+  return { ...a, post };
+}
+
+describe.skipIf(!run)("statement_runs", () => {
+  const fixtures: Record<string, Awaited<ReturnType<typeof seed>>> = {};
+
+  beforeAll(async () => {
+    await connectDB();
+    expect(mongoose.connection.name).toMatch(/^aupulens_test_/);
+    await Promise.all([StatementRun.init(), MappingVersion.init()]);
+    await clean();
+    fixtures[TENANTS[0]] = await seed(TENANTS[0], true);
+    fixtures[TENANTS[1]] = await seed(TENANTS[1], false);
+  }, 180_000);
+
+  afterAll(clean);
+
+  it.each(TENANTS)("%s: Division II run fills the template, passes S3-V-001/002/005 and matches the ACC-12 engine", async (T) => {
+    const r = await generateStatementRun({ tenantId: T, layoutId: "IN-S3-DIV2", ...PERIOD, userId: A });
+    expect(r).toMatchObject({ status: "DRAFT", unit: "lakhs", mappingVersion: 0, packId: "IN", statutory: true, templates: [{ templateId: "IN-S3-DIV2-BS", version: 1 }, { templateId: "IN-S3-DIV2-PL", version: 1 }] });
+    expect(["S3-V-001", "S3-V-002", "S3-V-005"].map((id) => v(r, id))).toEqual(["pass", "pass", "pass"]);
+    expect(line(r, "BS.A.T").amountMinor).toBe(2_566_717);
+    expect(line(r, "BS.EL.T").amountMinor).toBe(2_566_717);
+    expect(line(r, "BS.L1.a").amountMinor).toBe(2_500_000);
+    expect(line(r, "BS.E1.b").amountMinor).toBe(66_717);
+    expect(line(r, "PL.XIII").amountMinor).toBe(66_717);
+    expect(line(r, "BS.A.T").presented).toBe(0.26);
+    expect(line(r, "BS.EL.T").presented).toBe(0.26);
+
+    const acc12 = await buildStatement({ tenantId: T, type: "bs", from: PERIOD.from, to: PERIOD.to });
+    expect(acc12.rows.find((x) => x.id === "bs.total_assets")!.cells[0].amountMinor).toBe(line(r, "BS.A.T").amountMinor);
+
+    const again = await generateStatementRun({ tenantId: T, layoutId: "IN-S3-DIV2", ...PERIOD, userId: B });
+    expect(again.valuesHash).toBe(r.valuesHash); // same snapshot, identical output
+    expect(again.statements).toEqual(r.statements);
+  });
+
+  it("AC-STM-02 on the ledger: Division I totals equal Division II", async () => {
+    const T = TENANTS[0];
+    const d1 = await generateStatementRun({ tenantId: T, layoutId: "IN-S3-DIV1", ...PERIOD, unit: "rupees", userId: A });
+    expect(d1).toMatchObject({ statutory: false, accountingStandard: "IND_AS" });
+    expect(line(d1, "BS1.A.T").amountMinor).toBe(2_566_717);
+    expect(line(d1, "BS1.EL.T").amountMinor).toBe(2_566_717);
+    expect(line(d1, "BS1.A.T").presented).toBe(25_667);
+    expect(v(d1, "S3-V-002")).toBe("pass");
+  });
+
+  it("an approved mapping version is used by later runs", async () => {
+    const T = TENANTS[0];
+    const { borrowing } = fixtures[T];
+    const { version } = await proposeMappingChange({ tenantId: T, layoutId: "IN-S3-DIV2", changes: [{ accountId: borrowing, lineId: "BS.L2.a" }], reason: "Due within a year", effectiveFrom: "2026-04-01", userId: A });
+    await decideMappingVersion({ tenantId: T, layoutId: "IN-S3-DIV2", version: version.version, userId: B, decision: "approved" });
+    const r = await generateStatementRun({ tenantId: T, layoutId: "IN-S3-DIV2", ...PERIOD, userId: A });
+    expect(r.mappingVersion).toBe(version.version);
+    expect(line(r, "BS.L1.a").amountMinor).toBe(0);
+    expect(line(r, "BS.L2.a").amountMinor).toBe(2_500_000);
+    expect(v(r, "S3-V-002")).toBe("pass");
+  });
+
+  it("trace returns accounts for a leaf and operands for a total", async () => {
+    const T = TENANTS[1];
+    const r = await generateStatementRun({ tenantId: T, layoutId: "IN-S3-DIV2", ...PERIOD, userId: A });
+    const leaf = await traceStatementLine(T, String(r._id), "BS.A2.b3");
+    expect(leaf.accounts.reduce((s: number, x: any) => s + x.amountMinor, 0)).toBe(leaf.line.amountMinor);
+    expect(leaf.accounts.find((x: any) => x.amountMinor !== 0).ledgerUrl).toMatch(/^\/api\/finance\/accounting\/accounts\/[a-f0-9]{24}\/ledger\?to=2026-09-30$/);
+    const total = await traceStatementLine(T, String(r._id), "PL.V");
+    expect(total.operands.map((o: any) => [o.lineId, o.sign])).toEqual([["PL.III", 1], ["PL.IV.T", -1]]);
+    await expect(traceStatementLine(T, String(r._id), "NOPE")).rejects.toMatchObject({ code: "LINE_NOT_FOUND" });
+  });
+
+  it("FINAL only by a person through the route, on an unchanged ledger, once", async () => {
+    const T = TENANTS[1];
+    vi.mocked(auth).mockResolvedValue({ user: { id: A, tenantId: T, role: "sales" } } as never);
+    expect((await generatePOST(json({ layoutId: "IN-S3-DIV2", ...PERIOD }))).status).toBe(403);
+    vi.mocked(auth).mockResolvedValue({ user: { id: A, tenantId: T, role: "finance" } } as never);
+    expect((await generatePOST(json({ layoutId: "IN-S3-DIV2", ...PERIOD, unit: "millions" }))).status).toBe(400);
+    const stale = (await (await generatePOST(json({ layoutId: "IN-S3-DIV2", ...PERIOD }))).json()).data;
+    await fixtures[T].post("2026-07-01T06:00:00Z", fixtures[T].expense, fixtures[T].bank, 10);
+    await expect(finalizeStatementRun({ tenantId: T, runId: String(stale._id), userId: A })).rejects.toMatchObject({ code: "STALE_RUN" });
+
+    const res = await generatePOST(json({ layoutId: "IN-S3-DIV2", ...PERIOD }));
+    expect(res.status).toBe(201);
+    const id = String((await res.json()).data._id);
+    const ctx = { params: Promise.resolve({ id }) };
+    const fin = await finalizePOST(json({}), ctx);
+    expect(fin.status).toBe(200);
+    expect((await fin.json()).data).toMatchObject({ status: "FINAL", finalizedBy: A });
+    expect((await finalizePOST(json({}), ctx)).status).toBe(409);
+    expect((await traceGET(json({}), { params: Promise.resolve({ id, lineId: "BS.A.T" }) })).status).toBe(200);
+    expect((await traceGET(json({}), { params: Promise.resolve({ id: "x", lineId: "BS.A.T" }) })).status).toBe(404);
+  });
+});
