@@ -1,5 +1,6 @@
 "use client";
 
+import { formatMoney } from "@/lib/format/money";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import {
   Area, AreaChart, Bar, CartesianGrid, ComposedChart, Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis,
@@ -54,7 +55,8 @@ export interface AnalyticsExplorerChartProps {
 
 const ALL = FLOW_MODULES.map((m) => m.key) as ModuleKey[];
 const Y_AXIS_W = 56; // keep in sync with <YAxis width>; used to map pointer x → plot fraction
-const compact = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
+// CH-04: one axis format (lakh/crore), lib/format/money.ts.
+const compact = { format: (v: number) => formatMoney(v, { style: "axis" }) };
 const full = new Intl.NumberFormat("en-IN");
 
 function formatCurrencyValue(value: number, currencyPrefix = ""): string {

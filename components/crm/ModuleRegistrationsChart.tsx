@@ -31,7 +31,7 @@ function generate730ModuleRegistrations(): LineDataPoint[] {
       high: cumulative + Math.round(dailyInc * 0.2),
       low: cumulative - dailyInc,
       close: cumulative,
-      label: d.toLocaleDateString("en-US", { month: "short", day: "numeric" }),
+      label: d.toLocaleDateString("en-IN", { month: "short", day: "numeric" }),
     });
   }
 

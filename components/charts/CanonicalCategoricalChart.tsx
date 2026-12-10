@@ -1,5 +1,6 @@
 "use client";
 
+import { formatMoney } from "@/lib/format/money";
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import {
   Area,
@@ -120,7 +121,8 @@ export interface CanonicalCategoricalChartProps {
 
 const Y_AXIS_W = 56;
 const full = new Intl.NumberFormat("en-IN");
-const compact = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
+// CH-04: one axis format (lakh/crore), lib/format/money.ts.
+const compact = { format: (v: number) => formatMoney(v, { style: "axis" }) };
 
 interface ViewSpan {
   from: number;

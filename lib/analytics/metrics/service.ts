@@ -1,0 +1,293 @@
+/**
+ * CH-01 (PRD §63.3, §63.7): the metrics service. Server only.
+ *
+ * One aggregation reads every posted movement up to the last day asked for, keyed by account and IST
+ * business day (`journal_lines` for tenants cut over by D13, posted `JournalEntry` lines otherwise, the
+ * same split `getAccountBalances` makes). Each bucket's account data is then fed to the statement
+ * engine's own `buildRows`, so a metric value IS the P&L / balance sheet / cash flow row for that
+ * period, to the paisa. The P&L and cash flow leave the year-end closing journal out (ACC-15), as the
+ * engine does. Database work per call, however many series: this aggregation, the ledger revision,
+ * the D13 flag and the account placements.
+ */
+import JournalEntry from "@/models/finance/JournalEntry";
+import JournalLine from "@/models/finance/JournalLine";
+import { isLedgerV2Reports } from "@/lib/accounting/ledgerCutover";
+import {
+  YEAR_END_CLOSE_ORIGINS,
+  buildRows,
+  ledgerRevision,
+  placementsWithUnknown,
+  type AcctVals,
+  type ColumnData,
+  type StatementType,
+} from "@/lib/accounting/statements/engine";
+import { loadPlacements, type Placement } from "@/lib/accounting/statements/placement";
+import { fiscalYearStartDay, type DayRange } from "@/lib/accounting/statements/periods";
+import { BUSINESS_TIMEZONE, businessDayRange } from "@/lib/accounting/reportDate";
+import { DOCUMENT_STATUS } from "@/lib/constants/statuses";
+import { METRICS, type MetricId } from "./registry";
+import {
+  MAX_BREAKDOWN_MEMBERS,
+  OTHER_MEMBER,
+  compareRange,
+  fitGrain,
+  makeBuckets,
+  type Bucket,
+  type ChartSeriesResponse,
+  type SeriesQuery,
+} from "./contract";
+
+export class MetricRequestError extends Error {
+  constructor(public code: string, message: string, public status = 400) {
+    super(message);
+  }
+}
+
+type Movement = { _id: { a: unknown; d: string | null; ye: boolean }; net: number };
+
+const dayOf = (date: unknown) => ({ $dateToString: { format: "%Y-%m-%d", date, timezone: BUSINESS_TIMEZONE } });
+const isYearEndClose = { $in: [{ $ifNull: ["$origin", ""] }, YEAR_END_CLOSE_ORIGINS] };
+const paise = (field: string) => ({ $round: [{ $multiply: [{ $ifNull: [field, 0] }, 100] }, 0] });
+/** Days before `split` are summed into one opening row per account (`d: null`). */
+const groupStage = (split: string) => ({
+  $group: { _id: { a: "$a", d: { $cond: [{ $lt: ["$d", split] }, null, "$d"] }, ye: "$ye" }, net: { $sum: "$net" } },
+});
+
+async function loadMovements(tenantId: string, split: string, to: string, ledgerStoreActive: boolean): Promise<Movement[]> {
+  const end = (businessDayRange(to, to) as Record<string, Date>).$lte;
+  if (ledgerStoreActive) {
+    return JournalLine.aggregate<Movement>([
+      { $match: { tenantId, accountingDate: { $lte: end } } },
+      { $project: { a: "$accountId", d: dayOf("$accountingDate"), ye: isYearEndClose, net: "$netMinor" } },
+      groupStage(split),
+    ]);
+  }
+  // Same selection and per-line paise rounding as getAccountBalances' posted-journal fallback.
+  return JournalEntry.aggregate<Movement>([
+    { $match: { tenantId, status: DOCUMENT_STATUS.POSTED, "lineIds.accountId": { $ne: null }, "header.date": { $lte: end } } },
+    { $unwind: "$lineIds" },
+    { $match: { "lineIds.accountId": { $ne: null } } },
+    {
+      $project: {
+        a: "$lineIds.accountId",
+        d: dayOf({ $ifNull: ["$header.date", "$createdAt"] }),
+        ye: isYearEndClose,
+        net: { $subtract: [paise("$lineIds.debit"), paise("$lineIds.credit")] },
+      },
+    },
+    groupStage(split),
+  ]);
+}
+
+/** Running per-account sums over IST days, so any range's opening / period / closing is two lookups. */
+class DailyLedger {
+  private accounts = new Map<string, { base: number; days: string[]; cum: number[] }>();
+
+  constructor(rows: Movement[], includeYearEnd: boolean) {
+    const byAcct = new Map<string, { base: number; perDay: Map<string, number> }>();
+    for (const r of rows) {
+      if (r._id.ye && !includeYearEnd) continue;
+      const id = String(r._id.a);
+      const a = byAcct.get(id) ?? { base: 0, perDay: new Map() };
+      if (r._id.d === null) a.base += r.net;
+      else a.perDay.set(r._id.d, (a.perDay.get(r._id.d) ?? 0) + r.net);
+      byAcct.set(id, a);
+    }
+    for (const [id, a] of byAcct) {
+      const days = [...a.perDay.keys()].sort();
+      let run = a.base;
+      this.accounts.set(id, { base: a.base, days, cum: days.map((d) => (run += a.perDay.get(d) as number)) });
+    }
+  }
+
+  /** Balance of the account from all history before `day` (exclusive) or through it (inclusive). */
+  private upTo(acc: { base: number; days: string[]; cum: number[] }, day: string, inclusive: boolean): number {
+    let lo = 0;
+    let hi = acc.days.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (inclusive ? acc.days[mid] <= day : acc.days[mid] < day) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo === 0 ? acc.base : acc.cum[lo - 1];
+  }
+
+  column(r: DayRange): ColumnData {
+    const out: ColumnData = new Map();
+    for (const [id, acc] of this.accounts) {
+      const openingMinor = this.upTo(acc, r.from, false);
+      const closingMinor = this.upTo(acc, r.to, true);
+      if (openingMinor || closingMinor) out.set(id, { openingMinor, periodMinor: closingMinor - openingMinor, closingMinor } satisfies AcctVals);
+    }
+    return out;
+  }
+}
+
+const STATEMENT_OF: Partial<Record<MetricId, StatementType>> = {
+  "fin.revenue": "pl", "fin.expense": "pl", "fin.net_income": "pl", "fin.opex_by_account": "pl",
+  "fin.cash_balance": "bs", "fin.current_ratio": "bs", "fin.quick_ratio": "bs",
+  "fin.cash_flow": "cf",
+};
+
+const toRupees = (minor: number) => minor / 100;
+const ratio = (num: number, den: number) => (den === 0 ? null : Math.round((num / den) * 10_000) / 10_000);
+
+type Ctx = { placementMap: Map<string, Placement>; withYearEnd: DailyLedger; tradingOnly: DailyLedger };
+
+/** Rows of `type` over the given periods (a balance sheet column is as at its end, from that FY's start, as in the engine). */
+function statementRows(ctx: Ctx, type: StatementType, ranges: DayRange[]) {
+  const ledger = type === "bs" ? ctx.withYearEnd : ctx.tradingOnly;
+  const data = ranges.map((r) => ledger.column(type === "bs" ? { from: fiscalYearStartDay(r.to), to: r.to } : r));
+  const placements = placementsWithUnknown(new Map(ctx.placementMap), data);
+  const built = buildRows(type, placements, data, ranges.map((_, i) => `c${i}`));
+  const zeros = ranges.map(() => 0);
+  const byId = new Map(built.rows.map((r) => [r.id, r.values]));
+  return { rows: built.rows, data, validations: built.validations, row: (id: string) => byId.get(id) ?? zeros };
+}
+
+/** Values per column (minor units, or null) for a metric, plus breakdown members per column. */
+function metricColumns(id: MetricId, s: ReturnType<typeof statementRows>): { values: Array<number | null>; members?: Array<{ label: string; values: number[] }> } {
+  switch (id) {
+    case "fin.revenue": return { values: s.row("pl.total_income") };
+    case "fin.expense": return { values: s.row("pl.total_expenses") };
+    case "fin.net_income": return { values: s.row("pl.profit_for_the_period") };
+    case "fin.cash_balance": return { values: s.row("bs.line.cash_and_cash_equivalents") };
+    case "fin.cash_flow": return { values: s.row("cf.net_change") };
+    case "fin.current_ratio": {
+      const ca = s.row("bs.group.current_assets.total");
+      const cl = s.row("bs.group.current_liabilities.total");
+      return { values: ca.map((x, i) => ratio(x, cl[i])) };
+    }
+    case "fin.quick_ratio": {
+      const ca = s.row("bs.group.current_assets.total");
+      const inv = s.row("bs.line.inventories");
+      const cl = s.row("bs.group.current_liabilities.total");
+      return { values: ca.map((x, i) => ratio(x - inv[i], cl[i])) };
+    }
+    case "fin.opex_by_account": {
+      const start = s.rows.findIndex((r) => r.id === "pl.expenses");
+      const end = s.rows.findIndex((r) => r.id === "pl.total_expenses");
+      const accounts = s.rows.slice(start + 1, end).filter((r) => r.kind === "account");
+      return { values: s.row("pl.total_expenses"), members: accounts.map((r) => ({ label: r.label, values: r.values })) };
+    }
+    default:
+      throw new MetricRequestError("METRIC_NOT_BUILT", `${id} is not built yet.`, 501);
+  }
+}
+
+const CF_PARTS: Array<[string, string]> = [
+  ["opening", "cf.opening_cash"], ["operating", "cf.net_operating"], ["investing", "cf.net_investing"], ["financing", "cf.net_financing"], ["closing", "cf.closing_cash"],
+];
+
+function oneSeries(ctx: Ctx, q: SeriesQuery, ledgerSeq: number, source: "ledger_store" | "posted_journals"): ChartSeriesResponse {
+  const def = METRICS[q.metric];
+  const type = STATEMENT_OF[q.metric] as StatementType;
+  const grain = fitGrain(q.from, q.to, q.grain);
+  const buckets = makeBuckets(q.from, q.to, grain);
+  const cmp = buckets.map((b) => compareRange(b, q.compare));
+  const whole: DayRange = { from: q.from, to: q.to };
+  // Columns: buckets, then compare buckets, then the whole range (the reconciliation column).
+  const ranges = [...buckets, ...cmp.filter((c): c is DayRange => c !== null), whole];
+  const s = statementRows(ctx, type, ranges);
+  const { values, members } = metricColumns(q.metric, s);
+  const n = buckets.length;
+  const wholeIdx = ranges.length - 1;
+  const money = def.unit === "INR";
+  const out = (v: number | null) => (v === null ? null : money ? toRupees(v) : v);
+
+  // Breakdown: the largest members by size over the whole range; the rest folds into "Other".
+  let shown: Array<{ label: string; values: number[] }> = [];
+  if (members) {
+    const sorted = [...members].sort((a, b) => Math.abs(b.values[wholeIdx]) - Math.abs(a.values[wholeIdx]) || a.label.localeCompare(b.label));
+    shown = sorted.slice(0, MAX_BREAKDOWN_MEMBERS);
+    const rest = sorted.slice(MAX_BREAKDOWN_MEMBERS);
+    if (rest.length) shown.push({ label: OTHER_MEMBER, values: ranges.map((_, i) => rest.reduce((acc, m) => acc + m.values[i], 0)) });
+  }
+
+  let ci = n;
+  const out_buckets: Bucket[] = buckets.map((b, i) => {
+    const bucket: Bucket = { start: b.from, end: b.to, value: out(values[i]) };
+    const c = cmp[i];
+    if (c) Object.assign(bucket, { compare: out(values[ci++]), compareStart: c.from, compareEnd: c.to });
+    if (shown.length) bucket.series = Object.fromEntries(shown.map((m) => [m.label, out(m.values[i])]));
+    if (q.metric === "fin.cash_flow") bucket.series = Object.fromEntries(CF_PARTS.map(([k, row]) => [k, out(s.row(row)[i])]));
+    return bucket;
+  });
+
+  // total: sum for period_sum, last bucket for closing_balance and ratios (both are "as at to").
+  const bucketVals = values.slice(0, n);
+  const totalMinor = def.basis === "period_sum"
+    ? (bucketVals as number[]).reduce((a, x) => a + x, 0)
+    : bucketVals[n - 1];
+
+  // shortcut: reconciles against the engine's row for the whole range built from the same movement read
+  // (catches bucketing, zero-fill and day-edge errors); an independent re-read through getAccountBalances
+  // is what the CH-01 DB test proves. Upgrade to a live recompute if a books-health alert needs it (§63.4.4).
+  const reconciles = def.reconcilesTo && totalMinor !== null && values[wholeIdx] !== null
+    ? { report: def.reconcilesTo.report, line: def.reconcilesTo.line, value: toRupees(values[wholeIdx] as number), diff: toRupees((totalMinor as number) - (values[wholeIdx] as number)) }
+    : undefined;
+
+  const unmapped = s.validations.find((v) => v.code === "UNMAPPED_ACCOUNT");
+  const excluded = unmapped?.accountIds?.length
+    ? [{
+        reason: "unmapped_account" as const,
+        count: unmapped.accountIds.length,
+        amount: toRupees(unmapped.accountIds.reduce((acc, id) => {
+          const v = s.data[wholeIdx].get(id);
+          return acc + Math.abs((type === "bs" ? v?.closingMinor : v?.periodMinor) ?? 0);
+        }, 0)),
+      }]
+    : undefined;
+
+  const anyValue = out_buckets.some((b) => (b.value ?? 0) !== 0 || (b.compare ?? 0) !== 0);
+  return {
+    metric: q.metric,
+    label: def.label,
+    unit: def.unit,
+    ...(money ? { currency: "INR" as const } : {}),
+    grain,
+    timeZone: BUSINESS_TIMEZONE,
+    buckets: out_buckets,
+    total: out(totalMinor),
+    stamp: {
+      ledgerSeq,
+      computedAt: new Date().toISOString(),
+      source,
+      statementLine: def.statementLine,
+      ...(reconciles ? { reconciles } : {}),
+      ...(excluded ? { excluded } : {}),
+    },
+    state: excluded || (reconciles && reconciles.diff !== 0) ? "partial" : anyValue ? "ok" : "empty",
+  };
+}
+
+/** One or more series for one tenant, from one read of the ledger. Callers check RBAC first. */
+export async function computeSeries(tenantId: string, queries: SeriesQuery[]): Promise<ChartSeriesResponse[]> {
+  for (const q of queries) {
+    const def = METRICS[q.metric];
+    if (def.status !== "built" || !STATEMENT_OF[q.metric]) {
+      throw new MetricRequestError("METRIC_NOT_BUILT", `${q.metric} is not built yet (${def.ticket ?? "later ticket"}).`, 501);
+    }
+  }
+  const starts: string[] = [];
+  for (const q of queries) {
+    for (const b of makeBuckets(q.from, q.to, fitGrain(q.from, q.to, q.grain))) {
+      starts.push(b.from);
+      const c = compareRange(b, q.compare);
+      if (c) starts.push(c.from);
+    }
+  }
+  const split = fiscalYearStartDay(starts.sort()[0]);
+  const last = queries.map((q) => q.to).sort().at(-1) as string;
+
+  const ledgerStoreActive = await isLedgerV2Reports(tenantId); // D13: one answer for the whole call
+  const [placementMap, rev, movements] = await Promise.all([
+    loadPlacements(tenantId),
+    ledgerRevision(tenantId, ledgerStoreActive),
+    loadMovements(tenantId, split, last, ledgerStoreActive),
+  ]);
+  const ctx: Ctx = { placementMap, withYearEnd: new DailyLedger(movements, true), tradingOnly: new DailyLedger(movements, false) };
+  const ledgerSeq = Number(rev.split(":")[1]) || 0;
+  const source = ledgerStoreActive ? "ledger_store" : "posted_journals";
+  return queries.map((q) => oneSeries(ctx, q, ledgerSeq, source));
+}

@@ -78,7 +78,7 @@ function ApprovalEntry({ entry, isLast }: { entry: ApprovalEntry; isLast: boolea
           </Badge>
           {entry.createdAt && (
             <span className="text-xs text-muted-foreground">
-              {new Date(entry.createdAt).toLocaleDateString("en-US", {
+              {new Date(entry.createdAt).toLocaleDateString("en-IN", {
                 month: "short",
                 day: "numeric",
                 year: "numeric",

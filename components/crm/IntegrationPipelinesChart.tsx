@@ -31,7 +31,7 @@ function generate730IntegrationPipelines(): LineDataPoint[] {
       high: cumulative + 2,
       low: cumulative - dailyInc,
       close: cumulative,
-      label: d.toLocaleDateString("en-US", { month: "short", day: "numeric" }),
+      label: d.toLocaleDateString("en-IN", { month: "short", day: "numeric" }),
     });
   }
 

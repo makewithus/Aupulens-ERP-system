@@ -1,0 +1,86 @@
+/**
+ * CH-02 (PRD §63.4.1): one definition per metric. Client-safe (no models): a chart asks for an id,
+ * never a collection. Compute functions live in `service.ts` (server only).
+ *
+ * Rules: a ledger metric names the statement rows it is (`statementLine`, ACC-12 row ids) and is
+ * built by the statement engine's own `buildRows`; only `source: "ledger"` metrics may use a ledger
+ * word in their label (Revenue, Expense, Profit, Income, Cash): tested in tests/charts.
+ * `status: "planned"` metrics belong to later tickets (CH-07..CH-10, CH-12); the API answers 501.
+ */
+export const METRIC_IDS = [
+  "fin.revenue", "fin.expense", "fin.net_income", "fin.cash_balance", "fin.cash_flow",
+  "fin.ar_ageing", "fin.ap_ageing", "fin.current_ratio", "fin.quick_ratio", "fin.opex_by_account",
+  "sales.bookings", "sales.invoiced", "sales.quote_conversion",
+  "inv.stock_value", "inv.stock_qty", "inv.movement_qty",
+  "mfg.wip_value", "mfg.output_qty",
+  "hr.payroll_cost", "hr.headcount",
+  "crm.pipeline_value", "crm.win_rate", "crm.renewal_rate",
+  "proj.on_time_rate", "proj.budget_burn",
+] as const;
+export type MetricId = (typeof METRIC_IDS)[number];
+
+export type MetricUnit = "INR" | "USD" | "count" | "qty" | "percent" | "ratio" | "days";
+export type MetricScope = "finance" | "sales" | "inventory" | "manufacturing" | "hr" | "crm" | "project";
+
+export interface MetricDefinition {
+  id: MetricId;
+  /** The one label used everywhere for this id. */
+  label: string;
+  unit: MetricUnit;
+  source: "ledger" | "subledger" | "operational";
+  basis: "period_sum" | "closing_balance" | "ratio" | "count";
+  /** ACC-12 statement row ids the metric is computed from (required for ledger metrics). */
+  statementLine?: string[];
+  reconcilesTo?: { report: "pl" | "bs" | "cf" | "tb" | "ar_ageing" | "ap_ageing" | "stock_valuation"; line: string };
+  /** Module whose read access the metric needs (RBAC per metric, AC-CH-03c). */
+  scope: MetricScope;
+  status: "built" | "planned";
+  /** Ticket that builds a planned metric. */
+  ticket?: string;
+}
+
+const ledger = (id: MetricId, label: string, basis: MetricDefinition["basis"], unit: MetricUnit, statementLine: string[], reconcilesTo?: MetricDefinition["reconcilesTo"]): MetricDefinition =>
+  ({ id, label, unit, source: "ledger", basis, statementLine, reconcilesTo, scope: "finance", status: "built" });
+const planned = (id: MetricId, label: string, unit: MetricUnit, source: MetricDefinition["source"], basis: MetricDefinition["basis"], scope: MetricScope, ticket: string): MetricDefinition =>
+  ({ id, label, unit, source, basis, scope, status: "planned", ticket });
+
+export const METRICS: Record<MetricId, MetricDefinition> = {
+  "fin.revenue": ledger("fin.revenue", "Revenue", "period_sum", "INR", ["pl.total_income"], { report: "pl", line: "pl.total_income" }),
+  "fin.expense": ledger("fin.expense", "Expenses", "period_sum", "INR", ["pl.total_expenses"], { report: "pl", line: "pl.total_expenses" }),
+  "fin.net_income": ledger("fin.net_income", "Net income", "period_sum", "INR", ["pl.profit_for_the_period"], { report: "pl", line: "pl.profit_for_the_period" }),
+  "fin.cash_balance": ledger("fin.cash_balance", "Cash balance", "closing_balance", "INR", ["bs.line.cash_and_cash_equivalents"], { report: "bs", line: "bs.line.cash_and_cash_equivalents" }),
+  "fin.cash_flow": ledger("fin.cash_flow", "Net cash flow", "period_sum", "INR", ["cf.net_change", "cf.net_operating", "cf.net_investing", "cf.net_financing", "cf.opening_cash", "cf.closing_cash"], { report: "cf", line: "cf.net_change" }),
+  "fin.current_ratio": ledger("fin.current_ratio", "Current ratio", "ratio", "ratio", ["bs.group.current_assets.total", "bs.group.current_liabilities.total"]),
+  "fin.quick_ratio": ledger("fin.quick_ratio", "Quick ratio", "ratio", "ratio", ["bs.group.current_assets.total", "bs.line.inventories", "bs.group.current_liabilities.total"]),
+  "fin.opex_by_account": ledger("fin.opex_by_account", "Expenses by account", "period_sum", "INR", ["pl.total_expenses"], { report: "pl", line: "pl.total_expenses" }),
+  "fin.ar_ageing": planned("fin.ar_ageing", "Receivables ageing", "INR", "subledger", "closing_balance", "finance", "CH-07"),
+  "fin.ap_ageing": planned("fin.ap_ageing", "Payables ageing", "INR", "subledger", "closing_balance", "finance", "CH-07"),
+  "sales.bookings": planned("sales.bookings", "Bookings", "INR", "operational", "period_sum", "sales", "CH-08"),
+  "sales.invoiced": planned("sales.invoiced", "Invoiced", "INR", "subledger", "period_sum", "sales", "CH-08"),
+  "sales.quote_conversion": planned("sales.quote_conversion", "Quote conversion", "percent", "operational", "ratio", "sales", "CH-08"),
+  "inv.stock_value": planned("inv.stock_value", "Stock value", "INR", "subledger", "closing_balance", "inventory", "CH-09"),
+  "inv.stock_qty": planned("inv.stock_qty", "Stock quantity", "qty", "operational", "closing_balance", "inventory", "CH-09"),
+  "inv.movement_qty": planned("inv.movement_qty", "Movement quantity", "qty", "operational", "period_sum", "inventory", "CH-09"),
+  "mfg.wip_value": planned("mfg.wip_value", "WIP value", "INR", "subledger", "closing_balance", "manufacturing", "CH-10"),
+  "mfg.output_qty": planned("mfg.output_qty", "Output quantity", "qty", "operational", "period_sum", "manufacturing", "CH-10"),
+  "hr.payroll_cost": planned("hr.payroll_cost", "Payroll cost", "INR", "subledger", "period_sum", "hr", "CH-10"),
+  "hr.headcount": planned("hr.headcount", "Headcount", "count", "operational", "count", "hr", "CH-10"),
+  "crm.pipeline_value": planned("crm.pipeline_value", "Pipeline value", "INR", "operational", "closing_balance", "crm", "CH-12"),
+  "crm.win_rate": planned("crm.win_rate", "Win rate", "percent", "operational", "ratio", "crm", "CH-12"),
+  "crm.renewal_rate": planned("crm.renewal_rate", "Renewal rate", "percent", "operational", "ratio", "crm", "CH-12"),
+  "proj.on_time_rate": planned("proj.on_time_rate", "On-time rate", "percent", "operational", "ratio", "project", "CH-10"),
+  "proj.budget_burn": planned("proj.budget_burn", "Budget burn", "percent", "operational", "ratio", "project", "CH-10"),
+};
+
+export const isMetricId = (v: unknown): v is MetricId => typeof v === "string" && (METRIC_IDS as readonly string[]).includes(v);
+
+/** Roles that may read a scope; mirrors the path gates in middleware.ts. */
+export const SCOPE_ROLES: Record<MetricScope, string[]> = {
+  finance: ["finance", "admin", "master-admin"],
+  sales: ["sales", "admin", "master-admin"],
+  inventory: ["inventory", "finance", "admin", "master-admin"],
+  manufacturing: ["manufacturing", "admin", "master-admin"],
+  hr: ["hr", "admin", "master-admin"],
+  crm: ["sales", "crm", "admin", "master-admin"],
+  project: ["project", "admin", "master-admin"],
+};

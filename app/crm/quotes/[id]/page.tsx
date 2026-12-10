@@ -255,7 +255,7 @@ export default function QuoteDetailPage(props: {
                 <span className="text-muted-foreground">Valid Until:</span>{" "}
                 <span className={isExpired ? "text-red-400" : ""}>
                   {data.validity_date
-                    ? new Date(data.validity_date).toLocaleDateString("en-US", {
+                    ? new Date(data.validity_date).toLocaleDateString("en-IN", {
                         month: "long",
                         day: "numeric",
                         year: "numeric",

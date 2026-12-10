@@ -136,7 +136,7 @@ export default function SalesSummaryPage() {
             </h1>
             <p className="mt-1 font-mono text-sm text-muted-foreground">
               Sales performance overview for{" "}
-              {new Date().toLocaleDateString("en-US", {
+              {new Date().toLocaleDateString("en-IN", {
                 weekday: "long",
                 month: "long",
                 day: "numeric",
