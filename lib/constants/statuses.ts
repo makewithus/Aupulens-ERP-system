@@ -2371,6 +2371,8 @@ export const PLATFORM_ALERT_TYPE = {
   LEDGER_RECONCILIATION_MISMATCH: "ledger_reconciliation_mismatch",
   // INT-03: a Connect raw event failed 10 times and is dead (replay after the fix).
   CONNECT_EVENT_DEAD: "connect_event_dead",
+  // INT-08: a Connect receipt or reconciliation needs a person (ambiguous payer match, open payout, provider-vs-ledger diff).
+  INTEGRATION_EXCEPTION: "integration_exception",
 } as const;
 export const PLATFORM_ALERT_TYPE_VALUES = Object.values(PLATFORM_ALERT_TYPE);
 export type PlatformAlertType = (typeof PLATFORM_ALERT_TYPE)[keyof typeof PLATFORM_ALERT_TYPE];

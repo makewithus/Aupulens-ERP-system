@@ -71,7 +71,8 @@ export interface Connector {
   // shortcut: fetch/list/act/health are optional until INT-03 (gap fill) and INT-05 (connections v2 health) build them;
   // validateConnector already requires list when the manifest declares polling and act when it declares outbound capabilities.
   fetch?(ctx: ConnCtx, ref: ObjectRef): Promise<ProviderObject>;
-  list?(ctx: ConnCtx, object: string, cursor?: string): Promise<Page<ProviderObject>>;
+  /** `window` limits to objects created in [from, to) (INT-08 daily check, INT-09 gap fill); `cursor` pages inside it. */
+  list?(ctx: ConnCtx, object: string, cursor?: string, window?: { from?: Date; to?: Date }): Promise<Page<ProviderObject>>;
   act?(ctx: ConnCtx, action: OutboundAction): Promise<ActionResult>;
   health?(ctx: ConnCtx): Promise<HealthResult>;
 }

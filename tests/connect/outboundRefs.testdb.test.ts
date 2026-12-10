@@ -42,7 +42,7 @@ describe.skipIf(!run)("Outbound references (INT-07)", () => {
     await storeCredentials(c, { keyId: "rzp_test_07", keySecret: "s" });
     await c.save();
     conn = c._id;
-    invoiceId = String((await SalesInvoice.create({ tenantId: T, number: "INV-7001", customerId: CUSTOMER, taxableAmount: 1000, totalAmount: 1180, payments: [{ amount: 180, mode: "cash" }] }))._id);
+    invoiceId = String((await SalesInvoice.create({ tenantId: T, number: "INV-7001", customerId: CUSTOMER, status: "saved", taxableAmount: 1000, totalAmount: 1180, payments: [{ amount: 180, mode: "cash" }] }))._id);
   });
   afterAll(async () => {
     vi.unstubAllGlobals();

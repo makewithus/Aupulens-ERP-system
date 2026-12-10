@@ -83,7 +83,7 @@ describe.skipIf(!run)("GT-INT-RZP: Razorpay end to end (INT-06)", () => {
     await storeCredentials(c, { keyId: "rzp_test_gt", keySecret: "gt-secret", webhookSecret: "wh" });
     await c.save();
     rzp = c._id;
-    invoiceId = String((await SalesInvoice.create({ tenantId: T, number: "INV-1042", customerId: CUSTOMER, taxableAmount: 100000, totalAmount: 118000 }))._id);
+    invoiceId = String((await SalesInvoice.create({ tenantId: T, number: "INV-1042", customerId: CUSTOMER, status: "saved", taxableAmount: 100000, totalAmount: 118000 }))._id);
   });
   afterAll(async () => {
     vi.unstubAllGlobals();

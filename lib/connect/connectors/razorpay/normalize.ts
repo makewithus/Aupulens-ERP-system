@@ -35,6 +35,8 @@ export function normalize(obj: ProviderObject, ctx: NormCtx): CanonicalEvent[] {
       return [event(obj, ctx, d.status === "captured" ? "payment.captured" : "payment.failed", d, int(d.amount), {
         orderId: str(d.order_id), invoiceId: str(d.invoice_id), method: str(d.method), feeMinor: int(d.fee), taxMinor: int(d.tax),
         invoiceRef: invoiceRef(d), paymentLinkId: str(d._link?.id),
+        // Key 3 (§64.7, INT-08): who paid, to resolve one party when keys 1 and 2 give nothing.
+        payerEmail: str(d.email), payerPhone: str(d.contact), payerGstin: str(d.notes?.gstin ?? d._link?.notes?.gstin),
       })];
     case "refund":
       if (!["pending", "processed", "failed"].includes(d.status)) return [];

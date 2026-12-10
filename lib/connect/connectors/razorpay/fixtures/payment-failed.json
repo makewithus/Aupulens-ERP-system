@@ -52,7 +52,10 @@
         "feeMinor": null,
         "taxMinor": null,
         "invoiceRef": null,
-        "paymentLinkId": null
+        "paymentLinkId": null,
+        "payerEmail": null,
+        "payerPhone": null,
+        "payerGstin": null
       }
     }
   ]

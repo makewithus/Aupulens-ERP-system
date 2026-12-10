@@ -79,7 +79,7 @@ export const razorpay: Connector = {
     if (!p) throw new Error(`Razorpay cannot fetch ${ref.objectType}.`);
     return toObject(p.objectType, await razorpayGet(ctx, `${p.path}/${encodeURIComponent(ref.objectId)}`));
   },
-  async list(ctx, object, cursor) {
+  async list(ctx, object, cursor, window) {
     if (object === "settlement_recon") {
       // cursor = the IST day to read (YYYY-MM-DD); one call per day, paged inside.
       const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(cursor ?? "");
@@ -95,7 +95,9 @@ export const razorpay: Connector = {
     const p = PATHS[object];
     if (!p) throw new Error(`Razorpay cannot list ${object}.`);
     const skip = Number(cursor ?? 0) || 0;
-    const page = await razorpayGet(ctx, `${p.path}?count=${PAGE}&skip=${skip}`);
+    const sec = (d?: Date) => (d ? Math.floor(d.getTime() / 1000) : null);
+    const range = `${window?.from ? `&from=${sec(window.from)}` : ""}${window?.to ? `&to=${sec(window.to) - 1}` : ""}`; // Razorpay `to` is inclusive
+    const page = await razorpayGet(ctx, `${p.path}?count=${PAGE}&skip=${skip}${range}`);
     const rows: any[] = page?.items ?? [];
     return { items: rows.map((r) => toObject(p.objectType, r)), ...(rows.length === PAGE ? { next: String(skip + PAGE) } : {}) };
   },

@@ -29,6 +29,7 @@ import { processMigrationWorker } from "@/lib/migration/worker";
 import { runScheduledBillingOperations } from "@/lib/platform/billing/scheduledWorker";
 import { runLedgerReconcileJob } from "@/jobs/ledgerReconcile";
 import { runConnectWorker } from "@/lib/connect/worker";
+import { runConnectRecon } from "@/lib/connect/recon";
 
 export interface JobDefinition {
   jobId: string;
@@ -418,6 +419,17 @@ export const JOB_REGISTRY: JobDefinition[] = [
     intervalMinutes: 5,
     handler: async () => {
       return runConnectWorker({ budgetMs: 50_000 });
+    },
+  },
+  {
+    // INT-08: §64.7 reconciliations stored in recon_runs (payout closure, bank arrival, provider vs ledger for the previous IST day).
+    jobId: "connect-recon",
+    description: "Reconcile each Connect connection: payout closure, bank arrival and the provider-vs-ledger check for the previous IST day.",
+    owner: "integrations",
+    scheduleLabel: "daily (provider vs ledger for the previous IST day; meant for 02:00 IST)",
+    intervalMinutes: 24 * 60,
+    handler: async () => {
+      return runConnectRecon();
     },
   },
 ];

@@ -95,13 +95,13 @@ describe.skipIf(!run)("Connect posting bridge (INT-04)", () => {
     const js = await journalsFor("pay_A1");
     expect(js).toHaveLength(1);
     expect(String(js[0].rawEventId)).toBe(first);
-    expect(js[0]).toMatchObject({ providerObjectId: "pay_A1", ruleVersion: 1, status: "posted", origin: "banking" });
+    expect(js[0]).toMatchObject({ providerObjectId: "pay_A1", ruleVersion: 2, status: "posted", origin: "banking" });
     const dr = js[0].lineIds.find((l: any) => l.debit > 0);
     expect(String(dr.accountId)).toBe(String(acc.clearing));
     expect(dr.debit).toBe(1180);
     const ce = await CanonicalEvent.find({ tenantId: T, "source.objectId": "pay_A1" }).lean();
     expect(ce).toHaveLength(1);
-    expect(ce[0]).toMatchObject({ state: "posted", idempotencyKey: "razorpay:pay_A1:payment.captured", ruleVersion: 1 });
+    expect(ce[0]).toMatchObject({ state: "posted", idempotencyKey: "razorpay:pay_A1:payment.captured", ruleVersion: 2 });
     const raws = await RawEvent.find({ _id: { $in: [first, dup] } }).lean();
     expect(raws.map((r) => r.status)).toEqual(["posted", "posted"]);
     expect(raws.every((r) => r.canonicalIds[0] === String(ce[0]._id))).toBe(true);
