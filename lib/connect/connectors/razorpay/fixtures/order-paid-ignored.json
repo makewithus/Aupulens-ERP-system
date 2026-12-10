@@ -1,0 +1,26 @@
+{
+  "name": "order.paid carries no payment state change of its own: no canonical event",
+  "source": "Shape from the provider's public webhook documentation (synthetic ids and amounts; not a live recording)",
+  "delivery": {
+    "headers": {},
+    "body": {
+      "entity": "event",
+      "event": "order.paid",
+      "contains": [
+        "order"
+      ],
+      "payload": {
+        "order": {
+          "entity": {
+            "id": "order_FIXTURE01",
+            "entity": "order",
+            "amount": 118000,
+            "status": "paid"
+          }
+        }
+      },
+      "created_at": 1765350006
+    }
+  },
+  "expected": []
+}

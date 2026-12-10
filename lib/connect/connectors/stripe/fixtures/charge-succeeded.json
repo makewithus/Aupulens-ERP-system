@@ -1,0 +1,57 @@
+{
+  "name": "charge.succeeded, card",
+  "source": "Shape from the provider's public webhook documentation (synthetic ids and amounts; not a live recording)",
+  "delivery": {
+    "headers": {},
+    "body": {
+      "id": "evt_FIXTURE0001",
+      "object": "event",
+      "type": "charge.succeeded",
+      "created": 1765350200,
+      "data": {
+        "object": {
+          "id": "ch_FIXTURE0001",
+          "object": "charge",
+          "amount": 2500,
+          "currency": "usd",
+          "status": "succeeded",
+          "captured": true,
+          "paid": true,
+          "payment_intent": "pi_FIXTURE0001",
+          "invoice": null,
+          "created": 1765350199,
+          "payment_method_details": {
+            "type": "card",
+            "card": {
+              "brand": "visa",
+              "last4": "4242",
+              "network": "visa"
+            }
+          }
+        }
+      }
+    }
+  },
+  "expected": [
+    {
+      "type": "payment.captured",
+      "tenantId": "t-fixture",
+      "entityId": "t-fixture",
+      "connectionId": "c-fixture",
+      "source": {
+        "provider": "stripe",
+        "objectType": "charge",
+        "objectId": "ch_FIXTURE0001",
+        "eventId": "evt_FIXTURE0001"
+      },
+      "occurredAt": "2025-12-10T07:03:19.000Z",
+      "amountMinor": 2500,
+      "currency": "USD",
+      "fields": {
+        "paymentIntentId": "pi_FIXTURE0001",
+        "invoiceId": null,
+        "cardLast4": "4242"
+      }
+    }
+  ]
+}

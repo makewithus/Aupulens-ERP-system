@@ -88,6 +88,23 @@ const eslintConfig = defineConfig([
     rules: { "no-restricted-syntax": ["error", COUNTRY_BRANCH_BAN] },
   },
   {
+    // INT-01 / AC-INT-01b (PRD §64.4): a connector's normalize is pure: no models, no database, no network.
+    files: ["lib/connect/connectors/*/normalize.ts", "lib/connect/canonical.ts"],
+    rules: {
+      "no-restricted-imports": ["error", {
+        patterns: [{
+          group: ["@/models/**", "**/models/**", "@/lib/db", "@/lib/db/**", "mongoose", "mongodb", "@/lib/accounting/**", "node:http", "node:https", "http", "https", "node:net", "net", "axios", "node-fetch", "undici", "node:fs", "fs"],
+          message: "normalize is pure (AC-INT-01b): no models, database, posting engine, files or network. The Connect runtime does I/O.",
+        }],
+      }],
+      "no-restricted-globals": ["error",
+        { name: "fetch", message: "normalize is pure (AC-INT-01b): no network calls." },
+        { name: "XMLHttpRequest", message: "normalize is pure (AC-INT-01b): no network calls." },
+        { name: "WebSocket", message: "normalize is pure (AC-INT-01b): no network calls." },
+      ],
+    },
+  },
+  {
     files: ["electron/**/*.js"],
     rules: {
       "@typescript-eslint/no-require-imports": "off",

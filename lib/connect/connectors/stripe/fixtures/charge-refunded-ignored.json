@@ -1,0 +1,25 @@
+{
+  "name": "a refund event on a charge: refunds are mapped with INT-15, no canonical event yet",
+  "source": "Shape from the provider's public webhook documentation (synthetic ids and amounts; not a live recording)",
+  "delivery": {
+    "headers": {},
+    "body": {
+      "id": "evt_FIXTURE0002",
+      "object": "event",
+      "type": "charge.refunded",
+      "created": 1765350300,
+      "data": {
+        "object": {
+          "id": "ch_FIXTURE0003",
+          "object": "charge",
+          "amount": 2500,
+          "currency": "usd",
+          "status": "succeeded",
+          "captured": false,
+          "refunded": true
+        }
+      }
+    }
+  },
+  "expected": []
+}

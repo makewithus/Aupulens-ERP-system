@@ -1,0 +1,65 @@
+{
+  "name": "one delivery with an inbound text and a delivery status",
+  "source": "Shape from the provider's public webhook documentation (synthetic ids and amounts; not a live recording)",
+  "delivery": {
+    "headers": {},
+    "body": {
+      "object": "whatsapp_business_account",
+      "entry": [
+        {
+          "id": "WABA_FIXTURE",
+          "changes": [
+            {
+              "field": "messages",
+              "value": {
+                "messaging_product": "whatsapp",
+                "metadata": {
+                  "phone_number_id": "PN_FIXTURE"
+                },
+                "messages": [
+                  {
+                    "from": "919000000000",
+                    "id": "wamid.FIXTURE01",
+                    "timestamp": "1765350400",
+                    "type": "text",
+                    "text": {
+                      "body": "Please send the invoice"
+                    }
+                  }
+                ],
+                "statuses": [
+                  {
+                    "id": "wamid.FIXTURE00",
+                    "status": "delivered",
+                    "timestamp": "1765350401",
+                    "recipient_id": "919000000001"
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "expected": [
+    {
+      "type": "message.received",
+      "tenantId": "t-fixture",
+      "entityId": "t-fixture",
+      "connectionId": "c-fixture",
+      "source": {
+        "provider": "whatsapp",
+        "objectType": "message",
+        "objectId": "wamid.FIXTURE01",
+        "eventId": "msg:wamid.FIXTURE01"
+      },
+      "occurredAt": "2025-12-10T07:06:40.000Z",
+      "amountMinor": null,
+      "currency": null,
+      "fields": {
+        "messageType": "text"
+      }
+    }
+  ]
+}

@@ -1,0 +1,57 @@
+{
+  "name": "payment.failed, card",
+  "source": "Shape from the provider's public webhook documentation (synthetic ids and amounts; not a live recording)",
+  "delivery": {
+    "headers": {
+      "x-razorpay-event-id": "KfQkJm2d3Bv7Zy"
+    },
+    "body": {
+      "entity": "event",
+      "event": "payment.failed",
+      "contains": [
+        "payment"
+      ],
+      "payload": {
+        "payment": {
+          "entity": {
+            "id": "pay_FIXTURE0002",
+            "entity": "payment",
+            "amount": 50000,
+            "currency": "INR",
+            "status": "failed",
+            "order_id": "order_FIXTURE02",
+            "method": "card",
+            "fee": null,
+            "tax": null,
+            "created_at": 1765350100
+          }
+        }
+      },
+      "created_at": 1765350101
+    }
+  },
+  "expected": [
+    {
+      "type": "payment.failed",
+      "tenantId": "t-fixture",
+      "entityId": "t-fixture",
+      "connectionId": "c-fixture",
+      "source": {
+        "provider": "razorpay",
+        "objectType": "payment",
+        "objectId": "pay_FIXTURE0002",
+        "eventId": "KfQkJm2d3Bv7Zy"
+      },
+      "occurredAt": "2025-12-10T07:01:40.000Z",
+      "amountMinor": 50000,
+      "currency": "INR",
+      "fields": {
+        "orderId": "order_FIXTURE02",
+        "invoiceId": null,
+        "method": "card",
+        "feeMinor": null,
+        "taxMinor": null
+      }
+    }
+  ]
+}

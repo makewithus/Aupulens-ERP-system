@@ -1,0 +1,45 @@
+{
+  "name": "orders/cancelled",
+  "source": "Shape from the provider's public webhook documentation (synthetic ids and amounts; not a live recording)",
+  "delivery": {
+    "headers": {
+      "x-shopify-topic": "orders/cancelled",
+      "x-shopify-webhook-id": "c64557e4-FIXTURE"
+    },
+    "body": {
+      "id": 820982911946154500,
+      "admin_graphql_api_id": "gid://shopify/Order/820982911946154501",
+      "name": "#1002",
+      "created_at": "2026-12-10T11:00:00+05:30",
+      "updated_at": "2026-12-10T12:00:00+05:30",
+      "currency": "INR",
+      "total_price": "590.50",
+      "total_tax": "90.08",
+      "financial_status": "refunded",
+      "fulfillment_status": null,
+      "cancelled_at": "2026-12-10T12:00:00+05:30"
+    }
+  },
+  "expected": [
+    {
+      "type": "order.cancelled",
+      "tenantId": "t-fixture",
+      "entityId": "t-fixture",
+      "connectionId": "c-fixture",
+      "source": {
+        "provider": "shopify",
+        "objectType": "order",
+        "objectId": "820982911946154501",
+        "eventId": "c64557e4-FIXTURE"
+      },
+      "occurredAt": "2026-12-10T06:30:00.000Z",
+      "amountMinor": 59050,
+      "currency": "INR",
+      "fields": {
+        "orderName": "#1002",
+        "financialStatus": "refunded",
+        "taxMinor": 9008
+      }
+    }
+  ]
+}
