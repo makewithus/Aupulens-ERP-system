@@ -118,7 +118,8 @@ export async function PATCH(req: NextRequest) {
         targetPackId,
         nextStdRequested ?? (targetPackId === currentPackId ? currentStandard : undefined),
       );
-      if (targetPackId !== currentPackId || targetStd !== currentStandard || nextCountryChanged) {
+      // F24: only a change of the resolved pack or standard is locked; a country text that resolves to the same pack is not.
+      if (targetPackId !== currentPackId || targetStd !== currentStandard) {
         await assertCountryPackMutable(session.user.tenantId);
       }
       org.settings.countryPack = {

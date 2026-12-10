@@ -7,6 +7,7 @@ import { emitPlatformAuditEvent } from "@/lib/platform/audit/emit";
 import {
   assertCountryPackMutable,
   CountryPackError,
+  isCountryPackId,
   normalizeCountryToPackId,
   resolveAccountingStandard,
 } from "@/lib/country-packs";
@@ -60,7 +61,11 @@ export async function updateOrganizationConfiguration(
     throw new OrganizationConfigurationError("Organisation not found.", 404);
   }
 
-  if (update.country !== undefined && update.country.trim() !== (organization.settings?.country ?? "").trim()) {
+  // F24: only a country change that resolves to another pack is locked after the first posting.
+  const currentPackId = isCountryPackId(organization.settings?.countryPack?.packId)
+    ? organization.settings.countryPack.packId
+    : normalizeCountryToPackId(organization.settings?.country);
+  if (update.country !== undefined && normalizeCountryToPackId(update.country) !== currentPackId) {
     try {
       await assertCountryPackMutable(subdomain, "Country");
     } catch (err) {

@@ -242,6 +242,20 @@ describe.skipIf(!run)("LOC-01 country pack storage & AC-CP-01 immutability lock"
       reqJson("http://localhost/api/admin/org-settings", { settings: { themeColor: "#111827" } }),
     );
     expect(themeRes.status).toBe(200);
+
+    // F24: a posted workspace with no country saved can set one that resolves to its own pack.
+    await Organization.updateOne({ subdomain: tenantId }, { $set: { "settings.country": "" } });
+    const firstCountryRes = await patchOrgSettings(reqJson("http://localhost/api/admin/org-settings", { settings: { country: "India" } }));
+    expect(firstCountryRes.status).toBe(200);
+    await Organization.updateOne({ subdomain: tenantId }, { $set: { "settings.country": "" } });
+    await updateOrganizationConfiguration(
+      { id: userId, email: "adm@loc01.test", name: "Adm", role: ADMIN_ROLE.GLOBAL_SUPER_ADMIN, sessionId: "s3" },
+      tenantId,
+      { country: "india" },
+      "first country after posting",
+    );
+    const after = await Organization.findOne({ subdomain: tenantId }).lean<any>();
+    expect(after.settings.countryPack).toMatchObject({ packId: "IN", accountingStandard: "IND_AS" });
   });
 
   it("supports Company-level OrgUnit pack config, rejects non-Company units, and enforces auth/isolation", async () => {
