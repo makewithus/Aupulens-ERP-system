@@ -1,5 +1,6 @@
 'use client';
 import { useState, useEffect } from "react";
+import { formatMoney } from "@/lib/format/money";
 import { DragDropContext, Droppable, Draggable } from "@hello-pangea/dnd";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
@@ -11,14 +12,8 @@ import { ChevronDown, ChevronUp, Briefcase, DollarSign, TrendingUp, BarChart3, C
 const STAGES = ['Prospecting','Discovery','Requirement Gathering','Solution Fit','Proposal Sent','Negotiation','Approval', 'Closed Won', 'Closed Lost'];
 const PAGE_SIZE = 5;
 
-// Indian-style compact amounts (₹40.73 Cr / ₹12.50 L) so large pipeline values
-// stay on one line and never show stray decimals like "₹407,323,390.2".
-function formatInrCompact(n: number) {
-  const v = Number(n) || 0;
-  if (Math.abs(v) >= 1e7) return `₹${(v / 1e7).toFixed(2)} Cr`;
-  if (Math.abs(v) >= 1e5) return `₹${(v / 1e5).toFixed(2)} L`;
-  return `₹${Math.round(v).toLocaleString("en-IN")}`;
-}
+// Compact en-IN amounts (₹40.73 Cr / ₹12.5 L) through the one money formatter (§63.5).
+const formatInrCompact = (n: number) => `₹${formatMoney(Number(n) || 0, { style: "axis" })}`;
 
 export default function PipelinePage() {
   const [columns, setColumns] = useState<any>({});

@@ -1,27 +1,27 @@
 "use client";
 
-import { useEffect, useState, useMemo } from "react";
+import { useEffect, useState } from "react";
 import dynamic from "next/dynamic";
 import { Loader2 } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cachedFetch } from "@/lib/api/cachedFetch";
-import type { CategoricalSeriesConfig } from "@/components/charts/CanonicalCategoricalChart";
-
-const CanonicalCategoricalChart = dynamic(
-  () => import("@/components/charts/CanonicalCategoricalChart").then((m) => m.CanonicalCategoricalChart),
-  { ssr: false, loading: () => <Skeleton className="h-[360px] w-full rounded-none" /> },
-);
 
 const CanonicalDonutChart = dynamic(
   () => import("@/components/charts/CanonicalDonutChart").then((m) => m.CanonicalDonutChart),
   { ssr: false, loading: () => <Skeleton className="h-[260px] w-full rounded-none" /> },
 );
 
+/**
+ * CH-12 / AC-CH-12a (§63.5 meaning colours): favourable green, attention yellow, adverse red. "High" is red,
+ * never blue; Critical is a deeper red.
+ */
+export const CHURN_RISK_COLORS = { low: "#8AE06C", medium: "#F1DF38", high: "#F56868", critical: "#C62828" } as const;
+
 const EMPTY_CHURN_COHORTS = [
-  { name: "Low Risk", value: 0, color: "#8AE06C" },
-  { name: "Medium Risk", value: 0, color: "#F1DF38" },
-  { name: "High Risk", value: 0, color: "#6CADF5" },
-  { name: "Critical Risk", value: 0, color: "#F56868" },
+  { name: "Low Risk", value: 0, color: CHURN_RISK_COLORS.low },
+  { name: "Medium Risk", value: 0, color: CHURN_RISK_COLORS.medium },
+  { name: "High Risk", value: 0, color: CHURN_RISK_COLORS.high },
+  { name: "Critical Risk", value: 0, color: CHURN_RISK_COLORS.critical },
 ];
 
 export function ChurnRiskChart() {
@@ -35,10 +35,10 @@ export function ChurnRiskChart() {
         if (d.success && d.data) {
           const s = d.data;
           const built = [
-            { name: "Low Risk", value: s.low || 0, color: "#8AE06C" },
-            { name: "Medium Risk", value: s.medium || 0, color: "#F1DF38" },
-            { name: "High Risk", value: s.high || 0, color: "#6CADF5" },
-            { name: "Critical Risk", value: s.critical || 0, color: "#F56868" },
+            { name: "Low Risk", value: s.low || 0, color: CHURN_RISK_COLORS.low },
+            { name: "Medium Risk", value: s.medium || 0, color: CHURN_RISK_COLORS.medium },
+            { name: "High Risk", value: s.high || 0, color: CHURN_RISK_COLORS.high },
+            { name: "Critical Risk", value: s.critical || 0, color: CHURN_RISK_COLORS.critical },
           ];
           setCohorts(built);
         }
@@ -48,17 +48,6 @@ export function ChurnRiskChart() {
   }, []);
 
   const total = cohorts.reduce((s, c) => s + c.value, 0);
-
-  const chartData = useMemo(() => {
-    return cohorts.map((c) => ({
-      name: c.name,
-      accounts: c.value,
-    }));
-  }, [cohorts]);
-
-  const series: CategoricalSeriesConfig[] = useMemo(() => [
-    { key: "accounts", name: "Accounts", color: "#8AE06C", unit: " accounts" },
-  ], []);
 
   return (
     <div className="border border-border bg-card rounded-none p-6 font-mono w-full relative flex flex-col text-foreground space-y-6">
@@ -81,23 +70,9 @@ export function ChurnRiskChart() {
           No accounts scored for churn risk yet.
         </div>
       ) : (
-        <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
-          {/* Main Canonical Categorical Explorer Chart */}
-          <div className="xl:col-span-8">
-            <CanonicalCategoricalChart
-              defaultType="area"
-              data={chartData}
-              xAxisKey="name"
-              series={series}
-              metricLabel="Accounts at Risk"
-              unit=" accounts"
-              height={360}
-              loading={loading}
-            />
-          </div>
-
+        <div className="grid grid-cols-1 gap-6">
           {/* Side Companion Donut Breakdown (Canonical Donut Chart) */}
-          <div className="xl:col-span-4 border border-border bg-card p-4 flex flex-col justify-center">
+          <div className="border border-border bg-card p-4 flex flex-col justify-center">
             <h4 className="font-mono text-xs uppercase tracking-wider text-muted-foreground mb-3 text-center">
               Risk Breakdown
             </h4>

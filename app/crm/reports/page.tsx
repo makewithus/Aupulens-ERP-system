@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { DashboardActionGroup, DASHBOARD_ACTION_BUTTON_CLASS, PAGE_EYEBROW_CLASS, PAGE_SUBTITLE_CLASS, PAGE_TITLE_CLASS } from "@/components/dashboard/DashboardActionGroup";
 import { toast } from "sonner";
 import * as xlsx from "xlsx";
-import { PipelineTrendChart } from "@/components/crm/PipelineTrendChart";
+import { PipelineCharts, RenewalRateChart } from "@/components/crm/CrmMetricCharts";
 import { RevenueTrendChart } from "@/components/crm/RevenueTrendChart";
 import { CampaignROIChart } from "@/components/crm/CampaignROIChart";
 import { ChurnRiskChart } from "@/components/crm/ChurnRiskChart";
@@ -230,11 +230,16 @@ export default function ReportsBuilderPage() {
 
       {/* Full-width visualization area */}
       <div className="w-full transition-all duration-300">
-        {reportType === "pipeline" && <PipelineTrendChart />}
+        {reportType === "pipeline" && <PipelineCharts />}
         {reportType === "revenue" && <RevenueTrendChart />}
         {reportType === "campaign" && <CampaignROIChart />}
         {reportType === "churn" && <ChurnRiskChart />}
-        {reportType === "renewals" && <UpcomingRenewalsChart />}
+        {reportType === "renewals" && (
+          <div className="space-y-6">
+            <RenewalRateChart />
+            <UpcomingRenewalsChart />
+          </div>
+        )}
         {reportType === "support" && <SupportPerformanceChart />}
       </div>
     </div>

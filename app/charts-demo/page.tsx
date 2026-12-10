@@ -5,7 +5,6 @@ import { DailyBrickBarChart } from "@/components/charts/DailyBrickBarChart";
 import { TradingLineChart } from "@/components/charts/TradingLineChart";
 import { CanvasBarChart, CanvasComposedChart } from "@/components/inventory/CanvasCharts";
 import { TopModulesShowcase } from "@/components/charts/TopModulesBarChart";
-import { SubsystemTransactionVolumeChart } from "@/components/crm/SubsystemTransactionVolumeChart";
 import { PipelineTrendChart } from "@/components/crm/PipelineTrendChart";
 import { RevenueTrendChart } from "@/components/crm/RevenueTrendChart";
 import { CampaignROIChart } from "@/components/crm/CampaignROIChart";
@@ -212,11 +211,6 @@ export default function ChartsDemoPage() {
 
           {/* Image 4: Top 10 Source Modules & Top 10 Target Modules */}
           <TopModulesShowcase />
-
-          {/* Image 5: Subsystem Transaction Volume Donut */}
-          <div className="grid grid-cols-1 gap-6">
-            <SubsystemTransactionVolumeChart />
-          </div>
         </section>
 
         {/* ========================================================================= */}

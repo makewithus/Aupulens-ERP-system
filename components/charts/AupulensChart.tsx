@@ -84,6 +84,19 @@ export function assertStackable(list: ChartSeriesResponse[]) {
   return parts;
 }
 
+/**
+ * §63.5 / AC-CH-12b: a donut's slices are shares of one total, so every series in it must have the same unit
+ * (one metric's members, or metrics of one unit). Summing ₹ with counts (CHD-13) throws in development.
+ */
+export function assertDonut(list: ChartSeriesResponse[]) {
+  const units = new Set(list.map((r) => r.unit));
+  const ok = units.size <= 1;
+  if (!ok && process.env.NODE_ENV !== "production") {
+    throw new Error(`donut slices must share one unit; got ${[...units].join(", ")}. Draw separate charts.`);
+  }
+  return ok;
+}
+
 /** Rows (one per bucket) and the series keys to draw. */
 export function chartRows(list: ChartSeriesResponse[], showCompare: boolean, lineMetric?: string): { rows: Row[]; keys: Key[] } {
   if (!list.length) return { rows: [], keys: [] };
@@ -141,6 +154,7 @@ export function AupulensChart(props: AupulensChartProps) {
   const narrow = width > 0 && width < NARROW;
 
   if (kind === "stacked_bar" && list.length) assertStackable(list);
+  if (kind === "donut" && list.length) assertDonut(list);
   const unit = list[0]?.unit ?? "INR";
   const { rows, keys } = useMemo(() => chartRows(list, showCompare, lineMetric), [list, showCompare, lineMetric]);
   const fmtAxis = (v: number) => formatMetricValue(v, unit, "axis");

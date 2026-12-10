@@ -5,7 +5,7 @@
  * Rules: a ledger metric names the statement rows it is (`statementLine`, ACC-12 row ids) and is
  * built by the statement engine's own `buildRows`; only `source: "ledger"` metrics may use a ledger
  * word in their label (Revenue, Expense, Profit, Income, Cash): tested in tests/charts.
- * `status: "planned"` metrics belong to later tickets (CH-07..CH-10, CH-12); the API answers 501.
+ * Since CH-12 every id is built; a future `status: "planned"` metric (with its `ticket`) makes the API answer 501.
  */
 export const METRIC_IDS = [
   "fin.revenue", "fin.expense", "fin.net_income", "fin.cash_balance", "fin.cash_flow",
@@ -41,8 +41,6 @@ export interface MetricDefinition {
 
 const ledger = (id: MetricId, label: string, basis: MetricDefinition["basis"], unit: MetricUnit, statementLine: string[], reconcilesTo?: MetricDefinition["reconcilesTo"]): MetricDefinition =>
   ({ id, label, unit, source: "ledger", basis, statementLine, reconcilesTo, scope: "finance", status: "built" });
-const planned = (id: MetricId, label: string, unit: MetricUnit, source: MetricDefinition["source"], basis: MetricDefinition["basis"], scope: MetricScope, ticket: string): MetricDefinition =>
-  ({ id, label, unit, source, basis, scope, status: "planned", ticket });
 
 export const METRICS: Record<MetricId, MetricDefinition> = {
   "fin.revenue": ledger("fin.revenue", "Revenue", "period_sum", "INR", ["pl.total_income"], { report: "pl", line: "pl.total_income" }),
@@ -69,9 +67,10 @@ export const METRICS: Record<MetricId, MetricDefinition> = {
   "mfg.output_qty": { id: "mfg.output_qty", label: "Output quantity", unit: "qty", source: "operational", basis: "period_sum", scope: "manufacturing", status: "built" },
   "hr.payroll_cost": { id: "hr.payroll_cost", label: "Payroll cost", unit: "INR", source: "subledger", basis: "period_sum", reconcilesTo: { report: "pl", line: "pl.line.employee_benefits_expense" }, scope: "hr", status: "built" },
   "hr.headcount": { id: "hr.headcount", label: "Headcount", unit: "count", source: "operational", basis: "closing_balance", scope: "hr", status: "built" },
-  "crm.pipeline_value": planned("crm.pipeline_value", "Pipeline value", "INR", "operational", "closing_balance", "crm", "CH-12"),
-  "crm.win_rate": planned("crm.win_rate", "Win rate", "percent", "operational", "ratio", "crm", "CH-12"),
-  "crm.renewal_rate": planned("crm.renewal_rate", "Renewal rate", "percent", "operational", "ratio", "crm", "CH-12"),
+  // CH-12 (operational.ts): CRM figures from the opportunity and contract registers; members of pipeline value are stages.
+  "crm.pipeline_value": { id: "crm.pipeline_value", label: "Pipeline value", unit: "INR", source: "operational", basis: "closing_balance", scope: "crm", status: "built" },
+  "crm.win_rate": { id: "crm.win_rate", label: "Win rate", unit: "percent", source: "operational", basis: "ratio", scope: "crm", status: "built" },
+  "crm.renewal_rate": { id: "crm.renewal_rate", label: "Renewal rate", unit: "percent", source: "operational", basis: "ratio", scope: "crm", status: "built" },
   "proj.on_time_rate": { id: "proj.on_time_rate", label: "On-time rate", unit: "percent", source: "operational", basis: "ratio", scope: "project", status: "built" },
   "proj.budget_burn": { id: "proj.budget_burn", label: "Budget burn", unit: "percent", source: "operational", basis: "ratio", scope: "project", status: "built" },
 };

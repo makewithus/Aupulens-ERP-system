@@ -203,7 +203,7 @@ describe.skipIf(!run)("CH-01..03 metrics service (ledger tie-out, D13 parity, IS
     }
   });
 
-  it("routes: 401 without a session, 403 without a finance role, 400 unknown metric or bad range, 501 planned metric; tenant comes from the session", async () => {
+  it("routes: 401 without a session, 403 without a finance role, 400 unknown metric or bad range; tenant comes from the session", async () => {
     const url = (p: string) => makeRequest(`http://localhost/api/analytics/v1/series?${p}`);
     asSession(null);
     expect((await seriesGET(url("metric=fin.revenue&from=2026-11-01&to=2026-11-30"))).status).toBe(401);
@@ -215,8 +215,7 @@ describe.skipIf(!run)("CH-01..03 metrics service (ledger tie-out, D13 parity, IS
     expect((await seriesGET(url("metric=fin.revenue&from=2026-12-01&to=2026-11-30"))).status).toBe(400);
     expect((await seriesGET(url("metric=fin.revenue&from=2026-11-01&to=2026-11-30&tenantId=x"))).status).toBe(400); // strict: no tenant from the client
     expect((await seriesGET(url("metric=crm.win_rate&from=2026-11-01&to=2026-11-30"))).status).toBe(403); // a finance user has no CRM scope
-    asSession(TF, "admin");
-    expect((await seriesGET(url("metric=crm.win_rate&from=2026-11-01&to=2026-11-30"))).status).toBe(501);
+    asSession(TF, "admin"); // since CH-12 no metric is planned, so the 501 branch has no registry example left
     const ok = await seriesGET(url("metric=fin.revenue&from=2026-11-01&to=2026-11-30"));
     expect([ok.status, (await ok.json()).total]).toEqual([200, 999.99]);
 

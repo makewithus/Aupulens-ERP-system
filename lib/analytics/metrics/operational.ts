@@ -16,6 +16,8 @@ import StockMove from "@/models/inventory/StockMove";
 import ManufacturingOrder from "@/models/manufacturing/ManufacturingOrder";
 import Employee from "@/models/hr/Employee";
 import Project from "@/models/shared/Project";
+import Opportunity from "@/models/crm/Opportunity";
+import Contract from "@/models/crm/Contract";
 import { EFFECTIVE_QUANTITY, NOT_RESERVED } from "@/lib/inventory/stockQuantity";
 import { BUSINESS_TIMEZONE, businessDayRange } from "@/lib/accounting/reportDate";
 import { DOCUMENT_STATUS, PRODUCTION_STATUS, PROJECT_STATUS, QUOTE_STATUS, SALES_INVOICE_STATUS, SALES_ORDER_STATUS, STOCK_MOVE_STATUS } from "@/lib/constants/statuses";
@@ -110,6 +112,9 @@ async function originLines(ctx: OpCtx, origin: string, ids: mongoose.Types.Objec
     groupByDay,
   ]));
 }
+
+const WON_STAGE = "Closed Won";
+const CLOSED_STAGES = [WON_STAGE, "Closed Lost"];
 
 /** A Work-in-progress stock account (inventory class; capital work-in-progress is its own class, `cwip`). */
 export const isWipAccount = (p: Placement) => p.classId === "inventory" && /work[\s-]*in[\s-]*progress|\bwip\b/i.test(p.name);
@@ -276,4 +281,57 @@ export const OPERATIONAL: Partial<Record<MetricId, OpMetric>> = {
   // Budget burn needs project budgets and posted project-dimension costs: neither exists yet (Project has no
   // budget field; postings carry no project dimension, F18). Empty, never invented, until they do.
   "proj.budget_burn": { load: async () => [] },
+
+  // CH-12: open pipeline value by stage as at each bucket end. A deal adds its amount on the day it was created
+  // and, once closed (won or lost), leaves on the day it entered the closed stage, under its last open stage.
+  "crm.pipeline_value": {
+    load: async ({ tenantId, to }) => {
+      const lastOpenStage = {
+        $ifNull: [
+          { $arrayElemAt: [{ $map: { input: { $filter: { input: { $ifNull: ["$stage_history", []] }, as: "h", cond: { $not: [{ $in: ["$$h.stage", CLOSED_STAGES] }] } } }, as: "h", in: "$$h.stage" } }, -1] },
+          "Unstaged",
+        ],
+      };
+      return keyedRows(await Opportunity.aggregate([
+        { $match: { tenantId, createdAt: { $lte: endOf(to) } } },
+        { $addFields: { closed: { $in: ["$stage", CLOSED_STAGES] }, v: paise("$amount") } },
+        { $addFields: { k: { $cond: ["$closed", lastOpenStage, "$stage"] } } },
+        {
+          $project: {
+            r: {
+              $concatArrays: [
+                [{ d: dayOf("$createdAt"), n: "$v" }],
+                { $cond: ["$closed", [{ d: dayOf("$stage_entered_at"), n: { $multiply: ["$v", -1] } }], []] },
+              ],
+            },
+            k: 1,
+          },
+        },
+        { $unwind: "$r" },
+        { $project: { d: "$r.d", k: 1, n: "$r.n" } },
+        groupByDayKey,
+      ]));
+    },
+  },
+
+  // Of the deals closed in a period (by the day they entered a closed stage), the share won.
+  "crm.win_rate": {
+    load: async ({ tenantId, to }) =>
+      rows(await Opportunity.aggregate([
+        { $match: { tenantId, stage: { $in: CLOSED_STAGES }, stage_entered_at: { $lte: endOf(to) } } },
+        { $project: { d: dayOf("$stage_entered_at"), den: { $literal: 1 }, n: { $cond: [{ $eq: ["$stage", WON_STAGE] }, 1, 0] } } },
+        groupByDay,
+      ])),
+  },
+
+  // Of the contracts ending in a period whose renewal is decided (renewed, or lost / expired), the share renewed.
+  // Contracts still in discussion are not counted either way.
+  "crm.renewal_rate": {
+    load: async ({ tenantId, to }) =>
+      rows(await Contract.aggregate([
+        { $match: { tenantId, end_date: { $lte: endOf(to) }, $or: [{ renewal_status: { $in: ["Renewed", "Lost"] } }, { status: { $in: ["Renewed", "Expired"] } }] } },
+        { $project: { d: dayOf("$end_date"), den: { $literal: 1 }, n: { $cond: [{ $or: [{ $eq: ["$renewal_status", "Renewed"] }, { $eq: ["$status", "Renewed"] }] }, 1, 0] } } },
+        groupByDay,
+      ])),
+  },
 };
