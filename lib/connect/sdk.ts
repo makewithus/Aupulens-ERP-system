@@ -35,7 +35,7 @@ export interface ConnectorManifest {
   modules: ModuleKey[];
   category: (typeof CATEGORIES)[number];
   auth: { kind: (typeof AUTH_KINDS)[number]; fields?: CredentialField[]; oauth?: OAuthSpec };
-  ingress: { webhook?: WebhookSpec; poll?: { objects: string[]; minIntervalSec: number }; file?: FileSpec };
+  ingress: { webhook?: WebhookSpec; poll?: { objects: string[]; minIntervalSec: number; /** objects the 15-minute gap fill lists (INT-09); default all `objects`. */ gapFill?: string[] }; file?: FileSpec };
   /** 'payments.read', 'payouts.read', 'refunds.write', 'messages.send', ... */
   capabilities: string[];
   rateLimit: { perSecond: number; burst: number };

@@ -29,6 +29,7 @@ import { processMigrationWorker } from "@/lib/migration/worker";
 import { runScheduledBillingOperations } from "@/lib/platform/billing/scheduledWorker";
 import { runLedgerReconcileJob } from "@/jobs/ledgerReconcile";
 import { runConnectWorker } from "@/lib/connect/worker";
+import { runGapFill } from "@/lib/connect/poll";
 import { runConnectRecon } from "@/lib/connect/recon";
 
 export interface JobDefinition {
@@ -419,6 +420,17 @@ export const JOB_REGISTRY: JobDefinition[] = [
     intervalMinutes: 5,
     handler: async () => {
       return runConnectWorker({ budgetMs: 50_000 });
+    },
+  },
+  {
+    // INT-09: §64.8 gap fill; list() since each connection's sync cursor, missing objects become poll raw events.
+    jobId: "connect-gap-fill",
+    description: "List each non-paused Connect connection's provider objects since its sync cursor and store any missing ones as poll raw events.",
+    owner: "integrations",
+    scheduleLabel: "every 15 minutes",
+    intervalMinutes: 15,
+    handler: async () => {
+      return runGapFill();
     },
   },
   {

@@ -27,7 +27,7 @@ const manifest: ConnectorManifest = {
   },
   ingress: {
     webhook: { header: "x-razorpay-signature", scheme: "hmac_sha256_hex", secretField: "webhookSecret", keepHeaders: ["content-type", "user-agent", "x-razorpay-event-id"] },
-    poll: { objects: ["payments", "refunds", "disputes", "settlements", "settlement_recon"], minIntervalSec: 900 },
+    poll: { objects: ["payments", "refunds", "disputes", "settlements", "settlement_recon"], minIntervalSec: 900, gapFill: ["payments", "refunds", "disputes", "settlements"] },
   },
   capabilities: ["payments.read", "refunds.read", "disputes.read", "payouts.read", "webhooks.inbound", "payment_links.write"],
   rateLimit: { perSecond: 10, burst: 20 },
