@@ -27,6 +27,7 @@ import { BUSINESS_TIMEZONE, businessDayRange } from "@/lib/accounting/reportDate
 import { DOCUMENT_STATUS } from "@/lib/constants/statuses";
 import { METRICS, type MetricId } from "./registry";
 import { ageOpenItems, todayIst, type AgeingSide } from "./ageing";
+import { OPERATIONAL, type DayRow, type OpCtx, type Reconcile } from "./operational";
 import {
   AGEING_BUCKETS,
   MAX_BREAKDOWN_MEMBERS,
@@ -222,6 +223,55 @@ function ageingSeries(ctx: Ctx, q: SeriesQuery, items: Awaited<ReturnType<typeof
   };
 }
 
+/** Bucket values from day rows: a sum over the bucket, a rate (Σn / Σden), or a closing balance (rows up to its end). */
+function rowValue(rs: DayRow[], basis: string, r: DayRange, key?: string): number | null {
+  let n = 0;
+  let den = 0;
+  for (const x of rs) {
+    if (key !== undefined && x.k !== key) continue;
+    if (x.d > r.to || (basis !== "closing_balance" && x.d < r.from)) continue;
+    n += x.n;
+    den += x.den ?? 0;
+  }
+  return basis === "ratio" ? (den === 0 ? null : n / den) : n;
+}
+
+/** CH-08 / CH-09: a metric built from operational / subledger day rows (operational.ts). */
+function operationalSeries(q: SeriesQuery, rs: DayRow[], rec: Reconcile | undefined, ledgerSeq: number, source: "ledger_store" | "posted_journals"): ChartSeriesResponse {
+  const def = METRICS[q.metric];
+  const grain = fitGrain(q.from, q.to, q.grain);
+  const buckets = makeBuckets(q.from, q.to, grain);
+  const whole: DayRange = { from: q.from, to: q.to };
+  const money = def.unit === "INR";
+  // Rates are shares (×100 for percent, rounded to 0.01); money is minor units.
+  const out = (v: number | null) => (v === null ? null : money ? toRupees(v) : def.unit === "percent" ? Math.round(v * 10_000) / 100 : v);
+  const keys = [...new Set(rs.map((x) => x.k).filter((k): k is string => k !== undefined))];
+  const bucketsOut: Bucket[] = buckets.map((b) => {
+    const bucket: Bucket = { start: b.from, end: b.to, value: out(rowValue(rs, def.basis, b)) };
+    const c = compareRange(b, q.compare);
+    if (c) Object.assign(bucket, { compare: out(rowValue(rs, def.basis, c)), compareStart: c.from, compareEnd: c.to });
+    if (keys.length) bucket.series = Object.fromEntries(keys.map((k) => [k, out(rowValue(rs, def.basis, b, k))]));
+    return bucket;
+  });
+  const totalRaw = rowValue(rs, def.basis, def.basis === "closing_balance" ? { from: q.to, to: q.to } : whole);
+  const reconciles = rec && totalRaw !== null
+    ? { report: rec.report, line: rec.line, value: toRupees(rec.valueMinor), diff: toRupees(totalRaw - rec.valueMinor) }
+    : undefined;
+  const anyValue = bucketsOut.some((b) => (b.value ?? 0) !== 0 || (b.compare ?? 0) !== 0);
+  return {
+    metric: q.metric,
+    label: def.label,
+    unit: def.unit,
+    ...(money ? { currency: "INR" as const } : {}),
+    grain,
+    timeZone: BUSINESS_TIMEZONE,
+    buckets: bucketsOut,
+    total: out(totalRaw),
+    stamp: { ledgerSeq, computedAt: new Date().toISOString(), source, ...(reconciles ? { reconciles } : {}) },
+    state: reconciles && reconciles.diff !== 0 ? "partial" : anyValue ? "ok" : "empty",
+  };
+}
+
 function oneSeries(ctx: Ctx, q: SeriesQuery, ledgerSeq: number, source: "ledger_store" | "posted_journals"): ChartSeriesResponse {
   const def = METRICS[q.metric];
   const type = STATEMENT_OF[q.metric] as StatementType;
@@ -308,7 +358,7 @@ function oneSeries(ctx: Ctx, q: SeriesQuery, ledgerSeq: number, source: "ledger_
 export async function computeSeries(tenantId: string, queries: SeriesQuery[]): Promise<ChartSeriesResponse[]> {
   for (const q of queries) {
     const def = METRICS[q.metric];
-    if (def.status !== "built" || !(STATEMENT_OF[q.metric] || AGEING_OF[q.metric])) {
+    if (def.status !== "built" || !(STATEMENT_OF[q.metric] || AGEING_OF[q.metric] || OPERATIONAL[q.metric])) {
       throw new MetricRequestError("METRIC_NOT_BUILT", `${q.metric} is not built yet (${def.ticket ?? "later ticket"}).`, 501);
     }
   }
@@ -338,11 +388,18 @@ export async function computeSeries(tenantId: string, queries: SeriesQuery[]): P
     loadMovements(tenantId, split, last, ledgerStoreActive),
     Promise.all(sides.map(async (s) => [s, await ageOpenItems(tenantId, s, today)] as const)).then((e) => new Map(e)),
   ]);
+  // Operational metrics: one load per metric id (rows up to the last day asked for), reconciliations per query.
+  const opCtx: OpCtx = { tenantId, to: last, ledgerStoreActive, placementMap };
+  const opIds = [...new Set(queries.map((q) => q.metric).filter((m) => OPERATIONAL[m]))];
+  const opRows = new Map(await Promise.all(opIds.map(async (m) => [m, await OPERATIONAL[m]!.load(opCtx)] as const)));
+  const opRec = await Promise.all(queries.map((q) => OPERATIONAL[q.metric]?.reconcile?.(opCtx, { from: q.from, to: q.to })));
   const ctx: Ctx = { placementMap, withYearEnd: new DailyLedger(movements, true), tradingOnly: new DailyLedger(movements, false) };
   const ledgerSeq = Number(rev.split(":")[1]) || 0;
   const source = ledgerStoreActive ? "ledger_store" : "posted_journals";
-  return queries.map((q) => {
+  return queries.map((q, i) => {
     const side = AGEING_OF[q.metric];
-    return side ? ageingSeries(ctx, q, aged.get(side)!, ledgerSeq, source) : oneSeries(ctx, q, ledgerSeq, source);
+    if (side) return ageingSeries(ctx, q, aged.get(side)!, ledgerSeq, source);
+    if (OPERATIONAL[q.metric]) return operationalSeries(q, opRows.get(q.metric)!, opRec[i], ledgerSeq, source);
+    return oneSeries(ctx, q, ledgerSeq, source);
   });
 }

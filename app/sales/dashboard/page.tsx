@@ -1,5 +1,7 @@
 "use client";
 
+import dynamic from "next/dynamic";
+
 import { useCallback, useEffect, useLayoutEffect, useState, useMemo } from "react";
 import { useSession, signOut } from "next-auth/react";
 import { useRouter } from "next/navigation";
@@ -47,6 +49,8 @@ const STAGE_TONE: Record<string, string> = {
   Invoiced: "border-(--accent-blue)/40 text-(--accent-blue)",
   Draft: "border-border text-muted-foreground",
 };
+
+const InvoicedKpi = dynamic(() => import("@/components/sales/SalesCharts").then((m) => m.InvoicedKpi), { ssr: false });
 
 export default function SalesDashboardPage() {
   const { data: session, status } = useSession();
@@ -230,21 +234,8 @@ export default function SalesDashboardPage() {
         ) : (
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4 items-stretch">
             <div className="chart-animate-in chart-delay-1 h-full">
-              <FinanceStatCard
-                title="Sales Revenue (30d)"
-                value={
-                  salesKPIs.netRevenue >= 10000000
-                    ? `₹${(salesKPIs.netRevenue / 10000000).toFixed(2)} Cr`
-                    : `₹${salesKPIs.netRevenue.toLocaleString("en-IN")}`
-                }
-                icon={DollarSign}
-                change={{
-                  value: `${salesKPIs.revenueGrowthMoM >= 0 ? "+" : ""}${salesKPIs.revenueGrowthMoM.toFixed(1)}%`,
-                  isPositive: salesKPIs.revenueGrowthMoM >= 0,
-                  label: "vs prior 30d",
-                }}
-                accentColor="success"
-              />
+              {/* CH-08: posted sales invoices ex-GST (sales.invoiced), never labelled Revenue. */}
+              <InvoicedKpi />
             </div>
             <div className="chart-animate-in chart-delay-2 h-full">
               <FinanceStatCard

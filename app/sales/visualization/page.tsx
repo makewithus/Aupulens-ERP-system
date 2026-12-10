@@ -1,52 +1,21 @@
 'use client';
 
-import { useEffect, useState, useCallback, useMemo } from 'react';
+import { useState } from 'react';
 import { useSession, signOut } from 'next-auth/react';
 import Link from 'next/link';
 import { DashboardLayout } from '@/components/dashboard/DashboardLayout';
 import { salesSidebarConfig } from '@/config/sidebar/sales';
-import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { DashboardActionGroup, DASHBOARD_ACTION_BUTTON_CLASS, PAGE_EYEBROW_CLASS, PAGE_SUBTITLE_CLASS, PAGE_TITLE_CLASS } from '@/components/dashboard/DashboardActionGroup';
 import { ArrowLeft, RefreshCw } from 'lucide-react';
-import { cn } from '@/lib/utils';
-import { SalesVisualization } from '@/components/sales/SalesVisualization';
+import dynamic from 'next/dynamic';
+
+const SalesCharts = dynamic(() => import('@/components/sales/SalesCharts').then((m) => m.SalesCharts), { ssr: false });
 
 export default function SalesVisualizationPage() {
   const { data: session } = useSession();
-  const [isLoading, setIsLoading] = useState(false);
-  const [trendData, setTrendData] = useState<Array<{ date: string; orders: number; revenue: number; quotations: number }>>([]);
-
-  const fetchData = useCallback(async () => {
-    try {
-      setIsLoading(true);
-      const res = await fetch('/api/sales/visualization?type=orders_trend&dateRange=365');
-      if (res.ok) {
-        const json = await res.json();
-        setTrendData(Array.isArray(json.data) ? json.data : []);
-      }
-    } catch (err) {
-      console.error('Error fetching sales analytics:', err);
-    } finally {
-      setIsLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    fetchData();
-  }, [fetchData]);
-
-  const totalOrders = useMemo(() => trendData.reduce((acc, d) => acc + (d.orders || 0), 0), [trendData]);
-  const totalRevenue = useMemo(() => trendData.reduce((acc, d) => acc + (d.revenue || 0), 0), [trendData]);
-  const totalQuotations = useMemo(() => trendData.reduce((acc, d) => acc + (d.quotations || 0), 0), [trendData]);
-  const conversionRate = totalQuotations > 0 ? ((totalOrders / totalQuotations) * 100).toFixed(1) : '0.0';
-
-  const formatCurrency = (val: number) =>
-    new Intl.NumberFormat('en-IN', {
-      style: 'currency',
-      currency: 'INR',
-      maximumFractionDigits: 0,
-    }).format(val || 0);
+  const [reloadKey, setReloadKey] = useState(0);
+  const fetchData = () => setReloadKey((k) => k + 1);
 
   return (
     <DashboardLayout
@@ -71,7 +40,7 @@ export default function SalesVisualizationPage() {
             <p className={PAGE_EYEBROW_CLASS}>Sales · Analytics &amp; Visualizations</p>
             <h1 className={PAGE_TITLE_CLASS}>Sales Analytics</h1>
             <p className={PAGE_SUBTITLE_CLASS}>
-              Order intake velocity, quotation conversion, and revenue realization.
+              Bookings, invoiced amounts (ex-GST) and quote conversion.
             </p>
           </div>
 
@@ -93,46 +62,14 @@ export default function SalesVisualizationPage() {
               size="sm"
               className={DASHBOARD_ACTION_BUTTON_CLASS}
             >
-              <RefreshCw className={cn("h-3.5 w-3.5 shrink-0", isLoading && "animate-spin")} />
+              <RefreshCw className="h-3.5 w-3.5 shrink-0" />
               Refresh
             </Button>
           </DashboardActionGroup>
         </div>
 
-        {/* Canonical Sales Visualization Component */}
-        <SalesVisualization />
-
-        {/* 4 Metric Summary Cards */}
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-          <Card className="rounded-none border-border bg-card p-6 font-mono">
-            <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Total Invoiced Revenue</p>
-            <p className="mt-2 text-2xl font-medium tracking-tight text-foreground tabular-nums">
-              {formatCurrency(totalRevenue)}
-            </p>
-            <p className="mt-1 text-xs text-muted-foreground">Realized across posted invoices</p>
-          </Card>
-          <Card className="rounded-none border-border bg-card p-6 font-mono">
-            <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Total Confirmed Orders</p>
-            <p className="mt-2 text-2xl font-medium tracking-tight text-foreground tabular-nums">
-              {totalOrders.toLocaleString()}
-            </p>
-            <p className="mt-1 text-xs text-muted-foreground">All confirmed order documents</p>
-          </Card>
-          <Card className="rounded-none border-border bg-card p-6 font-mono">
-            <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Total Quotations Issued</p>
-            <p className="mt-2 text-2xl font-medium tracking-tight text-foreground tabular-nums">
-              {totalQuotations.toLocaleString()}
-            </p>
-            <p className="mt-1 text-xs text-muted-foreground">All pipeline proposals</p>
-          </Card>
-          <Card className="rounded-none border-border bg-card p-6 font-mono">
-            <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Quote → Order Conversion</p>
-            <p className="mt-2 text-2xl font-medium tracking-tight text-(--positive) tabular-nums">
-              {conversionRate}%
-            </p>
-            <p className="mt-1 text-xs text-muted-foreground">Pipeline closure ratio</p>
-          </Card>
-        </div>
+        {/* CH-08: one server batch (Bookings, Invoiced, quote conversion); no browser-side totals. */}
+        <SalesCharts key={reloadKey} months={12} />
       </div>
     </DashboardLayout>
   );

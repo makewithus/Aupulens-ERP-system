@@ -16,21 +16,20 @@ import {
   PlusCircle,
   RefreshCw,
   ArrowRight,
-  DollarSign,
   ShoppingCart,
   FileText,
 } from "lucide-react";
 import { StatsRowSkeleton, FullPageLoadingSkeleton } from "@/components/ui/loading-skeletons";
-import { SalesVisualization } from "@/components/sales/SalesVisualization";
+import dynamic from "next/dynamic";
+
+const SalesCharts = dynamic(() => import("@/components/sales/SalesCharts").then((m) => m.SalesCharts), { ssr: false });
 import { StatCard as FinanceStatCard } from "@/components/finance/StatCard";
 
 interface SalesSummary {
   totalOrders: number;
   totalQuotations: number;
-  totalRevenue: number;
   deliveriesPending: number;
   trends?: {
-    revenue: number;
     orders: number;
     quotations: number;
   };
@@ -164,18 +163,7 @@ export default function SalesSummaryPage() {
         )}
 
         {/* Stats Grid */}
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4 items-stretch">
-          <FinanceStatCard
-            title="Total Revenue (30d)"
-            value={`₹${summary?.totalRevenue?.toLocaleString("en-IN") ?? 0}`}
-            icon={DollarSign}
-            change={summary?.trends?.revenue !== undefined ? {
-              value: formatTrend(summary?.trends?.revenue) || "0%",
-              isPositive: (summary?.trends?.revenue || 0) >= 0,
-              label: null,
-            } : undefined}
-            accentColor="success"
-          />
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3 items-stretch">
           <FinanceStatCard
             title="Orders (30d)"
             value={summary?.totalOrders ?? 0}
@@ -231,22 +219,8 @@ export default function SalesSummaryPage() {
 
           {/* Main Chart Section */}
           <div className="space-y-3 font-mono">
-            <SalesVisualization
-              title="Sales Performance Overview"
-              availableDataTypes={[
-                { value: "orders_trend", label: "Orders Trend" },
-                { value: "revenue_trend", label: "Revenue Trend" },
-                {
-                  value: "quotation_to_order",
-                  label: "Quotation → Order Conversion",
-                },
-                {
-                  value: "status_breakdown",
-                  label: "Order Status Breakdown",
-                },
-              ]}
-              defaultDataType="orders_trend"
-            />
+            {/* CH-08: Bookings and Invoiced (ex-GST) and quote conversion from the metrics layer. */}
+            <SalesCharts months={6} />
           </div>
         </div>
       </div>

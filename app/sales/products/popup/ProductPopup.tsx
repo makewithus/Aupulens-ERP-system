@@ -1004,7 +1004,7 @@ export function ProductPopupContent({
                   name: e.target.value,
                 })
               }
-              placeholder="e.g., Sales Revenue"
+              placeholder="e.g., 410110 Sales"
             />
           </div>
           <div className="space-y-2">

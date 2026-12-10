@@ -14,12 +14,12 @@ import { selectClass, today } from "@/components/finance/statements/shared";
 const pad = (n: number) => String(n).padStart(2, "0");
 const lastDay = (y: number, m: number) => new Date(Date.UTC(y, m, 0)).getUTCDate();
 /** First day of the month `back` months before the month of `day`. */
-function monthStart(day: string, back = 0) {
+export function monthStart(day: string, back = 0) {
   const [y, m] = day.split("-").map(Number);
   const i = y * 12 + (m - 1) - back;
   return `${Math.floor(i / 12)}-${pad((i % 12) + 1)}-01`;
 }
-function monthEnd(day: string) {
+export function monthEnd(day: string) {
   const [y, m] = day.split("-").map(Number);
   return `${y}-${pad(m)}-${pad(lastDay(y, m))}`;
 }

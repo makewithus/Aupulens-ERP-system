@@ -56,9 +56,10 @@ export const METRICS: Record<MetricId, MetricDefinition> = {
   // CH-07: open items (amountResidual) by due date as at today; the total ties to the control accounts' BS balance.
   "fin.ar_ageing": { id: "fin.ar_ageing", label: "Receivables ageing", unit: "INR", source: "subledger", basis: "closing_balance", reconcilesTo: { report: "bs", line: "ar_control" }, scope: "finance", status: "built" },
   "fin.ap_ageing": { id: "fin.ap_ageing", label: "Payables ageing", unit: "INR", source: "subledger", basis: "closing_balance", reconcilesTo: { report: "bs", line: "ap_control" }, scope: "finance", status: "built" },
-  "sales.bookings": planned("sales.bookings", "Bookings", "INR", "operational", "period_sum", "sales", "CH-08"),
-  "sales.invoiced": planned("sales.invoiced", "Invoiced", "INR", "subledger", "period_sum", "sales", "CH-08"),
-  "sales.quote_conversion": planned("sales.quote_conversion", "Quote conversion", "percent", "operational", "ratio", "sales", "CH-08"),
+  // CH-08 (operational.ts): Sales never uses the word Revenue. Invoiced = posted sales-invoice revenue lines, ex-GST.
+  "sales.bookings": { id: "sales.bookings", label: "Bookings", unit: "INR", source: "operational", basis: "period_sum", scope: "sales", status: "built" },
+  "sales.invoiced": { id: "sales.invoiced", label: "Invoiced", unit: "INR", source: "subledger", basis: "period_sum", reconcilesTo: { report: "pl", line: "pl.line.revenue_from_operations" }, scope: "sales", status: "built" },
+  "sales.quote_conversion": { id: "sales.quote_conversion", label: "Quote conversion", unit: "percent", source: "operational", basis: "ratio", scope: "sales", status: "built" },
   "inv.stock_value": planned("inv.stock_value", "Stock value", "INR", "subledger", "closing_balance", "inventory", "CH-09"),
   "inv.stock_qty": planned("inv.stock_qty", "Stock quantity", "qty", "operational", "closing_balance", "inventory", "CH-09"),
   "inv.movement_qty": planned("inv.movement_qty", "Movement quantity", "qty", "operational", "period_sum", "inventory", "CH-09"),
