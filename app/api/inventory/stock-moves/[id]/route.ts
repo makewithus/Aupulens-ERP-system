@@ -11,6 +11,8 @@ import Warehouse from "@/models/inventory/Warehouse";
 import Product from "@/models/inventory/Product";
 import { postStockMoveAccounting } from "@/lib/accounting/inventory";
 import { TransactionLockError } from "@/lib/accounting/transactionLock";
+import { FinancialTransactionError, runFinancialTransaction } from "@/lib/accounting/financialTransaction";
+import { enqueueModuleEvent, toMinor } from "@/lib/events/outbox";
 import {
   STOCK_MOVE_STATUS,
   isValidStockMoveTransition,
@@ -94,6 +96,9 @@ export async function PATCH(
     const foreignRef = await rejectForeignRecords([[Warehouse, [body.sourceLocation?.warehouseId, body.destinationLocation?.warehouseId]], [Product, (body.lines ?? []).map((l: any) => l.productId)], [User, [body.responsibleId]]], sessionTenantId);
     if (foreignRef) return foreignRef;
 
+    // EVT-04 (D32): stock rows, the journal, the move and its event commit together (written in the transaction below).
+    const stockRows: Record<string, unknown>[] = [];
+    let accountingMove: any = null;
     // ── Move status transition validation ──
     if (body.moveStatus) {
       const currentStatus = (existing as any).moveStatus;
@@ -161,7 +166,7 @@ export async function PATCH(
 
           // Outgoing from source
           if (moveType === "internal" || moveType === "outgoing") {
-            await new Stock({
+            stockRows.push({
               product: line.productId,
               quantity: -qty,
               type: "out",
@@ -170,12 +175,12 @@ export async function PATCH(
               notes: `Stock move ${(existing as any).reference} - source deduction`,
               tenantId,
               createdBy: session.user.id,
-            }).save();
+            });
           }
 
           // Incoming to destination
           if (moveType === "internal" || moveType === "incoming") {
-            await new Stock({
+            stockRows.push({
               product: line.productId,
               quantity: qty,
               type: "in",
@@ -185,12 +190,12 @@ export async function PATCH(
               notes: `Stock move ${(existing as any).reference} - destination receipt`,
               tenantId,
               createdBy: session.user.id,
-            }).save();
+            });
           }
 
           // Adjustment: create a single adjustment entry
           if (moveType === "adjustment") {
-            await new Stock({
+            stockRows.push({
               product: line.productId,
               quantity: qty,
               type: "adjustment",
@@ -198,7 +203,7 @@ export async function PATCH(
               notes: `Inventory adjustment ${(existing as any).reference}`,
               tenantId,
               createdBy: session.user.id,
-            }).save();
+            });
           }
         }
 
@@ -241,23 +246,10 @@ export async function PATCH(
 
       // ── Accounting Created: record journal reference ──
       if (body.moveStatus === STOCK_MOVE_STATUS.ACCOUNTING_CREATED) {
-        const accountingResult = await postStockMoveAccounting({
-          move: {
-            ...existing,
-            lines: body.lines || (existing as any).lines || [],
-            valuation: body.valuation || (existing as any).valuation,
-          },
-          tenantId: (existing as any).tenantId,
-          createdBy: session.user.id,
-        });
-
-        body.accounting = {
-          ...(existing as any).accounting,
-          ...body.accounting,
-          journalEntryId: accountingResult.journalEntryId,
-          debitAccount: accountingResult.debitAccount,
-          creditAccount: accountingResult.creditAccount,
-          createdAt: new Date(),
+        accountingMove = {
+          ...existing,
+          lines: body.lines || (existing as any).lines || [],
+          valuation: body.valuation || (existing as any).valuation,
         };
 
         body.chatter = [
@@ -272,11 +264,54 @@ export async function PATCH(
       }
     }
 
-    const move = await StockMove.findOneAndUpdate(
-      { _id: id, tenantId: sessionTenantId },
-      { $set: body },
-      { new: true, runValidators: true },
-    );
+    const transition = body.moveStatus && body.moveStatus !== (existing as any).moveStatus ? body.moveStatus : null;
+    let transactional = false;
+    let move: any;
+    try {
+      move = await runFinancialTransaction(async (tx) => {
+        transactional = !!tx;
+        const dbSession = tx?.session ?? null;
+        let valueMinor = 0;
+        if (accountingMove) {
+          const accountingResult = await postStockMoveAccounting({ move: accountingMove, tenantId: (existing as any).tenantId, createdBy: session.user.id, tx });
+          body.accounting = {
+            ...(existing as any).accounting,
+            ...body.accounting,
+            journalEntryId: accountingResult.journalEntryId,
+            debitAccount: accountingResult.debitAccount,
+            creditAccount: accountingResult.creditAccount,
+            createdAt: new Date(),
+          };
+          valueMinor = toMinor(accountingResult.totalValue);
+        }
+        // Only from the stage this request validated: a repeated "Execute" can't write the stock rows twice.
+        const updated = await StockMove.findOneAndUpdate(
+          { _id: id, tenantId: sessionTenantId, ...(transition ? { moveStatus: (existing as any).moveStatus } : {}) },
+          { $set: body },
+          { new: true, runValidators: true, session: dbSession },
+        );
+        if (!updated) {
+          if (transition) throw new FinancialTransactionError("The move's status has changed since it was checked.", 409);
+          return updated;
+        }
+        if (stockRows.length) await Stock.insertMany(stockRows, { session: dbSession });
+        if (transition === STOCK_MOVE_STATUS.MOVE_EXECUTED || transition === STOCK_MOVE_STATUS.ACCOUNTING_CREATED) {
+          const executed = transition === STOCK_MOVE_STATUS.MOVE_EXECUTED;
+          await enqueueModuleEvent(sessionTenantId, executed ? "inventory.move.executed" : "inventory.move.accounted", updated._id, {
+            documentId: updated._id,
+            documentNumber: updated.reference,
+            status: transition,
+            previousStatus: (existing as any).moveStatus ?? null,
+            ...(executed ? {} : { journalEntryId: updated.accounting?.journalEntryId, amountMinor: valueMinor }),
+          }, dbSession);
+        }
+        return updated;
+      });
+    } catch (error) {
+      if (error instanceof FinancialTransactionError) return NextResponse.json({ error: error.message }, { status: error.status });
+      throw error;
+    }
+    if (move && transactional) move.$session(null); // the session ended with the transaction
 
     if (move && body.moveStatus === STOCK_MOVE_STATUS.MOVE_EXECUTED) {
       try {

@@ -6,6 +6,7 @@ import { validateJournalLinesForPosting } from "@/lib/accounting/journal-validat
 import { VOUCHER_TYPE, TRANSACTION_LOCK_MODULE } from "@/lib/constants/statuses";
 import { assertTransactionNotLocked } from "@/lib/accounting/transactionLock";
 import { findRoleAccount, getRoleAccounts, type AccountRoleId } from "@/lib/accounting/accountRoles";
+import { enqueueModuleEvent, toMinor } from "@/lib/events/outbox";
 
 const POSTING_EPSILON = 0.005;
 
@@ -180,6 +181,11 @@ export async function postSalesInvoiceJournal({
     lineIds: lines,
     createdBy,
   }, tx);
+
+  // EVT-02 (D32): in the posting's transaction; a reclass or reversal is its own event with a signed amount.
+  await enqueueModuleEvent(tenantId, "sales.invoice.posted", journalEntry._id, {
+    documentId: invoice._id, documentNumber: invoice.number, status: invoice.status, journalEntryId: journalEntry._id, amountMinor: toMinor(arDelta),
+  }, tx?.session);
 
   invoice.postedSnapshot = current;
   invoice.journalEntryIds = [...(invoice.journalEntryIds || []), journalEntry._id as mongoose.Types.ObjectId];

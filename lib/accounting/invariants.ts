@@ -9,7 +9,14 @@ import LedgerBalance from "@/models/finance/LedgerBalance";
 import Account from "@/models/finance/Account";
 import { getAccountClass } from "@/lib/accounting/classes/registry";
 import { BUSINESS_TIMEZONE } from "@/lib/accounting/reportDate";
-import { DOCUMENT_STATUS } from "@/lib/constants/statuses";
+import { DOCUMENT_STATUS, PRODUCTION_STATUS, PROJECT_STATUS } from "@/lib/constants/statuses";
+import AiEvent from "@/models/ai/AiEvent";
+import { SalesInvoice } from "@/models/sales/SalesInvoice";
+import Invoice from "@/models/finance/Invoice";
+import StockMove from "@/models/inventory/StockMove";
+import ManufacturingOrder from "@/models/manufacturing/ManufacturingOrder";
+import Payroll from "@/models/hr/Payroll";
+import Project from "@/models/shared/Project";
 
 const paise = (field: string) => ({ $round: [{ $multiply: [{ $ifNull: [field, 0] }, 100] }, 0] });
 
@@ -251,4 +258,41 @@ export async function checkLedgerInvariants(
   };
 
   return { inv1, inv2, inv3, ok: inv1.ok && inv2.ok && inv3.ok };
+}
+
+/**
+ * INV-5 (EVT-02..07, D32): every posted/finished business document of a module has its business_events outbox row
+ * (joined on payload.documentId). Kept out of checkLedgerInvariants so INV-1..3 callers are unchanged; `since` limits
+ * the check to documents changed after module emission went live (older documents never had events).
+ */
+export const INV5_CHECKS = [
+  { module: "sales", model: () => SalesInvoice, filter: { "journalEntryIds.0": { $exists: true } }, eventKey: "sales.invoice.posted" },
+  { module: "purchase", model: () => Invoice, filter: { moveType: "in_invoice", state: DOCUMENT_STATUS.POSTED }, eventKey: "purchase.bill.posted" },
+  { module: "inventory", model: () => StockMove, filter: { "accounting.journalEntryId": { $ne: null } }, eventKey: "inventory.move.accounted" },
+  { module: "manufacturing", model: () => ManufacturingOrder, filter: { productionStatus: PRODUCTION_STATUS.FINISHED }, eventKey: "mfg.order.stage_changed", status: PRODUCTION_STATUS.FINISHED },
+  { module: "hr", model: () => Payroll, filter: { status: "posted_to_gl" }, eventKey: "hr.payroll.posted" },
+  { module: "projects", model: () => Project, filter: { status: PROJECT_STATUS.COMPLETED }, eventKey: "projects.project.status_changed", status: PROJECT_STATUS.COMPLETED },
+] as const;
+
+export type Inv5Report = { ok: boolean; modules: Record<string, { documents: number; missing: string[] }> };
+
+export async function checkInv5(
+  tenantId: string,
+  options: { since?: Date; modules?: string[]; session?: mongoose.ClientSession | null } = {},
+): Promise<Inv5Report> {
+  const session = options.session ?? null;
+  const modules: Inv5Report["modules"] = {};
+  for (const c of INV5_CHECKS) {
+    if (options.modules && !options.modules.includes(c.module)) continue;
+    // shortcut: distinct() holds every id in memory (16 MB cap); move to a $lookup anti-join when a tenant has ~200k documents.
+    const ids = (await (c.model() as mongoose.Model<any>)
+      .distinct("_id", { tenantId, ...c.filter, ...(options.since ? { updatedAt: { $gte: options.since } } : {}) })
+      .session(session)).map(String);
+    const seen = new Set((await AiEvent.distinct("payload.documentId", {
+      tenantId, stream: "business", eventKey: c.eventKey, "payload.documentId": { $in: ids },
+      ...("status" in c ? { "payload.status": c.status } : {}),
+    }).session(session)).map(String));
+    modules[c.module] = { documents: ids.length, missing: ids.filter((id) => !seen.has(id)) };
+  }
+  return { ok: Object.values(modules).every((m) => m.missing.length === 0), modules };
 }

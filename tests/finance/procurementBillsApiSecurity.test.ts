@@ -61,6 +61,8 @@ const {
 
 vi.mock("@/auth", () => ({ auth: mockAuth }));
 vi.mock("@/lib/db", () => ({ default: vi.fn().mockResolvedValue(true) }));
+// EVT-02..07: the business_events outbox write is covered by tests/events/moduleEvents.testdb.test.ts.
+vi.mock("@/lib/events/outbox", () => ({ enqueueModuleEvent: vi.fn(), toMinor: (r: unknown) => Math.round((Number(r) || 0) * 100) }));
 // C-12: PO numbers come from the atomic counter, seeded with the count (a fresh workspace starts at count + 1).
 vi.mock("@/lib/sales/invoiceNumbering", () => ({
   getNextSequenceAtLeast: async (_tenantId: string, _key: string, floor: number) => floor + 1,

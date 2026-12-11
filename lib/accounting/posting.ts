@@ -609,13 +609,13 @@ export async function clearJournalFlags(
 }
 
 /** Payroll "posted to GL": journals end posted (status and voucherStatus), through the guard when not posted yet. */
-export async function markJournalsPosted(tenantId: string, ids: unknown[]) {
+export async function markJournalsPosted(tenantId: string, ids: unknown[], tx: PostingTx | null = null) {
   for (const id of ids.filter(Boolean)) {
     await updateJournalEntry(tenantId, id, {
       status: DOCUMENT_STATUS.POSTED,
       voucherStatus: VOUCHER_STATUS.POSTED,
       ledgerUpdatedAt: new Date(),
-    });
+    }, { tx });
   }
 }
 

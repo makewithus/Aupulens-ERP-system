@@ -34,3 +34,29 @@ export function parseBusinessEvent(eventKey: string, payload: unknown): Record<s
   }
   return res.data as Record<string, unknown>;
 }
+
+/**
+ * EVT-02..07 (D32): module lifecycle/posting events, payload version 1. Every module event names the document
+ * (`documentId`, the key INV-5 joins on) and, for a posting, its journal and signed amount in paise.
+ */
+export const moduleEventV1 = z.object({
+  version: z.literal(1),
+  documentId: z.string().min(1),
+  documentNumber: z.string().optional(),
+  status: z.string().optional(),
+  previousStatus: z.string().nullable().optional(),
+  journalEntryId: z.string().optional(),
+  amountMinor: z.number().int().optional(),
+  occurredAt: z.string().datetime(),
+}).strict();
+export type ModuleEventV1 = z.infer<typeof moduleEventV1>;
+
+export const MODULE_EVENT_KEYS = {
+  sales: ["sales.invoice.posted", "sales.payment.posted"],
+  purchase: ["purchase.bill.posted", "purchase.bill.payment_posted"],
+  inventory: ["inventory.move.executed", "inventory.move.accounted"],
+  manufacturing: ["mfg.order.stage_changed"],
+  hr: ["hr.payroll.approved", "hr.payroll.disbursed", "hr.payroll.posted"],
+  projects: ["projects.project.status_changed"],
+} as const;
+for (const keys of Object.values(MODULE_EVENT_KEYS)) for (const key of keys) defineBusinessEvent(key, moduleEventV1);

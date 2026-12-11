@@ -7,11 +7,15 @@ import Employee from "@/models/hr/Employee";
 import Attendance from "@/models/hr/Attendance";
 import JournalEntry from "@/models/finance/JournalEntry";
 import { VOUCHER_TYPE, DOCUMENT_STATUS } from "@/lib/constants/statuses";
-import { createPostedJournalEntry, markJournalsPosted, PostingRuleError } from "@/lib/accounting/posting";
+import { createPostedJournalEntry, markJournalsPosted, PostingRuleError, type PostingTx } from "@/lib/accounting/posting";
+import { runFinancialTransaction } from "@/lib/accounting/financialTransaction";
+import { enqueueModuleEvent, toMinor } from "@/lib/events/outbox";
 import { FiscalYearClosedError } from "@/lib/accounting/fiscalYearLock";
 import { assertTransactionNotLocked, TransactionLockError } from "@/lib/accounting/transactionLock";
 // ACC-08: payroll asks for account roles and never creates accounts (Acc-5100 and C-36 rules live in accountRoles.ts).
 import { AccountRoleError, getRoleAccounts } from "@/lib/accounting/accountRoles";
+
+const PAYROLL_EVENT = { approved: "hr.payroll.approved", disbursed: "hr.payroll.disbursed", posted_to_gl: "hr.payroll.posted" } as const;
 
 /** 403 when today's journal date is in a locked Accountant (or all) period; null when posting may proceed. */
 async function payrollLockRefusal(tenantId: string) {
@@ -96,6 +100,11 @@ export async function PATCH(
       rejected: ["draft"],
       cancelled: [],
     };
+
+    // EVT-06 (D32): approve, disburse and post-to-GL run their journal step inside the save's transaction.
+    let posting: ((tx: PostingTx | null) => Promise<{ journalEntryId?: unknown; amountMinor?: number }>) | null = null;
+    let postingError: (err: any) => NextResponse | null = () => null;
+    const previousStatus = payroll.status;
 
     // Handle status transitions
     if (body.status && body.status !== payroll.status) {
@@ -309,9 +318,9 @@ export async function PATCH(
         payroll.approvedBy = session.user.id as any;
 
         // ── ACCOUNTING: Dr Salary Expense, Cr Salary Payable ──
-        try {
+        posting = async (tx) => {
           const { salary_expense: salaryExpenseAccount, salary_payable: salaryPayableAccount } =
-            await getRoleAccounts(tenantId, ["salary_expense", "salary_payable"]);
+            await getRoleAccounts(tenantId, ["salary_expense", "salary_payable"], { session: tx?.session });
 
           const journalEntry = await createPostedJournalEntry({
             tenantId,
@@ -344,10 +353,12 @@ export async function PATCH(
               amountTotal: payroll.totals.totalGross,
             },
             createdBy: session.user.id,
-          });
+          }, tx);
 
           payroll.salaryExpenseJournalId = journalEntry._id as any;
-        } catch (err: any) {
+          return { journalEntryId: journalEntry._id, amountMinor: toMinor(payroll.totals.totalGross) };
+        };
+        postingError = (err) => {
           console.error("Payroll JE creation error:", err);
           if (err instanceof AccountRoleError) {
             return NextResponse.json(
@@ -359,7 +370,7 @@ export async function PATCH(
             { error: `Payroll accounting failed: ${err.message}` },
             { status: 400 },
           );
-        }
+        };
       }
 
       // ── DISBURSED ──
@@ -372,9 +383,9 @@ export async function PATCH(
         payroll.disbursementRef = body.disbursementRef || "";
 
         // ── ACCOUNTING: Dr Salary Payable, Cr Bank ──
-        try {
+        posting = async (tx) => {
           const { salary_payable: salaryPayableAccount, bank: bankAccount } =
-            await getRoleAccounts(tenantId, ["salary_payable", "bank"]);
+            await getRoleAccounts(tenantId, ["salary_payable", "bank"], { session: tx?.session });
 
           const disbursementJE = await createPostedJournalEntry({
             tenantId,
@@ -407,10 +418,12 @@ export async function PATCH(
               amountTotal: payroll.totals.totalNet,
             },
             createdBy: session.user.id,
-          });
+          }, tx);
 
           payroll.disbursementJournalId = disbursementJE._id as any;
-        } catch (err: any) {
+          return { journalEntryId: disbursementJE._id, amountMinor: toMinor(payroll.totals.totalNet) };
+        };
+        postingError = (err) => {
           console.error("Disbursement JE creation error:", err);
           if (err instanceof AccountRoleError) {
             return NextResponse.json(
@@ -422,19 +435,21 @@ export async function PATCH(
             { error: `Payroll disbursement accounting failed: ${err.message}` },
             { status: 400 },
           );
-        }
+        };
       }
 
       // ── POSTED TO GL ──
       if (body.status === "posted_to_gl") {
         // Mark the journal entries as posted (status and voucherStatus) through the posting guard (ACC-05, AT-19)
-        try {
-          await markJournalsPosted(tenantId, [payroll.salaryExpenseJournalId, payroll.disbursementJournalId]);
-        } catch (err: any) {
+        posting = async (tx) => {
+          await markJournalsPosted(tenantId, [payroll.salaryExpenseJournalId, payroll.disbursementJournalId], tx);
+          return {};
+        };
+        postingError = (err) => {
           if (err instanceof PostingRuleError) return NextResponse.json(err.body, { status: err.status });
           if (err instanceof FiscalYearClosedError) return NextResponse.json(err.body, { status: err.status });
-          throw err;
-        }
+          return null;
+        };
       }
 
       payroll.status = body.status;
@@ -445,7 +460,32 @@ export async function PATCH(
       payroll.notes = body.notes;
     }
 
-    await payroll.save();
+    if (!posting) {
+      await payroll.save();
+      return NextResponse.json({ success: true, payroll });
+    }
+
+    // EVT-06 (D32): the journal, the run's new status and its hr.payroll.* event commit in one transaction; a refused
+    // posting leaves none of them. Responses are unchanged.
+    const eventKey = PAYROLL_EVENT[body.status as keyof typeof PAYROLL_EVENT];
+    const dirty: string[] = payroll.modifiedPaths?.() ?? [];
+    let stage = "posting";
+    try {
+      await runFinancialTransaction(async (tx) => {
+        stage = "posting";
+        const posted = await posting!(tx);
+        stage = "save";
+        for (const path of dirty) payroll.markModified(path); // a retried attempt must write again: save() reset them
+        await payroll.save({ session: tx?.session ?? null });
+        await enqueueModuleEvent(tenantId, eventKey, payroll._id, {
+          documentId: payroll._id, documentNumber: payroll.payrollCode, status: body.status, previousStatus, ...posted,
+        }, tx?.session);
+      });
+    } catch (err: any) {
+      const refused = stage === "posting" ? postingError(err) : null;
+      if (refused) return refused;
+      throw err;
+    }
 
     return NextResponse.json({ success: true, payroll });
   } catch (error: any) {

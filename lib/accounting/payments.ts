@@ -10,6 +10,7 @@ import {
   type PaymentState,
 } from "@/lib/constants/statuses";
 import { createPostedJournalEntry, type PostingTx } from "@/lib/accounting/posting";
+import { enqueueModuleEvent, toMinor } from "@/lib/events/outbox";
 import { validateJournalLinesForPosting } from "@/lib/accounting/journal-validation";
 import { assertTransactionNotLocked, lockModuleForMoveType } from "@/lib/accounting/transactionLock";
 import { getRoleAccount } from "@/lib/accounting/accountRoles";
@@ -474,6 +475,10 @@ export async function postCustomerPaymentJournal({
     tx,
   );
 
+  // EVT-02 (D32): the receipt event joins the journal's transaction.
+  await enqueueModuleEvent(tenantId, "sales.payment.posted", journalEntry._id, {
+    documentId: payment._id, documentNumber: payment.paymentNumber, journalEntryId: journalEntry._id, amountMinor: toMinor(bankDr),
+  }, tx?.session);
   payment.postedSnapshot = current as IPaymentPostedSnapshot;
   payment.journalEntryIds = [...(payment.journalEntryIds || []), journalEntry._id as mongoose.Types.ObjectId];
 

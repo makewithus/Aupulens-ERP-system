@@ -8,6 +8,7 @@ import ManufacturingOrder from "@/models/manufacturing/ManufacturingOrder";
 import Stock from "@/models/inventory/Stock";
 import { checkNegativeStockGuardBatch } from "@/lib/inventory/stockGuard";
 import { runFinancialTransaction, FinancialTransactionError } from "@/lib/accounting/financialTransaction";
+import { enqueueModuleEvent } from "@/lib/events/outbox";
 import {
   DOCUMENT_STATUS,
   PRODUCTION_STATUS,
@@ -265,6 +266,12 @@ export async function PATCH(
         const order = await ManufacturingOrder.findOneAndUpdate({ _id: id, tenantId, ...stageFilter }, { $set: body }, { new: true, session });
         if (!order && Object.keys(stageFilter).length) throw new FinancialTransactionError("The order's stage has changed since it was checked.", 409);
         if (order && stockRows.length) await Stock.insertMany(stockRows, { session });
+        // EVT-05 (D32): each stage change is one event in the stage's transaction; updatedAt makes a revisited stage new.
+        if (order && isTransition) {
+          await enqueueModuleEvent(tenantId, "mfg.order.stage_changed", `${order._id}:${order.productionStatus}:${+order.updatedAt}`, {
+            documentId: order._id, documentNumber: order.header?.name, status: order.productionStatus, previousStatus: existing.productionStatus ?? null,
+          }, session);
+        }
         return order;
       });
     } catch (error: any) {

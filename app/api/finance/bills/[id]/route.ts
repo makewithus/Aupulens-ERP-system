@@ -24,6 +24,7 @@ import { createPostedJournalEntry, type PostingTx } from "@/lib/accounting/posti
 import { FinancialTransactionError, reloadUnchanged, runFinancialTransaction } from "@/lib/accounting/financialTransaction";
 import { assertTransactionNotLocked, TransactionLockError } from "@/lib/accounting/transactionLock";
 import { comparePurchaseLineTax } from "@/lib/tax/purchaseTaxCompare";
+import { enqueueModuleEvent, toMinor } from "@/lib/events/outbox";
 
 import { splitGst, GST_INPUT_ROLES } from "@/lib/accounting/gst";
 import { AccountRoleError, getRoleAccount } from "@/lib/accounting/accountRoles";
@@ -355,6 +356,12 @@ export async function PATCH(
       );
     }
 
+    // EVT-03 (D32): the bill's posting event, in the same transaction as its journal.
+    const emitBillPosted = (bill: any, tx: PostingTx | null) =>
+      enqueueModuleEvent(tenantId, "purchase.bill.posted", bill._id, {
+        documentId: bill._id, documentNumber: bill.name, status: DOCUMENT_STATUS.POSTED, journalEntryId: bill.journalId, amountMinor: toMinor(bill.amountTotal),
+      }, tx?.session);
+
     // C-21 (D-14): posting, payment and the bill update run as one transaction (see lib/accounting/financialTransaction.ts).
     const postPayAndUpdate = async (currentBill: any, body: any, tx: PostingTx | null): Promise<{ bill?: any; response?: NextResponse }> => {
       if (body.state === DOCUMENT_STATUS.POSTED && currentBill.state !== DOCUMENT_STATUS.POSTED) {
@@ -374,6 +381,7 @@ export async function PATCH(
         currentBill.amountResidual = Number(currentBill.amountTotal) || 0;
         await currentBill.save();
         body.state = DOCUMENT_STATUS.POSTED;
+        await emitBillPosted(currentBill, tx);
       }
 
       const wantsPaymentPosting =
@@ -394,9 +402,10 @@ export async function PATCH(
           await ensureBillPostingJournal(currentBill, tenantId, session.user.id, tx);
           currentBill.state = DOCUMENT_STATUS.POSTED;
           currentBill.amountResidual = Number(currentBill.amountTotal) || 0; // C-44, as above
+          await emitBillPosted(currentBill, tx);
         }
 
-        await postInvoicePayment({
+        const paid = await postInvoicePayment({
           invoice: currentBill,
           tenantId,
           createdBy: session.user.id,
@@ -411,6 +420,12 @@ export async function PATCH(
           tx,
         });
 
+        // EVT-03 (D32): one event per payment journal (a no-op payment posts none).
+        if (paid.journalEntryId) {
+          await enqueueModuleEvent(tenantId, "purchase.bill.payment_posted", paid.journalEntryId, {
+            documentId: currentBill._id, documentNumber: currentBill.name, status: paid.paymentState, journalEntryId: paid.journalEntryId, amountMinor: toMinor(paid.amountApplied),
+          }, tx?.session);
+        }
         body.state = currentBill.state;
         body.amountResidual = currentBill.amountResidual;
         body.paymentState = currentBill.paymentState;

@@ -35,6 +35,8 @@ const {
 
 vi.mock("@/auth", () => ({ auth: mockAuth }));
 vi.mock("@/lib/db", () => ({ default: vi.fn().mockResolvedValue(true) }));
+// EVT-02..07: the business_events outbox write is covered by tests/events/moduleEvents.testdb.test.ts.
+vi.mock("@/lib/events/outbox", () => ({ enqueueModuleEvent: vi.fn(), toMinor: (r: unknown) => Math.round((Number(r) || 0) * 100) }));
 
 class MockPayrollDoc {
   [key: string]: any;
@@ -544,6 +546,7 @@ describe("Module 9: Payroll & Compensation Verification", () => {
             amountTotal: 125000,
           }),
         }),
+        null, // EVT-06: no transaction on the mocked (standalone) connection
       );
     });
 
@@ -615,6 +618,7 @@ describe("Module 9: Payroll & Compensation Verification", () => {
             amountTotal: 110000,
           }),
         }),
+        null, // EVT-06: no transaction on the mocked (standalone) connection
       );
     });
 
@@ -641,7 +645,7 @@ describe("Module 9: Payroll & Compensation Verification", () => {
       expect(doc.status).toBe("posted_to_gl");
       // ACC-05: both journals are posted through the shared posting path (guard, status and voucherStatus)
       expect(mockMarkJournalsPosted).toHaveBeenCalledTimes(1);
-      expect(mockMarkJournalsPosted).toHaveBeenCalledWith("tenant-qa-1", ["je_payroll_accrual_1", "je_disb_payment_1"]);
+      expect(mockMarkJournalsPosted).toHaveBeenCalledWith("tenant-qa-1", ["je_payroll_accrual_1", "je_disb_payment_1"], null);
       expect(mockJournalEntryFindOneAndUpdate).not.toHaveBeenCalled();
     });
 

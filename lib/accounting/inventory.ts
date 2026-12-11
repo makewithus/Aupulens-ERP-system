@@ -1,7 +1,7 @@
 import type mongoose from "mongoose";
 import JournalEntry from "@/models/finance/JournalEntry";
 import { VOUCHER_TYPE } from "@/lib/constants/statuses";
-import { createPostedJournalEntry } from "@/lib/accounting/posting";
+import { createPostedJournalEntry, type PostingTx } from "@/lib/accounting/posting";
 import { assertTransactionNotLocked } from "@/lib/accounting/transactionLock";
 import { getRoleAccounts, type AccountRoleId } from "@/lib/accounting/accountRoles";
 
@@ -41,10 +41,13 @@ export async function postStockMoveAccounting({
   move,
   tenantId,
   createdBy,
+  tx = null,
 }: {
   move: any;
   tenantId: string;
   createdBy: string;
+  /** EVT-04: when given, the journal joins the stock move's transaction. */
+  tx?: PostingTx | null;
 }): Promise<StockMoveAccountingResult> {
   if (move.accounting?.journalEntryId) {
     return {
@@ -59,7 +62,7 @@ export async function postStockMoveAccounting({
     tenantId,
     "header.ref": move.reference,
     voucherType: VOUCHER_TYPE.JOURNAL,
-  });
+  }).session(tx?.session ?? null);
   if (existingEntry) {
     return {
       journalEntryId: existingEntry._id as mongoose.Types.ObjectId,
@@ -75,7 +78,7 @@ export async function postStockMoveAccounting({
   }
 
   if (move.moveType === "internal") {
-    const inventoryAccount = (await getRoleAccounts(tenantId, ["inventory"])).inventory;
+    const inventoryAccount = (await getRoleAccounts(tenantId, ["inventory"], { session: tx?.session })).inventory;
     return { totalValue, debitAccount: inventoryAccount.name, creditAccount: inventoryAccount.name };
   }
 
@@ -89,7 +92,7 @@ export async function postStockMoveAccounting({
   if (!["outgoing", "adjustment"].includes(move.moveType)) roles.push("grni"); // receipts
   if (move.moveType === "outgoing" || (move.moveType === "adjustment" && !gain)) roles.push("cogs");
   if (gain) roles.push("inventory_change");
-  const accounts = await getRoleAccounts(tenantId, roles);
+  const accounts = await getRoleAccounts(tenantId, roles, { session: tx?.session });
   const inventoryAccount = accounts.inventory;
 
   let debitAccount = inventoryAccount;
@@ -149,7 +152,7 @@ export async function postStockMoveAccounting({
       amountTotal: totalValue,
     },
     createdBy,
-  });
+  }, tx);
 
   return {
     journalEntryId: journalEntry._id as mongoose.Types.ObjectId,

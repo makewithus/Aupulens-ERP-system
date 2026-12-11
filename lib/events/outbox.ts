@@ -8,7 +8,7 @@
 import type { ClientSession } from "mongoose";
 import AiEvent from "@/models/ai/AiEvent";
 import { AI_EVENT_STATUS } from "@/lib/constants/statuses";
-import { parseBusinessEvent } from "./schemas";
+import { parseBusinessEvent, type ModuleEventV1 } from "./schemas";
 
 export type EnqueueBusinessEventInput = {
   tenantId: string;
@@ -38,3 +38,28 @@ export async function enqueueBusinessEvent(input: EnqueueBusinessEventInput): Pr
   }
   return { eventId: String(existing._id), deduped: true };
 }
+
+/**
+ * EVT-02..07 (D32): a module lifecycle/posting event (payload v1). The idempotency key is `<eventKey>:<suffix>`; the
+ * suffix names the logical transition (e.g. the journal id, or the document id plus its new updatedAt).
+ */
+export function enqueueModuleEvent(
+  tenantId: string,
+  eventKey: string,
+  suffix: unknown,
+  fields: Omit<ModuleEventV1, "version" | "occurredAt" | "documentId" | "journalEntryId"> & { documentId: unknown; journalEntryId?: unknown },
+  session?: ClientSession | null,
+) {
+  const { documentId, journalEntryId, ...rest } = fields;
+  const payload: ModuleEventV1 = {
+    version: 1,
+    ...rest,
+    documentId: String(documentId),
+    ...(journalEntryId ? { journalEntryId: String(journalEntryId) } : {}),
+    occurredAt: new Date().toISOString(),
+  };
+  return enqueueBusinessEvent({ tenantId, eventKey, payload, idempotencyKey: `${eventKey}:${String(suffix)}`, session });
+}
+
+/** Rupees (2-decimal float) to integer paise for event payloads. */
+export const toMinor = (rupees: unknown) => Math.round((Number(rupees) || 0) * 100);

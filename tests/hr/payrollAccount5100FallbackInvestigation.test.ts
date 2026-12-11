@@ -23,6 +23,8 @@ const {
 
 vi.mock("@/auth", () => ({ auth: mockAuth }));
 vi.mock("@/lib/db", () => ({ default: vi.fn().mockResolvedValue(true) }));
+// EVT-02..07: the business_events outbox write is covered by tests/events/moduleEvents.testdb.test.ts.
+vi.mock("@/lib/events/outbox", () => ({ enqueueModuleEvent: vi.fn(), toMinor: (r: unknown) => Math.round((Number(r) || 0) * 100) }));
 vi.mock("@/lib/accounting/transactionLock", () => ({
   assertTransactionNotLocked: mockAssertTransactionNotLocked,
   TransactionLockError: class TransactionLockError extends Error {},
@@ -114,14 +116,14 @@ describe("Payroll Account 5100 Fallback & Classification Investigation", () => {
     mockCreatePostedJournalEntry.mockResolvedValueOnce({ _id: "je_scen_1" });
     const res = await approve("s1");
     expect(res.status).toBe(200);
-    expect(mockGetRoleAccounts).toHaveBeenCalledWith("tenant-qa-5100", ["salary_expense", "salary_payable"]);
+    expect(mockGetRoleAccounts).toHaveBeenCalledWith("tenant-qa-5100", ["salary_expense", "salary_payable"], { session: undefined });
     expect(mockAccountCreate).not.toHaveBeenCalled();
     expect(mockCreatePostedJournalEntry).toHaveBeenCalledWith(expect.objectContaining({
       lineIds: [
         expect.objectContaining({ accountId: "acc_standard_5200", debit: 125000, credit: 0 }),
         expect.objectContaining({ accountId: "acc_pay_p005", debit: 0, credit: 125000 }),
       ],
-    }));
+    }), null); // EVT-06: no transaction on the mocked connection
   });
 
   it("Scenario 2: a missing role is refused with its clear error; no account is created, nothing posted or saved", async () => {
