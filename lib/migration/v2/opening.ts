@@ -183,10 +183,13 @@ export async function buildOpeningPlan(tenantId: string, projectId: string, mode
   const newAccounts: OpeningPlan["newAccounts"] = [];
   const newByCode = new Map<string, { classId: string }>();
   const allocate = (classId: string, name: string, key: string) => {
-    const block = getAccountClass(classId as never)!.codeBlocks[0];
+    const blocks = getAccountClass(classId as never)!.codeBlocks;
+    const block = blocks[0];
     let next = Number(`${block}0001`);
     for (const c of used) if (c.startsWith(block) && /^\d{6}$/.test(c)) next = Math.max(next, Number(c) + 1);
-    const code = String(next);
+    // A free 6-digit source code inside the class's blocks is kept (as MIG-13 imports do), so an Aupulens export
+    // round-trips with the same codes (EXP-01); anything else takes the next code of the class's first block.
+    const code = /^\d{6}$/.test(key) && !used.has(key) && blocks.includes(key.slice(0, 2)) ? key : String(next);
     used.add(code);
     newAccounts.push({ key, code, name, classId });
     newByCode.set(code, { classId });
@@ -466,7 +469,7 @@ export async function applyOpeningPlan(plan: OpeningPlan, userId: string, budget
   // Stock: products, warehouses, Stock rows (on-hand) and one opening move per warehouse carrying the value.
   const productId = new Map<string, mongoose.Types.ObjectId>();
   for (const i of plan.items) {
-    const id = await once("product", i.code, "Product", (s) => mk(Product, { tenantId, createdBy: by, header: { name: i.name, default_code: i.code, ...(i.hsn ? { hsnSacCode: i.hsn } : {}), ...(i.gstRate != null ? { gstRate: i.gstRate } : {}) }, tab_general_information: { type: "consu" } }, s));
+    const id = await once("product", i.code, "Product", (s) => mk(Product, { tenantId, createdBy: by, header: { name: i.name }, tab_general_information: { type: "consu", default_code: i.code, ...(i.unit ? { uom: i.unit } : {}), ...(i.hsn ? { hsnSacCode: i.hsn } : {}), ...(i.gstRate != null ? { gstRate: i.gstRate } : {}) } }, s));
     productId.set(i.code, new mongoose.Types.ObjectId(id));
   }
   const warehouses = [...new Set(plan.stock.map((s) => s.warehouse))];

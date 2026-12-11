@@ -30,6 +30,7 @@ import { runScheduledBillingOperations } from "@/lib/platform/billing/scheduledW
 import { runLedgerReconcileJob } from "@/jobs/ledgerReconcile";
 import { runConnectWorker } from "@/lib/connect/worker";
 import { runMigrationWorker } from "@/lib/migration/v2/worker";
+import { runExportJobs } from "@/lib/export/jobs";
 import { runGapFill } from "@/lib/connect/poll";
 import { runConnectRecon } from "@/lib/connect/recon";
 
@@ -422,6 +423,17 @@ export const JOB_REGISTRY: JobDefinition[] = [
     intervalMinutes: 1,
     handler: async () => {
       return runMigrationWorker({ budgetMs: 50_000 });
+    },
+  },
+  {
+    // EXP-01 (§65.9, D30): builds queued exports and re-runs any whose runner died (leased, 3 attempts).
+    jobId: "export-worker",
+    description: "Build queued data exports (full tenant, accounting, Tally, QuickBooks packs) into encrypted storage.",
+    owner: "migration",
+    scheduleLabel: "every minute",
+    intervalMinutes: 1,
+    handler: async () => {
+      return runExportJobs({ budgetMs: 50_000 });
     },
   },
   {

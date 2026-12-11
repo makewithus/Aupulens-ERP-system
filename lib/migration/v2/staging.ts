@@ -132,7 +132,12 @@ export const spreadsheetRecords: BinaryAdapter = (bytes, ctx) => {
 };
 
 export const ADAPTERS: Partial<Record<DetectedSource, SourceAdapter>> = { csv: csvRecords, tally_xml: tallyRecords };
-export const BINARY_ADAPTERS: Partial<Record<DetectedSource, BinaryAdapter>> = { xlsx: spreadsheetRecords, xls: spreadsheetRecords };
+// Loaded on use: aupulensExport.ts imports this module (StagingInputError), so a static import would be a cycle.
+async function* aupulensExport(bytes: AsyncIterable<Uint8Array>, ctx: AdapterContext): AsyncGenerator<StageRecord> {
+  const { aupulensExportRecords } = await import("./aupulensExport");
+  yield* aupulensExportRecords(bytes, ctx);
+}
+export const BINARY_ADAPTERS: Partial<Record<DetectedSource, BinaryAdapter>> = { xlsx: spreadsheetRecords, xls: spreadsheetRecords, aupulens_export: aupulensExport };
 const TABULAR: readonly DetectedSource[] = ["csv", "xlsx", "xls"];
 
 /** Saved column map entries for an entity type: the project's latest column map, else the tenant's latest template. */
@@ -159,6 +164,8 @@ export class StagingInputError extends Error {
 export function detectSource(fileName: string, headText: string, head?: Uint8Array): DetectedSource | null {
   // Excel by its container signature (zip for .xlsx, OLE2 for .xls) and extension, before any text decoding.
   if (head && head[0] === 0x50 && head[1] === 0x4b && /\.xlsx$/i.test(fileName)) return "xlsx";
+  // EXP-01: an Aupulens full workspace export (ZIP with manifest.json; the adapter checks the manifest).
+  if (head && head[0] === 0x50 && head[1] === 0x4b && /\.zip$/i.test(fileName)) return "aupulens_export";
   if (head && head[0] === 0xd0 && head[1] === 0xcf && head[2] === 0x11 && head[3] === 0xe0 && /\.xls$/i.test(fileName)) return "xls";
   if (/<(ENVELOPE|TALLYMESSAGE)\b/i.test(headText)) return "tally_xml";
   if (/\.csv$/i.test(fileName)) return "csv";
@@ -275,7 +282,7 @@ export async function addProjectFile(input: {
   const encoding = detectEncoding(head);
   const headText = new TextDecoder(encoding).decode(encoding === "utf-8" ? head : head.subarray(0, head.length & ~1));
   const source = detectSource(input.name, headText, head);
-  if (!source || !(ADAPTERS[source] || BINARY_ADAPTERS[source])) throw new StagingInputError("UNSUPPORTED_SOURCE", "Send a Tally XML export or a CSV or Excel (.xlsx, .xls) file.");
+  if (!source || !(ADAPTERS[source] || BINARY_ADAPTERS[source])) throw new StagingInputError("UNSUPPORTED_SOURCE", "Send a Tally XML export, a CSV or Excel (.xlsx, .xls) file, or an Aupulens workspace export (.zip).");
   const tabular = TABULAR.includes(source);
   if (tabular && !ENTITY_TYPE_RE.test(input.entityType ?? "")) {
     throw new StagingInputError("ENTITY_TYPE_REQUIRED", "A CSV or Excel file needs the entity type it holds (lowercase letters and _).");

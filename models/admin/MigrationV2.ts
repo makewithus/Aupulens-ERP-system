@@ -18,7 +18,7 @@ export const MIGRATION_PROJECT_STATUSES = [
   "rolled_back",
 ] as const;
 export type MigrationProjectStatus = (typeof MIGRATION_PROJECT_STATUSES)[number];
-export const MIGRATION_SOURCE_SYSTEMS = ["tally", "zoho_books", "quickbooks_online", "excel_csv"] as const;
+export const MIGRATION_SOURCE_SYSTEMS = ["tally", "zoho_books", "quickbooks_online", "excel_csv", "aupulens"] as const;
 export const MIGRATION_MAP_KINDS = ["column", "account", "party", "item", "tax"] as const;
 
 export interface IMigrationProject {
@@ -78,7 +78,7 @@ export interface IMigrationFile {
   sha256: string;
   size: number;
   encoding: "utf-8" | "utf-16le" | "utf-16be";
-  detectedSource: "tally_xml" | "csv" | "xlsx" | "xls";
+  detectedSource: "tally_xml" | "csv" | "xlsx" | "xls" | "aupulens_export";
   entityType: string | null;
   /** Declared date format of a template file (MIG-06); dates are never guessed per row. */
   dateFormat: string | null;
@@ -107,7 +107,7 @@ const MigrationFileSchema = new Schema<IMigrationFile>(
     sha256: { type: String, required: true, immutable: true },
     size: { type: Number, required: true, immutable: true },
     encoding: { type: String, enum: ["utf-8", "utf-16le", "utf-16be"], required: true, immutable: true },
-    detectedSource: { type: String, enum: ["tally_xml", "csv", "xlsx", "xls"], required: true, immutable: true },
+    detectedSource: { type: String, enum: ["tally_xml", "csv", "xlsx", "xls", "aupulens_export"], required: true, immutable: true },
     entityType: { type: String, default: null, immutable: true },
     dateFormat: { type: String, default: null, immutable: true },
     uploadedBy: { type: String, required: true, immutable: true },

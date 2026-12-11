@@ -41,3 +41,17 @@ export function decrypt(payload: string): string {
   const plaintext = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
   return plaintext.toString("utf8");
 }
+
+/** Binary form of `encrypt` (EXP-01 export payloads): iv (12) | authTag (16) | ciphertext, same key. */
+export function encryptBuffer(plain: Buffer): Buffer {
+  const iv = crypto.randomBytes(IV_LENGTH);
+  const cipher = crypto.createCipheriv(ALGORITHM, getKey(), iv);
+  const ciphertext = Buffer.concat([cipher.update(plain), cipher.final()]);
+  return Buffer.concat([iv, cipher.getAuthTag(), ciphertext]);
+}
+
+export function decryptBuffer(payload: Buffer): Buffer {
+  const decipher = crypto.createDecipheriv(ALGORITHM, getKey(), payload.subarray(0, IV_LENGTH));
+  decipher.setAuthTag(payload.subarray(IV_LENGTH, IV_LENGTH + 16));
+  return Buffer.concat([decipher.update(payload.subarray(IV_LENGTH + 16)), decipher.final()]);
+}
