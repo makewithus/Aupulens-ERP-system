@@ -114,6 +114,12 @@ export const adminSidebarConfig: SidebarSection[] = [
         icon: DatabaseZap,
       },
       {
+        // MIG-12: migration v2 (dry run, commit, rollback); the v1 page above stays until MIG-13.
+        title: "Data Migration v2",
+        href: "/migration/v2",
+        icon: DatabaseZap,
+      },
+      {
         title: "Aupulens Connect",
         href: "/integrations",
         icon: Plug,

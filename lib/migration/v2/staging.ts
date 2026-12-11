@@ -11,7 +11,7 @@ import * as XLSX from "xlsx";
 import { CsvStream } from "@/lib/parse/csv";
 import { isDateFormat, type DateFormat } from "@/lib/parse/date";
 import { MigrationFile, MigrationMap, MigrationStaging, type IMigrationFile, type StagingIssue } from "@/models/admin/MigrationV2";
-import { decodeChunks, detectEncoding, HEAD_BYTES, readMigrationFile, storeMigrationFile } from "./fileStore";
+import { decodeChunks, detectEncoding, DIRECT_BLOB_RE, HEAD_BYTES, measureStoredFile, readMigrationFile, storeMigrationFile, type StoredFile } from "./fileStore";
 import { openForStaging } from "./projects";
 import { tallyRecords } from "./tally";
 import { mapHeader, normalizeRow, TEMPLATES, type ColumnMapEntry, type HeaderMapping } from "./templates";
@@ -251,11 +251,26 @@ export async function addProjectFile(input: {
   entityType: string | null;
   /** Declared date format for CSV/Excel files (DD/MM/YYYY, MM/DD/YYYY, YYYY-MM-DD, YYYYMMDD). */
   dateFormat?: string | null;
-  body: AsyncIterable<Uint8Array>;
+  /** The file itself, streamed into storage and staged now; or `blobName` of a direct upload (MIG-12), staged by the worker. */
+  body?: AsyncIterable<Uint8Array>;
+  blobName?: string;
 }) {
   if (input.dateFormat && !isDateFormat(input.dateFormat)) throw new StagingInputError("BAD_DATE_FORMAT", "dateFormat is one of DD/MM/YYYY, MM/DD/YYYY, YYYY-MM-DD, YYYYMMDD.");
   const project = await openForStaging(input.tenantId, input.projectId, input.userId);
-  const { head, whole } = await peek(input.body);
+  let direct: StoredFile | null = null;
+  let head: Buffer;
+  let whole: AsyncIterable<Uint8Array> | null = null;
+  if (input.blobName) {
+    const m = DIRECT_BLOB_RE.exec(input.blobName);
+    if (!m || m[1] !== input.tenantId || m[2] !== String(project._id)) throw new StagingInputError("BAD_BLOB", "That upload does not belong to this project.");
+    if (await MigrationFile.exists({ tenantId: input.tenantId, ref: `blob:${input.blobName}` })) throw new StagingInputError("BAD_BLOB", "That upload is already recorded.");
+    const measured = await measureStoredFile({ storage: "azure_blob", ref: `blob:${input.blobName}` });
+    direct = measured.stored;
+    head = measured.head;
+  } else {
+    if (!input.body) throw new StagingInputError("EMPTY_FILE", "The file is empty.");
+    ({ head, whole } = await peek(input.body));
+  }
   if (!head.length) throw new StagingInputError("EMPTY_FILE", "The file is empty.");
   const encoding = detectEncoding(head);
   const headText = new TextDecoder(encoding).decode(encoding === "utf-8" ? head : head.subarray(0, head.length & ~1));
@@ -265,7 +280,7 @@ export async function addProjectFile(input: {
   if (tabular && !ENTITY_TYPE_RE.test(input.entityType ?? "")) {
     throw new StagingInputError("ENTITY_TYPE_REQUIRED", "A CSV or Excel file needs the entity type it holds (lowercase letters and _).");
   }
-  const stored = await storeMigrationFile({ tenantId: input.tenantId, projectId: String(project._id) }, whole);
+  const stored = direct ?? (await storeMigrationFile({ tenantId: input.tenantId, projectId: String(project._id) }, whole!));
   const file = await MigrationFile.create({
     tenantId: input.tenantId,
     projectId: project._id,
@@ -275,6 +290,7 @@ export async function addProjectFile(input: {
     entityType: tabular ? input.entityType : null,
     dateFormat: tabular && input.dateFormat ? input.dateFormat : null,
     uploadedBy: input.userId,
+    ...(direct ? { stage: { status: "queued" } } : {}),
   });
-  return stageMigrationFile(input.tenantId, file._id);
+  return direct ? file : stageMigrationFile(input.tenantId, file._id);
 }

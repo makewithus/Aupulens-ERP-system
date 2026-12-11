@@ -3,10 +3,12 @@
  * sha256, size and encoding are taken; nothing holds the whole file in memory. With
  * `MIGRATION_FILE_BLOB_SAS_URL` (a container SAS URL) files go to Azure Blob as 4 MB blocks (Put Block + Put
  * Block List, REST, no SDK); without it they go to the `migration_file_blobs` GridFS bucket. Server only.
- * shortcut: uploads stream through our route, so Vercel's request body limit applies there; the §65.8
- * direct-to-Blob signed upload (2 GB) needs per-blob SAS signing and comes with the migration screen (MIG-12).
+ * Direct upload (§65.8, MIG-12): with `MIGRATION_FILE_BLOB_ACCOUNT_KEY` as well, the browser gets a write-only SAS
+ * for ONE new blob under `<tenant>/<project>/` (`signedBlobUploadUrl`), PUTs the file straight to Blob (up to 2 GB),
+ * and the server then measures it (`measureStoredFile`) and queues its staging. The container SAS itself is never
+ * sent to a browser (it reaches every tenant's files). Without the key, uploads stream through our route.
  */
-import { createHash, randomUUID } from "crypto";
+import { createHash, createHmac, randomUUID } from "crypto";
 import { Readable } from "stream";
 import { pipeline } from "stream/promises";
 import mongoose from "mongoose";
@@ -157,4 +159,44 @@ export function readMigrationFile(file: { storage: StoredFile["storage"]; ref: s
   const sas = process.env.MIGRATION_FILE_BLOB_SAS_URL;
   if (!sas) throw new Error("MIGRATION_FILE_BLOB_SAS_URL is not set; this file is in Azure Blob");
   return azureBlobBackend(sas).get(file.ref);
+}
+
+/** The blob name a direct upload must use: `<tenant>/<project>/<uuid>`. */
+export const DIRECT_BLOB_RE = /^([A-Za-z0-9_-]+)\/([A-Za-z0-9_-]+)\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/**
+ * A write-only (create + write), HTTPS-only service SAS URL for one new blob, valid for `ttlMs`; null when direct
+ * upload is not configured. Signed with the storage account key (Blob service SAS, version 2022-11-02).
+ */
+export function signedBlobUploadUrl(key: { tenantId: string; projectId: string }, ttlMs = 60 * 60_000, env: Record<string, string | undefined> = process.env, now = Date.now()) {
+  const sas = env.MIGRATION_FILE_BLOB_SAS_URL;
+  const accountKey = env.MIGRATION_FILE_BLOB_ACCOUNT_KEY;
+  if (!sas || !accountKey) return null;
+  if (!SAFE.test(key.tenantId) || !SAFE.test(key.projectId)) throw new Error("Unsafe migration file key");
+  const base = new URL(sas);
+  const account = base.hostname.split(".")[0];
+  const container = base.pathname.replace(/^\/+|\/+$/g, "");
+  const blobName = `${key.tenantId}/${key.projectId}/${randomUUID()}`;
+  const sv = "2022-11-02";
+  const se = new Date(now + ttlMs).toISOString().replace(/\.\d{3}Z$/, "Z");
+  // sp, st, se, canonicalized resource, si, sip, spr, sv, sr, snapshot time, encryption scope, rscc, rscd, rsce, rscl, rsct
+  const toSign = ["cw", "", se, `/blob/${account}/${container}/${blobName}`, "", "", "https", sv, "b", "", "", "", "", "", "", ""].join("\n");
+  const sig = createHmac("sha256", Buffer.from(accountKey, "base64")).update(toSign, "utf8").digest("base64");
+  const q = new URLSearchParams({ sv, sp: "cw", sr: "b", se, spr: "https", sig });
+  return { blobName, uploadUrl: `${base.origin}/${container}/${blobName}?${q}`, expiresAt: se };
+}
+
+/** sha256, size, encoding and the first bytes of a blob uploaded directly, streamed once. */
+export async function measureStoredFile(file: { storage: StoredFile["storage"]; ref: string }) {
+  const hash = createHash("sha256");
+  let size = 0;
+  let head = Buffer.alloc(0);
+  for await (const chunk of readMigrationFile(file)) {
+    const b = Buffer.from(chunk);
+    size += b.length;
+    if (size > MIGRATION_FILE_MAX_BYTES) throw new MigrationFileTooLargeError();
+    hash.update(b);
+    if (head.length < HEAD_BYTES) head = Buffer.concat([head, b]).subarray(0, HEAD_BYTES);
+  }
+  return { stored: { ...file, sha256: hash.digest("hex"), size, encoding: detectEncoding(head) } as StoredFile, head };
 }
