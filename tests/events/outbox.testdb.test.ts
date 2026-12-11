@@ -20,7 +20,8 @@ const T = "t-evt01";
 const KEY = "test.thing.done";
 defineBusinessEvent(KEY, z.object({ docId: z.string(), amountMinor: z.number().int() }));
 
-const Effect = mongoose.models.EvtTestEffect || mongoose.model("EvtTestEffect", new Schema({ eventId: String, handler: String }));
+const Effect: mongoose.Model<{ eventId?: string; handler?: string }> =
+  mongoose.models.EvtTestEffect || mongoose.model("EvtTestEffect", new Schema({ eventId: String, handler: String }));
 const effect = (handler: string) => async (ev: BusinessEvent, session: ClientSession) => {
   await Effect.create([{ eventId: ev.id, handler }], { session });
 };
