@@ -9,6 +9,8 @@ import "@/models/crm/Lead";
 import "@/models/crm/Contact";
 import "@/models/crm/Opportunity";
 import * as xlsx from "xlsx";
+import { importSingleEntity } from "@/lib/migration/v2/singleEntity";
+import { StagingInputError } from "@/lib/migration/v2/staging";
 
 const ALLOWED_EXTENSIONS = ["csv", "tsv", "xls", "xlsx"];
 
@@ -122,6 +124,21 @@ export async function POST(req: NextRequest) {
       );
     }
     const sheet = workbook.Sheets[workbook.SheetNames[0]];
+    // MIG-13: customers go through the v2 party template, rules and keyed commit (same record as /migration/v2).
+    if (entityType === "Customer") {
+      const [header = [], ...rows] = xlsx.utils.sheet_to_json<unknown[]>(sheet, { header: 1, raw: false, defval: "" });
+      try {
+        const r = await importSingleEntity({ tenantId, userId: String(session.user.id), entityType: "party", header: header.map(String), rows, defaults: { kind: "customer" }, strict });
+        const errors = r.errors.map((e) => ({ row: e.row, reasons: e.issues.map((i) => i.message) }));
+        return NextResponse.json(
+          { success: errors.length === 0, insertedCount: r.imported, duplicatesRemoved: r.skipped, errors, warnings: r.warnings },
+          { status: r.imported || r.skipped ? 201 : 422 },
+        );
+      } catch (e) {
+        if (e instanceof StagingInputError) return NextResponse.json({ success: false, message: e.message }, { status: 422 });
+        throw e;
+      }
+    }
     // raw:false avoids Excel serial-number dates/numbers arriving unformatted
     // (same fix applied to the Sales import routes elsewhere in this repo).
     const parsedRows = xlsx.utils.sheet_to_json(sheet, { raw: false }) as Record<string, any>[];

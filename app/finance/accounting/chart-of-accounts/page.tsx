@@ -1093,7 +1093,7 @@ function ChartOfAccountsPageInner() {
                 {[
                   { id: "accountName", label: "Account Name*" },
                   { id: "accountCode", label: "Account Code" },
-                  { id: "accountType", label: "Account Type*" },
+                  { id: "accountType", label: "Account Class*" },
                   { id: "description", label: "Description" }
                 ].map(field => (
                   <div key={field.id} className="grid grid-cols-2 gap-4 items-center">
@@ -1127,7 +1127,7 @@ function ChartOfAccountsPageInner() {
                   <TableHeader className="bg-muted/40 border-b border-border/20">
                     <TableRow>
                       <TableHead className="p-3 font-mono text-[10px] uppercase tracking-wider text-muted-foreground/60">Account Name</TableHead>
-                      <TableHead className="p-3 font-mono text-[10px] uppercase tracking-wider text-muted-foreground/60">Account Type</TableHead>
+                      <TableHead className="p-3 font-mono text-[10px] uppercase tracking-wider text-muted-foreground/60">Account Class</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody className="divide-y divide-border/20">

@@ -37,6 +37,7 @@ export const TEMPLATES: Record<string, { label: string; identity: string[]; colu
       col("class", "Account class", "text", { help: "Aupulens account class id, e.g. inventory, trade_receivable." }),
       col("openingMinor", "Opening balance", "money", { aliases: ["opening", "balance"], help: "Debit positive; Dr/Cr suffix or brackets allowed." }),
       col("currency", "Currency", "currency"),
+      col("description", "Description", "text"),
     ],
   },
   party: {
@@ -45,11 +46,19 @@ export const TEMPLATES: Record<string, { label: string; identity: string[]; colu
     columns: [
       col("kind", "Kind", "enum", { required: true, values: ["customer", "vendor"], aliases: ["type"] }),
       col("code", "Party code", "text", { required: true, aliases: ["code"] }),
-      col("name", "Party name", "text", { required: true, aliases: ["name", "customer name", "vendor name"] }),
+      col("name", "Party name", "text", { required: true, aliases: ["name", "display name", "customer name", "vendor name"] }),
       col("gstin", "GSTIN", "text", { aliases: ["gst number", "gst no"] }),
       col("pan", "PAN", "text"),
-      col("state", "State", "text"),
+      col("state", "State", "text", { aliases: ["billing state"] }),
       col("openingMinor", "Opening balance", "money", { aliases: ["opening", "balance"], help: "Debit positive (receivable); credit for payables." }),
+      // MIG-13: the contact columns the Sales and CRM imports carried, so every path gives the same party record.
+      col("companyName", "Company name", "text", { aliases: ["company"] }),
+      col("email", "Email", "text"),
+      col("phone", "Phone", "text"),
+      col("mobile", "Mobile", "text"),
+      col("street", "Billing street", "text", { aliases: ["street", "address"] }),
+      col("city", "Billing city", "text", { aliases: ["city"] }),
+      col("zip", "Billing zip", "text", { aliases: ["zip", "pin code", "pincode"] }),
     ],
   },
   item: {

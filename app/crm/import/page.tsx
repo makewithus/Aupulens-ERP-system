@@ -83,6 +83,7 @@ export default function ImportCenterPage() {
                 <SelectItem value="Lead">Leads</SelectItem>
                 <SelectItem value="Contact">Contacts</SelectItem>
                 <SelectItem value="Account">Accounts</SelectItem>
+                <SelectItem value="Customer">Customers (billing)</SelectItem>
                 <SelectItem value="Opportunity">Opportunities</SelectItem>
               </SelectContent>
             </Select>

@@ -87,7 +87,31 @@ export interface MigrationModels {
 }
 export const LIVE_MIGRATION_MODELS: MigrationModels = { Staging: MigrationStaging, Map: MigrationMap, Project: MigrationProject };
 
-type PartyKind = "customer" | "vendor";
+export type PartyKind = "customer" | "vendor";
+export type PartyDetails = Partial<Record<"pan" | "state" | "companyName" | "email" | "phone" | "mobile" | "street" | "city" | "zip", string>>;
+export interface PartyRecord { key: string; name: string; kind: PartyKind; gstin: string | null; details?: PartyDetails }
+
+/** The Customer a party becomes, from a migration project or a single-entity import (MIG-13, AC-MIG-13a). */
+export function customerDoc(tenantId: string, by: mongoose.Types.ObjectId, p: PartyRecord, sourceKey: string) {
+  const d = p.details ?? {};
+  const set = <T extends object>(o: T) => Object.fromEntries(Object.entries(o).filter(([, v]) => v)) as Partial<T>;
+  const contact = set({ email: d.email?.toLowerCase(), phone: d.phone, mobile: d.mobile });
+  const address = set({ street: d.street, city: d.city, state_name: d.state, zip: d.zip });
+  return {
+    tenantId, createdBy: by,
+    header: { name: p.name, displayName: p.name, is_company: true, ...set({ companyName: d.companyName }) },
+    ...set({ gstin: p.gstin ?? undefined, pan: d.pan?.toUpperCase() }),
+    ...(Object.keys(contact).length ? { contact_details: contact } : {}),
+    ...(Object.keys(address).length ? { address_tab: { type: "invoice" as const, ...address } } : {}),
+    customFields: { migrationSourceKey: sourceKey },
+    isActive: true,
+  };
+}
+
+/** The Account a migrated or imported chart row becomes: always with its class (no AccountType path, MIG-13). */
+export const accountDoc = (tenantId: string, a: { code: string; name: string; classId: string; description?: string | null }) => ({
+  tenantId, code: a.code, name: a.name, accountName: a.name, accountClass: a.classId, classSource: "explicit", isActive: true, ...(a.description ? { description: a.description } : {}),
+});
 export interface OpenItem { kind: "invoice" | "bill"; party: string; number: string; date: string | null; dueDate: string | null; totalMinor: number; residualMinor: number; taxMinor: number }
 export interface SourceBalance {
   key: string;
@@ -110,7 +134,7 @@ export interface OpeningPlan {
   suspenseCode: string;
   sources: SourceBalance[];
   openItems: OpenItem[];
-  parties: Array<{ key: string; name: string; kind: PartyKind; gstin: string | null }>;
+  parties: PartyRecord[];
   items: Array<{ code: string; name: string; unit: string | null; hsn: string | null; gstRate: number | null }>;
   stock: Array<{ item: string; warehouse: string; qty: number; valueMinor: number }>;
   assets: Array<{ code: string; name: string; costMinor: number; accDepMinor: number; putToUse: string; method: string; lifeYears: number; assetAccount: string; accDepAccount: string }>;
@@ -251,7 +275,8 @@ export async function buildOpeningPlan(tenantId: string, projectId: string, mode
   for await (const p of rows("party")) {
     const f = p.fields;
     const kind = f.kind === "vendor" ? "vendor" : "customer";
-    parties.push({ key: str(f.code), name: str(f.name), kind, gstin: str(f.gstin) || null });
+    const details = Object.fromEntries((["pan", "state", "companyName", "email", "phone", "mobile", "street", "city", "zip"] as const).map((k) => [k, str(f[k])]).filter(([, v]) => v));
+    parties.push({ key: str(f.code), name: str(f.name), kind, gstin: str(f.gstin) || null, details });
     addSource({ key: str(f.code), name: str(f.name), netMinor: num(f.openingMinor), classHint: kind === "customer" ? "trade_receivable" : "trade_payable", party: { kind, gstin: str(f.gstin) || null } });
   }
   for await (const o of rows("open_item")) {
@@ -339,7 +364,7 @@ export async function applyOpeningPlan(plan: OpeningPlan, userId: string, budget
   const mk = async (M: unknown, doc: object, session?: mongoose.ClientSession) => (await (M as mongoose.Model<object>).create([doc], { session }))[0];
 
   for (const a of plan.newAccounts) {
-    await once("account", a.key, "Account", (s) => mk(Account, { tenantId, code: a.code, name: a.name, accountName: a.name, accountClass: a.classId, classSource: "explicit", isActive: true }, s));
+    await once("account", a.key, "Account", (s) => mk(Account, accountDoc(tenantId, a), s));
   }
   const accountId = new Map((await openingChart(tenantId)).map((a) => [a.code, a.id]));
 
@@ -349,7 +374,7 @@ export async function applyOpeningPlan(plan: OpeningPlan, userId: string, budget
   for (const p of plan.parties) {
     const header = { name: p.name, displayName: p.name, is_company: true };
     if (p.kind === "customer") {
-      partyIds[`customer:${p.key}`] = await once("customer", p.key, "Customer", (s) => mk(Customer, { tenantId, createdBy: by, header, ...(p.gstin ? { gstin: p.gstin } : {}), customFields: { migrationSourceKey: `${tag}:${p.key}` }, isActive: true }, s));
+      partyIds[`customer:${p.key}`] = await once("customer", p.key, "Customer", (s) => mk(Customer, customerDoc(tenantId, by, p, `${tag}:${p.key}`), s));
     } else {
       partyIds[`vendor:${p.key}`] = await once("vendor", p.key, "Vendor", (s) => mk(Vendor, { tenantId, name: p.name, category: "Migrated" }, s));
       const proj = await once("vendor_partner", p.key, "Customer", (s) => mk(Customer, { tenantId, createdBy: by, header, customFields: { migrationPartnerType: "vendor", migrationSourceKey: `${tag}:${p.key}` }, isActive: true }, s));

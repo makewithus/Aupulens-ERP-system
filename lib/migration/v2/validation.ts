@@ -50,6 +50,9 @@ export const VALIDATION_RULES = {
   "MIG-ACC-TAX": { severity: "block", title: "Tax differs from rate x base by more than ₹1" },
   "MIG-TOT-PARTY": { severity: "block", title: "Open items differ from the party's balance" },
   "MIG-TOT-STOCK": { severity: "block", title: "Stock value differs from the stock accounts" },
+  // Single-entity imports (MIG-13, singleEntity.ts): never staged, so validateProject never writes them.
+  "MIG-REF-CLASS": { severity: "block", title: "Account class is not an Aupulens account class" },
+  "MIG-ONE-OPENING": { severity: "block", title: "Opening balances load only through a migration project" },
 } as const satisfies Record<string, { severity: "block" | "warn"; title: string }>;
 export type ValidationRuleId = keyof typeof VALIDATION_RULES;
 const OWNED = Object.keys(VALIDATION_RULES);
@@ -58,7 +61,7 @@ const PAN_RE = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
 const TAX_TOLERANCE_MINOR = 100;
 const WRITE_BATCH = 1000;
 
-const issue = (ruleId: ValidationRuleId, message: string, path?: string, fixProposal?: StagingIssue["fixProposal"]): StagingIssue => ({
+export const issue = (ruleId: ValidationRuleId, message: string, path?: string, fixProposal?: StagingIssue["fixProposal"]): StagingIssue => ({
   code: ruleId,
   ruleId,
   severity: VALIDATION_RULES[ruleId].severity,
@@ -244,6 +247,25 @@ async function taxRateTest(tenantId: string) {
   };
 }
 
+/** GSTIN (format, state, existing customer) and PAN checks of a party row; shared with single-entity imports (MIG-13). */
+export function partyIdIssues(f: Record<string, unknown>, existingGstins: Set<string>): StagingIssue[] {
+  const out: StagingIssue[] = [];
+  const raw = str(f.gstin);
+  if (raw) {
+    const g = validateGstin(raw);
+    if (!g.ok) out.push(issue("MIG-ID-GSTIN", `GSTIN ${raw}: ${g.error}`, "gstin"));
+    else {
+      if (str(f.state) && normalizeIndianState(str(f.state)) !== g.stateName!.toLowerCase()) {
+        out.push(issue("MIG-ID-GSTIN-STATE", `State ${str(f.state)} differs from the GSTIN's state ${g.stateName}.`, "state", { field: "state", value: g.stateName, note: "Use the GSTIN's state." }));
+      }
+      if (existingGstins.has(g.gstin)) out.push(issue("MIG-ID-EXISTS", `A customer with GSTIN ${g.gstin} already exists.`, "gstin", { note: "Link to the existing customer instead of creating one." }));
+    }
+  }
+  const pan = str(f.pan).toUpperCase();
+  if (pan && !PAN_RE.test(pan)) out.push(issue("MIG-ID-PAN", `PAN ${pan} is not 5 letters, 4 digits, 1 letter.`, "pan"));
+  return out;
+}
+
 export interface ValidationResult {
   status: IMigrationProject["status"];
   blockers: number;
@@ -312,21 +334,7 @@ export async function validateProject(tenantId: string, projectId: string, userI
     const why = history ? null : locked(d, module);
     if (why) out.push(issue("MIG-ACC-LOCKED", `${d}: ${why}. Mark the row as history, or reopen the period first.`, "date", { field: "history", value: true, note: "Load it as history (comparatives only)." }));
   };
-  const gstinChecks = (out: StagingIssue[], f: Record<string, unknown>) => {
-    const raw = str(f.gstin);
-    if (raw) {
-      const g = validateGstin(raw);
-      if (!g.ok) out.push(issue("MIG-ID-GSTIN", `GSTIN ${raw}: ${g.error}`, "gstin"));
-      else {
-        if (str(f.state) && normalizeIndianState(str(f.state)) !== g.stateName!.toLowerCase()) {
-          out.push(issue("MIG-ID-GSTIN-STATE", `State ${str(f.state)} differs from the GSTIN's state ${g.stateName}.`, "state", { field: "state", value: g.stateName, note: "Use the GSTIN's state." }));
-        }
-        if (existingGstins.has(g.gstin)) out.push(issue("MIG-ID-EXISTS", `A customer with GSTIN ${g.gstin} already exists.`, "gstin", { note: "Link to the existing customer instead of creating one." }));
-      }
-    }
-    const pan = str(f.pan).toUpperCase();
-    if (pan && !PAN_RE.test(pan)) out.push(issue("MIG-ID-PAN", `PAN ${pan} is not 5 letters, 4 digits, 1 letter.`, "pan"));
-  };
+  const gstinChecks = (out: StagingIssue[], f: Record<string, unknown>) => void out.push(...partyIdIssues(f, existingGstins));
   const ref = (out: StagingIssue[], ok: (v: unknown) => boolean, v: unknown, ruleId: ValidationRuleId, what: string, path: string) => {
     if (!ok(v)) out.push(issue(ruleId, `${what} "${str(v)}" is neither in this project nor in Aupulens.`, path, { note: `Add the ${what.toLowerCase()} or map it.` }));
   };
