@@ -10,16 +10,19 @@ export async function GET() {
   return NextResponse.json({ success: true, data: projects });
 }
 
-/** POST /api/migration/v2/projects { name, sourceSystem, entityId?, strategy?, cutoverDate? }: a draft project. */
+/** POST /api/migration/v2/projects { name, sourceSystem, entityId?, strategy?, cutoverDate?, windowFrom?, windowTo? }: a draft project. */
 export async function POST(req: NextRequest) {
   const s = await migrationSession();
   if (!s) return unauthorized();
   const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
   const name = typeof body?.name === "string" ? body.name.trim() : "";
   const sourceSystem = body?.sourceSystem;
-  const cutoverDate = typeof body?.cutoverDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.cutoverDate) ? new Date(`${body.cutoverDate}T00:00:00.000Z`) : null;
-  if (!name || !(MIGRATION_SOURCE_SYSTEMS as readonly unknown[]).includes(sourceSystem) || (body?.cutoverDate != null && !cutoverDate)) {
-    return NextResponse.json({ success: false, message: `Send name, sourceSystem (${MIGRATION_SOURCE_SYSTEMS.join(", ")}) and an optional cutoverDate YYYY-MM-DD.` }, { status: 400 });
+  const day = (v: unknown) => (typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) ? new Date(`${v}T00:00:00.000Z`) : null);
+  const cutoverDate = day(body?.cutoverDate);
+  const window = { from: day(body?.windowFrom), to: day(body?.windowTo) };
+  const badDay = (["cutoverDate", "windowFrom", "windowTo"] as const).some((k) => body?.[k] != null && !day(body[k]));
+  if (!name || !(MIGRATION_SOURCE_SYSTEMS as readonly unknown[]).includes(sourceSystem) || badDay || (window.from && window.to && window.from > window.to)) {
+    return NextResponse.json({ success: false, message: `Send name, sourceSystem (${MIGRATION_SOURCE_SYSTEMS.join(", ")}) and optional cutoverDate, windowFrom, windowTo as YYYY-MM-DD.` }, { status: 400 });
   }
   try {
     const project = await MigrationProject.create({
@@ -29,6 +32,7 @@ export async function POST(req: NextRequest) {
       sourceSystem,
       strategy: typeof body?.strategy === "string" ? body.strategy : undefined,
       cutoverDate,
+      window,
       owner: s.userId,
     });
     return NextResponse.json({ success: true, data: project }, { status: 201 });
