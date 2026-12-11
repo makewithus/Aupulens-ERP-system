@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 import { planRollback, rollbackProject } from "@/lib/migration/v2/commit";
 import { migrationError, migrationSession, unauthorized } from "@/lib/migration/v2/http";
 
@@ -18,7 +18,7 @@ export async function GET(_req: Request, props: { params: Promise<{ id: string }
 }
 
 /** POST { step? }: a full rollback in one call, or the confirmed next checkpoint of a reversal rollback (MIG-10). */
-export async function POST(req: NextRequest, props: { params: Promise<{ id: string }> }) {
+export async function POST(req: Request, props: { params: Promise<{ id: string }> }) {
   const { id } = await props.params;
   const s = await migrationSession();
   if (!s) return unauthorized();
