@@ -10,6 +10,9 @@ export interface IAsset extends Document {
   purchaseDate: Date;
   originalValue: number;
   salvageValue: number;
+  /** Accumulated depreciation brought in at go-live by a migration (MIG-08); the asset's own lines start after it. */
+  openingAccumulatedDepreciation?: number;
+  migrationSourceKey?: string;
   method: "linear" | "degressive";
   durationYears: number;
   accounts: {
@@ -29,6 +32,8 @@ const AssetSchema = new Schema<IAsset>(
     purchaseDate: { type: Date, required: true },
     originalValue: { type: Number, required: true },
     salvageValue: { type: Number, default: 0 },
+    openingAccumulatedDepreciation: { type: Number, default: 0 },
+    migrationSourceKey: { type: String },
     method: {
       type: String,
       enum: ["linear", "degressive"],

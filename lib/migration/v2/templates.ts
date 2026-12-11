@@ -92,6 +92,21 @@ export const TEMPLATES: Record<string, { label: string; identity: string[]; colu
       col("valueMinor", "Value", "money", { required: true, aliases: ["value", "amount"] }),
     ],
   },
+  asset: {
+    label: "Fixed asset register",
+    identity: ["code"],
+    columns: [
+      col("code", "Asset code", "text", { required: true, aliases: ["code", "asset id"] }),
+      col("name", "Asset name", "text", { required: true, aliases: ["name", "asset"] }),
+      col("costMinor", "Cost", "money", { required: true, aliases: ["cost", "gross block"] }),
+      col("accDepMinor", "Accumulated depreciation", "money", { aliases: ["accumulated depreciation", "acc dep"], help: "As a positive amount." }),
+      col("putToUse", "Put to use", "date", { required: true, aliases: ["put to use date", "capitalised on"] }),
+      col("method", "Method", "enum", { values: ["linear", "degressive"], help: "linear (SLM) or degressive (WDV)." }),
+      col("lifeYears", "Useful life (years)", "number", { required: true, aliases: ["life", "useful life"] }),
+      col("assetAccount", "Asset account code", "text", { required: true }),
+      col("accDepAccount", "Accumulated depreciation account code", "text", { required: true }),
+    ],
+  },
   journal_line: {
     label: "Journal lines",
     identity: [],

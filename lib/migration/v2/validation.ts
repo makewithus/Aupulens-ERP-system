@@ -6,9 +6,10 @@
  *
  * Shape rules (MIG-SHAPE-*) run while staging (templates.ts) and adapter issues carry MIG-STAGE-<code>; this
  * module owns the rules in VALIDATION_RULES and replaces only those on each run, so it is idempotent.
- * shortcut: totals compare template files only (open items vs party openings, stock rows vs `inventory`-class
- * account openings); Tally bill-wise openings and stock-in-hand need the MIG-08 opening layer.
- * shortcut: tax-code references wait for the MIG-08 tax map; the tax check compares rate x base on open items.
+ * Totals: template files compare open items with party openings and stock rows with `inventory`-class account
+ * openings; Tally compares each bill-wise ledger's bill allocations with its opening and stock items' opening value
+ * with the ledgers under Stock-in-Hand (D27). Tax rates on open items and items must be rates of the entity's
+ * country pack indirect-tax table in force on the row's date (MIG-REF-TAX).
  */
 import mongoose from "mongoose";
 import { MigrationFile, MigrationMap, MigrationProject, MigrationStaging, type IMigrationProject, type StagingIssue } from "@/models/admin/MigrationV2";
@@ -24,6 +25,8 @@ import { normalizeIndianState } from "@/lib/constants/indianStates";
 import { fiscalYearLabel } from "@/lib/accounting/ledgerStore";
 import { businessDate } from "@/lib/accounting/reportDate";
 import { TRANSACTION_LOCK_MODULE } from "@/lib/constants/statuses";
+import { getPack } from "@/lib/country-packs";
+import { builtInRates } from "@/lib/country-packs/rateTables";
 import { MigrationProjectError, projectNotFound, transitionProject } from "./projects";
 import { TEMPLATES } from "./templates";
 
@@ -40,6 +43,7 @@ export const VALIDATION_RULES = {
   "MIG-REF-PARTY": { severity: "block", title: "Party does not resolve" },
   "MIG-REF-ITEM": { severity: "block", title: "Item does not resolve" },
   "MIG-REF-WAREHOUSE": { severity: "block", title: "Warehouse does not resolve" },
+  "MIG-REF-TAX": { severity: "block", title: "Tax rate is not a rate of the country pack" },
   "MIG-ACC-UNBALANCED": { severity: "block", title: "Voucher does not balance" },
   "MIG-ACC-WINDOW": { severity: "block", title: "Date outside the project window" },
   "MIG-ACC-LOCKED": { severity: "block", title: "Date in a locked period or closed fiscal year" },
@@ -195,7 +199,49 @@ async function groupIssues(tenantId: string, projectId: Pid): Promise<{ byRow: M
       project.push(issue("MIG-TOT-STOCK", `Stock rows are worth ${stock.value} paise; inventory-class accounts open at ${acc?.value ?? 0} paise.`));
     }
   }
+  // Tally: stock items' opening value = opening of the ledgers under Stock-in-Hand (and its sub-groups).
+  const [items] = await MigrationStaging.aggregate<{ value: number }>([
+    { $match: { tenantId, projectId, entityType: "stock_item" } },
+    { $group: { _id: null, value: { $sum: "$fields.openingValueMinor" } } },
+  ]);
+  const groups = await MigrationStaging.find({ tenantId, projectId, entityType: "group" }).select("fields.name fields.parent").lean();
+  const under = new Set(["Stock-in-Hand"]);
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const g of groups) {
+      if (!under.has(str(g.fields.parent)) || under.has(str(g.fields.name))) continue;
+      under.add(str(g.fields.name));
+      grew = true;
+    }
+  }
+  const [sih] = await MigrationStaging.aggregate<{ value: number; n: number }>([
+    { $match: { tenantId, projectId, entityType: "ledger", "fields.parent": { $in: [...under] } } },
+    { $group: { _id: null, value: { $sum: "$fields.openingMinor" }, n: { $sum: 1 } } },
+  ]);
+  if ((items?.value ?? 0) !== (sih?.value ?? 0) && (items || sih)) {
+    project.push(issue("MIG-TOT-STOCK", `Stock items open at ${items?.value ?? 0} paise; Stock-in-Hand ledgers open at ${sih?.value ?? 0} paise.`));
+  }
   return { byRow, project };
+}
+
+/** Rates (percent) of the pack's first indirect-tax table in force on a day; 0 (nil/exempt) is always allowed. */
+async function taxRateTest(tenantId: string) {
+  const { pack } = await getPack(tenantId);
+  const table = pack.taxEngines.indirect.rateTables[0];
+  const cache = new Map<string, Set<number>>();
+  return (rate: number, day: string) => {
+    if (rate === 0 || !table) return true;
+    let rates = cache.get(day);
+    if (!rates) {
+      rates = new Set<number>();
+      for (const r of builtInRates<Record<string, unknown>>(pack.packId, table, day)) {
+        const v = Number(r.value.igst ?? r.value.rate);
+        if (Number.isFinite(v)) rates.add(v);
+      }
+      cache.set(day, rates);
+    }
+    return rates.has(rate);
+  };
 }
 
 export interface ValidationResult {
@@ -232,7 +278,8 @@ export async function validateProject(tenantId: string, projectId: string, userI
   ]);
   const parties = new Set([...(await distinct(tenantId, pid, "party", "fields.code")), ...(await distinct(tenantId, pid, "ledger", "fields.name")), ...(await mapSources(tenantId, pid, "party"))]);
   const items = new Set([...(await distinct(tenantId, pid, "item", "fields.code")), ...(await distinct(tenantId, pid, "stock_item", "fields.name")), ...(await mapSources(tenantId, pid, "item"))]);
-  const godowns = new Set(await distinct(tenantId, pid, "godown", "fields.name"));
+  // Template stock rows define their warehouses (there is no warehouse template); Tally godowns are masters.
+  const godowns = new Set([...(await distinct(tenantId, pid, "godown", "fields.name")), ...(await distinct(tenantId, pid, "stock", "fields.warehouse"))]);
   const M = (m: unknown) => m as mongoose.Model<any>;
   const accountOk = await resolver(tenantId, pid, [{ entityType: "voucher", path: "fields.lines.ledger", unwind: ["fields.lines"] }, { entityType: "journal_line", path: "fields.account" }], accounts, [{ model: M(Account), paths: ["code", "name", "accountName"] }]);
   const partyOk = await resolver(tenantId, pid, [{ entityType: "journal_line", path: "fields.party" }, { entityType: "open_item", path: "fields.party" }], parties, [{ model: M(Customer), paths: ["header.name"] }, { model: M(Vendor), paths: ["name"] }]);
@@ -245,6 +292,13 @@ export async function validateProject(tenantId: string, projectId: string, userI
   const existingGstins = await liveHits(M(Customer), tenantId, ["gstin"], gstins);
 
   const locked = await lockTest(tenantId);
+  const taxRateOk = await taxRateTest(tenantId);
+  const today = businessDate(new Date())!;
+  const taxRef = (out: StagingIssue[], rate: unknown, day: unknown, path: string) => {
+    if (typeof rate === "number" && !taxRateOk(rate, /^\d{4}-\d{2}-\d{2}$/.test(str(day)) ? str(day) : today)) {
+      out.push(issue("MIG-REF-TAX", `${rate}% is not a tax rate of this entity's country pack on ${str(day) || today}.`, path, { note: "Correct the rate or map it to a pack rate." }));
+    }
+  };
   const from = project.window?.from ? project.window.from.toISOString().slice(0, 10) : null;
   const to = project.window?.to ? project.window.to.toISOString().slice(0, 10) : null;
   const historyProject = project.strategy === "history";
@@ -282,9 +336,21 @@ export async function validateProject(tenantId: string, projectId: string, userI
     const out: StagingIssue[] = [...(byRow.get(String(r._id)) ?? [])];
     const history = historyProject || f.history === true;
     switch (r.entityType) {
-      case "ledger":
+      case "ledger": {
+        gstinChecks(out, f);
+        const bills = (f.bills ?? []) as Array<{ amountMinor: number }>;
+        const billed = bills.reduce((t, b) => t + (Number(b.amountMinor) || 0), 0);
+        const opening = Number(f.openingMinor) || 0;
+        if (f.billWise === true && (bills.length || opening) && billed !== opening) {
+          out.push(issue("MIG-TOT-PARTY", `Bill-wise details total ${billed} paise; the ledger opens at ${opening} paise.`, "bills", { note: "Export bill-wise details again, or add an on-account bill for the difference." }));
+        }
+        break;
+      }
       case "party":
         gstinChecks(out, f);
+        break;
+      case "item":
+        taxRef(out, f.gstRate, null, "gstRate");
         break;
       case "account":
         if (existingCodes.has(str(f.code))) out.push(issue("MIG-ID-EXISTS", `Account code ${str(f.code)} already exists in Aupulens.`, "code", { note: "Map it to the existing account." }));
@@ -310,6 +376,7 @@ export async function validateProject(tenantId: string, projectId: string, userI
       case "open_item": {
         dateChecks(out, f.date, f.kind === "bill" ? TRANSACTION_LOCK_MODULE.PURCHASES : TRANSACTION_LOCK_MODULE.SALES, history);
         ref(out, partyOk, f.party, "MIG-REF-PARTY", "Party", "party");
+        taxRef(out, f.taxRate, f.date, "taxRate");
         if (typeof f.taxableMinor === "number" && typeof f.taxRate === "number" && typeof f.taxMinor === "number") {
           const expected = Math.round((f.taxableMinor * f.taxRate) / 100);
           if (Math.abs(expected - f.taxMinor) > TAX_TOLERANCE_MINOR) {

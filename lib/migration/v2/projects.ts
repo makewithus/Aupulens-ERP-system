@@ -28,17 +28,17 @@ export class MigrationProjectError extends Error {
 export const projectNotFound = () => new MigrationProjectError(404, "PROJECT_NOT_FOUND", "Migration project not found.");
 
 /** Moves a project to `to` if its current status allows it; otherwise 404 or 409 INVALID_TRANSITION. */
-export async function transitionProject(tenantId: string, projectId: string, to: MigrationProjectStatus, by: string) {
+export async function transitionProject(tenantId: string, projectId: string, to: MigrationProjectStatus, by: string, Project = MigrationProject) {
   if (!mongoose.isValidObjectId(projectId)) throw projectNotFound();
   const from = (Object.keys(NEXT) as MigrationProjectStatus[]).filter((s) => NEXT[s].includes(to));
   for (;;) {
-    const current = await MigrationProject.findOne({ _id: projectId, tenantId }).select("status").lean();
+    const current = await Project.findOne({ _id: projectId, tenantId }).select("status").lean();
     if (!current) throw projectNotFound();
     if (!from.includes(current.status)) {
       throw new MigrationProjectError(409, "INVALID_TRANSITION", `A ${current.status} project cannot move to ${to}.`);
     }
     // Conditional on the status read, so two concurrent moves cannot both pass.
-    const moved = await MigrationProject.findOneAndUpdate(
+    const moved = await Project.findOneAndUpdate(
       { _id: projectId, tenantId, status: current.status },
       { $set: { status: to }, $push: { statusHistory: { from: current.status, to, by, at: new Date() } } },
       { new: true },

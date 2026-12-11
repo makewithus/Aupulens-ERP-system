@@ -71,6 +71,14 @@ function quantity(text: string): { qty: string; unit: string } | null {
   return m ? { qty: m[1].replace(/,/g, ""), unit: m[2].trim() } : null;
 }
 
+const tallyDay = (text: string): string | null => {
+  try {
+    return text ? parseDate(text, "YYYYMMDD").toISOString().slice(0, 10) : null;
+  } catch {
+    return null;
+  }
+};
+
 /** One entry with ISDEEMEDPOSITIVE + AMOUNT; the side comes from the flag, the sign is checked against it. */
 function signedLine(n: XNode, path: string, issues: StagingIssue[]): number {
   const minor = amountMinor(val(n, "AMOUNT"), path, issues);
@@ -158,6 +166,15 @@ export function tallyFields(entityType: string, n: XNode, issues: StagingIssue[]
         gstin: val(n, "PARTYGSTIN") || (gst ? val(gst, "GSTIN") : "") || null,
         state: val(n, "LEDSTATENAME") || val(n, "STATENAME") || (mailing ? val(mailing, "STATE") : "") || null,
         billWise: yes(n, "ISBILLWISEON"),
+        // Bill-wise opening details (open invoices/bills at the books' start), debit-positive like the opening.
+        bills: kids(n, "BILLALLOCATIONS.LIST")
+          .filter((b) => val(b, "NAME"))
+          .map((b, i) => ({
+            name: val(b, "NAME"),
+            date: tallyDay(val(b, "BILLDATE")),
+            dueDate: val(b, "BILLCREDITPERIOD") || null,
+            amountMinor: amountMinor(val(b, "OPENINGBALANCE") || val(b, "AMOUNT"), `BILLALLOCATIONS.LIST[${i + 1}]`, issues),
+          })),
       };
     }
     case "stock_item":
@@ -236,15 +253,21 @@ export async function* tallyRecords(text: AsyncIterable<string>, ctx: AdapterCon
  * Trial balance of what is staged for a project: each ledger's opening balance plus its voucher lines, skipping
  * cancelled and optional vouchers (as Tally's own TB does). Debit-positive paise by ledger name; zero rows dropped.
  */
-export async function stagedTallyTrialBalance(tenantId: string, projectId: string | mongoose.Types.ObjectId): Promise<Map<string, number>> {
+export async function stagedTallyTrialBalance(
+  tenantId: string,
+  projectId: string | mongoose.Types.ObjectId,
+  opts: { before?: string; model?: typeof MigrationStaging } = {},
+): Promise<Map<string, number>> {
+  const Staging = opts.model ?? MigrationStaging;
   const pid = new mongoose.Types.ObjectId(String(projectId));
   const [openings, movements] = await Promise.all([
-    MigrationStaging.aggregate<{ _id: string; minor: number }>([
+    Staging.aggregate<{ _id: string; minor: number }>([
       { $match: { tenantId, projectId: pid, entityType: "ledger" } },
       { $group: { _id: "$fields.name", minor: { $sum: "$fields.openingMinor" } } },
     ]),
-    MigrationStaging.aggregate<{ _id: string; minor: number }>([
-      { $match: { tenantId, projectId: pid, entityType: "voucher", "fields.cancelled": false, "fields.optional": false } },
+    Staging.aggregate<{ _id: string; minor: number }>([
+      // `before`: the TB at a cutover counts only vouchers dated before it (YYYY-MM-DD strings compare as dates).
+      { $match: { tenantId, projectId: pid, entityType: "voucher", "fields.cancelled": false, "fields.optional": false, ...(opts.before ? { "fields.date": { $lt: opts.before } } : {}) } },
       { $unwind: "$fields.lines" },
       { $group: { _id: "$fields.lines.ledger", minor: { $sum: "$fields.lines.amountMinor" } } },
     ]),

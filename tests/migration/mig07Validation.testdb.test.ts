@@ -128,7 +128,7 @@ describe("MIG-07: validation rules (§65.5)", () => {
     expect(v1?.issues.find((i) => i.ruleId === "MIG-TOT-PARTY")).toMatchObject({ fixProposal: { field: "openingMinor", value: -50000 } });
     expect(await ruleIds(project._id, "open_item")).toEqual(["MIG-ACC-TAX", "MIG-REF-PARTY"]);
     expect(await ruleIds(project._id, "journal_line")).toEqual(["MIG-ACC-LOCKED", "MIG-ACC-LOCKED", "MIG-ACC-UNBALANCED", "MIG-ACC-UNBALANCED", "MIG-ACC-WINDOW", "MIG-ACC-WINDOW", "MIG-REF-ACCOUNT"]);
-    expect(await ruleIds(project._id, "stock")).toEqual(["MIG-REF-ITEM", "MIG-REF-WAREHOUSE"]);
+    expect(await ruleIds(project._id, "stock")).toEqual(["MIG-REF-ITEM"]);
     expect(res.projectIssues.map((i) => i.ruleId)).toEqual(["MIG-TOT-STOCK"]);
     expect(res.warnings).toBe(1);
 
