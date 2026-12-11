@@ -86,6 +86,7 @@ export async function dispatchEvent(eventId: string): Promise<void> {
   const event = await AiEvent.findById(eventId);
   if (!event) return;
   if (event.status === AI_EVENT_STATUS.PROCESSED) return;
+  if (event.stream === "business") return; // EVT-01: delivered only by lib/events/relay.ts
 
   event.status = AI_EVENT_STATUS.PROCESSING;
   event.attempts += 1;
@@ -160,6 +161,7 @@ export async function sweepPendingEvents(limit = 200, timeBudgetMs = 240000): Pr
   const events = await AiEvent.find({
     status: { $in: [AI_EVENT_STATUS.PENDING, AI_EVENT_STATUS.FAILED] },
     attempts: { $lt: MAX_ATTEMPTS },
+    stream: { $exists: false }, // EVT-01: business_events rows belong to the relay
   })
     .limit(limit)
     .lean();

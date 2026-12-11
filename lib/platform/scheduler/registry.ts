@@ -33,6 +33,7 @@ import { runMigrationWorker } from "@/lib/migration/v2/worker";
 import { runExportJobs } from "@/lib/export/jobs";
 import { runGapFill } from "@/lib/connect/poll";
 import { runConnectRecon } from "@/lib/connect/recon";
+import { runEventsRelay } from "@/lib/events/relay";
 
 export interface JobDefinition {
   jobId: string;
@@ -467,6 +468,17 @@ export const JOB_REGISTRY: JobDefinition[] = [
     intervalMinutes: 24 * 60,
     handler: async () => {
       return runConnectRecon();
+    },
+  },
+  {
+    // EVT-01 (D31): delivers business_events outbox rows under a lease; retries with backoff, dead-letters with an alert.
+    jobId: "events-relay",
+    description: "Deliver committed business events (outbox) to their handlers under a lease, retry with backoff, dead-letter with an alert.",
+    owner: "platform",
+    scheduleLabel: "every minute",
+    intervalMinutes: 1,
+    handler: async () => {
+      return runEventsRelay({ budgetMs: 50_000 });
     },
   },
 ];
