@@ -1,0 +1,499 @@
+import Project from "@/models/shared/Project";
+import PurchaseOrder from "@/models/finance/PurchaseOrder";
+import Invoice from "@/models/finance/Invoice";
+import SaleOrder from "@/models/sales/SaleOrder";
+import Quote from "@/models/crm/Quote";
+import SalesInvoice from "@/models/sales/SalesInvoice";
+import StockMove from "@/models/inventory/StockMove";
+import ManufacturingOrder from "@/models/manufacturing/ManufacturingOrder";
+import Payroll from "@/models/hr/Payroll";
+import {
+  DOCUMENT_STATUS,
+  DOCUMENT_STATUS_VALUES,
+  PAYROLL_STATUS,
+  PAYROLL_STATUS_VALUES,
+  PRODUCTION_STATUS,
+  PRODUCTION_STATUS_VALUES,
+  PROJECT_STATUS,
+  PROJECT_STATUS_VALUES,
+  SALES_INVOICE_STATUS,
+  SALES_INVOICE_STATUS_VALUES,
+  STOCK_MOVE_STATUS,
+  STOCK_MOVE_STATUS_VALUES,
+} from "@/lib/constants/statuses";
+import { registerDocType } from "./kernel";
+import type { KernelPeriodModule, PeriodCheckConfig, TransitionDef } from "./types";
+
+/**
+ * PLT-05 (CM03 pp. 26-28): Canonical document type definitions registered in the Shared Document Kernel.
+ * All state machines, SoD rules, period locks, and outbox transition mappings live here.
+ */
+
+function makeStandardDocumentTransitions(opts: {
+  module: KernelPeriodModule;
+  statusEventKey?: string;
+  allowPostedCancel?: boolean;
+  getDate: PeriodCheckConfig["getDate"];
+}): Record<string, TransitionDef> {
+  const mkOutbox = (eventKey: string | undefined): TransitionDef["outboxEvent"] =>
+    eventKey
+      ? {
+          eventKey,
+          idempotencySuffix: (ctx) => `${ctx.doc._id}:${ctx.toState}:${Date.now()}`,
+          buildPayload: (ctx) => ({
+            version: 1,
+            documentId: String(ctx.doc._id),
+            ...(ctx.doc.name || ctx.doc.header?.name ? { documentNumber: String(ctx.doc.name ?? ctx.doc.header?.name) } : {}),
+            status: ctx.toState,
+            previousStatus: ctx.previousState,
+            occurredAt: new Date().toISOString(),
+          }),
+        }
+      : undefined;
+
+  const cancelFrom = opts.allowPostedCancel
+    ? [DOCUMENT_STATUS.DRAFT, DOCUMENT_STATUS.PENDING_APPROVAL, DOCUMENT_STATUS.APPROVED, DOCUMENT_STATUS.POSTED]
+    : [DOCUMENT_STATUS.DRAFT, DOCUMENT_STATUS.PENDING_APPROVAL, DOCUMENT_STATUS.APPROVED];
+
+  return {
+    submit: {
+      name: "submit",
+      label: "Submit for approval",
+      from: [DOCUMENT_STATUS.DRAFT],
+      to: DOCUMENT_STATUS.PENDING_APPROVAL,
+      outboxEvent: mkOutbox(opts.statusEventKey),
+    },
+    approve: {
+      name: "approve",
+      label: "Approve",
+      from: [DOCUMENT_STATUS.PENDING_APPROVAL],
+      to: DOCUMENT_STATUS.APPROVED,
+      sod: {
+        notSameActorAs: ["create", "submit"],
+        message: "Maker-checker violation: creator or submitter cannot approve the same document.",
+      },
+      outboxEvent: mkOutbox(opts.statusEventKey),
+    },
+    reject: {
+      name: "reject",
+      label: "Reject",
+      from: [DOCUMENT_STATUS.PENDING_APPROVAL],
+      to: DOCUMENT_STATUS.REJECTED,
+      requireReason: true,
+      outboxEvent: mkOutbox(opts.statusEventKey),
+    },
+    reopen: {
+      name: "reopen",
+      label: "Reopen draft",
+      from: [DOCUMENT_STATUS.REJECTED],
+      to: DOCUMENT_STATUS.DRAFT,
+      outboxEvent: mkOutbox(opts.statusEventKey),
+    },
+    post: {
+      name: "post",
+      label: "Post",
+      from: [DOCUMENT_STATUS.APPROVED],
+      to: DOCUMENT_STATUS.POSTED,
+      periodCheck: { module: opts.module, checkFiscalYear: true, getDate: opts.getDate },
+      outboxEvent: mkOutbox(opts.statusEventKey),
+    },
+    close: {
+      name: "close",
+      label: "Close",
+      from: [DOCUMENT_STATUS.POSTED],
+      to: DOCUMENT_STATUS.CLOSED,
+      outboxEvent: mkOutbox(opts.statusEventKey),
+    },
+    cancel: {
+      name: "cancel",
+      label: "Cancel",
+      from: cancelFrom,
+      to: DOCUMENT_STATUS.CANCELLED,
+      outboxEvent: mkOutbox(opts.statusEventKey),
+    },
+  };
+}
+
+function computePurchaseOrderTotals(lines: any[]) {
+  let amountUntaxed = 0;
+  let amountTax = 0;
+  const normalized = lines.map((line: any) => {
+    const qty = Number(line.productQty ?? 1);
+    const price = Number(line.priceUnit ?? 0);
+    const sub = line.priceSubtotal !== undefined ? Number(line.priceSubtotal) : Math.round(qty * price * 100) / 100;
+    const taxPct = Array.isArray(line.taxIds) ? line.taxIds.reduce((s: number, t: any) => s + (Number(t?.amount ?? t) || 0), 0) : 0;
+    amountUntaxed += sub;
+    amountTax += Math.round(sub * (taxPct / 100) * 100) / 100;
+    return {
+      ...line,
+      productQty: qty,
+      priceSubtotal: sub,
+      receivedQty: Number(line.receivedQty ?? 0),
+      billedQty: Number(line.billedQty ?? 0),
+    };
+  });
+  const amountTotal = Math.round((amountUntaxed + amountTax) * 100) / 100;
+  return { normalized, totals: { amountUntaxed, amountTax, amountTotal } };
+}
+
+let registered = false;
+
+export function registerCoreDocTypes(): void {
+  if (registered) return;
+  registered = true;
+
+  // 1. projects.project
+  const projectOutbox = {
+    eventKey: "projects.project.status_changed",
+    idempotencySuffix: (ctx: any) => `${ctx.doc._id}:${ctx.toState}:${Date.now()}`,
+    buildPayload: (ctx: any) => ({
+      version: 1,
+      documentId: String(ctx.doc._id),
+      documentNumber: ctx.doc.name ? String(ctx.doc.name) : undefined,
+      status: ctx.toState,
+      previousStatus: ctx.previousState,
+      occurredAt: new Date().toISOString(),
+    }),
+  };
+
+  registerDocType({
+    type: "projects.project",
+    model: Project,
+    statusField: "status",
+    initialState: PROJECT_STATUS.PLANNING,
+    states: PROJECT_STATUS_VALUES,
+    editableFields: ["name", "description", "priority", "progress", "startDate", "dueDate", "ownerId", "members"],
+    immutableStates: [PROJECT_STATUS.COMPLETED, PROJECT_STATUS.CANCELLED],
+    getDocNumber: (d) => (d.name ? String(d.name) : undefined),
+    legacyStatusMap: {
+      [PROJECT_STATUS.ACTIVE]: "activate",
+      [PROJECT_STATUS.ON_HOLD]: "hold",
+      [PROJECT_STATUS.COMPLETED]: "complete",
+      [PROJECT_STATUS.CANCELLED]: "cancel",
+    },
+    transitions: {
+      activate: {
+        name: "activate",
+        label: "Activate",
+        from: [PROJECT_STATUS.PLANNING, PROJECT_STATUS.ON_HOLD],
+        to: PROJECT_STATUS.ACTIVE,
+        outboxEvent: projectOutbox,
+      },
+      hold: {
+        name: "hold",
+        label: "Put on hold",
+        from: [PROJECT_STATUS.PLANNING, PROJECT_STATUS.ACTIVE],
+        to: PROJECT_STATUS.ON_HOLD,
+        outboxEvent: projectOutbox,
+      },
+      complete: {
+        name: "complete",
+        label: "Complete",
+        from: [PROJECT_STATUS.PLANNING, PROJECT_STATUS.ACTIVE, PROJECT_STATUS.ON_HOLD],
+        to: PROJECT_STATUS.COMPLETED,
+        outboxEvent: projectOutbox,
+      },
+      cancel: {
+        name: "cancel",
+        label: "Cancel",
+        from: [PROJECT_STATUS.PLANNING, PROJECT_STATUS.ACTIVE, PROJECT_STATUS.ON_HOLD],
+        to: PROJECT_STATUS.CANCELLED,
+        outboxEvent: projectOutbox,
+      },
+    },
+  });
+
+  // 2. purchase.order
+  registerDocType({
+    type: "purchase.order",
+    model: PurchaseOrder,
+    statusField: "status",
+    initialState: DOCUMENT_STATUS.DRAFT,
+    states: DOCUMENT_STATUS_VALUES,
+    editableFields: ["name", "partnerId", "dateOrder", "orderLines", "totals"],
+    immutableStates: [DOCUMENT_STATUS.APPROVED, DOCUMENT_STATUS.POSTED, DOCUMENT_STATUS.CLOSED, DOCUMENT_STATUS.CANCELLED],
+    getDocNumber: (d) => (d.name ? String(d.name) : undefined),
+    defaultPeriodCheck: { module: "purchases", checkFiscalYear: true, getDate: (d) => d.dateOrder },
+    beforeCreate: (input) => {
+      if (Array.isArray(input.orderLines)) {
+        const { normalized, totals } = computePurchaseOrderTotals(input.orderLines);
+        input.orderLines = normalized;
+        if (!input.totals) input.totals = totals;
+      }
+      if (!input.dateOrder) input.dateOrder = new Date();
+      return input;
+    },
+    beforePatch: (patch, existing) => {
+      for (const k of Object.keys(patch)) {
+        if (/(receivedQty|billedQty)$/.test(k)) delete patch[k];
+      }
+      if (Array.isArray(patch.orderLines)) {
+        const existingLines = Array.isArray(existing.orderLines) ? existing.orderLines : [];
+        const linesWithProtectedQty = patch.orderLines.map((line: any) => {
+          const productId = String(line.productId?._id ?? line.productId);
+          const prior =
+            existingLines.find((l: any) => line._id && String(l._id) === String(line._id)) ??
+            existingLines.find((l: any) => String(l.productId) === productId);
+          return {
+            ...line,
+            receivedQty: prior?.receivedQty ?? 0,
+            billedQty: prior?.billedQty ?? 0,
+          };
+        });
+        const { normalized, totals } = computePurchaseOrderTotals(linesWithProtectedQty);
+        patch.orderLines = normalized;
+        patch.totals = totals;
+      }
+      return patch;
+    },
+    legacyStatusMap: {
+      [DOCUMENT_STATUS.PENDING_APPROVAL]: "submit",
+      [DOCUMENT_STATUS.APPROVED]: "approve",
+      [DOCUMENT_STATUS.REJECTED]: "reject",
+      [DOCUMENT_STATUS.DRAFT]: "reopen",
+      [DOCUMENT_STATUS.POSTED]: "post",
+      [DOCUMENT_STATUS.CLOSED]: "close",
+      [DOCUMENT_STATUS.CANCELLED]: "cancel",
+    },
+    transitions: makeStandardDocumentTransitions({
+      module: "purchases",
+      statusEventKey: "purchase.order.status_changed",
+      allowPostedCancel: true,
+      getDate: (d) => d.dateOrder,
+    }),
+  });
+
+  // 3. purchase.bill
+  registerDocType({
+    type: "purchase.bill",
+    model: Invoice,
+    statusField: "state",
+    initialState: DOCUMENT_STATUS.DRAFT,
+    states: DOCUMENT_STATUS_VALUES,
+    editableFields: [
+      "name",
+      "partnerId",
+      "vendorId",
+      "invoiceDate",
+      "dueDate",
+      "invoiceLines",
+      "poReference",
+      "grnReference",
+      "poMatchType",
+      "poMatchStatus",
+      "discrepancyNotes",
+      "manualReviewRequired",
+    ],
+    immutableStates: [DOCUMENT_STATUS.POSTED, DOCUMENT_STATUS.CLOSED, DOCUMENT_STATUS.CANCELLED],
+    getDocNumber: (d) => (d.name ? String(d.name) : undefined),
+    defaultPeriodCheck: { module: "purchases", checkFiscalYear: true, getDate: (d) => d.invoiceDate },
+    beforeCreate: (input) => {
+      input.moveType = "in_invoice";
+      return input;
+    },
+    legacyStatusMap: {
+      [DOCUMENT_STATUS.PENDING_APPROVAL]: "submit",
+      [DOCUMENT_STATUS.APPROVED]: "approve",
+      [DOCUMENT_STATUS.REJECTED]: "reject",
+      [DOCUMENT_STATUS.DRAFT]: "reopen",
+      [DOCUMENT_STATUS.POSTED]: "post",
+      [DOCUMENT_STATUS.CLOSED]: "close",
+      [DOCUMENT_STATUS.CANCELLED]: "cancel",
+    },
+    transitions: makeStandardDocumentTransitions({
+      module: "purchases",
+      statusEventKey: "purchase.bill.status_changed",
+      getDate: (d) => d.invoiceDate,
+    }),
+  });
+
+  // 4. sales.order
+  registerDocType({
+    type: "sales.order",
+    model: SaleOrder,
+    statusField: "status",
+    initialState: DOCUMENT_STATUS.DRAFT,
+    states: DOCUMENT_STATUS_VALUES,
+    editableFields: ["header", "orderLines", "otherInfo", "totals"],
+    immutableStates: [DOCUMENT_STATUS.POSTED, DOCUMENT_STATUS.CLOSED, DOCUMENT_STATUS.CANCELLED],
+    getDocNumber: (d) => (d.header?.name ? String(d.header.name) : undefined),
+    defaultPeriodCheck: { module: "sales", checkFiscalYear: true, getDate: (d) => d.header?.dateOrder },
+    legacyStatusMap: {
+      [DOCUMENT_STATUS.PENDING_APPROVAL]: "submit",
+      [DOCUMENT_STATUS.APPROVED]: "approve",
+      [DOCUMENT_STATUS.REJECTED]: "reject",
+      [DOCUMENT_STATUS.DRAFT]: "reopen",
+      [DOCUMENT_STATUS.POSTED]: "post",
+      [DOCUMENT_STATUS.CLOSED]: "close",
+      [DOCUMENT_STATUS.CANCELLED]: "cancel",
+    },
+    transitions: makeStandardDocumentTransitions({
+      module: "sales",
+      statusEventKey: "sales.order.status_changed",
+      getDate: (d) => d.header?.dateOrder,
+    }),
+  });
+
+  // 5. sales.quote
+  const QUOTE_STATES = ["Draft", "Pending Approval", "Approved", "Sent", "Viewed", "Revised", "Accepted", "Rejected", "Expired"] as const;
+  registerDocType({
+    type: "sales.quote",
+    model: Quote,
+    statusField: "status",
+    initialState: "Draft",
+    states: QUOTE_STATES,
+    editableFields: ["quote_number", "validity_date", "line_items", "terms_and_conditions", "discount_total", "tax_total", "grand_total"],
+    immutableStates: ["Accepted", "Rejected", "Expired"],
+    getDocNumber: (d) => (d.quote_number ? String(d.quote_number) : undefined),
+    transitions: {
+      submit: { name: "submit", label: "Submit for approval", from: ["Draft"], to: "Pending Approval" },
+      approve: {
+        name: "approve",
+        label: "Approve",
+        from: ["Pending Approval"],
+        to: "Approved",
+        sod: { notSameActorAs: ["create", "submit"] },
+      },
+      send: { name: "send", label: "Send", from: ["Draft", "Approved"], to: "Sent" },
+      mark_viewed: { name: "mark_viewed", label: "Mark viewed", from: ["Sent"], to: "Viewed" },
+      revise: { name: "revise", label: "Revise", from: ["Sent", "Viewed", "Rejected"], to: "Revised" },
+      accept: { name: "accept", label: "Accept", from: ["Sent", "Viewed"], to: "Accepted" },
+      reject: { name: "reject", label: "Reject", from: ["Pending Approval", "Sent", "Viewed"], to: "Rejected", requireReason: true },
+      expire: { name: "expire", label: "Expire", from: ["Draft", "Approved", "Sent", "Viewed"], to: "Expired" },
+    },
+  });
+
+  // 6. sales.invoice
+  registerDocType({
+    type: "sales.invoice",
+    model: SalesInvoice,
+    statusField: "status",
+    initialState: SALES_INVOICE_STATUS.DRAFT,
+    states: SALES_INVOICE_STATUS_VALUES,
+    editableFields: ["number", "customerId", "invoiceDate", "dueDate", "reference", "placeOfSupply", "lineItems", "notes", "terms"],
+    immutableStates: [SALES_INVOICE_STATUS.PAID, SALES_INVOICE_STATUS.CANCELLED],
+    getDocNumber: (d) => (d.number ? String(d.number) : undefined),
+    defaultPeriodCheck: { module: "sales", checkFiscalYear: true, getDate: (d) => d.invoiceDate },
+    transitions: {
+      save: {
+        name: "save",
+        label: "Save / Finalize",
+        from: [SALES_INVOICE_STATUS.DRAFT],
+        to: SALES_INVOICE_STATUS.SAVED,
+        periodCheck: { module: "sales", checkFiscalYear: true, getDate: (d) => d.invoiceDate },
+      },
+      mark_overdue: {
+        name: "mark_overdue",
+        label: "Mark overdue",
+        from: [SALES_INVOICE_STATUS.SAVED, SALES_INVOICE_STATUS.PARTIALLY_PAID],
+        to: SALES_INVOICE_STATUS.OVERDUE,
+      },
+      cancel: {
+        name: "cancel",
+        label: "Cancel",
+        from: [SALES_INVOICE_STATUS.DRAFT, SALES_INVOICE_STATUS.SAVED],
+        to: SALES_INVOICE_STATUS.CANCELLED,
+      },
+    },
+  });
+
+  // 7. inventory.transfer
+  registerDocType({
+    type: "inventory.transfer",
+    model: StockMove,
+    statusField: "moveStatus",
+    initialState: STOCK_MOVE_STATUS.REQUESTED,
+    states: STOCK_MOVE_STATUS_VALUES,
+    editableFields: ["reference", "moveType", "sourceLocation", "destinationLocation", "scheduledDate", "lines", "notes"],
+    immutableStates: [STOCK_MOVE_STATUS.MOVE_EXECUTED, STOCK_MOVE_STATUS.VALUATION_UPDATED, STOCK_MOVE_STATUS.ACCOUNTING_CREATED, STOCK_MOVE_STATUS.CANCELLED],
+    getDocNumber: (d) => (d.reference ? String(d.reference) : undefined),
+    defaultPeriodCheck: { module: "inventory", checkFiscalYear: true, getDate: (d) => d.effectiveDate ?? d.scheduledDate },
+    transitions: {
+      validate_source: { name: "validate_source", label: "Validate source", from: [STOCK_MOVE_STATUS.REQUESTED], to: STOCK_MOVE_STATUS.SOURCE_VALIDATED },
+      assign_destination: { name: "assign_destination", label: "Assign destination", from: [STOCK_MOVE_STATUS.SOURCE_VALIDATED], to: STOCK_MOVE_STATUS.DESTINATION_ASSIGNED },
+      execute: { name: "execute", label: "Execute move", from: [STOCK_MOVE_STATUS.DESTINATION_ASSIGNED], to: STOCK_MOVE_STATUS.MOVE_EXECUTED },
+      update_valuation: { name: "update_valuation", label: "Update valuation", from: [STOCK_MOVE_STATUS.MOVE_EXECUTED], to: STOCK_MOVE_STATUS.VALUATION_UPDATED },
+      create_accounting: { name: "create_accounting", label: "Create accounting", from: [STOCK_MOVE_STATUS.VALUATION_UPDATED], to: STOCK_MOVE_STATUS.ACCOUNTING_CREATED },
+      cancel: {
+        name: "cancel",
+        label: "Cancel",
+        from: [STOCK_MOVE_STATUS.REQUESTED, STOCK_MOVE_STATUS.SOURCE_VALIDATED, STOCK_MOVE_STATUS.DESTINATION_ASSIGNED],
+        to: STOCK_MOVE_STATUS.CANCELLED,
+      },
+    },
+  });
+
+  // 8. mfg.production_order
+  registerDocType({
+    type: "mfg.production_order",
+    model: ManufacturingOrder,
+    statusField: "productionStatus",
+    initialState: PRODUCTION_STATUS.DEMAND_FORECAST,
+    states: PRODUCTION_STATUS_VALUES,
+    editableFields: ["header", "components_tab", "miscellaneous", "demandSource"],
+    immutableStates: [PRODUCTION_STATUS.FINISHED, PRODUCTION_STATUS.CANCELLED],
+    getDocNumber: (d) => (d.header?.name ? String(d.header.name) : undefined),
+    defaultPeriodCheck: { module: "manufacturing", checkFiscalYear: true, getDate: (d) => d.header?.scheduledDate },
+    transitions: {
+      confirm_order: { name: "confirm_order", label: "Confirm order", from: [PRODUCTION_STATUS.DEMAND_FORECAST], to: PRODUCTION_STATUS.PRODUCTION_ORDER },
+      reserve_material: { name: "reserve_material", label: "Reserve materials", from: [PRODUCTION_STATUS.PRODUCTION_ORDER], to: PRODUCTION_STATUS.MATERIAL_RESERVED },
+      issue_material: { name: "issue_material", label: "Issue materials", from: [PRODUCTION_STATUS.MATERIAL_RESERVED], to: PRODUCTION_STATUS.MATERIAL_ISSUED },
+      start_production: { name: "start_production", label: "Start production", from: [PRODUCTION_STATUS.MATERIAL_ISSUED, PRODUCTION_STATUS.REWORK], to: PRODUCTION_STATUS.IN_PRODUCTION },
+      submit_qc: { name: "submit_qc", label: "Submit QC", from: [PRODUCTION_STATUS.IN_PRODUCTION], to: PRODUCTION_STATUS.QC_PENDING },
+      pass_qc: { name: "pass_qc", label: "Pass QC", from: [PRODUCTION_STATUS.QC_PENDING], to: PRODUCTION_STATUS.QC_PASSED },
+      fail_qc: { name: "fail_qc", label: "Fail QC", from: [PRODUCTION_STATUS.QC_PENDING], to: PRODUCTION_STATUS.QC_FAILED, requireReason: true },
+      rework: { name: "rework", label: "Rework", from: [PRODUCTION_STATUS.QC_FAILED], to: PRODUCTION_STATUS.REWORK },
+      finish: { name: "finish", label: "Finish production", from: [PRODUCTION_STATUS.QC_PASSED], to: PRODUCTION_STATUS.FINISHED },
+      cancel: {
+        name: "cancel",
+        label: "Cancel",
+        from: [
+          PRODUCTION_STATUS.DEMAND_FORECAST,
+          PRODUCTION_STATUS.PRODUCTION_ORDER,
+          PRODUCTION_STATUS.MATERIAL_RESERVED,
+          PRODUCTION_STATUS.MATERIAL_ISSUED,
+          PRODUCTION_STATUS.IN_PRODUCTION,
+          PRODUCTION_STATUS.QC_FAILED,
+          PRODUCTION_STATUS.REWORK,
+        ],
+        to: PRODUCTION_STATUS.CANCELLED,
+      },
+    },
+  });
+
+  // 9. hr.payroll_run
+  registerDocType({
+    type: "hr.payroll_run",
+    model: Payroll,
+    statusField: "status",
+    initialState: PAYROLL_STATUS.DRAFT,
+    states: PAYROLL_STATUS_VALUES,
+    editableFields: ["payrollCode", "payrollPeriod", "departmentId", "lineItems", "totals", "notes"],
+    immutableStates: [PAYROLL_STATUS.APPROVED, PAYROLL_STATUS.DISBURSED, PAYROLL_STATUS.POSTED_TO_GL, PAYROLL_STATUS.CANCELLED],
+    getDocNumber: (d) => (d.payrollCode ? String(d.payrollCode) : undefined),
+    defaultPeriodCheck: { module: "payroll", checkFiscalYear: true, getDate: (d) => d.payrollPeriod?.endDate },
+    transitions: {
+      lock_attendance: { name: "lock_attendance", label: "Lock attendance", from: [PAYROLL_STATUS.DRAFT], to: PAYROLL_STATUS.ATTENDANCE_LOCKED },
+      compute: { name: "compute", label: "Compute payroll", from: [PAYROLL_STATUS.ATTENDANCE_LOCKED], to: PAYROLL_STATUS.COMPUTED },
+      review: { name: "review", label: "Review", from: [PAYROLL_STATUS.COMPUTED], to: PAYROLL_STATUS.REVIEWED },
+      approve: {
+        name: "approve",
+        label: "Approve",
+        from: [PAYROLL_STATUS.REVIEWED],
+        to: PAYROLL_STATUS.APPROVED,
+        sod: { notSameActorAs: ["create", "compute", "review"] },
+      },
+      reject: { name: "reject", label: "Reject", from: [PAYROLL_STATUS.REVIEWED], to: PAYROLL_STATUS.REJECTED, requireReason: true },
+      reopen: { name: "reopen", label: "Reopen", from: [PAYROLL_STATUS.REJECTED], to: PAYROLL_STATUS.DRAFT },
+      disburse: { name: "disburse", label: "Disburse", from: [PAYROLL_STATUS.APPROVED], to: PAYROLL_STATUS.DISBURSED },
+      post_to_gl: { name: "post_to_gl", label: "Post to GL", from: [PAYROLL_STATUS.DISBURSED], to: PAYROLL_STATUS.POSTED_TO_GL },
+      cancel: {
+        name: "cancel",
+        label: "Cancel",
+        from: [PAYROLL_STATUS.DRAFT, PAYROLL_STATUS.ATTENDANCE_LOCKED, PAYROLL_STATUS.COMPUTED],
+        to: PAYROLL_STATUS.CANCELLED,
+      },
+    },
+  });
+}
+

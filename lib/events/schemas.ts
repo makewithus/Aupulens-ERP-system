@@ -73,3 +73,35 @@ export const ledgerEntryPostedV1 = z.object({
   occurredAt: z.string().datetime(),
 }).strict();
 defineBusinessEvent("ledger.entry.posted", ledgerEntryPostedV1);
+
+/** PLT-05 (CM03 pp. 8, 33): kernel document lifecycle event schemas. */
+export const docCreatedV1 = z.object({
+  version: z.literal(1),
+  docType: z.string().min(1),
+  documentId: z.string().min(1),
+  documentNumber: z.string().optional(),
+  status: z.string().min(1),
+  occurredAt: z.string().datetime(),
+}).strict();
+defineBusinessEvent("doc.created", docCreatedV1);
+
+export const docTransitionedV1 = z.object({
+  version: z.literal(1),
+  docType: z.string().min(1),
+  action: z.string().min(1),
+  documentId: z.string().min(1),
+  documentNumber: z.string().optional(),
+  status: z.string().min(1),
+  previousStatus: z.string().min(1),
+  occurredAt: z.string().datetime(),
+}).strict();
+defineBusinessEvent("doc.transitioned", docTransitionedV1);
+
+for (const extraKey of [
+  "purchase.order.status_changed",
+  "purchase.bill.status_changed",
+  "sales.order.status_changed",
+  "sales.quote.status_changed",
+] as const) {
+  defineBusinessEvent(extraKey, moduleEventV1);
+}

@@ -1,0 +1,188 @@
+import type mongoose from "mongoose";
+import type { ClientSession } from "mongoose";
+
+/**
+ * PLT-05 (CM03 pp. 7-9, 26-34): shared document kernel types.
+ * Server-side contracts for state machines, segregation of duties, period locks,
+ * immutable doc_audits, and idempotent outbox-coupled transitions.
+ */
+
+export type ActorKind = "user" | "agent" | "system";
+
+export interface KernelActor {
+  kind: ActorKind;
+  id: string;
+  role?: string;
+  name?: string;
+}
+
+export type KernelErrorCode =
+  | "DOC_TYPE_UNKNOWN"
+  | "DOC_NOT_FOUND"
+  | "ACTION_UNKNOWN"
+  | "STATE_FIELD"
+  | "IDEMPOTENCY_KEY_REQUIRED"
+  | "INVALID_TRANSITION"
+  | "STATE_CHANGED"
+  | "FORBIDDEN"
+  | "SOD_VIOLATION"
+  | "PERIOD_CLOSED"
+  | "VALIDATION_ERROR"
+  | "GUARD_FAILED";
+
+const ERROR_STATUS: Record<KernelErrorCode, number> = {
+  DOC_TYPE_UNKNOWN: 404,
+  DOC_NOT_FOUND: 404,
+  ACTION_UNKNOWN: 404,
+  STATE_FIELD: 400,
+  IDEMPOTENCY_KEY_REQUIRED: 400,
+  INVALID_TRANSITION: 409,
+  STATE_CHANGED: 409,
+  FORBIDDEN: 403,
+  SOD_VIOLATION: 403,
+  PERIOD_CLOSED: 422,
+  VALIDATION_ERROR: 422,
+  GUARD_FAILED: 422,
+};
+
+export class KernelError extends Error {
+  readonly code: KernelErrorCode;
+  readonly status: number;
+  readonly details?: Record<string, unknown>;
+
+  constructor(code: KernelErrorCode, message: string, details?: Record<string, unknown>) {
+    super(message);
+    this.name = "KernelError";
+    this.code = code;
+    this.status = ERROR_STATUS[code];
+    this.details = details;
+  }
+
+  toBody(): Record<string, unknown> {
+    return {
+      error: this.message,
+      code: this.code,
+      ...(this.details ? { details: this.details } : {}),
+    };
+  }
+}
+
+export interface SodRule {
+  /** Prior actions on this document (or legacy createdBy) whose actor cannot execute this transition. */
+  notSameActorAs: string[];
+  message?: string;
+}
+
+export type KernelPeriodModule = "sales" | "purchases" | "inventory" | "manufacturing" | "payroll";
+
+export interface PeriodCheckConfig {
+  module?: KernelPeriodModule;
+  checkFiscalYear?: boolean;
+  getDate: (doc: Record<string, any>, payload?: Record<string, unknown>) => Date | string | null | undefined;
+}
+
+export interface TransitionContext {
+  tenantId: string;
+  docType: string;
+  action: string;
+  doc: Record<string, any>;
+  previousState: string;
+  toState: string;
+  actor: KernelActor;
+  approvedBy?: KernelActor;
+  proposalId?: string;
+  reason?: string;
+  payload?: Record<string, unknown>;
+  session: ClientSession | null;
+  afterCommit: Array<() => Promise<void> | void>;
+}
+
+export interface OutboxEventHook {
+  eventKey: string;
+  buildPayload: (ctx: TransitionContext) => unknown;
+  idempotencySuffix?: (ctx: TransitionContext) => string;
+}
+
+export interface TransitionDef {
+  name: string;
+  label?: string;
+  from: readonly string[];
+  to: string;
+  /** Empty / omitted allows any authenticated tenant user; otherwise actor.role must match (system actors excluded). */
+  roles?: readonly string[];
+  sod?: SodRule;
+  requireReason?: boolean;
+  periodCheck?: PeriodCheckConfig;
+  guard?: (ctx: TransitionContext) => Promise<void> | void;
+  /** Runs inside the transition transaction; may return additional `$set` fields to persist atomically. */
+  effects?: (ctx: TransitionContext) => Promise<Record<string, unknown> | void> | Record<string, unknown> | void;
+  outboxEvent?: OutboxEventHook;
+}
+
+export interface DocTypeDef {
+  type: string;
+  model: mongoose.Model<any>;
+  statusField: string;
+  initialState: string;
+  states: readonly string[];
+  editableFields: readonly string[];
+  /** Extra fields to block in PATCH besides standard status/state keys. */
+  stateFieldsToReject?: readonly string[];
+  /** States in which generic PATCH field edits are disallowed (use an explicit action instead). */
+  immutableStates?: readonly string[];
+  getDocNumber?: (doc: Record<string, any>) => string | undefined;
+  defaultPeriodCheck?: PeriodCheckConfig;
+  beforeCreate?: (
+    input: Record<string, unknown>,
+    ctx: { tenantId: string; actor: KernelActor; session: ClientSession | null },
+  ) => Promise<Record<string, unknown>> | Record<string, unknown>;
+  beforePatch?: (
+    patch: Record<string, unknown>,
+    existing: Record<string, any>,
+    ctx: { tenantId: string; actor: KernelActor },
+  ) => Promise<Record<string, unknown>> | Record<string, unknown>;
+  transitions: Record<string, TransitionDef>;
+  /** Optional explicit map from target state -> action name for legacy PUT/PATCH {status} adapters. */
+  legacyStatusMap?: Record<string, string>;
+}
+
+export interface CreateDocumentInput {
+  tenantId: string;
+  docType: string;
+  data: Record<string, unknown>;
+  actor: KernelActor;
+  idempotencyKey?: string;
+  proposalId?: string;
+}
+
+export interface PatchDocumentInput {
+  tenantId: string;
+  docType: string;
+  docId: string;
+  patch: Record<string, unknown>;
+  actor: KernelActor;
+}
+
+export interface TransitionDocumentInput {
+  tenantId: string;
+  docType: string;
+  docId: string;
+  action: string;
+  actor: KernelActor;
+  idempotencyKey: string;
+  payload?: Record<string, unknown>;
+  reason?: string;
+  approvedBy?: KernelActor;
+  proposalId?: string;
+}
+
+export interface AvailableAction {
+  action: string;
+  label: string;
+  to: string;
+  requireReason: boolean;
+  allowed: boolean;
+  blockedReason?: string;
+  blockedCode?: KernelErrorCode;
+}
+

@@ -44,3 +44,5 @@ import "@/models/hr/Department";
 import "@/models/finance/JournalLine";
 import "@/models/finance/LedgerBalance";
 import "@/models/finance/PostingRule";
+import "@/models/shared/DocumentAudit";
+import "@/models/shared/DocTransitionRecord";
