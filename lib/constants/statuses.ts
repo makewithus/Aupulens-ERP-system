@@ -1542,6 +1542,8 @@ export const AI_ACTION_TYPE = {
   UNLOCK_TRANSACTIONS: "unlock_transactions",
   CREATE_BUDGET: "create_budget",
   CREATE_BANKING_RULE: "create_banking_rule",
+  FIX_DATA: "fix_data",
+  MERGE_PARTIES: "merge_parties",
 } as const;
 export const AI_ACTION_TYPE_VALUES = Object.values(AI_ACTION_TYPE);
 export type AiActionType = (typeof AI_ACTION_TYPE)[keyof typeof AI_ACTION_TYPE];

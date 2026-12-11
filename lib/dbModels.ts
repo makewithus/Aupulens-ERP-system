@@ -46,3 +46,8 @@ import "@/models/finance/LedgerBalance";
 import "@/models/finance/PostingRule";
 import "@/models/shared/DocumentAudit";
 import "@/models/shared/DocTransitionRecord";
+import "@/models/shared/Party";
+import "@/models/shared/PartyRole";
+import "@/models/sales/GspConfig";
+import "@/models/sales/GstinCache";
+import "@/models/sales/GspCallLog";
