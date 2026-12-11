@@ -19,7 +19,18 @@ import mongoose, { Schema, Document, Model } from "mongoose";
  * currency/language/timezone/taxRegime is its own value, else the nearest
  * ancestor that sets it (see lib/org/hierarchy.ts).
  */
-export const ORG_LEVELS = ["Company", "Region", "Branch", "Office", "Warehouse", "Department", "Team", "Employee"] as const;
+export const ORG_LEVELS = [
+  "Company",
+  "Registration",
+  "Region",
+  "Branch",
+  "Office",
+  "Warehouse",
+  "Department",
+  "CostCentre",
+  "Team",
+  "Employee",
+] as const;
 export type OrgLevel = (typeof ORG_LEVELS)[number];
 
 export interface OrgLocalization {
@@ -44,6 +55,12 @@ export interface IOrgUnit extends Document {
     accountingStandard?: "IND_AS" | "IGAAP" | "US_GAAP";
     lockedAt?: Date;
   };
+  /** PLT-04 (CM03 p. 7): tax registration, linked finance dimension, and party manager. */
+  gstin?: string;
+  stateCode?: string;
+  dimensionId?: mongoose.Types.ObjectId;
+  managerPartyId?: mongoose.Types.ObjectId;
+  active?: boolean;
   linkedDepartmentId?: mongoose.Types.ObjectId;
   linkedEmployeeId?: mongoose.Types.ObjectId;
   createdBy: mongoose.Types.ObjectId;
@@ -71,6 +88,11 @@ const OrgUnitSchema = new Schema<IOrgUnit>(
       accountingStandard: { type: String, enum: ["IND_AS", "IGAAP", "US_GAAP"] },
       lockedAt: { type: Date },
     },
+    gstin: { type: String, trim: true, uppercase: true },
+    stateCode: { type: String, trim: true },
+    dimensionId: { type: Schema.Types.ObjectId, ref: "Dimension" },
+    managerPartyId: { type: Schema.Types.ObjectId, ref: "Party" },
+    active: { type: Boolean, default: true },
     linkedDepartmentId: { type: Schema.Types.ObjectId, ref: "Department" },
     linkedEmployeeId: { type: Schema.Types.ObjectId, ref: "Employee" },
     createdBy: { type: Schema.Types.ObjectId, ref: "User", required: true },

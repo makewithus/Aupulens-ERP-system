@@ -6,6 +6,8 @@ import { requireAdmin } from "@/lib/auth/requireAdmin";
 import OrgUnit, { ORG_LEVELS } from "@/models/admin/OrgUnit";
 import { buildTree, isValidChildLevel } from "@/lib/org/hierarchy";
 import { CountryPackError, isCountryPackId, resolveAccountingStandard } from "@/lib/country-packs/contract";
+import { validateGstin } from "@/lib/sales/gstinLookup";
+import { syncOrgUnitDimension } from "@/lib/org/dimensions";
 
 /**
  * 8-level org hierarchy (6.8). GET returns the tenant's org tree; POST creates a
@@ -33,10 +35,21 @@ export async function POST(req: NextRequest) {
   if (adminGuard) return adminGuard;
 
   const body = await req.json();
-  const { name, level, parentId, code, localization, countryPack, linkedDepartmentId, linkedEmployeeId } = body;
+  const { name, level, parentId, code, localization, countryPack, gstin, dimensionId, managerPartyId, active, createDimension, linkedDepartmentId, linkedEmployeeId } = body;
 
   if (!name || !level) return NextResponse.json({ success: false, message: "name and level are required" }, { status: 400 });
   if (!ORG_LEVELS.includes(level)) return NextResponse.json({ success: false, message: `level must be one of: ${ORG_LEVELS.join(", ")}` }, { status: 400 });
+
+  let cleanGstin: string | undefined;
+  let stateCode: string | undefined;
+  if (typeof gstin === "string" && gstin.trim()) {
+    const check = validateGstin(gstin);
+    if (!check.ok) {
+      return NextResponse.json({ success: false, message: check.error || "Invalid GSTIN", code: "INVALID_GSTIN" }, { status: 422 });
+    }
+    cleanGstin = check.gstin;
+    stateCode = cleanGstin.slice(0, 2);
+  }
 
   await dbConnect();
 
@@ -85,10 +98,20 @@ export async function POST(req: NextRequest) {
     path,
     localization: localization || {},
     ...(validatedCountryPack ? { countryPack: validatedCountryPack } : {}),
+    ...(cleanGstin ? { gstin: cleanGstin, stateCode } : {}),
+    ...(dimensionId ? { dimensionId } : {}),
+    ...(managerPartyId ? { managerPartyId } : {}),
+    ...(active !== undefined ? { active: Boolean(active) } : {}),
     linkedDepartmentId: linkedDepartmentId || undefined,
     linkedEmployeeId: linkedEmployeeId || undefined,
     createdBy: session.user.id,
   });
+
+  if (createDimension && !dimensionId) {
+    await syncOrgUnitDimension(session.user.tenantId, String(unit._id));
+    const refreshed = await OrgUnit.findById(unit._id).lean();
+    return NextResponse.json({ success: true, data: refreshed ?? unit });
+  }
 
   return NextResponse.json({ success: true, data: unit });
 }
