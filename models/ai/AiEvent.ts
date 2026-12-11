@@ -40,6 +40,8 @@ export interface IAiEvent extends Document {
   leaseUntil?: Date | null;
   /** Handler ids already delivered, each recorded in the handler's own transaction. */
   deliveredTo?: string[];
+  /** EXP-03: the change-feed position, given after commit by sequenceBusinessEvents (lib/export/changes.ts). */
+  feedSeq?: number;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -59,6 +61,7 @@ const AiEventSchema: Schema<IAiEvent> = new Schema(
     leaseOwner: { type: String, default: undefined },
     leaseUntil: { type: Date, default: undefined },
     deliveredTo: { type: [String], default: undefined },
+    feedSeq: { type: Number },
   },
   { timestamps: true },
 );
@@ -82,6 +85,8 @@ AiEventSchema.index({ status: 1, createdAt: 1 });
 // EVT-01: one business event per tenant per idempotency key, whatever its eventKey.
 AiEventSchema.index({ tenantId: 1, dedupeKey: 1 }, { unique: true, partialFilterExpression: { stream: "business" } });
 AiEventSchema.index({ stream: 1, status: 1, nextAttemptAt: 1 }, { partialFilterExpression: { stream: "business" } });
+// EXP-03: the change feed reads by feed position; unsequenced rows are found as feedSeq: null.
+AiEventSchema.index({ tenantId: 1, stream: 1, feedSeq: 1 }, { partialFilterExpression: { stream: "business" } });
 
 const AiEvent: Model<IAiEvent> =
   (mongoose.models.AiEvent as Model<IAiEvent>) ||
