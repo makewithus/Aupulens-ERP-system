@@ -75,7 +75,7 @@ describe("MIG-09: dry run and reconciliation (§65.5)", () => {
   });
   beforeEach(async () => {
     currentSession = { user: { id: USER, role: "admin", tenantId: TENANT } };
-    await Promise.all([MigrationProject, MigrationStaging, MigrationMap, MigrationRun, MigrationRecon, MigrationFile].map((m) => m.deleteMany({})));
+    await Promise.all([MigrationProject, MigrationStaging, MigrationMap, MigrationRun, MigrationRecon, MigrationFile].map((m) => (m as unknown as mongoose.Model<unknown>).deleteMany({})));
   });
   afterAll(async () => {
     const db = mongoose.connection.db!;
