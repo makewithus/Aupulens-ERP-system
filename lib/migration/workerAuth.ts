@@ -1,13 +1,14 @@
 /**
- * Auth for the migration worker's own chained call (§65 MIG-01). The worker
- * re-invokes POST /api/migration/batches/:id/worker with no browser session, so
- * it carries CRON_SECRET in this header. Edge-safe (middleware imports it): no
+ * Auth for the migration worker's own chained call (§65 MIG-01, MIG-10). The worker
+ * re-invokes POST /api/migration/batches/:id/worker (v1) or /api/migration/v2/worker
+ * with no browser session, so it carries CRON_SECRET in this header. Edge-safe (middleware imports it): no
  * Node or model imports. Unset or empty CRON_SECRET means the call is refused.
  */
 
 export const MIGRATION_WORKER_SECRET_HEADER = "x-migration-worker-secret";
 
-const WORKER_PATH_RE = /^\/api\/migration\/batches\/[^/]+\/worker$/;
+// v1 batch chain, and the v2 project worker (MIG-10).
+const WORKER_PATH_RE = /^\/api\/migration\/(?:batches\/[^/]+\/worker|v2\/worker)$/;
 
 export function isMigrationWorkerPath(pathname: string): boolean {
   return WORKER_PATH_RE.test(pathname);

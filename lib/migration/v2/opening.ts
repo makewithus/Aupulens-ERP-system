@@ -17,8 +17,11 @@
  *   the balance); stock becomes Stock rows and one opening StockMove per warehouse; assets become Asset records.
  * - `openingBlockers`: sign-off (and a dry run's pass) is refused while Migration suspense is not zero or open AR/AP
  *   items differ from the AR/AP control balances (AC-MIG-08a).
- * shortcut: apply is not idempotent; MIG-10 adds keyed resume for the live commit. History vouchers (Tally vouchers
- * from the cutover on, template journal lines) are counted as skipped until the history layer exists.
+ * - Idempotent (MIG-10, §65.6): every record is written in its own transaction together with its `external_ids` key
+ *   (connection = the project, `<objectType>:<source key>`), so a crashed or paused apply resumes by skipping what
+ *   exists, and a plan built again reuses the accounts it created (`prior`), giving the same codes.
+ * shortcut: history vouchers (Tally vouchers from the cutover on, template journal lines) are counted as skipped until
+ * the history layer exists.
  */
 import mongoose from "mongoose";
 import { MigrationMap, MigrationProject, MigrationStaging } from "@/models/admin/MigrationV2";
@@ -33,7 +36,8 @@ import Warehouse from "@/models/inventory/Warehouse";
 import Stock from "@/models/inventory/Stock";
 import StockMove from "@/models/inventory/StockMove";
 import { evaluateOpening, openingChart } from "@/lib/accounting/openingBalances";
-import { createPostedJournalEntry } from "@/lib/accounting/posting";
+import { createPostedJournalEntry, type PostingTx } from "@/lib/accounting/posting";
+import ExternalId from "@/models/shared/ExternalId";
 import { runFinancialTransaction } from "@/lib/accounting/financialTransaction";
 import { getAccountClass } from "@/lib/accounting/classes/registry";
 import { getAccountBalances } from "@/lib/accounting/accountBalances";
@@ -42,6 +46,7 @@ import { DOCUMENT_STATUS, PAYMENT_STATE, SALES_INVOICE_STATUS, STOCK_MOVE_STATUS
 import { stagedTallyTrialBalance } from "./tally";
 
 export const MIGRATION_SUSPENSE_NAME = "Migration suspense";
+const SUSPENSE_KEY = "#suspense";
 
 /** §65.4 Tally predefined groups → default class; custom groups inherit from their parent. null = Migration suspense. */
 export const TALLY_GROUP_CLASS: Record<string, string | null> = {
@@ -101,7 +106,7 @@ export interface OpeningPlan {
   projectId: string;
   projectName: string;
   goLiveDate: string;
-  newAccounts: Array<{ code: string; name: string; classId: string }>;
+  newAccounts: Array<{ key: string; code: string; name: string; classId: string }>;
   suspenseCode: string;
   sources: SourceBalance[];
   openItems: OpenItem[];
@@ -142,17 +147,24 @@ export async function buildOpeningPlan(tenantId: string, projectId: string, mode
   const chart = await openingChart(tenantId);
   const byCode = new Map(chart.map((a) => [a.code, a]));
   const used = new Set(chart.map((a) => a.code));
+  // Accounts an earlier (paused or crashed) apply of this project created, by source key: reused, never re-allocated.
+  const codeById = new Map(chart.map((a) => [String(a.id), a.code]));
+  const prior = new Map<string, string>();
+  for (const x of await ExternalId.find({ tenantId, connectionId: pid, objectType: "account" }).select("externalId recordId").lean()) {
+    const code = codeById.get(String(x.recordId));
+    if (code) prior.set(x.externalId, code);
+  }
   const map = await models.Map.findOne({ tenantId, projectId: pid, kind: "account" }).sort({ version: -1 }).lean();
   const mapTo = new Map(((map?.entries ?? []) as Array<{ from?: unknown; to?: unknown }>).map((e) => [str(e.from), str(e.to)]));
   const newAccounts: OpeningPlan["newAccounts"] = [];
   const newByCode = new Map<string, { classId: string }>();
-  const allocate = (classId: string, name: string) => {
+  const allocate = (classId: string, name: string, key: string) => {
     const block = getAccountClass(classId as never)!.codeBlocks[0];
     let next = Number(`${block}0001`);
     for (const c of used) if (c.startsWith(block) && /^\d{6}$/.test(c)) next = Math.max(next, Number(c) + 1);
     const code = String(next);
     used.add(code);
-    newAccounts.push({ code, name, classId });
+    newAccounts.push({ key, code, name, classId });
     newByCode.set(code, { classId });
     return code;
   };
@@ -160,7 +172,7 @@ export async function buildOpeningPlan(tenantId: string, projectId: string, mode
   const controlCode = (classId: string) => chart.find((a) => a.classId === classId)?.code ?? null;
 
   const suspense = chart.find((a) => a.classId === "suspense" && a.name === MIGRATION_SUSPENSE_NAME);
-  const suspenseCode = suspense?.code ?? allocate("suspense", MIGRATION_SUSPENSE_NAME);
+  const suspenseCode = suspense?.code ?? prior.get(SUSPENSE_KEY) ?? allocate("suspense", MIGRATION_SUSPENSE_NAME, SUSPENSE_KEY);
 
   const sources: SourceBalance[] = [];
   const parties: OpeningPlan["parties"] = [];
@@ -175,8 +187,9 @@ export async function buildOpeningPlan(tenantId: string, projectId: string, mode
     } else if (mapTo.has(s.key)) {
       mappedCode = mapTo.get(s.key)!;
       if (!classOfCode(mappedCode)) reason = "UNKNOWN_TARGET";
-    } else if (/^\d{6}$/.test(s.key) && byCode.has(s.key)) mappedCode = s.key;
-    else if (s.classHint && getAccountClass(s.classHint as never)) mappedCode = allocate(s.classHint, s.name);
+    } else if (prior.has(s.key)) mappedCode = prior.get(s.key)!;
+    else if (/^\d{6}$/.test(s.key) && byCode.has(s.key)) mappedCode = s.key;
+    else if (s.classHint && getAccountClass(s.classHint as never)) mappedCode = allocate(s.classHint, s.name, s.key);
     else {
       mappedCode = suspenseCode;
       reason = "UNMAPPED";
@@ -279,17 +292,54 @@ export interface OpeningResult {
   partyIds: Record<string, string>;
 }
 
-/** Writes the plan on the default connection's database: accounts, masters, the opening journal, the layers. */
-export async function applyOpeningPlan(plan: OpeningPlan, userId: string): Promise<OpeningResult> {
+/** Thrown between two records when an apply's budget is spent; the next apply resumes from `external_ids`. */
+export class ApplyPausedError extends Error {
+  constructor() {
+    super("The commit slice's budget is spent; the next slice resumes it.");
+    this.name = "ApplyPausedError";
+  }
+}
+
+/** Limits one apply (a commit slice): records to write and a wall-clock deadline (ms epoch). */
+export interface ApplyBudget {
+  writesLeft?: number;
+  deadline?: number;
+}
+
+/** Order of the keyed records, also the reverse order a full rollback deletes in (§65.6). */
+export const MIGRATION_OBJECT_ORDER = ["account", "customer", "vendor", "vendor_partner", "journal", "invoice", "bill", "product", "warehouse", "stock", "stock_move", "asset"] as const;
+
+/**
+ * Writes the plan on the default connection's database: accounts, masters, the opening journal, the layers.
+ * Each record and its `external_ids` key commit together; records already keyed for this project are skipped.
+ */
+export async function applyOpeningPlan(plan: OpeningPlan, userId: string, budget: ApplyBudget = {}): Promise<OpeningResult> {
   const { tenantId } = plan;
   const by = new mongoose.Types.ObjectId(mongoose.isValidObjectId(userId) ? userId : undefined);
   const tag = `mig:${plan.projectId}`;
   const created: Record<string, number> = {};
   const count = (k: string, n = 1) => (created[k] = (created[k] ?? 0) + n);
+  const pid = new mongoose.Types.ObjectId(plan.projectId);
+  const done = new Map<string, string>();
+  for await (const x of ExternalId.find({ tenantId, connectionId: pid }).select("objectType externalId recordId").lean().cursor()) done.set(`${x.objectType}:${x.externalId}`, String(x.recordId));
+  const once = async (objectType: (typeof MIGRATION_OBJECT_ORDER)[number], key: string, model: string, create: (session: mongoose.ClientSession | undefined, tx: PostingTx | null) => Promise<{ _id: unknown }>) => {
+    const k = `${objectType}:${key}`;
+    const hit = done.get(k);
+    if (hit) return hit;
+    if ((budget.writesLeft !== undefined && budget.writesLeft-- <= 0) || (budget.deadline !== undefined && Date.now() > budget.deadline)) throw new ApplyPausedError();
+    const id = await runFinancialTransaction(async (tx) => {
+      const rec = await create(tx?.session, tx);
+      await ExternalId.create([{ tenantId, connectionId: pid, objectType, externalId: key, model, recordId: rec._id }], { session: tx?.session });
+      return String(rec._id);
+    });
+    done.set(k, id);
+    count(objectType);
+    return id;
+  };
+  const mk = async (M: unknown, doc: object, session?: mongoose.ClientSession) => (await (M as mongoose.Model<object>).create([doc], { session }))[0];
 
   for (const a of plan.newAccounts) {
-    await Account.create({ tenantId, code: a.code, name: a.name, accountName: a.name, accountClass: a.classId, classSource: "explicit", isActive: true });
-    count("account");
+    await once("account", a.key, "Account", (s) => mk(Account, { tenantId, code: a.code, name: a.name, accountName: a.name, accountClass: a.classId, classSource: "explicit", isActive: true }, s));
   }
   const accountId = new Map((await openingChart(tenantId)).map((a) => [a.code, a.id]));
 
@@ -299,15 +349,11 @@ export async function applyOpeningPlan(plan: OpeningPlan, userId: string): Promi
   for (const p of plan.parties) {
     const header = { name: p.name, displayName: p.name, is_company: true };
     if (p.kind === "customer") {
-      const c = await Customer.create({ tenantId, createdBy: by, header, ...(p.gstin ? { gstin: p.gstin } : {}), customFields: { migrationSourceKey: `${tag}:${p.key}` }, isActive: true });
-      partyIds[`customer:${p.key}`] = String(c._id);
-      count("customer");
+      partyIds[`customer:${p.key}`] = await once("customer", p.key, "Customer", (s) => mk(Customer, { tenantId, createdBy: by, header, ...(p.gstin ? { gstin: p.gstin } : {}), customFields: { migrationSourceKey: `${tag}:${p.key}` }, isActive: true }, s));
     } else {
-      const v = await Vendor.create({ tenantId, name: p.name, category: "Migrated" });
-      const proj = await Customer.create({ tenantId, createdBy: by, header, customFields: { migrationPartnerType: "vendor", migrationSourceKey: `${tag}:${p.key}` }, isActive: true });
-      partyIds[`vendor:${p.key}`] = String(v._id);
-      billPartner[p.key] = proj._id as mongoose.Types.ObjectId;
-      count("vendor");
+      partyIds[`vendor:${p.key}`] = await once("vendor", p.key, "Vendor", (s) => mk(Vendor, { tenantId, name: p.name, category: "Migrated" }, s));
+      const proj = await once("vendor_partner", p.key, "Customer", (s) => mk(Customer, { tenantId, createdBy: by, header, customFields: { migrationPartnerType: "vendor", migrationSourceKey: `${tag}:${p.key}` }, isActive: true }, s));
+      billPartner[p.key] = new mongoose.Types.ObjectId(proj);
     }
   }
 
@@ -341,7 +387,7 @@ export async function applyOpeningPlan(plan: OpeningPlan, userId: string): Promi
   const ev = await evaluateOpening(tenantId, { goLiveDate: plan.goLiveDate, lines, confirmNominalToRetained: true });
   const differenceMinor = plan.sources.reduce((t, s) => t + s.netMinor, 0);
   const issues = ev.issues.filter((i) => i.code !== "OPENING_DIFFERENCE_ACCOUNT");
-  if (issues.length) throw new OpeningPlanError("OPENING_NOT_READY", "The opening journal cannot be posted.", issues);
+  if (issues.length && !done.has("journal:opening")) throw new OpeningPlanError("OPENING_NOT_READY", "The opening journal cannot be posted.", issues);
   const chart = await openingChart(tenantId);
   const diffAccount = chart.find((a) => a.classId === "opening_difference");
   const lineIds = ev.lineIds.filter((l) => !ev.differenceAccount || l.accountId !== ev.differenceAccount.id);
@@ -351,16 +397,15 @@ export async function applyOpeningPlan(plan: OpeningPlan, userId: string): Promi
     if (!diffAccount) throw new OpeningPlanError("OPENING_DIFFERENCE_ACCOUNT", "The source trial balance does not balance and there is no opening-difference account.");
     lineIds.push({ accountId: diffAccount.id, label: "Source trial balance difference (clear before the first close)", ...side(-differenceMinor) });
   }
-  let journalId: string | null = null;
-  if (lineIds.length) {
-    const entry = await runFinancialTransaction((tx) =>
+  let journalId: string | null = done.get("journal:opening") ?? null;
+  if (lineIds.length || journalId) {
+    journalId = await once("journal", "opening", "JournalEntry", (_s, tx) =>
       createPostedJournalEntry({
         tenantId, voucherType: "journal", origin: "opening_balance",
         header: { date: new Date(`${plan.goLiveDate}T00:00:00+05:30`), journalType: "opening", ref: `Migration ${plan.projectName}: opening at ${plan.goLiveDate}` },
         lineIds, createdBy: by,
       }, tx, { emitEvent: false }),
     );
-    journalId = String(entry._id);
   }
 
   // Open items: documents with their residual and no journal.
@@ -372,7 +417,7 @@ export async function applyOpeningPlan(plan: OpeningPlan, userId: string): Promi
       if (!customerId) continue;
       const total = rupees(o.totalMinor);
       const paid = o.totalMinor - o.residualMinor;
-      await SalesInvoice.create({
+      await once("invoice", `${o.party}:${o.number}`, "SalesInvoice", (s) => mk(SalesInvoice, {
         tenantId, number: o.number, customerId, invoiceDate: date, dueDate,
         items: [{ name: `Opening balance ${o.number}`, qty: 1, unitPrice: total, lineTotal: total }],
         taxableAmount: rupees(o.totalMinor - o.taxMinor), totalAmount: total,
@@ -380,44 +425,39 @@ export async function applyOpeningPlan(plan: OpeningPlan, userId: string): Promi
         // A paid part before migration is a historical row (no paymentId): counted, read-only (MA-1).
         payments: paid > 0 ? [{ amount: rupees(paid), mode: "opening", notes: "Paid before migration", date }] : [],
         status: paid > 0 ? SALES_INVOICE_STATUS.PARTIALLY_PAID : SALES_INVOICE_STATUS.SAVED,
-      });
-      count("invoice");
+      }, s));
     } else {
       const partnerId = billPartner[o.party];
       if (!partnerId) continue;
-      await Invoice.create({
+      await once("bill", `${o.party}:${o.number}`, "Invoice", (s) => mk(Invoice, {
         tenantId, name: o.number, migrationOriginalBillNumber: o.number, moveType: "in_invoice", state: DOCUMENT_STATUS.POSTED,
         partnerId, vendorId: partyIds[`vendor:${o.party}`], invoiceDate: date, dueDate,
         amountTotal: rupees(o.totalMinor), amountResidual: rupees(o.residualMinor),
         paymentState: o.residualMinor < o.totalMinor ? PAYMENT_STATE.PARTIAL : PAYMENT_STATE.NOT_PAID,
-      });
-      count("bill");
+      }, s));
     }
   }
 
   // Stock: products, warehouses, Stock rows (on-hand) and one opening move per warehouse carrying the value.
   const productId = new Map<string, mongoose.Types.ObjectId>();
   for (const i of plan.items) {
-    const p = await Product.create({ tenantId, createdBy: by, header: { name: i.name, default_code: i.code, ...(i.hsn ? { hsnSacCode: i.hsn } : {}), ...(i.gstRate != null ? { gstRate: i.gstRate } : {}) }, tab_general_information: { type: "consu" } });
-    productId.set(i.code, p._id as mongoose.Types.ObjectId);
-    count("product");
+    const id = await once("product", i.code, "Product", (s) => mk(Product, { tenantId, createdBy: by, header: { name: i.name, default_code: i.code, ...(i.hsn ? { hsnSacCode: i.hsn } : {}), ...(i.gstRate != null ? { gstRate: i.gstRate } : {}) }, tab_general_information: { type: "consu" } }, s));
+    productId.set(i.code, new mongoose.Types.ObjectId(id));
   }
   const warehouses = [...new Set(plan.stock.map((s) => s.warehouse))];
   for (const [n, w] of warehouses.entries()) {
-    const wh = await Warehouse.create({ tenantId, warehouseCode: `MIG-${n + 1}`, name: w, capacity: 0, createdBy: by });
+    const whId = await once("warehouse", w, "Warehouse", (s) => mk(Warehouse, { tenantId, warehouseCode: `MIG-${n + 1}`, name: w, capacity: 0, createdBy: by }, s));
     const lines = plan.stock.filter((s) => s.warehouse === w && productId.has(s.item));
     for (const s of lines) {
-      await Stock.create({ tenantId, product: productId.get(s.item), quantity: s.qty, type: "in", warehouse: w, reference: `MIG-OPENING-${plan.goLiveDate}`, notes: "Opening stock (migration)", createdBy: by, migrationSourceKey: `${tag}:${s.item}:${w}` });
-      count("stock");
+      await once("stock", `${s.item}@${w}`, "Stock", (ss) => mk(Stock, { tenantId, product: productId.get(s.item), quantity: s.qty, type: "in", warehouse: w, reference: `MIG-OPENING-${plan.goLiveDate}`, notes: "Opening stock (migration)", createdBy: by, migrationSourceKey: `${tag}:${s.item}:${w}` }, ss));
     }
-    await StockMove.create({
+    await once("stock_move", w, "StockMove", (ss) => mk(StockMove, {
       tenantId, reference: `MIG-OPENING-${plan.goLiveDate}-${n + 1}`, moveType: "incoming", effectiveDate: new Date(`${plan.goLiveDate}T00:00:00+05:30`),
-      destinationLocation: { warehouseId: wh._id, warehouseName: w }, // Terminal state: its accounting is the opening journal's inventory line, so nothing posts it again (and CH-09 counts it).
+      destinationLocation: { warehouseId: new mongoose.Types.ObjectId(whId), warehouseName: w }, // Terminal state: its accounting is the opening journal's inventory line, so nothing posts it again (and CH-09 counts it).
       moveStatus: STOCK_MOVE_STATUS.ACCOUNTING_CREATED,
       lines: lines.map((s) => ({ productId: productId.get(s.item), productName: s.item, demand: s.qty, done: s.qty, unitCost: s.qty ? rupees(s.valueMinor) / s.qty : 0, totalValue: rupees(s.valueMinor) })),
       valuation: { totalValue: rupees(lines.reduce((t, s) => t + s.valueMinor, 0)) },
-    });
-    count("warehouse");
+    }, ss));
   }
 
   // Assets.
@@ -427,12 +467,11 @@ export async function applyOpeningPlan(plan: OpeningPlan, userId: string): Promi
     const assetAccountId = accountId.get(codeOf(a.assetAccount));
     const depreciationAccountId = accountId.get(codeOf(a.accDepAccount));
     if (!assetAccountId || !depreciationAccountId) throw new OpeningPlanError("ASSET_ACCOUNT_MISSING", `Asset ${a.code}: accounts ${a.assetAccount} / ${a.accDepAccount} are not in the chart.`);
-    await Asset.create({
+    await once("asset", a.code, "Asset", (s) => mk(Asset, {
       tenantId, name: a.name, purchaseDate: new Date(`${a.putToUse}T00:00:00+05:30`), originalValue: rupees(a.costMinor), durationYears: a.lifeYears,
       method: a.method === "degressive" ? "degressive" : "linear", openingAccumulatedDepreciation: rupees(a.accDepMinor),
       accounts: { assetAccountId, depreciationAccountId }, status: DOCUMENT_STATUS.POSTED, migrationSourceKey: `${tag}:${a.code}`,
-    });
-    count("asset");
+    }, s));
   }
 
   return {

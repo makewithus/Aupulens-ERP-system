@@ -35,6 +35,8 @@ export interface IMigrationProject {
   signOff: { by: string | null; at: Date | null };
   /** The last validation run (MIG-07): counts and project-level issues (files, totals). */
   validation: { at: Date | null; blockers: number; warnings: number; issues: StagingIssue[] };
+  /** MIG-10 rollback: the form used and, for a reversal rollback, each checkpoint a person confirmed. */
+  rollback: { mode: "delete" | "reverse" | null; steps: Array<{ step: string; by: string; at: Date; result: Record<string, unknown> }> };
   createdAt: Date;
   updatedAt: Date;
 }
@@ -58,6 +60,10 @@ const MigrationProjectSchema = new Schema<IMigrationProject>(
       warnings: { type: Number, default: 0 },
       issues: { type: [Schema.Types.Mixed], default: [] },
     },
+    rollback: {
+      mode: { type: String, enum: ["delete", "reverse", null], default: null },
+      steps: [{ _id: false, step: String, by: String, at: Date, result: Schema.Types.Mixed }],
+    },
   },
   { timestamps: true, collection: "migration_projects" },
 );
@@ -79,7 +85,8 @@ export interface IMigrationFile {
   uploadedBy: string;
   /** The only mutable part: the staging run of this file. */
   stage: {
-    status: "pending" | "staging" | "staged" | "failed";
+    /** `queued`: uploaded straight to Blob (MIG-12), staged by the migration worker. */
+    status: "queued" | "pending" | "staging" | "staged" | "failed";
     rows: number;
     withIssues: number;
     error: string | null;
@@ -105,7 +112,7 @@ const MigrationFileSchema = new Schema<IMigrationFile>(
     dateFormat: { type: String, default: null, immutable: true },
     uploadedBy: { type: String, required: true, immutable: true },
     stage: {
-      status: { type: String, enum: ["pending", "staging", "staged", "failed"], default: "pending" },
+      status: { type: String, enum: ["queued", "pending", "staging", "staged", "failed"], default: "pending" },
       rows: { type: Number, default: 0 },
       withIssues: { type: Number, default: 0 },
       error: { type: String, default: null },
@@ -199,6 +206,10 @@ export interface IMigrationRun {
   created: Record<string, number>;
   summary: { checks: number; differences: number; blockers: string[] } | null;
   error: string | null;
+  /** MIG-10: the worker slice holding the run until then (null = free), its last beat and the records keyed so far. */
+  leaseUntil: Date | null;
+  heartbeatAt: Date | null;
+  progress: { done: number } | null;
   createdAt: Date;
 }
 
@@ -216,6 +227,9 @@ const MigrationRunSchema = new Schema<IMigrationRun>(
     created: { type: Schema.Types.Mixed, default: {} },
     summary: { type: Schema.Types.Mixed, default: null },
     error: { type: String, default: null },
+    leaseUntil: { type: Date, default: null },
+    heartbeatAt: { type: Date, default: null },
+    progress: { type: Schema.Types.Mixed, default: null },
   },
   { timestamps: { createdAt: true, updatedAt: false }, collection: "migration_runs", minimize: false },
 );

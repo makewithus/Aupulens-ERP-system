@@ -2,7 +2,7 @@ import mongoose from "mongoose";
 import JournalEntry from "@/models/finance/JournalEntry";
 import { getNextSequenceAtLeast } from "@/lib/sales/invoiceNumbering";
 import { runFinancialTransaction, supportsTransactions } from "@/lib/accounting/financialTransaction";
-import { ensureLedgerStoreReady, fiscalYearLabel, syncLedgerStoreOnPost } from "@/lib/accounting/ledgerStore";
+import { ensureLedgerStoreReady, fiscalYearLabel, rebuildLedgerStore, syncLedgerStoreOnPost } from "@/lib/accounting/ledgerStore";
 import { escapeRegex } from "@/lib/utils/regex";
 import { assertFiscalYearsOpen } from "@/lib/accounting/fiscalYearLock";
 import {
@@ -647,4 +647,16 @@ export async function reverseJournal(
   const marked = await JournalEntry.updateOne({ _id: orig._id, tenantId, isReversed: { $ne: true } }, { $set: { isReversed: true, reversalEntryId: reversal._id } }, { session });
   if (marked.modifiedCount !== 1) throw new Error(`Journal ${orig.header.name} was reversed concurrently.`);
   return reversal;
+}
+
+/**
+ * MIG-10 full rollback (§65.6 form 1): deletes a migration's own opening journals and rebuilds the tenant's
+ * `journal_lines`/`ledger_balances` in the same session, so INV-3 still holds. Only the migration rollback calls it,
+ * after checking that no user posting exists since the commit; anything later is reversed with `reverseJournal`.
+ */
+export async function deleteMigrationJournals(tenantId: string, ids: unknown[], tx: PostingTx | null) {
+  const session = tx?.session ?? null;
+  const res = await JournalEntry.deleteMany({ tenantId, _id: { $in: ids }, origin: "opening_balance" }).session(session);
+  await rebuildLedgerStore(tenantId, { session });
+  return res.deletedCount;
 }

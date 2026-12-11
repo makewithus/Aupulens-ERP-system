@@ -29,6 +29,7 @@ import { processMigrationWorker } from "@/lib/migration/worker";
 import { runScheduledBillingOperations } from "@/lib/platform/billing/scheduledWorker";
 import { runLedgerReconcileJob } from "@/jobs/ledgerReconcile";
 import { runConnectWorker } from "@/lib/connect/worker";
+import { runMigrationWorker } from "@/lib/migration/v2/worker";
 import { runGapFill } from "@/lib/connect/poll";
 import { runConnectRecon } from "@/lib/connect/recon";
 
@@ -409,6 +410,18 @@ export const JOB_REGISTRY: JobDefinition[] = [
     intervalMinutes: 24 * 60,
     handler: async () => {
       return runLedgerReconcileJob();
+    },
+  },
+  {
+    // MIG-10 interim (§65.8, D28): re-kicks stalled migration projects (direct uploads to stage, queued dry runs,
+    // commit slices whose chain stopped). Every run is leased, so this never doubles the chained worker.
+    jobId: "migration-worker",
+    description: "Stage queued migration uploads, start queued dry runs and run commit slices of migration v2 projects.",
+    owner: "migration",
+    scheduleLabel: "every minute",
+    intervalMinutes: 1,
+    handler: async () => {
+      return runMigrationWorker({ budgetMs: 50_000 });
     },
   },
   {

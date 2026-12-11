@@ -9,8 +9,8 @@
  * database (`scripts/migration/dry-run.ts` points MONGODB_URI there before anything connects), so every business model,
  * the posting engine and the guard can only reach the sandbox. The live database is reached only through `liveModels`,
  * a separate connection holding the migration_* models (staging, maps, project, runs, recon).
- * shortcut: the route only queues the run; the worker CLI executes it (the §65.8 Container Apps job). Vercel cannot
- * start it yet, so a queued run waits for the worker until MIG-10 adds the internal kick route.
+ * The route only queues the run; the worker CLI executes it (the §65.8 Container Apps job), started by the MIG-10
+ * migration worker (`lib/migration/v2/worker.ts`) or by hand.
  * shortcut: the sandbox starts from the country pack's starting chart, not a copy of the tenant's live chart (copying
  * would read live business collections); a tenant with a customised chart reconciles again at MIG-10 commit.
  */
@@ -71,8 +71,8 @@ export async function queueDryRun(tenantId: string, projectId: string, userId: s
   }
 }
 
-type Line = Omit<IMigrationRecon, "tenantId" | "projectId" | "runId">;
-const line = (check: Line["check"], key: string, label: string, sourceMinor: number, aupulensMinor: number, contributing: string[] = [], note: string | null = null): Line => ({
+export type ReconLine = Omit<IMigrationRecon, "tenantId" | "projectId" | "runId">;
+const line = (check: ReconLine["check"], key: string, label: string, sourceMinor: number, aupulensMinor: number, contributing: string[] = [], note: string | null = null): ReconLine => ({
   check, key, label, sourceMinor, aupulensMinor, differenceMinor: aupulensMinor - sourceMinor, contributing: contributing.slice(0, 50), note,
 });
 
@@ -95,7 +95,7 @@ export async function executeDryRun(runId: string, live: LiveMigrationModels) {
     await db.dropDatabase(); // a fresh sandbox per run
     await applyStartingChart({ tenantId, createdBy: project.owner, rows: resolveInStartingChart().rows });
 
-    const lines: Line[] = [];
+    const lines: ReconLine[] = [];
     let created: Record<string, number> = {};
     try {
       const plan = await buildOpeningPlan(tenantId, projectId, live);
@@ -126,10 +126,10 @@ export async function executeDryRun(runId: string, live: LiveMigrationModels) {
   }
 }
 
-/** The §65.5 report: every line is source vs the sandbox; a line passes when its difference is zero. */
-async function reconcile(plan: Awaited<ReturnType<typeof buildOpeningPlan>>, result: Awaited<ReturnType<typeof applyOpeningPlan>>): Promise<Line[]> {
+/** The §65.5 report: every line is source vs the target books (sandbox, or live after a commit); passes at zero. */
+export async function reconcile(plan: Awaited<ReturnType<typeof buildOpeningPlan>>, result: Awaited<ReturnType<typeof applyOpeningPlan>>): Promise<ReconLine[]> {
   const { tenantId } = plan;
-  const lines: Line[] = [];
+  const lines: ReconLine[] = [];
   const check = await openingBlockers(tenantId, plan.suspenseCode);
 
   // TB by account: the source TB placed by the account map (before the engine's rules) vs the sandbox ledger.
@@ -169,7 +169,7 @@ async function reconcile(plan: Awaited<ReturnType<typeof buildOpeningPlan>>, res
   // Stock per item and warehouse: quantity (in thousandths, kept integer) and value.
   const [onHand, moves] = await Promise.all([
     Stock.aggregate<{ _id: { product: mongoose.Types.ObjectId; warehouse: string }; qty: number }>([{ $match: { tenantId } }, { $group: { _id: { product: "$product", warehouse: "$warehouse" }, qty: { $sum: "$quantity" } } }]),
-    StockMove.find({ tenantId }).select("destinationLocation lines").lean<Array<{ destinationLocation?: { warehouseName?: string }; lines: Array<{ productName: string; totalValue: number }> }>>(),
+    StockMove.find({ tenantId, reference: /^MIG-OPENING-/ }).select("destinationLocation lines").lean<Array<{ destinationLocation?: { warehouseName?: string }; lines: Array<{ productName: string; totalValue: number }> }>>(),
   ]);
   const products = new Map((await Product.find({ tenantId }).select("header.default_code").lean<Array<{ _id: unknown; header: { default_code?: string } }>>()).map((p) => [String(p._id), p.header.default_code ?? ""]));
   const qtyAt = new Map(onHand.map((r) => [`${products.get(String(r._id.product))}@${r._id.warehouse}`, r.qty]));

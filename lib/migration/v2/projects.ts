@@ -14,7 +14,8 @@ export const NEXT: Record<MigrationProjectStatus, readonly MigrationProjectStatu
   approved: ["staging", "committing"],
   committing: ["committed", "rolled_back"],
   committed: ["signed_off", "rolled_back"],
-  signed_off: [],
+  // Post-go-live rollback (§65.6 form 2) reverses a signed-off migration; nothing else leaves signed_off.
+  signed_off: ["rolled_back"],
   rolled_back: [],
 };
 
