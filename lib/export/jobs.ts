@@ -16,6 +16,7 @@ import ExportJob, { EXPORT_KINDS, type ExportKind, type IExportJob } from "@/mod
 import { decryptBuffer, encryptBuffer } from "@/lib/crypto";
 import { azureBlobBackend } from "@/lib/migration/v2/fileStore";
 import { buildAccountingPack, buildFullTenant, type BuiltPackage } from "./packages";
+import { buildQuickbooksPack, buildTallyPack } from "./exitPacks";
 
 export const EXPORT_LINK_TTL_MS = 24 * 3600_000;
 export const EXPORT_LEASE_MS = 15 * 60_000;
@@ -33,6 +34,8 @@ export class ExportError extends Error {
 const BUILDERS: Partial<Record<ExportKind, (tenantId: string) => Promise<BuiltPackage>>> = {
   full_tenant: buildFullTenant,
   accounting_pack: buildAccountingPack,
+  tally_pack: buildTallyPack,
+  quickbooks_pack: buildQuickbooksPack,
 };
 
 // ---- encrypted payload store ----
@@ -101,7 +104,7 @@ export async function createExportJob(actor: ExportActor, kind: unknown) {
 }
 
 /** Claims the next queued job (or a running one whose lease ran out) and builds it. Returns null when none is due. */
-export async function runNextExportJob(now = () => new Date()): Promise<IExportJob | null> {
+export async function runNextExportJob(now = () => new Date()): Promise<(IExportJob & { _id: mongoose.Types.ObjectId }) | null> {
   const job = await ExportJob.findOneAndUpdate(
     { $or: [{ status: "queued" }, { status: "running", leaseUntil: { $lt: now() } }] },
     { $set: { status: "running", leaseUntil: new Date(now().getTime() + EXPORT_LEASE_MS) }, $inc: { attempts: 1 } },
