@@ -186,8 +186,79 @@ const MigrationMapSchema = new Schema<IMigrationMap>(
 );
 MigrationMapSchema.index({ tenantId: 1, projectId: 1, kind: 1, version: 1 }, { unique: true });
 
+export interface IMigrationRun {
+  tenantId: string;
+  projectId: mongoose.Types.ObjectId;
+  kind: "dry_run" | "commit";
+  status: "queued" | "running" | "passed" | "failed" | "error";
+  /** Per-project sandbox database of a dry run (§65.5), on the same cluster. */
+  sandboxDb: string | null;
+  startedBy: string;
+  startedAt: Date | null;
+  finishedAt: Date | null;
+  created: Record<string, number>;
+  summary: { checks: number; differences: number; blockers: string[] } | null;
+  error: string | null;
+  createdAt: Date;
+}
+
+// §65.8 migration_runs: one active (queued or running) run per project.
+const MigrationRunSchema = new Schema<IMigrationRun>(
+  {
+    tenantId: { type: String, required: true },
+    projectId: { type: Schema.Types.ObjectId, ref: "MigrationProject", required: true },
+    kind: { type: String, enum: ["dry_run", "commit"], required: true },
+    status: { type: String, enum: ["queued", "running", "passed", "failed", "error"], default: "queued" },
+    sandboxDb: { type: String, default: null },
+    startedBy: { type: String, required: true },
+    startedAt: { type: Date, default: null },
+    finishedAt: { type: Date, default: null },
+    created: { type: Schema.Types.Mixed, default: {} },
+    summary: { type: Schema.Types.Mixed, default: null },
+    error: { type: String, default: null },
+  },
+  { timestamps: { createdAt: true, updatedAt: false }, collection: "migration_runs", minimize: false },
+);
+MigrationRunSchema.index({ tenantId: 1, projectId: 1 }, { unique: true, partialFilterExpression: { status: { $in: ["queued", "running"] } } });
+MigrationRunSchema.index({ tenantId: 1, projectId: 1, createdAt: -1 });
+
+export interface IMigrationRecon {
+  tenantId: string;
+  projectId: mongoose.Types.ObjectId;
+  runId: mongoose.Types.ObjectId;
+  check: "tb" | "ar" | "ap" | "stock" | "gst" | "counts" | "suspense" | "opening";
+  key: string;
+  label: string;
+  sourceMinor: number;
+  aupulensMinor: number;
+  differenceMinor: number;
+  contributing: string[];
+  note: string | null;
+}
+
+// §65.8 migration_recon: per account and per check, source vs Aupulens (the sandbox), with contributing rows.
+const MigrationReconSchema = new Schema<IMigrationRecon>(
+  {
+    tenantId: { type: String, required: true },
+    projectId: { type: Schema.Types.ObjectId, ref: "MigrationProject", required: true },
+    runId: { type: Schema.Types.ObjectId, ref: "MigrationRun", required: true },
+    check: { type: String, required: true },
+    key: { type: String, required: true },
+    label: { type: String, default: "" },
+    sourceMinor: { type: Number, default: 0 },
+    aupulensMinor: { type: Number, default: 0 },
+    differenceMinor: { type: Number, default: 0 },
+    contributing: { type: [String], default: [] },
+    note: { type: String, default: null },
+  },
+  { collection: "migration_recon" },
+);
+MigrationReconSchema.index({ tenantId: 1, runId: 1, check: 1, key: 1 }, { unique: true });
+
 const model = <T>(name: string, schema: Schema<T>): Model<T> => (mongoose.models[name] as Model<T>) || mongoose.model<T>(name, schema);
 export const MigrationProject = model("MigrationProject", MigrationProjectSchema);
 export const MigrationFile = model("MigrationFile", MigrationFileSchema);
 export const MigrationStaging = model("MigrationStaging", MigrationStagingSchema);
 export const MigrationMap = model("MigrationMap", MigrationMapSchema);
+export const MigrationRun = model("MigrationRun", MigrationRunSchema);
+export const MigrationRecon = model("MigrationRecon", MigrationReconSchema);
