@@ -51,3 +51,7 @@ import "@/models/shared/PartyRole";
 import "@/models/sales/GspConfig";
 import "@/models/sales/GstinCache";
 import "@/models/sales/GspCallLog";
+import "@/models/shared/ItemMaster";
+import "@/models/shared/ItemCategory";
+import "@/models/finance/Dimension";
+import "@/models/finance/DimensionRule";
