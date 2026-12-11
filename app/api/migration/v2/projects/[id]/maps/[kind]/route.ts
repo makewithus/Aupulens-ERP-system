@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import mongoose from "mongoose";
 import { MigrationMap, MigrationProject, MIGRATION_MAP_KINDS } from "@/models/admin/MigrationV2";
 import { migrationError, migrationSession, unauthorized } from "@/lib/migration/v2/http";
+import { TEMPLATES } from "@/lib/migration/v2/templates";
 
 type Params = { params: Promise<{ id: string; kind: string }> };
 
@@ -31,6 +32,13 @@ export async function PUT(req: NextRequest, props: Params) {
   if ("error" in sc) return sc.error;
   const body = (await req.json().catch(() => null)) as { entries?: unknown; template?: unknown } | null;
   if (!Array.isArray(body?.entries)) return NextResponse.json({ success: false, message: "Send entries as an array." }, { status: 400 });
+  // A column map (MIG-06) names template keys: [{ entityType, header, key }].
+  if (sc.kind === "column" && !body.entries.every((e) => {
+    const c = e as { entityType?: unknown; header?: unknown; key?: unknown };
+    return typeof c?.header === "string" && c.header.trim() && TEMPLATES[String(c.entityType)]?.columns.some((t) => t.key === c.key);
+  })) {
+    return NextResponse.json({ success: false, message: "Column map entries are { entityType, header, key } with a key of that entity's template." }, { status: 400 });
+  }
   const latest = await MigrationMap.findOne({ tenantId: sc.s.tenantId, projectId: sc.projectId, kind: sc.kind }).sort({ version: -1 }).select("version").lean();
   try {
     // The unique (tenant, project, kind, version) index turns a concurrent save into 409, never a lost version.

@@ -33,6 +33,8 @@ export interface IMigrationProject {
   statusHistory: Array<{ from: string; to: string; by: string; at: Date }>;
   owner: string;
   signOff: { by: string | null; at: Date | null };
+  /** The last validation run (MIG-07): counts and project-level issues (files, totals). */
+  validation: { at: Date | null; blockers: number; warnings: number; issues: StagingIssue[] };
   createdAt: Date;
   updatedAt: Date;
 }
@@ -50,6 +52,12 @@ const MigrationProjectSchema = new Schema<IMigrationProject>(
     statusHistory: [{ _id: false, from: String, to: String, by: String, at: Date }],
     owner: { type: String, required: true },
     signOff: { by: { type: String, default: null }, at: { type: Date, default: null } },
+    validation: {
+      at: { type: Date, default: null },
+      blockers: { type: Number, default: 0 },
+      warnings: { type: Number, default: 0 },
+      issues: { type: [Schema.Types.Mixed], default: [] },
+    },
   },
   { timestamps: true, collection: "migration_projects" },
 );
@@ -64,11 +72,21 @@ export interface IMigrationFile {
   sha256: string;
   size: number;
   encoding: "utf-8" | "utf-16le" | "utf-16be";
-  detectedSource: "tally_xml" | "csv";
+  detectedSource: "tally_xml" | "csv" | "xlsx" | "xls";
   entityType: string | null;
+  /** Declared date format of a template file (MIG-06); dates are never guessed per row. */
+  dateFormat: string | null;
   uploadedBy: string;
   /** The only mutable part: the staging run of this file. */
-  stage: { status: "pending" | "staging" | "staged" | "failed"; rows: number; withIssues: number; error: string | null; finishedAt: Date | null };
+  stage: {
+    status: "pending" | "staging" | "staged" | "failed";
+    rows: number;
+    withIssues: number;
+    error: string | null;
+    finishedAt: Date | null;
+    /** Header to template key, as applied in the last staging run of a template file (MIG-06). */
+    columns?: Array<{ header: string; key: string | null; via: "saved" | "header" | null }>;
+  };
   createdAt: Date;
 }
 
@@ -82,8 +100,9 @@ const MigrationFileSchema = new Schema<IMigrationFile>(
     sha256: { type: String, required: true, immutable: true },
     size: { type: Number, required: true, immutable: true },
     encoding: { type: String, enum: ["utf-8", "utf-16le", "utf-16be"], required: true, immutable: true },
-    detectedSource: { type: String, enum: ["tally_xml", "csv"], required: true, immutable: true },
+    detectedSource: { type: String, enum: ["tally_xml", "csv", "xlsx", "xls"], required: true, immutable: true },
     entityType: { type: String, default: null, immutable: true },
+    dateFormat: { type: String, default: null, immutable: true },
     uploadedBy: { type: String, required: true, immutable: true },
     stage: {
       status: { type: String, enum: ["pending", "staging", "staged", "failed"], default: "pending" },
@@ -91,6 +110,7 @@ const MigrationFileSchema = new Schema<IMigrationFile>(
       withIssues: { type: Number, default: 0 },
       error: { type: String, default: null },
       finishedAt: { type: Date, default: null },
+      columns: { type: [{ _id: false, header: String, key: String, via: String }], default: undefined },
     },
   },
   { timestamps: { createdAt: true, updatedAt: false }, collection: "migration_files" },
@@ -101,6 +121,10 @@ export interface StagingIssue {
   code: string;
   message: string;
   path?: string;
+  /** §65.5 rule id (MIG-07), e.g. MIG-ACC-UNBALANCED. */
+  ruleId?: string;
+  severity?: "block" | "warn";
+  fixProposal?: { field?: string; value?: unknown; note: string };
 }
 
 export interface IMigrationStaging {
@@ -130,7 +154,7 @@ const MigrationStagingSchema = new Schema<IMigrationStaging>(
       row: Number,
       xpath: String,
     },
-    issues: [{ _id: false, code: String, message: String, path: String }],
+    issues: [{ _id: false, code: String, message: String, path: String, ruleId: String, severity: { type: String, enum: ["block", "warn"] }, fixProposal: Schema.Types.Mixed }],
     status: { type: String, enum: ["staged", "issues"], default: "staged" },
   },
   { timestamps: true, collection: "migration_staging", minimize: false },

@@ -5,7 +5,7 @@ import { migrationError, migrationSession, unauthorized } from "@/lib/migration/
 export const maxDuration = 300;
 
 /**
- * POST /api/migration/v2/projects/:id/files?name=<file name>&entityType=<for CSV>: the request body is the file
+ * POST /api/migration/v2/projects/:id/files?name=<file name>&entityType=<for CSV/Excel>&dateFormat=<declared>: the request body is the file
  * itself (any content type), streamed into storage and staged (MIG-03). Tally XML is detected from its content.
  */
 export async function POST(req: NextRequest, props: { params: Promise<{ id: string }> }) {
@@ -21,6 +21,7 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
       userId: s.userId,
       name: name.slice(0, 255),
       entityType: req.nextUrl.searchParams.get("entityType"),
+      dateFormat: req.nextUrl.searchParams.get("dateFormat"),
       body: req.body as unknown as AsyncIterable<Uint8Array>,
     });
     const { ref: _ref, ...data } = file.toObject();
