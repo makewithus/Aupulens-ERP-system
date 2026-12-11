@@ -13,7 +13,7 @@ export interface ISchedulerJobRun extends Document {
   lastRunDurationMs?: number;
   lastRunResult?: Record<string, unknown>;
   lastError?: string;
-  lastRunTrigger?: "run-due" | "opportunistic" | "manual";
+  lastRunTrigger?: "run-due" | "opportunistic" | "manual" | "wake";
   lastRunActorId?: string;
   createdAt: Date;
   updatedAt: Date;
@@ -27,7 +27,7 @@ const SchedulerJobRunSchema = new Schema<ISchedulerJobRun>(
     lastRunDurationMs: { type: Number },
     lastRunResult: { type: Schema.Types.Mixed },
     lastError: { type: String },
-    lastRunTrigger: { type: String, enum: ["run-due", "opportunistic", "manual"] },
+    lastRunTrigger: { type: String, enum: ["run-due", "opportunistic", "manual", "wake"] },
     lastRunActorId: { type: String },
   },
   { timestamps: true },

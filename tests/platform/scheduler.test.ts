@@ -190,3 +190,58 @@ describe("runJobNow — manual trigger, capability-gated and audited", () => {
     await expect(runJobNow("not-a-real-job", makeActor())).rejects.toThrow(/Unknown job/);
   });
 });
+
+describe("PLT-15 — missed-run SLA alert and wake-up hook", () => {
+  const JOB = "platform-ai-usage-rollup";
+  async function seedAllRecentExcept(jobId: string, lastRunAt: Date) {
+    await SchedulerJobRun.insertMany(
+      JOB_REGISTRY.map((j) => ({ jobId: j.jobId, lastRunAt: j.jobId === jobId ? lastRunAt : new Date(), lastRunStatus: "success" })),
+    );
+  }
+  const openMissed = () => PlatformAlert.find({ alertType: "scheduler_missed_run", "metadata.jobId": JOB, resolvedAt: { $exists: false } });
+
+  it("a missed job raises one deduped alert that stays open while it fails and heals on success", async () => {
+    const job = getJobDefinition(JOB)!;
+    const spy = vi.spyOn(job, "handler").mockRejectedValue(new Error("down"));
+    await seedAllRecentExcept(JOB, new Date(Date.now() - 10 * 24 * 60 * 60 * 1000));
+
+    const first = await runDueJobs("run-due");
+    expect(first.missed).toEqual([JOB]);
+    expect(await openMissed()).toHaveLength(1); // raised before the run, failure keeps it open
+
+    await SchedulerJobRun.updateOne({ jobId: JOB }, { $set: { lastRunAt: new Date(Date.now() - 10 * 24 * 60 * 60 * 1000) } });
+    await runDueJobs("run-due");
+    expect(await PlatformAlert.countDocuments({ alertType: "scheduler_missed_run" })).toBe(1); // deduped
+
+    spy.mockResolvedValue({ ok: true });
+    await SchedulerJobRun.updateOne({ jobId: JOB }, { $set: { lastRunAt: new Date(0) } });
+    await runDueJobs("run-due");
+    expect(await openMissed()).toHaveLength(0);
+    expect(await PlatformAlert.countDocuments({ alertType: "scheduler_missed_run", resolvedAt: { $exists: true } })).toBe(1);
+  });
+
+  it("a 1-minute job under the 15-minute trigger is not flagged as missed", async () => {
+    await seedAllRecentExcept("export-worker", new Date(Date.now() - 16 * 60 * 1000));
+    const status = (await getJobStatuses()).find((s) => s.jobId === "export-worker")!;
+    expect(status.isDue).toBe(true);
+    expect(status.isStale).toBe(false);
+  });
+
+  it("wakeJob runs one job now under the lock, records the wake trigger, and never throws", async () => {
+    const { wakeJob } = await import("@/lib/platform/scheduler/runner");
+    vi.spyOn(getJobDefinition(JOB)!, "handler").mockResolvedValue({ ok: true });
+    expect(await wakeJob(JOB)).toMatchObject({ ran: true, status: "success" });
+    expect((await SchedulerJobRun.findOne({ jobId: JOB }))!.lastRunTrigger).toBe("wake");
+    expect(await wakeJob("not-a-real-job")).toMatchObject({ ran: false });
+  });
+});
+
+describe("PLT-15 — the GitHub Actions trigger (G10)", () => {
+  it("has no hardcoded host fallback and fails when CRON_SECRET or DEPLOYMENT_URL is missing", async () => {
+    const { readFileSync } = await import("node:fs");
+    const yml = readFileSync(".github/workflows/scheduled-jobs.yml", "utf8");
+    expect(yml).not.toMatch(/vercel\.app/);
+    expect(yml).toMatch(/-z "\$CRON_SECRET" \]/);
+    expect(yml).toMatch(/-z "\$DEPLOYMENT_URL" \]/);
+  });
+});

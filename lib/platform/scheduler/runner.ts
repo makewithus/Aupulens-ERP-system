@@ -21,10 +21,15 @@ import { JOB_REGISTRY, JobDefinition, getJobDefinition } from "./registry";
 // job here (a per-tenant loop) should never legitimately run this long.
 const LOCK_TTL_MS = 15 * 60 * 1000;
 
-// A job overdue by more than this multiple of its own interval raises a
-// PlatformAlert (Part 0.3 item 5) — "had this existed, the six days would
-// have been six minutes."
-const OVERDUE_ALERT_MULTIPLIER = 3;
+// PLT-15 missed-run SLA: a job is missed once it is overdue past twice its
+// interval, and never sooner than 30 minutes (two missed 15-minute external
+// triggers), so 1-minute jobs under a 15-minute trigger are not flagged.
+export function missedRunGraceMs(job: Pick<JobDefinition, "intervalMinutes">): number {
+  return Math.max(job.intervalMinutes * 2, 30) * 60 * 1000;
+}
+export const missedRunKey = (jobId: string) => `scheduler-missed:${jobId}`;
+
+export type SchedulerTrigger = "run-due" | "opportunistic" | "manual" | "wake";
 
 export interface JobStatus {
   jobId: string;
@@ -39,7 +44,7 @@ export interface JobStatus {
   lastRunTrigger: string | null;
   nextDueAt: string;
   isDue: boolean;
-  isStale: boolean; // overdue past OVERDUE_ALERT_MULTIPLIER × its interval
+  isStale: boolean; // missed its run SLA (overdue past missedRunGraceMs)
 }
 
 function computeNextDueAt(job: JobDefinition, lastRunAt?: Date): Date {
@@ -57,7 +62,6 @@ export async function getJobStatuses(): Promise<JobStatus[]> {
     const run = runByJobId.get(job.jobId);
     const lastRunAt = run?.lastRunAt;
     const nextDueAt = computeNextDueAt(job, lastRunAt);
-    const overdueThresholdMs = job.intervalMinutes * 60 * 1000 * OVERDUE_ALERT_MULTIPLIER;
     return {
       jobId: job.jobId,
       description: job.description,
@@ -71,7 +75,7 @@ export async function getJobStatuses(): Promise<JobStatus[]> {
       lastRunTrigger: run?.lastRunTrigger ?? null,
       nextDueAt: nextDueAt.toISOString(),
       isDue: nextDueAt.getTime() <= now,
-      isStale: now - nextDueAt.getTime() > overdueThresholdMs,
+      isStale: now - nextDueAt.getTime() > missedRunGraceMs(job),
     };
   });
 }
@@ -121,7 +125,7 @@ async function resolveAlert(alertType: string, dedupeKey: string): Promise<void>
  */
 async function runOneJob(
   job: JobDefinition,
-  trigger: "run-due" | "opportunistic" | "manual",
+  trigger: SchedulerTrigger,
   actorId?: string,
 ): Promise<{ jobId: string; ran: boolean; status?: "success" | "error"; error?: string }> {
   const locked = await acquireLock(job.jobId);
@@ -148,6 +152,9 @@ async function runOneJob(
       { upsert: true },
     );
     await resolveAlert(PLATFORM_ALERT_TYPE.SCHEDULER_JOB_FAILED, failedDedupeKey);
+    // A successful run heals a missed-run alert (and any pre-PLT-15 stale alert).
+    await resolveAlert(PLATFORM_ALERT_TYPE.SCHEDULER_MISSED_RUN, missedRunKey(job.jobId));
+    await resolveAlert(PLATFORM_ALERT_TYPE.SCHEDULER_JOB_STALE, `scheduler-stale:${job.jobId}`);
     return { jobId: job.jobId, ran: true, status: "success" };
   } catch (err) {
     const durationMs = Date.now() - start;
@@ -181,26 +188,23 @@ async function runOneJob(
   }
 }
 
-/** Part 0.3 item 5: a PlatformAlert when a job is overdue past
- *  OVERDUE_ALERT_MULTIPLIER × its own interval. Deduped like every other
- *  alert condition (lib/platform/alerts/conditions.ts) — one standing
- *  alert per job, auto-resolved once it runs again. */
-async function raiseStaleAlerts(): Promise<void> {
-  const statuses = await getJobStatuses();
-  for (const status of statuses) {
-    const dedupeKey = `scheduler-stale:${status.jobId}`;
-    if (status.isStale) {
-      if (await hasUnresolvedAlert(PLATFORM_ALERT_TYPE.SCHEDULER_JOB_STALE, dedupeKey)) continue;
-      await emitPlatformAlert({
-        alertType: PLATFORM_ALERT_TYPE.SCHEDULER_JOB_STALE,
-        severity: PLATFORM_SEVERITY.WARNING,
-        message: `Scheduled job "${status.jobId}" is overdue — last ran ${status.lastRunAt ?? "never"}, expected every ${status.scheduleLabel}.`,
-        metadata: { dedupeKey, jobId: status.jobId, lastRunAt: status.lastRunAt },
-      });
-    } else {
-      await resolveAlert(PLATFORM_ALERT_TYPE.SCHEDULER_JOB_STALE, dedupeKey);
-    }
+/** PLT-15: one deduped `scheduler_missed_run` alert per job past its missed-run
+ *  SLA. Checked BEFORE due jobs run, so a trigger outage leaves an alert even
+ *  though the same tick then runs the job; only a successful run resolves it
+ *  (runOneJob), a failing one keeps it open beside the failure alert. */
+async function raiseMissedRunAlerts(): Promise<string[]> {
+  const missed = (await getJobStatuses()).filter((s) => s.isStale);
+  for (const status of missed) {
+    const dedupeKey = missedRunKey(status.jobId);
+    if (await hasUnresolvedAlert(PLATFORM_ALERT_TYPE.SCHEDULER_MISSED_RUN, dedupeKey)) continue;
+    await emitPlatformAlert({
+      alertType: PLATFORM_ALERT_TYPE.SCHEDULER_MISSED_RUN,
+      severity: PLATFORM_SEVERITY.WARNING,
+      message: `Scheduled job "${status.jobId}" missed its run: last ran ${status.lastRunAt ?? "never"}, expected ${status.scheduleLabel}. Check the scheduler trigger (DEPLOYMENT_URL, CRON_SECRET).`,
+      metadata: { dedupeKey, jobId: status.jobId, lastRunAt: status.lastRunAt, nextDueAt: status.nextDueAt },
+    });
   }
+  return missed.map((s) => s.jobId);
 }
 
 /** Called by the authenticated run-due endpoint (external scheduler —
@@ -210,7 +214,8 @@ async function raiseStaleAlerts(): Promise<void> {
  *  caller. */
 export async function runDueJobs(
   trigger: "run-due" | "opportunistic" = "run-due",
-): Promise<{ ran: string[]; skipped: string[]; failed: string[] }> {
+): Promise<{ ran: string[]; skipped: string[]; failed: string[]; missed: string[] }> {
+  const missed = await raiseMissedRunAlerts().catch(() => [] as string[]); // an alert check never stops the run
   const statuses = await getJobStatuses();
   const due = statuses.filter((s) => s.isDue);
 
@@ -240,10 +245,18 @@ export async function runDueJobs(
     }
   }
 
-  await raiseStaleAlerts();
   await checkSystemErrorSpike().catch(() => undefined); // never let an alert check fail the scheduler run itself
 
-  return { ran, skipped, failed };
+  return { ran, skipped, failed, missed };
+}
+
+/** PLT-15 wake-up hook: runs one job now if its lock is free (an outbox event
+ *  just committed, a mission wake-up, a Service Bus / Vercel Cron message for
+ *  one job). Provider-agnostic, unaudited system path; never throws. */
+export async function wakeJob(jobId: string): Promise<{ ran: boolean; status?: "success" | "error"; error?: string }> {
+  const job = getJobDefinition(jobId);
+  if (!job) return { ran: false, error: `Unknown job "${jobId}".` };
+  return runOneJob(job, "wake").catch((err) => ({ ran: false, error: err instanceof Error ? err.message : String(err) }));
 }
 
 /** Manual "Run now" — capability-gated and audited by the route calling

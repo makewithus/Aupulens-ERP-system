@@ -2373,6 +2373,10 @@ export const PLATFORM_ALERT_TYPE = {
   CONNECT_EVENT_DEAD: "connect_event_dead",
   // INT-08: a Connect receipt or reconciliation needs a person (ambiguous payer match, open payout, provider-vs-ledger diff).
   INTEGRATION_EXCEPTION: "integration_exception",
+  // PLT-15 (D31): a job missed its run SLA (overdue past its grace); resolved by its next successful run.
+  SCHEDULER_MISSED_RUN: "scheduler_missed_run",
+  // EVT-01 (D31): a business_events outbox row failed its handlers too often (or has a bad payload) and stopped.
+  BUSINESS_EVENT_DEAD_LETTER: "business_event_dead_letter",
 } as const;
 export const PLATFORM_ALERT_TYPE_VALUES = Object.values(PLATFORM_ALERT_TYPE);
 export type PlatformAlertType = (typeof PLATFORM_ALERT_TYPE)[keyof typeof PLATFORM_ALERT_TYPE];

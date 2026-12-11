@@ -7,7 +7,7 @@
 #
 # Setup: add two repository secrets in GitHub (Settings > Secrets and
 # variables > Actions):
-#   DEPLOYMENT_URL  — e.g. https://your-app.vercel.app
+#   DEPLOYMENT_URL  — the deployment's https URL (secret or repository variable; required)
 #   CRON_SECRET     — must match the CRON_SECRET env var set in Vercel
 #
 # This calls the single run-due endpoint (lib/platform/scheduler/), which
@@ -34,32 +34,24 @@ jobs:
     steps:
       - name: Call the scheduler's run-due endpoint
         env:
-          DEPLOYMENT_URL: ${{ secrets.DEPLOYMENT_URL || vars.DEPLOYMENT_URL || 'https://aupulens-erp.vercel.app' }}
-          SCHEDULER_FALLBACK_URL: ${{ vars.SCHEDULER_FALLBACK_URL || 'https://aupulens-erp.vercel.app' }}
+          # PLT-15 (G10): no hardcoded host fallback; a missing setting fails the run loudly.
+          DEPLOYMENT_URL: ${{ secrets.DEPLOYMENT_URL || vars.DEPLOYMENT_URL }}
+          SCHEDULER_FALLBACK_URL: ${{ vars.SCHEDULER_FALLBACK_URL }}
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
         run: |
-          if [ -z "$CRON_SECRET" ]; then
-            echo "::error title=Scheduler not triggered::GitHub Actions secret CRON_SECRET is not configured. Add it with the same value as the production CRON_SECRET."
+          missing=""
+          [ -z "$CRON_SECRET" ] && missing="$missing CRON_SECRET"
+          [ -z "$DEPLOYMENT_URL" ] && missing="$missing DEPLOYMENT_URL"
+          if [ -n "$missing" ]; then
+            echo "::error title=Scheduler not triggered::Missing GitHub Actions setting(s):$missing. Set CRON_SECRET to the production CRON_SECRET and DEPLOYMENT_URL to the deployment's https URL."
             exit 1
           fi
 
           BODY_FILE="$RUNNER_TEMP/scheduler-run-due-response.json"
-          declare -a BASE_URLS=()
-          for candidate in "$DEPLOYMENT_URL" "$SCHEDULER_FALLBACK_URL" "https://aupulens-erp.vercel.app"; do
-            candidate="${candidate%/}"
-            if [ -n "$candidate" ]; then
-              already_added=false
-              for existing in "${BASE_URLS[@]}"; do
-                if [ "$existing" = "$candidate" ]; then
-                  already_added=true
-                  break
-                fi
-              done
-              if [ "$already_added" = "false" ]; then
-                BASE_URLS+=("$candidate")
-              fi
-            fi
-          done
+          declare -a BASE_URLS=("${DEPLOYMENT_URL%/}")
+          if [ -n "$SCHEDULER_FALLBACK_URL" ] && [ "${SCHEDULER_FALLBACK_URL%/}" != "${DEPLOYMENT_URL%/}" ]; then
+            BASE_URLS+=("${SCHEDULER_FALLBACK_URL%/}")
+          fi
 
           for BASE_URL in "${BASE_URLS[@]}"; do
             URL="$BASE_URL/api/platform/scheduler/run-due"
@@ -88,7 +80,7 @@ jobs:
               fi
 
               if [ "$HTTP_STATUS" = "404" ] && grep -q "DEPLOYMENT_NOT_FOUND" "$BODY_FILE"; then
-                echo "::notice title=Scheduler host unavailable::This Vercel deployment host was not found; trying the next configured host."
+                echo "::notice title=Scheduler host unavailable::This deployment host was not found; trying the next configured host."
                 break
               fi
 
