@@ -1,0 +1,283 @@
+/**
+ * LED-04 (FTG pp. 40, 57): platform seed posting rules for `posting_rules`.
+ * Platform defaults use `tenantId: "*"`. Idempotent upsert (`$setOnInsert`) never overwrites tenant rules.
+ */
+import type { ClientSession } from "mongoose";
+import PostingRule, { type RuleJournalCode, type PostingRuleLineSpec } from "@/models/finance/PostingRule";
+
+export interface SeedRuleInput {
+  tenantId: "*";
+  eventType: string;
+  version: number;
+  active: boolean;
+  when?: string;
+  journal: RuleJournalCode;
+  requiresApproval?: boolean;
+  amountUnit?: "major" | "minor";
+  lines: PostingRuleLineSpec[];
+}
+
+export const DEFAULT_POSTING_RULES: readonly SeedRuleInput[] = [
+  // FTG p. 40: Bill approval (fixes B3 + GST + optional TDS)
+  {
+    tenantId: "*",
+    eventType: "purchase.bill.approved",
+    version: 1,
+    active: true,
+    journal: "PUR",
+    lines: [
+      {
+        side: "D",
+        foreach: "lines",
+        account: { fromPayload: "lines[].accountId" },
+        amount: "lines[].taxable",
+        dims: "lines[].dims",
+        label: "{{lines[].description}}",
+      },
+      {
+        side: "D",
+        foreach: "taxes[?itcEligible]",
+        account: { byRole: "gst_input_{{taxes[].kind}}" },
+        amount: "taxes[].amount",
+        tax: "taxes[]",
+        label: "Input {{taxes[].kind}}",
+      },
+      {
+        side: "D",
+        foreach: "taxes[?!itcEligible]",
+        account: { fromPayload: "taxes[].expenseAccountId" },
+        amount: "taxes[].amount",
+        label: "Ineligible ITC {{taxes[].kind}}",
+      },
+      {
+        side: "C",
+        when: "tds.amount > 0",
+        account: { byRole: "tds_payable" },
+        amount: "tds.amount",
+        tax: "tds",
+        label: "TDS {{tds.section}}",
+      },
+      {
+        side: "C",
+        account: { byRole: "ap_control" },
+        partner: "partnerId",
+        amount: "total - tds.amount",
+        label: "Bill {{docNumber}}",
+      },
+    ],
+  },
+
+  // Sales invoice issued
+  {
+    tenantId: "*",
+    eventType: "sales.invoice.issued",
+    version: 1,
+    active: true,
+    journal: "SAL",
+    lines: [
+      {
+        side: "D",
+        account: { byRole: "ar_control" },
+        partner: "partnerId",
+        amount: "total - tds.amount",
+        label: "Invoice {{docNumber}}",
+      },
+      {
+        side: "D",
+        when: "tds.amount > 0",
+        account: { byRole: "tds_receivable" },
+        amount: "tds.amount",
+        tax: "tds",
+        label: "TDS {{tds.section}}",
+      },
+      {
+        side: "C",
+        foreach: "lines",
+        account: { fromPayload: "lines[].accountId" },
+        amount: "lines[].taxable",
+        dims: "lines[].dims",
+        label: "{{lines[].description}}",
+      },
+      {
+        side: "C",
+        foreach: "taxes",
+        account: { byRole: "gst_output_{{taxes[].kind}}" },
+        amount: "taxes[].amount",
+        tax: "taxes[]",
+        label: "Output {{taxes[].kind}}",
+      },
+    ],
+  },
+
+  // Customer receipt
+  {
+    tenantId: "*",
+    eventType: "sales.payment.received",
+    version: 1,
+    active: true,
+    journal: "BNK",
+    lines: [
+      {
+        side: "D",
+        account: { fromPayload: "depositAccountId" },
+        partner: "partnerId",
+        amount: "netReceived",
+        label: "Receipt {{docNumber}}",
+      },
+      {
+        side: "D",
+        when: "charges > 0",
+        account: { byRole: "bank_charges" },
+        amount: "charges",
+        label: "Bank charges - {{docNumber}}",
+      },
+      {
+        side: "D",
+        when: "tds > 0",
+        account: { byRole: "tds_receivable" },
+        amount: "tds",
+        label: "TDS deducted - {{docNumber}}",
+      },
+      {
+        side: "C",
+        when: "allocated > 0",
+        account: { byRole: "ar_control" },
+        partner: "partnerId",
+        amount: "allocated",
+        label: "AR settled - {{docNumber}}",
+      },
+      {
+        side: "C",
+        when: "unallocated > 0",
+        account: { byRole: "customer_advance" },
+        partner: "partnerId",
+        amount: "unallocated",
+        label: "Customer advance - {{docNumber}}",
+      },
+    ],
+  },
+
+  // Vendor payment
+  {
+    tenantId: "*",
+    eventType: "purchase.bill.paid",
+    version: 1,
+    active: true,
+    journal: "BNK",
+    lines: [
+      {
+        side: "D",
+        when: "allocated > 0",
+        account: { byRole: "ap_control" },
+        partner: "partnerId",
+        amount: "allocated",
+        label: "AP settlement - {{docNumber}}",
+      },
+      {
+        side: "D",
+        when: "unallocated > 0",
+        account: { byRole: "advance_to_supplier" },
+        partner: "partnerId",
+        amount: "unallocated",
+        label: "Supplier advance - {{docNumber}}",
+      },
+      {
+        side: "C",
+        when: "tds > 0",
+        account: { byRole: "tds_payable" },
+        amount: "tds",
+        label: "TDS payable - {{docNumber}}",
+      },
+      {
+        side: "C",
+        account: { fromPayload: "paymentAccountId" },
+        partner: "partnerId",
+        amount: "netPaid",
+        label: "Payment {{docNumber}}",
+      },
+    ],
+  },
+
+  // Manual journal (runs guard control-account / SoD checks cleanly)
+  {
+    tenantId: "*",
+    eventType: "journal.manual.posted",
+    version: 1,
+    active: true,
+    journal: "GEN",
+    lines: [
+      {
+        side: "D",
+        foreach: "lines[?debit > 0]",
+        account: { fromPayload: "lines[].accountId" },
+        partner: "lines[].partnerId",
+        dims: "lines[].dims",
+        amount: "lines[].debit",
+        label: "{{lines[].label}}",
+      },
+      {
+        side: "C",
+        foreach: "lines[?credit > 0]",
+        account: { fromPayload: "lines[].accountId" },
+        partner: "lines[].partnerId",
+        dims: "lines[].dims",
+        amount: "lines[].credit",
+        label: "{{lines[].label}}",
+      },
+    ],
+  },
+
+  // Payroll finalisation (FTG p. 30: includes PF/ESI/PT statutory & TDS deductions)
+  {
+    tenantId: "*",
+    eventType: "hr.payroll.finalised",
+    version: 1,
+    active: true,
+    journal: "PAY",
+    lines: [
+      {
+        side: "D",
+        account: { byRole: "salary_expense" },
+        amount: "gross",
+        label: "Salary Expense - {{docNumber}}",
+      },
+      {
+        side: "C",
+        account: { byRole: "salary_payable" },
+        amount: "net",
+        label: "Salary Payable - {{docNumber}}",
+      },
+      {
+        side: "C",
+        when: "statutory > 0",
+        account: { byRole: "statutory_payable" },
+        amount: "statutory",
+        label: "Statutory Deductions - {{docNumber}}",
+      },
+      {
+        side: "C",
+        when: "tds > 0",
+        account: { byRole: "tds_payable" },
+        amount: "tds",
+        label: "Salary TDS - {{docNumber}}",
+      },
+    ],
+  },
+];
+
+export async function ensureDefaultPostingRules(session: ClientSession | null = null): Promise<void> {
+  if (typeof PostingRule.bulkWrite !== "function") return;
+  await PostingRule.bulkWrite(
+    DEFAULT_POSTING_RULES.map((rule) => ({
+      updateOne: {
+        filter: { tenantId: rule.tenantId, eventType: rule.eventType, version: rule.version },
+        update: { $setOnInsert: rule },
+        upsert: true,
+      },
+    })),
+    { session: session ?? undefined, ordered: false },
+  ).catch((err) => {
+    if ((err as { code?: number })?.code !== 11000) throw err;
+  });
+}
+

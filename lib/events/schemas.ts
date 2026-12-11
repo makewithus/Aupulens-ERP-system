@@ -60,3 +60,16 @@ export const MODULE_EVENT_KEYS = {
   projects: ["projects.project.status_changed"],
 } as const;
 for (const keys of Object.values(MODULE_EVENT_KEYS)) for (const key of keys) defineBusinessEvent(key, moduleEventV1);
+
+/** LED-03 (FTG p. 39): emitted to the outbox after a posting transaction commits. */
+export const ledgerEntryPostedV1 = z.object({
+  version: z.literal(1),
+  entryId: z.string().min(1),
+  number: z.string().min(1),
+  eventType: z.string().min(1),
+  docId: z.string().min(1),
+  debitTotalMinor: z.number().int().nonnegative(),
+  creditTotalMinor: z.number().int().nonnegative(),
+  occurredAt: z.string().datetime(),
+}).strict();
+defineBusinessEvent("ledger.entry.posted", ledgerEntryPostedV1);

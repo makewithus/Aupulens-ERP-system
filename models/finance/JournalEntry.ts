@@ -50,6 +50,23 @@ export interface IJournalEntry extends Document {
   rawEventId?: mongoose.Types.ObjectId;
   providerObjectId?: string;
   ruleVersion?: number;
+  // LED-03: postEvent() idempotency, source trace, rule link and actor attribution
+  idempotencyKey?: string;
+  payloadHash?: string;
+  ruleId?: mongoose.Types.ObjectId;
+  source?: {
+    eventId?: string;
+    eventType?: string;
+    module?: string;
+    docId?: string;
+    docNumber?: string;
+  };
+  actors?: {
+    requestedBy?: { kind: string; id: string; name?: string };
+    approvedBy?: { kind: string; id: string; name?: string };
+    postedBy?: { kind: string; id: string; name?: string };
+  };
+  proposalId?: mongoose.Types.ObjectId;
   guard?: { mode: string; status: string; rules: string[]; checkedAt: Date };
   ruleFlags?: Array<{
     rule: string;
@@ -120,6 +137,22 @@ const JournalEntrySchema = new Schema<IJournalEntry>(
     rawEventId: { type: Schema.Types.ObjectId, ref: "RawEvent" },
     providerObjectId: { type: String },
     ruleVersion: { type: Number },
+    idempotencyKey: { type: String },
+    payloadHash: { type: String },
+    ruleId: { type: Schema.Types.ObjectId, ref: "PostingRule" },
+    source: {
+      eventId: { type: String },
+      eventType: { type: String },
+      module: { type: String },
+      docId: { type: String },
+      docNumber: { type: String },
+    },
+    actors: {
+      requestedBy: { kind: { type: String }, id: { type: String }, name: { type: String } },
+      approvedBy: { kind: { type: String }, id: { type: String }, name: { type: String } },
+      postedBy: { kind: { type: String }, id: { type: String }, name: { type: String } },
+    },
+    proposalId: { type: Schema.Types.ObjectId },
     guard: {
       mode: { type: String },
       status: { type: String },
@@ -175,6 +208,14 @@ JournalEntrySchema.index({ tenantId: 1, "lineIds.accountId": 1, status: 1 });
 // biggest contributor to slow Finance page loads (hit by Summary, Analytics,
 // Visualization, and every Reports sub-page).
 JournalEntrySchema.index({ tenantId: 1, status: 1, "header.date": 1 });
+JournalEntrySchema.index(
+  { tenantId: 1, idempotencyKey: 1 },
+  { unique: true, partialFilterExpression: { idempotencyKey: { $exists: true, $type: "string" } } },
+);
+JournalEntrySchema.index(
+  { tenantId: 1, "source.docId": 1 },
+  { partialFilterExpression: { "source.docId": { $exists: true } } },
+);
 
 const JournalEntry: Model<IJournalEntry> =
   (mongoose.models.JournalEntry as Model<IJournalEntry>) ||

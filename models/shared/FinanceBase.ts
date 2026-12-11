@@ -13,6 +13,8 @@ export const JournalLineSchema = new Schema({
   sourceDocument: { type: String },
   sourceId: { type: Schema.Types.ObjectId },
   taxId: { type: Schema.Types.ObjectId, ref: "Tax" }, // Assuming a Tax model exists or will exist
+  tax: { type: Schema.Types.Mixed },
+  dimensions: { type: Schema.Types.Mixed },
   reconciled: { type: Boolean, default: false }, // Used for Bank Reconciliation
 });
 

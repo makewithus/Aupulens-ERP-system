@@ -43,3 +43,4 @@ import "@/models/hr/Employee";
 import "@/models/hr/Department";
 import "@/models/finance/JournalLine";
 import "@/models/finance/LedgerBalance";
+import "@/models/finance/PostingRule";

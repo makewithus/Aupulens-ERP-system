@@ -91,6 +91,23 @@ export type JournalPostingInput = {
   rawEventId?: string | mongoose.Types.ObjectId;
   providerObjectId?: string;
   ruleVersion?: number;
+  /** LED-03: postEvent() idempotency key, canonical payload hash, rule link, source trace and actor trail. */
+  idempotencyKey?: string;
+  payloadHash?: string;
+  ruleId?: string | mongoose.Types.ObjectId;
+  source?: {
+    eventId?: string;
+    eventType?: string;
+    module?: string;
+    docId?: string;
+    docNumber?: string;
+  };
+  actors?: {
+    requestedBy?: { kind: string; id: string; name?: string };
+    approvedBy?: { kind: string; id: string; name?: string };
+    postedBy?: { kind: string; id: string; name?: string };
+  };
+  proposalId?: string | mongoose.Types.ObjectId;
 };
 
 export type CreateJournalOptions = {
@@ -100,6 +117,8 @@ export type CreateJournalOptions = {
   strictDraft?: boolean;
   /** Manual and agent journals: in enforce mode a soft flag holds the journal back for review. */
   reviewSoftFlags?: boolean;
+  /** LED-03: postEvent() already enforces rule/guard checks before writing; avoid blocking valid module rules on secondary lines. */
+  skipPostingRuleBlock?: boolean;
 };
 
 /** Hard posting-guard violations in enforce mode (§66.3 error contract, HTTP 422). */
@@ -409,7 +428,7 @@ export async function createJournalEntry(
     // ACC-05: every journal goes through the posting guard, inside the active transaction.
     const result = await guardJournal(toGuardDraft(payload, origin), { tenantId: input.tenantId, session });
     const posting = requiresBalancedJournal(payload);
-    if (result.blocking && (posting || options.strictDraft)) throw new PostingRuleError(result);
+    if (result.blocking && !options.skipPostingRuleBlock && (posting || options.strictDraft)) throw new PostingRuleError(result);
     Object.assign(payload, { origin }, guardRecord(result));
     if (result.mode === "enforce" && result.status === "needs_review" && posting && options.reviewSoftFlags) {
       // §66.3: a manual or agent journal with a soft flag waits as a draft until a second user clears it.
@@ -627,7 +646,13 @@ export async function markJournalsPosted(tenantId: string, ids: unknown[], tx: P
 export async function reverseJournal(
   tenantId: string,
   journalId: unknown,
-  opts: { date: Date; ref: string; createdBy?: string; extra?: Pick<JournalPostingInput, "rawEventId" | "providerObjectId" | "ruleVersion"> },
+  opts: {
+    date: Date;
+    ref: string;
+    createdBy?: string;
+    extra?: Pick<JournalPostingInput, "rawEventId" | "providerObjectId" | "ruleVersion">;
+    chatterEntry?: { authorId?: mongoose.Types.ObjectId | string; body: string; createdAt?: Date };
+  },
   tx: PostingTx | null = null,
 ) {
   const session = tx?.session ?? null;
@@ -644,7 +669,19 @@ export async function reverseJournal(
     ...(opts.createdBy && mongoose.isValidObjectId(opts.createdBy) ? { createdBy: opts.createdBy } : {}),
     ...opts.extra,
   }, tx, { emitEvent: false });
-  const marked = await JournalEntry.updateOne({ _id: orig._id, tenantId, isReversed: { $ne: true } }, { $set: { isReversed: true, reversalEntryId: reversal._id } }, { session });
+  const updateOp: Record<string, any> = { $set: { isReversed: true, reversalEntryId: reversal._id } };
+  if (opts.chatterEntry) {
+    updateOp.$push = {
+      chatter: {
+        ...(opts.chatterEntry.authorId && mongoose.isValidObjectId(opts.chatterEntry.authorId)
+          ? { authorId: new mongoose.Types.ObjectId(String(opts.chatterEntry.authorId)) }
+          : {}),
+        body: opts.chatterEntry.body,
+        createdAt: opts.chatterEntry.createdAt ?? new Date(),
+      },
+    };
+  }
+  const marked = await JournalEntry.updateOne({ _id: orig._id, tenantId, isReversed: { $ne: true } }, updateOp, { session });
   if (marked.modifiedCount !== 1) throw new Error(`Journal ${orig.header.name} was reversed concurrently.`);
   return reversal;
 }
