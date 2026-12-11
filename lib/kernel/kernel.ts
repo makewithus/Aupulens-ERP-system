@@ -85,7 +85,7 @@ function parseObjectId(docId: string): mongoose.Types.ObjectId {
   return new mongoose.Types.ObjectId(docId);
 }
 
-function assertRoleAllowed(tDef: DocTypeDef, actor: KernelActor): void {
+function assertRoleAllowed(tDef: TransitionDef, actor: KernelActor): void {
   if (actor.kind === "system" || !tDef.roles || tDef.roles.length === 0) return;
   if (!actor.role || !tDef.roles.includes(actor.role)) {
     throw new KernelError(
@@ -350,7 +350,19 @@ export async function patchDocument(input: PatchDocumentInput) {
 }
 
 export async function transition(input: TransitionDocumentInput) {
-  const { tenantId, docType, docId, action, actor, idempotencyKey, payload, reason, approvedBy, proposalId } = input;
+  const {
+    tenantId,
+    docType,
+    docId,
+    action,
+    actor,
+    idempotencyKey,
+    payload,
+    reason,
+    approvedBy,
+    proposalId,
+    skipDocTransitionEvent,
+  } = input;
   if (!tenantId) throw new KernelError("VALIDATION_ERROR", "tenantId is required.");
   if (!idempotencyKey || !idempotencyKey.trim()) {
     throw new KernelError("IDEMPOTENCY_KEY_REQUIRED", "Idempotency-Key header is required for document actions.");
@@ -445,7 +457,8 @@ export async function transition(input: TransitionDocumentInput) {
     }
 
     // 5. Domain effects inside same transaction.
-    const extraSet = (await tDef.effects?.(ctx)) ?? {};
+    const rawExtra = await tDef.effects?.(ctx);
+    const extraSet: Record<string, unknown> = rawExtra && typeof rawExtra === "object" ? rawExtra : {};
 
     // 6. Conditional CAS state write (`fromState` prevents concurrent double transition -> 409).
     const updatedDoc = await def.model
@@ -469,23 +482,25 @@ export async function transition(input: TransitionDocumentInput) {
     const nowIso = new Date().toISOString();
     const collectedEventIds: string[] = [];
 
-    const mainEvent = await enqueueBusinessEvent({
-      tenantId,
-      eventKey: "doc.transitioned",
-      idempotencyKey: `doc.transitioned:${docType}:${oid}:${action}:${idempotencyKey}`,
-      payload: {
-        version: 1,
-        docType,
-        action,
-        documentId: String(oid),
-        ...(docNumber ? { documentNumber: docNumber } : {}),
-        status: tDef.to,
-        previousStatus: fromState,
-        occurredAt: nowIso,
-      },
-      session,
-    });
-    collectedEventIds.push(mainEvent.eventId);
+    if (!skipDocTransitionEvent) {
+      const mainEvent = await enqueueBusinessEvent({
+        tenantId,
+        eventKey: "doc.transitioned",
+        idempotencyKey: `doc.transitioned:${docType}:${oid}:${action}:${idempotencyKey}`,
+        payload: {
+          version: 1,
+          docType,
+          action,
+          documentId: String(oid),
+          ...(docNumber ? { documentNumber: docNumber } : {}),
+          status: tDef.to,
+          previousStatus: fromState,
+          occurredAt: nowIso,
+        },
+        session,
+      });
+      collectedEventIds.push(mainEvent.eventId);
+    }
 
     if (tDef.outboxEvent) {
       const updatedCtx: TransitionContext = { ...ctx, doc: updatedDoc };

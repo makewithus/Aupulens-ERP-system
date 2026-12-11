@@ -6,6 +6,8 @@ import { auth } from "@/auth";
 import connectDB from "@/lib/db";
 import PurchaseOrder from "@/models/finance/PurchaseOrder";
 import { DOCUMENT_STATUS } from "@/lib/constants/statuses";
+import { KernelError, transition, translateLegacyTransition, type KernelActor } from "@/lib/kernel";
+import { kernelErrorResponse, readIdempotencyKey, withLegacyDeprecationHeaders } from "@/lib/kernel/http";
 
 export async function GET(
   req: NextRequest,
@@ -105,16 +107,58 @@ export async function PATCH(
       };
     }
 
+    const targetStatus = typeof body.status === "string" ? body.status : undefined;
+    const transitionReason = typeof body.reason === "string" ? body.reason : undefined;
+    const isStatusTransition = targetStatus !== undefined && targetStatus !== existing.status;
+
+    // Strip state keys before any field update so status never writes outside the kernel.
+    delete body.status;
+    delete body.state;
+    delete body.reason;
+
+    if (isStatusTransition) {
+      const { action } = translateLegacyTransition("purchase.order", existing.status, targetStatus);
+      if (Object.keys(body).length > 0) {
+        await PurchaseOrder.findOneAndUpdate({ _id: id, tenantId }, { $set: body }, { new: true });
+      }
+      const user = session.user as Record<string, any>;
+      const actor: KernelActor = {
+        kind: "user",
+        id: String(user.id ?? user._id ?? user.email ?? tenantId),
+        role: typeof user.role === "string" ? user.role : undefined,
+        name: typeof user.name === "string" ? user.name : undefined,
+      };
+      const res = await transition({
+        tenantId,
+        docType: "purchase.order",
+        docId: id,
+        action,
+        actor,
+        idempotencyKey: readIdempotencyKey(req, true),
+        reason: transitionReason,
+      });
+      const populated = await PurchaseOrder.findOne({ _id: id, tenantId })
+        .populate("partnerId", "header.name contact_details.email")
+        .populate("orderLines.productId", "header.name");
+      return withLegacyDeprecationHeaders(
+        NextResponse.json({ item: populated ?? res.doc }),
+        "purchase.order",
+        id,
+        action,
+      );
+    }
+
     const order = await PurchaseOrder.findOneAndUpdate(
       { _id: id, tenantId },
       { $set: body },
-      { new: true }
+      { new: true },
     )
       .populate("partnerId", "header.name contact_details.email")
       .populate("orderLines.productId", "header.name");
 
     return NextResponse.json({ item: order });
   } catch (error: any) {
+    if (error instanceof KernelError) return kernelErrorResponse(error);
     console.error("Error updating purchase order:", error);
     return NextResponse.json(
       { error: error.message || "Internal server error" },

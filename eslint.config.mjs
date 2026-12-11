@@ -25,6 +25,19 @@ const COUNTRY_BRANCH_BAN = {
     "BinaryExpression[operator=/^(===|!==|==|!=)$/]:matches([left.value=/^(IN|US|India|United States|USA)$/],[right.value=/^(IN|US|India|United States|USA)$/]), SwitchCase[test.value=/^(IN|US|India|United States|USA)$/]",
   message: "No country code branches outside lib/country-packs/: use getPack(tenantId, entityId) (CP-P1).",
 };
+// PLT-07 (CM03 pp. 9, 34): kernelized routes mutate document state only through lib/kernel/ transition().
+const KERNEL_STATUS_WRITE_BAN = [
+  {
+    selector:
+      "CallExpression[callee.property.name=/^(updateOne|updateMany|findOneAndUpdate|findByIdAndUpdate|replaceOne|bulkWrite)$/] Property[computed=false][key.name=/^(status|state|moveStatus|productionStatus)$/]",
+    message: "Direct DB status/state write is forbidden outside lib/kernel/. Use transition() or POST /api/v2/docs/:type/:id/actions/:action (PLT-07).",
+  },
+  {
+    selector:
+      "AssignmentExpression[left.type='MemberExpression'][left.property.name=/^(status|state|moveStatus|productionStatus)$/]",
+    message: "Direct status/state assignment is forbidden outside lib/kernel/. Use transition() or POST /api/v2/docs/:type/:id/actions/:action (PLT-07).",
+  },
+];
 // Posting code outside lib/accounting/ (lib/accounting/** itself is covered below).
 const POSTING_FILES_OUTSIDE_LIB_ACCOUNTING = [
   "app/api/finance/bills/**/*.ts",
@@ -103,6 +116,16 @@ const eslintConfig = defineConfig([
         { name: "WebSocket", message: "normalize is pure (AC-INT-01b): no network calls." },
       ],
     },
+  },
+  {
+    // PLT-07: kernelized endpoints must route state changes through lib/kernel/ rather than mutating status directly.
+    // Note: Next.js `[id]` segments must be matched with `*` because `[id]` is a glob character class.
+    files: ["app/api/v2/docs/**/*.ts", "app/api/projects/*/route.ts"],
+    rules: { "no-restricted-syntax": ["error", JOURNAL_WRITE_BAN, ...KERNEL_STATUS_WRITE_BAN] },
+  },
+  {
+    files: ["app/api/finance/purchase-orders/*/route.ts"],
+    rules: { "no-restricted-syntax": ["error", JOURNAL_WRITE_BAN, COUNTRY_BRANCH_BAN, ...KERNEL_STATUS_WRITE_BAN] },
   },
   {
     files: ["electron/**/*.js"],

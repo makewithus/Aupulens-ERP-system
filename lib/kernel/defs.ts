@@ -3,7 +3,7 @@ import PurchaseOrder from "@/models/finance/PurchaseOrder";
 import Invoice from "@/models/finance/Invoice";
 import SaleOrder from "@/models/sales/SaleOrder";
 import Quote from "@/models/crm/Quote";
-import SalesInvoice from "@/models/sales/SalesInvoice";
+import { SalesInvoice } from "@/models/sales/SalesInvoice";
 import StockMove from "@/models/inventory/StockMove";
 import ManufacturingOrder from "@/models/manufacturing/ManufacturingOrder";
 import Payroll from "@/models/hr/Payroll";
@@ -30,7 +30,7 @@ import type { KernelPeriodModule, PeriodCheckConfig, TransitionDef } from "./typ
  */
 
 function makeStandardDocumentTransitions(opts: {
-  module: KernelPeriodModule;
+  module?: KernelPeriodModule;
   statusEventKey?: string;
   allowPostedCancel?: boolean;
   getDate: PeriodCheckConfig["getDate"];
@@ -407,7 +407,7 @@ export function registerCoreDocTypes(): void {
     editableFields: ["reference", "moveType", "sourceLocation", "destinationLocation", "scheduledDate", "lines", "notes"],
     immutableStates: [STOCK_MOVE_STATUS.MOVE_EXECUTED, STOCK_MOVE_STATUS.VALUATION_UPDATED, STOCK_MOVE_STATUS.ACCOUNTING_CREATED, STOCK_MOVE_STATUS.CANCELLED],
     getDocNumber: (d) => (d.reference ? String(d.reference) : undefined),
-    defaultPeriodCheck: { module: "inventory", checkFiscalYear: true, getDate: (d) => d.effectiveDate ?? d.scheduledDate },
+    defaultPeriodCheck: { checkFiscalYear: true, getDate: (d) => d.effectiveDate ?? d.scheduledDate },
     transitions: {
       validate_source: { name: "validate_source", label: "Validate source", from: [STOCK_MOVE_STATUS.REQUESTED], to: STOCK_MOVE_STATUS.SOURCE_VALIDATED },
       assign_destination: { name: "assign_destination", label: "Assign destination", from: [STOCK_MOVE_STATUS.SOURCE_VALIDATED], to: STOCK_MOVE_STATUS.DESTINATION_ASSIGNED },
@@ -433,7 +433,7 @@ export function registerCoreDocTypes(): void {
     editableFields: ["header", "components_tab", "miscellaneous", "demandSource"],
     immutableStates: [PRODUCTION_STATUS.FINISHED, PRODUCTION_STATUS.CANCELLED],
     getDocNumber: (d) => (d.header?.name ? String(d.header.name) : undefined),
-    defaultPeriodCheck: { module: "manufacturing", checkFiscalYear: true, getDate: (d) => d.header?.scheduledDate },
+    defaultPeriodCheck: { checkFiscalYear: true, getDate: (d) => d.header?.scheduledDate },
     transitions: {
       confirm_order: { name: "confirm_order", label: "Confirm order", from: [PRODUCTION_STATUS.DEMAND_FORECAST], to: PRODUCTION_STATUS.PRODUCTION_ORDER },
       reserve_material: { name: "reserve_material", label: "Reserve materials", from: [PRODUCTION_STATUS.PRODUCTION_ORDER], to: PRODUCTION_STATUS.MATERIAL_RESERVED },
@@ -471,7 +471,7 @@ export function registerCoreDocTypes(): void {
     editableFields: ["payrollCode", "payrollPeriod", "departmentId", "lineItems", "totals", "notes"],
     immutableStates: [PAYROLL_STATUS.APPROVED, PAYROLL_STATUS.DISBURSED, PAYROLL_STATUS.POSTED_TO_GL, PAYROLL_STATUS.CANCELLED],
     getDocNumber: (d) => (d.payrollCode ? String(d.payrollCode) : undefined),
-    defaultPeriodCheck: { module: "payroll", checkFiscalYear: true, getDate: (d) => d.payrollPeriod?.endDate },
+    defaultPeriodCheck: { checkFiscalYear: true, getDate: (d) => d.payrollPeriod?.endDate },
     transitions: {
       lock_attendance: { name: "lock_attendance", label: "Lock attendance", from: [PAYROLL_STATUS.DRAFT], to: PAYROLL_STATUS.ATTENDANCE_LOCKED },
       compute: { name: "compute", label: "Compute payroll", from: [PAYROLL_STATUS.ATTENDANCE_LOCKED], to: PAYROLL_STATUS.COMPUTED },

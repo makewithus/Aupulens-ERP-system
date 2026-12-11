@@ -73,7 +73,7 @@ export interface SodRule {
   message?: string;
 }
 
-export type KernelPeriodModule = "sales" | "purchases" | "inventory" | "manufacturing" | "payroll";
+export type KernelPeriodModule = "accountant" | "sales" | "purchases" | "banking";
 
 export interface PeriodCheckConfig {
   module?: KernelPeriodModule;
@@ -174,6 +174,8 @@ export interface TransitionDocumentInput {
   reason?: string;
   approvedBy?: KernelActor;
   proposalId?: string;
+  /** Internal flag for legacy module routes whose existing EVT-02..07 outbox contracts emit only the module key. */
+  skipDocTransitionEvent?: boolean;
 }
 
 export interface AvailableAction {
