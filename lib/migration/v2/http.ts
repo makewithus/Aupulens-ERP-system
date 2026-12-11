@@ -5,6 +5,7 @@ import dbConnect from "@/lib/db";
 import { MigrationProjectError } from "./projects";
 import { StagingInputError } from "./staging";
 import { MigrationFileTooLargeError } from "./fileStore";
+import { XmlParseError } from "@/lib/parse/xmlSax";
 
 export async function migrationSession(): Promise<{ tenantId: string; userId: string } | null> {
   const session = await auth();
@@ -20,6 +21,7 @@ export const unauthorized = () => NextResponse.json({ success: false, message: "
 export function migrationError(e: unknown) {
   if (e instanceof MigrationProjectError) return NextResponse.json({ success: false, code: e.code, message: e.message }, { status: e.status });
   if (e instanceof StagingInputError) return NextResponse.json({ success: false, code: e.code, message: e.message }, { status: 422 });
+  if (e instanceof XmlParseError) return NextResponse.json({ success: false, code: "INVALID_XML", message: e.message }, { status: 422 });
   if (e instanceof MigrationFileTooLargeError) return NextResponse.json({ success: false, code: "FILE_TOO_LARGE", message: e.message }, { status: 413 });
   if (e instanceof TypeError && /encoded data was not valid/i.test(e.message)) {
     return NextResponse.json({ success: false, code: "BAD_ENCODING", message: "The file's text encoding could not be read (UTF-8 or UTF-16 expected)." }, { status: 422 });

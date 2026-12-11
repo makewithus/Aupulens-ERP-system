@@ -11,6 +11,7 @@ import { CsvStream } from "@/lib/parse/csv";
 import { MigrationFile, MigrationStaging, type IMigrationFile, type StagingIssue } from "@/models/admin/MigrationV2";
 import { decodeChunks, detectEncoding, HEAD_BYTES, readMigrationFile, storeMigrationFile } from "./fileStore";
 import { openForStaging } from "./projects";
+import { tallyRecords } from "./tally";
 
 export const STAGING_BATCH = 1000;
 const ENTITY_TYPE_RE = /^[a-z][a-z_]{0,39}$/;
@@ -66,7 +67,7 @@ export async function* csvRecords(text: AsyncIterable<string>, ctx: AdapterConte
   if (!header) throw new StagingInputError("EMPTY_FILE", "The file has no header row.");
 }
 
-export const ADAPTERS: Partial<Record<DetectedSource, SourceAdapter>> = { csv: csvRecords };
+export const ADAPTERS: Partial<Record<DetectedSource, SourceAdapter>> = { csv: csvRecords, tally_xml: tallyRecords };
 
 export class StagingInputError extends Error {
   constructor(public readonly code: string, message: string) {
