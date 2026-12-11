@@ -509,6 +509,17 @@ export async function updateJournalEntry(
     const patch: Record<string, any> = { ...set };
     const existing = await JournalEntry.findOne({ _id: id, tenantId }, null, { session });
     if (!existing) return null;
+    const wasPosted = existing.status === DOCUMENT_STATUS.POSTED || existing.voucherStatus === VOUCHER_STATUS.POSTED;
+    const mutableKeys = Object.keys(patch).filter((k) => k !== "chatter");
+    if (wasPosted && mutableKeys.length > 0) {
+      // LED-03 / H-12: posted journals are append-only; corrections must go through reverseJournal / reverseEntry.
+      throw new PostingRuleError({
+        violations: [{ rule: "H-12", line: null, message: "This journal is posted and cannot be changed.", fix: "Post a reversal, then a corrected journal." }],
+      });
+    }
+    if (wasPosted && mutableKeys.length === 0) {
+      return JournalEntry.findOneAndUpdate({ _id: id, tenantId }, { $set: { chatter: patch.chatter } }, { new: true, session });
+    }
     if (existing.approvalRequired && isAdjustmentRef(existing.header?.ref)) {
       // COA-09: an adjustment awaiting approval keeps its tag and its approval requirement until it posts.
       delete patch.approvalRequired;
@@ -519,7 +530,6 @@ export async function updateJournalEntry(
       status: patch.status ?? existing.status,
       voucherStatus: patch.voucherStatus ?? existing.voucherStatus,
     };
-    const wasPosted = existing.status === DOCUMENT_STATUS.POSTED;
     const changesPostedState = !wasPosted || patch.lineIds !== undefined || patch.header !== undefined;
     if (requiresBalancedJournal(next) && changesPostedState) {
       const merged = {
@@ -627,9 +637,16 @@ export async function clearJournalFlags(
   return JournalEntry.findOneAndUpdate({ _id: id, tenantId }, { $set: { ruleFlags: flags } }, { new: true });
 }
 
-/** Payroll "posted to GL": journals end posted (status and voucherStatus), through the guard when not posted yet. */
+/** Payroll "posted to GL": posts draft journals cleanly; leaves already-posted journals untouched (immutable). */
 export async function markJournalsPosted(tenantId: string, ids: unknown[], tx: PostingTx | null = null) {
+  const session = tx?.session ?? null;
   for (const id of ids.filter(Boolean)) {
+    const query = JournalEntry.findOne({ _id: id, tenantId }, "status voucherStatus", { session });
+    const existing = query && typeof (query as any).lean === "function"
+      ? await (query as any).lean()
+      : await query;
+    if (!existing) continue;
+    if (existing.status === DOCUMENT_STATUS.POSTED && existing.voucherStatus === VOUCHER_STATUS.POSTED) continue;
     await updateJournalEntry(tenantId, id, {
       status: DOCUMENT_STATUS.POSTED,
       voucherStatus: VOUCHER_STATUS.POSTED,
@@ -639,7 +656,7 @@ export async function markJournalsPosted(tenantId: string, ids: unknown[], tx: P
 }
 
 /**
- * INT-04: posts the mirror of a posted journal and marks the original reversed (the same shape as the opening
+ * INT-04 / LED-03: posts the mirror of a posted journal and marks the original reversed (the same shape as opening
  * and year-end reversals). Returns null when it is already reversed. Pass `tx` so the reversal and the mark
  * commit together; the conditional mark makes a concurrent second reversal abort.
  */
@@ -652,20 +669,42 @@ export async function reverseJournal(
     createdBy?: string;
     extra?: Pick<JournalPostingInput, "rawEventId" | "providerObjectId" | "ruleVersion">;
     chatterEntry?: { authorId?: mongoose.Types.ObjectId | string; body: string; createdAt?: Date };
+    original?: Record<string, any> | null;
   },
   tx: PostingTx | null = null,
 ) {
   const session = tx?.session ?? null;
-  const orig = await JournalEntry.findOne({ _id: journalId, tenantId, status: DOCUMENT_STATUS.POSTED }).session(session).lean<any>();
-  if (!orig) throw new Error(`Journal ${String(journalId)} is not a posted journal of this workspace.`);
+  let orig = opts.original ?? null;
+  if (!orig || session) {
+    const q = JournalEntry.findOne({ _id: journalId, tenantId, status: DOCUMENT_STATUS.POSTED });
+    orig = q && typeof (q as any).session === "function"
+      ? await (q as any).session(session).lean()
+      : await q;
+  }
+  if (!orig || orig.status !== DOCUMENT_STATUS.POSTED) {
+    throw new Error(`Journal ${String(journalId)} is not a posted journal of this workspace.`);
+  }
   if (orig.isReversed) return null;
+  const lineIds = (orig.lineIds || []).map((l: any) => {
+    const obj = typeof l?.toObject === "function" ? l.toObject() : { ...l };
+    delete obj._id;
+    return {
+      ...obj,
+      accountId: obj.accountId,
+      ...(obj.partnerId ? { partnerId: obj.partnerId } : {}),
+      label: opts.chatterEntry ? `Reversal of [${orig!.header.name}]: ${obj.label || ""}` : `Reverse: ${obj.label ?? ""}`,
+      debit: obj.credit || 0,
+      credit: obj.debit || 0,
+    };
+  });
   const reversal = await createPostedJournalEntry({
     tenantId,
     voucherType: orig.voucherType ?? "journal",
-    origin: orig.origin,
+    origin: journalOrigin(orig),
     reversedEntryId: orig._id,
     header: { date: opts.date, journalType: orig.header.journalType, ref: opts.ref },
-    lineIds: orig.lineIds.map((l: any) => ({ accountId: l.accountId, ...(l.partnerId ? { partnerId: l.partnerId } : {}), label: `Reverse: ${l.label ?? ""}`, debit: l.credit, credit: l.debit })),
+    lineIds,
+    ...(orig.totals ? { totals: { amountUntaxed: orig.totals.amountUntaxed || 0, amountTax: orig.totals.amountTax || 0, amountTotal: orig.totals.amountTotal || 0 } } : {}),
     ...(opts.createdBy && mongoose.isValidObjectId(opts.createdBy) ? { createdBy: opts.createdBy } : {}),
     ...opts.extra,
   }, tx, { emitEvent: false });
@@ -682,8 +721,47 @@ export async function reverseJournal(
     };
   }
   const marked = await JournalEntry.updateOne({ _id: orig._id, tenantId, isReversed: { $ne: true } }, updateOp, { session });
-  if (marked.modifiedCount !== 1) throw new Error(`Journal ${orig.header.name} was reversed concurrently.`);
+  if (marked && typeof marked.modifiedCount === "number" && marked.modifiedCount !== 1) {
+    throw new Error(`Journal ${orig.header.name} was reversed concurrently.`);
+  }
   return reversal;
+}
+
+/**
+ * LED-03: standalone non-tx fallback cleanup replaces hard-deleting posted journals. Posted journals are reversed
+ * with a compensating entry; only unposted drafts are removed.
+ */
+export async function reversePostedJournals(
+  tenantId: string,
+  ids: unknown[],
+  opts: { ref: string; createdBy?: string },
+) {
+  for (const id of ids.filter(Boolean)) {
+    const existing = await JournalEntry.findOne({ _id: id, tenantId }, "status isReversed header.date").lean<any>();
+    if (!existing) continue;
+    if (existing.status === DOCUMENT_STATUS.POSTED) {
+      if (!existing.isReversed) {
+        await reverseJournal(tenantId, id, { date: existing.header?.date ?? new Date(), ref: opts.ref, createdBy: opts.createdBy });
+      }
+    } else {
+      await JournalEntry.deleteOne({ _id: id, tenantId, status: { $ne: DOCUMENT_STATUS.POSTED } });
+    }
+  }
+}
+
+/** LED-03: delete a draft journal only (never posted/approved). Centralized inside lib/accounting/posting.ts. */
+export async function deleteDraftJournalEntry(tenantId: string, id: unknown, checkedExisting?: { status?: string; voucherStatus?: string; isReversed?: boolean } | null) {
+  const existing = checkedExisting ?? await JournalEntry.findOne({ _id: id, tenantId });
+  if (!existing) return null;
+  if (
+    existing.status === DOCUMENT_STATUS.POSTED ||
+    existing.isReversed ||
+    existing.voucherStatus === VOUCHER_STATUS.POSTED ||
+    existing.voucherStatus === VOUCHER_STATUS.APPROVED
+  ) {
+    throw new Error("Cannot delete posted or approved entries");
+  }
+  return JournalEntry.findOneAndDelete({ _id: id, tenantId });
 }
 
 /**

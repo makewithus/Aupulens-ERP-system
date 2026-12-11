@@ -12,7 +12,7 @@ import connectDB from "@/lib/db";
 import Account from "@/models/finance/Account";
 import JournalEntry from "@/models/finance/JournalEntry";
 import TransactionLock from "@/models/finance/TransactionLock";
-import { createPostedJournalEntry, markJournalsPosted, createJournalEntry, PostingRuleError } from "@/lib/accounting/posting";
+import { createPostedJournalEntry, markJournalsPosted, createJournalEntry, updateJournalEntry, PostingRuleError } from "@/lib/accounting/posting";
 import { getTool } from "@/lib/aiRuntime/tools/registry";
 import { registerFinanceWriteTools } from "@/lib/aiRuntime/tools/financeWriteTools";
 import { makeRequest } from "./_helpers/routeTestUtils";
@@ -160,5 +160,30 @@ describe.skipIf(!run)("one posting path through the guard (ACC-05)", () => {
     }) as any)).json();
     expect(created.origin).toBe("manual");
     expect(created.ruleFlags).toEqual([]);
+  });
+
+  it("LED-03 immutability: markJournalsPosted does not mutate posted journals, updateJournalEntry refuses H-12 edits even in observe mode, and concurrent reverse yields one reversal", async () => {
+    setMode("observe");
+    const posted = await createPostedJournalEntry({
+      tenantId: T, origin: "manual", header: { journalType: "general", date: new Date("2026-12-05") }, voucherType: "journal",
+      lineIds: [line(salary, 100, 0), line(bank, 0, 100)], createdBy: CREATOR,
+    });
+    const beforeLedgerUpdatedAt = posted.ledgerUpdatedAt?.getTime();
+    await new Promise((r) => setTimeout(r, 15));
+    await markJournalsPosted(T, [posted._id]);
+    const afterMark: any = await JournalEntry.findById(posted._id).lean();
+    expect(new Date(afterMark.ledgerUpdatedAt).getTime()).toBe(beforeLedgerUpdatedAt);
+
+    await expect(updateJournalEntry(T, posted._id, { lineIds: [line(salary, 200, 0), line(bank, 0, 200)] })).rejects.toBeInstanceOf(PostingRuleError);
+
+    as(CREATOR);
+    const revRoute = await import("@/app/api/finance/journal-entries/[id]/reverse/route");
+    const [r1, r2] = await Promise.all([
+      revRoute.POST(makeRequest(`${URL}/${posted._id}/reverse`, { method: "POST" }) as any, { params: Promise.resolve({ id: String(posted._id) }) }),
+      revRoute.POST(makeRequest(`${URL}/${posted._id}/reverse`, { method: "POST" }) as any, { params: Promise.resolve({ id: String(posted._id) }) }),
+    ]);
+    expect([r1.status, r2.status].sort((a, b) => a - b)).toEqual([200, 400]);
+    expect(await JournalEntry.countDocuments({ tenantId: T, reversedEntryId: posted._id })).toBe(1);
+    expect(((await JournalEntry.findById(posted._id).lean()) as any).isReversed).toBe(true);
   });
 });

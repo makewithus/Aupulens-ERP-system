@@ -8,9 +8,9 @@ import Account from "@/models/finance/Account";
 import { generatePaymentNumber } from "@/lib/sales/paymentNumbering";
 import { validateAllocations, validateAllocationAmounts, applyAllocationsToInvoices } from "@/lib/sales/paymentAllocation";
 import { postCustomerPaymentJournal } from "@/lib/accounting/payments";
+import { reversePostedJournals } from "@/lib/accounting/posting";
 import { PAYMENT_STATUS, PAYMENT_TYPE, SALES_INVOICE_STATUS } from "@/lib/constants/statuses";
 import { runFinancialTransaction } from "@/lib/accounting/financialTransaction";
-import JournalEntry from "@/models/finance/JournalEntry";
 import * as xlsx from "xlsx";
 import { validateSpreadsheetFile } from "@/lib/utils/fileValidation";
 
@@ -177,7 +177,12 @@ export async function POST(request: Request) {
           } catch (postingError: any) {
             // shortcut: standalone dev mongod has no transactions; undo by hand there (production refuses with 503).
             if (!transactional && created) {
-              if (created.journalEntryIds?.length) await JournalEntry.deleteMany({ _id: { $in: created.journalEntryIds }, tenantId });
+              if (created.journalEntryIds?.length) {
+                await reversePostedJournals(tenantId, created.journalEntryIds, {
+                  ref: `Rollback failed payment import ${created.paymentNumber || created._id}`,
+                  createdBy: session.user.id,
+                });
+              }
               await Payment.deleteOne({ _id: created._id, tenantId });
             }
             errors.push({ row: rowNumber, message: postingError.message });
@@ -187,7 +192,7 @@ export async function POST(request: Request) {
         } else {
           // No invoice number given or invoice not found: still a real
           // recorded payment — the money was received, just not yet applied.
-          const payment = await Payment.create({
+          const unallocatedFields = {
             tenantId,
             customerId: customer._id,
             paymentNumber,
@@ -204,18 +209,34 @@ export async function POST(request: Request) {
             status: PAYMENT_STATUS.PAID,
             paymentType: PAYMENT_TYPE.INVOICE_PAYMENT,
             notes,
-          });
-
+          };
+          let unallocatedCreated: any = null;
+          let unallocatedTransactional = false;
           try {
-            await postCustomerPaymentJournal({
-              payment,
-              tenantId,
-              createdBy: session.user.id,
-              current: { allocatedTotal: 0, unusedAmount: paymentAmount, bankCharges, tdsAmount: 0 },
+            await runFinancialTransaction(async (tx) => {
+              unallocatedTransactional = !!tx;
+              const txSession = tx?.session ?? null;
+              const payment = tx ? (await Payment.create([unallocatedFields], { session: txSession }))[0] : await Payment.create(unallocatedFields);
+              unallocatedCreated = payment;
+              await postCustomerPaymentJournal({
+                payment,
+                tenantId,
+                createdBy: session.user.id,
+                current: { allocatedTotal: 0, unusedAmount: paymentAmount, bankCharges, tdsAmount: 0 },
+                tx,
+              });
+              await payment.save(tx ? { session: txSession } : {});
             });
-            await payment.save();
           } catch (postingError: any) {
-            await Payment.deleteOne({ _id: payment._id });
+            if (!unallocatedTransactional && unallocatedCreated) {
+              if (unallocatedCreated.journalEntryIds?.length) {
+                await reversePostedJournals(tenantId, unallocatedCreated.journalEntryIds, {
+                  ref: `Rollback failed payment import ${unallocatedCreated.paymentNumber || unallocatedCreated._id}`,
+                  createdBy: session.user.id,
+                });
+              }
+              await Payment.deleteOne({ _id: unallocatedCreated._id, tenantId });
+            }
             errors.push({ row: rowNumber, message: postingError.message });
             skipped++;
             continue;

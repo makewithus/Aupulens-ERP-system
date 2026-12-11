@@ -193,4 +193,18 @@ describe.skipIf(!run)("module business events in-transaction (EVT-02..07) and IN
     const after = await checkInv5(T, { since, modules: ["hr"] });
     expect(after).toMatchObject({ ok: false, modules: { hr: { missing: [String(orphan._id)] } } });
   }, 120_000);
+
+  it("F28: concurrent payroll approve requests yield one 200 and one 409 with a single journal and event", async () => {
+    const p = await payroll("reviewed");
+    const journalsBefore = await JournalEntry.countDocuments({ tenantId: T });
+    const [r1, r2] = await Promise.all([
+      call(payrollRoute(), "PATCH", p._id, { status: "approved" }),
+      call(payrollRoute(), "PATCH", p._id, { status: "approved" }),
+    ]);
+    const statuses = [r1.status, r2.status].sort((a, b) => a - b);
+    expect(statuses).toEqual([200, 409]);
+    expect(await JournalEntry.countDocuments({ tenantId: T })).toBe(journalsBefore + 1);
+    expect(await AiEvent.countDocuments({ tenantId: T, stream: "business", eventKey: "hr.payroll.approved", "payload.documentId": String(p._id) })).toBe(1);
+    expect(((await Payroll.findById(p._id).lean()) as any).status).toBe("approved");
+  });
 });

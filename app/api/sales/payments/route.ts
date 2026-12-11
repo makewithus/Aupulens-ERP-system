@@ -9,6 +9,7 @@ import SalesView from "@/models/sales/SalesView";
 import { generatePaymentNumber } from "@/lib/sales/paymentNumbering";
 import { validateAllocations, validateAllocationAmounts, applyAllocationsToInvoices } from "@/lib/sales/paymentAllocation";
 import { postCustomerPaymentJournal } from "@/lib/accounting/payments";
+import { reversePostedJournals } from "@/lib/accounting/posting";
 import { runFinancialTransaction, FinancialTransactionError } from "@/lib/accounting/financialTransaction";
 import mongoose from "mongoose";
 import { buildMongoFilterFromCriteria } from "@/lib/sales/paymentViews";
@@ -16,7 +17,6 @@ import { resolveSpecialFilter } from "@/lib/sales/paymentViews.server";
 import { PAYMENT_STATUS, PAYMENT_TYPE, SALES_INVOICE_STATUS } from "@/lib/constants/statuses";
 import "@/models/sales/Customer";
 import { SalesInvoice } from "@/models/sales/SalesInvoice";
-import JournalEntry from "@/models/finance/JournalEntry";
 import "@/models/finance/Account";
 
 export async function GET(request: NextRequest) {
@@ -261,7 +261,10 @@ export async function POST(request: NextRequest) {
       // shortcut: standalone dev mongod has no transactions; undo by hand there (production refuses with 503 instead).
       if (!transactional && created) {
         if (created.journalEntryIds?.length) {
-          await JournalEntry.deleteMany({ _id: { $in: created.journalEntryIds }, tenantId });
+          await reversePostedJournals(tenantId, created.journalEntryIds, {
+            ref: `Rollback failed payment ${created.paymentNumber || created._id}`,
+            createdBy: session.user.id,
+          });
         }
         await Payment.deleteOne({ _id: created._id, tenantId });
       }

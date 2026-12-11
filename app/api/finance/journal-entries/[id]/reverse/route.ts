@@ -3,9 +3,10 @@ import { requireTenantId } from "@/lib/auth/requireTenantId";
 import { auth } from "@/auth";
 import dbConnect from "@/lib/db";
 import JournalEntry from "@/models/finance/JournalEntry";
-import { DOCUMENT_STATUS, VOUCHER_STATUS, TRANSACTION_LOCK_MODULE } from "@/lib/constants/statuses";
+import { DOCUMENT_STATUS, TRANSACTION_LOCK_MODULE } from "@/lib/constants/statuses";
 import { assertTransactionNotLocked, TransactionLockError } from "@/lib/accounting/transactionLock";
-import { createPostedJournalEntry, journalOrigin } from "@/lib/accounting/posting";
+import { reverseJournal } from "@/lib/accounting/posting";
+import { runFinancialTransaction } from "@/lib/accounting/financialTransaction";
 import mongoose from "mongoose";
 
 export async function POST(
@@ -60,53 +61,32 @@ export async function POST(
       throw lockError;
     }
 
-    // 3. Swap debit and credit on lines
-    const reversedLines = (originalEntry.lineIds || []).map((line: any) => {
-      const lineObj = typeof line.toObject === "function" ? line.toObject() : { ...line };
-      // Delete ID to let Mongoose generate new one
-      delete lineObj._id;
-      return {
-        ...lineObj,
-        debit: lineObj.credit || 0,
-        credit: lineObj.debit || 0,
-        label: `Reversal of [${originalEntry.header.name}]: ${lineObj.label || ""}`,
-      };
-    });
-
-    // 4. Create the reversal journal entry
+    // 3. Create mirror reversal and mark original atomically in one transaction (LED-03: no in-place save outside tx)
     const reversalRef = originalEntry.header.name;
-    const reversalEntry = await createPostedJournalEntry({
-      tenantId,
-      header: {
-        date: reversalDate,
-        ref: `REV-${reversalRef}`,
-        journalType: originalEntry.header.journalType,
-      },
-      voucherType: originalEntry.voucherType || "journal",
-      lineIds: reversedLines,
-      totals: {
-        amountUntaxed: originalEntry.totals?.amountUntaxed || 0,
-        amountTax: originalEntry.totals?.amountTax || 0,
-        amountTotal: originalEntry.totals?.amountTotal || 0,
-      },
-      createdBy: userId,
-      // A reversal touches the same accounts, so it carries the original's origin (ACC-05).
-      origin: journalOrigin(originalEntry),
-      reversedEntryId: originalEntry._id as mongoose.Types.ObjectId,
-    });
-
-    // 5. Update the original entry
-    originalEntry.isReversed = true;
-    originalEntry.reversalEntryId = reversalEntry._id as mongoose.Types.ObjectId;
-    
-    // Add chatter
-    originalEntry.chatter.push({
-      authorId: new mongoose.Types.ObjectId(userId),
-      body: `Journal entry reversed by REV ${reversalEntry.header.name}`,
-      createdAt: new Date(),
-    });
-    
-    await originalEntry.save();
+    const reversalEntry = await runFinancialTransaction(async (tx) =>
+      reverseJournal(
+        tenantId,
+        id,
+        {
+          date: reversalDate,
+          ref: `REV-${reversalRef}`,
+          createdBy: userId,
+          original: originalEntry as any,
+          chatterEntry: {
+            authorId: userId,
+            body: `Journal entry reversed by REV-${reversalRef}`,
+            createdAt: new Date(),
+          },
+        },
+        tx,
+      ),
+    );
+    if (!reversalEntry) {
+      return NextResponse.json(
+        { error: "This journal entry has already been reversed." },
+        { status: 400 },
+      );
+    }
 
     return NextResponse.json({
       success: true,

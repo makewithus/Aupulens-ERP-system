@@ -35,6 +35,8 @@ vi.mock("@/lib/accounting/posting", () => ({
 vi.mock("@/models/hr/Payroll", () => ({
   default: {
     findOne: mockPayrollFindOne,
+    findOneAndUpdate: vi.fn().mockImplementation(async (_f: any, u: any) => ({ _id: "pr_mock_1", ...(u?.$set || {}) })),
+    updateOne: vi.fn().mockResolvedValue({ matchedCount: 1, modifiedCount: 1 }),
   },
 }));
 vi.mock("@/models/finance/Account", () => ({

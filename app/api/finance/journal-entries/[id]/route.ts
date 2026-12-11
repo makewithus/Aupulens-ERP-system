@@ -19,7 +19,7 @@ import {
   validateJournalLinesForPosting,
 } from "@/lib/accounting/journal-validation";
 import { applySemanticRulesAndClassify } from "@/lib/accounting/smart-rules";
-import { AdjustmentApprovalError, clearJournalFlags, isAwaitingReview, PostingRuleError, updateJournalEntry } from "@/lib/accounting/posting";
+import { AdjustmentApprovalError, clearJournalFlags, deleteDraftJournalEntry, isAwaitingReview, PostingRuleError, updateJournalEntry } from "@/lib/accounting/posting";
 import { FiscalYearClosedError } from "@/lib/accounting/fiscalYearLock";
 import { assertTransactionNotLocked, TransactionLockError } from "@/lib/accounting/transactionLock";
 import { dropFields, JOURNAL_AUDIT_FIELDS } from "@/lib/api/editableFields";
@@ -270,8 +270,10 @@ export async function DELETE(
     if (!existing)
       return NextResponse.json({ error: "Entry not found" }, { status: 404 });
 
-    // Prevent deleting posted/validated vouchers
+    // Prevent deleting posted, reversed, or approved vouchers
     if (
+      existing.status === DOCUMENT_STATUS.POSTED ||
+      existing.isReversed ||
       existing.voucherStatus === VOUCHER_STATUS.POSTED ||
       existing.voucherStatus === VOUCHER_STATUS.APPROVED
     ) {
@@ -290,7 +292,7 @@ export async function DELETE(
       throw lockError;
     }
 
-    await JournalEntry.findOneAndDelete({ _id: id, tenantId });
+    await deleteDraftJournalEntry(tenantId, id, existing);
 
     return NextResponse.json({ message: "Entry deleted" });
   } catch (error: any) {

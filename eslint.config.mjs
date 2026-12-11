@@ -6,12 +6,12 @@ const compat = new FlatCompat({
   baseDirectory: fileURLToPath(new URL(".", import.meta.url)),
 });
 
-// ACC-05 (PRD §66.3): one posting path. Journals are created and changed only through lib/accounting/
-// (createJournalEntry, updateJournalEntry), which run the posting guard.
+// ACC-05 (PRD §66.3) / LED-03: one posting & immutable ledger path. Journals are created, changed,
+// reversed, and draft-deleted only through lib/accounting/, which runs the posting guard and H-12.
 const JOURNAL_WRITE_BAN = {
   selector:
-    "CallExpression[callee.object.name='JournalEntry'][callee.property.name=/^(create|insertMany|updateOne|updateMany|findOneAndUpdate|findByIdAndUpdate|replaceOne|bulkWrite)$/]",
-  message: "Write journals through lib/accounting/posting.ts (createJournalEntry / updateJournalEntry) so the posting guard runs.",
+    "CallExpression[callee.object.name='JournalEntry'][callee.property.name=/^(create|insertMany|updateOne|updateMany|findOneAndUpdate|findByIdAndUpdate|replaceOne|bulkWrite|deleteOne|deleteMany|findOneAndDelete|findByIdAndDelete)$/]",
+  message: "Write, reverse, or draft-delete journals through lib/accounting/posting.ts or postEvent.ts only.",
 };
 // ACC-08 (PRD §66.4, AT-21): posting code asks for an account role, never an account code.
 const ACCOUNT_CODE_BAN = {

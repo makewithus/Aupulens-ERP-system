@@ -5,10 +5,9 @@ import connectDB from "@/lib/db";
 import Payroll from "@/models/hr/Payroll";
 import Employee from "@/models/hr/Employee";
 import Attendance from "@/models/hr/Attendance";
-import JournalEntry from "@/models/finance/JournalEntry";
-import { VOUCHER_TYPE, DOCUMENT_STATUS } from "@/lib/constants/statuses";
+import { VOUCHER_TYPE } from "@/lib/constants/statuses";
 import { createPostedJournalEntry, markJournalsPosted, PostingRuleError, type PostingTx } from "@/lib/accounting/posting";
-import { runFinancialTransaction } from "@/lib/accounting/financialTransaction";
+import { FinancialTransactionError, runFinancialTransaction } from "@/lib/accounting/financialTransaction";
 import { enqueueModuleEvent, toMinor } from "@/lib/events/outbox";
 import { FiscalYearClosedError } from "@/lib/accounting/fiscalYearLock";
 import { assertTransactionNotLocked, TransactionLockError } from "@/lib/accounting/transactionLock";
@@ -461,33 +460,98 @@ export async function PATCH(
     }
 
     if (!posting) {
+      if (body.status && body.status !== previousStatus) {
+        const setFields: Record<string, any> = { status: body.status };
+        for (const path of payroll.modifiedPaths?.() ?? []) {
+          setFields[path] = payroll.get(path);
+        }
+        const updated = await Payroll.findOneAndUpdate(
+          { _id: payroll._id, tenantId, status: previousStatus },
+          { $set: setFields },
+          { new: true },
+        );
+        if (!updated) {
+          return NextResponse.json(
+            { error: `Payroll run ${payroll.payrollCode} status already changed from ${previousStatus}.` },
+            { status: 409 },
+          );
+        }
+        return NextResponse.json({ success: true, payroll: updated });
+      }
       await payroll.save();
       return NextResponse.json({ success: true, payroll });
     }
 
-    // EVT-06 (D32): the journal, the run's new status and its hr.payroll.* event commit in one transaction; a refused
-    // posting leaves none of them. Responses are unchanged.
+    // EVT-06 (D32) + F28: claim the stage atomically on { _id, tenantId, status: previousStatus } inside the transaction
+    // so concurrent approve/disburse racers return 409 instead of posting duplicate journals.
     const eventKey = PAYROLL_EVENT[body.status as keyof typeof PAYROLL_EVENT];
-    const dirty: string[] = payroll.modifiedPaths?.() ?? [];
-    let stage = "posting";
+    const dirtyPaths: string[] = payroll.modifiedPaths?.() ?? [];
+    const claimFields: Record<string, any> = {};
+    for (const path of dirtyPaths) {
+      claimFields[path] = payroll.get(path);
+    }
+    claimFields.status = body.status;
+
+    let stage = "claim";
+    let savedPayroll: any = null;
     try {
       await runFinancialTransaction(async (tx) => {
+        const session = tx?.session ?? null;
+        stage = "claim";
+        const claimed = await Payroll.findOneAndUpdate(
+          { _id: payroll._id, tenantId, status: previousStatus },
+          { $set: claimFields },
+          { new: true, session: session ?? undefined },
+        );
+        if (!claimed) {
+          throw new FinancialTransactionError(
+            `Payroll run ${payroll.payrollCode} status already changed from ${previousStatus}.`,
+            409,
+          );
+        }
+
         stage = "posting";
-        const posted = await posting!(tx);
+        let posted: { journalEntryId?: unknown; amountMinor?: number };
+        try {
+          posted = await posting!(tx);
+        } catch (postErr) {
+          if (!tx) {
+            await Payroll.updateOne({ _id: payroll._id, tenantId }, { $set: { status: previousStatus } });
+          }
+          throw postErr;
+        }
+
+        const postRefs: Record<string, unknown> = {};
+        if (body.status === "approved" && payroll.salaryExpenseJournalId) {
+          postRefs.salaryExpenseJournalId = payroll.salaryExpenseJournalId;
+        }
+        if (body.status === "disbursed" && payroll.disbursementJournalId) {
+          postRefs.disbursementJournalId = payroll.disbursementJournalId;
+        }
         stage = "save";
-        for (const path of dirty) payroll.markModified(path); // a retried attempt must write again: save() reset them
-        await payroll.save({ session: tx?.session ?? null });
+        if (Object.keys(postRefs).length) {
+          savedPayroll = await Payroll.findOneAndUpdate(
+            { _id: payroll._id, tenantId },
+            { $set: postRefs },
+            { new: true, session: session ?? undefined },
+          );
+        } else {
+          savedPayroll = claimed;
+        }
         await enqueueModuleEvent(tenantId, eventKey, payroll._id, {
           documentId: payroll._id, documentNumber: payroll.payrollCode, status: body.status, previousStatus, ...posted,
-        }, tx?.session);
+        }, session);
       });
     } catch (err: any) {
+      if (err instanceof FinancialTransactionError) {
+        return NextResponse.json({ error: err.message }, { status: err.status });
+      }
       const refused = stage === "posting" ? postingError(err) : null;
       if (refused) return refused;
       throw err;
     }
 
-    return NextResponse.json({ success: true, payroll });
+    return NextResponse.json({ success: true, payroll: savedPayroll ?? payroll });
   } catch (error: any) {
     console.error("Payroll Update Error:", error);
     return NextResponse.json({ error: error.message }, { status: 500 });

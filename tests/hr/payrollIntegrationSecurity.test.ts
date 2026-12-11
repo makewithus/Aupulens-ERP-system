@@ -58,6 +58,11 @@ vi.mock("@/models/hr/Payroll", () => {
   };
   Model.find = mockPayrollFind;
   Model.findOne = mockPayrollFindOne;
+  Model.findOneAndUpdate = vi.fn().mockImplementation(async (f: any, u: any) => {
+    // Keep sequential mock transition checks working when doc was returned from mockPayrollFindOne
+    return new MockPayrollDoc({ _id: f?._id || "pr_100", ...(u?.$set || {}) });
+  });
+  Model.updateOne = vi.fn().mockResolvedValue({ matchedCount: 1, modifiedCount: 1 });
   Model.findOneAndDelete = mockPayrollFindOneAndDelete;
   return { default: Model };
 });

@@ -16,10 +16,9 @@ import { PAYMENT_STATUS, SALES_INVOICE_STATUS, TRANSACTION_LOCK_MODULE } from "@
 import { assertTransactionNotLocked, TransactionLockError } from "@/lib/accounting/transactionLock";
 import "@/models/sales/Customer";
 import { SalesInvoice } from "@/models/sales/SalesInvoice";
-import JournalEntry from "@/models/finance/JournalEntry";
 import "@/models/finance/Account";
 import { runFinancialTransaction, reloadUnchanged, FinancialTransactionError } from "@/lib/accounting/financialTransaction";
-import type { PostingTx } from "@/lib/accounting/posting";
+import { reversePostedJournals, type PostingTx } from "@/lib/accounting/posting";
 
 const ZERO_PAYMENT_SNAPSHOT: CustomerPaymentSnapshot = {
   allocatedTotal: 0,
@@ -240,7 +239,10 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
       // shortcut: standalone dev mongod has no transactions; only the new journals are undone there (production refuses with 503).
       const newJournalEntryIds = transactional ? [] : (payment.journalEntryIds || []).slice(journalEntryCountBefore);
       if (newJournalEntryIds.length) {
-        await JournalEntry.deleteMany({ _id: { $in: newJournalEntryIds }, tenantId });
+        await reversePostedJournals(tenantId, newJournalEntryIds, {
+          ref: `Rollback failed payment edit ${payment.paymentNumber || payment._id}`,
+          createdBy: session.user.id,
+        });
       }
       return failure(postingError);
     }

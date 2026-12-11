@@ -451,6 +451,24 @@ describe("Accounting & Finance API Verification (Module 6)", () => {
       expect(data.error).toMatch(/Cannot delete posted or approved/i);
     });
 
+    it("returns 400 when attempting to delete an entry with status posted even if voucherStatus is draft", async () => {
+      mockJournalEntryFindOne.mockResolvedValueOnce({
+        _id: "je-posted-status",
+        tenantId,
+        status: DOCUMENT_STATUS.POSTED,
+        voucherStatus: VOUCHER_STATUS.DRAFT,
+        header: { date: new Date() },
+      });
+
+      const req = new NextRequest("http://localhost/api/finance/journal-entries/je-posted-status", {
+        method: "DELETE",
+      });
+      const res = await deleteJournalById(req, { params: Promise.resolve({ id: "je-posted-status" }) });
+      expect(res.status).toBe(400);
+      const data = await res.json();
+      expect(data.error).toMatch(/Cannot delete posted or approved/i);
+    });
+
     it("successfully deletes a draft entry when period is open", async () => {
       mockJournalEntryFindOne.mockResolvedValueOnce({
         _id: "je-draft-del",
@@ -522,6 +540,7 @@ describe("Accounting & Finance API Verification (Module 6)", () => {
         save: vi.fn().mockResolvedValue(true),
       };
       mockJournalEntryFindOne.mockResolvedValueOnce(originalEntry);
+      mockJournalEntryUpdateOne.mockResolvedValueOnce({ modifiedCount: 1 });
 
       const reversalCreated = {
         _id: "je-reversal-new",
@@ -546,9 +565,15 @@ describe("Accounting & Finance API Verification (Module 6)", () => {
       expect(createArg.lineIds[1].debit).toBe(5000);
       expect(createArg.lineIds[1].credit).toBe(0);
 
-      // Verify original marked as reversed
-      expect(originalEntry.isReversed).toBe(true);
-      expect(originalEntry.save).toHaveBeenCalled();
+      // Verify original marked as reversed atomically via updateOne (no in-place save())
+      expect(mockJournalEntryUpdateOne).toHaveBeenCalledWith(
+        { _id: "je-orig-post", tenantId, isReversed: { $ne: true } },
+        expect.objectContaining({
+          $set: { isReversed: true, reversalEntryId: "je-reversal-new" },
+        }),
+        expect.anything(),
+      );
+      expect(originalEntry.save).not.toHaveBeenCalled();
     });
   });
 
