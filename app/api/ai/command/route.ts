@@ -18,6 +18,8 @@ import { resolveWorkflowIntentCheap, unmatchedResponse } from "@/lib/aiRuntime/n
 import { handleWorkflowIntent } from "@/lib/aiRuntime/nl/workflowChatHandler";
 import { listWorkflows } from "@/lib/aiRuntime/runtime/registry";
 import { bootstrapAiRuntime } from "@/lib/aiRuntime/bootstrap";
+import { isDemoMode } from "@/lib/demo/config";
+import { buildDemoCommandResponse } from "@/lib/demo/cannedAi";
 
 /**
  * AI Command Center dispatcher.
@@ -58,6 +60,10 @@ export async function POST(req: NextRequest) {
 
     const { command, context } = await req.json();
     if (!command) return NextResponse.json({ error: "No command provided" }, { status: 400 });
+
+    if (isDemoMode()) {
+      return NextResponse.json(buildDemoCommandResponse(String(command)));
+    }
 
     // Owner-excluded operations (role changes, approvals, postings) are refused by rule, before any workflow or model call.
     const excluded = excludedOperation(String(command));

@@ -35,6 +35,8 @@ import AdminUser from "@/models/auth/User";
 import AdminTask from "@/models/admin/Task";
 import AdminActivityLog from "@/models/admin/ActivityLog";
 import { resolveTenantAiSettings, callClaudeForTenant } from "@/lib/ai/tenantAi";
+import { isDemoMode } from "@/lib/demo/config";
+import { matchCannedDemoAiPrompt } from "@/lib/demo/cannedAi";
 import {
   SALES_INVOICE_STATUS,
   SALES_INVOICE_STATUS_VALUES,
@@ -156,10 +158,24 @@ export async function POST(request: NextRequest) {
     const message: string = String(body.text || body.message || "").trim();
     if (!message) return NextResponse.json({ success: true, handled: false });
 
-    const erp = await tryErpAssistant({ text: message, tenantId, userId: session.user.id, role: session.user.role,
+    if (isDemoMode()) {
+      const demo = matchCannedDemoAiPrompt(message);
+      return NextResponse.json({
+        success: true,
+        handled: true,
+        demoMode: true,
+        message: demo.message,
+        actions: demo.actions || [],
+        conversationId: body.conversationId || "demo-conversation",
+      });
+    }
+
+    const erp = await tryErpAssistant({
+      text: message, tenantId, userId: session.user.id, role: session.user.role,
       module: body.module, chatId: body.chatId, conversationId: body.conversationId,
       requestId: typeof body.requestId === "string" && body.requestId.length <= 100 ? body.requestId : requestId,
-      toolQuery: body.toolQuery });
+      toolQuery: body.toolQuery
+    });
     if (erp) return NextResponse.json({ success: true, ...erp }, { headers: { "Cache-Control": "private, no-store" } });
     await connectDB();
 
@@ -422,90 +438,90 @@ Rules:
     }
 
     if (extracted.entity === "invoice") {
-    const query: any = { tenantId };
-    let matchedCustomerId: string | undefined;
-    let matchedCustomerName: string | undefined;
-    if (extracted.nameQuery) {
-      const rx = { $regex: escapeRegex(extracted.nameQuery), $options: "i" };
-      const cust: any = await Customer.findOne(
-        { tenantId, $or: [{ "header.name": rx }, { "header.displayName": rx }, { "header.companyName": rx }] },
-        "_id header",
-      ).lean();
-      if (cust) {
-        matchedCustomerId = String(cust._id);
-        matchedCustomerName = customerDisplayName(cust);
-        // Mongoose's Model.find() auto-casts a string ObjectId when matching
-        // a `ref` field, but Model.aggregate()'s $match does NOT — it needs
-        // a real ObjectId or the sum comes back as 0 despite find()
-        // correctly returning the matching rows. Cast explicitly so both
-        // calls agree.
-        query.customerId = new mongoose.Types.ObjectId(matchedCustomerId);
+      const query: any = { tenantId };
+      let matchedCustomerId: string | undefined;
+      let matchedCustomerName: string | undefined;
+      if (extracted.nameQuery) {
+        const rx = { $regex: escapeRegex(extracted.nameQuery), $options: "i" };
+        const cust: any = await Customer.findOne(
+          { tenantId, $or: [{ "header.name": rx }, { "header.displayName": rx }, { "header.companyName": rx }] },
+          "_id header",
+        ).lean();
+        if (cust) {
+          matchedCustomerId = String(cust._id);
+          matchedCustomerName = customerDisplayName(cust);
+          // Mongoose's Model.find() auto-casts a string ObjectId when matching
+          // a `ref` field, but Model.aggregate()'s $match does NOT — it needs
+          // a real ObjectId or the sum comes back as 0 despite find()
+          // correctly returning the matching rows. Cast explicitly so both
+          // calls agree.
+          query.customerId = new mongoose.Types.ObjectId(matchedCustomerId);
+        } else {
+          // Not a known customer name — try it as an invoice number instead.
+          query.number = { $regex: escapeRegex(extracted.nameQuery), $options: "i" };
+        }
+      }
+      const invoiceRange = dateRangeFilter(dateFromValid, dateToValid);
+      if (invoiceRange) query.invoiceDate = invoiceRange;
+      // Tracks whether `extracted.status` was actually a recognized value applied
+      // to the query — the redirect below must only echo it when true, or a
+      // status the model invented (not in this entity's real enum) still lands
+      // in the URL even though the query itself silently ignored it, leaving
+      // the destination page filtering for something that matches zero rows
+      // while this very response lists results found WITHOUT that filter.
+      let statusApplied = false;
+      if (extracted.status) {
+        if (extracted.status === "unpaid") {
+          query.status = { $in: [SALES_INVOICE_STATUS.SAVED, SALES_INVOICE_STATUS.OVERDUE, SALES_INVOICE_STATUS.PARTIALLY_PAID] };
+          statusApplied = true;
+        } else if ((SALES_INVOICE_STATUS_VALUES as readonly string[]).includes(extracted.status)) {
+          query.status = extracted.status;
+          statusApplied = true;
+        }
+      }
+      const invoiceAmountRange = amountRangeFilter(extracted.amountMin, extracted.amountMax);
+      if (invoiceAmountRange) query.totalAmount = invoiceAmountRange;
+
+      const [total, invoices] = await Promise.all([
+        SalesInvoice.countDocuments(query),
+        (SalesInvoice as any)
+          .find(query)
+          .populate("customerId", "header")
+          .sort({ invoiceDate: -1, createdAt: -1 })
+          .limit(10)
+          .lean(),
+      ]);
+      const totalAmount = total > 0 ? await SalesInvoice.aggregate([{ $match: query }, { $group: { _id: null, sum: { $sum: "$totalAmount" } } }]) : [];
+      const sumAmount = totalAmount[0]?.sum || 0;
+
+      let route: string | undefined;
+      if (extracted.wantsToOpen) {
+        const params = new URLSearchParams();
+        if (matchedCustomerId) params.set("customerId", matchedCustomerId);
+        else if (extracted.nameQuery) params.set("search", extracted.nameQuery);
+        if (dateFromValid) params.set("dateFrom", dateFromValid);
+        if (dateToValid) params.set("dateTo", dateToValid);
+        if (statusApplied) params.set("status", extracted.status);
+        if (extracted.amountMin != null) params.set("amountMin", String(extracted.amountMin));
+        if (extracted.amountMax != null) params.set("amountMax", String(extracted.amountMax));
+        route = `/sales/invoices${params.toString() ? `?${params.toString()}` : ""}`;
+      }
+
+      const forWhom = matchedCustomerName ? ` for **${matchedCustomerName}**` : extracted.nameQuery ? ` matching "${extracted.nameQuery}"` : "";
+      let message2: string;
+      if (total === 0) {
+        message2 = `No — I couldn't find any invoices${forWhom}${scopeLabel ? ` ${scopeLabel}` : ""}.`;
       } else {
-        // Not a known customer name — try it as an invoice number instead.
-        query.number = { $regex: escapeRegex(extracted.nameQuery), $options: "i" };
+        const lines = invoices.slice(0, 10).map((inv: any) => {
+          const custName = inv.customerId ? customerDisplayName(inv.customerId) : "Unknown customer";
+          return `- ${inv.number} — ${custName} — ${formatCurrency(inv.totalAmount)} — ${String(inv.status).replace(/_/g, " ")} — ${formatDate(inv.invoiceDate)}`;
+        });
+        const more = total > 10 ? `\n\n…and ${total - 10} more.` : "";
+        const openNote = route ? "\n\nOpening the filtered list for you now." : "";
+        message2 = `Yes — found **${total}** invoice${total === 1 ? "" : "s"}${forWhom}${scopeLabel ? ` ${scopeLabel}` : ""}, totaling ${formatCurrency(sumAmount)}:\n\n${lines.join("\n")}${more}${openNote}`;
       }
-    }
-    const invoiceRange = dateRangeFilter(dateFromValid, dateToValid);
-    if (invoiceRange) query.invoiceDate = invoiceRange;
-    // Tracks whether `extracted.status` was actually a recognized value applied
-    // to the query — the redirect below must only echo it when true, or a
-    // status the model invented (not in this entity's real enum) still lands
-    // in the URL even though the query itself silently ignored it, leaving
-    // the destination page filtering for something that matches zero rows
-    // while this very response lists results found WITHOUT that filter.
-    let statusApplied = false;
-    if (extracted.status) {
-      if (extracted.status === "unpaid") {
-        query.status = { $in: [SALES_INVOICE_STATUS.SAVED, SALES_INVOICE_STATUS.OVERDUE, SALES_INVOICE_STATUS.PARTIALLY_PAID] };
-        statusApplied = true;
-      } else if ((SALES_INVOICE_STATUS_VALUES as readonly string[]).includes(extracted.status)) {
-        query.status = extracted.status;
-        statusApplied = true;
-      }
-    }
-    const invoiceAmountRange = amountRangeFilter(extracted.amountMin, extracted.amountMax);
-    if (invoiceAmountRange) query.totalAmount = invoiceAmountRange;
 
-    const [total, invoices] = await Promise.all([
-      SalesInvoice.countDocuments(query),
-      (SalesInvoice as any)
-        .find(query)
-        .populate("customerId", "header")
-        .sort({ invoiceDate: -1, createdAt: -1 })
-        .limit(10)
-        .lean(),
-    ]);
-    const totalAmount = total > 0 ? await SalesInvoice.aggregate([{ $match: query }, { $group: { _id: null, sum: { $sum: "$totalAmount" } } }]) : [];
-    const sumAmount = totalAmount[0]?.sum || 0;
-
-    let route: string | undefined;
-    if (extracted.wantsToOpen) {
-      const params = new URLSearchParams();
-      if (matchedCustomerId) params.set("customerId", matchedCustomerId);
-      else if (extracted.nameQuery) params.set("search", extracted.nameQuery);
-      if (dateFromValid) params.set("dateFrom", dateFromValid);
-      if (dateToValid) params.set("dateTo", dateToValid);
-      if (statusApplied) params.set("status", extracted.status);
-      if (extracted.amountMin != null) params.set("amountMin", String(extracted.amountMin));
-      if (extracted.amountMax != null) params.set("amountMax", String(extracted.amountMax));
-      route = `/sales/invoices${params.toString() ? `?${params.toString()}` : ""}`;
-    }
-
-    const forWhom = matchedCustomerName ? ` for **${matchedCustomerName}**` : extracted.nameQuery ? ` matching "${extracted.nameQuery}"` : "";
-    let message2: string;
-    if (total === 0) {
-      message2 = `No — I couldn't find any invoices${forWhom}${scopeLabel ? ` ${scopeLabel}` : ""}.`;
-    } else {
-      const lines = invoices.slice(0, 10).map((inv: any) => {
-        const custName = inv.customerId ? customerDisplayName(inv.customerId) : "Unknown customer";
-        return `- ${inv.number} — ${custName} — ${formatCurrency(inv.totalAmount)} — ${String(inv.status).replace(/_/g, " ")} — ${formatDate(inv.invoiceDate)}`;
-      });
-      const more = total > 10 ? `\n\n…and ${total - 10} more.` : "";
-      const openNote = route ? "\n\nOpening the filtered list for you now." : "";
-      message2 = `Yes — found **${total}** invoice${total === 1 ? "" : "s"}${forWhom}${scopeLabel ? ` ${scopeLabel}` : ""}, totaling ${formatCurrency(sumAmount)}:\n\n${lines.join("\n")}${more}${openNote}`;
-    }
-
-    return NextResponse.json({ success: true, handled: true, message: message2, route });
+      return NextResponse.json({ success: true, handled: true, message: message2, route });
     }
 
     if (extracted.entity === "quote") {

@@ -1,0 +1,48 @@
+name: Reset Public Demo Database
+
+on:
+  schedule:
+    # 02:00 AM IST (20:30 UTC daily)
+    - cron: "30 20 * * *"
+  workflow_dispatch:
+
+jobs:
+  reset-demo-db:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Generate deterministic Kaveri dataset
+        run: python3 scripts/demo-dataset/generate_dataset.py
+
+      - name: Reset and reload demo database
+        env:
+          DEMO_MONGODB_URI: ${{ secrets.DEMO_MONGODB_URI }}
+        run: |
+          if [ -z "$DEMO_MONGODB_URI" ]; then
+            echo "DEMO_MONGODB_URI secret is missing" >&2
+            exit 1
+          fi
+          DEMO_DB_NAME=$(node -e 'const u = new URL(process.env.DEMO_MONGODB_URI); console.log(u.pathname.replace(/^\//, "").split("?")[0]);')
+          if [ -z "$DEMO_DB_NAME" ]; then
+            echo "Database name could not be extracted from DEMO_MONGODB_URI" >&2
+            exit 1
+          fi
+          npx tsx scripts/load-demo-dataset.ts --drop --confirm-db="$DEMO_DB_NAME"
+

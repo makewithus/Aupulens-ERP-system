@@ -19,6 +19,8 @@ import { guardWriteClaim, isChangeRequest, unsupportedWriteFollowUp } from '@/li
 import { AI_ACTION_GUIDANCE } from '@/lib/ai/actionGuidance';
 import { processChatAttachments, attachmentsPromptBlock } from '@/lib/ai/chatAttachments';
 import { isMongoStorageLimitError, MONGO_STORAGE_LIMIT_MESSAGE } from '@/lib/db/mongoStorageError';
+import { isDemoMode } from '@/lib/demo/config';
+import { buildDemoAssistantHttpResponse } from '@/lib/demo/cannedAi';
 
 export async function POST(request: NextRequest) {
   try {
@@ -38,6 +40,13 @@ export async function POST(request: NextRequest) {
 
     const body = await request.json();
     const incomingConversationId: string | undefined = body.conversationId;
+    if (isDemoMode()) {
+      const demoMessage = String(body.message ?? body.query ?? "");
+      return buildDemoAssistantHttpResponse(demoMessage, {
+        stream: Boolean(body.stream),
+        conversationId: incomingConversationId || randomUUID(),
+      });
+    }
     const requestId = typeof body.requestId === "string" && body.requestId.length <= 100 ? body.requestId : randomUUID();
     const { imageDataUrls, docTexts } = await processChatAttachments(body);
     // Accept both `message` and the legacy `query` key; allow attachment-only.

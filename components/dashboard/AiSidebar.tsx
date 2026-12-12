@@ -31,6 +31,8 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { useThemeStore } from "@/store/themeStore";
 import { useTenantStore } from "@/store/useTenantStore";
+import { isDemoMode } from "@/lib/demo/config";
+import { DEMO_SUGGESTED_PROMPTS } from "@/lib/demo/cannedAi";
 import {
   Table,
   TableHeader,
@@ -504,6 +506,31 @@ export function AiSidebar({ onClose }: { onClose: () => void }) {
       { role: "user", text: q, attachments: attForMsg },
       { role: "assistant", text: "", isLoading: true },
     ]);
+
+    if (isDemoMode()) {
+      try {
+        const res = await fetch("/api/ai/command", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ command: q, context: { pathname } }),
+        });
+        const data = await res.json().catch(() => ({}));
+        updatePendingAssistant({
+          text: data.message || data.response || "Demo response unavailable.",
+          quickReplies: Array.isArray(data.actions)
+            ? data.actions.map((a: { label: string; value: string }) => ({
+                ...a,
+                kind: "action" as const,
+              }))
+            : undefined,
+        });
+      } catch {
+        updatePendingAssistant({ text: "Could not load canned demo response. Please retry." });
+      } finally {
+        setIsLoading(false);
+      }
+      return;
+    }
 
     if (!freshAttachments.length && ["sales", "admin", "master-admin"].includes(session?.user?.role || "")) {
       const erp = await runErpAssistant({ text: q, module: session?.user?.role === "sales" ? "sales" : "admin", conversationId: activeConversationId, requestId: crypto.randomUUID() });
@@ -1158,6 +1185,30 @@ export function AiSidebar({ onClose }: { onClose: () => void }) {
           </div>
         ) : messages.length === 0 ? (
           <div className="flex-1 flex flex-col items-center justify-center p-6 text-center animate-in fade-in duration-200">
+            {isDemoMode() && (
+              <div className="w-full max-w-[340px] space-y-3">
+                <p className={cn("text-xs font-medium", isDark ? "text-neutral-300" : "text-neutral-700")}>
+                  Ask Kaveri Precision&apos;s Finance Assistant (curated demo prompts):
+                </p>
+                <div className="flex flex-wrap gap-2 justify-center">
+                  {DEMO_SUGGESTED_PROMPTS.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => handleSend(item.prompt)}
+                      className={cn(
+                        "px-3 py-1.5 rounded-full border text-[11px] font-medium transition-all cursor-pointer shadow-sm text-left",
+                        isDark
+                          ? "border-neutral-800 bg-neutral-900/60 text-neutral-300 hover:bg-neutral-900 hover:border-neutral-700"
+                          : "border-neutral-200 bg-white text-neutral-700 hover:bg-neutral-50 hover:border-neutral-300"
+                      )}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {/* Compact suggested chips */}
             {/* <div className="flex flex-wrap gap-2 justify-center max-w-[340px]">

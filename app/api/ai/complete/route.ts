@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import { resolveTenantAiSettings, callClaudeForTenant } from "@/lib/ai/tenantAi";
+import { isDemoMode } from "@/lib/demo/config";
 
 /**
  * Inline field autocomplete (Copilot-style tab-completion) for ERP form fields.
@@ -17,6 +18,7 @@ export async function POST(req: NextRequest) {
     const session = await auth();
     const tenantId = (session?.user as any)?.tenantId as string | undefined;
     if (!session || !tenantId) return NextResponse.json({ suggestion: "" }, { status: 401 });
+    if (isDemoMode()) return NextResponse.json({ suggestion: "" });
 
     const body = await req.json();
     const label: string = String(body.label || "field");

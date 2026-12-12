@@ -14,6 +14,8 @@ import { resolveTenantAiSettings, callClaudeForTenant } from '@/lib/ai/tenantAi'
 import { safeContextJson } from '@/lib/ai/sanitizeContext';
 import { AI_ASSISTANT_GUIDANCE } from '@/lib/ai/assistantGuidance';
 import { processChatAttachments, attachmentsPromptBlock } from '@/lib/ai/chatAttachments';
+import { isDemoMode } from '@/lib/demo/config';
+import { buildDemoAssistantHttpResponse } from '@/lib/demo/cannedAi';
 
 interface TaskIntent {
   intent: string;
@@ -40,6 +42,12 @@ export async function POST(request: NextRequest) {
     const { confirmAction, actionData, currentTask, cancelAction } = reqBody;
     const { imageDataUrls, docTexts } = await processChatAttachments(reqBody);
     const message: string = reqBody.message ?? reqBody.query ?? ((imageDataUrls.length || docTexts.length) ? 'Please read the attached file(s) and help accordingly.' : '');
+    if (isDemoMode()) {
+      return buildDemoAssistantHttpResponse(String(message), {
+        stream: Boolean(reqBody.stream),
+        conversationId: reqBody.conversationId || randomUUID(),
+      });
+    }
 
     if (!message) {
       return NextResponse.json(

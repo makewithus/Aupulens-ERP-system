@@ -14,12 +14,14 @@ import { AI_ASSISTANT_GUIDANCE } from '@/lib/ai/assistantGuidance';
 import { guardWriteClaim, unsupportedWriteFollowUp } from '@/lib/ai/erpIntent';
 import { extractAttachment } from '@/lib/ai/extractFile';
 import { isMongoStorageLimitError, MONGO_STORAGE_LIMIT_MESSAGE } from '@/lib/db/mongoStorageError';
+import { isDemoMode } from '@/lib/demo/config';
+import { buildDemoAssistantHttpResponse } from '@/lib/demo/cannedAi';
 
 export async function POST(request: NextRequest) {
   try {
     const session = await auth();
 
-    if (!session || session.user?.role !== 'inventory') {
+    if (!session || (session.user?.role !== 'inventory' && !isDemoMode())) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
@@ -32,6 +34,12 @@ export async function POST(request: NextRequest) {
     const { conversationId: incomingConversationId } = body;
     // Accept both `message` and the client's `query` field.
     const message: string = body.message ?? body.query ?? "";
+    if (isDemoMode()) {
+      return buildDemoAssistantHttpResponse(String(message), {
+        stream: Boolean(body.stream),
+        conversationId: incomingConversationId || randomUUID(),
+      });
+    }
 
     // ── Attachments (PDF/DOCX/TXT → text, images → gpt-4o vision) ──────────────
     const rawAtts: Array<{ name?: string; type: string; dataUrl: string }> =

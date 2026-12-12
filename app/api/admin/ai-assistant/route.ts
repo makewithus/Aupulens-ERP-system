@@ -24,6 +24,8 @@ import { extractDocument } from "@/lib/docIntel/extractor";
 import { DOC_INTEL_TYPE, DOC_INTEL_STATUS } from "@/lib/docIntel/extractionSchemas";
 import ExtractedDocument from "@/models/ai/ExtractedDocument";
 import { isMongoStorageLimitError, MONGO_STORAGE_LIMIT_MESSAGE } from "@/lib/db/mongoStorageError";
+import { isDemoMode } from "@/lib/demo/config";
+import { buildDemoAssistantHttpResponse } from "@/lib/demo/cannedAi";
 
 interface QueryIntent {
   category: string;
@@ -51,6 +53,12 @@ export async function POST(request: NextRequest) {
 
     const body = await request.json();
     const { message, conversationId: incomingConversationId } = body;
+    if (isDemoMode()) {
+      return buildDemoAssistantHttpResponse(String(message || ""), {
+        stream: Boolean(body.stream),
+        conversationId: incomingConversationId || randomUUID(),
+      });
+    }
     const requestId = typeof body.requestId === "string" && body.requestId.length <= 100 ? body.requestId : randomUUID();
 
     if (!message) {

@@ -15,6 +15,7 @@ import Shipment from "@/models/manufacturing/Shipment";
 import HSCode from "@/models/manufacturing/HSCode";
 import Employee from "@/models/hr/Employee";
 import Department from "@/models/hr/Department";
+import { isDemoMode } from "@/lib/demo/config";
 
 function escapeRegex(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -390,6 +391,13 @@ export async function POST(req: NextRequest) {
     const session = await auth();
     const tenantId = (session?.user as any)?.tenantId as string | undefined;
     if (!session || !tenantId) return NextResponse.json({ success: false, message: "Unauthorized" }, { status: 401 });
+    if (isDemoMode()) {
+      return NextResponse.json({
+        success: false,
+        demoMode: true,
+        message: "AI form pre-fill is disabled in this public demo. You can fill in the form manually or browse existing Kaveri records.",
+      });
+    }
 
     const body = await req.json();
     const target: string = body.target;

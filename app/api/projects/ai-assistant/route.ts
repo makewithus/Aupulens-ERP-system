@@ -4,6 +4,8 @@ import { auth } from "@/auth";
 import { requireTenantId } from "@/lib/auth/requireTenantId";
 import { tryErpAssistant, safeErpError } from "@/lib/ai/erpAssistant";
 import { isBrainEnabled } from "@/lib/ai/brain/catalogue";
+import { isDemoMode } from "@/lib/demo/config";
+import { buildDemoAssistantHttpResponse } from "@/lib/demo/cannedAi";
 
 export async function POST(req: NextRequest) {
   try {
@@ -14,6 +16,15 @@ export async function POST(req: NextRequest) {
     const tenantGuard = requireTenantId(session);
     if (tenantGuard) return tenantGuard;
     const tenantId = (session.user as any).tenantId;
+
+    if (isDemoMode()) {
+      const body = await req.json();
+      const text = typeof body.text === "string" ? body.text : body.message || "";
+      return buildDemoAssistantHttpResponse(String(text), {
+        stream: Boolean(body.stream),
+        conversationId: body.conversationId || randomUUID(),
+      });
+    }
 
     // A handled reply (shown as an assistant message by the sidebar), not a crash, when the Brain is off.
     const unavailable = { error: "AI Assistant is currently disabled.", handled: true, message: "The AI assistant isn't enabled for Projects in this workspace yet." };

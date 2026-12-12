@@ -18,6 +18,8 @@ import { AI_ASSISTANT_GUIDANCE } from '@/lib/ai/assistantGuidance';
 import { guardWriteClaim, unsupportedWriteFollowUp } from '@/lib/ai/erpIntent';
 import { processChatAttachments, attachmentsPromptBlock } from '@/lib/ai/chatAttachments';
 import { isMongoStorageLimitError, MONGO_STORAGE_LIMIT_MESSAGE } from "@/lib/db/mongoStorageError";
+import { isDemoMode } from "@/lib/demo/config";
+import { buildDemoAssistantHttpResponse } from "@/lib/demo/cannedAi";
 
 export async function POST(request: NextRequest) {
   try {
@@ -34,6 +36,12 @@ export async function POST(request: NextRequest) {
     const body = await request.json();
     const { conversationId: incomingConversationId } = body;
     const message: string = body.message ?? body.query ?? "";
+    if (isDemoMode()) {
+      return buildDemoAssistantHttpResponse(String(message), {
+        stream: Boolean(body.stream),
+        conversationId: incomingConversationId || randomUUID(),
+      });
+    }
     const { imageDataUrls, docTexts } = await processChatAttachments(body);
 
     if (!message && imageDataUrls.length === 0 && docTexts.length === 0) {

@@ -23,6 +23,8 @@ import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { toast } from 'sonner';
 import { useSpeechToText } from '@/lib/hooks/useSpeechToText';
+import { isDemoMode } from '@/lib/demo/config';
+import { DEMO_SUGGESTED_PROMPTS } from '@/lib/demo/cannedAi';
 
 interface AiActionProposalSummary {
   id: string;
@@ -225,6 +227,36 @@ export default function FinanceAIAssistantPage() {
     setInput('');
     clearAttachments();
     setIsLoading(true);
+
+    if (isDemoMode()) {
+      try {
+        const res = await fetch('/api/finance/ai-assistant', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ message: userInputText }),
+        });
+        const data = await res.json().catch(() => ({}));
+        const assistantMessage: Message = {
+          id: (Date.now() + 1).toString(),
+          role: 'assistant',
+          content: data.message || data.response || 'Demo response unavailable.',
+          quickReplies: Array.isArray(data.actions)
+            ? data.actions.map((a: { label: string; value: string }) => ({
+                ...a,
+                kind: 'action' as const,
+              }))
+            : undefined,
+          timestamp: new Date(),
+        };
+        setMessages((prev) => prev.filter((m) => !m.isLoading).concat(assistantMessage));
+      } catch {
+        toast.error('Failed to get demo assistant response');
+        setMessages((prev) => prev.filter((m) => !m.isLoading));
+      } finally {
+        setIsLoading(false);
+      }
+      return;
+    }
 
     // AI-native create: try this FIRST. If the message is a create request —
     // for THIS module's forms or any OTHER module's — extract the fields and
@@ -536,6 +568,23 @@ export default function FinanceAIAssistantPage() {
                 <p className="text-muted-foreground max-w-md">
                   Ask me anything about invoices, ledgers, journal entries, payments, or financial reports.
                 </p>
+                {isDemoMode() && (
+                  <div className="mt-6 flex flex-wrap justify-center gap-2 max-w-xl">
+                    {DEMO_SUGGESTED_PROMPTS.map((item) => (
+                      <Button
+                        key={item.id}
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() =>
+                          handleSubmit({ preventDefault() {} } as React.FormEvent, item.prompt)
+                        }
+                      >
+                        {item.label}
+                      </Button>
+                    ))}
+                  </div>
+                )}
               </div>
             ) : (
               messages.map((message) => (

@@ -11,6 +11,8 @@ import { DOC_INTEL_TYPE, DOC_INTEL_TYPE_VALUES, DOC_INTEL_STATUS } from "@/lib/d
 import { findDuplicates } from "@/lib/docIntel/duplicateCheck";
 import { loadExistingBills } from "@/lib/docIntel/billCreate";
 import { safeEmitEvent } from "@/lib/aiRuntime/runtime/safeEmit";
+import { isDemoMode } from "@/lib/demo/config";
+import { DEMO_EXTRACTED_BILL_SAMPLE } from "@/lib/demo/cannedAi";
 
 // POST /api/document-intelligence/extract — upload a document, run OCR/extraction,
 // persist the structured result, and return it with any duplicate warnings.
@@ -27,6 +29,20 @@ export async function POST(req: NextRequest) {
   if (!file) return NextResponse.json({ success: false, message: "No file provided." }, { status: 400 });
   if (!DOC_INTEL_TYPE_VALUES.includes(docType)) {
     return NextResponse.json({ success: false, message: "Unsupported document type." }, { status: 400 });
+  }
+  if (isDemoMode()) {
+    return NextResponse.json({
+      success: true,
+      demoMode: true,
+      data: {
+        _id: "demo-extracted-bill",
+        docType,
+        fileName: file.name,
+        status: DOC_INTEL_STATUS.EXTRACTED,
+        extraction: DEMO_EXTRACTED_BILL_SAMPLE,
+        duplicates: [],
+      },
+    });
   }
   const fileError = validateDocument(file.name);
   if (fileError) return NextResponse.json({ success: false, message: fileError }, { status: 400 });
