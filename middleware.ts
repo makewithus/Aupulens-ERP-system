@@ -153,8 +153,19 @@ export default auth(async (req) => {
   const isTenantBillingApi =
     pathname.startsWith("/api/platform/billing") && !pathname.startsWith("/api/platform/billing/admin");
   const isPlatformSurface = (pathname.startsWith("/platform") || isPlatformApi) && !isTenantBillingApi;
+  const isDemoPublicPage =
+    isDemoMode() && (pathname === "/demo" || pathname.startsWith("/demo/"));
   const isPublicApi =
-    pathname === "/api/tenant/status" || isCronApi || isInternalApi || isPublicSignedApi || isPlatformApi;
+    pathname === "/api/tenant/status" ||
+    isCronApi ||
+    isInternalApi ||
+    isPublicSignedApi ||
+    isPlatformApi ||
+    (isDemoMode() && pathname === "/api/demo/waitlist");
+
+  if (isDemoPublicPage) {
+    return NextResponse.next({ request: { headers: requestHeaders } });
+  }
 
   if (isStaleTenantSession && !isPlatformSurface) {
     if (pathname.startsWith("/auth") || pathname.startsWith("/onboarding")) {

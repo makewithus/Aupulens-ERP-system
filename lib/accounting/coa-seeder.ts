@@ -79,12 +79,25 @@ export async function seedChartOfAccounts(tenantId: string, createdByUserId: str
   };
 }
 
+import { isDemoMode } from "@/lib/demo/config";
+
 export async function ensureChartOfAccounts(
   tenantId: string,
   createdByUserId: string,
 ) {
   if (!mongoose.Types.ObjectId.isValid(createdByUserId)) {
     throw new Error("A valid user is required to initialize Chart of Accounts.");
+  }
+
+  if (isDemoMode()) {
+    const existingCount = await Account.countDocuments({ tenantId });
+    if (existingCount > 0) {
+      return {
+        message: "Chart of Accounts already present in demo workspace",
+        count: existingCount,
+        created: 0,
+      };
+    }
   }
 
   // This runs on the hot path of every invoice save, quote conversion, and

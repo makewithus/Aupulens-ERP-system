@@ -790,6 +790,9 @@ export async function loadKaveriDataset(
       AccountType.deleteMany({ tenantId }),
       User.deleteMany({ tenantId }),
       Organization.deleteMany({ subdomain: tenantId }),
+      mongoose.connection.collection("counters").deleteMany({ tenantId }),
+      mongoose.connection.collection("aievents").deleteMany({ tenantId }),
+      mongoose.connection.collection("salesviews").deleteMany({ tenantId }),
     ]);
   }
 
@@ -1484,6 +1487,40 @@ export async function loadKaveriDataset(
   salesInvoiceDocs.forEach((doc, idx) =>
     salesInvoiceByNumber.set(rawInvoices[idx].number, doc._id as mongoose.Types.ObjectId),
   );
+
+  // Back-link SalesInvoices onto their SaleOrders & SalesQuotations so Q2C pipeline never auto-spawns duplicate invoices
+  const soByName = new Map<string, RawSaleOrder>(rawSalesOrders.map((s) => [s.number, s]));
+  const orderLinkOps: any[] = [];
+  const quoteLinkOps: any[] = [];
+  rawInvoices.forEach((inv, idx) => {
+    const invId = salesInvoiceDocs[idx]._id;
+    if (inv.salesOrder) {
+      orderLinkOps.push({
+        updateOne: {
+          filter: { tenantId, "header.name": inv.salesOrder },
+          update: {
+            $addToSet: { salesInvoiceIds: invId },
+            $set: { invoiceNumber: inv.number, invoicingStatus: "invoiced" },
+          },
+        },
+      });
+      const matchingSo = soByName.get(inv.salesOrder);
+      if (matchingSo?.quote) {
+        quoteLinkOps.push({
+          updateOne: {
+            filter: { tenantId, quoteNumber: matchingSo.quote },
+            update: { $set: { convertedInvoiceId: invId } },
+          },
+        });
+      }
+    }
+  });
+  if (orderLinkOps.length > 0) {
+    await SaleOrder.bulkWrite(orderLinkOps, { ordered: false });
+  }
+  if (quoteLinkOps.length > 0) {
+    await SalesQuotation.bulkWrite(quoteLinkOps, { ordered: false });
+  }
 
   // Payment receipts (416)
   await Payment.insertMany(

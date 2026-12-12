@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { signIn } from "next-auth/react";
 import {
@@ -8,7 +9,6 @@ import {
   Building2,
   CheckCircle2,
   Compass,
-  ExternalLink,
   Loader2,
   ShieldCheck,
   Sparkles,
@@ -90,15 +90,19 @@ export function DemoIntro() {
               <span>Resets nightly · 2 AM IST</span>
             </span>
             <ThemeToggle />
-            <a
+            <Link
+              href={DEMO_COMPANY_META.deckUrl}
+              className="hidden border border-border bg-background px-3 py-1.5 font-mono text-xs font-medium text-foreground transition hover:bg-accent sm:inline-flex"
+            >
+              See the deck
+            </Link>
+            <Link
               href={DEMO_COMPANY_META.waitlistUrl}
-              target="_blank"
-              rel="noopener noreferrer"
               className="inline-flex items-center gap-1.5 bg-primary px-3 py-1.5 font-mono text-xs font-medium text-primary-foreground transition hover:opacity-90"
             >
               <Sparkles className="h-3 w-3" />
               <span>Join Waitlist</span>
-            </a>
+            </Link>
           </div>
         </div>
       </header>
@@ -184,15 +188,13 @@ export function DemoIntro() {
                 )}
               </button>
 
-              <a
+              <Link
                 href={DEMO_COMPANY_META.deckUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 px-3 py-3 text-xs font-medium text-foreground/75 underline-offset-4 transition hover:text-foreground hover:underline"
+                className="inline-flex items-center gap-1.5 px-3 py-3 text-xs font-medium text-foreground/80 underline-offset-4 transition hover:text-foreground hover:underline"
               >
                 <span>See product deck</span>
-                <ExternalLink className="h-3.5 w-3.5" />
-              </a>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
             </div>
 
             <div className="flex flex-wrap items-center gap-x-6 gap-y-2 border-t border-border pt-4 font-mono text-xs text-foreground/70">

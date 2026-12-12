@@ -28,9 +28,9 @@ export const DEMO_COMPANY_META = {
   fiscalYearNote: "FY 2024–26 (24 months · Rs 7.44 Cr FY25–26 revenue)",
   bannerText: "Demo company. Data resets nightly.",
   waitlistUrl:
-    process.env.NEXT_PUBLIC_DEMO_WAITLIST_URL || "https://aupulens.in/#waitlist",
+    process.env.NEXT_PUBLIC_DEMO_WAITLIST_URL || "/demo/waitlist",
   deckUrl:
-    process.env.NEXT_PUBLIC_DEMO_DECK_URL || "https://aupulens.in/#deck",
+    process.env.NEXT_PUBLIC_DEMO_DECK_URL || "/demo/deck",
 } as const;
 
 const WRITE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);

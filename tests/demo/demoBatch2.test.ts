@@ -34,6 +34,12 @@ describe("Demo canned AI & guided tour unit checks", () => {
     expect(
       matchCannedDemoAiPrompt("Explain the 41 unreconciled HDFC bank lines").message,
     ).toContain("HDFCN52611");
+    expect(matchCannedDemoAiPrompt("Why did profit dip in October?").message).toContain(
+      "46,18,177.89",
+    );
+    expect(matchCannedDemoAiPrompt("Explain this year's margin").message).toContain(
+      "7,28,63,394.32",
+    );
   });
 
   it("returns the exact disabled-LLM fallback message for unmatched questions", () => {

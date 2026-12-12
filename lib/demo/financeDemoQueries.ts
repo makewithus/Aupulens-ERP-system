@@ -154,27 +154,29 @@ export async function getDemoFinanceOverview(tenantId = DEMO_TENANT_ID) {
   }
 
   const nowMs = Date.now();
-  const receivableRows = openInvoices.map((inv: any) => {
-    const paid = (inv.payments || []).reduce((s: number, p: any) => s + Number(p.amount || 0), 0);
-    const outstanding = Math.max(0, round2((inv.totalAmount || 0) - paid));
-    const dueMs = new Date(inv.dueDate).getTime();
-    const overdueDays = Math.max(0, Math.floor((nowMs - dueMs) / 86_400_000));
-    const cust = inv.customerId || {};
-    return {
-      id: String(inv._id),
-      number: inv.number,
-      customerName: cust.header?.name || "Customer",
-      customerCity: cust.address_tab?.city || "",
-      gstin: cust.gstin || "",
-      email: cust.contact_details?.email || "",
-      invoiceDate: new Date(inv.invoiceDate).toISOString().slice(0, 10),
-      dueDate: new Date(inv.dueDate).toISOString().slice(0, 10),
-      totalAmount: round2(inv.totalAmount || 0),
-      outstanding,
-      overdueDays,
-      status: inv.status,
-    };
-  });
+  const receivableRows = openInvoices
+    .map((inv: any) => {
+      const paid = (inv.payments || []).reduce((s: number, p: any) => s + Number(p.amount || 0), 0);
+      const outstanding = Math.max(0, round2((inv.totalAmount || 0) - paid));
+      const dueMs = new Date(inv.dueDate).getTime();
+      const overdueDays = Math.max(0, Math.floor((nowMs - dueMs) / 86_400_000));
+      const cust = inv.customerId || {};
+      return {
+        id: String(inv._id),
+        number: inv.number,
+        customerName: cust.header?.name || "Customer",
+        customerCity: cust.address_tab?.city || "",
+        gstin: cust.gstin || "",
+        email: cust.contact_details?.email || "",
+        invoiceDate: new Date(inv.invoiceDate).toISOString().slice(0, 10),
+        dueDate: new Date(inv.dueDate).toISOString().slice(0, 10),
+        totalAmount: round2(inv.totalAmount || 0),
+        outstanding,
+        overdueDays,
+        status: inv.status,
+      };
+    })
+    .filter((row) => row.outstanding > 0.5);
 
   // Schedule III P&L grouped by AccountType statementGroup
   const GROUP_ORDER: Array<{ title: string; kind: "income" | "expense" }> = [

@@ -160,6 +160,38 @@ Reconciling these lines leaves GL cash (` + "`111100`" + ` **₹73,62,486.11**) 
       { label: "What needs my attention today?", value: "What needs my attention today?" },
     ],
   },
+  {
+    id: "october-profit-dip",
+    exact: ["why did profit dip in october?"],
+    patterns: [
+      /\b(october|dip|profit dip|seasonal|diwali|september|november|loss)\b/i,
+    ],
+    message: `**October Profitability Analysis (` + "`Kaveri Precision Industries`" + `)**
+
+- **September Revenue:** **₹91,36,304.20** (₹91.36 L) → Net Profit **+₹17,79,344.56**
+- **October Revenue:** **₹46,18,177.89** (₹46.18 L) → Net Loss **-₹8,01,364.90**
+- **Why profit dipped:** Customer dispatches dropped by **~49%** during the festive shutdown week while fixed payroll (**₹17–18 L/month**), rent, and depreciation continued unchanged.
+- **Recovery:** November billing rebounded cleanly to **₹57,47,568.60** (₹57.48 L).`,
+    actions: [
+      { label: "P&L & closing bank position", value: "Summarize FY 2025–26 P&L and closing bank position" },
+    ],
+  },
+  {
+    id: "year-margin",
+    exact: ["explain this year's margin", "explain this year’s margin"],
+    patterns: [
+      /\b(margin|gross margin|material cost|ebitda|profitability)\b/i,
+    ],
+    message: `**Margin & Cost Structure (` + "`4,317`" + ` Posted Journals)**
+
+- **Cumulative Revenue (` + "`410100`" + `):** **₹13,02,69,955.08** (₹7,43,51,808.36 in FY 2025–26 · ₹5,36,49,663.05 YTD FY 2026–27)
+- **Raw Material / COGS (` + "`510100`" + `):** **₹7,28,63,394.32** (~55.9% of revenue)
+- **Employee Benefits (` + "`520100`" + `):** **₹3,90,98,315.39** (~30.0% of revenue across 44 staff / 24 payroll runs)
+- **Net Profit Benchmark:** ~4% net operating margin across FY 2025–26 after manufacturing overheads, power, freight, and depreciation.`,
+    actions: [
+      { label: "Why did profit dip in October?", value: "Why did profit dip in October?" },
+    ],
+  },
 ];
 
 export function matchCannedDemoAiPrompt(prompt: string): CannedAiMatchResult {

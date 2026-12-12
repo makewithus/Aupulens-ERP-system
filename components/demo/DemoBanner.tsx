@@ -1,10 +1,19 @@
 "use client";
 
 import React from "react";
+import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
 import { Sparkles, ExternalLink, RotateCcw } from "lucide-react";
 import { DEMO_COMPANY_META, isDemoMode } from "@/lib/demo/config";
 
+function isExternalHref(href: string): boolean {
+  return /^https?:\/\//i.test(href);
+}
+
 export function DemoBanner() {
+  const router = useRouter();
+  const pathname = usePathname();
+
   if (!isDemoMode()) return null;
 
   const handleReplayTour = () => {
@@ -16,9 +25,9 @@ export function DemoBanner() {
       } catch {
         // Ignore storage errors
       }
-      if (!window.location.pathname.startsWith("/finance")) {
-        window.location.href = "/finance?tour=1";
-      }
+    }
+    if (pathname !== "/finance") {
+      router.push("/finance?tour=1");
     }
   };
 
@@ -49,25 +58,44 @@ export function DemoBanner() {
           <span>Guided Tour</span>
         </button>
 
-        <a
-          href={DEMO_COMPANY_META.deckUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="inline-flex items-center gap-1 px-1.5 py-1 text-[11px] font-medium text-foreground/80 underline-offset-4 transition hover:text-foreground hover:underline"
-        >
-          <span>See the deck</span>
-          <ExternalLink className="h-3 w-3" />
-        </a>
+        {isExternalHref(DEMO_COMPANY_META.deckUrl) ? (
+          <a
+            href={DEMO_COMPANY_META.deckUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1 px-1.5 py-1 text-[11px] font-medium text-foreground/80 underline-offset-4 transition hover:text-foreground hover:underline"
+          >
+            <span>See the deck</span>
+            <ExternalLink className="h-3 w-3" />
+          </a>
+        ) : (
+          <Link
+            href={DEMO_COMPANY_META.deckUrl}
+            className="inline-flex items-center gap-1 px-1.5 py-1 text-[11px] font-medium text-foreground/80 underline-offset-4 transition hover:text-foreground hover:underline"
+          >
+            <span>See the deck</span>
+          </Link>
+        )}
 
-        <a
-          href={DEMO_COMPANY_META.waitlistUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="inline-flex items-center gap-1.5 bg-primary px-3 py-1 text-[11px] font-medium text-primary-foreground transition hover:opacity-90"
-        >
-          <Sparkles className="h-3 w-3" />
-          <span>Join the waitlist</span>
-        </a>
+        {isExternalHref(DEMO_COMPANY_META.waitlistUrl) ? (
+          <a
+            href={DEMO_COMPANY_META.waitlistUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1.5 bg-primary px-3 py-1 text-[11px] font-medium text-primary-foreground transition hover:opacity-90"
+          >
+            <Sparkles className="h-3 w-3" />
+            <span>Join the waitlist</span>
+          </a>
+        ) : (
+          <Link
+            href={DEMO_COMPANY_META.waitlistUrl}
+            className="inline-flex items-center gap-1.5 bg-primary px-3 py-1 text-[11px] font-medium text-primary-foreground transition hover:opacity-90"
+          >
+            <Sparkles className="h-3 w-3" />
+            <span>Join the waitlist</span>
+          </Link>
+        )}
       </div>
     </div>
   );

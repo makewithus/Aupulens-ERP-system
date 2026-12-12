@@ -6,6 +6,7 @@ import { computeInvoiceTotals } from "@/lib/sales/invoiceMath";
 import { generateQuoteNumber } from "@/lib/sales/quoteNumbering";
 import { generateSaleOrderNumber } from "@/lib/sales/saleOrderNumbering";
 import { convertQuoteToInvoice, QuoteInvoiceError } from "@/lib/sales/quoteInvoice";
+import { isDemoMode } from "@/lib/demo/config";
 import {
   DOCUMENT_STATUS,
   Q2C_STATUS,
@@ -119,7 +120,7 @@ export async function listDeals(tenantId: string, userId?: string) {
       .lean(),
   ]);
 
-  if (userId) {
+  if (userId && !isDemoMode()) {
     for (const o of orders) {
       if (!INVOICE_STAGES.includes(o.q2cStatus) || effectiveInvoice(o)) continue;
       try {

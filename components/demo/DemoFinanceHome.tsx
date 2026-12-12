@@ -343,6 +343,69 @@ export function DemoFinanceHome() {
               </CardContent>
             </Card>
           </div>
+
+          <div className="grid grid-cols-1 gap-6 pb-16 lg:grid-cols-3">
+            <Card className="lg:col-span-2">
+              <CardHeader className="border-b pb-4">
+                <CardTitle className="flex items-center justify-between text-base font-bold">
+                  <span>Books Health &amp; Close Readiness</span>
+                  <Badge variant="outline" className="border-positive/40 text-positive font-mono text-[11px]">
+                    Trial Balance Balanced · ₹0.00 Variance
+                  </Badge>
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="grid grid-cols-2 gap-4 p-4 sm:grid-cols-4 font-mono">
+                <div className="border border-border bg-background p-3">
+                  <p className="text-[11px] text-muted-foreground">POSTED JOURNALS</p>
+                  <p className="mt-1 text-base font-semibold">4,317</p>
+                  <p className="text-[11px] text-muted-foreground">53 Schedule III COA</p>
+                </div>
+                <div className="border border-border bg-background p-3">
+                  <p className="text-[11px] text-muted-foreground">UNRECONCILED BANK</p>
+                  <p className="mt-1 text-base font-semibold">{data.bankActivity.openCount} lines</p>
+                  <p className="text-[11px] text-muted-foreground">{data.bankActivity.matchedCount} auto-match ready</p>
+                </div>
+                <div className="border border-border bg-background p-3">
+                  <p className="text-[11px] text-muted-foreground">PRODUCTION / BOMs</p>
+                  <p className="mt-1 text-base font-semibold">361 MOs</p>
+                  <p className="text-[11px] text-muted-foreground">12 BOMs · 2 warehouses</p>
+                </div>
+                <div className="border border-border bg-background p-3">
+                  <p className="text-[11px] text-muted-foreground">PAYROLL &amp; CRM</p>
+                  <p className="mt-1 text-base font-semibold">24 Runs</p>
+                  <p className="text-[11px] text-muted-foreground">44 staff · 311 leads</p>
+                </div>
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardHeader className="border-b pb-4">
+                <CardTitle className="text-base font-bold">Explore Connected Modules</CardTitle>
+                <p className="mt-0.5 text-xs text-muted-foreground">
+                  Every screen below reads the same live Kaveri database
+                </p>
+              </CardHeader>
+              <CardContent className="flex flex-wrap gap-2 p-4 font-mono">
+                {[
+                  { label: "Sales Invoices", href: "/sales/invoices" },
+                  { label: "Sales Orders", href: "/sales/sales-orders" },
+                  { label: "Inventory Stock", href: "/inventory/dashboard" },
+                  { label: "Manufacturing MOs", href: "/manufacturing/dashboard" },
+                  { label: "HR Payroll", href: "/hr/payroll" },
+                  { label: "CRM Pipeline", href: "/crm/pipeline" },
+                  { label: "Projects", href: "/projects" },
+                ].map((m) => (
+                  <Link
+                    key={m.href}
+                    href={m.href}
+                    className="border border-border bg-background px-2.5 py-1.5 text-xs font-medium text-foreground transition hover:bg-accent"
+                  >
+                    {m.label}
+                  </Link>
+                ))}
+              </CardContent>
+            </Card>
+          </div>
         </>
       )}
     </div>

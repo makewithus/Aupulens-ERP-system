@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
   ArrowLeft,
@@ -23,6 +24,7 @@ export interface DemoTourStop {
   description: string;
   route: string;
   ctaLabel: string;
+  quickLinks?: ReadonlyArray<{ label: string; href: string }>;
 }
 
 export const DEMO_TOUR_STOPS: readonly DemoTourStop[] = [
@@ -40,25 +42,26 @@ export const DEMO_TOUR_STOPS: readonly DemoTourStop[] = [
     stepNumber: 2,
     title: "Vendor Bill 3-Way Match & GST",
     description:
-      "Inspect Sri Lakshmi Castings' latest invoice (SRI-4704) matched automatically against PO/2026-27/0113, GRN, HSN, and 9%+9% GST.",
+      "Run sample AI bill extraction for Sri Lakshmi Castings (SRI-4704) matched automatically against PO/2026-27/0113, GRN, HSN, and 9%+9% GST.",
     route: "/finance/demo/bill/sri-lakshmi",
     ctaLabel: "Inspect Bill Match",
   },
   {
     id: "ar-followup",
     stepNumber: 3,
-    title: "Overdue Receivables Queue",
+    title: "Overdue AR & Sales to Cash",
     description:
-      "Inspect Kalinga Mining Equipment (>90 days overdue) and Nilgiri Pumps among 34 live open customer invoices.",
+      "Inspect Kalinga Mining Equipment (>90 days overdue) among 34 live open customer invoices, or jump to Sales Invoices to raise a new GST invoice.",
     route: "/finance/demo/receivables",
     ctaLabel: "View Open AR",
+    quickLinks: [{ label: "Sales Invoices →", href: "/sales/invoices" }],
   },
   {
     id: "approve-payment",
     stepNumber: 4,
     title: "Approve Held Vendor Payment",
     description:
-      "₹4,80,000 to Coimbatore Heat Treaters LLP (VEN-023) is held by policy (first payment > ₹1 L to a new vendor). Release it live.",
+      "₹4,80,000 to Coimbatore Heat Treaters LLP (VEN-023) is held by policy (first payment > ₹1 L to a new vendor). Release it live below.",
     route: "/finance",
     ctaLabel: "Jump to Payment Hold",
   },
@@ -74,16 +77,25 @@ export const DEMO_TOUR_STOPS: readonly DemoTourStop[] = [
   {
     id: "pnl-drill",
     stepNumber: 6,
-    title: "Schedule III P&L Drill-Down",
+    title: "Schedule III P&L & Full ERP",
     description:
-      "Explore revenue and expenses grouped directly into Indian Schedule III P&L headings — click any row to view posted journals.",
+      "Drill any Schedule III P&L line into posted journals — or explore Inventory (361 MOs), Payroll (24 runs), and CRM Pipeline on the same ledger.",
     route: "/finance/demo/pnl",
     ctaLabel: "Open Schedule III P&L",
+    quickLinks: [
+      { label: "Inventory", href: "/inventory/dashboard" },
+      { label: "Payroll", href: "/hr/payroll" },
+      { label: "CRM", href: "/crm/pipeline" },
+    ],
   },
 ] as const;
 
 const STEP_STORAGE_KEY = "aupulens_demo_tour_step";
 const DISMISS_STORAGE_KEY = "aupulens_demo_tour_dismissed";
+
+function isExternalHref(href: string): boolean {
+  return /^https?:\/\//i.test(href);
+}
 
 export function DemoTour() {
   const router = useRouter();
@@ -105,7 +117,15 @@ export function DemoTour() {
       }
       const savedDismiss = window.localStorage.getItem(DISMISS_STORAGE_KEY) === "true";
       const hasTourQuery = window.location.search.includes("tour=1");
-      setDismissed(hasTourQuery ? false : savedDismiss);
+      if (hasTourQuery) {
+        setStep(0);
+        setDismissed(false);
+        setMinimized(false);
+        window.localStorage.setItem(STEP_STORAGE_KEY, "0");
+        window.localStorage.setItem(DISMISS_STORAGE_KEY, "false");
+      } else {
+        setDismissed(savedDismiss);
+      }
     } catch {
       // Ignore storage failures
     }
@@ -116,16 +136,25 @@ export function DemoTour() {
       setStep(next);
       setDismissed(false);
       setMinimized(false);
+      setActionNotice(null);
+      try {
+        window.localStorage.setItem(STEP_STORAGE_KEY, String(next));
+        window.localStorage.setItem(DISMISS_STORAGE_KEY, "false");
+      } catch {
+        // Ignore storage error
+      }
     };
     window.addEventListener("aupulens:demo-tour-open", onOpen);
     return () => window.removeEventListener("aupulens:demo-tour-open", onOpen);
-  }, []);
+  }, [pathname]);
 
   if (!isDemoMode() || !mounted) return null;
 
   const updateStep = (nextStep: number, navigateToRoute = false) => {
     const clamped = Math.max(0, Math.min(DEMO_TOUR_STOPS.length, nextStep));
     setStep(clamped);
+    setDismissed(false);
+    setMinimized(false);
     setActionNotice(null);
     try {
       window.localStorage.setItem(STEP_STORAGE_KEY, String(clamped));
@@ -137,6 +166,11 @@ export function DemoTour() {
       const target = DEMO_TOUR_STOPS[clamped].route;
       if (pathname !== target) router.push(target);
     }
+  };
+
+  const handleResumeTour = () => {
+    const targetStep = step >= DEMO_TOUR_STOPS.length ? 0 : step;
+    updateStep(targetStep, true);
   };
 
   const handleDismiss = () => {
@@ -173,22 +207,30 @@ export function DemoTour() {
     }
   };
 
+  const offsetStyle = { right: "calc(var(--ai-sidebar-w, 0px) + 1rem)" };
+
   if (dismissed) {
+    const activeStopLabel =
+      step < DEMO_TOUR_STOPS.length ? `${step + 1}/${DEMO_TOUR_STOPS.length}` : "Restart";
     return (
       <button
         type="button"
-        onClick={() => updateStep(step, false)}
-        className="fixed bottom-4 right-4 z-50 inline-flex items-center gap-2 border border-border bg-card px-3.5 py-2 font-mono text-xs font-medium text-foreground shadow-2xl transition hover:bg-accent"
+        onClick={handleResumeTour}
+        style={offsetStyle}
+        className="fixed bottom-4 z-50 inline-flex items-center gap-2 border border-border bg-primary px-3.5 py-2 font-mono text-xs font-medium text-primary-foreground shadow-2xl transition hover:opacity-90"
       >
-        <Compass className="h-3.5 w-3.5 text-info" />
-        <span>Resume Tour</span>
+        <Compass className="h-3.5 w-3.5" />
+        <span>Resume Tour ({activeStopLabel})</span>
       </button>
     );
   }
 
   if (minimized) {
     return (
-      <div className="fixed bottom-4 right-4 z-50 flex items-center gap-2 border border-border bg-card px-3.5 py-2 font-mono text-xs font-medium text-foreground shadow-2xl">
+      <div
+        style={offsetStyle}
+        className="fixed bottom-4 z-50 flex items-center gap-2 border border-border bg-card px-3.5 py-2 font-mono text-xs font-medium text-foreground shadow-2xl"
+      >
         <Compass className="h-3.5 w-3.5 text-info" />
         <button type="button" onClick={() => setMinimized(false)} className="hover:underline">
           {step < DEMO_TOUR_STOPS.length
@@ -213,7 +255,8 @@ export function DemoTour() {
   return (
     <aside
       aria-label="Guided finance demo tour"
-      className="fixed bottom-4 right-4 z-50 w-[370px] max-w-[calc(100vw-2rem)] border border-border bg-card p-4 text-card-foreground shadow-2xl"
+      style={offsetStyle}
+      className="fixed bottom-4 z-50 w-[370px] max-w-[calc(100vw-2rem)] border border-border bg-card p-4 text-card-foreground shadow-2xl"
     >
       <div className="flex items-center justify-between gap-2 border-b border-border pb-2.5">
         <div className="flex items-center gap-2">
@@ -253,13 +296,29 @@ export function DemoTour() {
             </p>
           </div>
 
+          {current.quickLinks && current.quickLinks.length > 0 && (
+            <div className="flex flex-wrap gap-1.5 font-mono">
+              {current.quickLinks.map((ql) => (
+                <Link
+                  key={ql.href}
+                  href={ql.href}
+                  className="border border-border bg-background px-2 py-1 text-[11px] font-medium text-foreground/85 transition hover:bg-accent hover:text-foreground"
+                >
+                  {ql.label}
+                </Link>
+              ))}
+            </div>
+          )}
+
           {current.id === "approve-payment" && (
             <div className="border border-border bg-background p-3">
               <div className="flex items-center justify-between gap-2 font-mono text-xs">
-                <span className="font-medium text-foreground">
-                  VEN-023 · ₹4,80,000
-                </span>
-                <span className={`text-[11px] font-medium uppercase ${approvedVen023 ? "text-positive" : "text-warning"}`}>
+                <span className="font-medium text-foreground">VEN-023 · ₹4,80,000</span>
+                <span
+                  className={`text-[11px] font-medium uppercase ${
+                    approvedVen023 ? "text-positive" : "text-warning"
+                  }`}
+                >
                   {approvedVen023 ? "Approved" : "Held"}
                 </span>
               </div>
@@ -287,9 +346,7 @@ export function DemoTour() {
           )}
 
           {actionNotice && (
-            <p className="font-mono text-xs font-medium text-positive">
-              {actionNotice}
-            </p>
+            <p className="font-mono text-xs font-medium text-positive">{actionNotice}</p>
           )}
 
           <div className="flex items-center justify-between gap-2 pt-1 font-mono">
@@ -332,24 +389,44 @@ export function DemoTour() {
             exploring Sales, Inventory, Manufacturing, Payroll, or ask the curated AI Assistant.
           </p>
           <div className="flex flex-wrap gap-2 font-mono">
-            <a
-              href={DEMO_COMPANY_META.waitlistUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex flex-1 items-center justify-center gap-1.5 bg-primary px-3 py-2 text-xs font-medium text-primary-foreground transition hover:opacity-90"
-            >
-              <Sparkles className="h-3.5 w-3.5" />
-              <span>Join the waitlist</span>
-            </a>
-            <a
-              href={DEMO_COMPANY_META.deckUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center justify-center gap-1 border border-border bg-background px-3 py-2 text-xs font-medium text-foreground transition hover:bg-accent"
-            >
-              <span>Deck</span>
-              <ExternalLink className="h-3 w-3" />
-            </a>
+            {isExternalHref(DEMO_COMPANY_META.waitlistUrl) ? (
+              <a
+                href={DEMO_COMPANY_META.waitlistUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex flex-1 items-center justify-center gap-1.5 bg-primary px-3 py-2 text-xs font-medium text-primary-foreground transition hover:opacity-90"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                <span>Join the waitlist</span>
+              </a>
+            ) : (
+              <Link
+                href={DEMO_COMPANY_META.waitlistUrl}
+                className="inline-flex flex-1 items-center justify-center gap-1.5 bg-primary px-3 py-2 text-xs font-medium text-primary-foreground transition hover:opacity-90"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                <span>Join the waitlist</span>
+              </Link>
+            )}
+
+            {isExternalHref(DEMO_COMPANY_META.deckUrl) ? (
+              <a
+                href={DEMO_COMPANY_META.deckUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center justify-center gap-1 border border-border bg-background px-3 py-2 text-xs font-medium text-foreground transition hover:bg-accent"
+              >
+                <span>Deck</span>
+                <ExternalLink className="h-3 w-3" />
+              </a>
+            ) : (
+              <Link
+                href={DEMO_COMPANY_META.deckUrl}
+                className="inline-flex items-center justify-center gap-1 border border-border bg-background px-3 py-2 text-xs font-medium text-foreground transition hover:bg-accent"
+              >
+                <span>See the deck</span>
+              </Link>
+            )}
           </div>
           <div className="flex items-center justify-between pt-1 font-mono">
             <button
@@ -373,4 +450,3 @@ export function DemoTour() {
     </aside>
   );
 }
-

@@ -9,7 +9,8 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { ArrowLeft, ArrowRight, CheckCircle2, FileCheck2, ShieldCheck } from "lucide-react";
+import { ArrowLeft, ArrowRight, CheckCircle2, FileCheck2, Loader2, ShieldCheck, Sparkles } from "lucide-react";
+import { toast } from "sonner";
 import { formatInrExact } from "@/components/demo/demoFormat";
 
 interface SriLakshmiBillData {
@@ -32,6 +33,41 @@ interface SriLakshmiBillData {
 export default function DemoBillDetailPage() {
   const [bill, setBill] = useState<SriLakshmiBillData | null>(null);
   const [loading, setLoading] = useState(true);
+  const [extracting, setExtracting] = useState(false);
+  const [extractedPreview, setExtractedPreview] = useState<{
+    confidence?: number;
+    notes?: string;
+    invoiceNumber?: string;
+    totalAmount?: number;
+  } | null>(null);
+
+  const handleSimulateUpload = async () => {
+    if (extracting) return;
+    setExtracting(true);
+    try {
+      const form = new FormData();
+      form.append(
+        "file",
+        new File(["Sri Lakshmi Castings Bill SRI-4704"], "SriLakshmi_SRI-4704.pdf", {
+          type: "application/pdf",
+        }),
+      );
+      form.append("docType", "vendor_bill");
+      const res = await fetch("/api/document-intelligence/extract", {
+        method: "POST",
+        body: form,
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.message || json.error || "Extraction failed");
+      const extracted = json.data?.extraction || json.data || json;
+      setExtractedPreview(extracted);
+      toast.success("Sample bill SRI-4704 extracted & 3-way matched (97% confidence).");
+    } catch (err: any) {
+      toast.error(err?.message || "Sample bill extraction failed");
+    } finally {
+      setExtracting(false);
+    }
+  };
 
   useEffect(() => {
     let active = true;
@@ -70,6 +106,19 @@ export default function DemoBillDetailPage() {
                   Finance Home
                 </Link>
               </Button>
+              <Button size="sm" variant="outline" onClick={handleSimulateUpload} disabled={extracting}>
+                {extracting ? (
+                  <>
+                    <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+                    <span>Reading Sample Bill...</span>
+                  </>
+                ) : (
+                  <>
+                    <Sparkles className="mr-1.5 h-4 w-4 text-info" />
+                    <span>Upload Sample Bill (AI)</span>
+                  </>
+                )}
+              </Button>
               <Button asChild size="sm">
                 <Link href="/finance/demo/receivables">
                   Next: Overdue AR
@@ -79,6 +128,20 @@ export default function DemoBillDetailPage() {
             </>
           }
         />
+
+        {extractedPreview && (
+          <Card className="border-positive/40">
+            <CardContent className="flex flex-wrap items-center justify-between gap-3 p-4 text-xs font-mono">
+              <div className="flex items-center gap-2 text-positive">
+                <CheckCircle2 className="h-4 w-4 shrink-0" />
+                <span>
+                  AI Extraction Simulated ({Math.round((extractedPreview.confidence || 0.97) * 100)}% confidence) · Ref {extractedPreview.invoiceNumber || "SRI-4704"} · {formatInrExact(extractedPreview.totalAmount || 136940.89)}
+                </span>
+              </div>
+              <span className="text-muted-foreground">{extractedPreview.notes}</span>
+            </CardContent>
+          </Card>
+        )}
 
         {loading ? (
           <Skeleton className="h-72 w-full rounded-xl" />
