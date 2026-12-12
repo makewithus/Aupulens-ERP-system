@@ -3,6 +3,7 @@ import { auth } from "@/auth";
 import dbConnect from "@/lib/db";
 import "@/models/crm/Notification";
 import { dispatchEvent } from "@/lib/studio/dispatch";
+import { withWorkflowDeprecationHeaders } from "@/lib/workflows/http";
 
 // POST /api/studio/dispatch — emit an event so matching enabled event-workflows
 // run. Body: { eventKey, payload }. Authed (tenant-scoped); other server code
@@ -18,5 +19,5 @@ export async function POST(req: NextRequest) {
 
   await dbConnect();
   const result = await dispatchEvent(session.user.tenantId, eventKey, payload);
-  return NextResponse.json({ success: true, data: result });
+  return withWorkflowDeprecationHeaders(NextResponse.json({ success: true, data: result }));
 }

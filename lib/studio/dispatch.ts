@@ -8,31 +8,16 @@
  * failures are recorded on the WorkflowRun, not thrown back to the caller.
  */
 
-import Workflow from "@/models/studio/Workflow";
-import { WORKFLOW_TRIGGER_TYPE } from "@/lib/studio/catalog";
-import { runWorkflow } from "@/lib/studio/actions";
+import { dispatchWorkflowEvent } from "@/lib/workflows/engine";
 
+/**
+ * PLT-09 (CM03 pp. 10, 34): Legacy Studio event dispatcher retired onto the unified workflow engine.
+ */
 export async function dispatchEvent(
   tenantId: string,
   eventKey: string,
   payload: Record<string, unknown>,
 ): Promise<{ matched: number; ran: number }> {
-  const workflows = await Workflow.find({
-    tenantId,
-    triggerType: WORKFLOW_TRIGGER_TYPE.EVENT,
-    eventKey,
-    enabled: true,
-  });
-
-  let ran = 0;
-  for (const wf of workflows) {
-    try {
-      await runWorkflow(wf, payload, { trigger: `event:${eventKey}` });
-      ran += 1;
-    } catch {
-      // runWorkflow already records failures on the run; swallow so one bad
-      // workflow can't break the emitting operation or the sibling workflows.
-    }
-  }
-  return { matched: workflows.length, ran };
+  const res = await dispatchWorkflowEvent(tenantId, eventKey, payload);
+  return { matched: res.matched, ran: res.ran };
 }

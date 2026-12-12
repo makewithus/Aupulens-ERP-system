@@ -152,7 +152,7 @@ export default function VisualWorkflowBuilder() {
       const res = await fetch("/api/crm/automations", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...compiled.rule, enabled: false }),
+        body: JSON.stringify({ ...compiled.rule, source: "crm_builder", enabled: false }),
       });
       const json = await res.json();
       if (res.ok && json.success !== false) {

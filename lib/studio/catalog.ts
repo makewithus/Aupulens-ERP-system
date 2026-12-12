@@ -103,9 +103,30 @@ export function getActionSpec(type: string): ActionSpec | undefined {
   return ACTION_SPECS.find((a) => a.type === type);
 }
 
-/** Validate a step's params against its spec. Returns an error string or null. */
-export function validateStep(step: { type: string; params?: Record<string, unknown> }): string | null {
-  const spec = getActionSpec(step.type);
+/** Validate a step's params against its spec (or unified P5 step union). Returns an error string or null. */
+export function validateStep(step: {
+  type?: string;
+  params?: Record<string, unknown>;
+  kind?: string;
+  action?: string;
+  policyKey?: string;
+  agentId?: string;
+  until?: unknown;
+}): string | null {
+  if (step.kind === "approval") {
+    return String(step.policyKey ?? step.params?.policyKey ?? "").trim() ? null : 'Approval step requires "policyKey"';
+  }
+  if (step.kind === "agent") {
+    return String(step.agentId ?? step.params?.agentId ?? "").trim() ? null : 'Agent step requires "agentId"';
+  }
+  if (step.kind === "wait") {
+    const ev = typeof step.until === "string" ? step.until : (step.until as any)?.event;
+    return String(ev ?? "").trim() ? null : 'Wait step requires "until.event"';
+  }
+  if (step.kind === "action") {
+    return String(step.action ?? step.type ?? "").trim() ? null : 'Action step requires "action"';
+  }
+  const spec = getActionSpec(String(step.type ?? ""));
   if (!spec) return `Unknown action type "${step.type}"`;
   for (const p of spec.params) {
     if (p.required) {

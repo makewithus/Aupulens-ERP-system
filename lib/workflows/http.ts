@@ -57,3 +57,10 @@ export function workflowErrorResponse(err: unknown): NextResponse {
   );
 }
 
+export function withWorkflowDeprecationHeaders(res: NextResponse, workflowId?: string): NextResponse {
+  res.headers.set("Deprecation", "true");
+  const target = workflowId ? `/api/v2/workflows/${encodeURIComponent(workflowId)}` : "/api/v2/workflows";
+  res.headers.set("Link", `<${target}>; rel="successor-version"`);
+  return res;
+}
+

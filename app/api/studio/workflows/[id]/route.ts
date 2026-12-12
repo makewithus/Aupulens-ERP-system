@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import dbConnect from "@/lib/db";
-import Workflow from "@/models/studio/Workflow";
+import Workflow, { WORKFLOW_STATUS } from "@/models/studio/Workflow";
 import WorkflowRun from "@/models/studio/WorkflowRun";
 import { WORKFLOW_TRIGGER_TYPE, validateStep } from "@/lib/studio/catalog";
+import { withWorkflowDeprecationHeaders } from "@/lib/workflows/http";
 
 export async function GET(_req: NextRequest, props: { params: Promise<{ id: string }> }) {
   const { id } = await props.params;
@@ -12,7 +13,7 @@ export async function GET(_req: NextRequest, props: { params: Promise<{ id: stri
   await dbConnect();
   const wf = await Workflow.findOne({ _id: id, tenantId: session.user.tenantId }).lean();
   if (!wf) return NextResponse.json({ success: false }, { status: 404 });
-  return NextResponse.json({ success: true, data: wf });
+  return withWorkflowDeprecationHeaders(NextResponse.json({ success: true, data: wf }), id);
 }
 
 // PATCH — update definition. Any change to the definition bumps `version`
@@ -34,6 +35,7 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ id: str
   if (body.triggerType) {
     wf.triggerType = body.triggerType === WORKFLOW_TRIGGER_TYPE.EVENT ? WORKFLOW_TRIGGER_TYPE.EVENT : WORKFLOW_TRIGGER_TYPE.MANUAL;
     wf.eventKey = wf.triggerType === WORKFLOW_TRIGGER_TYPE.EVENT ? String(body.eventKey || "").trim() : undefined;
+    wf.trigger = wf.triggerType === WORKFLOW_TRIGGER_TYPE.EVENT && wf.eventKey ? { event: wf.eventKey } : { manual: true };
     definitionChanged = true;
   }
   if (Array.isArray(body.conditions)) { wf.conditions = body.conditions; definitionChanged = true; }
@@ -46,11 +48,14 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ id: str
     definitionChanged = true;
   }
   // enabled toggle is not a definition change.
-  if (typeof body.enabled === "boolean") wf.enabled = body.enabled;
+  if (typeof body.enabled === "boolean") {
+    wf.enabled = body.enabled;
+    wf.status = body.enabled ? WORKFLOW_STATUS.LIVE : WORKFLOW_STATUS.PAUSED;
+  }
 
   if (definitionChanged) wf.version += 1;
   await wf.save();
-  return NextResponse.json({ success: true, data: wf });
+  return withWorkflowDeprecationHeaders(NextResponse.json({ success: true, data: wf }), id);
 }
 
 export async function DELETE(_req: NextRequest, props: { params: Promise<{ id: string }> }) {
@@ -62,5 +67,5 @@ export async function DELETE(_req: NextRequest, props: { params: Promise<{ id: s
   if (!wf) return NextResponse.json({ success: false }, { status: 404 });
   await WorkflowRun.deleteMany({ tenantId: session.user.tenantId, workflowId: wf._id });
   await wf.deleteOne();
-  return NextResponse.json({ success: true });
+  return withWorkflowDeprecationHeaders(NextResponse.json({ success: true }), id);
 }
