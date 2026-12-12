@@ -80,7 +80,13 @@ export function DemoIntro() {
       <header className="border-b border-border bg-card">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3 sm:px-6">
           <div className="flex items-center gap-3 min-w-0">
-            <Logo width={104} height={28} priority />
+            <Link
+              href="/"
+              aria-label="Aupulens demo home"
+              className="flex shrink-0 items-center transition hover:opacity-80"
+            >
+              <Logo width={104} height={28} priority />
+            </Link>
             <span className="hidden h-4 w-px bg-border sm:inline-block" aria-hidden="true" />
             <span className="hidden truncate font-mono text-xs text-foreground/70 sm:inline-block">
               {DEMO_COMPANY_META.name} · GSTIN {DEMO_COMPANY_META.gstin}

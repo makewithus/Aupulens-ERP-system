@@ -142,8 +142,14 @@ export default function DemoDeckPage() {
       <header className="border-b border-border bg-card">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3 sm:px-6">
           <div className="flex items-center gap-3">
-            <Logo width={104} height={28} priority />
-            <span className="hidden h-4 w-px bg-border sm:inline-block" />
+            <Link
+              href="/"
+              aria-label="Aupulens demo home"
+              className="flex shrink-0 items-center transition hover:opacity-80"
+            >
+              <Logo width={104} height={28} priority />
+            </Link>
+            <span className="hidden h-4 w-px bg-border sm:inline-block" aria-hidden="true" />
             <span className="hidden font-mono text-xs text-foreground/70 sm:inline-block">
               Product &amp; Finance Architecture Deck
             </span>
