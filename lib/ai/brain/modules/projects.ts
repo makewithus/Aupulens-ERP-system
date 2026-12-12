@@ -4,6 +4,8 @@ import User from "@/models/auth/User";
 import AdminTask from "@/models/admin/Task";
 import { TASK_STATUS_VALUES } from "@/lib/constants/statuses";
 import { assertProjectWriteAllowed, projectUpdatePlan, CommandActionError } from "@/lib/ai/commandActions";
+import { escapeRegex } from "@/lib/ai/erpQuery";
+import { businessDate } from "@/lib/accounting/reportDate";
 import { lookupTool } from "../lookup";
 import { text, readResult, REF_NOTE, isStepRef, type BrainModule } from "../tools";
 
@@ -374,6 +376,39 @@ export const projects: BrainModule = {
         };
 
         return readResult("project_summary", [row]);
+      },
+    },
+    // PLT-11 (CM03 p. 15): one project's status with its task counts.
+    get_project_status: {
+      spec: {
+        name: "get_project_status",
+        description: "Status of one project by name or projectId: status, priority, progress %, start and due dates, whether it is overdue, and its task counts (open, done, overdue).",
+        parameters: { type: "object", properties: { project: text("Project name"), projectId: text("Project id") }, additionalProperties: false },
+      },
+      async run(args, scope) {
+        const filter: Record<string, unknown> = { tenantId: scope.tenantId };
+        if (args.projectId) {
+          if (!mongoose.isValidObjectId(args.projectId)) return { error: "projectId must be an id from an earlier lookup." };
+          filter._id = args.projectId;
+        } else if (args.project) filter.name = { $regex: escapeRegex(String(args.project).slice(0, 100)), $options: "i" };
+        else return { error: "Which project? Give its name." };
+        const found = await Project.find(filter).select("name status priority progress startDate dueDate").limit(5).maxTimeMS(5000).lean<any[]>();
+        const now = new Date();
+        const rows = await Promise.all(found.map(async (p) => {
+          const tasks = { tenantId: scope.tenantId, project: p._id };
+          const [openTasks, doneTasks, overdueTasks] = await Promise.all([
+            AdminTask.countDocuments({ ...tasks, status: { $ne: "done" } }),
+            AdminTask.countDocuments({ ...tasks, status: "done" }),
+            AdminTask.countDocuments({ ...tasks, status: { $ne: "done" }, dueDate: { $ne: null, $lt: now } }),
+          ]);
+          return {
+            id: String(p._id), name: p.name, status: p.status, priority: p.priority, progress: p.progress ?? 0,
+            startDate: businessDate(p.startDate), dueDate: businessDate(p.dueDate),
+            overdue: Boolean(p.dueDate && p.dueDate < now && !["completed", "cancelled"].includes(p.status)),
+            openTasks, doneTasks, overdueTasks,
+          };
+        }));
+        return readResult("project_status", rows);
       },
     },
   },

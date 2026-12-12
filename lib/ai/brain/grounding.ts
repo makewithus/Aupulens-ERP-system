@@ -71,6 +71,13 @@ function derivedMoney(reads: Work) {
   return [...headline, ...averages, ...headline.flatMap((a, i) => headline.slice(i + 1).flatMap((b) => [a + b, a - b, b - a]))];
 }
 
+/**
+ * PLT-11 figure check (CM03 p. 15): a turn that used an Aupulens module tool must take every number it states
+ * from the results (or the user/conversation, or a total/difference of them), counts and quantities included.
+ * shortcut: older lookup tools keep the money-only check below; widen the set as their replies are pinned in tests.
+ */
+export const FIGURE_CHECKED_TOOLS = new Set(["get_stock", "get_open_orders", "get_party_360", "get_employee", "get_project_status", "search_index"]);
+
 /** INV-0042, PO/2026/0001, QUO-000001: a document number is a record, so it must come from somewhere. */
 const RECORD_NUMBER = /\b(?!(?:JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC|FY)\b)[A-Z]{2,5}[-/]\d[\w/-]*/g;
 
@@ -86,7 +93,10 @@ export function lookupReplyGrounded(reply: string, work: Work, sources: string[]
   const lower = text.toLowerCase();
   if ([...reply.matchAll(RECORD_NUMBER)].some(([number]) => !lower.includes(number.toLowerCase()))) return false;
   const known = allOf(text);
-  const unknown = figures(reply).money.filter((n) => !near(n, known));
+  const { money, plain } = figures(reply);
+  // Small numbers stay allowed: they are too often prose ("2 of them", "3 steps"), as in hasUnsourcedFigures.
+  const checked = reads.some((r) => FIGURE_CHECKED_TOOLS.has(r.tool)) ? [...money, ...plain.filter((n) => n >= 10)] : money;
+  const unknown = checked.filter((n) => !near(n, known));
   if (!unknown.length) return true;
   // Tighter than `near`: with this many combinations a wide margin would let almost any figure through.
   const derived = derivedMoney(reads);

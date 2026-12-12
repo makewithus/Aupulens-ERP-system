@@ -249,23 +249,25 @@ describe("AI brain read tools", () => {
 describe("AI brain module permissions", () => {
   it("offers each role only the tools of modules it may use", async () => {
     const { toolSpecsFor } = await import("@/lib/ai/brain/catalogue");
-    const all = ["create_account", "create_contact", "create_customer", "create_invoice", "create_lead", "create_opportunity", "create_quote", "create_sales_order", "create_task", "crm_lookup", "erp_query", "get_customer", "pipeline_summary", "sales_lookup", "remove_lead", "search", "update_customer", "update_lead", "update_lead_status"];
+    // PLT-11: the Aupulens cross-module tools are ungated and filter their own rows by module.
+    const sharedTools = ["get_open_orders", "get_party_360", "search", "search_index"];
+    const all = ["convert_quote_to_order", "create_account", "create_contact", "create_customer", "create_invoice", "create_lead", "create_opportunity", "create_quote", "create_sales_order", "create_task", "crm_lookup", "erp_query", "get_customer", "pipeline_summary", "sales_lookup", "remove_lead", ...sharedTools, "update_customer", "update_lead", "update_lead_status"];
     const financeTools = ["account_lookup", "bill_expense_asset_lookup", "create_journal_entry", "create_purchase_order", "finance_position", "financial_summary", "journal_lookup", "purchase_lookup", "purchase_order_summary", "supplier_lookup"];
-    const hrTools = ["create_leave_request", "employee_lookup", "hr_lookup", "hr_summary"];
-    const projectTools = ["create_project", "project_lookup", "project_summary", "update_project"];
+    const hrTools = ["create_leave_request", "employee_lookup", "get_employee", "hr_lookup", "hr_summary"];
+    const projectTools = ["create_project", "create_project_task", "get_project_status", "project_lookup", "project_summary", "update_project"];
     const manufacturingTools = ["bom_details", "create_production_order", "manufacturing_lookup", "manufacturing_summary", "production_order_details", "update_production_order"];
     const adminTools = ["admin_lookup", "create_admin_task", "update_admin_task"];
     for (const [role, expected] of [
-      ["admin", [...all, "inventory_lookup", "inventory_summary", "stock_level", ...financeTools, "create_goods_receipt", ...hrTools, ...projectTools, ...manufacturingTools, ...adminTools]],
+      ["admin", [...all, "inventory_lookup", "inventory_summary", "stock_level", "get_stock", ...financeTools, "create_goods_receipt", ...hrTools, ...projectTools, ...manufacturingTools, ...adminTools]],
       ["sales", all],
-      ["crm", ["create_account", "create_contact", "create_lead", "create_opportunity", "create_task", "crm_lookup", "pipeline_summary", "remove_lead", "search", "update_lead", "update_lead_status"]],
-      ["finance", [...financeTools, "search"]],
-      ["inventory", ["create_goods_receipt", "inventory_lookup", "inventory_summary", "search", "stock_level"]],
-      ["hr", [...hrTools, "search"]],
-      ["project", [...projectTools, "search"]],
-      ["manufacturing", [...manufacturingTools, "search"]],
-      ["production-manager", ["search"]], // a sub-role (User.userRole), never a session role
-      ["unknown-role", ["search"]],
+      ["crm", ["create_account", "create_contact", "create_lead", "create_opportunity", "create_task", "crm_lookup", "pipeline_summary", "remove_lead", ...sharedTools, "update_lead", "update_lead_status"]],
+      ["finance", [...financeTools, ...sharedTools]],
+      ["inventory", ["create_goods_receipt", "inventory_lookup", "inventory_summary", ...sharedTools, "get_stock", "stock_level"]],
+      ["hr", [...hrTools, ...sharedTools]],
+      ["project", [...projectTools, ...sharedTools]],
+      ["manufacturing", [...manufacturingTools, ...sharedTools]],
+      ["production-manager", sharedTools], // a sub-role (User.userRole), never a session role
+      ["unknown-role", sharedTools],
     ] as const) {
       const names = (await toolSpecsFor({ tenantId, userId: salesUserId, role })).map((t) => t.name).sort();
       expect(names, role).toEqual([...expected].sort());
@@ -273,7 +275,7 @@ describe("AI brain module permissions", () => {
     // End to end: the model itself is only handed the permitted tools.
     h.callModel.mockResolvedValueOnce(modelText("ok"));
     await ask("xyzzy brain tool listing", randomUUID(), { role: "finance", module: "finance" });
-    expect((h.callModel.mock.calls[0][4].tools as { name: string }[]).map((t) => t.name).sort()).toEqual([...financeTools, "search"].sort());
+    expect((h.callModel.mock.calls[0][4].tools as { name: string }[]).map((t) => t.name).sort()).toEqual([...financeTools, ...sharedTools].sort());
   });
 
   it("refuses a read from a module the role may not use, even if the model calls it anyway", async () => {
@@ -1138,7 +1140,7 @@ describe("AI brain Phase 4 batch 1-2: inventory and purchasing reads", () => {
     process.env.AI_BRAIN_ENABLED = "true";
     h.callModel.mockResolvedValueOnce(modelCalls({ name: "stock_level", args: { product: "Widget" } })).mockResolvedValueOnce(modelText("You have 35 units."));
     expect((await invChat())?.message).toBe("You have 35 units.");
-    expect((h.callModel.mock.calls[0][4].tools as { name: string }[]).map((t) => t.name).sort()).toEqual(["create_goods_receipt", "inventory_lookup", "inventory_summary", "search", "stock_level"]);
+    expect((h.callModel.mock.calls[0][4].tools as { name: string }[]).map((t) => t.name).sort()).toEqual(["create_goods_receipt", "inventory_lookup", "inventory_summary", "get_open_orders", "get_party_360", "search", "search_index", "get_stock", "stock_level"].sort());
   });
 });
 

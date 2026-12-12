@@ -1,3 +1,4 @@
+import mongoose from "mongoose";
 import AiEmbedding from "@/models/ai/AiEmbedding";
 import ModelRoute, { type IModelRoute } from "@/models/ai/ModelRoute";
 import { embed } from "./index";
@@ -49,12 +50,19 @@ export async function runReembedJob(opts: { budgetMs?: number } = {}) {
     }
 
     if (await AiEmbedding.exists(missing)) continue; // budget spent; next run resumes
-    // shortcut: a row an indexer rewrites between this swap and the route flip keeps the old model and stays hidden until it is re-indexed; acceptable while indexing is user-triggered (move the swap into a transaction when the outbox re-embeds on every event, PLT-11).
-    await AiEmbedding.updateMany({ ...scope, "pending.model": target.model }, [
-      { $set: { embedding: "$pending.embedding", provider: "$pending.provider", model: "$pending.model", dim: "$pending.dim" } },
-      { $unset: "pending" },
-    ]);
-    await ModelRoute.updateOne({ _id: route._id, status: "reembedding", version: route.version }, { $set: { status: "active" }, $unset: { previous: 1 } });
+    // PLT-11: swap and route flip commit together, so an outbox re-index can't land between them with the old model.
+    const session = await mongoose.startSession();
+    try {
+      await session.withTransaction(async () => {
+        await AiEmbedding.updateMany({ ...scope, "pending.model": target.model }, [
+          { $set: { embedding: "$pending.embedding", provider: "$pending.provider", model: "$pending.model", dim: "$pending.dim" } },
+          { $unset: "pending" },
+        ], { session });
+        await ModelRoute.updateOne({ _id: route._id, status: "reembedding", version: route.version }, { $set: { status: "active" }, $unset: { previous: 1 } }, { session });
+      });
+    } finally {
+      await session.endSession();
+    }
     summary.switched++;
   }
   return summary;

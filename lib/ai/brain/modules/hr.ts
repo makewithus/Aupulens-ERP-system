@@ -247,6 +247,20 @@ export const hr: BrainModule = {
         return readResult("employee", rows);
       },
     },
+    // PLT-11 (CM03 p. 15): Aupulens' employee tool. Salary is always masked (owner rule B06: the AI never shows
+    // salary, compensation or bank details); the spec's hr.payroll.read unmasking waits for an owner decision (D40).
+    get_employee: {
+      spec: {
+        name: "get_employee",
+        description: "One or more employees' profile by name, code, email or designation: department, manager, location, status, leave balances. Salary is never shown.",
+        parameters: { type: "object", properties: { query: text("Employee name, code, email or designation"), department: text("Department name or code, optional") }, additionalProperties: false },
+      },
+      async run(args, scope) {
+        const r = await hr.read!.employee_lookup.run(args, scope);
+        if ("error" in r) return r;
+        return { ...r, rows: r.rows.map((row) => ({ ...row, salary: "masked" })) };
+      },
+    },
     hr_summary: {
       spec: {
         name: "hr_summary",

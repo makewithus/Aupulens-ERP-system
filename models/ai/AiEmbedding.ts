@@ -9,13 +9,22 @@ import mongoose, { Schema, Model } from "mongoose";
  * answers. If a MongoDB Atlas Vector Search index named "ai_embedding_index"
  * exists on `embedding`, lib/ai/rag.ts uses $vectorSearch; otherwise it falls
  * back to in-memory cosine similarity over this collection (documented).
+ *
+ * PLT-11 (Cross-module 03 p. 15, P7): this is the platform `embeddings` collection. Spec field →
+ * stored field: subject.type → `sourceType` (a kernel docType such as "sales.order", or the legacy
+ * "invoice"/"crm_note"), subject.id → `sourceId`, vector → `embedding`; plus `module` (the Brain module
+ * whose users may see the row) and `chunk`. The Atlas index filters on tenantId, module and model.
  */
 // Plain interface (not `extends Document`): Document.model() would clash with the PLT-13 `model` field.
 export interface IAiEmbedding {
   _id: mongoose.Types.ObjectId;
   tenantId: string;
-  sourceType: "invoice" | "crm_note";
+  sourceType: string;
   sourceId: string;
+  /** PLT-11: Brain module gate for the row (sales, finance, inventory…). Absent on rows indexed before PLT-11 until re-indexed. */
+  module?: string;
+  /** PLT-11: chunk number within the subject; one chunk per subject today. */
+  chunk: number;
   text: string;
   embedding: number[];
   /** PLT-13 provenance: vectors from different models are never mixed. Absent on legacy rows (env default model). */
@@ -31,8 +40,10 @@ export interface IAiEmbedding {
 const AiEmbeddingSchema: Schema<IAiEmbedding> = new Schema(
   {
     tenantId: { type: String, required: true, index: true },
-    sourceType: { type: String, enum: ["invoice", "crm_note"], required: true },
+    sourceType: { type: String, required: true },
     sourceId: { type: String, required: true },
+    module: String,
+    chunk: { type: Number, default: 0 },
     text: { type: String, required: true },
     embedding: { type: [Number], required: true },
     provider: String,

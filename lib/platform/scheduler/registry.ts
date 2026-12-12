@@ -480,6 +480,8 @@ export const JOB_REGISTRY: JobDefinition[] = [
     handler: async () => {
       const { ensureWorkflowRelayRegistered } = await import("@/lib/workflows/relayHandler");
       ensureWorkflowRelayRegistered();
+      const { ensureSemanticIndexRegistered } = await import("@/lib/ai/semanticIndex");
+      ensureSemanticIndexRegistered(); // PLT-11: re-embed a document on every event about it
       return runEventsRelay({ budgetMs: 50_000 });
     },
   },

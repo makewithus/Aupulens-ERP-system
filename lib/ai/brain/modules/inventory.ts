@@ -165,5 +165,17 @@ export const inventory: BrainModule = {
         return readResult("stock_level", rows);
       },
     },
+    // PLT-11 (CM03 p. 15): Aupulens' module tool name; same ledger on-hand reader as stock_level.
+    get_stock: {
+      spec: {
+        name: "get_stock",
+        description: "On-hand stock of a product by name, code or productId (the Inventory stock screen's ledger total).",
+        parameters: { type: "object", properties: { product: text("Product name or code"), productId: text("Product id") }, additionalProperties: false },
+      },
+      async run(args, scope) {
+        const r = await inventory.read!.stock_level.run(args, scope);
+        return "error" in r ? r : { ...r, entity: "stock" };
+      },
+    },
   },
 };

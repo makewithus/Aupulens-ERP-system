@@ -17,6 +17,7 @@ import { hr } from "./modules/hr";
 import { projects } from "./modules/projects";
 import { manufacturing } from "./modules/manufacturing";
 import { admin } from "./modules/admin";
+import { aupulens } from "./modules/aupulens";
 
 /**
  * The AI brain's capability catalogue: the ONLY tools the model is offered. Each ERP module registers its reviewed
@@ -26,7 +27,7 @@ import { admin } from "./modules/admin";
  */
 export type { BrainScope, WriteTool };
 
-const BRAIN_MODULES: BrainModule[] = [shared, sales, crm, inventory, finance, hr, projects, manufacturing, admin];
+const BRAIN_MODULES: BrainModule[] = [shared, aupulens, sales, crm, inventory, finance, hr, projects, manufacturing, admin];
 
 export const READ_TOOLS: Record<string, ReadTool> = {};
 export const WRITE_TOOLS: Record<string, WriteTool> = {};
@@ -48,9 +49,9 @@ for (const m of BRAIN_MODULES) {
 
 export const toolModule = (name: string): string | undefined => TOOL_MODULE[name];
 
-/** Tools this user may use: modules their role can enter and their workspace has enabled. Others are never offered. */
-export async function toolSpecsFor(scope: BrainScope): Promise<AiToolSpec[]> {
-  const allowed = new Set(["shared"]);
+/** Modules this user's role can enter and their workspace has enabled. Cross-module tools (PLT-11) filter their rows by it. */
+export async function accessibleModules(scope: BrainScope): Promise<Set<string>> {
+  const allowed = new Set<string>();
   const candidates = [...new Set(BRAIN_MODULES.map((m) => m.module))].filter((m) => m !== "shared" && moduleRoles(m).includes(scope.role));
   await Promise.all(candidates.map(async (m) => {
     try {
@@ -60,6 +61,13 @@ export async function toolSpecsFor(scope: BrainScope): Promise<AiToolSpec[]> {
       if (!(error instanceof ErpToolError)) throw error;
     }
   }));
+  return allowed;
+}
+
+/** Tools this user may use: modules their role can enter and their workspace has enabled. Others are never offered. */
+export async function toolSpecsFor(scope: BrainScope): Promise<AiToolSpec[]> {
+  const allowed = await accessibleModules(scope);
+  allowed.add("shared");
   return [...Object.values(READ_TOOLS), ...Object.values(WRITE_TOOLS)].filter((t) => allowed.has(TOOL_MODULE[t.spec.name])).map((t) => t.spec);
 }
 
