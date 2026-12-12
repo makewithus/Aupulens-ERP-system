@@ -310,7 +310,7 @@ export async function listInbox(tenantId: string, user: { id: string; role?: str
   const ids = items.map((i) => i.proposalId).filter(Boolean);
   const proposals = ids.length ? await AiActionProposal.find({ tenantId, _id: { $in: ids } }).lean<Array<Record<string, any>>>() : [];
   const byId = new Map(proposals.map((p) => [String(p._id), p]));
-  return items.map((i) => ({
+  return items.map((i): Record<string, any> => ({
     ...i,
     module: i.module ?? "finance",
     kind: i.kind ?? "exception",
