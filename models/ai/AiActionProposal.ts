@@ -9,8 +9,16 @@ import {
 
 export interface IAiActionProposal extends Document {
   tenantId: string;
-  userId: mongoose.Types.ObjectId;
+  /** The requesting user; absent when an agent raised the proposal on its own (PLT-10). */
+  userId?: mongoose.Types.ObjectId;
   module: string;
+  /** PLT-10: the registered agent that proposed it (lib/agents/registry.ts). */
+  agentId?: string;
+  subject?: { type: string; id: string; label: string };
+  confidence?: number;
+  decidedBy?: { id: string; name?: string };
+  decidedAt?: Date;
+  lastError?: string;
   actionType: AiActionType;
   params: Record<string, unknown>;
   preview: Record<string, unknown>;
@@ -25,8 +33,14 @@ export interface IAiActionProposal extends Document {
 const AiActionProposalSchema: Schema<IAiActionProposal> = new Schema(
   {
     tenantId: { type: String, required: true, index: true },
-    userId: { type: Schema.Types.ObjectId, ref: "User", required: true },
+    userId: { type: Schema.Types.ObjectId, ref: "User" },
     module: { type: String, default: "finance" },
+    agentId: { type: String },
+    subject: { type: new Schema({ type: String, id: String, label: String }, { _id: false }), default: undefined },
+    confidence: { type: Number, min: 0, max: 1 },
+    decidedBy: { type: new Schema({ id: String, name: String }, { _id: false }), default: undefined },
+    decidedAt: { type: Date },
+    lastError: { type: String },
     actionType: { type: String, enum: AI_ACTION_TYPE_VALUES, required: true },
     params: { type: Schema.Types.Mixed, default: {} },
     preview: { type: Schema.Types.Mixed, default: {} },

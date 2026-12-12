@@ -152,3 +152,18 @@ export const WORKFLOW_BUSINESS_EVENT_KEYS = [
 for (const wfKey of WORKFLOW_BUSINESS_EVENT_KEYS) {
   defineBusinessEvent(wfKey, workflowRecordEventV1);
 }
+
+/** PLT-10 (CM03 pp. 12, 15): an agent's message draft a person approved; a messaging handler sends it (never on proposal). */
+export const agentMessageApprovedV1 = z.object({
+  version: z.literal(1),
+  proposalId: z.string().min(1),
+  agentId: z.string().min(1),
+  channel: z.enum(["email", "whatsapp"]),
+  to: z.string().min(1),
+  subject: z.string().optional(),
+  body: z.string().min(1),
+  relatedTo: z.object({ type: z.string(), id: z.string() }).optional(),
+  approvedBy: z.string().min(1),
+  occurredAt: z.string().datetime(),
+}).strict();
+defineBusinessEvent("agent.message.approved", agentMessageApprovedV1);

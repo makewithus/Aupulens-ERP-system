@@ -61,6 +61,14 @@ export function AiSidebar({ onClose }: { onClose: () => void }) {
   const pendingNavigation = useRef<{ route: string; openingText: string; completedText: string } | null>(null);
   const previousIdentity = useRef<string | null>(null);
   const [input, setInput] = useState("");
+  // PLT-10 Explain: a figure's query handed over via useAiChatStore.ask().
+  const pendingQuery = useAiChatStore((s) => s.pendingQuery);
+  const takePendingQuery = useAiChatStore((s) => s.takePendingQuery);
+  useEffect(() => {
+    if (pendingQuery === null) return;
+    const q = takePendingQuery();
+    if (q) setInput(q);
+  }, [pendingQuery, takePendingQuery]);
   const [isLoading, setIsLoading] = useState(false);
   const usageRequestWasActive = useRef(false);
   // B10: waiting for an answer is activity. No mouse moves while reading it, and the idle timer must not end the session.

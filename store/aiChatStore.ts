@@ -39,12 +39,24 @@ interface AiChatStore {
   setMessages: (updater: Updater) => void;
   setConversationId: (id: string | null) => void;
   newChat: () => void;
+  /** PLT-10 Explain: a question waiting to be placed in the sidebar's input (not persisted). */
+  pendingQuery: string | null;
+  /** Open Aupulens with `query` in the input, for the user to send. */
+  ask: (query: string) => void;
+  takePendingQuery: () => string | null;
 }
 
 export const useAiChatStore = create<AiChatStore>()(
   persist(
-    (set) => ({
+    (set, get) => ({
       isOpen: false,
+      pendingQuery: null,
+      ask: (query) => set({ isOpen: true, pendingQuery: query }),
+      takePendingQuery: () => {
+        const q = get().pendingQuery;
+        if (q !== null) set({ pendingQuery: null });
+        return q;
+      },
       messages: [],
       conversationId: null,
       open: () => set({ isOpen: true }),

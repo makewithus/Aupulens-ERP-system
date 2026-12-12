@@ -11,7 +11,7 @@ import ModelRoute from "@/models/ai/ModelRoute";
 import AgentRun from "@/models/ai/AgentRun";
 import AiEmbedding from "@/models/ai/AiEmbedding";
 import { embed, LlmProviderError, registerLlmProvider, run, setModelRoute, type LlmProvider, type LlmRequest } from "@/lib/llm";
-import { clearResidencyCache, registerEvalSuite, resolveRoute } from "@/lib/llm/routes";
+import { clearResidencyCache, registerEvalSuite, requiredEvalSuites, resolveRoute } from "@/lib/llm/routes";
 import { runReembedJob } from "@/lib/llm/reembed";
 
 const runDb = process.env.QA_RUN_DB_TESTS === "1";
@@ -50,7 +50,9 @@ function fake(id: string, strictTools = true): LlmProvider {
 const req = (tenantId: string, extra: Partial<LlmRequest> = {}): LlmRequest => ({
   tier: "fast", tenantId, agentId: "test-agent", system: "s", input: [{ type: "text", text: "hi" }], ...extra,
 });
-const ok = (score = 0.9) => ({ "GT-LLM-SMOKE": { score, passed: true } });
+// Every route change must also pass the PLT-10 agent eval sets on its tier.
+const agentSets = Object.fromEntries((["fast", "reason", "extract", "embed"] as const).flatMap((t) => requiredEvalSuites(t)).map((id) => [id, { score: 1, passed: true }]));
+const ok = (score = 0.9) => ({ ...agentSets, "GT-LLM-SMOKE": { score, passed: true } });
 const india = (model: string, deployment = model) => ({ provider: "azure-openai", model, deployment, region: "centralindia" });
 
 describe.skipIf(!runDb)("PLT-13 LLM provider port (DB)", () => {

@@ -1,6 +1,7 @@
 import Organization from "@/models/admin/Organization";
 import ModelRoute, { type IModelRoute } from "@/models/ai/ModelRoute";
 import { getBuiltInPack, isCountryPackId, normalizeCountryToPackId } from "@/lib/country-packs";
+import { agentEvalSets } from "@/lib/agents/registry";
 import type { ModelTier, RouteTarget } from "./port";
 
 /**
@@ -124,13 +125,18 @@ export function registerEvalSuite(tier: ModelTier, suiteId: string): void {
   requiredSuitesByTier.get(tier)!.add(suiteId);
 }
 
+/** Suites a route change on `tier` must pass: the current route's, registered extras and every PLT-10 agent's eval set on that tier. */
+export function requiredEvalSuites(tier: ModelTier, current: Record<string, number> = {}): string[] {
+  return [...new Set([...Object.keys(current), ...(requiredSuitesByTier.get(tier) ?? []), ...agentEvalSets(tier)])];
+}
+
 /**
  * The gate: a candidate is promoted only when every required suite (the current route's
  * suites plus registered agent eval sets) passed at or above the current route's score.
  */
 export function checkEvalGate(tier: ModelTier, current: Record<string, number>, report: EvalReport | undefined): string[] {
   if (!report || Object.keys(report).length === 0) return ["an eval report is required for any route change"];
-  const required = new Set([...Object.keys(current), ...(requiredSuitesByTier.get(tier) ?? [])]);
+  const required = new Set(requiredEvalSuites(tier, current));
   const problems: string[] = [];
   for (const suite of required) if (!report[suite]) problems.push(`${suite}: missing`);
   for (const [suite, r] of Object.entries(report)) {

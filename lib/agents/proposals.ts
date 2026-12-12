@@ -1,0 +1,335 @@
+import mongoose from "mongoose";
+import AiActionProposal, { type IAiActionProposal } from "@/models/ai/AiActionProposal";
+import AiAttentionItem, { type AttentionKind, type AttentionSeverity } from "@/models/ai/AiAttentionItem";
+import AiWorkflowPolicy from "@/models/ai/AiWorkflowPolicy";
+import { AI_ACTION_STATUS, AI_ATTENTION_STATUS, AI_AUTONOMY_LEVEL_ORDER, type AiAutonomyLevel } from "@/lib/constants/statuses";
+import { runFinancialTransaction } from "@/lib/accounting/financialTransaction";
+import { createDocument, patchDocument, transition } from "@/lib/kernel";
+import type { KernelActor } from "@/lib/kernel/types";
+import { mergeParties, updatePartyFields } from "@/lib/masters/partyService";
+import { upsertItem } from "@/lib/masters/itemService";
+import { enqueueBusinessEvent } from "@/lib/events/outbox";
+import { moduleRoles } from "@/lib/ai/commandAccess";
+import { getAgent, type ProposalKind } from "./registry";
+
+/**
+ * PLT-10 (Cross-module 03 pp. 12-15, D39a/c): agents raise proposals (AiActionProposal) and
+ * attention items (AiAttentionItem, the cross-module inbox). A proposal never acts on its own:
+ * a person approves it and the change runs under that person's authority through the kernel,
+ * the party/item services or the outbox, so kernel RBAC, SoD and period locks still apply.
+ */
+
+export class AgentError extends Error {
+  constructor(readonly code: string, readonly status: number, message: string) {
+    super(message);
+    this.name = "AgentError";
+  }
+}
+
+export type Subject = { type: string; id: string; label: string };
+const PROPOSAL_TTL_MS = 7 * 24 * 3600_000;
+
+/** Agent module → the ERP module whose roles see and decide its items (moduleRoles in lib/ai/commandAccess.ts). */
+const ERP_MODULE: Record<string, string> = { procurement: "finance", logistics: "inventory", platform: "admin" };
+export const INBOX_MODULES = ["finance", "sales", "inventory", "procurement", "manufacturing", "hr", "crm", "projects", "logistics", "platform"];
+const rolesFor = (module: string) => moduleRoles(ERP_MODULE[module] ?? module);
+const SEVERITY_TO_PRIORITY: Record<AttentionSeverity, string> = { critical: "critical", warn: "medium", info: "info" };
+
+export function canSeeModule(role: string | undefined, module: string): boolean {
+  return Boolean(role) && rolesFor(module).includes(role!);
+}
+
+/** Effective autonomy for an agent: the tenant's `ai_policies` row (AiWorkflowPolicy) can only lower the registry ceiling. */
+export async function agentAutonomy(tenantId: string, agentId: string): Promise<AiAutonomyLevel> {
+  const agent = getAgent(agentId);
+  if (!agent) throw new AgentError("AGENT_UNKNOWN", 404, `Unknown agent ${agentId}.`);
+  const policy = await AiWorkflowPolicy.findOne({ tenantId, workflowId: agentId }).select("maxAutonomyLevel killSwitchEnabled").lean<{ maxAutonomyLevel?: AiAutonomyLevel; killSwitchEnabled?: boolean } | null>();
+  const rank = (l: AiAutonomyLevel) => Math.max(0, AI_AUTONOMY_LEVEL_ORDER.indexOf(l));
+  const ceiling = agent.defaultAutonomy === "never_autonomous" ? "recommend" : agent.defaultAutonomy;
+  // Kill switch off (the default) holds the agent at RECOMMEND, as for every AI-runtime workflow.
+  const cap: AiAutonomyLevel = policy?.killSwitchEnabled ? (policy.maxAutonomyLevel ?? "recommend") : "recommend";
+  return rank(cap) < rank(ceiling) ? cap : ceiling;
+}
+
+// ── Params per kind (validated at the trust boundary: agents produce these) ────
+
+function str(v: unknown, name: string): string {
+  if (typeof v !== "string" || !v.trim()) throw new AgentError("BAD_PARAMS", 422, `Proposal param "${name}" is required.`);
+  return v;
+}
+function obj(v: unknown, name: string): Record<string, unknown> {
+  if (!v || typeof v !== "object" || Array.isArray(v)) throw new AgentError("BAD_PARAMS", 422, `Proposal param "${name}" must be an object.`);
+  return v as Record<string, unknown>;
+}
+
+export function validateParams(kind: ProposalKind, p: Record<string, unknown>): void {
+  if (kind === "create_doc") { str(p.docType, "docType"); obj(p.data, "data"); return; }
+  if (kind === "transition") { str(p.docType, "docType"); str(p.docId, "docId"); str(p.action, "action"); return; }
+  if (kind === "schedule") {
+    str(p.docType, "docType"); str(p.docId, "docId");
+    const fields = obj(p.fields, "fields");
+    if (Object.keys(fields).some((k) => k === "status" || k === "state")) throw new AgentError("BAD_PARAMS", 422, "A schedule proposal cannot change status; use a transition.");
+    return;
+  }
+  if (kind === "message_draft") {
+    if (p.channel !== "email" && p.channel !== "whatsapp") throw new AgentError("BAD_PARAMS", 422, 'Proposal param "channel" must be email or whatsapp.');
+    str(p.to, "to"); str(p.body, "body"); return;
+  }
+  // update_master
+  if (p.master === "party" && p.op === "update") { str(p.partyId, "partyId"); obj(p.fields, "fields"); return; }
+  if (p.master === "party" && p.op === "merge") { str(p.survivorId, "survivorId"); str(p.duplicateId, "duplicateId"); return; }
+  if (p.master === "item" && p.op === "upsert") { const it = obj(p.item, "item"); str(it.code, "item.code"); str(it.name, "item.name"); return; }
+  throw new AgentError("BAD_PARAMS", 422, "update_master needs master party (update | merge) or item (upsert).");
+}
+
+// ── Raise ─────────────────────────────────────────────────────────────────────
+
+export interface ProposeInput {
+  tenantId: string;
+  agentId: string;
+  kind: ProposalKind;
+  params: Record<string, unknown>;
+  subject: Subject;
+  /** What the card shows: summary, reason, evidence [{label, ref}], optional posting preview lines. */
+  preview: { summary: string; reason?: string; evidence?: Array<{ label: string; ref?: string }>; posting?: unknown[] } & Record<string, unknown>;
+  confidence?: number;
+  severity?: AttentionSeverity;
+  amountMinor?: number;
+  assignee?: { userId?: string; role?: string };
+  dueAt?: Date;
+  /** The user who asked (Aupulens chat); absent for background agents. */
+  requestedBy?: string;
+}
+
+export async function propose(input: ProposeInput) {
+  const agent = getAgent(input.agentId);
+  if (!agent) throw new AgentError("AGENT_UNKNOWN", 404, `Unknown agent ${input.agentId}.`);
+  if (!agent.kinds.includes(input.kind)) throw new AgentError("KIND_NOT_ALLOWED", 422, `${agent.id} may not propose ${input.kind}.`);
+  validateParams(input.kind, input.params);
+  str(input.preview?.summary, "preview.summary");
+
+  return runFinancialTransaction(async (tx) => {
+    const session = tx?.session ?? undefined;
+    const [proposal] = await AiActionProposal.create([{
+      tenantId: input.tenantId,
+      userId: input.requestedBy && mongoose.isValidObjectId(input.requestedBy) ? input.requestedBy : undefined,
+      module: agent.module,
+      agentId: agent.id,
+      actionType: input.kind,
+      params: input.params,
+      preview: input.preview,
+      subject: input.subject,
+      confidence: input.confidence,
+      expiresAt: new Date(Date.now() + PROPOSAL_TTL_MS),
+    }], { session });
+    const [item] = await AiAttentionItem.create([{
+      ...attentionFields({ ...input, kind: "proposal", module: agent.module, title: input.preview.summary, why: input.preview.reason ?? agent.proposes }),
+      proposalId: proposal._id,
+      dedupeKey: `proposal:${proposal._id}`,
+    }], { session });
+    return { proposal, attentionItem: item };
+  });
+}
+
+function attentionFields(i: {
+  tenantId: string; agentId: string; kind: AttentionKind; module: string; title: string; why: string; subject: Subject;
+  severity?: AttentionSeverity; amountMinor?: number; assignee?: { userId?: string; role?: string }; dueAt?: Date;
+  preview?: { evidence?: Array<{ label: string; ref?: string }> };
+}) {
+  const severity = i.severity ?? "info";
+  return {
+    tenantId: i.tenantId,
+    workflowId: i.agentId,
+    kind: i.kind,
+    module: i.module,
+    subject: i.subject,
+    severity,
+    priority: SEVERITY_TO_PRIORITY[severity],
+    what: i.title,
+    why: i.why,
+    evidence: (i.preview?.evidence ?? []).map((e) => ({ kind: "evidence", ref: e.ref ?? "", label: e.label })),
+    amountMinor: i.amountMinor,
+    impactAmount: i.amountMinor === undefined ? undefined : i.amountMinor / 100,
+    assignee: i.assignee && (i.assignee.userId || i.assignee.role)
+      ? { ...(i.assignee.userId && mongoose.isValidObjectId(i.assignee.userId) ? { userId: i.assignee.userId } : {}), ...(i.assignee.role ? { role: i.assignee.role } : {}) }
+      : undefined,
+    due: i.dueAt,
+    state: "open" as const,
+    createdBy: { kind: "agent", id: i.agentId },
+  };
+}
+
+/** Exceptions, anomalies, SLA breaches and approvals: one open item per `dedupeKey` (a repeat refreshes it). */
+export async function raiseAttention(input: {
+  tenantId: string; agentId: string; kind: Exclude<AttentionKind, "proposal">; dedupeKey: string; title: string; why: string; subject: Subject;
+  severity?: AttentionSeverity; amountMinor?: number; assignee?: { userId?: string; role?: string }; dueAt?: Date;
+  approvalRequestId?: string; evidence?: Array<{ label: string; ref?: string }>;
+}) {
+  const agent = getAgent(input.agentId);
+  if (!agent) throw new AgentError("AGENT_UNKNOWN", 404, `Unknown agent ${input.agentId}.`);
+  const fields = attentionFields({ ...input, module: agent.module, preview: { evidence: input.evidence } });
+  return AiAttentionItem.findOneAndUpdate(
+    { tenantId: input.tenantId, dedupeKey: `${agent.id}:${input.dedupeKey}` },
+    { $set: { ...fields, status: AI_ATTENTION_STATUS.OPEN, ...(input.approvalRequestId ? { approvalRequestId: input.approvalRequestId } : {}) }, $unset: { resolvedAt: 1, snoozedUntil: 1 } },
+    { upsert: true, new: true, setDefaultsOnInsert: true },
+  );
+}
+
+// ── Decide ────────────────────────────────────────────────────────────────────
+
+async function execute(p: IAiActionProposal, actor: KernelActor): Promise<string | undefined> {
+  const params = p.params as Record<string, any>;
+  const id = String(p._id);
+  const key = `proposal:${id}`;
+  switch (p.actionType as ProposalKind) {
+    case "create_doc": {
+      const { doc } = await createDocument({ tenantId: p.tenantId, docType: params.docType, data: params.data, actor, idempotencyKey: key, proposalId: id });
+      return `${params.docType}:${String((doc as { _id?: unknown })?._id ?? "")}`;
+    }
+    case "transition":
+      await transition({ tenantId: p.tenantId, docType: params.docType, docId: params.docId, action: params.action, payload: params.payload, actor, idempotencyKey: key, proposalId: id, reason: `Approved proposal from ${p.agentId}` });
+      return `${params.docType}:${params.docId}`;
+    case "schedule":
+      await patchDocument({ tenantId: p.tenantId, docType: params.docType, docId: params.docId, patch: params.fields, actor });
+      return `${params.docType}:${params.docId}`;
+    case "update_master": {
+      if (params.master === "party" && params.op === "merge") {
+        // Same gate as POST /api/v2/masters/parties/merge (D35).
+        if (!["admin", "master-admin", "finance"].includes(actor.role ?? "")) throw new AgentError("FORBIDDEN", 403, "Only admin or finance roles may merge parties.");
+        await mergeParties({ tenantId: p.tenantId, survivorId: params.survivorId, duplicateId: params.duplicateId });
+        return `party:${params.survivorId}`;
+      }
+      if (params.master === "party") {
+        const updated = await updatePartyFields(p.tenantId, params.partyId, params.fields);
+        if (!updated) throw new AgentError("NOT_FOUND", 404, "Party not found.");
+        return `party:${params.partyId}`;
+      }
+      const item: any = await upsertItem({ ...params.item, tenantId: p.tenantId });
+      return `item:${String(item?._id ?? params.item.code)}`;
+    }
+    case "message_draft":
+      // Sent only on approval: the outbox delivers it to the messaging handler; the proposal itself never sends.
+      await runFinancialTransaction(async (tx) => {
+        await enqueueBusinessEvent({
+          tenantId: p.tenantId,
+          eventKey: "agent.message.approved",
+          idempotencyKey: key,
+          session: tx?.session ?? null,
+          payload: {
+            version: 1, proposalId: id, agentId: p.agentId ?? "unknown", channel: params.channel, to: params.to,
+            ...(params.subject ? { subject: params.subject } : {}), body: params.body,
+            ...(params.relatedTo ? { relatedTo: params.relatedTo } : {}), approvedBy: actor.id, occurredAt: new Date().toISOString(),
+          },
+        });
+      });
+      return `message:${id}`;
+    default:
+      throw new AgentError("KIND_NOT_ALLOWED", 422, `No handler for ${p.actionType}.`);
+  }
+}
+
+export async function decideProposal(input: {
+  tenantId: string; proposalId: string; decision: "approve" | "reject"; actor: KernelActor; edits?: Record<string, unknown>;
+}) {
+  if (!mongoose.isValidObjectId(input.proposalId)) throw new AgentError("NOT_FOUND", 404, "Proposal not found.");
+  const existing = await AiActionProposal.findOne({ _id: input.proposalId, tenantId: input.tenantId }).lean<IAiActionProposal | null>();
+  if (!existing) throw new AgentError("NOT_FOUND", 404, "Proposal not found.");
+  if (!canSeeModule(input.actor.role, existing.module)) throw new AgentError("FORBIDDEN", 403, `Your role cannot decide ${existing.module} proposals.`);
+
+  const params = input.edits ? { ...(existing.params as Record<string, unknown>), ...input.edits } : existing.params;
+  if (input.edits) validateParams(existing.actionType as ProposalKind, params as Record<string, unknown>);
+  const decidedBy = { id: input.actor.id, ...(input.actor.name ? { name: input.actor.name } : {}) };
+
+  // Claim atomically: a proposal is decided once, and never after it expires.
+  const claimed = await AiActionProposal.findOneAndUpdate(
+    { _id: existing._id, tenantId: input.tenantId, status: AI_ACTION_STATUS.PROPOSED, expiresAt: { $gt: new Date() } },
+    { $set: { status: input.decision === "approve" ? AI_ACTION_STATUS.CONFIRMED : AI_ACTION_STATUS.REJECTED, params, decidedBy, decidedAt: new Date() }, $unset: { lastError: 1 } },
+    { new: true },
+  );
+  if (!claimed) throw new AgentError("ALREADY_DECIDED", 409, "This proposal was already decided or has expired.");
+
+  const closeItem = (status: string) =>
+    AiAttentionItem.updateMany({ tenantId: input.tenantId, proposalId: claimed._id }, { $set: { state: "done", status, resolvedAt: new Date() } });
+
+  if (input.decision === "reject") {
+    await closeItem(AI_ATTENTION_STATUS.DISMISSED);
+    return { proposal: claimed.toObject() };
+  }
+
+  let resultRef: string | undefined;
+  try {
+    resultRef = await execute(claimed, input.actor);
+  } catch (err) {
+    // Release the claim so the person can fix the cause (or edit) and approve again; the idempotency key prevents a double write.
+    await AiActionProposal.updateOne({ _id: claimed._id, status: AI_ACTION_STATUS.CONFIRMED }, { $set: { status: AI_ACTION_STATUS.PROPOSED, lastError: String((err as Error)?.message ?? err).slice(0, 500) }, $unset: { decidedBy: 1, decidedAt: 1 } });
+    throw err;
+  }
+  const done = await AiActionProposal.findOneAndUpdate(
+    { _id: claimed._id },
+    { $set: { status: AI_ACTION_STATUS.EXECUTED, executedAt: new Date(), resultRef } },
+    { new: true },
+  ).lean();
+  await closeItem(AI_ATTENTION_STATUS.RESOLVED);
+  return { proposal: done };
+}
+
+// ── Inbox ─────────────────────────────────────────────────────────────────────
+
+export type InboxState = "open" | "snoozed" | "done";
+
+/** Visibility: admins see everything; others see items assigned to them or their role, and unassigned items of modules their role works in. */
+export function inboxFilter(tenantId: string, user: { id: string; role?: string }, q: { module?: string; kind?: string; state?: InboxState } = {}) {
+  const now = new Date();
+  const and: Record<string, unknown>[] = [{ tenantId }];
+  if (q.module) and.push({ module: q.module === "finance" ? { $in: ["finance", null] } : q.module });
+  if (q.kind) and.push({ kind: q.kind === "exception" ? { $in: ["exception", null] } : q.kind });
+  const state = q.state ?? "open";
+  // Finance items written before PLT-10 carry only `status`; a non-open status counts as done.
+  if (state === "done") and.push({ $or: [{ state: "done" }, { status: { $ne: AI_ATTENTION_STATUS.OPEN } }] });
+  else if (state === "snoozed") and.push({ status: AI_ATTENTION_STATUS.OPEN, state: "snoozed", snoozedUntil: { $gt: now } });
+  else and.push({ status: AI_ATTENTION_STATUS.OPEN, $or: [{ state: { $in: ["open", null] } }, { state: "snoozed", snoozedUntil: { $lte: now } }] });
+
+  if (!["admin", "master-admin"].includes(user.role ?? "")) {
+    const modules = INBOX_MODULES.filter((m) => canSeeModule(user.role, m));
+    and.push({
+      $or: [
+        ...(mongoose.isValidObjectId(user.id) ? [{ "assignee.userId": new mongoose.Types.ObjectId(user.id) }] : []),
+        ...(user.role ? [{ "assignee.role": user.role }] : []),
+        { "assignee.userId": { $exists: false }, "assignee.role": { $exists: false }, module: { $in: [...modules, ...(modules.includes("finance") ? [null] : [])] } },
+      ],
+    });
+  }
+  return { $and: and };
+}
+
+export async function listInbox(tenantId: string, user: { id: string; role?: string }, q: { module?: string; kind?: string; state?: InboxState; limit?: number } = {}) {
+  const items = await AiAttentionItem.find(inboxFilter(tenantId, user, q))
+    .sort({ createdAt: -1 })
+    .limit(Math.min(Math.max(q.limit ?? 50, 1), 200))
+    .lean<Array<Record<string, any>>>();
+  const ids = items.map((i) => i.proposalId).filter(Boolean);
+  const proposals = ids.length ? await AiActionProposal.find({ tenantId, _id: { $in: ids } }).lean<Array<Record<string, any>>>() : [];
+  const byId = new Map(proposals.map((p) => [String(p._id), p]));
+  return items.map((i) => ({
+    ...i,
+    module: i.module ?? "finance",
+    kind: i.kind ?? "exception",
+    severity: i.severity ?? (i.priority === "critical" || i.priority === "high" ? "critical" : i.priority === "medium" ? "warn" : "info"),
+    proposal: i.proposalId ? byId.get(String(i.proposalId)) ?? null : null,
+  }));
+}
+
+export async function updateInboxItem(tenantId: string, user: { id: string; role?: string }, itemId: string, action: { op: "snooze"; until: Date } | { op: "done" } | { op: "reopen" }) {
+  if (!mongoose.isValidObjectId(itemId)) throw new AgentError("NOT_FOUND", 404, "Item not found.");
+  // Visible to this user, in any state.
+  const visible = inboxFilter(tenantId, user, { state: "open" }).$and.filter((c) => !("status" in c));
+  const filter = { $and: [...visible, { _id: new mongoose.Types.ObjectId(itemId) }] };
+  const item = await AiAttentionItem.findOne(filter).lean<Record<string, any> | null>();
+  if (!item) throw new AgentError("NOT_FOUND", 404, "Item not found.");
+  if (item.proposalId && action.op !== "snooze") throw new AgentError("DECIDE_PROPOSAL", 409, "Approve or reject the proposal to close or reopen this item.");
+  const set =
+    action.op === "snooze" ? { state: "snoozed", snoozedUntil: action.until }
+    : action.op === "done" ? { state: "done", status: AI_ATTENTION_STATUS.RESOLVED, resolvedAt: new Date() }
+    : { state: "open", status: AI_ATTENTION_STATUS.OPEN };
+  return AiAttentionItem.findOneAndUpdate({ _id: item._id, tenantId }, { $set: set, ...(action.op === "reopen" ? { $unset: { snoozedUntil: 1, resolvedAt: 1 } } : {}) }, { new: true }).lean();
+}

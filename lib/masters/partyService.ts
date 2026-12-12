@@ -535,6 +535,31 @@ export async function upsertPartyWithRole(input: CreateOrResolvePartyInput) {
   };
 }
 
+/**
+ * The editable party fields (PATCH /api/v2/masters/parties/:id and approved `update_master`
+ * proposals, PLT-10). `partyId` must already be the resolved survivor (mergedInto followed).
+ */
+export async function updatePartyFields(tenantId: string, partyId: unknown, body: Record<string, any>) {
+  const $set: Record<string, unknown> = {};
+  if (typeof body.legalName === "string" && body.legalName.trim()) {
+    $set.legalName = body.legalName.trim();
+    $set.nameNorm = normalizePartyName(body.legalName);
+  }
+  if (typeof body.displayName === "string" && body.displayName.trim()) {
+    $set.displayName = body.displayName.trim();
+  }
+  if (typeof body.email === "string") $set.emailPrimary = body.email.trim().toLowerCase();
+  if (typeof body.phone === "string") $set.phonePrimary = body.phone.trim();
+  if (Array.isArray(body.tags)) $set.tags = body.tags.map(String);
+  if (body.msme !== undefined) $set.msme = body.msme;
+
+  return Party.findOneAndUpdate(
+    { _id: partyId, tenantId },
+    { ...(Object.keys($set).length ? { $set } : {}), $inc: { version: 1 } },
+    { new: true, runValidators: true },
+  ).lean();
+}
+
 export function sanitizeParty<T extends Record<string, any>>(doc: T): Omit<T, "panEncrypted" | "panHash"> {
   if (!doc || typeof doc !== "object") return doc;
   const { panEncrypted: _e, panHash: _h, ...safe } = doc;
