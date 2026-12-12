@@ -59,7 +59,11 @@ export interface CountryPackDefinition {
   eDocuments: string[];
   trade: { customsSystem: string; hsCodeDigits: number; exporterId: string };
   inventory: { allowedCostMethods: string[]; writeDown: "nrv" | "lcm_or_nrv" };
-  privacy: { framework: string };
+  privacy: {
+    framework: string;
+    /** PLT-13 (owner decision, 4 Dec): where AI inference may run for this pack's tenants. */
+    aiResidency?: { providers: string[]; regions: string[]; globalBatch: boolean };
+  };
   calendar: Array<{ id: string; title: string; cadence: string; dueDay: number }>;
   printFormats: Record<string, string>;
   nav: Array<Record<string, unknown>>;

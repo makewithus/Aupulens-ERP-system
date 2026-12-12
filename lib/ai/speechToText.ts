@@ -1,4 +1,4 @@
-import { AzureOpenAI, toFile } from "openai";
+import { getAzureTranscribeClient, toFile } from "@/lib/llm/adapters/azureOpenAI";
 
 /**
  * Server-side speech-to-text via Azure — so voice input works in EVERY browser
@@ -23,21 +23,7 @@ export function isSpeechConfigured(): boolean {
   );
 }
 
-let _client: AzureOpenAI | null = null;
-function getTranscribeClient(): AzureOpenAI {
-  if (!_client) {
-    const apiKey = process.env.AZURE_OPENAI_API_KEY;
-    const endpoint = process.env.AZURE_OPENAI_ENDPOINT;
-    // Whisper audio needs a reasonably recent api-version; fall back to one that
-    // supports the audio endpoint if the chat api-version is older.
-    const apiVersion = process.env.AZURE_OPENAI_API_VERSION || "2024-06-01";
-    if (!apiKey || !endpoint) {
-      throw new Error("Azure OpenAI is not configured (AZURE_OPENAI_API_KEY / AZURE_OPENAI_ENDPOINT).");
-    }
-    _client = new AzureOpenAI({ apiKey, endpoint, apiVersion });
-  }
-  return _client;
-}
+const getTranscribeClient = getAzureTranscribeClient;
 
 /**
  * Transcribe an audio buffer to text. `contentType`/`filename` come from the

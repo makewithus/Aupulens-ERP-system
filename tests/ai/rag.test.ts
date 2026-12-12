@@ -19,7 +19,12 @@ vi.mock("@/lib/db", () => ({ default: mockConnectDB }));
 vi.mock("@/models/ai/AiEmbedding", () => ({ default: { aggregate: mockAggregate, find: mockFind } }));
 vi.mock("@/models/sales/SalesInvoice", () => ({ SalesInvoice: { find: vi.fn() } }));
 vi.mock("@/models/crm/Activity", () => ({ default: { find: vi.fn() } }));
-vi.mock("@/lib/ai/claude", () => ({ embedText: mockEmbed, EMBEDDING_DEFAULT_MODEL: "text-embedding-ada-002" }));
+vi.mock("@/lib/llm", () => ({ embed: mockEmbed }));
+vi.mock("@/lib/llm/routes", () => ({
+  resolveRoute: async () => ({ serving: { provider: "azure-openai", model: "text-embedding-ada-002" } }),
+  builtInTarget: () => ({ provider: "azure-openai", model: "text-embedding-ada-002" }),
+}));
+const LEGACY_OR_ADA = { $or: [{ model: "text-embedding-ada-002" }, { model: { $exists: false } }] };
 vi.mock("@/lib/ai/tenantAi", () => ({ resolveTenantAiSettings: vi.fn(), callClaudeForTenant: vi.fn() }));
 
 import { retrieve } from "@/lib/ai/rag";
@@ -52,7 +57,7 @@ describe("retrieve — cosine fallback", () => {
 
     await retrieve("tenant-B", [1, 0], 5);
     expect(mockFind).toHaveBeenCalledWith(
-      { tenantId: "tenant-B" },
+      { tenantId: "tenant-B", ...LEGACY_OR_ADA }, // PLT-13: only vectors of the serving model
       expect.objectContaining({ embedding: 1 }),
     );
   });

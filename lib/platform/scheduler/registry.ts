@@ -483,6 +483,19 @@ export const JOB_REGISTRY: JobDefinition[] = [
       return runEventsRelay({ budgetMs: 50_000 });
     },
   },
+  {
+    // PLT-13: after an embed route change, builds vectors with the new model and switches only when complete.
+    jobId: "llm-reembed",
+    description: "Re-embed AI index vectors after an embed model route change; switch to the new model only once every vector is rebuilt.",
+    owner: "ai",
+    scheduleLabel: "every 15 minutes",
+    intervalMinutes: 15,
+    handler: async () => {
+      await connectDB();
+      const { runReembedJob } = await import("@/lib/llm/reembed");
+      return runReembedJob({ budgetMs: 50_000 });
+    },
+  },
 ];
 
 export function getJobDefinition(jobId: string): JobDefinition | undefined {

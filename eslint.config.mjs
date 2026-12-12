@@ -2,6 +2,8 @@ import { defineConfig, globalIgnores } from "eslint/config";
 import { FlatCompat } from "@eslint/eslintrc";
 import { fileURLToPath } from "node:url";
 
+const VENDOR_LLM_MSG = "PLT-13: import vendor LLM SDKs only in lib/llm/adapters/*; call llm.run()/llm.embed() from @/lib/llm.";
+
 const compat = new FlatCompat({
   baseDirectory: fileURLToPath(new URL(".", import.meta.url)),
 });
@@ -101,12 +103,23 @@ const eslintConfig = defineConfig([
     rules: { "no-restricted-syntax": ["error", COUNTRY_BRANCH_BAN] },
   },
   {
+    // PLT-13 (Cross-module 03 p. 12): vendor LLM SDKs only inside lib/llm/adapters/; everything else calls lib/llm.
+    files: ["**/*.{ts,tsx,js,mjs}"],
+    ignores: ["lib/llm/adapters/**"],
+    rules: {
+      "no-restricted-imports": ["error", {
+        paths: ["openai", "@azure/openai", "@anthropic-ai/sdk"].map((name) => ({ name, message: VENDOR_LLM_MSG })),
+        patterns: [{ group: ["openai/*", "@azure/openai/*", "@anthropic-ai/sdk/*"], message: VENDOR_LLM_MSG }],
+      }],
+    },
+  },
+  {
     // INT-01 / AC-INT-01b (PRD §64.4): a connector's normalize is pure: no models, no database, no network.
     files: ["lib/connect/connectors/*/normalize.ts", "lib/connect/canonical.ts"],
     rules: {
       "no-restricted-imports": ["error", {
         patterns: [{
-          group: ["@/models/**", "**/models/**", "@/lib/db", "@/lib/db/**", "mongoose", "mongodb", "@/lib/accounting/**", "node:http", "node:https", "http", "https", "node:net", "net", "axios", "node-fetch", "undici", "node:fs", "fs"],
+          group: ["@/models/**", "**/models/**", "@/lib/db", "@/lib/db/**", "mongoose", "mongodb", "@/lib/accounting/**", "node:http", "node:https", "http", "https", "node:net", "net", "axios", "node-fetch", "undici", "node:fs", "fs", "openai/*", "@azure/openai/*", "@anthropic-ai/sdk/*"],
           message: "normalize is pure (AC-INT-01b): no models, database, posting engine, files or network. The Connect runtime does I/O.",
         }],
       }],

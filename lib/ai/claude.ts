@@ -1,76 +1,10 @@
-import { AzureOpenAI } from "openai";
-import { Agent } from "undici";
+import { getAzureOpenAIClient } from "@/lib/llm/adapters/azureOpenAI";
 
-// Lazy singleton — avoids initialisation errors when Azure OpenAI env vars
-// are absent in environments that don't exercise AI routes (e.g. CI, build).
-//
-// Naming note (Phase 0 Azure OpenAI migration): this module still exports
-// callClaude/callClaudeWithHistory/CLAUDE_DEFAULT_MODEL even though the
-// provider underneath is now Azure OpenAI, not Anthropic Claude. Every
-// existing call site (Finance/Sales/Inventory/HR/Manufacturing/Admin
-// ai-assistant routes, and lib/ai/tenantAi.ts) imports these exact names —
-// kept stable so this migration didn't require touching those call sites.
-// A follow-up rename pass (file + exports) is a reasonable future cleanup
-// but was treated as out of scope for the provider migration itself.
-/**
- * Custom fetch with a raised connect timeout. This Azure AI Foundry endpoint
- * can take ~17s to first-respond from some network locations, which exceeds
- * undici's (Node's fetch) DEFAULT 10s connect timeout — surfacing as a
- * spurious "Request timed out" before the real response ever arrives (curl,
- * which has no such default, completes fine). Scoped to AI calls only via a
- * dedicated dispatcher (not a global one), and lazily required so this
- * Node-only module never trips an Edge bundle.
- */
-let _azureFetch: typeof fetch | undefined;
-function getAzureFetch(): typeof fetch {
-  if (!_azureFetch) {
-    const dispatcher = new Agent({
-      connect: { timeout: 60_000 },
-      headersTimeout: 120_000,
-      bodyTimeout: 120_000,
-    });
-    _azureFetch = ((input: any, init: any = {}) =>
-      fetch(input, { ...init, dispatcher })) as typeof fetch;
-  }
-  return _azureFetch;
-}
-
-let _client: AzureOpenAI | null = null;
-function getClient(): AzureOpenAI {
-  if (!_client) {
-    const apiKey = process.env.AZURE_OPENAI_API_KEY;
-    const endpoint = process.env.AZURE_OPENAI_ENDPOINT;
-    const apiVersion = process.env.AZURE_OPENAI_API_VERSION;
-    const deployment = process.env.AZURE_OPENAI_CHAT_DEPLOYMENT;
-    if (!apiKey || !endpoint || !apiVersion || !deployment) {
-      throw new Error(
-        "Azure OpenAI is not configured. Set AZURE_OPENAI_API_KEY, AZURE_OPENAI_ENDPOINT, " +
-          "AZURE_OPENAI_API_VERSION and AZURE_OPENAI_CHAT_DEPLOYMENT in your .env file. " +
-          "See README.md / docs for how to obtain these from the Azure Portal / Azure AI Foundry."
-      );
-    }
-    // No `deployment` passed to the client here, deliberately — that would
-    // pin every call to one fixed deployment. Instead the deployment/model
-    // name is resolved per call (see CLAUDE_DEFAULT_MODEL / opts.model
-    // below) so tenant-specific model overrides (Organization.settings.ai.model)
-    // still work. All calls use the single gpt-4o chat deployment; cost is
-    // controlled via per-feature max_tokens caps, not a separate cheap model.
-    //
-    // timeout + custom fetch: the endpoint is slow to first-respond (~17s),
-    // so raise the SDK timeout AND use a fetch with a raised undici connect
-    // timeout (see getAzureFetch) — the connect timeout is the actual thing
-    // that was aborting the request early.
-    _client = new AzureOpenAI({
-      apiKey,
-      endpoint,
-      apiVersion,
-      timeout: 120_000,
-      maxRetries: 1,
-      fetch: getAzureFetch(),
-    });
-  }
-  return _client;
-}
+// Legacy facade (Phase 0 Azure OpenAI migration kept the callClaude* names so call
+// sites didn't change). PLT-13: the vendor client now lives in lib/llm/adapters/;
+// new agent code calls llm.run() from lib/llm instead of these helpers.
+// shortcut: these helpers bypass model_routes/agent_runs; move each caller to llm.run() as its agent ships (PLT-10+).
+const getClient = getAzureOpenAIClient;
 
 /** Default Azure OpenAI *chat* deployment when no per-call/tenant override is given. */
 export const CLAUDE_DEFAULT_MODEL = process.env.AZURE_OPENAI_CHAT_DEPLOYMENT ?? "";

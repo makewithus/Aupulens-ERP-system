@@ -106,12 +106,12 @@ export async function runSemanticSearch(tenantId: string, role: string, term: st
   if (!(isAdmin || r === "sales")) return []; // indexed sources are CRM/Sales-owned
 
   // Lazy imports keep the keyword path free of the embedding client / RAG deps.
-  const { EMBEDDING_DEFAULT_MODEL, embedText } = await import("@/lib/ai/claude");
+  const { EMBEDDING_DEFAULT_MODEL } = await import("@/lib/ai/claude");
   if (!EMBEDDING_DEFAULT_MODEL) return [];
 
   try {
-    const { retrieve } = await import("@/lib/ai/rag");
-    const queryVector = await embedText(term);
+    const { retrieve, embedQuery } = await import("@/lib/ai/rag");
+    const queryVector = await embedQuery(tenantId, term);
     const { chunks } = await retrieve(tenantId, queryVector, k);
     return chunks.map((c) => ({
       type: c.sourceType === "invoice" ? "Invoice (semantic)" : "CRM Note (semantic)",

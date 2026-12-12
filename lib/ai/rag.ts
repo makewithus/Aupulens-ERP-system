@@ -18,11 +18,29 @@ import dbConnect from "@/lib/db";
 import AiEmbedding from "@/models/ai/AiEmbedding";
 import { SalesInvoice } from "@/models/sales/SalesInvoice";
 import CrmActivity from "@/models/crm/Activity";
-import { embedText, EMBEDDING_DEFAULT_MODEL } from "@/lib/ai/claude";
+import { embed } from "@/lib/llm";
+import { builtInTarget, resolveRoute } from "@/lib/llm/routes";
 import { resolveTenantAiSettings, callClaudeForTenant } from "@/lib/ai/tenantAi";
 import { AI_MAX_TOKENS } from "@/lib/ai/featureLimits";
 
 const VECTOR_INDEX = "ai_embedding_index";
+const AGENT_ID = "aupulens-index";
+
+/** PLT-13: the embed model whose vectors serve this tenant's queries ("" when none is configured). */
+async function servingEmbedModel(tenantId: string): Promise<string> {
+  return (await resolveRoute(tenantId, "embed")).serving.model;
+}
+
+/** Rows embedded by `model`; legacy rows (no provenance) were made by the env default model. */
+function modelFilter(model: string) {
+  return model === builtInTarget("embed").model ? { $or: [{ model }, { model: { $exists: false } }] } : { model };
+}
+
+/** Embed a query with the serving embed target; pass the vector to retrieve(). */
+export async function embedQuery(tenantId: string, text: string): Promise<number[]> {
+  await dbConnect();
+  return (await embed({ tenantId, agentId: AGENT_ID, texts: [text] })).vectors[0];
+}
 
 export interface IndexResult {
   indexed: number;
@@ -33,7 +51,7 @@ export interface IndexResult {
 /** Build/refresh the tenant's knowledge base. Bounded per source to cap cost. */
 export async function indexTenantDocuments(tenantId: string, opts: { limitPerSource?: number } = {}): Promise<IndexResult> {
   await dbConnect();
-  if (!EMBEDDING_DEFAULT_MODEL) return { indexed: 0, bySource: { invoice: 0, crm_note: 0 }, embeddingConfigured: false };
+  if (!(await servingEmbedModel(tenantId))) return { indexed: 0, bySource: { invoice: 0, crm_note: 0 }, embeddingConfigured: false };
 
   const limit = opts.limitPerSource ?? 50;
 
@@ -61,10 +79,11 @@ export async function indexTenantDocuments(tenantId: string, opts: { limitPerSou
 }
 
 async function upsertEmbedding(tenantId: string, sourceType: "invoice" | "crm_note", sourceId: string, text: string) {
-  const embedding = await embedText(text);
+  const r = await embed({ tenantId, agentId: AGENT_ID, texts: [text] });
+  // $unset pending: a row rewritten during a re-embed is picked up again by the job.
   await AiEmbedding.findOneAndUpdate(
     { tenantId, sourceType, sourceId },
-    { $set: { text, embedding } },
+    { $set: { text, embedding: r.vectors[0], provider: r.provider, model: r.model, dim: r.dim }, $unset: { pending: 1 } },
     { upsert: true },
   );
 }
@@ -84,6 +103,7 @@ function cosine(a: number[], b: number[]): number {
  */
 export async function retrieve(tenantId: string, queryVector: number[], k = 5): Promise<{ chunks: RetrievedChunk[]; method: "vector_search" | "cosine_fallback" }> {
   await dbConnect();
+  const byModel = modelFilter(await servingEmbedModel(tenantId));
   // Attempt Atlas Vector Search.
   try {
     const docs = await AiEmbedding.aggregate([
@@ -97,6 +117,8 @@ export async function retrieve(tenantId: string, queryVector: number[], k = 5): 
           filter: { tenantId },
         },
       },
+      // shortcut: post-filter on model (the Atlas index filters tenantId only); add model to the index filter fields when a second embed model goes live.
+      { $match: byModel },
       { $project: { sourceType: 1, sourceId: 1, text: 1, score: { $meta: "vectorSearchScore" } } },
     ]);
     if (Array.isArray(docs) && docs.length > 0) {
@@ -108,7 +130,7 @@ export async function retrieve(tenantId: string, queryVector: number[], k = 5): 
   }
 
   // Cosine fallback: load this tenant's vectors and rank in memory.
-  const all = await AiEmbedding.find({ tenantId }, { sourceType: 1, sourceId: 1, text: 1, embedding: 1 }).lean<
+  const all = await AiEmbedding.find({ tenantId, ...byModel }, { sourceType: 1, sourceId: 1, text: 1, embedding: 1 }).lean<
     { sourceType: string; sourceId: string; text: string; embedding: number[] }[]
   >();
   const ranked = all
@@ -129,12 +151,13 @@ export interface RagAnswer {
 
 /** Full RAG query: embed question → retrieve → grounded gpt-4o answer. */
 export async function ragQuery(tenantId: string, question: string): Promise<RagAnswer> {
-  if (!EMBEDDING_DEFAULT_MODEL) return { ok: false, error: "Embeddings are not configured (AZURE_OPENAI_EMBEDDING_DEPLOYMENT)." };
+  await dbConnect();
+  if (!(await servingEmbedModel(tenantId))) return { ok: false, error: "Embeddings are not configured (AZURE_OPENAI_EMBEDDING_DEPLOYMENT)." };
   if (!question || question.trim().length < 3) return { ok: false, error: "Please ask a question." };
 
   let queryVector: number[];
   try {
-    queryVector = await embedText(question);
+    queryVector = await embedQuery(tenantId, question);
   } catch (err: any) {
     return { ok: false, error: err?.message || "Failed to embed the question." };
   }

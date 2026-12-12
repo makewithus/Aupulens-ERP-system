@@ -31,8 +31,8 @@ vi.mock("@/models/hr/Employee", () => ({ default: empty }));
 vi.mock("@/models/shared/Project", () => ({ default: empty }));
 
 // Embedding client + RAG retrieval — the semantic layer's dependencies.
-vi.mock("@/lib/ai/claude", () => ({ get EMBEDDING_DEFAULT_MODEL() { return state.embeddingModel; }, embedText: mockEmbed }));
-vi.mock("@/lib/ai/rag", () => ({ retrieve: mockRetrieve }));
+vi.mock("@/lib/ai/claude", () => ({ get EMBEDDING_DEFAULT_MODEL() { return state.embeddingModel; } }));
+vi.mock("@/lib/ai/rag", () => ({ retrieve: mockRetrieve, embedQuery: mockEmbed }));
 
 import { runSemanticSearch, runCombinedSearch } from "@/lib/search/universalSearch";
 

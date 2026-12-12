@@ -77,7 +77,12 @@
     "writeDown": "nrv"
   },
   "privacy": {
-    "framework": "DPDP_ACT"
+    "framework": "DPDP_ACT",
+    "aiResidency": {
+      "providers": ["azure-openai"],
+      "regions": ["centralindia", "southindia", "westindia"],
+      "globalBatch": false
+    }
   },
   "calendar": [
     { "id": "in_gstr1", "title": "GSTR-1 Filing", "cadence": "monthly", "dueDay": 11 },
