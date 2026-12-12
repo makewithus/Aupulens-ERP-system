@@ -11,6 +11,9 @@ import { DOC_INTEL_TYPE, DOC_INTEL_TYPE_VALUES, DOC_INTEL_STATUS } from "@/lib/d
 import { findDuplicates } from "@/lib/docIntel/duplicateCheck";
 import { loadExistingBills } from "@/lib/docIntel/billCreate";
 import { safeEmitEvent } from "@/lib/aiRuntime/runtime/safeEmit";
+import { isDocKind } from "@/lib/docIntel/docKinds";
+import { recordDocument } from "@/lib/docIntel/record";
+import { LlmRouteError } from "@/lib/llm";
 
 // POST /api/document-intelligence/extract — upload a document, run OCR/extraction,
 // persist the structured result, and return it with any duplicate warnings.
@@ -25,7 +28,8 @@ export async function POST(req: NextRequest) {
   const docType = ((form.get("docType") as string) || DOC_INTEL_TYPE.VENDOR_BILL) as (typeof DOC_INTEL_TYPE_VALUES)[number];
 
   if (!file) return NextResponse.json({ success: false, message: "No file provided." }, { status: 400 });
-  if (!DOC_INTEL_TYPE_VALUES.includes(docType)) {
+  const newKind = docType === ("auto" as string) || isDocKind(docType);
+  if (!newKind && !DOC_INTEL_TYPE_VALUES.includes(docType)) {
     return NextResponse.json({ success: false, message: "Unsupported document type." }, { status: 400 });
   }
   const fileError = validateDocument(file.name);
@@ -42,6 +46,21 @@ export async function POST(req: NextRequest) {
     content = await extractContent(file.name, buffer);
   } catch (err) {
     return NextResponse.json({ success: false, message: err instanceof Error ? err.message : "Could not read document." }, { status: 400 });
+  }
+
+  // PLT-12: new docKinds ("auto" = let the model classify) → extract tier + create_doc proposal / inbox item.
+  if (newKind) {
+    await dbConnect();
+    try {
+      const rec = await recordDocument({
+        tenantId: session.user.tenantId, userId: session.user.id, fileName: file.name, fileHash, content,
+        declared: isDocKind(docType) ? docType : undefined,
+      });
+      return NextResponse.json({ success: true, data: { _id: rec.documentId, docType: rec.docKind, extraction: rec.extraction, proposalId: rec.proposalId, attentionItemId: rec.attentionItemId } });
+    } catch (err) {
+      const status = err instanceof LlmRouteError ? 503 : 502;
+      return NextResponse.json({ success: false, message: err instanceof Error ? err.message : "Extraction failed" }, { status });
+    }
   }
 
   const outcome = await extractDocument(session.user.tenantId, docType, content);

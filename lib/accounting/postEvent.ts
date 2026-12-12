@@ -97,6 +97,8 @@ export interface PostEventContext {
   actor: Actor;
   session?: ClientSession | null;
   dryRun?: boolean;
+  /** PLT-12 Business Twin: a planned event whose parties do not exist yet (a hire not on payroll). Only with dryRun; skips H-06 party presence only. */
+  hypothetical?: boolean;
 }
 
 const JOURNAL_MAP: Record<RuleJournalCode, { journalType: "general" | "sale" | "purchase" | "bank" | "cash"; voucherType: VoucherType; origin: JournalOrigin }> = {
@@ -731,7 +733,8 @@ export async function postEvent(ctx: PostEventContext, event: BusinessEventInput
     errors.push(...mapGuardViolations(eventOrigin, resolvedLines, facts, matchedRule.journal, payrollRunId));
   }
 
-  if (errors.length) return fail(errors);
+  const blocking = ctx.dryRun && ctx.hypothetical ? errors.filter((e) => !e.detail.startsWith("H-06")) : errors;
+  if (blocking.length) return fail(blocking);
 
   const warnings = softClosedOverride ? ["Posted to soft-closed period with finance.close.override."] : undefined;
   if (ctx.dryRun) {

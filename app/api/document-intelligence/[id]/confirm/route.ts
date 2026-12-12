@@ -6,6 +6,7 @@ import "@/models/finance/Invoice";
 import "@/models/sales/Customer";
 import { coerceVendorBill, DOC_INTEL_STATUS } from "@/lib/docIntel/extractionSchemas";
 import { createDraftBill } from "@/lib/docIntel/billCreate";
+import { isDocKind } from "@/lib/docIntel/docKinds";
 
 // POST /api/document-intelligence/[id]/confirm — create a DRAFT vendor bill from
 // the (possibly edited) extraction. Idempotent: a document already confirmed is
@@ -20,6 +21,11 @@ export async function POST(_req: NextRequest, props: { params: Promise<{ id: str
   if (!doc) return NextResponse.json({ success: false }, { status: 404 });
   if (doc.status === DOC_INTEL_STATUS.CONFIRMED) {
     return NextResponse.json({ success: false, message: "Already confirmed.", createdRecordId: doc.createdRecordId }, { status: 409 });
+  }
+
+  // PLT-12: new docKinds become a create_doc proposal (Inbox), never a vendor bill.
+  if (isDocKind(doc.docType)) {
+    return NextResponse.json({ success: false, message: "This document is handled through its proposal in the Inbox." }, { status: 409 });
   }
 
   const extraction = coerceVendorBill(doc.extraction as Record<string, unknown>);

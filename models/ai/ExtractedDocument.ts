@@ -5,6 +5,7 @@ import {
   type DocIntelStatus,
   type DocIntelType,
 } from "@/lib/docIntel/extractionSchemas";
+import { DOC_KIND_VALUES, type DocKind } from "@/lib/docIntel/docKinds";
 
 /**
  * One document processed by Document Intelligence: the upload metadata, the
@@ -18,7 +19,7 @@ import {
 
 export interface IExtractedDocument extends mongoose.Document {
   tenantId: string;
-  docType: DocIntelType;
+  docType: DocIntelType | DocKind;
   fileName: string;
   status: DocIntelStatus;
   /** The coerced extraction, mutated in place when the reviewer edits fields. */
@@ -38,7 +39,7 @@ export interface IExtractedDocument extends mongoose.Document {
 const ExtractedDocumentSchema = new Schema<IExtractedDocument>(
   {
     tenantId: { type: String, required: true, index: true },
-    docType: { type: String, enum: DOC_INTEL_TYPE_VALUES, required: true },
+    docType: { type: String, enum: [...DOC_INTEL_TYPE_VALUES, ...DOC_KIND_VALUES], required: true },
     fileName: { type: String, default: "" },
     status: {
       type: String,

@@ -70,7 +70,7 @@ export interface ReceiptExtraction {
   confidence: number;
 }
 
-function toNum(v: unknown): number {
+export function toNum(v: unknown): number {
   if (typeof v === "number") return Number.isFinite(v) ? v : 0;
   if (typeof v === "string") {
     const n = Number(v.replace(/[^0-9.-]/g, ""));
@@ -79,7 +79,7 @@ function toNum(v: unknown): number {
   return 0;
 }
 
-function toStr(v: unknown): string {
+export function toStr(v: unknown): string {
   if (v === null || v === undefined) return "";
   return String(v).trim();
 }
