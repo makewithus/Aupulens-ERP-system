@@ -277,9 +277,6 @@ export default auth(async (req) => {
   // Handle root path
   if (pathname === "/") {
     if (isDemoMode()) {
-      if (user) {
-        return NextResponse.redirect(sameOriginUrl(req, "/finance"));
-      }
       return NextResponse.next();
     }
     return NextResponse.redirect(

@@ -31,9 +31,6 @@ export default function Home() {
 
   useEffect(() => {
     if (demoMode) {
-      if (status === "authenticated") {
-        router.replace("/finance");
-      }
       return;
     }
 
@@ -62,7 +59,7 @@ export default function Home() {
     }
   }, [demoMode, targetUrl, bootFinished, router]);
 
-  if (demoMode && status !== "authenticated") {
+  if (demoMode) {
     return <DemoIntro />;
   }
 

@@ -3,7 +3,7 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { signIn } from "next-auth/react";
+import { signIn, useSession } from "next-auth/react";
 import {
   ArrowRight,
   Building2,
@@ -34,6 +34,7 @@ const TOUR_HIGHLIGHTS = [
 
 export function DemoIntro() {
   const router = useRouter();
+  const { status } = useSession();
   const [loadingTarget, setLoadingTarget] = useState<"finance" | "tour" | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -43,16 +44,18 @@ export function DemoIntro() {
     setLoadingTarget(target);
 
     try {
-      const result = await signIn("credentials", {
-        demoEnter: "true",
-        tenantId: DEMO_TENANT_ID,
-        redirect: false,
-      });
+      if (status !== "authenticated") {
+        const result = await signIn("credentials", {
+          demoEnter: "true",
+          tenantId: DEMO_TENANT_ID,
+          redirect: false,
+        });
 
-      if (result?.error) {
-        setError("Could not open the demo session. Please try again.");
-        setLoadingTarget(null);
-        return;
+        if (result?.error) {
+          setError("Could not open the demo session. Please try again.");
+          setLoadingTarget(null);
+          return;
+        }
       }
 
       if (typeof window !== "undefined") {
