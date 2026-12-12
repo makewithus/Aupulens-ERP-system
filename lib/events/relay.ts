@@ -85,7 +85,8 @@ export async function runEventsRelay(
       };
       const done = new Set(ev.deliveredTo ?? []);
       for (const h of handlers) {
-        if (!h.eventKeys.includes(ev.eventKey) || done.has(h.id)) continue;
+        const matches = h.eventKeys.includes("*") || h.eventKeys.includes(ev.eventKey);
+        if (!matches || done.has(h.id)) continue;
         const session = await mongoose.startSession();
         try {
           await session.withTransaction(async () => {

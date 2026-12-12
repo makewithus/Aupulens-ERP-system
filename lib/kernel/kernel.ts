@@ -252,8 +252,25 @@ export async function createDocument(input: CreateDocumentInput) {
   return { doc: createdDoc!, audit: createdAudit!, eventIds };
 }
 
+async function withKernelSession<T>(
+  callerSession: ClientSession | null | undefined,
+  callerAfterCommit: Array<() => Promise<void> | void> | undefined,
+  fn: (session: ClientSession | null, afterCommit: Array<() => Promise<void> | void>) => Promise<T>,
+): Promise<T> {
+  if (callerSession !== undefined) {
+    const ownedAfterCommit: Array<() => Promise<void> | void> = [];
+    const targetAfterCommit = callerAfterCommit ?? ownedAfterCommit;
+    const result = await fn(callerSession, targetAfterCommit);
+    if (!callerAfterCommit) {
+      for (const effect of ownedAfterCommit) await effect();
+    }
+    return result;
+  }
+  return runFinancialTransaction(async (tx) => fn(tx?.session ?? null, tx?.afterCommit ?? []));
+}
+
 export async function patchDocument(input: PatchDocumentInput) {
-  const { tenantId, docType, docId, patch, actor } = input;
+  const { tenantId, docType, docId, patch, actor, session: callerSession } = input;
   if (!tenantId) throw new KernelError("VALIDATION_ERROR", "tenantId is required.");
 
   const def = getDocType(docType);
@@ -288,8 +305,7 @@ export async function patchDocument(input: PatchDocumentInput) {
   let updatedDoc: Record<string, any> | null = null;
   let auditDoc: Record<string, any> | null = null;
 
-  await runFinancialTransaction(async (tx) => {
-    const session = tx?.session ?? null;
+  await withKernelSession(callerSession, undefined, async (session) => {
     const existing = await def.model.findOne({ _id: oid, tenantId }).session(session).lean<Record<string, any>>();
     if (!existing) {
       throw new KernelError("DOC_NOT_FOUND", `${docType} "${docId}" was not found.`);
@@ -362,6 +378,8 @@ export async function transition(input: TransitionDocumentInput) {
     approvedBy,
     proposalId,
     skipDocTransitionEvent,
+    session: callerSession,
+    afterCommit: callerAfterCommit,
   } = input;
   if (!tenantId) throw new KernelError("VALIDATION_ERROR", "tenantId is required.");
   if (!idempotencyKey || !idempotencyKey.trim()) {
@@ -382,8 +400,7 @@ export async function transition(input: TransitionDocumentInput) {
   let resultEventIds: string[] = [];
   let deduped = false;
 
-  await runFinancialTransaction(async (tx) => {
-    const session = tx?.session ?? null;
+  await withKernelSession(callerSession, callerAfterCommit, async (session, afterCommit) => {
 
     // 1. Idempotency check (inside tx sequentially so retried calls see committed receipt).
     const existingReceipt = await DocTransitionRecord.findOne({
@@ -442,7 +459,7 @@ export async function transition(input: TransitionDocumentInput) {
       reason,
       payload,
       session,
-      afterCommit: tx?.afterCommit ?? [],
+      afterCommit,
     };
 
     // 4. Period / FY lock + domain guard.

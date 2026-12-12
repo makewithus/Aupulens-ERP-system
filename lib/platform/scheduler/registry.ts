@@ -478,6 +478,8 @@ export const JOB_REGISTRY: JobDefinition[] = [
     scheduleLabel: "every minute",
     intervalMinutes: 1,
     handler: async () => {
+      const { ensureWorkflowRelayRegistered } = await import("@/lib/workflows/relayHandler");
+      ensureWorkflowRelayRegistered();
       return runEventsRelay({ budgetMs: 50_000 });
     },
   },

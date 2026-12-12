@@ -161,6 +161,7 @@ export interface PatchDocumentInput {
   docId: string;
   patch: Record<string, unknown>;
   actor: KernelActor;
+  session?: ClientSession | null;
 }
 
 export interface TransitionDocumentInput {
@@ -176,6 +177,8 @@ export interface TransitionDocumentInput {
   proposalId?: string;
   /** Internal flag for legacy module routes whose existing EVT-02..07 outbox contracts emit only the module key. */
   skipDocTransitionEvent?: boolean;
+  session?: ClientSession | null;
+  afterCommit?: Array<() => Promise<void> | void>;
 }
 
 export interface AvailableAction {

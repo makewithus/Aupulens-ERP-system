@@ -105,3 +105,50 @@ for (const extraKey of [
 ] as const) {
   defineBusinessEvent(extraKey, moduleEventV1);
 }
+
+/** PLT-08 / PLT-09 (CM03 pp. 9-10, 34): unified workflow, CRM automation & approval outbox payloads. */
+export const workflowRecordEventV1 = z.object({
+  version: z.literal(1).default(1),
+  entity: z.string().optional(),
+  trigger: z.string().optional(),
+  documentId: z.string().min(1).optional(),
+  docType: z.string().optional(),
+  status: z.string().optional(),
+  previousStatus: z.string().nullable().optional(),
+  data: z.record(z.string(), z.unknown()).optional(),
+  occurredAt: z.string().optional(),
+}).passthrough();
+
+export const WORKFLOW_BUSINESS_EVENT_KEYS = [
+  "workflow.approval.decided",
+  "integration.webhook",
+  "customer.created",
+  "invoice.created",
+  "stock.low",
+  "crm.record.created",
+  "crm.record.field_changed",
+  "crm.record.stage_changed",
+  "crm.lead.record_created",
+  "crm.lead.field_changed",
+  "crm.lead.stage_changed",
+  "crm.lead.no_activity",
+  "crm.opportunity.record_created",
+  "crm.opportunity.field_changed",
+  "crm.opportunity.stage_changed",
+  "crm.opportunity.no_activity",
+  "crm.account.record_created",
+  "crm.account.field_changed",
+  "crm.quote.record_created",
+  "crm.quote.quote_accepted",
+  "crm.quote.quote_rejected",
+  "crm.quote.approval_completed",
+  "crm.contract.record_created",
+  "crm.contract.contract_expiring",
+  "crm.case.record_created",
+  "crm.case.sla_breached",
+  "crm.task.overdue",
+] as const;
+
+for (const wfKey of WORKFLOW_BUSINESS_EVENT_KEYS) {
+  defineBusinessEvent(wfKey, workflowRecordEventV1);
+}

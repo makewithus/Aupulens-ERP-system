@@ -55,3 +55,6 @@ import "@/models/shared/ItemMaster";
 import "@/models/shared/ItemCategory";
 import "@/models/finance/Dimension";
 import "@/models/finance/DimensionRule";
+import "@/models/studio/Workflow";
+import "@/models/studio/WorkflowRun";
+import "@/models/platform/ApprovalPolicy";
