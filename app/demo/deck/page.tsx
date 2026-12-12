@@ -140,8 +140,8 @@ export default function DemoDeckPage() {
   return (
     <div className="min-h-screen bg-background text-foreground flex flex-col">
       <header className="border-b border-border bg-card">
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3 sm:px-6">
-          <div className="flex items-center gap-3">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-2 px-4 py-3 sm:gap-4 sm:px-6">
+          <div className="flex min-w-0 flex-1 items-center gap-3">
             <Link
               href="/"
               aria-label="Aupulens demo home"
@@ -149,27 +149,29 @@ export default function DemoDeckPage() {
             >
               <Logo width={104} height={28} priority />
             </Link>
-            <span className="hidden h-4 w-px bg-border sm:inline-block" aria-hidden="true" />
-            <span className="hidden font-mono text-xs text-foreground/70 sm:inline-block">
+            <span className="hidden h-4 w-px shrink-0 bg-border md:inline-block" aria-hidden="true" />
+            <span className="hidden truncate font-mono text-xs text-foreground/70 md:inline-block">
               Product &amp; Finance Architecture Deck
             </span>
           </div>
 
-          <div className="flex items-center gap-2 sm:gap-3 font-mono">
+          <div className="flex shrink-0 items-center gap-2 font-mono sm:gap-3">
             <ThemeToggle />
             <Link
               href="/"
-              className="inline-flex items-center gap-1.5 border border-border bg-background px-3 py-1.5 text-xs font-medium text-foreground transition hover:bg-accent"
+              className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 border border-border bg-background px-2.5 py-1.5 text-xs font-medium text-foreground transition hover:bg-accent sm:px-3"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
-              <span>Back to Demo</span>
+              <span className="sm:hidden">Back</span>
+              <span className="hidden sm:inline">Back to Demo</span>
             </Link>
             <Link
               href="/demo/waitlist"
-              className="inline-flex items-center gap-1.5 bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground transition hover:opacity-90"
+              className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 bg-primary px-2.5 py-1.5 text-xs font-medium text-primary-foreground transition hover:opacity-90 sm:px-3"
             >
               <Sparkles className="h-3.5 w-3.5" />
-              <span>Join Waitlist</span>
+              <span className="sm:hidden">Waitlist</span>
+              <span className="hidden sm:inline">Join Waitlist</span>
             </Link>
           </div>
         </div>
@@ -198,7 +200,7 @@ export default function DemoDeckPage() {
           </span>
         </div>
 
-        <section className="grid grid-cols-1 gap-8 border border-border bg-card p-6 sm:p-10 lg:grid-cols-12">
+        <section className="grid grid-cols-1 gap-6 border border-border bg-card p-4 sm:gap-8 sm:p-8 lg:grid-cols-12 lg:p-10">
           <div className="space-y-5 lg:col-span-7">
             <p className="font-mono text-xs font-medium uppercase tracking-wider text-info">
               {slide.tag}
@@ -225,9 +227,9 @@ export default function DemoDeckPage() {
               <p className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
                 Verified Demo Proof Points
               </p>
-              <div className="mt-4 grid grid-cols-2 divide-x divide-y divide-border border border-border font-mono">
+              <div className="mt-4 grid grid-cols-1 gap-px border border-border bg-border font-mono sm:grid-cols-2">
                 {slide.metrics.map((m) => (
-                  <div key={m.label} className="p-3.5">
+                  <div key={m.label} className="min-w-0 bg-card p-3.5">
                     <p className="text-[11px] text-muted-foreground">{m.label}</p>
                     <p className="mt-1 text-base font-medium text-foreground">{m.value}</p>
                   </div>
@@ -252,12 +254,12 @@ export default function DemoDeckPage() {
           </div>
         </section>
 
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4 font-mono">
+        <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-border pt-4 font-mono sm:gap-3">
           <button
             type="button"
             onClick={() => setIndex((prev) => Math.max(0, prev - 1))}
             disabled={index === 0}
-            className="inline-flex items-center gap-1.5 border border-border bg-card px-4 py-2 text-xs font-medium text-foreground transition hover:bg-accent disabled:cursor-not-allowed disabled:opacity-40"
+            className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 border border-border bg-card px-3 py-2 text-xs font-medium text-foreground transition hover:bg-accent disabled:cursor-not-allowed disabled:opacity-40 sm:px-4"
           >
             <ChevronLeft className="h-4 w-4" />
             <span>Previous Slide</span>

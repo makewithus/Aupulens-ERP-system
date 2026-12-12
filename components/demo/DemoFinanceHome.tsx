@@ -124,18 +124,18 @@ export function DemoFinanceHome() {
   };
 
   return (
-    <div className="space-y-6 pb-20">
+    <div className="space-y-6 pb-28 sm:pb-24">
       <FinancePageHeader
         category="Morning Brief · Kaveri Precision Industries Pvt Ltd"
         title="Finance Control Tower"
         description="Live 24-month manufacturing ledger · Coimbatore (GSTIN 33AAKCK7342M1Z5) · All Trial Balance numbers reconcile to ₹0.00."
         actions={
           <>
-            <Button variant="outline" size="sm" onClick={() => handleOpenTour(0)}>
+            <Button variant="outline" size="sm" className="whitespace-nowrap" onClick={() => handleOpenTour(0)}>
               <Compass className="mr-1.5 h-4 w-4" />
               Guided Tour (6 stops)
             </Button>
-            <Button asChild size="sm">
+            <Button asChild size="sm" className="whitespace-nowrap">
               <Link href="/finance/demo/pnl">
                 <TrendingUp className="mr-1.5 h-4 w-4" />
                 Schedule III P&amp;L
@@ -344,33 +344,33 @@ export function DemoFinanceHome() {
             </Card>
           </div>
 
-          <div className="grid grid-cols-1 gap-6 pb-16 lg:grid-cols-3">
+          <div className="grid grid-cols-1 gap-6 pb-8 lg:grid-cols-3">
             <Card className="lg:col-span-2">
               <CardHeader className="border-b pb-4">
-                <CardTitle className="flex items-center justify-between text-base font-bold">
+                <CardTitle className="flex flex-wrap items-center justify-between gap-2 text-base font-bold">
                   <span>Books Health &amp; Close Readiness</span>
-                  <Badge variant="outline" className="border-positive/40 text-positive font-mono text-[11px]">
+                  <Badge variant="outline" className="border-positive/40 text-positive font-mono text-[11px] whitespace-nowrap">
                     Trial Balance Balanced · ₹0.00 Variance
                   </Badge>
                 </CardTitle>
               </CardHeader>
-              <CardContent className="grid grid-cols-2 gap-4 p-4 sm:grid-cols-4 font-mono">
-                <div className="border border-border bg-background p-3">
+              <CardContent className="grid grid-cols-1 gap-3 p-4 font-mono sm:grid-cols-2 md:grid-cols-4">
+                <div className="min-w-0 border border-border bg-background p-3">
                   <p className="text-[11px] text-muted-foreground">POSTED JOURNALS</p>
                   <p className="mt-1 text-base font-semibold">4,317</p>
                   <p className="text-[11px] text-muted-foreground">53 Schedule III COA</p>
                 </div>
-                <div className="border border-border bg-background p-3">
+                <div className="min-w-0 border border-border bg-background p-3">
                   <p className="text-[11px] text-muted-foreground">UNRECONCILED BANK</p>
                   <p className="mt-1 text-base font-semibold">{data.bankActivity.openCount} lines</p>
                   <p className="text-[11px] text-muted-foreground">{data.bankActivity.matchedCount} auto-match ready</p>
                 </div>
-                <div className="border border-border bg-background p-3">
+                <div className="min-w-0 border border-border bg-background p-3">
                   <p className="text-[11px] text-muted-foreground">PRODUCTION / BOMs</p>
                   <p className="mt-1 text-base font-semibold">361 MOs</p>
                   <p className="text-[11px] text-muted-foreground">12 BOMs · 2 warehouses</p>
                 </div>
-                <div className="border border-border bg-background p-3">
+                <div className="min-w-0 border border-border bg-background p-3">
                   <p className="text-[11px] text-muted-foreground">PAYROLL &amp; CRM</p>
                   <p className="mt-1 text-base font-semibold">24 Runs</p>
                   <p className="text-[11px] text-muted-foreground">44 staff · 311 leads</p>

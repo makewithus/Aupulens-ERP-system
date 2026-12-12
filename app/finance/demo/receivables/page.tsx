@@ -61,7 +61,7 @@ export default function DemoReceivablesPage() {
       pageName="Overdue Receivables"
       companyName="Kaveri Precision"
     >
-      <div className="space-y-6 pb-20">
+      <div className="space-y-6 pb-28 sm:pb-24">
         <FinancePageHeader
           category="Stop 3 · Accounts Receivable & Collections"
           title="Overdue Follow-Up Queue"
@@ -120,6 +120,7 @@ export default function DemoReceivablesPage() {
                     <Button
                       size="sm"
                       variant="outline"
+                      className="w-full shrink-0 sm:w-auto"
                       onClick={() => setPreviewRow(row)}
                     >
                       <Mail className="mr-1.5 h-3.5 w-3.5" />
@@ -140,10 +141,10 @@ export default function DemoReceivablesPage() {
               <CardContent className="space-y-3 p-4 text-xs">
                 {previewRow ? (
                   <>
-                    <div className="rounded-lg border bg-muted/30 p-3 space-y-1">
+                    <div className="rounded-lg border bg-muted/30 p-3 space-y-1 break-words">
                       <p>
                         <span className="text-muted-foreground">To:</span>{" "}
-                        <span className="font-mono">{previewRow.email || "accounts@customer.in"}</span>
+                        <span className="font-mono break-all">{previewRow.email || "accounts@customer.in"}</span>
                       </p>
                       <p>
                         <span className="text-muted-foreground">Customer:</span>{" "}

@@ -93,7 +93,7 @@ export default function DemoBillDetailPage() {
       pageName="Vendor Bill Match"
       companyName="Kaveri Precision"
     >
-      <div className="space-y-6 pb-20">
+      <div className="space-y-6 pb-28 sm:pb-24">
         <FinancePageHeader
           category="Stop 2 · Document Intelligence & 3-Way Match"
           title={bill ? `${bill.vendorName} — ${bill.vendorBillNo}` : "Sri Lakshmi Castings — Bill Check"}
@@ -155,35 +155,35 @@ export default function DemoBillDetailPage() {
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
             <Card>
               <CardHeader className="border-b pb-4">
-                <CardTitle className="flex items-center justify-between text-base">
+                <CardTitle className="flex flex-wrap items-center justify-between gap-2 text-base">
                   <span className="flex items-center gap-2">
                     <FileCheck2 className="h-4 w-4 text-blue-600" />
                     Source Document &amp; Controls
                   </span>
-                  <Badge className="bg-emerald-500/15 text-emerald-700 hover:bg-emerald-500/20">
+                  <Badge className="whitespace-nowrap bg-emerald-500/15 text-emerald-700 hover:bg-emerald-500/20">
                     {bill.poMatchType.toUpperCase()} {bill.poMatchStatus.toUpperCase()}
                   </Badge>
                 </CardTitle>
               </CardHeader>
-              <CardContent className="space-y-4 p-5 text-sm">
-                <div className="grid grid-cols-2 gap-3 rounded-lg border bg-muted/30 p-3.5 text-xs">
-                  <div>
+              <CardContent className="space-y-4 p-4 sm:p-5 text-sm">
+                <div className="grid grid-cols-1 gap-3 rounded-lg border bg-muted/30 p-3.5 text-xs sm:grid-cols-2">
+                  <div className="min-w-0">
                     <p className="text-muted-foreground">Supplier</p>
-                    <p className="font-semibold">{bill.vendorName}</p>
+                    <p className="font-semibold break-words">{bill.vendorName}</p>
                   </div>
-                  <div>
+                  <div className="min-w-0">
                     <p className="text-muted-foreground">GSTIN</p>
-                    <p className="font-mono font-semibold">{bill.gstin}</p>
+                    <p className="font-mono font-semibold break-all">{bill.gstin}</p>
                   </div>
-                  <div>
+                  <div className="min-w-0">
                     <p className="text-muted-foreground">Voucher / Supplier Ref</p>
-                    <p className="font-mono font-semibold">
+                    <p className="font-mono font-semibold break-words">
                       {bill.billNumber} · {bill.vendorBillNo}
                     </p>
                   </div>
-                  <div>
+                  <div className="min-w-0">
                     <p className="text-muted-foreground">Linked Purchase Order</p>
-                    <p className="font-mono font-semibold">{bill.poReference}</p>
+                    <p className="font-mono font-semibold break-all">{bill.poReference}</p>
                   </div>
                   <div>
                     <p className="text-muted-foreground">Bill Date</p>
@@ -220,19 +220,19 @@ export default function DemoBillDetailPage() {
                   <span>Extracted Line Items &amp; Ledger Posting</span>
                 </CardTitle>
               </CardHeader>
-              <CardContent className="space-y-5 p-5 text-sm">
+              <CardContent className="space-y-5 p-4 sm:p-5 text-sm">
                 <div className="rounded-lg border">
                   <div className="border-b bg-muted/40 px-3.5 py-2 text-xs font-semibold text-muted-foreground">
                     Billed Line Items
                   </div>
                   <div className="divide-y">
                     {bill.lines.map((line, i) => (
-                      <div key={i} className="flex items-center justify-between gap-4 px-3.5 py-2.5 text-xs">
-                        <div>
-                          <p className="font-medium">{line.name}</p>
+                      <div key={i} className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-xs">
+                        <div className="min-w-0">
+                          <p className="font-medium break-words">{line.name}</p>
                           <p className="text-muted-foreground">GST Rate: {line.taxRate}%</p>
                         </div>
-                        <span className="font-mono font-semibold">{formatInrExact(line.taxable)}</span>
+                        <span className="shrink-0 font-mono font-semibold tabular-nums">{formatInrExact(line.taxable)}</span>
                       </div>
                     ))}
                   </div>
@@ -243,21 +243,21 @@ export default function DemoBillDetailPage() {
                     Balanced Journal Posting (INR)
                   </div>
                   <div className="divide-y font-mono text-xs">
-                    <div className="flex justify-between px-3.5 py-2">
-                      <span>Dr 113100 · Raw Material Inventory</span>
-                      <span>{formatInrExact(bill.amountUntaxed)}</span>
+                    <div className="flex items-start justify-between gap-3 px-3.5 py-2">
+                      <span className="min-w-0 break-words">Dr 113100 · Raw Material Inventory</span>
+                      <span className="shrink-0 tabular-nums">{formatInrExact(bill.amountUntaxed)}</span>
                     </div>
-                    <div className="flex justify-between px-3.5 py-2">
-                      <span>Dr 114100 · Input CGST (9%)</span>
-                      <span>{formatInrExact(halfTax)}</span>
+                    <div className="flex items-start justify-between gap-3 px-3.5 py-2">
+                      <span className="min-w-0 break-words">Dr 114100 · Input CGST (9%)</span>
+                      <span className="shrink-0 tabular-nums">{formatInrExact(halfTax)}</span>
                     </div>
-                    <div className="flex justify-between px-3.5 py-2">
-                      <span>Dr 114200 · Input SGST (9%)</span>
-                      <span>{formatInrExact(bill.amountTax - halfTax)}</span>
+                    <div className="flex items-start justify-between gap-3 px-3.5 py-2">
+                      <span className="min-w-0 break-words">Dr 114200 · Input SGST (9%)</span>
+                      <span className="shrink-0 tabular-nums">{formatInrExact(bill.amountTax - halfTax)}</span>
                     </div>
-                    <div className="flex justify-between bg-muted/30 px-3.5 py-2.5 font-semibold">
-                      <span>Cr 210100 · Trade Payables ({bill.vendorName})</span>
-                      <span>{formatInrExact(bill.amountTotal)}</span>
+                    <div className="flex items-start justify-between gap-3 bg-muted/30 px-3.5 py-2.5 font-semibold">
+                      <span className="min-w-0 break-words">Cr 210100 · Trade Payables ({bill.vendorName})</span>
+                      <span className="shrink-0 tabular-nums">{formatInrExact(bill.amountTotal)}</span>
                     </div>
                   </div>
                 </div>

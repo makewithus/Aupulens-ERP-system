@@ -1014,7 +1014,7 @@ export function AiSidebar({ onClose }: { onClose: () => void }) {
       className={cn(
         "flex flex-col flex-shrink-0 animate-in slide-in-from-right duration-200 transition-all ease-in-out",
         isDark ? "shadow-2xl" : "shadow-none",
-        "absolute inset-y-0 right-0 z-50 w-full max-w-[460px] sm:relative sm:w-[450px] sm:max-w-none h-full border-l",
+        "absolute inset-y-0 right-0 z-50 w-full max-w-[440px] lg:relative lg:w-[420px] xl:w-[450px] lg:max-w-none h-full border-l",
         isDark ? "bg-neutral-950 border-neutral-800" : "bg-white border-neutral-200"
       )}
     >

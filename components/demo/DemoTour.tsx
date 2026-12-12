@@ -16,6 +16,7 @@ import {
   X,
 } from "lucide-react";
 import { DEMO_COMPANY_META, isDemoMode } from "@/lib/demo/config";
+import { useAiChatStore } from "@/store/aiChatStore";
 
 export interface DemoTourStop {
   id: string;
@@ -100,6 +101,7 @@ function isExternalHref(href: string): boolean {
 export function DemoTour() {
   const router = useRouter();
   const pathname = usePathname();
+  const isAiSidebarOpen = useAiChatStore((s) => s.isOpen);
   const [step, setStep] = useState<number>(0);
   const [dismissed, setDismissed] = useState<boolean>(false);
   const [minimized, setMinimized] = useState<boolean>(false);
@@ -148,7 +150,7 @@ export function DemoTour() {
     return () => window.removeEventListener("aupulens:demo-tour-open", onOpen);
   }, [pathname]);
 
-  if (!isDemoMode() || !mounted) return null;
+  if (!isDemoMode() || !mounted || pathname?.includes("/ai-assistant")) return null;
 
   const updateStep = (nextStep: number, navigateToRoute = false) => {
     const clamped = Math.max(0, Math.min(DEMO_TOUR_STOPS.length, nextStep));
@@ -207,7 +209,8 @@ export function DemoTour() {
     }
   };
 
-  const offsetStyle = { right: "calc(var(--ai-sidebar-w, 0px) + 1rem)" };
+  const floatingRightClass = "right-3 demo-tour-offset";
+  const mobileAiHideClass = isAiSidebarOpen ? "max-lg:hidden" : "";
 
   if (dismissed) {
     const activeStopLabel =
@@ -216,10 +219,9 @@ export function DemoTour() {
       <button
         type="button"
         onClick={handleResumeTour}
-        style={offsetStyle}
-        className="fixed bottom-4 z-50 inline-flex items-center gap-2 border border-border bg-primary px-3.5 py-2 font-mono text-xs font-medium text-primary-foreground shadow-2xl transition hover:opacity-90"
+        className={`fixed bottom-3 sm:bottom-4 ${floatingRightClass} ${mobileAiHideClass} z-20 inline-flex max-w-[calc(100vw-1.5rem)] items-center gap-2 whitespace-nowrap border border-border bg-primary px-3.5 py-2 font-mono text-xs font-medium text-primary-foreground shadow-2xl transition hover:opacity-90`}
       >
-        <Compass className="h-3.5 w-3.5" />
+        <Compass className="h-3.5 w-3.5 shrink-0" />
         <span>Resume Tour ({activeStopLabel})</span>
       </button>
     );
@@ -228,10 +230,9 @@ export function DemoTour() {
   if (minimized) {
     return (
       <div
-        style={offsetStyle}
-        className="fixed bottom-4 z-50 flex items-center gap-2 border border-border bg-card px-3.5 py-2 font-mono text-xs font-medium text-foreground shadow-2xl"
+        className={`fixed bottom-3 sm:bottom-4 ${floatingRightClass} ${mobileAiHideClass} z-20 flex max-w-[calc(100vw-1.5rem)] items-center gap-2 whitespace-nowrap border border-border bg-card px-3.5 py-2 font-mono text-xs font-medium text-foreground shadow-2xl`}
       >
-        <Compass className="h-3.5 w-3.5 text-info" />
+        <Compass className="h-3.5 w-3.5 shrink-0 text-info" />
         <button type="button" onClick={() => setMinimized(false)} className="hover:underline">
           {step < DEMO_TOUR_STOPS.length
             ? `Guided Tour (${step + 1}/${DEMO_TOUR_STOPS.length})`
@@ -255,8 +256,7 @@ export function DemoTour() {
   return (
     <aside
       aria-label="Guided finance demo tour"
-      style={offsetStyle}
-      className="fixed bottom-4 z-50 w-[370px] max-w-[calc(100vw-2rem)] border border-border bg-card p-4 text-card-foreground shadow-2xl"
+      className={`fixed bottom-3 left-3 sm:bottom-4 sm:left-auto ${floatingRightClass} ${mobileAiHideClass} demo-tour-card z-20 w-auto overflow-y-auto sm:w-[370px] border border-border bg-card p-3.5 sm:p-4 text-card-foreground shadow-2xl`}
     >
       <div className="flex items-center justify-between gap-2 border-b border-border pb-2.5">
         <div className="flex items-center gap-2">
@@ -349,23 +349,23 @@ export function DemoTour() {
             <p className="font-mono text-xs font-medium text-positive">{actionNotice}</p>
           )}
 
-          <div className="flex items-center justify-between gap-2 pt-1 font-mono">
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1 font-mono">
             <button
               type="button"
               onClick={() => updateStep(step - 1, true)}
               disabled={step === 0}
-              className="inline-flex items-center gap-1 border border-border bg-background px-2.5 py-1.5 text-xs font-medium text-foreground transition hover:bg-accent disabled:cursor-not-allowed disabled:opacity-40"
+              className="inline-flex shrink-0 whitespace-nowrap items-center gap-1 border border-border bg-background px-2.5 py-1.5 text-xs font-medium text-foreground transition hover:bg-accent disabled:cursor-not-allowed disabled:opacity-40"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
               <span>Back</span>
             </button>
 
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center justify-end gap-1.5">
               {pathname !== current.route && (
                 <button
                   type="button"
                   onClick={() => router.push(current.route)}
-                  className="border border-border bg-background px-2.5 py-1.5 text-xs font-medium text-foreground transition hover:bg-accent"
+                  className="whitespace-nowrap border border-border bg-background px-2.5 py-1.5 text-xs font-medium text-foreground transition hover:bg-accent"
                 >
                   {current.ctaLabel}
                 </button>
@@ -373,7 +373,7 @@ export function DemoTour() {
               <button
                 type="button"
                 onClick={() => updateStep(step + 1, true)}
-                className="inline-flex items-center gap-1 bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground transition hover:opacity-90"
+                className="inline-flex shrink-0 whitespace-nowrap items-center gap-1 bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground transition hover:opacity-90"
               >
                 <span>{step === DEMO_TOUR_STOPS.length - 1 ? "Finish" : "Next"}</span>
                 <ArrowRight className="h-3.5 w-3.5" />

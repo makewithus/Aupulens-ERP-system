@@ -87,7 +87,7 @@ export default function DemoActivityPage() {
       pageName="Bank Activity & Reconciliation"
       companyName="Kaveri Precision"
     >
-      <div className="space-y-6 pb-20">
+      <div className="space-y-6 pb-28 sm:pb-24">
         <FinancePageHeader
           category="Stop 5 · Banking & Exception Resolution"
           title="HDFC Bank Reconciliation Queue"
@@ -144,7 +144,7 @@ export default function DemoActivityPage() {
             </div>
 
             <Card>
-              <CardHeader className="flex flex-col gap-3 border-b pb-4 sm:flex-row sm:items-center sm:justify-between">
+              <CardHeader className="flex flex-col gap-3 border-b pb-4 lg:flex-row lg:items-center lg:justify-between">
                 <div className="flex flex-wrap items-center gap-2">
                   <CardTitle className="mr-2 flex items-center gap-2 text-base">
                     <Landmark className="h-4 w-4 text-blue-600" />
@@ -164,6 +164,7 @@ export default function DemoActivityPage() {
                 </div>
                 <Button
                   size="sm"
+                  className="w-full shrink-0 sm:w-auto"
                   disabled={reconciling || bank.matchedCount === 0}
                   onClick={handleAcceptMatched}
                 >
@@ -196,7 +197,7 @@ export default function DemoActivityPage() {
                       <div className="min-w-0 space-y-1">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="font-mono text-xs text-muted-foreground">{line.date}</span>
-                          <span className="text-sm font-medium">{line.narration}</span>
+                          <span className="text-sm font-medium break-words">{line.narration}</span>
                           <Badge
                             variant="outline"
                             className={
@@ -210,7 +211,7 @@ export default function DemoActivityPage() {
                             {line.bucket}
                           </Badge>
                         </div>
-                        <p className="text-xs text-muted-foreground">{line.matchReason}</p>
+                        <p className="text-xs text-muted-foreground break-words">{line.matchReason}</p>
                       </div>
                       <span
                         className={`shrink-0 font-mono text-sm font-semibold ${

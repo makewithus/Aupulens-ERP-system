@@ -9,7 +9,7 @@ import { useSession, signOut } from 'next-auth/react';
 import { useRouter } from 'next/navigation';
 import { DashboardLayout } from '@/components/dashboard/DashboardLayout';
 import { financeSidebarConfig } from '@/config/sidebar/finance';
-import { Send, Trash2, Archive, Plus, MessageSquare, Mic, Paperclip } from 'lucide-react';
+import { Send, Trash2, Archive, Plus, MessageSquare, Mic, Paperclip, PanelLeft, X } from 'lucide-react';
 import { useChatAttachments } from '@/lib/hooks/useChatAttachments';
 import { tryAiCreateFlow } from '@/lib/ai/createFlow';
 import { FlowQuickReplies } from "@/components/ai/FlowQuickReplies";
@@ -84,6 +84,7 @@ export default function FinanceAIAssistantPage() {
   const [loadingHistory, setLoadingHistory] = useState(false);
   const [currentChatId, setCurrentChatId] = useState<string | null>(null);
   const [deletingChatId, setDeletingChatId] = useState<string | null>(null);
+  const [mobileHistoryOpen, setMobileHistoryOpen] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -156,6 +157,7 @@ export default function FinanceAIAssistantPage() {
       }));
       setMessages(loadedMessages);
       setCurrentChatId(chat._id);
+      setMobileHistoryOpen(false);
     } catch {
       toast.error('Failed to load chat', { description: 'This conversation could not be opened.' });
     }
@@ -210,6 +212,7 @@ export default function FinanceAIAssistantPage() {
   const startNewChat = () => {
     setMessages([]);
     setCurrentChatId(null);
+    setMobileHistoryOpen(false);
     textareaRef.current?.focus();
   };
 
@@ -417,8 +420,8 @@ export default function FinanceAIAssistantPage() {
         onSignOut={() => signOut({ callbackUrl: '/auth/finance' })}
         profileHref="/finance/profile"
       >
-        <div className="flex h-[calc(100vh-8rem)] gap-4 bg-background p-4">
-          <div className="w-64 border-r border-border pr-4 space-y-2">
+        <div className="flex h-[calc(100dvh-11rem)] min-h-[420px] min-w-0 gap-4 bg-background p-3 sm:p-4 md:h-[calc(100dvh-9.5rem)]">
+          <div className="hidden w-64 shrink-0 border-r border-border pr-4 space-y-2 md:block">
             <ShimmerSkeleton className="h-10 w-full" />
             <ShimmerSkeleton className="h-16 w-full" />
             <ShimmerSkeleton className="h-16 w-full" />
@@ -449,13 +452,37 @@ export default function FinanceAIAssistantPage() {
       onSignOut={() => signOut({ callbackUrl: '/auth/finance' })}
       profileHref="/finance/profile"
     >
-      <div className="flex h-[calc(100vh-8rem)] ">
+      <div className="relative flex h-[calc(100dvh-11rem)] min-h-[420px] min-w-0 overflow-hidden md:h-[calc(100dvh-9.5rem)]">
+        {mobileHistoryOpen && (
+          <div
+            className="fixed inset-0 z-30 bg-black/50 md:hidden"
+            onClick={() => setMobileHistoryOpen(false)}
+            aria-hidden="true"
+          />
+        )}
+
         {/* Chat History Sidebar */}
-        <div className="w-64 border-r border-border bg-card/30 backdrop-blur-sm flex flex-col">
-          <div className="p-4 border-b border-border flex-shrink-0">
-            <Button onClick={startNewChat} className="w-full bg-primary text-primary-foreground hover:bg-primary/90">
+        <div
+          className={`${
+            mobileHistoryOpen
+              ? 'fixed inset-y-0 left-0 z-40 flex w-72 max-w-[85vw] bg-background shadow-2xl md:static md:w-64 md:shadow-none'
+              : 'hidden md:flex md:w-64'
+          } shrink-0 border-r border-border md:bg-card/30 backdrop-blur-sm flex-col`}
+        >
+          <div className="flex items-center gap-2 border-b border-border p-3 md:p-4 flex-shrink-0">
+            <Button onClick={startNewChat} className="flex-1 bg-primary text-primary-foreground hover:bg-primary/90">
               <Plus className="w-4 h-4 mr-2" />
               New Chat
+            </Button>
+            <Button
+              type="button"
+              size="icon"
+              variant="ghost"
+              className="md:hidden shrink-0"
+              onClick={() => setMobileHistoryOpen(false)}
+              aria-label="Close chat history"
+            >
+              <X className="h-4 w-4" />
             </Button>
           </div>
 
@@ -549,16 +576,38 @@ export default function FinanceAIAssistantPage() {
         </div>
 
         {/* Main Chat Area */}
-        <div className="flex-1 flex flex-col">
+        <div className="flex min-w-0 flex-1 flex-col">
           {/* Chat Title Header */}
-          <div className="p-4 border-b border-border bg-card/50 backdrop-blur-sm flex-shrink-0">
-            <h2 className="text-xl font-bold text-foreground">
-              {currentChatId ? chatHistory.find(c => c._id === currentChatId)?.title || 'Finance AI Assistant' : 'Finance AI Assistant'}
-            </h2>
+          <div className="flex items-center justify-between gap-2 p-3 sm:p-4 border-b border-border bg-card/50 backdrop-blur-sm flex-shrink-0">
+            <div className="flex min-w-0 items-center gap-2">
+              <Button
+                type="button"
+                size="icon"
+                variant="outline"
+                className="h-8 w-8 shrink-0 md:hidden"
+                onClick={() => setMobileHistoryOpen(true)}
+                aria-label="Open chat history"
+              >
+                <PanelLeft className="h-4 w-4" />
+              </Button>
+              <h2 className="truncate text-base sm:text-xl font-bold text-foreground">
+                {currentChatId ? chatHistory.find(c => c._id === currentChatId)?.title || 'Finance AI Assistant' : 'Finance AI Assistant'}
+              </h2>
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={startNewChat}
+              className="shrink-0 md:hidden"
+            >
+              <Plus className="w-3.5 h-3.5 mr-1" />
+              New
+            </Button>
           </div>
 
           {/* Messages Area with Scroll */}
-          <div ref={scrollContainerRef} className="flex-1 min-h-0 overflow-y-auto p-6 space-y-6">
+          <div ref={scrollContainerRef} className="flex-1 min-h-0 overflow-y-auto p-3 sm:p-6 space-y-4 sm:space-y-6">
             {messages.length === 0 ? (
               <div className="flex flex-col items-center justify-center h-full text-center">
                 <div className="w-16 h-16 rounded-full bg-primary/10 text-primary flex items-center justify-center mb-4">
@@ -594,7 +643,7 @@ export default function FinanceAIAssistantPage() {
                       <MessageSquare className="w-4 h-4" />
                     </div>
                   )}
-                  <div className={`max-w-[70%] rounded-lg px-4 py-3 ${message.role === 'user' ? 'bg-primary text-primary-foreground' : 'bg-muted text-foreground'}`}>
+                  <div className={`max-w-[88%] sm:max-w-[78%] md:max-w-[70%] min-w-0 overflow-x-auto break-words rounded-lg px-3.5 py-2.5 sm:px-4 sm:py-3 ${message.role === 'user' ? 'bg-primary text-primary-foreground' : 'bg-muted text-foreground'}`}>
                     {message.isLoading ? (
                       <div className="flex items-center gap-2 text-muted-foreground">
                         <div className="w-4 h-4 border-2 border-current border-t-transparent rounded-full animate-spin opacity-60" />
@@ -653,10 +702,10 @@ export default function FinanceAIAssistantPage() {
           </div>
 
           {/* Input at Bottom */}
-          <div className="p-4 border-t border-border bg-card/50 backdrop-blur-sm flex-shrink-0">
+          <div className="p-3 sm:p-4 border-t border-border bg-card/50 backdrop-blur-sm flex-shrink-0">
             <ChatAttachmentBar attachments={attachments} removeAttachment={removeAttachment} fileInputRef={fileInputRef} addFiles={addFiles} />
             <form onSubmit={handleSubmit} className="flex gap-2 items-end">
-              <div className="flex-1 relative">
+              <div className="flex-1 min-w-0 relative">
                 <Textarea
                   ref={textareaRef}
                   value={input}
@@ -664,7 +713,7 @@ export default function FinanceAIAssistantPage() {
                   onKeyDown={handleKeyDown}
                   onPaste={handlePaste}
                   placeholder="Ask Anything"
-                  className="min-h-[60px] max-h-[200px] resize-none bg-background border-border text-foreground placeholder:text-muted-foreground pl-10 pr-10"
+                  className="min-h-[56px] sm:min-h-[60px] max-h-[200px] resize-none bg-background border-border text-foreground placeholder:text-muted-foreground pl-10 pr-10"
                 />
                 <Button type="button" size="sm" variant="ghost" onClick={() => fileInputRef.current?.click()} disabled={isLoading} title="Attach a document or image" className="absolute left-2 bottom-2 h-8 w-8 p-0 text-muted-foreground hover:text-foreground">
                   <Paperclip className="w-4 h-4" />
@@ -675,7 +724,7 @@ export default function FinanceAIAssistantPage() {
                   </Button>
                 )}
               </div>
-              <Button type="submit" disabled={isLoading || (!input.trim() && attachments.length === 0)} className="h-[60px] px-6 bg-primary text-primary-foreground hover:bg-primary/90">
+              <Button type="submit" disabled={isLoading || (!input.trim() && attachments.length === 0)} className="h-[56px] sm:h-[60px] shrink-0 px-4 sm:px-6 bg-primary text-primary-foreground hover:bg-primary/90">
                 {isLoading ? (
                   <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin" />
                 ) : (

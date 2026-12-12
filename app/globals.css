@@ -858,3 +858,16 @@ button > span > svg.lucide-chevron-down {
 [role="option"]:active {
   transform: scale(0.99);
 }
+
+.demo-tour-card {
+  max-height: calc(100dvh - 6.5rem);
+}
+
+@media (min-width: 640px) {
+  .demo-tour-offset {
+    right: calc(var(--ai-sidebar-w, 0px) + 1rem);
+  }
+  .demo-tour-card {
+    max-width: min(370px, calc(100vw - var(--ai-sidebar-w, 0px) - 2rem));
+  }
+}

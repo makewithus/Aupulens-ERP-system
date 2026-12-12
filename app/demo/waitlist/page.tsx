@@ -44,8 +44,8 @@ export default function DemoWaitlistPage() {
   return (
     <div className="min-h-screen bg-background text-foreground flex flex-col">
       <header className="border-b border-border bg-card">
-        <div className="mx-auto flex max-w-5xl items-center justify-between gap-4 px-4 py-3 sm:px-6">
-          <div className="flex items-center gap-3">
+        <div className="mx-auto flex max-w-5xl items-center justify-between gap-2 px-4 py-3 sm:gap-4 sm:px-6">
+          <div className="flex min-w-0 flex-1 items-center gap-3">
             <Link
               href="/"
               aria-label="Aupulens demo home"
@@ -53,25 +53,27 @@ export default function DemoWaitlistPage() {
             >
               <Logo width={104} height={28} priority />
             </Link>
-            <span className="hidden h-4 w-px bg-border sm:inline-block" aria-hidden="true" />
-            <span className="hidden font-mono text-xs text-foreground/70 sm:inline-block">
+            <span className="hidden h-4 w-px shrink-0 bg-border md:inline-block" aria-hidden="true" />
+            <span className="hidden truncate font-mono text-xs text-foreground/70 md:inline-block">
               Early Access &amp; Dedicated Sandbox Waitlist
             </span>
           </div>
-          <div className="flex items-center gap-2 sm:gap-3 font-mono">
+          <div className="flex shrink-0 items-center gap-2 font-mono sm:gap-3">
             <ThemeToggle />
             <Link
               href="/demo/deck"
-              className="border border-border bg-background px-3 py-1.5 text-xs font-medium text-foreground transition hover:bg-accent"
+              className="shrink-0 whitespace-nowrap border border-border bg-background px-2.5 py-1.5 text-xs font-medium text-foreground transition hover:bg-accent sm:px-3"
             >
-              See the deck
+              <span className="sm:hidden">Deck</span>
+              <span className="hidden sm:inline">See the deck</span>
             </Link>
             <Link
               href="/"
-              className="inline-flex items-center gap-1.5 bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground transition hover:opacity-90"
+              className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 bg-primary px-2.5 py-1.5 text-xs font-medium text-primary-foreground transition hover:opacity-90 sm:px-3"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
-              <span>Back to Demo</span>
+              <span className="sm:hidden">Back</span>
+              <span className="hidden sm:inline">Back to Demo</span>
             </Link>
           </div>
         </div>
@@ -106,7 +108,7 @@ export default function DemoWaitlistPage() {
             </div>
           </section>
 
-          <section className="border border-border bg-card p-6 sm:p-8 lg:col-span-7">
+          <section className="border border-border bg-card p-4 sm:p-6 lg:col-span-7 lg:p-8">
             {refId ? (
               <div className="space-y-4 py-6">
                 <div className="inline-flex items-center gap-2 font-mono text-xs font-medium text-positive">

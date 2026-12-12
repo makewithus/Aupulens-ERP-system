@@ -35,12 +35,12 @@ export function DemoBanner() {
     <div
       role="region"
       aria-label="Demo environment notice"
-      className="z-40 flex flex-wrap items-center justify-between gap-2 border-b border-border bg-card px-4 py-2 text-xs text-foreground"
+      className="z-40 flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-b border-border bg-card px-3 py-1.5 text-xs text-foreground sm:px-4 sm:py-2"
     >
-      <div className="flex flex-wrap items-center gap-2 font-mono">
+      <div className="flex min-w-0 items-center gap-2 font-mono">
         <Link
           href="/"
-          className="inline-flex items-center gap-2 transition hover:opacity-80"
+          className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap transition hover:opacity-80"
           title="Back to Demo Landing Page"
         >
           <span className="inline-flex h-2 w-2 rounded-full bg-positive" aria-hidden="true" />
@@ -48,28 +48,31 @@ export function DemoBanner() {
             {DEMO_COMPANY_META.shortName}
           </span>
         </Link>
-        <span className="text-muted-foreground" aria-hidden="true">
+        <span className="hidden text-muted-foreground xl:inline" aria-hidden="true">
           ·
         </span>
-        <span className="text-foreground/75">{DEMO_COMPANY_META.bannerText}</span>
+        <span className="hidden truncate text-foreground/75 xl:inline">{DEMO_COMPANY_META.bannerText}</span>
+        <span className="hidden truncate text-foreground/75 md:inline xl:hidden">· Nightly reset</span>
       </div>
 
-      <div className="flex flex-wrap items-center gap-2 sm:gap-3 font-mono">
+      <div className="flex flex-wrap items-center gap-1.5 font-mono sm:gap-2.5">
         <Link
           href="/"
-          className="inline-flex items-center gap-1 border border-border bg-background px-2.5 py-1 text-[11px] font-medium text-foreground transition hover:bg-accent"
+          className="inline-flex shrink-0 whitespace-nowrap items-center gap-1 border border-border bg-background px-2 py-1 text-[11px] font-medium text-foreground transition hover:bg-accent sm:px-2.5"
         >
           <ArrowLeft className="h-3 w-3" />
-          <span>Demo Home</span>
+          <span className="sm:hidden">Home</span>
+          <span className="hidden sm:inline">Demo Home</span>
         </Link>
 
         <button
           type="button"
           onClick={handleReplayTour}
-          className="inline-flex items-center gap-1.5 border border-border bg-background px-2.5 py-1 text-[11px] font-medium text-foreground transition hover:bg-accent"
+          className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 border border-border bg-background px-2 py-1 text-[11px] font-medium text-foreground transition hover:bg-accent sm:px-2.5"
         >
           <RotateCcw className="h-3 w-3 text-info" />
-          <span>Guided Tour</span>
+          <span className="sm:hidden">Tour</span>
+          <span className="hidden sm:inline">Guided Tour</span>
         </button>
 
         {isExternalHref(DEMO_COMPANY_META.deckUrl) ? (
@@ -77,7 +80,7 @@ export function DemoBanner() {
             href={DEMO_COMPANY_META.deckUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center gap-1 px-1.5 py-1 text-[11px] font-medium text-foreground/80 underline-offset-4 transition hover:text-foreground hover:underline"
+            className="hidden shrink-0 whitespace-nowrap items-center gap-1 px-1.5 py-1 text-[11px] font-medium text-foreground/80 underline-offset-4 transition hover:text-foreground hover:underline sm:inline-flex"
           >
             <span>See the deck</span>
             <ExternalLink className="h-3 w-3" />
@@ -85,7 +88,7 @@ export function DemoBanner() {
         ) : (
           <Link
             href={DEMO_COMPANY_META.deckUrl}
-            className="inline-flex items-center gap-1 px-1.5 py-1 text-[11px] font-medium text-foreground/80 underline-offset-4 transition hover:text-foreground hover:underline"
+            className="hidden shrink-0 whitespace-nowrap items-center gap-1 px-1.5 py-1 text-[11px] font-medium text-foreground/80 underline-offset-4 transition hover:text-foreground hover:underline sm:inline-flex"
           >
             <span>See the deck</span>
           </Link>
@@ -96,18 +99,20 @@ export function DemoBanner() {
             href={DEMO_COMPANY_META.waitlistUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center gap-1.5 bg-primary px-3 py-1 text-[11px] font-medium text-primary-foreground transition hover:opacity-90"
+            className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 bg-primary px-2.5 py-1 text-[11px] font-medium text-primary-foreground transition hover:opacity-90 sm:px-3"
           >
             <Sparkles className="h-3 w-3" />
-            <span>Join the waitlist</span>
+            <span className="sm:hidden">Waitlist</span>
+            <span className="hidden sm:inline">Join the waitlist</span>
           </a>
         ) : (
           <Link
             href={DEMO_COMPANY_META.waitlistUrl}
-            className="inline-flex items-center gap-1.5 bg-primary px-3 py-1 text-[11px] font-medium text-primary-foreground transition hover:opacity-90"
+            className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 bg-primary px-2.5 py-1 text-[11px] font-medium text-primary-foreground transition hover:opacity-90 sm:px-3"
           >
             <Sparkles className="h-3 w-3" />
-            <span>Join the waitlist</span>
+            <span className="sm:hidden">Waitlist</span>
+            <span className="hidden sm:inline">Join the waitlist</span>
           </Link>
         )}
       </div>

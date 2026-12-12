@@ -87,7 +87,7 @@ export default function DemoScheduleThreePnlPage() {
       pageName="Schedule III P&L Drill-Down"
       companyName="Kaveri Precision"
     >
-      <div className="space-y-6 pb-20">
+      <div className="space-y-6 pb-28 sm:pb-24">
         <FinancePageHeader
           category="Stop 6 · Audited Statements from Posted Journals"
           title="Schedule III Statement of Profit & Loss"
@@ -108,12 +108,12 @@ export default function DemoScheduleThreePnlPage() {
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
             <Card className="lg:col-span-2">
               <CardHeader className="border-b pb-4">
-                <CardTitle className="flex items-center justify-between text-base">
+                <CardTitle className="flex flex-wrap items-center justify-between gap-2 text-base">
                   <span className="flex items-center gap-2">
                     <TrendingUp className="h-4 w-4 text-purple-600" />
                     <span>Schedule III Line Items (INR)</span>
                   </span>
-                  <span className="text-sm font-semibold text-emerald-600">
+                  <span className="text-sm font-semibold tabular-nums text-emerald-600">
                     Net Profit: {formatInrExact(totals.netProfit)}
                   </span>
                 </CardTitle>
@@ -121,11 +121,11 @@ export default function DemoScheduleThreePnlPage() {
               <CardContent className="divide-y p-0">
                 {sections.map((section) => (
                   <div key={section.title} className="p-4">
-                    <div className="flex items-center justify-between pb-2">
-                      <h3 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                    <div className="flex items-center justify-between gap-3 pb-2">
+                      <h3 className="min-w-0 text-xs font-bold uppercase tracking-wider text-muted-foreground">
                         {section.title}
                       </h3>
-                      <span className="font-mono text-sm font-bold">
+                      <span className="shrink-0 font-mono text-sm font-bold tabular-nums">
                         {formatInrExact(section.total)}
                       </span>
                     </div>
@@ -137,25 +137,25 @@ export default function DemoScheduleThreePnlPage() {
                             key={acc.accountId}
                             type="button"
                             onClick={() => handleDrillAccount(acc)}
-                            className={`flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left text-xs transition hover:bg-muted/60 ${
+                            className={`flex w-full items-center justify-between gap-3 rounded-md px-2.5 py-1.5 text-left text-xs transition hover:bg-muted/60 ${
                               isSelected ? "bg-muted font-semibold" : ""
                             }`}
                           >
-                            <span className="flex items-center gap-2">
-                              <ChevronRight className="h-3.5 w-3.5 text-muted-foreground" />
-                              <span className="font-mono text-muted-foreground">{acc.code}</span>
-                              <span>{acc.name}</span>
+                            <span className="flex min-w-0 items-center gap-2">
+                              <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                              <span className="shrink-0 font-mono text-muted-foreground">{acc.code}</span>
+                              <span className="break-words">{acc.name}</span>
                             </span>
-                            <span className="font-mono">{formatInrExact(acc.amount)}</span>
+                            <span className="shrink-0 font-mono tabular-nums">{formatInrExact(acc.amount)}</span>
                           </button>
                         );
                       })}
                     </div>
                   </div>
                 ))}
-                <div className="flex items-center justify-between bg-muted/40 p-4 text-sm font-bold">
-                  <span>Profit Before Tax (Income {formatInrExact(totals.totalIncome)} − Expenses {formatInrExact(totals.totalExpenses)})</span>
-                  <span className="font-mono text-emerald-600">{formatInrExact(totals.netProfit)}</span>
+                <div className="flex flex-col gap-2 bg-muted/40 p-4 text-sm font-bold sm:flex-row sm:items-center sm:justify-between">
+                  <span className="min-w-0">Profit Before Tax (Income {formatInrExact(totals.totalIncome)} − Expenses {formatInrExact(totals.totalExpenses)})</span>
+                  <span className="shrink-0 font-mono tabular-nums text-emerald-600">{formatInrExact(totals.netProfit)}</span>
                 </div>
               </CardContent>
             </Card>

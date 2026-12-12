@@ -78,8 +78,8 @@ export function DemoIntro() {
   return (
     <div className="min-h-screen bg-background text-foreground flex flex-col">
       <header className="border-b border-border bg-card">
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3 sm:px-6">
-          <div className="flex items-center gap-3 min-w-0">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
+          <div className="flex min-w-0 flex-1 items-center gap-3">
             <Link
               href="/"
               aria-label="Aupulens demo home"
@@ -87,27 +87,27 @@ export function DemoIntro() {
             >
               <Logo width={104} height={28} priority />
             </Link>
-            <span className="hidden h-4 w-px bg-border sm:inline-block" aria-hidden="true" />
+            <span className="hidden h-4 w-px shrink-0 bg-border sm:inline-block" aria-hidden="true" />
             <span className="hidden truncate font-mono text-xs text-foreground/70 sm:inline-block">
               {DEMO_COMPANY_META.name} · GSTIN {DEMO_COMPANY_META.gstin}
             </span>
           </div>
 
-          <div className="flex items-center gap-2 sm:gap-3">
-            <span className="hidden items-center gap-1.5 border border-border bg-background px-2.5 py-1 font-mono text-[11px] text-foreground/80 md:inline-flex">
+          <div className="flex shrink-0 items-center gap-2 sm:gap-3">
+            <span className="hidden items-center gap-1.5 whitespace-nowrap border border-border bg-background px-2.5 py-1 font-mono text-[11px] text-foreground/80 lg:inline-flex">
               <span className="h-1.5 w-1.5 rounded-full bg-positive" aria-hidden="true" />
               <span>Resets nightly · 2 AM IST</span>
             </span>
             <ThemeToggle />
             <Link
               href={DEMO_COMPANY_META.deckUrl}
-              className="hidden border border-border bg-background px-3 py-1.5 font-mono text-xs font-medium text-foreground transition hover:bg-accent sm:inline-flex"
+              className="hidden shrink-0 whitespace-nowrap border border-border bg-background px-3 py-1.5 font-mono text-xs font-medium text-foreground transition hover:bg-accent sm:inline-flex"
             >
               See the deck
             </Link>
             <Link
               href={DEMO_COMPANY_META.waitlistUrl}
-              className="inline-flex items-center gap-1.5 bg-primary px-3 py-1.5 font-mono text-xs font-medium text-primary-foreground transition hover:opacity-90"
+              className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 bg-primary px-3 py-1.5 font-mono text-xs font-medium text-primary-foreground transition hover:opacity-90"
             >
               <Sparkles className="h-3 w-3" />
               <span>Join Waitlist</span>
@@ -133,21 +133,30 @@ export function DemoIntro() {
               </p>
             </div>
 
-            <div className="grid grid-cols-3 border border-border bg-card divide-x divide-border font-mono">
-              <div className="p-3.5">
-                <p className="text-[11px] uppercase text-muted-foreground">Ledger Entries</p>
-                <p className="mt-1 text-base font-medium text-foreground sm:text-lg">4,317</p>
-                <p className="mt-0.5 text-[11px] text-foreground/65">53 COA accounts</p>
+            <div className="grid grid-cols-1 divide-y border border-border bg-card font-mono sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+              <div className="flex items-center justify-between p-3.5 sm:block">
+                <div>
+                  <p className="text-[11px] uppercase text-muted-foreground">Ledger Entries</p>
+                  <p className="mt-0.5 text-[11px] text-foreground/65 sm:hidden">53 COA accounts</p>
+                </div>
+                <p className="text-base font-medium text-foreground sm:mt-1 sm:text-lg">4,317</p>
+                <p className="mt-0.5 hidden text-[11px] text-foreground/65 sm:block">53 COA accounts</p>
               </div>
-              <div className="p-3.5">
-                <p className="text-[11px] uppercase text-muted-foreground">Sales &amp; AP</p>
-                <p className="mt-1 text-base font-medium text-foreground sm:text-lg">422 · 843</p>
-                <p className="mt-0.5 text-[11px] text-foreground/65">Invoices &amp; bills</p>
+              <div className="flex items-center justify-between p-3.5 sm:block">
+                <div>
+                  <p className="text-[11px] uppercase text-muted-foreground">Sales &amp; AP</p>
+                  <p className="mt-0.5 text-[11px] text-foreground/65 sm:hidden">Invoices &amp; bills</p>
+                </div>
+                <p className="text-base font-medium text-foreground sm:mt-1 sm:text-lg">422 · 843</p>
+                <p className="mt-0.5 hidden text-[11px] text-foreground/65 sm:block">Invoices &amp; bills</p>
               </div>
-              <div className="p-3.5">
-                <p className="text-[11px] uppercase text-muted-foreground">Bank &amp; HR</p>
-                <p className="mt-1 text-base font-medium text-foreground sm:text-lg">1,510</p>
-                <p className="mt-0.5 text-[11px] text-foreground/65">HDFC lines · 24 payrolls</p>
+              <div className="flex items-center justify-between p-3.5 sm:block">
+                <div>
+                  <p className="text-[11px] uppercase text-muted-foreground">Bank &amp; HR</p>
+                  <p className="mt-0.5 text-[11px] text-foreground/65 sm:hidden">HDFC lines · 24 payrolls</p>
+                </div>
+                <p className="text-base font-medium text-foreground sm:mt-1 sm:text-lg">1,510</p>
+                <p className="mt-0.5 hidden text-[11px] text-foreground/65 sm:block">HDFC lines · 24 payrolls</p>
               </div>
             </div>
 
@@ -160,12 +169,12 @@ export function DemoIntro() {
               </div>
             )}
 
-            <div className="flex flex-wrap items-center gap-3 pt-1 font-mono">
+            <div className="flex flex-col gap-3 pt-1 font-mono sm:flex-row sm:flex-wrap sm:items-center">
               <button
                 type="button"
                 onClick={() => handleEnterDemo("tour")}
                 disabled={loadingTarget !== null}
-                className="inline-flex items-center gap-2 bg-primary px-5 py-3 text-sm font-medium text-primary-foreground transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-70"
+                className="inline-flex w-full items-center justify-center gap-2 whitespace-nowrap bg-primary px-5 py-3 text-sm font-medium text-primary-foreground transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-70 sm:w-auto"
               >
                 {loadingTarget === "tour" ? (
                   <>
@@ -185,7 +194,7 @@ export function DemoIntro() {
                 type="button"
                 onClick={() => handleEnterDemo("finance")}
                 disabled={loadingTarget !== null}
-                className="inline-flex items-center gap-2 border border-border bg-card px-5 py-3 text-sm font-medium text-foreground transition hover:bg-accent disabled:cursor-not-allowed disabled:opacity-70"
+                className="inline-flex w-full items-center justify-center gap-2 whitespace-nowrap border border-border bg-card px-5 py-3 text-sm font-medium text-foreground transition hover:bg-accent disabled:cursor-not-allowed disabled:opacity-70 sm:w-auto"
               >
                 {loadingTarget === "finance" ? (
                   <>
@@ -199,7 +208,7 @@ export function DemoIntro() {
 
               <Link
                 href={DEMO_COMPANY_META.deckUrl}
-                className="inline-flex items-center gap-1.5 px-3 py-3 text-xs font-medium text-foreground/80 underline-offset-4 transition hover:text-foreground hover:underline"
+                className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap px-3 py-2 text-xs font-medium text-foreground/80 underline-offset-4 transition hover:text-foreground hover:underline sm:justify-start sm:py-3"
               >
                 <span>See product deck</span>
                 <ArrowRight className="h-3.5 w-3.5" />
@@ -231,9 +240,9 @@ export function DemoIntro() {
               </span>
             </div>
 
-            <div className="grid grid-cols-2 divide-x divide-y divide-border border-b border-border font-mono">
+            <div className="grid grid-cols-1 gap-px border-b border-border bg-border font-mono sm:grid-cols-2">
               {LEDGER_PREVIEW.map((item) => (
-                <div key={item.label} className="p-4">
+                <div key={item.label} className="min-w-0 bg-card p-4">
                   <p className="text-[11px] text-muted-foreground">{item.label}</p>
                   <p className="mt-1 text-lg font-medium text-foreground">{item.value}</p>
                   <p className="mt-0.5 text-[11px] text-foreground/65">{item.detail}</p>

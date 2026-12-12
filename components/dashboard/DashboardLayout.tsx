@@ -229,10 +229,12 @@ export function DashboardLayout({
 
   return (
     <div
-      className="flex h-dvh min-h-[100dvh] min-w-0 flex-col overflow-hidden bg-background"
-      // Expose the AI sidebar's width so viewport-fixed form action bars can
-      // offset their right edge and not slide under the panel when it's open.
-      style={{ ["--ai-sidebar-w" as string]: isAiSidebarOpen ? "450px" : "0px" }}
+      className={cn(
+        "flex h-dvh min-h-[100dvh] min-w-0 flex-col overflow-hidden bg-background [--ai-sidebar-w:0px]",
+        // Expose the AI sidebar's docked width at lg+ so fixed form action bars and
+        // DemoTour shift beside the panel rather than sliding under it.
+        isAiSidebarOpen && "lg:[--ai-sidebar-w:420px] xl:[--ai-sidebar-w:450px]",
+      )}
     >
       <DemoBanner />
       <DashboardHeader
