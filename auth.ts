@@ -12,6 +12,12 @@ import { ORGANIZATION_STATUS } from "@/lib/constants/statuses";
 import { authConfig } from "./auth.config";
 import { resolveOAuthSignIn } from "@/lib/auth/oauthSignIn";
 import { consumeSignupToken } from "@/lib/auth/signupToken";
+import {
+  DEMO_TENANT_ID,
+  DEMO_USER_EMAIL,
+  DEMO_USER_PASSWORD,
+  isDemoMode,
+} from "@/lib/demo/config";
 
 declare module "next-auth" {
   interface Session {
@@ -88,22 +94,32 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
         password: { label: "Password", type: "password" },
         tenantId: { label: "Tenant ID", type: "text" },
         portal: { label: "Portal", type: "text" },
+        demoEnter: { label: "Demo Enter", type: "text" },
       },
       async authorize(credentials) {
         try {
-          if (!credentials?.email || !credentials?.password) {
+          const usingDemoEnter =
+            isDemoMode() && credentials?.demoEnter === "true";
+
+          if (
+            !usingDemoEnter &&
+            (!credentials?.email || !credentials?.password)
+          ) {
             return null;
           }
 
           await connectDB();
 
-          const requestedTenantId =
-            (credentials.tenantId as string) || "default-tenant";
+          const requestedTenantId = usingDemoEnter
+            ? DEMO_TENANT_ID
+            : (credentials.tenantId as string) || "default-tenant";
           let expectedTenantId =
             requestedTenantId === "default"
               ? "default-tenant"
               : requestedTenantId;
-          const email = (credentials.email as string).toLowerCase();
+          const email = (
+            usingDemoEnter ? DEMO_USER_EMAIL : (credentials.email as string)
+          ).toLowerCase();
           const portal = (credentials.portal as string) || "";
 
           let user = null;
@@ -155,7 +171,9 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
           }
 
           let isPasswordValid = false;
-          const inputPassword = credentials.password as string;
+          const inputPassword = usingDemoEnter
+            ? DEMO_USER_PASSWORD
+            : (credentials.password as string);
 
           if (
             user.tempToken &&

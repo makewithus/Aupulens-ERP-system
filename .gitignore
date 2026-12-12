@@ -62,3 +62,6 @@ amastermds/
 # Scratch testing & evidence
 scratch/
 
+# Generated demo dataset JSONs (generated from scripts/demo-dataset/generate_dataset.py)
+/scripts/demo-dataset/dataset/
+

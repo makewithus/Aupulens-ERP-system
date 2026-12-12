@@ -5,10 +5,13 @@ import { useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
 import { Preloader } from "@/components/ui/Preloader";
 import { getDefaultDashboardForRole, warmupWorkspace } from "@/lib/boot/warmupWorkspace";
+import { DemoIntro } from "@/components/demo/DemoIntro";
+import { isDemoMode } from "@/lib/demo/config";
 
 export default function Home() {
   const router = useRouter();
   const { data: session, status } = useSession();
+  const demoMode = isDemoMode();
   const [alreadyBooted, setAlreadyBooted] = useState(false);
   const [targetUrl, setTargetUrl] = useState<string | null>(null);
   const [bootFinished, setBootFinished] = useState(false);
@@ -27,6 +30,13 @@ export default function Home() {
   }, []);
 
   useEffect(() => {
+    if (demoMode) {
+      if (status === "authenticated") {
+        router.replace("/finance");
+      }
+      return;
+    }
+
     if (status === "authenticated") {
       const role = session?.user?.role;
       const dest = getDefaultDashboardForRole(role);
@@ -42,15 +52,19 @@ export default function Home() {
     } else if (status === "unauthenticated") {
       router.push("/auth");
     }
-  }, [status, session, router]);
+  }, [demoMode, status, session, router]);
 
   useEffect(() => {
-    if (targetUrl && bootFinished && !redirectedRef.current) {
+    if (!demoMode && targetUrl && bootFinished && !redirectedRef.current) {
       redirectedRef.current = true;
       sessionStorage.setItem("aupulens_booted", "true");
       router.replace(targetUrl);
     }
-  }, [targetUrl, bootFinished, router]);
+  }, [demoMode, targetUrl, bootFinished, router]);
+
+  if (demoMode && status !== "authenticated") {
+    return <DemoIntro />;
+  }
 
   if (alreadyBooted) {
     return (

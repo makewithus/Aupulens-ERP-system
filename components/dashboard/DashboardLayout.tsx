@@ -15,6 +15,9 @@ import { useAiChatStore } from "@/store/aiChatStore";
 import { usePageActionsStore } from "@/store/pageActionsStore";
 import { filterSidebarSections } from "@/lib/modules/visibility";
 import { useEnabledModules } from "@/components/dashboard/hooks/useEnabledModules";
+import { DemoBanner } from "@/components/demo/DemoBanner";
+import { DemoTour } from "@/components/demo/DemoTour";
+import { isDemoMode } from "@/lib/demo/config";
 
 interface DashboardLayoutProps {
   children: ReactNode;
@@ -209,6 +212,7 @@ export function DashboardLayout({
       // offset their right edge and not slide under the panel when it's open.
       style={{ ["--ai-sidebar-w" as string]: isAiSidebarOpen ? "450px" : "0px" }}
     >
+      <DemoBanner />
       <DashboardHeader
         companyName={companyName}
         dashboardTitle={dashboardTitle}
@@ -223,7 +227,7 @@ export function DashboardLayout({
           clearAllStores();
           console.log("[DashboardLayout] Invoking native signOut...");
           await new Promise((resolve) => setTimeout(resolve, 800)); // allow toast to be visible
-          await signOut({ callbackUrl: "/auth", redirect: true });
+          await signOut({ callbackUrl: isDemoMode() ? "/" : "/auth", redirect: true });
         }}
         onRefresh={effectiveOnRefresh}
         profilePath={profile}
@@ -264,6 +268,7 @@ export function DashboardLayout({
 
         {isAiSidebarOpen && <AiSidebar onClose={closeAiSidebar} />}
       </div>
+      {isDemoMode() && <DemoTour />}
     </div>
   );
 }

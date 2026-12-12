@@ -15,6 +15,7 @@ import {
   verifyAdminSessionTokenEdge,
 } from "@/lib/platform/auth/adminSessionEdge";
 import { getTenantFromHost } from "@/lib/tenant/host";
+import { isDemoMode, isDemoBlockedRequest } from "@/lib/demo/config";
 
 const { auth } = NextAuth(authConfig);
 
@@ -218,6 +219,11 @@ export default auth(async (req) => {
   const rateLimitResponse = checkRateLimit(req, pathname, (user as any)?.id);
   if (rateLimitResponse) return rateLimitResponse;
 
+  // Demo mode guardrails: refuse restricted endpoints/actions with HTTP 403
+  if (isDemoMode() && isDemoBlockedRequest(pathname, req.method, req.nextUrl.search)) {
+    return NextResponse.json({ error: "Not available in the demo" }, { status: 403 });
+  }
+
   // A document navigation should open the app, while toolbar fetches and
   // other API clients must retain the authenticated JSON contract.
   if (pathname === "/api/ai/usage" && (req.method === "GET" || req.method === "HEAD")) {
@@ -241,6 +247,12 @@ export default auth(async (req) => {
 
   // Handle root path
   if (pathname === "/") {
+    if (isDemoMode()) {
+      if (user) {
+        return NextResponse.redirect(new URL("/finance", req.url));
+      }
+      return NextResponse.next();
+    }
     return NextResponse.redirect(
       new URL(
         user ? getRoleDashboard(user.role as string) : "/auth/admin",
@@ -249,10 +261,18 @@ export default auth(async (req) => {
     );
   }
 
+  // In demo mode, send visitors hitting /auth directly to the zero-login landing card
+  if (isDemoMode() && !user && (pathname === "/auth" || pathname.startsWith("/auth/"))) {
+    return NextResponse.redirect(new URL("/", req.url));
+  }
+
   // Redirect authenticated users away from auth and onboarding pages
   if ((pathname.startsWith("/auth") || pathname.startsWith("/onboarding")) && user) {
     return NextResponse.redirect(
-      new URL(getRoleDashboard(user.role as string), req.url),
+      new URL(
+        isDemoMode() ? "/finance" : getRoleDashboard(user.role as string),
+        req.url,
+      ),
     );
   }
 
