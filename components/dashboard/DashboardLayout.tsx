@@ -18,6 +18,18 @@ import { useEnabledModules } from "@/components/dashboard/hooks/useEnabledModule
 import { DemoBanner } from "@/components/demo/DemoBanner";
 import { DemoTour } from "@/components/demo/DemoTour";
 import { isDemoMode } from "@/lib/demo/config";
+import { Compass, FileCheck2, Landmark, Receipt, TrendingUp } from "lucide-react";
+
+const DEMO_FINANCE_SECTION = {
+  title: "Guided Demo Tour",
+  items: [
+    { title: "Control Tower", href: "/finance", icon: Compass },
+    { title: "Sri Lakshmi Bill AI", href: "/finance/demo/bill/sri-lakshmi", icon: FileCheck2 },
+    { title: "Overdue AR Queue", href: "/finance/demo/receivables", icon: Receipt },
+    { title: "HDFC Bank Recon", href: "/finance/demo/activity", icon: Landmark },
+    { title: "Schedule III P&L", href: "/finance/demo/pnl", icon: TrendingUp },
+  ],
+};
 
 interface DashboardLayoutProps {
   children: ReactNode;
@@ -63,13 +75,23 @@ export function DashboardLayout({
   const modulesForSidebar = shouldFilterModules && enabledModulesLoaded
     ? (enabledModules?.length ? enabledModules : ["admin"])
     : null;
-  const visibleSections = useMemo(
-    () => filterSidebarSections(
-      configuredSections,
-      modulesForSidebar,
-    ),
+  const baseSections = useMemo(
+    () =>
+      filterSidebarSections(
+        configuredSections,
+        modulesForSidebar,
+      ),
     [configuredSections, modulesForSidebar],
   );
+  const visibleSections = useMemo(() => {
+    if (!isDemoMode() || !pathname?.startsWith("/finance") || baseSections.length === 0) {
+      return baseSections;
+    }
+    const alreadyHasDemo = baseSections.some((sec: any) =>
+      sec.items?.some((item: any) => item.href === "/finance/demo/pnl"),
+    );
+    return alreadyHasDemo ? baseSections : [DEMO_FINANCE_SECTION, ...baseSections];
+  }, [baseSections, pathname]);
   const sections = visibleSections;
   const profile = profilePath || profileHref;
   const resolvedBreadcrumbs = useMemo(

@@ -26,24 +26,26 @@ export function DemoBanner() {
     <div
       role="region"
       aria-label="Demo environment notice"
-      className="z-40 flex flex-wrap items-center justify-between gap-2 border-b border-amber-300/70 bg-amber-50 px-4 py-1.5 text-xs text-amber-950 dark:border-amber-800/60 dark:bg-amber-950/40 dark:text-amber-100"
+      className="z-40 flex flex-wrap items-center justify-between gap-2 border-b border-border bg-card px-4 py-2 text-xs text-foreground"
     >
-      <div className="flex items-center gap-2 font-medium">
-        <span className="inline-flex h-2 w-2 rounded-full bg-emerald-500" aria-hidden="true" />
-        <span className="font-semibold">{DEMO_COMPANY_META.shortName}</span>
-        <span className="text-amber-700/70 dark:text-amber-300/60" aria-hidden="true">
+      <div className="flex flex-wrap items-center gap-2 font-mono">
+        <span className="inline-flex h-2 w-2 rounded-full bg-positive" aria-hidden="true" />
+        <span className="font-semibold tracking-tight text-foreground">
+          {DEMO_COMPANY_META.shortName}
+        </span>
+        <span className="text-muted-foreground" aria-hidden="true">
           ·
         </span>
-        <span>{DEMO_COMPANY_META.bannerText}</span>
+        <span className="text-foreground/75">{DEMO_COMPANY_META.bannerText}</span>
       </div>
 
-      <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+      <div className="flex flex-wrap items-center gap-2 sm:gap-3 font-mono">
         <button
           type="button"
           onClick={handleReplayTour}
-          className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-white/80 px-2.5 py-1 font-medium text-amber-950 transition hover:bg-white dark:border-amber-700 dark:bg-amber-900/40 dark:text-amber-100 dark:hover:bg-amber-900/70"
+          className="inline-flex items-center gap-1.5 border border-border bg-background px-2.5 py-1 text-[11px] font-medium text-foreground transition hover:bg-accent"
         >
-          <RotateCcw className="h-3 w-3" />
+          <RotateCcw className="h-3 w-3 text-info" />
           <span>Guided Tour</span>
         </button>
 
@@ -51,7 +53,7 @@ export function DemoBanner() {
           href={DEMO_COMPANY_META.deckUrl}
           target="_blank"
           rel="noopener noreferrer"
-          className="inline-flex items-center gap-1 font-medium text-amber-900 underline-offset-4 hover:underline dark:text-amber-200"
+          className="inline-flex items-center gap-1 px-1.5 py-1 text-[11px] font-medium text-foreground/80 underline-offset-4 transition hover:text-foreground hover:underline"
         >
           <span>See the deck</span>
           <ExternalLink className="h-3 w-3" />
@@ -61,7 +63,7 @@ export function DemoBanner() {
           href={DEMO_COMPANY_META.waitlistUrl}
           target="_blank"
           rel="noopener noreferrer"
-          className="inline-flex items-center gap-1 rounded-md bg-slate-900 px-2.5 py-1 font-semibold text-white transition hover:bg-slate-800 dark:bg-amber-400 dark:text-slate-950 dark:hover:bg-amber-300"
+          className="inline-flex items-center gap-1.5 bg-primary px-3 py-1 text-[11px] font-medium text-primary-foreground transition hover:opacity-90"
         >
           <Sparkles className="h-3 w-3" />
           <span>Join the waitlist</span>
@@ -70,4 +72,3 @@ export function DemoBanner() {
     </div>
   );
 }
-

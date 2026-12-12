@@ -38,6 +38,7 @@ import { ThemeToggle } from "@/components/ThemeToggle";
 import { moduleForHref, normalizeModuleKey } from "@/lib/modules/visibility";
 import { useEnabledModules } from "@/components/dashboard/hooks/useEnabledModules";
 import { warmupWorkspace } from "@/lib/boot/warmupWorkspace";
+import { isDemoMode } from "@/lib/demo/config";
 
 // Master Admin Module Switching (Admin lives in UserNav menu rather than header tabs)
 const MASTER_MODULES = [
@@ -56,8 +57,8 @@ const MASTER_MODULES = [
     icon: DollarSign,
     config: financeSidebarConfig,
     // Selecting the module jumps straight into Chart of Accounts instead of
-    // just previewing the sidebar sections.
-    landingHref: "/finance/accounting",
+    // just previewing the sidebar sections (or Control Tower in demo mode).
+    landingHref: isDemoMode() ? "/finance" : "/finance/accounting",
   },
   {
     id: "inventory",
@@ -101,7 +102,7 @@ const MODULES = [
   {
     id: "finance",
     title: "Finance",
-    href: "/finance/summary",
+    href: isDemoMode() ? "/finance" : "/finance/summary",
   },
   {
     id: "inventory",
@@ -212,7 +213,7 @@ export function DashboardHeader({
     console.log("[DashboardHeader] Using native signOut fallback");
     clearAllStores();
     await new Promise((resolve) => setTimeout(resolve, 800)); // allow toast to be visible
-    await signOut({ callbackUrl: "/auth" });
+    await signOut({ callbackUrl: isDemoMode() ? "/" : "/auth" });
   };
 
   const pathname = usePathname();

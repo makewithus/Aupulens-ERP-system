@@ -73,6 +73,18 @@ function appendReturnToLogin(loginUrl: URL, req: NextRequest, error: string): UR
   return loginUrl;
 }
 
+function sameOriginUrl(req: NextRequest, path: string): URL {
+  const forwardedHost = req.headers.get("x-forwarded-host") || req.headers.get("host");
+  if (forwardedHost) {
+    const host = forwardedHost.split(",")[0].trim();
+    const proto =
+      req.headers.get("x-forwarded-proto")?.split(",")[0].trim() ||
+      (host.startsWith("localhost") || host.startsWith("127.0.0.1") ? "http" : "https");
+    return new URL(path, `${proto}://${host}`);
+  }
+  return new URL(path, req.nextUrl.origin);
+}
+
 function staleTenantSessionResponse(req: NextRequest, isApiRoute: boolean, role?: string): NextResponse {
   const wantsHtml = req.headers.get("accept")?.includes("text/html");
   if (isApiRoute && !wantsHtml) {
@@ -83,7 +95,10 @@ function staleTenantSessionResponse(req: NextRequest, isApiRoute: boolean, role?
       ),
     );
   }
-  const loginUrl = new URL(role === "master-admin" ? "/auth/master" : "/auth", req.url);
+  if (isDemoMode()) {
+    return clearTenantAuthCookies(NextResponse.redirect(sameOriginUrl(req, "/")));
+  }
+  const loginUrl = sameOriginUrl(req, role === "master-admin" ? "/auth/master" : "/auth");
   appendReturnToLogin(loginUrl, req, "SessionExpired");
   return clearTenantAuthCookies(NextResponse.redirect(loginUrl));
 }
@@ -155,7 +170,7 @@ export default auth(async (req) => {
       if (isApiRoute) {
         return NextResponse.json({ error: "Forbidden: Tenant mismatch" }, { status: 403 });
       }
-      const loginUrl = new URL(user.role === "master-admin" ? "/auth/master" : "/auth", req.url);
+      const loginUrl = sameOriginUrl(req, user.role === "master-admin" ? "/auth/master" : "/auth");
       loginUrl.searchParams.set("error", "TenantMismatch");
       return NextResponse.redirect(loginUrl);
     }
@@ -169,7 +184,7 @@ export default auth(async (req) => {
       case "master-admin":
         return "/master-admin";
       case "finance":
-        return "/finance/summary";
+        return isDemoMode() ? "/finance" : "/finance/summary";
       case "sales":
         return "/sales/summary";
       case "crm":
@@ -194,9 +209,12 @@ export default auth(async (req) => {
     if (isApi) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
+    if (isDemoMode()) {
+      return clearTenantAuthCookies(NextResponse.redirect(sameOriginUrl(req, "/")));
+    }
     return clearTenantAuthCookies(
       NextResponse.redirect(
-        appendReturnToLogin(new URL(redirectPath, req.url), req, "SessionRequired"),
+        appendReturnToLogin(sameOriginUrl(req, redirectPath), req, "SessionRequired"),
       ),
     );
   };
@@ -205,7 +223,7 @@ export default auth(async (req) => {
     if (isApi) {
       return NextResponse.json({ error: "Forbidden: Access denied" }, { status: 403 });
     }
-    return NextResponse.redirect(new URL(getRoleDashboard(role), req.url));
+    return NextResponse.redirect(sameOriginUrl(req, getRoleDashboard(role)));
   };
 
   // Block all /api/debug/* routes — removed from codebase, always 404
@@ -233,7 +251,7 @@ export default auth(async (req) => {
       const assistantRoles = ["admin", "finance", "sales", "crm", "inventory", "manufacturing", "hr"];
       const destination = !user ? "/auth" : assistantRoles.includes(user.role as string)
         ? `/${user.role}/ai-assistant` : getRoleDashboard(user.role as string);
-      const response = NextResponse.redirect(new URL(destination, req.url));
+      const response = NextResponse.redirect(sameOriginUrl(req, destination));
       response.headers.set("Cache-Control", "private, no-store");
       response.headers.set("Vary", "Accept, Sec-Fetch-Mode");
       return response;
@@ -249,29 +267,29 @@ export default auth(async (req) => {
   if (pathname === "/") {
     if (isDemoMode()) {
       if (user) {
-        return NextResponse.redirect(new URL("/finance", req.url));
+        return NextResponse.redirect(sameOriginUrl(req, "/finance"));
       }
       return NextResponse.next();
     }
     return NextResponse.redirect(
-      new URL(
+      sameOriginUrl(
+        req,
         user ? getRoleDashboard(user.role as string) : "/auth/admin",
-        req.url,
       ),
     );
   }
 
   // In demo mode, send visitors hitting /auth directly to the zero-login landing card
   if (isDemoMode() && !user && (pathname === "/auth" || pathname.startsWith("/auth/"))) {
-    return NextResponse.redirect(new URL("/", req.url));
+    return NextResponse.redirect(sameOriginUrl(req, "/"));
   }
 
   // Redirect authenticated users away from auth and onboarding pages
   if ((pathname.startsWith("/auth") || pathname.startsWith("/onboarding")) && user) {
     return NextResponse.redirect(
-      new URL(
+      sameOriginUrl(
+        req,
         isDemoMode() ? "/finance" : getRoleDashboard(user.role as string),
-        req.url,
       ),
     );
   }
@@ -292,7 +310,7 @@ export default auth(async (req) => {
       if (isApiRoute) {
         return NextResponse.json({ error: "Forbidden: Main domain access only" }, { status: 403 });
       }
-      return NextResponse.redirect(new URL("/", req.url));
+      return NextResponse.redirect(sameOriginUrl(req, "/"));
     }
 
     if (!user) {
@@ -339,7 +357,7 @@ export default auth(async (req) => {
     if (!adminPayload) {
       const response = isApiRoute
         ? NextResponse.json({ error: "Unauthorized" }, { status: 401 })
-        : NextResponse.redirect(new URL("/platform/login", req.url));
+        : NextResponse.redirect(sameOriginUrl(req, "/platform/login"));
       if (adminToken) {
         response.headers.append("Set-Cookie", buildAdminSessionClearCookie());
       }
@@ -505,10 +523,16 @@ export default auth(async (req) => {
         { status: 402 },
       );
     }
-    return NextResponse.redirect(new URL("/subscription-inactive", req.url));
+    return NextResponse.redirect(sameOriginUrl(req, "/subscription-inactive"));
   }
 
-  const gateResponse = await applyModuleGating(pathname, user, async () => orgData, isApiRoute, req.url);
+  const gateResponse = await applyModuleGating(
+    pathname,
+    user,
+    async () => orgData,
+    isApiRoute,
+    sameOriginUrl(req, pathname).toString(),
+  );
   if (gateResponse) return gateResponse;
 
   // Apply tenant context to the response

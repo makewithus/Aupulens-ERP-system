@@ -3,11 +3,34 @@
 import React, { useState } from "react";
 import { useRouter } from "next/navigation";
 import { signIn } from "next-auth/react";
-import { ArrowRight, Building2, CheckCircle2, Compass, Loader2, ShieldCheck, Sparkles } from "lucide-react";
 import {
-  DEMO_COMPANY_META,
-  DEMO_TENANT_ID,
-} from "@/lib/demo/config";
+  ArrowRight,
+  Building2,
+  CheckCircle2,
+  Compass,
+  ExternalLink,
+  Loader2,
+  ShieldCheck,
+  Sparkles,
+} from "lucide-react";
+import { Logo } from "@/components/Logo";
+import { ThemeToggle } from "@/components/ThemeToggle";
+import { DEMO_COMPANY_META, DEMO_TENANT_ID } from "@/lib/demo/config";
+
+const LEDGER_PREVIEW = [
+  { label: "HDFC Bank Closing", value: "₹73.62 L", detail: "A/c 111100 · 1,510 lines" },
+  { label: "Trade Receivables", value: "₹1.06 Cr", detail: "34 open customer invoices" },
+  { label: "Trade Payables", value: "₹38.49 L", detail: "21 open vendor bills" },
+  { label: "FY25–26 Revenue", value: "₹7.44 Cr", detail: "4,317 posted journals" },
+] as const;
+
+const TOUR_HIGHLIGHTS = [
+  { step: "01", title: "Control Tower Brief", desc: "Release held ₹4.80 L payout (VEN-023)" },
+  { step: "02", title: "Bill 3-Way Match & GST", desc: "Sri Lakshmi Castings PO + GRN + HSN audit" },
+  { step: "03", title: "Overdue AR Queue", desc: "Kalinga Mining (>90d) dunning & GSTIN checks" },
+  { step: "04", title: "HDFC Bank Reconciliation", desc: "Auto-clear 38 matched lines + 3 exceptions" },
+  { step: "05", title: "Schedule III P&L + AI", desc: "Drill lines to vouchers & query 5 live prompts" },
+] as const;
 
 export function DemoIntro() {
   const router = useRouter();
@@ -50,97 +73,86 @@ export function DemoIntro() {
   };
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-slate-50 via-white to-blue-50/60 px-4 py-10 text-slate-900 dark:from-slate-950 dark:via-slate-950 dark:to-slate-900 dark:text-slate-100">
-      <div className="mx-auto flex max-w-4xl flex-col items-center">
-        <div className="mb-6 inline-flex items-center gap-2 rounded-full border border-blue-200 bg-blue-50 px-3.5 py-1 text-xs font-semibold text-blue-800 dark:border-blue-800/70 dark:bg-blue-950/60 dark:text-blue-200">
-          <Sparkles className="h-3.5 w-3.5" />
-          <span>Public Interactive Demo · No Sign-Up Required</span>
-        </div>
+    <div className="min-h-screen bg-background text-foreground flex flex-col">
+      <header className="border-b border-border bg-card">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3 sm:px-6">
+          <div className="flex items-center gap-3 min-w-0">
+            <Logo width={104} height={28} priority />
+            <span className="hidden h-4 w-px bg-border sm:inline-block" aria-hidden="true" />
+            <span className="hidden truncate font-mono text-xs text-foreground/70 sm:inline-block">
+              {DEMO_COMPANY_META.name} · GSTIN {DEMO_COMPANY_META.gstin}
+            </span>
+          </div>
 
-        <div className="w-full rounded-2xl border border-slate-200/90 bg-white p-6 shadow-xl shadow-slate-200/50 sm:p-10 dark:border-slate-800 dark:bg-slate-900/90 dark:shadow-none">
-          <div className="flex flex-col gap-6">
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-5 dark:border-slate-800">
-              <div className="flex items-center gap-3">
-                <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-slate-900 text-white dark:bg-blue-600">
-                  <Building2 className="h-5 w-5" />
-                </div>
-                <div>
-                  <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
-                    {DEMO_COMPANY_META.name}
-                  </h2>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
-                    {DEMO_COMPANY_META.industry} · {DEMO_COMPANY_META.city} · GSTIN{" "}
-                    {DEMO_COMPANY_META.gstin}
-                  </p>
-                </div>
-              </div>
-              <span className="rounded-md bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300">
-                Data resets nightly
-              </span>
+          <div className="flex items-center gap-2 sm:gap-3">
+            <span className="hidden items-center gap-1.5 border border-border bg-background px-2.5 py-1 font-mono text-[11px] text-foreground/80 md:inline-flex">
+              <span className="h-1.5 w-1.5 rounded-full bg-positive" aria-hidden="true" />
+              <span>Resets nightly · 2 AM IST</span>
+            </span>
+            <ThemeToggle />
+            <a
+              href={DEMO_COMPANY_META.waitlistUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 bg-primary px-3 py-1.5 font-mono text-xs font-medium text-primary-foreground transition hover:opacity-90"
+            >
+              <Sparkles className="h-3 w-3" />
+              <span>Join Waitlist</span>
+            </a>
+          </div>
+        </div>
+      </header>
+
+      <main className="mx-auto flex w-full max-w-6xl flex-1 items-center px-4 py-8 sm:px-6 sm:py-12">
+        <div className="grid w-full grid-cols-1 items-start gap-8 lg:grid-cols-12 lg:gap-10">
+          <section className="space-y-6 lg:col-span-7">
+            <div className="inline-flex items-center gap-2 border border-border bg-card px-3 py-1 font-mono text-[11px] uppercase tracking-wider text-foreground/85">
+              <Sparkles className="h-3.5 w-3.5 text-info" />
+              <span>Public Interactive Demo · No Sign-Up Required</span>
             </div>
 
-            <div className="space-y-3">
-              <h1 className="text-2xl font-bold tracking-tight text-slate-900 sm:text-4xl dark:text-white">
-                Explore Aupulens ERP with 24 months of real-scale financial operations
+            <div className="space-y-4">
+              <h1 className="font-sans text-3xl font-medium tracking-tight text-foreground sm:text-4xl lg:text-[42px] lg:leading-[1.12]">
+                Explore Aupulens ERP on 24 months of live Indian books.
               </h1>
-              <p className="max-w-2xl text-sm leading-relaxed text-slate-600 sm:text-base dark:text-slate-300">
-                Step inside as Kaveri Precision&apos;s Finance team (₹7.44 Cr FY25–26 revenue, ₹73.6 L bank balance). Review today&apos;s held vendor payment,
-                reconcile HDFC bank lines, inspect GST &amp; TDS postings, drill into a live Schedule III
-                P&amp;L, and query the Finance Assistant backed directly by posted journals.
+              <p className="max-w-xl font-sans text-sm leading-relaxed text-foreground/75 sm:text-base">
+                Step inside <strong className="font-medium text-foreground">{DEMO_COMPANY_META.name}</strong> ({DEMO_COMPANY_META.city}) — a ₹7.44 Cr precision machining manufacturer with complete GST billing, 3-way PO matching, HDFC bank reconciliation, payroll, and Schedule III statements.
               </p>
             </div>
 
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-              <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-950/50">
-                <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                  Dataset Scale
-                </p>
-                <p className="mt-1 text-lg font-bold text-slate-900 dark:text-white">
-                  4,317 Journals
-                </p>
-                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                  Balanced across 53 Indian COA accounts
-                </p>
+            <div className="grid grid-cols-3 border border-border bg-card divide-x divide-border font-mono">
+              <div className="p-3.5">
+                <p className="text-[11px] uppercase text-muted-foreground">Ledger Entries</p>
+                <p className="mt-1 text-base font-medium text-foreground sm:text-lg">4,317</p>
+                <p className="mt-0.5 text-[11px] text-foreground/65">53 COA accounts</p>
               </div>
-              <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-950/50">
-                <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                  Sales &amp; Purchases
-                </p>
-                <p className="mt-1 text-lg font-bold text-slate-900 dark:text-white">
-                  422 Invoices · 843 Bills
-                </p>
-                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                  Plus 1,510 bank lines &amp; 24 payroll runs
-                </p>
+              <div className="p-3.5">
+                <p className="text-[11px] uppercase text-muted-foreground">Sales &amp; AP</p>
+                <p className="mt-1 text-base font-medium text-foreground sm:text-lg">422 · 843</p>
+                <p className="mt-0.5 text-[11px] text-foreground/65">Invoices &amp; bills</p>
               </div>
-              <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-950/50">
-                <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                  Guided Finance Tour
-                </p>
-                <p className="mt-1 text-lg font-bold text-slate-900 dark:text-white">
-                  6 Live Stops
-                </p>
-                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                  Bill AI, Follow-ups, Payout hold &amp; P&amp;L
-                </p>
+              <div className="p-3.5">
+                <p className="text-[11px] uppercase text-muted-foreground">Bank &amp; HR</p>
+                <p className="mt-1 text-base font-medium text-foreground sm:text-lg">1,510</p>
+                <p className="mt-0.5 text-[11px] text-foreground/65">HDFC lines · 24 payrolls</p>
               </div>
             </div>
 
             {error && (
               <div
                 role="alert"
-                className="rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-700 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-300"
+                className="border border-destructive bg-card px-4 py-2.5 font-mono text-xs text-destructive"
               >
                 {error}
               </div>
             )}
 
-            <div className="flex flex-wrap items-center gap-3 pt-1">
+            <div className="flex flex-wrap items-center gap-3 pt-1 font-mono">
               <button
                 type="button"
                 onClick={() => handleEnterDemo("tour")}
                 disabled={loadingTarget !== null}
-                className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-70 dark:bg-blue-600 dark:hover:bg-blue-500"
+                className="inline-flex items-center gap-2 bg-primary px-5 py-3 text-sm font-medium text-primary-foreground transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-70"
               >
                 {loadingTarget === "tour" ? (
                   <>
@@ -160,7 +172,7 @@ export function DemoIntro() {
                 type="button"
                 onClick={() => handleEnterDemo("finance")}
                 disabled={loadingTarget !== null}
-                className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-5 py-3 text-sm font-semibold text-slate-800 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-70 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
+                className="inline-flex items-center gap-2 border border-border bg-card px-5 py-3 text-sm font-medium text-foreground transition hover:bg-accent disabled:cursor-not-allowed disabled:opacity-70"
               >
                 {loadingTarget === "finance" ? (
                   <>
@@ -171,21 +183,77 @@ export function DemoIntro() {
                   <span>Open Finance Workspace</span>
                 )}
               </button>
+
+              <a
+                href={DEMO_COMPANY_META.deckUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-3 py-3 text-xs font-medium text-foreground/75 underline-offset-4 transition hover:text-foreground hover:underline"
+              >
+                <span>See product deck</span>
+                <ExternalLink className="h-3.5 w-3.5" />
+              </a>
             </div>
 
-            <div className="flex flex-wrap items-center gap-4 border-t border-slate-100 pt-4 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
+            <div className="flex flex-wrap items-center gap-x-6 gap-y-2 border-t border-border pt-4 font-mono text-xs text-foreground/70">
               <span className="inline-flex items-center gap-1.5">
-                <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
+                <CheckCircle2 className="h-3.5 w-3.5 text-positive" />
                 One-click instant workspace entry
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <ShieldCheck className="h-3.5 w-3.5 text-blue-600" />
-                Sandboxed database · Admin security &amp; external sends disabled
+                <ShieldCheck className="h-3.5 w-3.5 text-info" />
+                Isolated sandbox DB · External sends &amp; AI billing disabled
               </span>
             </div>
-          </div>
+          </section>
+
+          <aside className="border border-border bg-card lg:col-span-5">
+            <div className="flex items-center justify-between border-b border-border px-4 py-3 font-mono">
+              <div className="flex items-center gap-2">
+                <Building2 className="h-4 w-4 text-foreground/80" />
+                <span className="text-xs font-medium uppercase tracking-wider text-foreground">
+                  Kaveri Live Snapshot
+                </span>
+              </div>
+              <span className="text-[11px] font-medium text-positive">
+                ₹0.00 TB Variance
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 divide-x divide-y divide-border border-b border-border font-mono">
+              {LEDGER_PREVIEW.map((item) => (
+                <div key={item.label} className="p-4">
+                  <p className="text-[11px] text-muted-foreground">{item.label}</p>
+                  <p className="mt-1 text-lg font-medium text-foreground">{item.value}</p>
+                  <p className="mt-0.5 text-[11px] text-foreground/65">{item.detail}</p>
+                </div>
+              ))}
+            </div>
+
+            <div className="p-4">
+              <p className="mb-3 font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
+                Inside the 6-Stop CFO Walkthrough
+              </p>
+              <div className="space-y-2.5">
+                {TOUR_HIGHLIGHTS.map((item) => (
+                  <div
+                    key={item.step}
+                    className="flex items-start gap-3 border border-border/70 bg-background px-3 py-2"
+                  >
+                    <span className="font-mono text-[11px] font-medium text-info">
+                      {item.step}
+                    </span>
+                    <div className="min-w-0">
+                      <p className="font-sans text-xs font-medium text-foreground">{item.title}</p>
+                      <p className="font-sans text-[11px] text-foreground/70">{item.desc}</p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </aside>
         </div>
-      </div>
+      </main>
     </div>
   );
 }
