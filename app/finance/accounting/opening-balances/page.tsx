@@ -37,7 +37,18 @@ type Mapped = { line: number; code: string | null; name: string; debitMinor: num
 type Issue = { code: string; message: string; accountId?: string; gapMinor?: number };
 type Evaluation = { debitMinor: number; creditMinor: number; differenceMinor: number; issues: Issue[]; nominalProposal: null | { amountMinor: number; targets: Array<{ code: string; name: string; amountMinor: number }> } };
 
-const ELEMENTS: Array<[string, string]> = [["ASSET", "Assets"], ["LIABILITY", "Liabilities"], ["EQUITY", "Equity"], ["INCOME", "Income"], ["EXPENSE", "Expenses"]];
+const ELEMENTS: Array<[string, string]> = [
+  ["ASSET", "Assets"],
+  ["LIABILITY", "Liabilities"],
+  ["EQUITY", "Equity"],
+  ["INCOME", "Income"],
+  ["EXPENSE", "Expenses"],
+  ["OTHER", "Other / Unclassified"],
+];
+const elementOf = (a: Acct) => {
+  const e = String(a.element ?? "").toUpperCase();
+  return ELEMENTS.some(([k]) => k === e) ? e : "OTHER";
+};
 const toMinor = (s: string) => Math.round((Number(String(s).replace(/,/g, "")) || 0) * 100);
 const toText = (minor: number) => (minor ? (minor / 100).toFixed(2) : "");
 const fyStartDay = () => {
@@ -98,10 +109,23 @@ export default function OpeningBalancesPage() {
   const body = () => ({ goLiveDate: goLive, lines, confirmNominalToRetained: confirmNominal });
 
   const check = async () => {
-    const res = await fetch("/api/finance/opening-balances/draft", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body()) });
-    const b = await res.json();
-    if (res.ok) setEvaluation(b.evaluation);
-    else setMessage(b.error ?? "Check failed.");
+    setBusy(true);
+    setMessage(null);
+    try {
+      const res = await fetch("/api/finance/opening-balances/draft", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body()) });
+      const b = await res.json();
+      if (res.ok) {
+        setEvaluation(b.evaluation);
+        const count = b.evaluation?.issues?.length ?? 0;
+        if (count > 0) setMessage(`Check found ${count} issue${count === 1 ? "" : "s"} to resolve.`);
+        else if (lines.length === 0) setMessage("No opening balances entered yet.");
+        else setMessage("Check passed: balanced with no issues.");
+      } else {
+        setMessage(b.error ?? "Check failed.");
+      }
+    } finally {
+      setBusy(false);
+    }
   };
 
   const upload = async (file: File) => {
@@ -198,22 +222,25 @@ export default function OpeningBalancesPage() {
               <Link href="/finance/accounting/accounts">Back to Accounts</Link>
             </Button>
             <Button size="sm" variant="outline" className={DASHBOARD_ACTION_BUTTON_CLASS} onClick={check} disabled={busy}>Check</Button>
-            <Button size="sm" className={`${DASHBOARD_ACTION_BUTTON_CLASS} bg-foreground text-background hover:bg-foreground/90`} onClick={post} disabled={busy || status?.locked}>
+            <Button size="sm" className={`${DASHBOARD_ACTION_BUTTON_CLASS} bg-foreground text-background hover:bg-foreground/90 disabled:opacity-40`} onClick={post} disabled={busy || status?.locked || lines.length === 0}>
               Post opening balances
             </Button>
           </DashboardActionGroup>
         </div>
 
-        <div className={`${cardSurfaceClass} p-3.5 sm:p-4 flex flex-wrap items-end gap-4 text-sm`}>
+        <form className={`${cardSurfaceClass} p-3.5 sm:p-4 flex flex-wrap items-end gap-4 text-sm`} aria-label="Opening balances setup" onSubmit={(e) => e.preventDefault()}>
           <label className="flex flex-col gap-1">
             <span className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">Go-live date</span>
-            <input type="date" className={inputClass} value={goLive} onChange={(e) => e.target.value && setGoLive(e.target.value)} />
+            <input id="ob-golive" name="goLiveDate" type="date" className={inputClass} value={goLive} onChange={(e) => e.target.value && setGoLive(e.target.value)} />
           </label>
-          <label className="flex flex-col gap-1">
+          <div className="flex flex-col gap-1">
             <span className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">Last year&apos;s trial balance (.xlsx / .csv)</span>
-            <input type="file" className="text-xs file:mr-2 file:border file:border-border file:bg-background file:px-2.5 file:py-1.5 file:font-mono file:text-xs" accept=".xlsx,.csv" disabled={busy} onChange={(e) => e.target.files?.[0] && upload(e.target.files[0])} />
-          </label>
-        </div>
+            <label htmlFor="ob-file" className={`inline-flex h-9 items-center gap-2 border border-border bg-background px-3 font-mono text-xs text-foreground transition-colors ${busy ? "opacity-50 cursor-not-allowed" : "cursor-pointer hover:bg-muted"}`}>
+              <span>Choose .xlsx / .csv file</span>
+              <input id="ob-file" name="file" type="file" className="sr-only" accept=".xlsx,.csv" disabled={busy} onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) upload(f); }} />
+            </label>
+          </div>
+        </form>
 
         <div role="status" className={`flex flex-wrap items-center gap-4 p-3.5 text-sm ${difference ? warningBannerClass : cardSurfaceClass}`}>
           <span>Debits <strong className="font-mono tabular-nums ml-1">{money(totals.debit)}</strong></span>
@@ -268,7 +295,7 @@ export default function OpeningBalancesPage() {
         )}
 
         {ELEMENTS.map(([el, label]) => {
-          const rows = accounts.filter((a) => a.element === el);
+          const rows = accounts.filter((a) => elementOf(a) === el);
           if (!rows.length) return null;
           const g = totals.groups[el] ?? { debit: 0, credit: 0 };
           return (
@@ -289,7 +316,7 @@ export default function OpeningBalancesPage() {
                     return (
                       <tr key={a.id} className={`align-top ${problems.length ? "bg-(--negative)/10" : "hover:bg-muted/20"}`}>
                         <td className="px-3 py-2">
-                          <span className="font-mono text-xs text-muted-foreground mr-1.5">{a.code}</span>{a.name}
+                          <span className="font-mono text-xs text-muted-foreground mr-1.5">{a.code}</span>{" "}{a.name}
                           {problems.map((p) => <div key={p.code} className="text-xs text-(--negative-text) mt-0.5">{p.message}</div>)}
                           {pt && openParty === a.id && (
                             <div className="mt-2 space-y-1.5">
@@ -310,8 +337,8 @@ export default function OpeningBalancesPage() {
                             </div>
                           )}
                         </td>
-                        <td className="px-3 py-1.5 text-right"><input className={`${inputClass} w-32 text-right`} aria-label={`Debit ${a.name}`} value={c.debit} onChange={(e) => setCell(a.id, { debit: e.target.value, credit: e.target.value ? "" : c.credit })} /></td>
-                        <td className="px-3 py-1.5 text-right"><input className={`${inputClass} w-32 text-right`} aria-label={`Credit ${a.name}`} value={c.credit} onChange={(e) => setCell(a.id, { credit: e.target.value, debit: e.target.value ? "" : c.debit })} /></td>
+                        <td className="px-3 py-1.5 text-right"><input name={`ob-dr-${a.id}`} className={`${inputClass} w-32 text-right`} aria-label={`Debit ${a.name}`} value={c.debit} onChange={(e) => setCell(a.id, { debit: e.target.value, credit: e.target.value ? "" : c.credit })} /></td>
+                        <td className="px-3 py-1.5 text-right"><input name={`ob-cr-${a.id}`} className={`${inputClass} w-32 text-right`} aria-label={`Credit ${a.name}`} value={c.credit} onChange={(e) => setCell(a.id, { credit: e.target.value, debit: e.target.value ? "" : c.debit })} /></td>
                         <td className="px-3 py-1.5 text-right">{pt && <Button size="sm" variant="ghost" className="rounded-none font-mono text-xs" onClick={() => { setOpenParty(openParty === a.id ? null : a.id); loadParties(pt); }}>By {pt}</Button>}</td>
                       </tr>
                     );

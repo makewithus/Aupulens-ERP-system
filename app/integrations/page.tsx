@@ -149,7 +149,7 @@ export default function IntegrationsPage() {
 
         <section className="space-y-3">
           <h2 className="font-mono text-xs uppercase tracking-wider text-muted-foreground">
-            Catalogue {catalogue && <span className="ml-2 text-foreground">pack {catalogue.country}</span>}
+            Catalogue {catalogue && <Badge variant="outline" className="ml-2 rounded-none font-mono text-[11px] uppercase">Pack: {catalogue.country}</Badge>}
           </h2>
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {catalogue?.connectors.map((c) => (
@@ -217,49 +217,70 @@ function Wizard({ connector, catalogue, onClose, onCreated }: { connector: Conne
           {WIZARD_STEPS.map((s, i) => <li key={s} className={i === step ? "text-foreground" : "text-muted-foreground"}>{i + 1}. {s}</li>)}
         </ol>
 
-        {step === 0 && (
-          <div className="space-y-3">
-            <Field label="Connection name"><input className={`${inputClass} w-full`} value={name} onChange={(e) => setName(e.target.value)} /></Field>
-            {connector.credentials.map((f) => (
-              <Field key={f.key} label={f.label + (f.secret ? " (kept in the vault)" : "")}>
-                <input type={f.secret ? "password" : "text"} placeholder={f.placeholder} className={`${inputClass} w-full`}
-                  value={creds[f.key] ?? ""} onChange={(e) => setCreds({ ...creds, [f.key]: e.target.value })} />
+        <form autoComplete="off" onSubmit={(e) => e.preventDefault()}>
+          {step === 0 && (
+            <div className="space-y-3">
+              <Field label="Connection name">
+                <input
+                  id="integ-conn-name"
+                  name={`conn-name-${connector.id}`}
+                  autoComplete="off"
+                  data-1p-ignore="true"
+                  className={`${inputClass} w-full`}
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                />
               </Field>
-            ))}
-            {!connector.credentials.length && <p className="font-mono text-xs text-muted-foreground">No credentials needed: statements are uploaded on the connection.</p>}
-          </div>
-        )}
+              {connector.credentials.map((f) => (
+                <Field key={f.key} label={f.label + (f.secret ? " (kept in the vault)" : "")}>
+                  <input
+                    id={`cred-${connector.id}-${f.key}`}
+                    name={`cred-${connector.id}-${f.key}`}
+                    type={f.secret ? "password" : "text"}
+                    autoComplete={f.secret ? "new-password" : "off"}
+                    data-1p-ignore="true"
+                    placeholder={f.placeholder}
+                    className={`${inputClass} w-full`}
+                    value={creds[f.key] ?? ""}
+                    onChange={(e) => setCreds({ ...creds, [f.key]: e.target.value })}
+                  />
+                </Field>
+              ))}
+              {!connector.credentials.length && <p className="font-mono text-xs text-muted-foreground">No credentials needed: statements are uploaded on the connection.</p>}
+            </div>
+          )}
 
-        {step === 1 && (
-          <div className="space-y-3">
-            {connector.accountSettings.map((k) => (
-              <Field key={k} label={SETTING_LABELS[k] ?? k}>
-                <AccountSelect value={settings[k] ?? ""} accounts={catalogue.accounts} onChange={(v) => setSettings({ ...settings, [k]: v })} />
+          {step === 1 && (
+            <div className="space-y-3">
+              {connector.accountSettings.map((k) => (
+                <Field key={k} label={SETTING_LABELS[k] ?? k}>
+                  <AccountSelect value={settings[k] ?? ""} accounts={catalogue.accounts} onChange={(v) => setSettings({ ...settings, [k]: v })} />
+                </Field>
+              ))}
+              {!connector.accountSettings.length && <p className="font-mono text-xs text-muted-foreground">This connector does not post to the books.</p>}
+              <Field label="Cutover (events before this day are recorded, never posted)">
+                <input id="integ-wizard-cutover" name="cutover" type="date" className={inputClass} value={cutover} onChange={(e) => setCutover(e.target.value)} />
               </Field>
-            ))}
-            {!connector.accountSettings.length && <p className="font-mono text-xs text-muted-foreground">This connector does not post to the books.</p>}
-            <Field label="Cutover (events before this day are recorded, never posted)">
-              <input type="date" className={inputClass} value={cutover} onChange={(e) => setCutover(e.target.value)} />
-            </Field>
+            </div>
+          )}
+
+          {step === 2 && (
+            <dl className="grid grid-cols-[auto,1fr] gap-x-4 gap-y-1 font-mono text-xs">
+              <dt className="text-muted-foreground">Name</dt><dd>{name}</dd>
+              <dt className="text-muted-foreground">Mode</dt><dd>test (change it on the connection)</dd>
+              {connector.credentials.map((f) => <Fragment key={f.key}><dt className="text-muted-foreground">{f.label}</dt><dd>{creds[f.key] ? (f.secret ? "set" : creds[f.key]) : "not set"}</dd></Fragment>)}
+              {connector.accountSettings.map((k) => <Fragment key={k}><dt className="text-muted-foreground">{SETTING_LABELS[k]}</dt><dd>{accountName(settings[k])}</dd></Fragment>)}
+              <dt className="text-muted-foreground">Cutover</dt><dd>{cutover || "none"}</dd>
+            </dl>
+          )}
+
+          <div className="flex justify-between mt-5">
+            <Button type="button" variant="outline" size="sm" onClick={step ? () => setStep(step - 1) : onClose}>{step ? "Back" : "Cancel"}</Button>
+            {step < WIZARD_STEPS.length - 1
+              ? <Button type="button" size="sm" onClick={() => setStep(step + 1)}>Next</Button>
+              : <Button type="button" size="sm" onClick={create} disabled={busy}>{busy && <Loader2 className="h-4 w-4 animate-spin mr-1" />}Create</Button>}
           </div>
-        )}
-
-        {step === 2 && (
-          <dl className="grid grid-cols-[auto,1fr] gap-x-4 gap-y-1 font-mono text-xs">
-            <dt className="text-muted-foreground">Name</dt><dd>{name}</dd>
-            <dt className="text-muted-foreground">Mode</dt><dd>test (change it on the connection)</dd>
-            {connector.credentials.map((f) => <Fragment key={f.key}><dt className="text-muted-foreground">{f.label}</dt><dd>{creds[f.key] ? (f.secret ? "set" : creds[f.key]) : "not set"}</dd></Fragment>)}
-            {connector.accountSettings.map((k) => <Fragment key={k}><dt className="text-muted-foreground">{SETTING_LABELS[k]}</dt><dd>{accountName(settings[k])}</dd></Fragment>)}
-            <dt className="text-muted-foreground">Cutover</dt><dd>{cutover || "none"}</dd>
-          </dl>
-        )}
-
-        <div className="flex justify-between mt-5">
-          <Button variant="outline" size="sm" onClick={step ? () => setStep(step - 1) : onClose}>{step ? "Back" : "Cancel"}</Button>
-          {step < WIZARD_STEPS.length - 1
-            ? <Button size="sm" onClick={() => setStep(step + 1)}>Next</Button>
-            : <Button size="sm" onClick={create} disabled={busy}>{busy && <Loader2 className="h-4 w-4 animate-spin mr-1" />}Create</Button>}
-        </div>
+        </form>
       </div>
     </div>
   );
@@ -338,12 +359,12 @@ function ConnectionPanel({ conn, connector, health, onChanged, onDeleted }: {
 
       <div className="flex flex-wrap items-end gap-3">
         <Field label="Mode">
-          <select className={selectClass} value={mode} onChange={(e) => setMode(e.target.value)}>
+          <select id={`conn-mode-${conn._id}`} name="mode" className={selectClass} value={mode} onChange={(e) => setMode(e.target.value)}>
             {CONNECTION_MODES.map((m) => <option key={m} value={m}>{m}</option>)}
           </select>
         </Field>
         <Field label="Cutover">
-          <input type="date" className={inputClass} value={cutover} onChange={(e) => setCutover(e.target.value)} />
+          <input id={`conn-cutover-${conn._id}`} name="cutover" type="date" className={inputClass} value={cutover} onChange={(e) => setCutover(e.target.value)} />
         </Field>
         <Button size="sm" variant="outline" className="rounded-none font-mono text-xs" disabled={!!busy || (mode === conn.mode && cutover === dayOf(conn.cutoverAt))}
           onClick={() => {

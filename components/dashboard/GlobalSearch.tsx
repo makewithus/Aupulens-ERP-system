@@ -128,8 +128,12 @@ export function GlobalSearch({
         <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
 
         <Input
+          id="global-search-input"
+          name="search"
           type="text"
           placeholder="Search"
+          autoComplete="off"
+          aria-label="Search pages and records"
           value={searchQuery}
           onChange={(e) => handleSearchChange(e.target.value)}
           onFocus={() =>
@@ -156,8 +160,10 @@ export function GlobalSearch({
 
         {searchQuery && (
           <Button
+            type="button"
             variant="ghost"
             size="icon"
+            aria-label="Clear search"
             onClick={() => {
               setSearchQuery("");
               setShowSearchResults(false);

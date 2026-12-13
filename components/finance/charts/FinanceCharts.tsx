@@ -53,7 +53,7 @@ export function FinanceHomeCharts() {
         <MetricKpi response={net} loading={loading} />
         <MetricKpi response={cash} loading={loading} />
       </div>
-      <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
+      <div className="grid grid-cols-1 gap-6 xl:grid-cols-2 items-start">
         <AupulensChart
           kind="bar_line"
           title="Revenue vs expenses"
@@ -227,7 +227,7 @@ export function FinanceAnalyticsCharts() {
         emptyAction={NO_POSTINGS}
         {...common}
       />
-      <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
+      <div className="grid grid-cols-1 gap-6 xl:grid-cols-2 items-start">
         <AupulensChart kind="bar" title="Expenses by account" subtitle="Top 8 accounts and Other; total = P&L total expenses" data={opex} emptyReason="No posted expenses in this period" {...common} />
         <AupulensChart kind="waterfall" title="Cash bridge" subtitle="Opening → operating → investing → financing → closing" data={cf} emptyReason="No cash movements in this period" {...common} />
       </div>

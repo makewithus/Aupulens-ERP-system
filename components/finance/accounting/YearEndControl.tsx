@@ -79,14 +79,24 @@ export function YearEndControl({ isAdmin, onChanged }: { isAdmin: boolean; onCha
     <section aria-label="Year-end close" className={`${cardSurfaceClass} p-3.5 text-sm space-y-2 font-sans`}>
       <div className="flex flex-wrap items-center gap-3">
         <span className="font-mono text-xs uppercase tracking-wider text-muted-foreground">Year-end close</span>
-        <select className={selectClass} value={fy} onChange={(e) => setFy(e.target.value)} aria-label="Fiscal year">
+        <select id="year-end-fy" name="fy" className={selectClass} value={fy} onChange={(e) => setFy(e.target.value)} aria-label="Fiscal year">
           {years.map((y) => <option key={y} value={y}>FY {y}</option>)}
         </select>
         <span className="text-muted-foreground">
           {!state ? "…" : closed ? "Closed" : state.status === "reopened" ? "Reopened" : "Open"}
           {state?.plan && !closed ? <span className="font-mono text-foreground ml-1">· profit to close {money(state.plan.profitMinor)}</span> : ""}
         </span>
-        {!closed && <Button size="sm" className="rounded-none font-mono text-xs" disabled={busy || !state} onClick={() => act("close")}>Close year</Button>}
+        {!closed && (
+          <Button
+            size="sm"
+            className="rounded-none font-mono text-xs"
+            disabled={busy || !state || gates.length > 0}
+            title={!state ? "Loading…" : gates.length > 0 ? "Resolve the blocking gates below before closing the year" : undefined}
+            onClick={() => act("close")}
+          >
+            Close year
+          </Button>
+        )}
         {closed && isAdmin && <Button size="sm" variant="outline" className="rounded-none font-mono text-xs" disabled={busy} onClick={() => act("reopen")}>Reopen year</Button>}
       </div>
       {message && <p role="status" className="text-muted-foreground">{message}</p>}

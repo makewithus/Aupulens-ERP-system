@@ -49,7 +49,9 @@ export function presetRange(preset: PeriodPreset, custom: { from: string; to: st
 export const selectClass =
   "h-9 rounded-none border border-border bg-background px-2.5 font-sans text-sm text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50";
 export const inputClass =
-  "h-9 rounded-none border border-border bg-background px-2.5 font-mono text-sm tabular-nums text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50";
+  "h-9 rounded-none border border-border bg-background px-2.5 font-mono text-sm tabular-nums text-foreground placeholder:text-muted-foreground/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50";
+export const positiveBadgeClass =
+  "rounded-none font-mono text-[11px] border-(--positive)/40 bg-(--positive)/10 text-(--positive)";
 export const cardSurfaceClass = "rounded-none border border-border bg-card";
 export const alertBannerClass =
   "rounded-none border border-(--negative)/40 bg-(--negative)/10 px-3.5 py-2.5 font-sans text-sm text-(--negative-text)";

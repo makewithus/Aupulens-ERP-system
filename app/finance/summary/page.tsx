@@ -229,7 +229,7 @@ export default function FinanceSummaryPage() {
               size="sm"
               className={DASHBOARD_ACTION_BUTTON_CLASS}
             >
-              <Link href="/finance/accounting/profit-loss">
+              <Link href="/finance/accounting/statements/pl">
                 <Scale className="h-3.5 w-3.5 shrink-0 text-(--accent-purple)" />
                 Profit &amp; Loss
               </Link>

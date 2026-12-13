@@ -98,36 +98,36 @@ export function AdjustBalancePanel({ accountId, partyType, onDone, onClose }: Pr
       <h2 className="text-base font-medium">Adjust balance</h2>
       <form className="flex flex-wrap items-end gap-3" onSubmit={(e) => { e.preventDefault(); send(true); }}>
         <label className="flex flex-col gap-1">Enter
-          <select className={selectClass} value={mode} onChange={(e) => { setMode(e.target.value as "target" | "delta"); setPlan(null); }}>
+          <select id="adj-mode" name="mode" className={selectClass} value={mode} onChange={(e) => { setMode(e.target.value as "target" | "delta"); setPlan(null); }}>
             <option value="target">The balance it should be</option>
             <option value="delta">The amount to change</option>
           </select>
         </label>
         <label className="flex flex-col gap-1">Amount (₹)
-          <input className={inputClass} inputMode="decimal" required value={amount} onChange={(e) => { setAmount(e.target.value); setPlan(null); }} />
+          <input id="adj-amount" name="amount" className={inputClass} inputMode="decimal" required value={amount} onChange={(e) => { setAmount(e.target.value); setPlan(null); }} />
         </label>
         <label className="flex flex-col gap-1">Side
-          <select className={selectClass} value={sideDr ? "Dr" : "Cr"} onChange={(e) => { setSideDr(e.target.value === "Dr"); setPlan(null); }}>
+          <select id="adj-side" name="side" className={selectClass} value={sideDr ? "Dr" : "Cr"} onChange={(e) => { setSideDr(e.target.value === "Dr"); setPlan(null); }}>
             <option value="Dr">Dr</option>
             <option value="Cr">Cr</option>
           </select>
         </label>
         <label className="flex flex-col gap-1">Date
-          <input type="date" className={inputClass} value={date} onChange={(e) => { if (e.target.value) { setDate(e.target.value); setPlan(null); } }} />
+          <input id="adj-date" name="date" type="date" className={inputClass} value={date} onChange={(e) => { if (e.target.value) { setDate(e.target.value); setPlan(null); } }} />
         </label>
         {partyType && (
           <label className="flex flex-col gap-1 capitalize">{partyType}
-            <select className={selectClass} required value={partyId} onChange={(e) => { setPartyId(e.target.value); setPlan(null); }}>
+            <select id="adj-party" name="partyId" className={selectClass} required value={partyId} onChange={(e) => { setPartyId(e.target.value); setPlan(null); }}>
               <option value="">Pick one</option>
               {parties.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
             </select>
           </label>
         )}
         <label className="flex min-w-[16rem] flex-1 flex-col gap-1">Reason
-          <input className={inputClass} required maxLength={300} value={reason} onChange={(e) => { setReason(e.target.value); setPlan(null); }} />
+          <input id="adj-reason" name="reason" className={inputClass} required maxLength={300} value={reason} onChange={(e) => { setReason(e.target.value); setPlan(null); }} />
         </label>
         <Button type="submit" size="sm" variant="outline" className="rounded-none font-mono text-xs" disabled={busy}>{busy ? "Working…" : "Preview"}</Button>
-        <Button type="button" size="sm" variant="ghost" className="rounded-none font-mono text-xs" onClick={onClose}>Cancel</Button>
+        <Button type="button" size="sm" variant="outline" className="rounded-none font-mono text-xs" onClick={onClose}>Cancel</Button>
       </form>
       {partyType && <p className="text-xs text-muted-foreground">This account is adjusted per {partyType}, never in total.</p>}
       {error && <p role="alert" className={alertBannerClass}>{error}</p>}
@@ -139,7 +139,7 @@ export function AdjustBalancePanel({ accountId, partyType, onDone, onClose }: Pr
             {plan.party && <> for {plan.party.name}</>}
           </p>
           <label className="flex flex-col gap-1 max-w-md">Counter-account
-            <select className={selectClass} value={counterAccountId} onChange={(e) => { setCounter(e.target.value); send(true, e.target.value); }}>
+            <select id="adj-counter" name="counterAccountId" className={selectClass} value={counterAccountId} onChange={(e) => { setCounter(e.target.value); send(true, e.target.value); }}>
               {plan.suggestions.map((s: any) => <option key={s.accountId} value={s.accountId}>{s.code} {s.name}</option>)}
             </select>
           </label>

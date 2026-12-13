@@ -208,17 +208,17 @@ export default function StatementPage() {
           {!asAt && (
             <label className="flex flex-col gap-1">
               <span className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">From</span>
-              <input type="date" className={inputClass} value={from} max={to} onChange={(e) => e.target.value && setFrom(e.target.value)} />
+              <input id="stmt-from" name="from" type="date" className={inputClass} value={from} max={to} onChange={(e) => e.target.value && setFrom(e.target.value)} />
             </label>
           )}
           <label className="flex flex-col gap-1">
             <span className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">{asAt ? "As at" : "To"}</span>
-            <input type="date" className={inputClass} value={to} min={asAt ? undefined : from} onChange={(e) => e.target.value && setTo(e.target.value)} />
+            <input id="stmt-to" name="to" type="date" className={inputClass} value={to} min={asAt ? undefined : from} onChange={(e) => e.target.value && setTo(e.target.value)} />
           </label>
           {!asAt && (
             <label className="flex flex-col gap-1">
               <span className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">Columns</span>
-              <select className={selectClass} value={columns} onChange={(e) => setColumns(e.target.value)}>
+              <select id="stmt-columns" name="columns" className={selectClass} value={columns} onChange={(e) => setColumns(e.target.value)}>
                 <option value="total">Total</option>
                 <option value="month">Month</option>
                 <option value="quarter">Quarter</option>
@@ -228,7 +228,7 @@ export default function StatementPage() {
           )}
           <label className="flex flex-col gap-1">
             <span className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">Compare with</span>
-            <select className={selectClass} value={compare} onChange={(e) => setCompare(e.target.value)}>
+            <select id="stmt-compare" name="compare" className={selectClass} value={compare} onChange={(e) => setCompare(e.target.value)}>
               <option value="">Nothing</option>
               <option value="prior_period">Prior period</option>
               <option value="prior_year">Prior year</option>
@@ -241,6 +241,8 @@ export default function StatementPage() {
                 {i === 0 ? "Break down by" : "Then by"}
               </span>
               <select
+                id={`stmt-dim-${i}`}
+                name={`dim-${i}`}
                 className={selectClass}
                 value={breakdown[i]}
                 disabled={i === 1 && !breakdown[0]}
@@ -259,7 +261,7 @@ export default function StatementPage() {
           ))}
           <label className="flex flex-col gap-1">
             <span className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">Detail level</span>
-            <select className={selectClass} value={depth} onChange={(e) => setDepth(Number(e.target.value))}>
+            <select id="stmt-depth" name="depth" className={selectClass} value={depth} onChange={(e) => setDepth(Number(e.target.value))}>
               <option value={99}>Everything</option>
               <option value={2}>Down to lines</option>
               <option value={1}>Groups</option>
@@ -276,7 +278,9 @@ export default function StatementPage() {
         {data && (
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="font-mono text-foreground">{dayLabel(data.stamp.from)} – {dayLabel(data.stamp.to)}</span>
+              <span className="font-mono text-foreground">
+                {asAt ? `As at ${dayLabel(data.stamp.to)}` : `${dayLabel(data.stamp.from)} – ${dayLabel(data.stamp.to)}`}
+              </span>
               <span>·</span>
               <span>{data.stamp.source === "ledger_store" ? "Ledger store" : "Posted entries only"}</span>
               {loadedAt && (
@@ -311,7 +315,7 @@ export default function StatementPage() {
             </div>
             {v.accountIds?.length ? (
               <Button asChild variant="outline" size="sm" className="rounded-none font-mono text-xs border-current/40 hover:bg-background/40">
-                <Link href="/finance/accounting/accounts?flaggedOnly=1">Review accounts →</Link>
+                <Link href={v.code === "INFERRED_CLASS" ? "/finance/accounting/accounts?unclassifiedOnly=1" : "/finance/accounting/accounts?flaggedOnly=1"}>Review accounts →</Link>
               </Button>
             ) : null}
           </div>
@@ -330,15 +334,15 @@ export default function StatementPage() {
           </p>
         ) : (
           data && (
-            <div className={`${cardSurfaceClass} overflow-x-auto ${loading ? "opacity-65 transition-opacity" : ""}`}>
+            <div className={`${cardSurfaceClass} max-h-[72vh] overflow-auto ${loading ? "opacity-65 transition-opacity" : ""}`}>
               <table className="w-full text-sm border-collapse">
-                <thead className="bg-muted/70 border-b border-border">
+                <thead className="sticky top-0 z-20 bg-muted border-b border-border">
                   <tr>
-                    <th scope="col" className="sticky left-0 z-10 bg-card border-r border-border px-4 py-2.5 text-left font-mono text-[11px] uppercase tracking-wider text-muted-foreground min-w-[260px] sm:min-w-[340px]">
+                    <th scope="col" className="sticky left-0 top-0 z-30 bg-card border-r border-border shadow-[4px_0_8px_-4px_rgba(0,0,0,0.45)] px-4 py-2.5 text-left font-mono text-[11px] uppercase tracking-wider text-muted-foreground min-w-[260px] sm:min-w-[340px]">
                       Particulars
                     </th>
                     {data.columns.map((c) => (
-                      <th key={c.id} scope="col" className="px-4 py-2.5 text-right font-mono text-[11px] uppercase tracking-wider text-muted-foreground whitespace-nowrap">
+                      <th key={c.id} scope="col" className="bg-muted px-4 py-2.5 text-right font-mono text-[11px] uppercase tracking-wider text-muted-foreground whitespace-nowrap">
                         {c.label}
                       </th>
                     ))}
@@ -358,7 +362,7 @@ export default function StatementPage() {
                         <tr className={`${rowSurface} hover:bg-muted/40 transition-colors`}>
                           <th
                             scope="row"
-                            className={`sticky left-0 z-[1] ${stickySurface} border-r border-border/70 px-4 py-2 text-left font-[inherit]`}
+                            className={`sticky left-0 z-[1] ${stickySurface} border-r border-border/70 shadow-[4px_0_8px_-4px_rgba(0,0,0,0.45)] px-4 py-2 text-left font-[inherit]`}
                             style={{ paddingLeft: `${1 + r.level * 1.25}rem` }}
                           >
                             <span className="flex items-center gap-1.5">

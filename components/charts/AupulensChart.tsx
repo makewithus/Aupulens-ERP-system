@@ -238,10 +238,10 @@ export function AupulensChart(props: AupulensChartProps) {
   if (kind === "waterfall" && list[0]) {
     const steps = waterfallSteps(list[0]);
     plot = (
-      <ComposedChart data={steps} margin={{ top: 8, right: 12, bottom: 4, left: 4 }}>
+      <ComposedChart data={steps} margin={{ top: 8, right: 20, bottom: 4, left: 8 }}>
         <CartesianGrid stroke={GRID} vertical={false} />
         <XAxis dataKey="label" {...axis} />
-        <YAxis {...axis} tickFormatter={fmtAxis} tickCount={6} width={64} />
+        <YAxis {...axis} tickFormatter={fmtAxis} tickCount={6} width={78} />
         <Tooltip
           formatter={(_v: any, _n: any, item: any) => [fmtFull(item?.payload?.value), item?.payload?.label]}
           contentStyle={{ background: "var(--card)", border: `1px solid ${GRID}`, borderRadius: 0, fontSize: 12 }}
@@ -259,10 +259,10 @@ export function AupulensChart(props: AupulensChartProps) {
     // CH-07: one as-at bucket whose members are the fixed ageing buckets; a bar opens that bucket's list.
     const bars = keys.map((k) => ({ label: k.name, value: rows[0]?.[k.key] ?? null }));
     plot = (
-      <ComposedChart data={bars} margin={{ top: 8, right: 12, bottom: 4, left: 4 }} accessibilityLayer>
+      <ComposedChart data={bars} margin={{ top: 8, right: 20, bottom: 4, left: 8 }} accessibilityLayer>
         <CartesianGrid stroke={GRID} vertical={false} />
         <XAxis dataKey="label" {...axis} />
-        <YAxis {...axis} tickFormatter={fmtAxis} tickCount={6} width={64} domain={[(min: number) => Math.min(0, min), "auto"]} />
+        <YAxis {...axis} tickFormatter={fmtAxis} tickCount={6} width={78} domain={[(min: number) => Math.min(0, min), "auto"]} />
         <ReferenceLine y={0} stroke={TEXT} />
         {tooltip}
         <Bar dataKey="value" name={list[0]?.label} fill={SERIES_COLORS[0]} isAnimationActive={false} cursor={drillTo ? "pointer" : undefined} onClick={(d: any) => drill(0, d?.label ?? d?.payload?.label)} />
@@ -285,10 +285,20 @@ export function AupulensChart(props: AupulensChartProps) {
       .map((k) => ({ label: k.name, value: rows.reduce((a, r) => a + Number(r[k.key] ?? 0), 0) }))
       .sort((a, b) => Number(a.label === OTHER_MEMBER) - Number(b.label === OTHER_MEMBER) || b.value - a.value);
     plot = (
-      <ComposedChart data={sorted} layout="vertical" margin={{ top: 8, right: 12, bottom: 4, left: 4 }}>
+      <ComposedChart data={sorted} layout="vertical" margin={{ top: 8, right: 20, bottom: 4, left: 8 }}>
         <CartesianGrid stroke={GRID} horizontal={false} />
         <XAxis type="number" {...axis} tickFormatter={fmtAxis} tickCount={6} />
-        <YAxis type="category" dataKey="label" {...axis} width={140} />
+        <YAxis
+          type="category"
+          dataKey="label"
+          {...axis}
+          width={narrow ? 128 : 196}
+          tickFormatter={(v: unknown) => {
+            const s = String(v ?? "");
+            const max = narrow ? 16 : 26;
+            return s.length > max ? `${s.slice(0, max - 1)}…` : s;
+          }}
+        />
         {tooltip}
         <Bar dataKey="value" name={list[0]?.label} fill={SERIES_COLORS[0]} isAnimationActive={false} />
       </ComposedChart>
@@ -296,10 +306,10 @@ export function AupulensChart(props: AupulensChartProps) {
   } else {
     const barLike = kind !== "line" && kind !== "area";
     plot = (
-      <ComposedChart data={rows} margin={{ top: 8, right: 12, bottom: 4, left: 4 }} onClick={onClick} accessibilityLayer>
+      <ComposedChart data={rows} margin={{ top: 8, right: 24, bottom: 4, left: 8 }} onClick={onClick} accessibilityLayer>
         <CartesianGrid stroke={GRID} vertical={false} />
         <XAxis dataKey="label" {...axis} interval="preserveStartEnd" minTickGap={narrow ? 24 : 8} />
-        <YAxis {...axis} tickFormatter={fmtAxis} tickCount={6} width={64} domain={barLike ? [(min: number) => Math.min(0, min), "auto"] : ["auto", "auto"]} />
+        <YAxis {...axis} tickFormatter={fmtAxis} tickCount={6} width={78} domain={barLike ? [(min: number) => Math.min(0, min), "auto"] : ["auto", "auto"]} />
         <ReferenceLine y={0} stroke={TEXT} />
         {active !== null && rows[active] && <ReferenceLine x={rows[active].label} stroke={TEXT} strokeDasharray="3 3" />}
         {tooltip}

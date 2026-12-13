@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ChevronRight, Download } from "lucide-react";
-import { dayLabel, drCr, money, selectClass, warningBannerClass, cardSurfaceClass } from "./shared";
+import { dayLabel, drCr, money, positiveBadgeClass, selectClass, warningBannerClass, cardSurfaceClass } from "./shared";
 
 /**
  * ACC-14 side-panel drill (PRD §66.5): L1 accounts → L2 ledger lines → L3 journal → L4 source, with a breadcrumb back.
@@ -97,7 +97,7 @@ function ExportLink({ href }: { href: string }) {
 
 function TieBadge({ ok }: { ok: boolean }) {
   return (
-    <Badge variant={ok ? "secondary" : "destructive"} className="rounded-none font-mono text-[11px]">
+    <Badge variant={ok ? "outline" : "destructive"} className={ok ? positiveBadgeClass : "rounded-none font-mono text-[11px]"}>
       {ok ? "Ties to cell" : "Does not tie"}
     </Badge>
   );

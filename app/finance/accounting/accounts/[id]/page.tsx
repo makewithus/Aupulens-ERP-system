@@ -142,20 +142,20 @@ export default function AccountPage() {
         <form className={`${cardSurfaceClass} p-3.5 sm:p-4 flex flex-wrap items-end gap-3 text-sm`} aria-label="Period" onSubmit={(e) => e.preventDefault()}>
           <label className="flex flex-col gap-1">
             <span className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">Period</span>
-            <select className={selectClass} value={preset} onChange={(e) => setPreset(e.target.value as PeriodPreset)}>
+            <select id="acct-detail-period" name="period" className={selectClass} value={preset} onChange={(e) => setPreset(e.target.value as PeriodPreset)}>
               {PERIOD_PRESETS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
             </select>
           </label>
           {preset === "custom" && (
             <label className="flex flex-col gap-1">
               <span className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">From</span>
-              <input type="date" className={inputClass} value={custom.from || range.from} max={custom.to} onChange={(e) => e.target.value && setCustom((c) => ({ ...c, from: e.target.value }))} />
+              <input id="acct-detail-from" name="from" type="date" className={inputClass} value={custom.from || range.from} max={custom.to} onChange={(e) => e.target.value && setCustom((c) => ({ ...c, from: e.target.value }))} />
             </label>
           )}
           {(preset === "custom" || preset === "asof") && (
             <label className="flex flex-col gap-1">
               <span className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">{preset === "asof" ? "As of" : "To"}</span>
-              <input type="date" className={inputClass} value={custom.to} onChange={(e) => e.target.value && setCustom((c) => ({ ...c, to: e.target.value }))} />
+              <input id="acct-detail-to" name="to" type="date" className={inputClass} value={custom.to} onChange={(e) => e.target.value && setCustom((c) => ({ ...c, to: e.target.value }))} />
             </label>
           )}
         </form>

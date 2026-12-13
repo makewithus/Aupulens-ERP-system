@@ -22,6 +22,7 @@ import {
   dayLabel,
   drCr,
   money,
+  positiveBadgeClass,
 } from "@/components/finance/statements/shared";
 import { businessDate } from "@/lib/accounting/reportDate";
 import {
@@ -203,7 +204,7 @@ export default function FinanceTodayPage() {
                             <CheckCircle2 className="h-4 w-4 text-(--positive)" aria-hidden />
                             Approval and clearing queues are clear
                           </CardTitle>
-                          <Badge variant="outline" className="rounded-none font-mono text-[11px]">
+                          <Badge variant="outline" className={positiveBadgeClass}>
                             Up to date
                           </Badge>
                         </div>
@@ -289,7 +290,7 @@ export default function FinanceTodayPage() {
                         {toClearItems.map((a: any) => (
                           <div key={a.accountId} className="px-4 py-3 flex items-center justify-between gap-3 text-sm hover:bg-muted/30">
                             <Link className="font-medium hover:underline truncate" href={`/finance/accounting/accounts/${a.accountId}`}>
-                              {a.code ? <span className="font-mono text-xs text-muted-foreground mr-2">{a.code}</span> : null}
+                              {a.code ? <span className="font-mono text-xs text-muted-foreground mr-2">{a.code}</span> : null}{" "}
                               {a.name}
                             </Link>
                             <span className="font-mono tabular-nums text-sm text-(--warning) whitespace-nowrap">

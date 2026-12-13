@@ -86,25 +86,31 @@ export default function MigrationV2Page() {
 
         <section className={`${cardSurfaceClass} p-4 sm:p-5 space-y-4`}>
           <h2 className="text-base font-medium">New migration project</h2>
-          <div className="flex flex-wrap items-end gap-3 text-sm">
+          <form
+            className="flex flex-wrap items-end gap-3 text-sm"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (form.name.trim() && form.cutoverDate && !saving) create();
+            }}
+          >
             <label className="flex flex-col gap-1 min-w-[220px] flex-1">
               <span className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">Name</span>
-              <input className={inputClass} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="FY 2025-26 from Tally" />
+              <input id="mig-name" name="name" className={inputClass} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="e.g. FY 2025-26 from Tally" />
             </label>
             <label className="flex flex-col gap-1">
               <span className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">Source</span>
-              <select className={selectClass} value={form.sourceSystem} onChange={(e) => setForm({ ...form, sourceSystem: e.target.value })}>
+              <select id="mig-source" name="sourceSystem" className={selectClass} value={form.sourceSystem} onChange={(e) => setForm({ ...form, sourceSystem: e.target.value })}>
                 {SOURCE_SYSTEMS.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
               </select>
             </label>
             <label className="flex flex-col gap-1">
               <span className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">Books cutover date</span>
-              <input type="date" className={inputClass} value={form.cutoverDate} onChange={(e) => setForm({ ...form, cutoverDate: e.target.value })} />
+              <input id="mig-cutover" name="cutoverDate" type="date" className={inputClass} value={form.cutoverDate} onChange={(e) => setForm({ ...form, cutoverDate: e.target.value })} />
             </label>
-            <Button size="sm" className="h-9 rounded-none font-mono text-xs" onClick={create} disabled={saving || !form.name.trim() || !form.cutoverDate}>
+            <Button type="submit" size="sm" className="h-9 rounded-none font-mono text-xs bg-foreground text-background hover:bg-foreground/90 disabled:opacity-35" disabled={saving || !form.name.trim() || !form.cutoverDate}>
               {saving && <Loader2 className="h-3.5 w-3.5 animate-spin mr-1.5" />} Create and upload
             </Button>
-          </div>
+          </form>
         </section>
 
         <section className="space-y-3">

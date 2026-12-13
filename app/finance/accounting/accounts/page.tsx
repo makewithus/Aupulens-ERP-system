@@ -26,6 +26,7 @@ import {
   drCr,
   inputClass,
   money,
+  positiveBadgeClass,
   presetRange,
   selectClass,
   today,
@@ -83,13 +84,19 @@ export default function AccountsPage() {
   const [hideZero, setHideZero] = useState(true);
   const [includeInactive, setIncludeInactive] = useState(false);
   const [flaggedOnly, setFlaggedOnly] = useState(false);
+  const [unclassifiedOnly, setUnclassifiedOnly] = useState(false);
   const [data, setData] = useState<{ accounts: Acct[]; totals: any; source: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
 
   useEffect(() => {
-    if (new URLSearchParams(window.location.search).get("flaggedOnly") === "1") setFlaggedOnly(true);
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("flaggedOnly") === "1") setFlaggedOnly(true);
+    if (params.get("unclassifiedOnly") === "1") {
+      setUnclassifiedOnly(true);
+      setHideZero(false);
+    }
   }, []);
 
   const range = presetRange(preset, custom);
@@ -118,12 +125,13 @@ export default function AccountsPage() {
 
   const sections = useMemo(() => {
     if (!data) return [];
+    const pool = unclassifiedOnly ? data.accounts.filter((a) => !a.accountClass) : data.accounts;
     return ELEMENTS.map(([key, label]) => {
-      const roots = buildTree(data.accounts.filter((a) => elementOf(a) === key));
+      const roots = buildTree(pool.filter((a) => elementOf(a) === key));
       const total = roots.reduce((s, r) => ({ openingMinor: s.openingMinor + r.roll.openingMinor, debitMinor: s.debitMinor + r.roll.debitMinor, creditMinor: s.creditMinor + r.roll.creditMinor, closingMinor: s.closingMinor + r.roll.closingMinor }), { openingMinor: 0, debitMinor: 0, creditMinor: 0, closingMinor: 0 });
       return { key, label, roots, total };
     }).filter((s) => s.roots.some((r) => !hideZero || !zero(r.roll)));
-  }, [data, hideZero]);
+  }, [data, hideZero, unclassifiedOnly]);
 
   const toggle = (id: string) => setCollapsed((s) => {
     const n = new Set(s);
@@ -148,7 +156,7 @@ export default function AccountsPage() {
             )}
             <Link href={`/finance/accounting/accounts/${n.id}`} className="hover:underline underline-offset-2">
               {/* D15.4: finance, admin and master-admin (the roles that reach this screen) see codes. */}
-              <span className="font-mono text-xs text-muted-foreground mr-2">{n.code}</span>{n.name}
+              <span className="font-mono text-xs text-muted-foreground mr-2">{n.code}</span>{" "}{n.name}
             </Link>
             {!n.isActive && <Badge variant="outline" className="rounded-none font-mono text-[10px]">inactive</Badge>}
             {n.flags?.map((f) => <Badge key={f} variant="destructive" className="rounded-none font-mono text-[10px]" title={f}>{f === "OPPOSITE_BALANCE" ? "opposite balance" : f.replace("OPEN_RULE_FLAG:", "flag ")}</Badge>)}
@@ -193,7 +201,7 @@ export default function AccountsPage() {
               <Link href="/finance/accounting/opening-balances">Opening balances</Link>
             </Button>
             <Button asChild variant="outline" size="sm" className={DASHBOARD_ACTION_BUTTON_CLASS}>
-              <Link href="/finance/accounting/chart-of-accounts">Manage chart</Link>
+              <Link href="/finance/accounting/statements/tb">Trial balance</Link>
             </Button>
             <Button variant="outline" size="sm" onClick={load} disabled={loading} className={DASHBOARD_ACTION_BUTTON_CLASS}>
               <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} aria-hidden />
@@ -207,33 +215,37 @@ export default function AccountsPage() {
         <form className={`${cardSurfaceClass} p-3.5 sm:p-4 flex flex-wrap items-end gap-4 text-sm`} aria-label="Accounts options" onSubmit={(e) => e.preventDefault()}>
           <label className="flex flex-col gap-1">
             <span className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">Period</span>
-            <select className={selectClass} value={preset} onChange={(e) => setPreset(e.target.value as PeriodPreset)}>
+            <select id="acct-period" name="period" className={selectClass} value={preset} onChange={(e) => setPreset(e.target.value as PeriodPreset)}>
               {PERIOD_PRESETS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
             </select>
           </label>
           {preset === "custom" && (
             <label className="flex flex-col gap-1">
               <span className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">From</span>
-              <input type="date" className={inputClass} value={custom.from || range.from} max={custom.to} onChange={(e) => e.target.value && setCustom((c) => ({ ...c, from: e.target.value }))} />
+              <input id="acct-from" name="from" type="date" className={inputClass} value={custom.from || range.from} max={custom.to} onChange={(e) => e.target.value && setCustom((c) => ({ ...c, from: e.target.value }))} />
             </label>
           )}
           {(preset === "custom" || preset === "asof") && (
             <label className="flex flex-col gap-1">
               <span className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">{preset === "asof" ? "As of" : "To"}</span>
-              <input type="date" className={inputClass} value={custom.to} onChange={(e) => e.target.value && setCustom((c) => ({ ...c, to: e.target.value }))} />
+              <input id="acct-to" name="to" type="date" className={inputClass} value={custom.to} onChange={(e) => e.target.value && setCustom((c) => ({ ...c, to: e.target.value }))} />
             </label>
           )}
           <label className="flex items-center gap-2 h-9 cursor-pointer select-none">
-            <input type="checkbox" className="accent-foreground" checked={hideZero} onChange={(e) => setHideZero(e.target.checked)} />
+            <input id="acct-hide-zero" name="hideZero" type="checkbox" className="accent-foreground" checked={hideZero} onChange={(e) => setHideZero(e.target.checked)} />
             <span>Hide zero balances</span>
           </label>
           <label className="flex items-center gap-2 h-9 cursor-pointer select-none">
-            <input type="checkbox" className="accent-foreground" checked={includeInactive} onChange={(e) => setIncludeInactive(e.target.checked)} />
+            <input id="acct-include-inactive" name="includeInactive" type="checkbox" className="accent-foreground" checked={includeInactive} onChange={(e) => setIncludeInactive(e.target.checked)} />
             <span>Show inactive</span>
           </label>
           <label className="flex items-center gap-2 h-9 cursor-pointer select-none">
-            <input type="checkbox" className="accent-foreground" checked={flaggedOnly} onChange={(e) => setFlaggedOnly(e.target.checked)} />
+            <input id="acct-flagged-only" name="flaggedOnly" type="checkbox" className="accent-foreground" checked={flaggedOnly} onChange={(e) => setFlaggedOnly(e.target.checked)} />
             <span>Flagged only</span>
+          </label>
+          <label className="flex items-center gap-2 h-9 cursor-pointer select-none">
+            <input id="acct-unclassified-only" name="unclassifiedOnly" type="checkbox" className="accent-foreground" checked={unclassifiedOnly} onChange={(e) => setUnclassifiedOnly(e.target.checked)} />
+            <span>Unclassified</span>
           </label>
           {collapsed.size > 0 && <Button type="button" variant="outline" size="sm" className="h-9 rounded-none font-mono text-xs" onClick={() => setCollapsed(new Set())}>Expand all</Button>}
         </form>
@@ -243,7 +255,7 @@ export default function AccountsPage() {
             <span className="font-mono text-xs text-muted-foreground">{dayLabel(range.from)} – {dayLabel(range.to)}</span>
             <span>Total debits <strong className="font-mono tabular-nums ml-1">{money(totals.debitMinor)}</strong></span>
             <span>Total credits <strong className="font-mono tabular-nums ml-1">{money(totals.creditMinor)}</strong></span>
-            {balanced ? <Badge variant="secondary" className="rounded-none font-mono text-[11px]">Debits equal credits</Badge> : (
+            {balanced ? <Badge variant="outline" className={positiveBadgeClass}>Debits equal credits</Badge> : (
               <>
                 <Badge variant="destructive" className="rounded-none font-mono text-[11px]">Out by {money(totals.debitMinor - totals.creditMinor)}</Badge>
                 <Link className="underline text-xs font-mono" href="/finance/accounting/statements/tb">Inspect in Trial Balance →</Link>

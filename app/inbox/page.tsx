@@ -35,6 +35,7 @@ const SIDEBAR: Record<string, any> = {
   manufacturing: manufacturingSidebarConfig, hr: hrSidebarConfig, crm: crmSidebarConfig, project: projectsSidebarConfig,
 };
 const MODULES = ["finance", "sales", "inventory", "procurement", "manufacturing", "hr", "crm", "projects", "logistics", "platform"];
+const formatModule = (m: string) => (m === "hr" || m === "crm" ? m.toUpperCase() : m[0].toUpperCase() + m.slice(1));
 const KINDS: Array<[string, string]> = [["proposal", "Checkpoints"], ["exception", "Exceptions"], ["approval", "Approvals"], ["sla_breach", "SLA breaches"], ["anomaly", "Anomalies"]];
 const STATES: Array<[string, string]> = [["open", "Open"], ["snoozed", "Snoozed"], ["done", "Done"]];
 // Meaning colours from the brand palette: red = critical, yellow = warning, blue = information.
@@ -144,12 +145,12 @@ export default function InboxPage() {
             ))}
           </div>
           <label className="sr-only" htmlFor="inbox-module">Module</label>
-          <select id="inbox-module" className={selectClass} value={module} onChange={(e) => setModule(e.target.value)}>
+          <select id="inbox-module" name="module" className={selectClass} value={module} onChange={(e) => setModule(e.target.value)}>
             <option value="">All modules</option>
-            {MODULES.map((m) => <option key={m} value={m}>{m[0].toUpperCase() + m.slice(1)}</option>)}
+            {MODULES.map((m) => <option key={m} value={m}>{formatModule(m)}</option>)}
           </select>
           <label className="sr-only" htmlFor="inbox-kind">Kind</label>
-          <select id="inbox-kind" className={selectClass} value={kind} onChange={(e) => setKind(e.target.value)}>
+          <select id="inbox-kind" name="kind" className={selectClass} value={kind} onChange={(e) => setKind(e.target.value)}>
             <option value="">All kinds</option>
             {KINDS.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
           </select>
@@ -191,11 +192,16 @@ export default function InboxPage() {
                     <div className="flex items-center gap-3 font-mono text-xs text-muted-foreground">
                       {typeof item.amountMinor === "number" && <span className="tabular-nums text-foreground font-medium">{money(item.amountMinor)}</span>}
                       {item.due && <span>Due {dayLabel(businessDate(item.due))}</span>}
-                      <span>{dayLabel(businessDate(item.createdAt))}</span>
+                      <span title={new Date(item.createdAt).toLocaleString("en-IN")}>{dayLabel(businessDate(item.createdAt))}</span>
                     </div>
                   </div>
                   {isOpen && (
                     <div className="space-y-3 pl-5 pt-1">
+                      {item.subject?.id && (
+                        <div className="font-mono text-[11px] text-muted-foreground">
+                          Subject ref: {item.subject.type} #{item.subject.id} · {new Date(item.createdAt).toLocaleTimeString("en-IN")}
+                        </div>
+                      )}
                       {item.proposal ? (
                         <ProposalCard proposal={item.proposal} onDecided={(p) => p.status !== "proposed" && setItems((l) => l.filter((i) => i._id !== item._id))} />
                       ) : (
