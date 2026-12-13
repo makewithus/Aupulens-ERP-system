@@ -500,14 +500,17 @@ export default function PayablesPage() {
                 <div className="relative flex-1 sm:flex-initial min-w-[160px]">
                   <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
                   <Input
+                    id="ap-search"
+                    name="search"
+                    aria-label="Search bills"
                     placeholder="Search bill #..."
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
                     className="pl-9 w-full sm:w-56 bg-background"
                   />
                 </div>
-                <Select value={statusFilter} onValueChange={setStatusFilter}>
-                  <SelectTrigger className="w-full sm:w-40">
+                <Select name="statusFilter" value={statusFilter} onValueChange={setStatusFilter}>
+                  <SelectTrigger aria-label="Filter by bill status" className="w-full sm:w-40">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>

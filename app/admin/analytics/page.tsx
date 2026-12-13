@@ -509,21 +509,51 @@ export default function AdminAnalytics() {
             <p className="mt-2 text-2xl font-medium tracking-tight text-foreground tabular-nums">
               {formatValue(metrics.primary, activeTab === 'finance')}
             </p>
-            <p className="mt-1 text-xs text-muted-foreground">Primary metric throughput</p>
+            <p className="mt-1 text-xs text-muted-foreground">
+              {activeTab === 'finance'
+                ? 'Total recognized revenue'
+                : activeTab === 'sales'
+                ? 'Confirmed sales orders'
+                : activeTab === 'inventory'
+                ? 'Tracked SKUs in catalog'
+                : activeTab === 'manufacturing'
+                ? 'Production orders recorded'
+                : 'Confirmed sales orders'}
+            </p>
           </Card>
           <Card className="rounded-none border-border bg-card p-6 font-mono">
             <p className="text-[11px] uppercase tracking-wider text-muted-foreground">{metrics.labels[1]}</p>
             <p className="mt-2 text-2xl font-medium tracking-tight text-foreground tabular-nums">
               {formatValue(metrics.secondary, activeTab === 'finance' && metrics.labels[1] === 'Total Revenue')}
             </p>
-            <p className="mt-1 text-xs text-muted-foreground">Secondary operational volume</p>
+            <p className="mt-1 text-xs text-muted-foreground">
+              {activeTab === 'finance'
+                ? 'Total operating & COGS expenses'
+                : activeTab === 'sales'
+                ? 'Total recognized sales revenue'
+                : activeTab === 'inventory'
+                ? 'Items below reorder level'
+                : activeTab === 'manufacturing'
+                ? 'Active logistics shipments'
+                : 'Tracked SKUs in catalog'}
+            </p>
           </Card>
           <Card className="rounded-none border-border bg-card p-6 font-mono">
             <p className="text-[11px] uppercase tracking-wider text-muted-foreground">{metrics.labels[2]}</p>
             <p className="mt-2 text-2xl font-medium tracking-tight text-foreground tabular-nums">
               {formatValue(metrics.tertiary, activeTab === 'finance' || (activeTab === 'sales' && metrics.labels[2] === 'Avg Order Value'))}
             </p>
-            <p className="mt-1 text-xs text-muted-foreground">Tertiary ledger variance</p>
+            <p className="mt-1 text-xs text-muted-foreground">
+              {activeTab === 'finance'
+                ? 'Revenue minus total expenses'
+                : activeTab === 'sales'
+                ? 'Average order value'
+                : activeTab === 'inventory'
+                ? 'Items with zero stock on hand'
+                : activeTab === 'manufacturing'
+                ? 'Active customs clearances'
+                : 'Items below reorder level'}
+            </p>
           </Card>
         </div>
       </div>

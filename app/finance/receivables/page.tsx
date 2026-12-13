@@ -95,8 +95,8 @@ export default function ReceivablesPage() {
       const mapped: Invoice[] = (data.data || []).map((inv: any) => ({
         _id: inv._id,
         invoiceNumber: inv.number,
-        customerId: inv.customerId?._id || inv.customerId,
-        customerName: inv.customerId?.header?.displayName || inv.customerId?.header?.name || 'Unknown',
+        customerId: inv.customerId?._id || (typeof inv.customerId === 'string' ? inv.customerId : ''),
+        customerName: inv.customerId?.header?.displayName || inv.customerId?.header?.name || inv.customerName || 'Unknown',
         customerEmail: inv.customerId?.contact_details?.email || '',
         total: inv.totalAmount || 0,
         currency: 'INR',
@@ -249,14 +249,17 @@ export default function ReceivablesPage() {
                 <div className="relative flex-1 sm:flex-initial min-w-[160px]">
                   <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
                   <Input
+                    id="ar-search"
+                    name="search"
+                    aria-label="Search receivables"
                     placeholder="Search invoice #..."
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
                     className="pl-9 w-full sm:w-56 bg-background"
                   />
                 </div>
-                <Select value={statusFilter} onValueChange={setStatusFilter}>
-                  <SelectTrigger className="w-full sm:w-40">
+                <Select name="statusFilter" value={statusFilter} onValueChange={setStatusFilter}>
+                  <SelectTrigger aria-label="Filter by invoice status" className="w-full sm:w-40">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -326,7 +329,13 @@ export default function ReceivablesPage() {
                           <div className="flex gap-2">
                             {(invoice.status === 'saved' || invoice.status === 'partially_paid' || invoice.status === 'overdue') && (
                               <Button size="sm" variant="outline" className="h-8" asChild>
-                                <Link href={`/sales/payments/new?invoiceId=${invoice._id}&customerId=${invoice.customerId}`}>
+                                <Link
+                                  href={
+                                    invoice.customerId
+                                      ? `/sales/payments/new?invoiceId=${invoice._id}&customerId=${invoice.customerId}`
+                                      : `/sales/payments/new?invoiceId=${invoice._id}`
+                                  }
+                                >
                                   <CreditCard className="mr-1.5 h-3.5 w-3.5" />
                                   Record Payment
                                 </Link>

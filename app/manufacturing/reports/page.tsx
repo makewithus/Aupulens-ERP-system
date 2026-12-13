@@ -278,11 +278,14 @@ export default function ReportsPage() {
           <CardContent className="space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
               <div>
-                <label className="text-sm font-medium text-muted-foreground dark:text-foreground mb-2 block">
+                <label
+                  htmlFor="manufacturing-report-type"
+                  className="text-sm font-medium text-muted-foreground dark:text-foreground mb-2 block"
+                >
                   Report Type
                 </label>
-                <Select value={selectedReport} onValueChange={setSelectedReport}>
-                  <SelectTrigger className="w-full">
+                <Select name="reportType" value={selectedReport} onValueChange={setSelectedReport}>
+                  <SelectTrigger id="manufacturing-report-type" aria-label="Report Type" className="w-full">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>

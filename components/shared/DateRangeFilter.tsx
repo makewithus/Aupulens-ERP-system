@@ -1,5 +1,6 @@
 "use client";
 
+import { useId } from "react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { X } from "lucide-react";
@@ -35,6 +36,7 @@ export function DateRangeFilter({
   className?: string;
   inputClassName?: string;
 }) {
+  const id = useId();
   const hasFilter = !!(dateFrom || dateTo);
   const dateInputClass = cn(
     "h-11 w-full min-w-0 sm:w-[140px] md:w-[152px] rounded-none border border-input bg-background px-2.5 sm:px-3 text-[12px] sm:text-[13px] font-medium leading-none tracking-tight text-foreground shadow-none",
@@ -50,6 +52,8 @@ export function DateRangeFilter({
           From
         </span>
         <Input
+          id={`${id}-from`}
+          name="dateFrom"
           type="date"
           aria-label="From date"
           value={dateFrom}
@@ -64,6 +68,8 @@ export function DateRangeFilter({
           To
         </span>
         <Input
+          id={`${id}-to`}
+          name="dateTo"
           type="date"
           aria-label="To date"
           value={dateTo}

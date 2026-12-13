@@ -540,15 +540,18 @@ export default function VouchersPage() {
             <div className="relative">
               <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
               <Input
+                id="vouchers-search"
+                name="search"
+                aria-label="Search transactions"
                 placeholder="Search transactions..."
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                className="pl-9 w-56 bg-background"
+                className="pl-9 w-full sm:w-64 bg-background"
               />
             </div>
 
-            <Select value={typeFilter} onValueChange={setTypeFilter}>
-              <SelectTrigger className="w-40">
+            <Select name="voucherType" value={typeFilter} onValueChange={setTypeFilter}>
+              <SelectTrigger aria-label="Filter by voucher type" className="w-40">
                 <SelectValue placeholder="All Types" />
               </SelectTrigger>
               <SelectContent>
@@ -561,8 +564,8 @@ export default function VouchersPage() {
               </SelectContent>
             </Select>
 
-            <Select value={statusFilter} onValueChange={setStatusFilter}>
-              <SelectTrigger className="w-40">
+            <Select name="voucherStatus" value={statusFilter} onValueChange={setStatusFilter}>
+              <SelectTrigger aria-label="Filter by voucher status" className="w-40">
                 <SelectValue placeholder="All Statuses" />
               </SelectTrigger>
               <SelectContent>
@@ -690,7 +693,8 @@ export default function VouchersPage() {
                             <Button
                               variant="ghost"
                               size="icon"
-                              className="h-8 w-8 text-primary opacity-0 group-hover:opacity-100 transition-opacity"
+                              aria-label={`View voucher ${item.header?.name || item._id}`}
+                              className="h-8 w-8 text-primary opacity-70 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity"
                               onClick={() => handleOpenView(item)}
                             >
                               <Eye className="h-4 w-4" />
@@ -699,7 +703,8 @@ export default function VouchersPage() {
                               <Button
                                 variant="ghost"
                                 size="icon"
-                                className="h-8 w-8 text-muted-foreground hover:text-red-500 opacity-0 group-hover:opacity-100 transition-opacity"
+                                aria-label={`Delete draft voucher ${item.header?.name || item._id}`}
+                                className="h-8 w-8 text-muted-foreground hover:text-red-500 opacity-70 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity"
                                 onClick={() => handleDelete(item._id)}
                               >
                                 <Trash2 className="h-4 w-4" />
@@ -798,6 +803,8 @@ export default function VouchersPage() {
               )}
               <label className="flex items-center gap-2 text-xs text-muted-foreground">
                 <input
+                  id="voucher-approval-required"
+                  name="approvalRequired"
                   type="checkbox"
                   checked={formData.approvalRequired || false}
                   onChange={(e) =>

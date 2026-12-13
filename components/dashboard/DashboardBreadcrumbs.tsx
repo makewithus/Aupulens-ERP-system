@@ -34,7 +34,7 @@ export function DashboardBreadcrumbs({ items }: DashboardBreadcrumbsProps) {
                   {item.label}
                 </Link>
               ) : isLast ? (
-                <span aria-current="page" className="font-medium text-foreground">
+                <span aria-current="page" className="font-medium text-foreground max-w-[180px] sm:max-w-none truncate">
                   {item.label}
                 </span>
               ) : (

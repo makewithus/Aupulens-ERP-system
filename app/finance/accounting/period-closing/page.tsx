@@ -320,7 +320,7 @@ export default function PeriodClosingPage() {
         <div className="space-y-4">
           <div className="grid grid-cols-1 md:grid-cols-4 gap-4 items-stretch">
             <StatCard
-              title="Total Closed Records"
+              title="Total Fiscal Periods"
               value={kpis.total}
               icon={CalendarRange}
               iconTone="info"
@@ -366,6 +366,9 @@ export default function PeriodClosingPage() {
                   <div className="relative flex-1">
                     <Search className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground/35 transition-colors" />
                     <Input
+                      id="pc-search"
+                      name="search"
+                      aria-label="Search fiscal periods"
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}
                       placeholder="Search by period name or FY..."
@@ -374,8 +377,8 @@ export default function PeriodClosingPage() {
                   </div>
 
                   {/* Status Select Filter */}
-                  <Select value={statusFilter} onValueChange={setStatusFilter}>
-                    <SelectTrigger className="h-11 w-full md:w-[210px] rounded-none border-border/20 bg-transparent text-[14px] tracking-tight shadow-none hover:border-border/40 focus:ring-0 text-foreground">
+                  <Select name="periodStatus" value={statusFilter} onValueChange={setStatusFilter}>
+                    <SelectTrigger aria-label="Filter by period status" className="h-11 w-full md:w-[210px] rounded-none border-border/20 bg-transparent text-[14px] tracking-tight shadow-none hover:border-border/40 focus:ring-0 text-foreground">
                       <SelectValue placeholder="Period Status" />
                     </SelectTrigger>
                     <SelectContent className="rounded-none border-border/30">
@@ -600,10 +603,12 @@ export default function PeriodClosingPage() {
         <div className="space-y-6 py-4 px-2">
           <div className="grid grid-cols-2 gap-6">
             <div className="space-y-2">
-              <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground/70 font-mono">
+              <Label htmlFor="pc-create-year" className="text-xs font-bold uppercase tracking-wider text-muted-foreground/70 font-mono">
                 Fiscal Year
               </Label>
               <Input
+                id="pc-create-year"
+                name="fiscalYear"
                 type="number"
                 value={createYear}
                 onChange={(e) => setCreateYear(parseInt(e.target.value) || new Date().getFullYear())}
@@ -613,14 +618,15 @@ export default function PeriodClosingPage() {
               />
             </div>
             <div className="space-y-2">
-              <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground/70 font-mono">
+              <Label htmlFor="pc-create-month" className="text-xs font-bold uppercase tracking-wider text-muted-foreground/70 font-mono">
                 Month
               </Label>
               <Select
+                name="fiscalMonth"
                 value={String(createMonth)}
                 onValueChange={(v) => setCreateMonth(parseInt(v))}
               >
-                <SelectTrigger className="rounded-none">
+                <SelectTrigger id="pc-create-month" className="rounded-none">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent className="rounded-none">

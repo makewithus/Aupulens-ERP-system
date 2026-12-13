@@ -448,6 +448,7 @@ export default auth(async (req) => {
   // Without this, these unmatched top-level routes would render their shell for
   // an unauthenticated visitor (the API calls 401, leaving a blank/loading page).
   if (
+    pathname.startsWith("/inbox") ||
     pathname.startsWith("/calendar") ||
     pathname.startsWith("/marketplace") ||
     pathname.startsWith("/migration") ||

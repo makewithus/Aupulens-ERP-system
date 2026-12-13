@@ -117,7 +117,7 @@ export function CanonicalDonutChart({
       {/* Chart Visual */}
       <div
         role="img"
-        aria-label={`${totalLabel}, total ${inr.format(total)}`}
+        aria-label={`${totalLabel}, total ${formatVal(total)}`}
         className="relative mx-auto h-[240px] w-full max-w-[240px] shrink-0"
       >
         <ResponsiveContainer width="100%" height="100%">

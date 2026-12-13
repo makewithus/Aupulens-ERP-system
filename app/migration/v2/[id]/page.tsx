@@ -276,24 +276,29 @@ function ReconPanel({ run, lines }: { run: Run | null; lines: ReconLine[] }) {
       </p>
       {run.error && <p className="text-sm text-[#F56868]">{run.error}</p>}
       {lines.length > 0 && (
-        <div className={`${cardSurfaceClass} overflow-x-auto`}>
-          <table className="w-full text-sm">
-            <thead className="font-mono text-xs text-muted-foreground text-left">
-              <tr><th className="p-2">Check</th><th className="p-2">Line</th><th className="p-2 text-right">Source</th><th className="p-2 text-right">Aupulens</th><th className="p-2 text-right">Difference</th><th className="p-2">Made up of</th></tr>
-            </thead>
-            <tbody className="divide-y">
-              {lines.map((l) => (
-                <tr key={l._id}>
-                  <td className="p-2 font-mono text-xs uppercase">{l.check}</td>
-                  <td className="p-2">{l.label}{l.note && <span className="font-mono text-xs text-muted-foreground"> ({l.note})</span>}</td>
-                  <td className="p-2 text-right tabular-nums">{fmt(l, l.sourceMinor)}</td>
-                  <td className="p-2 text-right tabular-nums">{fmt(l, l.aupulensMinor)}</td>
-                  <td className={`p-2 text-right tabular-nums ${l.differenceMinor ? "text-[#F56868]" : "text-muted-foreground"}`}>{fmt(l, l.differenceMinor)}</td>
-                  <td className="p-2 font-mono text-xs text-muted-foreground">{l.differenceMinor ? l.contributing.slice(0, 5).join(", ") : ""}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        <div className="space-y-2">
+          <p className="sm:hidden font-mono text-[11px] text-muted-foreground">
+            Swipe horizontally to compare Source, Aupulens &amp; Difference →
+          </p>
+          <div className={`${cardSurfaceClass} overflow-x-auto`}>
+            <table className="w-full min-w-[540px] text-sm">
+              <thead className="font-mono text-xs text-muted-foreground text-left">
+                <tr><th className="px-2.5 py-2 whitespace-nowrap">Check</th><th className="px-2.5 py-2">Line</th><th className="px-2.5 py-2 text-right whitespace-nowrap">Source</th><th className="px-2.5 py-2 text-right whitespace-nowrap">Aupulens</th><th className="px-2.5 py-2 text-right whitespace-nowrap">Difference</th><th className="px-2.5 py-2 whitespace-nowrap">Made up of</th></tr>
+              </thead>
+              <tbody className="divide-y">
+                {lines.map((l) => (
+                  <tr key={l._id}>
+                    <td className="px-2.5 py-2 font-mono text-xs uppercase whitespace-nowrap">{l.check}</td>
+                    <td className="px-2.5 py-2">{l.label}{l.note && <span className="font-mono text-xs text-muted-foreground"> ({l.note})</span>}</td>
+                    <td className="px-2.5 py-2 text-right tabular-nums whitespace-nowrap">{fmt(l, l.sourceMinor)}</td>
+                    <td className="px-2.5 py-2 text-right tabular-nums whitespace-nowrap">{fmt(l, l.aupulensMinor)}</td>
+                    <td className={`px-2.5 py-2 text-right tabular-nums whitespace-nowrap ${l.differenceMinor ? "text-[#F56868]" : "text-muted-foreground"}`}>{fmt(l, l.differenceMinor)}</td>
+                    <td className="px-2.5 py-2 font-mono text-xs text-muted-foreground">{l.differenceMinor ? l.contributing.slice(0, 5).join(", ") : ""}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
     </section>

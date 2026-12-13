@@ -124,7 +124,7 @@ export function StatCard({
           {(subtitle || bottomRight) && (
             <div className="mt-3 pt-2.5 border-t border-border/40 flex items-center justify-between gap-2 relative z-10">
               {subtitle ? (
-                <p className="font-mono text-xs text-muted-foreground truncate min-w-0" title={subtitle}>
+                <p className="font-mono text-xs text-muted-foreground line-clamp-2 leading-snug min-w-0" title={subtitle}>
                   {subtitle}
                 </p>
               ) : (

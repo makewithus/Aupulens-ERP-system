@@ -115,6 +115,8 @@ export function ProposalCard({ proposal, onDecided }: { proposal: ProposalView; 
         <label className="block">
           <span className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">Edit values</span>
           <textarea
+            id={`proposal-edits-${current._id}`}
+            name="proposalEdits"
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             rows={8}
