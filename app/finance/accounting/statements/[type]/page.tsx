@@ -5,13 +5,28 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useSession, signOut } from "next-auth/react";
 import { DashboardLayout } from "@/components/dashboard/DashboardLayout";
+import {
+  DASHBOARD_ACTION_BUTTON_CLASS,
+  DashboardActionGroup,
+  PAGE_EYEBROW_CLASS,
+  PAGE_TITLE_CLASS,
+} from "@/components/dashboard/DashboardActionGroup";
 import { financeSidebarConfig } from "@/config/sidebar/finance";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
-import { ChevronDown, ChevronRight, Download, RefreshCw } from "lucide-react";
+import { AlertTriangle, ChevronDown, ChevronRight, Download, RefreshCw } from "lucide-react";
 import { DrillPanel, type DrillLevel } from "@/components/finance/statements/DrillPanel";
-import { dayLabel, inputClass, money, selectClass, today } from "@/components/finance/statements/shared";
+import {
+  alertBannerClass,
+  cardSurfaceClass,
+  dayLabel,
+  inputClass,
+  money,
+  selectClass,
+  today,
+  warningBannerClass,
+} from "@/components/finance/statements/shared";
 import { fiscalYearStartDay } from "@/lib/accounting/statements/periods";
 
 /**
@@ -149,129 +164,265 @@ export default function StatementPage() {
       onSignOut={() => signOut({ callbackUrl: "/auth/finance" })}
       onRefresh={load}
     >
-      <div className="p-4 sm:p-6 lg:p-8 space-y-4 min-w-0 max-w-full">
-        <div className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
+      <div className="p-4 sm:p-6 lg:p-8 space-y-5 min-w-0 max-w-full font-sans">
+        <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
           <div>
-            <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.04em] text-foreground">{title}</h1>
-            <nav aria-label="Statements" className="mt-2 flex flex-wrap gap-3 text-sm">
+            <div className={PAGE_EYEBROW_CLASS}>Finance · Schedule III Statements</div>
+            <h1 className={PAGE_TITLE_CLASS}>{title}</h1>
+            <nav aria-label="Statements" className="mt-3 inline-flex flex-wrap border border-border bg-card p-0.5 gap-0.5">
               {TYPES.map(([id, label]) => (
-                <Link key={id} href={`/finance/accounting/statements/${id}`} aria-current={id === type ? "page" : undefined} className={id === type ? "font-semibold underline underline-offset-4" : "text-muted-foreground hover:text-foreground"}>
+                <Link
+                  key={id}
+                  href={`/finance/accounting/statements/${id}`}
+                  aria-current={id === type ? "page" : undefined}
+                  className={`px-3 py-1.5 font-mono text-xs transition-colors ${
+                    id === type
+                      ? "bg-foreground text-background font-medium"
+                      : "text-muted-foreground hover:text-foreground hover:bg-muted/50"
+                  }`}
+                >
                   {label}
                 </Link>
               ))}
             </nav>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <Button variant="outline" onClick={load} disabled={loading}>
-              <RefreshCw className="mr-2 h-4 w-4" aria-hidden /> Refresh
+          <DashboardActionGroup count={2}>
+            <Button variant="outline" size="sm" onClick={load} disabled={loading} className={DASHBOARD_ACTION_BUTTON_CLASS}>
+              <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} aria-hidden />
+              Refresh
             </Button>
-            <Button asChild variant="outline">
+            <Button asChild variant="outline" size="sm" className={DASHBOARD_ACTION_BUTTON_CLASS}>
               <a href={`/api/finance/statements/${type}/export?${query}`} download>
-                <Download className="mr-2 h-4 w-4" aria-hidden /> Export xlsx
+                <Download className="h-3.5 w-3.5" aria-hidden />
+                Export xlsx
               </a>
             </Button>
-          </div>
+          </DashboardActionGroup>
         </div>
 
-        <form className="flex flex-wrap items-end gap-3 text-sm" onSubmit={(e) => e.preventDefault()} aria-label="Statement options">
+        <form
+          className={`${cardSurfaceClass} p-3.5 sm:p-4 flex flex-wrap items-end gap-3 text-sm`}
+          onSubmit={(e) => e.preventDefault()}
+          aria-label="Statement options"
+        >
           {!asAt && (
-            <label className="flex flex-col gap-1">From<input type="date" className={inputClass} value={from} max={to} onChange={(e) => e.target.value && setFrom(e.target.value)} /></label>
+            <label className="flex flex-col gap-1">
+              <span className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">From</span>
+              <input type="date" className={inputClass} value={from} max={to} onChange={(e) => e.target.value && setFrom(e.target.value)} />
+            </label>
           )}
-          <label className="flex flex-col gap-1">{asAt ? "As at" : "To"}<input type="date" className={inputClass} value={to} min={asAt ? undefined : from} onChange={(e) => e.target.value && setTo(e.target.value)} /></label>
+          <label className="flex flex-col gap-1">
+            <span className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">{asAt ? "As at" : "To"}</span>
+            <input type="date" className={inputClass} value={to} min={asAt ? undefined : from} onChange={(e) => e.target.value && setTo(e.target.value)} />
+          </label>
           {!asAt && (
-            <label className="flex flex-col gap-1">Columns
+            <label className="flex flex-col gap-1">
+              <span className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">Columns</span>
               <select className={selectClass} value={columns} onChange={(e) => setColumns(e.target.value)}>
-                <option value="total">Total</option><option value="month">Month</option><option value="quarter">Quarter</option><option value="year">Year</option>
+                <option value="total">Total</option>
+                <option value="month">Month</option>
+                <option value="quarter">Quarter</option>
+                <option value="year">Year</option>
               </select>
             </label>
           )}
-          <label className="flex flex-col gap-1">Compare with
+          <label className="flex flex-col gap-1">
+            <span className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">Compare with</span>
             <select className={selectClass} value={compare} onChange={(e) => setCompare(e.target.value)}>
-              <option value="">Nothing</option><option value="prior_period">Prior period</option><option value="prior_year">Prior year</option>
+              <option value="">Nothing</option>
+              <option value="prior_period">Prior period</option>
+              <option value="prior_year">Prior year</option>
               {type === "pl" && <option value="budget">Budget</option>}
             </select>
           </label>
           {[0, 1].map((i) => (
-            <label key={i} className="flex flex-col gap-1">{i === 0 ? "Break down by" : "Then by"}
-              <select className={selectClass} value={breakdown[i]} disabled={i === 1 && !breakdown[0]} onChange={(e) => setBreakdown((b) => (i === 0 ? [e.target.value, e.target.value ? b[1] : ""] : [b[0], e.target.value]))}>
+            <label key={i} className="flex flex-col gap-1">
+              <span className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
+                {i === 0 ? "Break down by" : "Then by"}
+              </span>
+              <select
+                className={selectClass}
+                value={breakdown[i]}
+                disabled={i === 1 && !breakdown[0]}
+                onChange={(e) =>
+                  setBreakdown((b) => (i === 0 ? [e.target.value, e.target.value ? b[1] : ""] : [b[0], e.target.value]))
+                }
+              >
                 <option value="">None</option>
-                {DIMENSIONS.filter((d) => i === 0 || d !== breakdown[0]).map((d) => <option key={d} value={d}>{d.replace("_", " ")}</option>)}
+                {DIMENSIONS.filter((d) => i === 0 || d !== breakdown[0]).map((d) => (
+                  <option key={d} value={d}>
+                    {d.replace("_", " ")}
+                  </option>
+                ))}
               </select>
             </label>
           ))}
-          <label className="flex flex-col gap-1">Show
+          <label className="flex flex-col gap-1">
+            <span className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">Detail level</span>
             <select className={selectClass} value={depth} onChange={(e) => setDepth(Number(e.target.value))}>
-              <option value={99}>Everything</option><option value={2}>Down to lines</option><option value={1}>Groups</option><option value={0}>Totals only</option>
+              <option value={99}>Everything</option>
+              <option value={2}>Down to lines</option>
+              <option value={1}>Groups</option>
+              <option value={0}>Totals only</option>
             </select>
           </label>
-          {collapsed.size > 0 && <Button type="button" variant="ghost" size="sm" onClick={() => setCollapsed(new Set())}>Expand all</Button>}
+          {collapsed.size > 0 && (
+            <Button type="button" variant="outline" size="sm" className="h-9 rounded-none font-mono text-xs" onClick={() => setCollapsed(new Set())}>
+              Expand all
+            </Button>
+          )}
         </form>
 
         {data && (
-          <p className="text-xs text-muted-foreground">
-            {dayLabel(data.stamp.from)} to {dayLabel(data.stamp.to)} · as of {loadedAt?.toLocaleString("en-IN")} · ledger revision {data.stamp.ledgerRevision} · mapping {data.stamp.mappingVersion} · {data.stamp.source === "ledger_store" ? "ledger store" : "posted journals"} · posted entries only
-          </p>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-mono text-foreground">{dayLabel(data.stamp.from)} – {dayLabel(data.stamp.to)}</span>
+              <span>·</span>
+              <span>{data.stamp.source === "ledger_store" ? "Ledger store" : "Posted entries only"}</span>
+              {loadedAt && (
+                <>
+                  <span>·</span>
+                  <span>Updated {loadedAt.toLocaleTimeString("en-IN")}</span>
+                </>
+              )}
+              {loading && <span className="font-mono text-foreground">Updating…</span>}
+            </div>
+            <details className="font-mono text-[11px]">
+              <summary className="cursor-pointer select-none hover:text-foreground">Audit stamp</summary>
+              <span className="ml-2">
+                rev {data.stamp.ledgerRevision} · {data.stamp.mappingVersion}
+              </span>
+            </details>
+          </div>
         )}
 
         {data?.validations.map((v, i) => (
-          <p key={`${v.code}-${i}`} role={v.level === "error" ? "alert" : "status"} className={`rounded-md border p-3 text-sm ${v.level === "error" ? "border-red-300 bg-red-50 text-red-900" : "border-amber-300 bg-amber-50 text-amber-900"}`}>
-            <strong>{v.code}</strong>: {v.message}
-            {v.accountIds?.length ? <> <Link className="underline" href="/finance/accounting/accounts?flaggedOnly=1">Review accounts</Link></> : null}
-          </p>
-        ))}
-        {data?.status === "FAILED" && <Badge variant="destructive">Not final: fix the errors above</Badge>}
-
-        {loading ? (
-          <div className="space-y-2"><Skeleton className="h-10 w-full" /><Skeleton className="h-10 w-full" /><Skeleton className="h-10 w-full" /></div>
-        ) : error ? (
-          <p role="alert" className="text-sm text-destructive">{error}</p>
-        ) : data && (
-          <div className="overflow-x-auto rounded-md border">
-            <table className="w-full text-sm">
-              <thead className="bg-muted/50">
-                <tr>
-                  <th scope="col" className="sticky left-0 bg-muted/50 px-3 py-2 text-left font-medium">Particulars</th>
-                  {data.columns.map((c) => <th key={c.id} scope="col" className="px-3 py-2 text-right font-medium whitespace-nowrap">{c.label}</th>)}
-                </tr>
-              </thead>
-              <tbody>
-                {visibleRows.map((r) => (
-                  <Fragment key={r.id}>
-                    <tr className={`border-t ${r.kind === "total" ? "bg-muted/30 font-semibold" : r.kind === "section" ? "font-semibold" : ""}`}>
-                      <th scope="row" className="sticky left-0 bg-background px-3 py-1.5 text-left font-[inherit]" style={{ paddingLeft: `${0.75 + r.level * 1.25}rem` }}>
-                        <span className="flex items-center gap-1">
-                          {hasChildren.has(r.id) && (
-                            <button type="button" aria-expanded={!collapsed.has(r.id)} aria-label={`${collapsed.has(r.id) ? "Expand" : "Collapse"} ${r.label}`} onClick={() => setCollapsed((s) => toggle(s, r.id))}>
-                              {collapsed.has(r.id) ? <ChevronRight className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
-                            </button>
-                          )}
-                          {r.kind === "account" && r.accountId ? (
-                            <Link href={`/finance/accounting/accounts/${r.accountId}`} className="hover:underline">{r.label}</Link>
-                          ) : r.formula ? (
-                            <button type="button" className="text-left" title={`= ${r.formula}`} aria-expanded={formulaShown.has(r.id)} onClick={() => setFormulaShown((s) => toggle(s, r.id))}>{r.label}</button>
-                          ) : (
-                            <span>{r.label}</span>
-                          )}
-                        </span>
-                        {formulaShown.has(r.id) && <span className="block font-mono text-xs font-normal text-muted-foreground">= {r.formula}</span>}
-                      </th>
-                      {r.cells.map((c, ci) => {
-                        const kind = data.columns[ci].kind;
-                        const text = kind === "variance_pct" ? (c.amount === null ? "" : `${c.amount.toFixed(2)}%`) : money(c.amountMinor);
-                        return (
-                          <td key={ci} className="px-3 py-1.5 text-right tabular-nums whitespace-nowrap">
-                            {text === "" ? "" : (
-                              <button type="button" className="hover:underline underline-offset-2" aria-label={`${r.label}, ${data.columns[ci].label}: ${text}. Open the lines behind it`} onClick={() => openCell(r, ci)}>{text}</button>
-                            )}
-                          </td>
-                        );
-                      })}
-                    </tr>
-                  </Fragment>
-                ))}
-              </tbody>
-            </table>
+          <div
+            key={`${v.code}-${i}`}
+            role={v.level === "error" ? "alert" : "status"}
+            className={`${v.level === "error" ? alertBannerClass : warningBannerClass} flex flex-wrap items-center justify-between gap-3`}
+          >
+            <div className="flex items-start gap-2.5">
+              <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" aria-hidden />
+              <div>
+                <span className="font-mono text-xs uppercase tracking-wider opacity-80 mr-2">{v.code}</span>
+                <span>{v.message}</span>
+              </div>
+            </div>
+            {v.accountIds?.length ? (
+              <Button asChild variant="outline" size="sm" className="rounded-none font-mono text-xs border-current/40 hover:bg-background/40">
+                <Link href="/finance/accounting/accounts?flaggedOnly=1">Review accounts →</Link>
+              </Button>
+            ) : null}
           </div>
+        ))}
+        {data?.status === "FAILED" && <Badge variant="destructive" className="rounded-none font-mono text-xs">Not final: fix the errors above</Badge>}
+
+        {loading && !data ? (
+          <div className="space-y-2">
+            <Skeleton className="h-10 w-full rounded-none" />
+            <Skeleton className="h-10 w-full rounded-none" />
+            <Skeleton className="h-10 w-full rounded-none" />
+          </div>
+        ) : error ? (
+          <p role="alert" className={alertBannerClass}>
+            {error}
+          </p>
+        ) : (
+          data && (
+            <div className={`${cardSurfaceClass} overflow-x-auto ${loading ? "opacity-65 transition-opacity" : ""}`}>
+              <table className="w-full text-sm border-collapse">
+                <thead className="bg-muted/70 border-b border-border">
+                  <tr>
+                    <th scope="col" className="sticky left-0 z-10 bg-card border-r border-border px-4 py-2.5 text-left font-mono text-[11px] uppercase tracking-wider text-muted-foreground min-w-[260px] sm:min-w-[340px]">
+                      Particulars
+                    </th>
+                    {data.columns.map((c) => (
+                      <th key={c.id} scope="col" className="px-4 py-2.5 text-right font-mono text-[11px] uppercase tracking-wider text-muted-foreground whitespace-nowrap">
+                        {c.label}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border/60">
+                  {visibleRows.map((r) => {
+                    const rowSurface =
+                      r.kind === "total"
+                        ? "bg-muted font-semibold text-foreground"
+                        : r.kind === "section"
+                          ? "bg-card font-medium text-foreground"
+                          : "bg-card text-foreground";
+                    const stickySurface = r.kind === "total" ? "bg-muted" : "bg-card";
+                    return (
+                      <Fragment key={r.id}>
+                        <tr className={`${rowSurface} hover:bg-muted/40 transition-colors`}>
+                          <th
+                            scope="row"
+                            className={`sticky left-0 z-[1] ${stickySurface} border-r border-border/70 px-4 py-2 text-left font-[inherit]`}
+                            style={{ paddingLeft: `${1 + r.level * 1.25}rem` }}
+                          >
+                            <span className="flex items-center gap-1.5">
+                              {hasChildren.has(r.id) && (
+                                <button
+                                  type="button"
+                                  className="text-muted-foreground hover:text-foreground shrink-0"
+                                  aria-expanded={!collapsed.has(r.id)}
+                                  aria-label={`${collapsed.has(r.id) ? "Expand" : "Collapse"} ${r.label}`}
+                                  onClick={() => setCollapsed((s) => toggle(s, r.id))}
+                                >
+                                  {collapsed.has(r.id) ? <ChevronRight className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+                                </button>
+                              )}
+                              {r.kind === "account" && r.accountId ? (
+                                <Link href={`/finance/accounting/accounts/${r.accountId}`} className="text-muted-foreground hover:text-foreground hover:underline underline-offset-2">
+                                  {r.label}
+                                </Link>
+                              ) : r.formula ? (
+                                <button
+                                  type="button"
+                                  className="text-left hover:underline underline-offset-2"
+                                  title={`= ${r.formula}`}
+                                  aria-expanded={formulaShown.has(r.id)}
+                                  onClick={() => setFormulaShown((s) => toggle(s, r.id))}
+                                >
+                                  {r.label}
+                                </button>
+                              ) : (
+                                <span>{r.label}</span>
+                              )}
+                            </span>
+                            {formulaShown.has(r.id) && (
+                              <span className="mt-0.5 block font-mono text-xs font-normal text-muted-foreground">= {r.formula}</span>
+                            )}
+                          </th>
+                          {r.cells.map((c, ci) => {
+                            const kind = data.columns[ci].kind;
+                            const text = kind === "variance_pct" ? (c.amount === null ? "" : `${c.amount.toFixed(2)}%`) : money(c.amountMinor);
+                            return (
+                              <td key={ci} className="px-4 py-2 text-right font-mono text-[13px] tabular-nums whitespace-nowrap">
+                                {text === "" ? (
+                                  ""
+                                ) : (
+                                  <button
+                                    type="button"
+                                    className="hover:underline underline-offset-2 hover:text-foreground px-1 py-0.5 -mx-1 cursor-pointer"
+                                    aria-label={`${r.label}, ${data.columns[ci].label}: ${text}. Open the lines behind it`}
+                                    onClick={() => openCell(r, ci)}
+                                  >
+                                    {text}
+                                  </button>
+                                )}
+                              </td>
+                            );
+                          })}
+                        </tr>
+                      </Fragment>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )
         )}
       </div>
       <DrillPanel start={drill} onClose={() => setDrill(null)} onStale={() => { setDrill(null); load(); }} />

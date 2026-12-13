@@ -4,10 +4,25 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useSession, signOut } from "next-auth/react";
 import { DashboardLayout } from "@/components/dashboard/DashboardLayout";
+import {
+  DASHBOARD_ACTION_BUTTON_CLASS,
+  DashboardActionGroup,
+  PAGE_EYEBROW_CLASS,
+  PAGE_SUBTITLE_CLASS,
+  PAGE_TITLE_CLASS,
+} from "@/components/dashboard/DashboardActionGroup";
 import { financeSidebarConfig } from "@/config/sidebar/finance";
 import { Button } from "@/components/ui/button";
 import { getAccountClass } from "@/lib/accounting/classes/registry";
-import { inputClass, money, selectClass, today } from "@/components/finance/statements/shared";
+import {
+  alertBannerClass,
+  cardSurfaceClass,
+  inputClass,
+  money,
+  selectClass,
+  today,
+  warningBannerClass,
+} from "@/components/finance/statements/shared";
 
 /**
  * COA-08a opening balances (PRD §67.5 flow 1, owner decisions D16.8–D16.10): go-live date, trial-balance upload mapped
@@ -167,38 +182,49 @@ export default function OpeningBalancesPage() {
       onSignOut={() => signOut({ callbackUrl: "/auth/finance" })}
       onRefresh={load}
     >
-      <div className="p-4 sm:p-6 lg:p-8 space-y-4 min-w-0 max-w-full">
-        <div>
-          <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.04em] text-foreground">Opening balances</h1>
-          <p className="text-xs sm:text-sm text-muted-foreground">
-            Balances on the go-live date, posted once as an opening journal.{" "}
-            {status?.current ? `Version ${status.current.version} (${status.current.name}) is in force.` : "Nothing posted yet."}{" "}
-            {status?.locked ? "A year has been closed, so this is locked; use Adjust balance on an account." : ""}
-          </p>
+      <div className="p-4 sm:p-6 lg:p-8 space-y-5 min-w-0 max-w-full font-sans">
+        <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
+          <div>
+            <div className={PAGE_EYEBROW_CLASS}>Finance · Cut-over Journal</div>
+            <h1 className={PAGE_TITLE_CLASS}>Opening balances</h1>
+            <p className={PAGE_SUBTITLE_CLASS}>
+              Balances on the go-live date, posted once as an opening journal.{" "}
+              {status?.current ? `Version ${status.current.version} (${status.current.name}) is in force.` : "Nothing posted yet."}{" "}
+              {status?.locked ? "A year has been closed, so this is locked; use Adjust balance on an account." : ""}
+            </p>
+          </div>
+          <DashboardActionGroup count={3}>
+            <Button asChild size="sm" variant="outline" className={DASHBOARD_ACTION_BUTTON_CLASS}>
+              <Link href="/finance/accounting/accounts">Back to Accounts</Link>
+            </Button>
+            <Button size="sm" variant="outline" className={DASHBOARD_ACTION_BUTTON_CLASS} onClick={check} disabled={busy}>Check</Button>
+            <Button size="sm" className={`${DASHBOARD_ACTION_BUTTON_CLASS} bg-foreground text-background hover:bg-foreground/90`} onClick={post} disabled={busy || status?.locked}>
+              Post opening balances
+            </Button>
+          </DashboardActionGroup>
         </div>
 
-        <div className="flex flex-wrap items-end gap-3 text-sm">
-          <label className="flex flex-col gap-1">Go-live date
+        <div className={`${cardSurfaceClass} p-3.5 sm:p-4 flex flex-wrap items-end gap-4 text-sm`}>
+          <label className="flex flex-col gap-1">
+            <span className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">Go-live date</span>
             <input type="date" className={inputClass} value={goLive} onChange={(e) => e.target.value && setGoLive(e.target.value)} />
           </label>
-          <label className="flex flex-col gap-1">Last year&apos;s trial balance (Excel or CSV)
-            <input type="file" accept=".xlsx,.csv" disabled={busy} onChange={(e) => e.target.files?.[0] && upload(e.target.files[0])} />
+          <label className="flex flex-col gap-1">
+            <span className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">Last year&apos;s trial balance (.xlsx / .csv)</span>
+            <input type="file" className="text-xs file:mr-2 file:border file:border-border file:bg-background file:px-2.5 file:py-1.5 file:font-mono file:text-xs" accept=".xlsx,.csv" disabled={busy} onChange={(e) => e.target.files?.[0] && upload(e.target.files[0])} />
           </label>
-          <Button size="sm" variant="outline" onClick={check} disabled={busy}>Check</Button>
-          <Button size="sm" onClick={post} disabled={busy || status?.locked}>Post opening balances</Button>
-          <Link href="/finance/accounting/accounts" className="text-muted-foreground underline">Back to Accounts</Link>
         </div>
 
-        <div role="status" className={`flex flex-wrap gap-4 rounded-md border p-3 text-sm ${difference ? "border-amber-300 bg-amber-50" : ""}`}>
-          <span>Debits {money(totals.debit)}</span>
-          <span>Credits {money(totals.credit)}</span>
+        <div role="status" className={`flex flex-wrap items-center gap-4 p-3.5 text-sm ${difference ? warningBannerClass : cardSurfaceClass}`}>
+          <span>Debits <strong className="font-mono tabular-nums ml-1">{money(totals.debit)}</strong></span>
+          <span>Credits <strong className="font-mono tabular-nums ml-1">{money(totals.credit)}</strong></span>
           <span className="font-medium">{difference ? `Difference ${money(difference)}: posts to Opening balance difference (999920) and blocks the first close` : "Balanced"}</span>
         </div>
-        {message && <p role="status" className="text-sm text-muted-foreground">{message}</p>}
+        {message && <p role="status" className="font-mono text-xs text-muted-foreground">{message}</p>}
 
         {evaluation?.nominalProposal && (
-          <label className="flex items-start gap-2 rounded-md border p-3 text-sm">
-            <input type="checkbox" checked={confirmNominal} onChange={(e) => setConfirmNominal(e.target.checked)} />
+          <label className={`${cardSurfaceClass} flex items-start gap-2.5 p-3.5 text-sm cursor-pointer`}>
+            <input type="checkbox" className="mt-1 accent-foreground" checked={confirmNominal} onChange={(e) => setConfirmNominal(e.target.checked)} />
             <span>
               Go-live is 1 April, so income and expense balances move to{" "}
               {evaluation.nominalProposal.targets.map((t) => `${t.code} ${t.name} (${money(-t.amountMinor)})`).join(", ")}. Confirm this proposed line.
@@ -206,30 +232,34 @@ export default function OpeningBalancesPage() {
           </label>
         )}
         {evaluation && evaluation.issues.filter((i) => !i.accountId).length > 0 && (
-          <ul className="list-disc pl-5 text-sm text-destructive">
+          <ul className={`${alertBannerClass} list-disc pl-6 space-y-1`}>
             {evaluation.issues.filter((i) => !i.accountId).map((i) => <li key={i.code}>{i.message}</li>)}
           </ul>
         )}
 
         {mapped.length > 0 && (
-          <section aria-label="Uploaded lines" className="space-y-1">
-            <h2 className="text-lg">Uploaded lines</h2>
+          <section aria-label="Uploaded lines" className={`${cardSurfaceClass} overflow-x-auto`}>
+            <div className="px-4 py-3 border-b border-border flex items-center justify-between">
+              <h2 className="text-base font-medium">Uploaded lines</h2>
+            </div>
             <table className="w-full text-sm">
-              <thead><tr className="text-left text-muted-foreground"><th>Line</th><th>Old ledger</th><th className="text-right">Amount</th><th>Account</th><th>Confidence</th><th>Why</th></tr></thead>
-              <tbody>
+              <thead className="bg-muted/50 border-b border-border font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
+                <tr><th className="px-3 py-2 text-left font-normal">Line</th><th className="px-3 py-2 text-left font-normal">Old ledger</th><th className="px-3 py-2 text-right font-normal">Amount</th><th className="px-3 py-2 text-left font-normal">Account</th><th className="px-3 py-2 text-right font-normal">Confidence</th><th className="px-3 py-2 text-left font-normal">Why</th></tr>
+              </thead>
+              <tbody className="divide-y divide-border/60">
                 {mapped.map((m) => (
-                  <tr key={m.line} className={`border-t ${!m.accountId || m.confidence < 0.9 ? "bg-amber-50" : ""}`}>
-                    <td>{m.line}</td>
-                    <td>{m.code ? `${m.code} ` : ""}{m.name}</td>
-                    <td className="text-right tabular-nums">{money(m.debitMinor - m.creditMinor)}</td>
-                    <td>
+                  <tr key={m.line} className={!m.accountId || m.confidence < 0.9 ? "bg-(--warning)/10" : ""}>
+                    <td className="px-3 py-2 font-mono text-xs">{m.line}</td>
+                    <td className="px-3 py-2">{m.code ? <span className="font-mono text-xs text-muted-foreground mr-1">{m.code}</span> : null}{m.name}</td>
+                    <td className="px-3 py-2 text-right font-mono tabular-nums">{money(m.debitMinor - m.creditMinor)}</td>
+                    <td className="px-3 py-2">
                       <select className={selectClass} value={m.accountId ?? ""} onChange={(e) => remap(m, e.target.value)} aria-label={`Account for ${m.name}`}>
                         <option value="">Not placed</option>
                         {accounts.map((a) => <option key={a.id} value={a.id}>{a.code} {a.name}</option>)}
                       </select>
                     </td>
-                    <td className="tabular-nums">{m.confidence.toFixed(2)}</td>
-                    <td className="text-muted-foreground">{m.reason}</td>
+                    <td className="px-3 py-2 text-right font-mono tabular-nums">{m.confidence.toFixed(2)}</td>
+                    <td className="px-3 py-2 text-xs text-muted-foreground">{m.reason}</td>
                   </tr>
                 ))}
               </tbody>
@@ -242,24 +272,29 @@ export default function OpeningBalancesPage() {
           if (!rows.length) return null;
           const g = totals.groups[el] ?? { debit: 0, credit: 0 };
           return (
-            <section key={el} aria-label={label}>
-              <h2 className="text-lg">{label} <span className="text-sm text-muted-foreground">Dr {money(g.debit)} · Cr {money(g.credit)}</span></h2>
+            <section key={el} aria-label={label} className={`${cardSurfaceClass} overflow-x-auto`}>
+              <div className="px-4 py-3 border-b border-border bg-muted/40 flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-base font-medium">{label}</h2>
+                <span className="font-mono text-xs text-muted-foreground">Dr {money(g.debit)} · Cr {money(g.credit)}</span>
+              </div>
               <table className="w-full text-sm">
-                <thead><tr className="text-left text-muted-foreground"><th>Account</th><th className="text-right">Debit (₹)</th><th className="text-right">Credit (₹)</th><th /></tr></thead>
-                <tbody>
+                <thead className="border-b border-border font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
+                  <tr><th className="px-3 py-2 text-left font-normal">Account</th><th className="px-3 py-2 text-right font-normal">Debit (₹)</th><th className="px-3 py-2 text-right font-normal">Credit (₹)</th><th /></tr>
+                </thead>
+                <tbody className="divide-y divide-border/60">
                   {rows.map((a) => {
                     const c = grid[a.id] ?? { debit: "", credit: "", parties: [] };
                     const pt = partyTypeOf(a);
                     const problems = issuesFor(a.id);
                     return (
-                      <tr key={a.id} className={`border-t align-top ${problems.length ? "bg-red-50" : ""}`}>
-                        <td>
-                          {a.code} {a.name}
-                          {problems.map((p) => <div key={p.code} className="text-xs text-destructive">{p.message}</div>)}
+                      <tr key={a.id} className={`align-top ${problems.length ? "bg-(--negative)/10" : "hover:bg-muted/20"}`}>
+                        <td className="px-3 py-2">
+                          <span className="font-mono text-xs text-muted-foreground mr-1.5">{a.code}</span>{a.name}
+                          {problems.map((p) => <div key={p.code} className="text-xs text-(--negative-text) mt-0.5">{p.message}</div>)}
                           {pt && openParty === a.id && (
-                            <div className="mt-1 space-y-1">
+                            <div className="mt-2 space-y-1.5">
                               {c.parties.map((p, i) => (
-                                <div key={i} className="flex flex-wrap gap-1">
+                                <div key={i} className="flex flex-wrap gap-1.5">
                                   <select className={selectClass} value={p.partyId} aria-label={`${pt} ${i + 1}`}
                                     onChange={(e) => setCell(a.id, { parties: c.parties.map((x, k) => (k === i ? { ...x, partyId: e.target.value } : x)) })}>
                                     <option value="">Pick a {pt}</option>
@@ -270,14 +305,14 @@ export default function OpeningBalancesPage() {
                                   <input className={`${inputClass} text-right`} aria-label="Amount, debit positive" value={toText(p.amountMinor)} onChange={(e) => setCell(a.id, { parties: c.parties.map((x, k) => (k === i ? { ...x, amountMinor: toMinor(e.target.value) } : x)) })} />
                                 </div>
                               ))}
-                              <Button size="sm" variant="outline" onClick={() => setCell(a.id, { parties: [...c.parties, { partyId: "", amountMinor: 0 }] })}>Add {pt}</Button>
-                              <div className="text-xs text-muted-foreground">Breakdown {money(c.parties.reduce((s, p) => s + p.amountMinor, 0))} of {money(toMinor(c.debit) - toMinor(c.credit))} (debit positive)</div>
+                              <Button size="sm" variant="outline" className="rounded-none font-mono text-xs" onClick={() => setCell(a.id, { parties: [...c.parties, { partyId: "", amountMinor: 0 }] })}>Add {pt}</Button>
+                              <div className="font-mono text-xs text-muted-foreground">Breakdown {money(c.parties.reduce((s, p) => s + p.amountMinor, 0))} of {money(toMinor(c.debit) - toMinor(c.credit))} (debit positive)</div>
                             </div>
                           )}
                         </td>
-                        <td><input className={`${inputClass} w-32 text-right`} aria-label={`Debit ${a.name}`} value={c.debit} onChange={(e) => setCell(a.id, { debit: e.target.value, credit: e.target.value ? "" : c.credit })} /></td>
-                        <td><input className={`${inputClass} w-32 text-right`} aria-label={`Credit ${a.name}`} value={c.credit} onChange={(e) => setCell(a.id, { credit: e.target.value, debit: e.target.value ? "" : c.debit })} /></td>
-                        <td>{pt && <Button size="sm" variant="ghost" onClick={() => { setOpenParty(openParty === a.id ? null : a.id); loadParties(pt); }}>By {pt}</Button>}</td>
+                        <td className="px-3 py-1.5 text-right"><input className={`${inputClass} w-32 text-right`} aria-label={`Debit ${a.name}`} value={c.debit} onChange={(e) => setCell(a.id, { debit: e.target.value, credit: e.target.value ? "" : c.credit })} /></td>
+                        <td className="px-3 py-1.5 text-right"><input className={`${inputClass} w-32 text-right`} aria-label={`Credit ${a.name}`} value={c.credit} onChange={(e) => setCell(a.id, { credit: e.target.value, debit: e.target.value ? "" : c.debit })} /></td>
+                        <td className="px-3 py-1.5 text-right">{pt && <Button size="sm" variant="ghost" className="rounded-none font-mono text-xs" onClick={() => { setOpenParty(openParty === a.id ? null : a.id); loadParties(pt); }}>By {pt}</Button>}</td>
                       </tr>
                     );
                   })}

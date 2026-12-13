@@ -4,13 +4,14 @@ import { useCallback, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import { useSession, signOut } from "next-auth/react";
 import { toast } from "sonner";
-import { DatabaseZap, Loader2, Upload } from "lucide-react";
+import { Loader2, Upload } from "lucide-react";
 import { DashboardLayout } from "@/components/dashboard/DashboardLayout";
-import { AuthSplash } from "@/components/dashboard/AuthSplash";
+import { PAGE_EYEBROW_CLASS, PAGE_SUBTITLE_CLASS, PAGE_TITLE_CLASS } from "@/components/dashboard/DashboardActionGroup";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import { adminSidebarConfig } from "@/config/sidebar/admin";
-import { inputClass, money, selectClass } from "@/components/finance/statements/shared";
+import { cardSurfaceClass, inputClass, money, selectClass } from "@/components/finance/statements/shared";
 import { DATE_FORMATS, MIGRATION_V2_SCREENS, TEMPLATE_ENTITY_TYPES, isActive, viewFor, type ProjectView, type RunSummary } from "@/components/migration/v2";
 import { jsonInit, migrationCall, uploadMigrationFile } from "@/components/migration/api";
 
@@ -38,7 +39,7 @@ const fmt = (l: ReconLine, v: number) => (l.check === "counts" ? String(v) : l.k
 
 export default function MigrationProjectPage() {
   const { id } = useParams<{ id: string }>();
-  const { data: session, status } = useSession();
+  const { data: session } = useSession();
   const [project, setProject] = useState<Project | null>(null);
   const [files, setFiles] = useState<FileRow[]>([]);
   const [run, setRun] = useState<Run | null>(null);
@@ -85,7 +86,6 @@ export default function MigrationProjectPage() {
     await post("dry-run");
   });
 
-  if (status === "loading") return <AuthSplash />;
   const view: ProjectView | null = project ? viewFor(project.status, project.validation?.blockers ?? 0, run) : null;
   const screen = view === "upload" || view === "issues" ? 1 : view === "report" ? 2 : null;
 
@@ -102,21 +102,25 @@ export default function MigrationProjectPage() {
       onRefresh={load}
     >
       {!project ? (
-        <p className="text-sm text-muted-foreground flex items-center gap-2"><Loader2 className="h-4 w-4 animate-spin" /> Loading…</p>
+        <div className="p-4 sm:p-6 lg:p-8 max-w-6xl space-y-3">
+          <Skeleton className="h-10 w-64 rounded-none" />
+          <Skeleton className="h-32 w-full rounded-none" />
+        </div>
       ) : (
-        <div className="max-w-6xl mx-auto space-y-8">
+        <div className="p-4 sm:p-6 lg:p-8 max-w-6xl space-y-6 font-sans">
           <header className="space-y-3">
-            <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.05em] text-foreground flex items-center gap-2">
-              <DatabaseZap className="h-6 w-6" /> {project.name}
-              <Badge variant="outline" className="font-mono uppercase">{project.status.replace(/_/g, " ")}</Badge>
+            <div className={PAGE_EYEBROW_CLASS}>Admin · Migration Project</div>
+            <h1 className={`${PAGE_TITLE_CLASS} flex flex-wrap items-center gap-3`}>
+              <span>{project.name}</span>
+              <Badge variant="outline" className="rounded-none font-mono text-xs uppercase">{project.status.replace(/_/g, " ")}</Badge>
             </h1>
-            <p className="font-mono text-sm text-muted-foreground">
+            <p className={PAGE_SUBTITLE_CLASS}>
               {project.sourceSystem} · books start {project.cutoverDate ? project.cutoverDate.slice(0, 10) : "(no cutover date)"}
               {screen !== null && ` · screen ${screen + 1} of ${MIGRATION_V2_SCREENS.length}: ${MIGRATION_V2_SCREENS[screen]}`}
             </p>
             <ol className="flex flex-wrap gap-2 font-mono text-xs">
               {STAGES.map((s, i) => (
-                <li key={s} className={`rounded border px-2 py-1 ${i < stageIndex(project.status) ? "text-foreground" : i === stageIndex(project.status) ? "border-foreground text-foreground" : "text-muted-foreground"}`}>{i + 1}. {s}</li>
+                <li key={s} className={`rounded-none border px-2.5 py-1 ${i < stageIndex(project.status) ? "border-border bg-card text-foreground" : i === stageIndex(project.status) ? "border-foreground bg-card text-foreground font-medium" : "border-border text-muted-foreground"}`}>{i + 1}. {s}</li>
               ))}
             </ol>
           </header>
@@ -138,8 +142,8 @@ export default function MigrationProjectPage() {
           )}
 
           {view === "commit" && (
-            <section className="rounded-lg border p-4 space-y-3">
-              <h2 className="text-xl font-normal tracking-[-0.05em]">Commit to the live books</h2>
+            <section className={`${cardSurfaceClass} p-4 sm:p-5 space-y-3`}>
+              <h2 className="text-base font-medium">Commit to the live books</h2>
               {project.status === "approved" && (
                 <Button disabled={!!busy} onClick={() => act("commit", () => post("commit"))}>Commit now</Button>
               )}
@@ -195,8 +199,8 @@ function UploadPanel({ projectId, sourceSystem, files, onUploaded, onCheck, chec
     }
   };
   return (
-    <section className="rounded-lg border p-4 space-y-4">
-      <h2 className="text-xl font-normal tracking-[-0.05em]">Upload your data</h2>
+    <section className={`${cardSurfaceClass} p-4 sm:p-5 space-y-4`}>
+      <h2 className="text-base font-medium">Upload your data</h2>
       <p className="text-sm text-muted-foreground">
         A Tally XML export is read as it is. For CSV or Excel, pick what the file holds and how its dates are written; columns may be in any order.
       </p>
@@ -214,12 +218,12 @@ function UploadPanel({ projectId, sourceSystem, files, onUploaded, onCheck, chec
             {DATE_FORMATS.map((f) => <option key={f} value={f}>{f}</option>)}
           </select>
         </label>
-        <label className="inline-flex items-center gap-2 h-9 rounded-md border px-3 cursor-pointer hover:bg-accent">
+        <label className="inline-flex items-center gap-2 h-9 rounded-none border border-border px-3 font-mono text-xs cursor-pointer hover:bg-muted">
           {uploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />} Choose file
           <input type="file" className="sr-only" accept=".xml,.csv,.xlsx,.xls" disabled={uploading} onChange={(e) => onFile(e.target.files?.[0])} />
         </label>
-        <Button onClick={onCheck} disabled={!canCheck || checking}>
-          {checking && <Loader2 className="h-4 w-4 animate-spin" />} Check and dry run
+        <Button size="sm" className="h-9 rounded-none font-mono text-xs" onClick={onCheck} disabled={!canCheck || checking}>
+          {checking && <Loader2 className="h-4 w-4 animate-spin mr-1.5" />} Check and dry run
         </Button>
       </div>
       {files.length > 0 && (
@@ -245,8 +249,8 @@ function UploadPanel({ projectId, sourceSystem, files, onUploaded, onCheck, chec
 function IssuesPanel({ project, rows }: { project: Project; rows: IssueRow[] }) {
   const v = project.validation;
   return (
-    <section className="rounded-lg border p-4 space-y-3">
-      <h2 className="text-xl font-normal tracking-[-0.05em]">Issues</h2>
+    <section className={`${cardSurfaceClass} p-4 sm:p-5 space-y-3`}>
+      <h2 className="text-base font-medium">Issues</h2>
       <p className="font-mono text-sm"><span className={v.blockers ? "text-[#F56868]" : ""}>{v.blockers} blocking</span> · {v.warnings} warning(s)</p>
       {[...v.issues.map((i, n) => ({ key: `p${n}`, where: "project", i })), ...rows.flatMap((r) => r.issues.map((i, n) => ({ key: `${r._id}${n}`, where: `${r.entityType} ${r.sourceKey}`, i })))].slice(0, 300).map(({ key, where, i }) => (
         <p key={key} className="text-sm">
@@ -272,7 +276,7 @@ function ReconPanel({ run, lines }: { run: Run | null; lines: ReconLine[] }) {
       </p>
       {run.error && <p className="text-sm text-[#F56868]">{run.error}</p>}
       {lines.length > 0 && (
-        <div className="rounded-lg border overflow-x-auto">
+        <div className={`${cardSurfaceClass} overflow-x-auto`}>
           <table className="w-full text-sm">
             <thead className="font-mono text-xs text-muted-foreground text-left">
               <tr><th className="p-2">Check</th><th className="p-2">Line</th><th className="p-2 text-right">Source</th><th className="p-2 text-right">Aupulens</th><th className="p-2 text-right">Difference</th><th className="p-2">Made up of</th></tr>
@@ -318,8 +322,8 @@ function AccountMapPanel({ projectId }: { projectId: string }) {
     }
   };
   return (
-    <section className="rounded-lg border p-4 space-y-3">
-      <h2 className="text-xl font-normal tracking-[-0.05em]">Account map</h2>
+    <section className={`${cardSurfaceClass} p-4 sm:p-5 space-y-3`}>
+      <h2 className="text-base font-medium">Account map</h2>
       <p className="text-sm text-muted-foreground">One line per source ledger: <span className="font-mono">Rent =&gt; 400100</span>. Unmapped ledgers follow their Tally group.</p>
       <textarea className={`${inputClass} h-32 w-full font-mono py-2`} value={text} onChange={(e) => setText(e.target.value)} aria-label="Account map" />
       <Button variant="outline" onClick={save} disabled={saving}>{saving && <Loader2 className="h-4 w-4 animate-spin" />} Save map</Button>
@@ -352,8 +356,8 @@ function RollbackPanel({ projectId, onDone }: { projectId: string; onDone: () =>
     }
   };
   return (
-    <section className="rounded-lg border p-4 space-y-3">
-      <h2 className="text-xl font-normal tracking-[-0.05em]">Roll back</h2>
+    <section className={`${cardSurfaceClass} p-4 sm:p-5 space-y-3`}>
+      <h2 className="text-base font-medium">Roll back</h2>
       {!plan ? (
         <Button variant="outline" onClick={check}>See what a rollback would do</Button>
       ) : (

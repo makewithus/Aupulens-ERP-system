@@ -4,14 +4,33 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useSession, signOut } from "next-auth/react";
 import { DashboardLayout } from "@/components/dashboard/DashboardLayout";
+import {
+  DASHBOARD_ACTION_BUTTON_CLASS,
+  DashboardActionGroup,
+  PAGE_EYEBROW_CLASS,
+  PAGE_SUBTITLE_CLASS,
+  PAGE_TITLE_CLASS,
+} from "@/components/dashboard/DashboardActionGroup";
 import { financeSidebarConfig } from "@/config/sidebar/finance";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { ChevronDown, ChevronRight } from "lucide-react";
+import { ChevronDown, ChevronRight, RefreshCw } from "lucide-react";
 import { getAccountClass } from "@/lib/accounting/classes/registry";
 import { YearEndControl } from "@/components/finance/accounting/YearEndControl";
-import { PERIOD_PRESETS, dayLabel, drCr, inputClass, money, presetRange, selectClass, today, type PeriodPreset } from "@/components/finance/statements/shared";
+import {
+  PERIOD_PRESETS,
+  alertBannerClass,
+  cardSurfaceClass,
+  dayLabel,
+  drCr,
+  inputClass,
+  money,
+  presetRange,
+  selectClass,
+  today,
+  type PeriodPreset,
+} from "@/components/finance/statements/shared";
 
 /**
  * COA-07 Accounts screen (PRD §67.4, owner decision D15.3): element → group → account tree with rolled-up totals,
@@ -113,34 +132,34 @@ export default function AccountsPage() {
     return n;
   });
 
-  const num = "px-3 py-1.5 text-right tabular-nums whitespace-nowrap";
+  const num = "px-3 py-2 text-right font-mono text-[13px] tabular-nums whitespace-nowrap";
   const renderNode = (n: Node, depth: number): React.ReactNode[] => {
     if (hideZero && zero(n.roll)) return [];
     const cls = n.accountClass ? getAccountClass(n.accountClass) : undefined;
     const open = !collapsed.has(n.id);
     const own = (
-      <tr key={n.id} className={`border-t ${n.children.length ? "font-medium" : ""} ${n.isActive ? "" : "text-muted-foreground"}`}>
-        <th scope="row" className="px-3 py-1.5 text-left font-[inherit]" style={{ paddingLeft: `${0.75 + depth * 1.25}rem` }}>
-          <span className="flex items-center gap-1">
+      <tr key={n.id} className={`border-t border-border/60 hover:bg-muted/40 transition-colors ${n.children.length ? "font-medium" : ""} ${n.isActive ? "" : "text-muted-foreground"}`}>
+        <th scope="row" className="px-3 py-2 text-left font-[inherit]" style={{ paddingLeft: `${0.75 + depth * 1.25}rem` }}>
+          <span className="flex items-center gap-1.5">
             {n.children.length > 0 && (
-              <button type="button" aria-expanded={open} aria-label={`${open ? "Collapse" : "Expand"} ${n.name}`} onClick={() => toggle(n.id)}>
+              <button type="button" className="text-muted-foreground hover:text-foreground shrink-0" aria-expanded={open} aria-label={`${open ? "Collapse" : "Expand"} ${n.name}`} onClick={() => toggle(n.id)}>
                 {open ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
               </button>
             )}
-            <Link href={`/finance/accounting/accounts/${n.id}`} className="hover:underline">
+            <Link href={`/finance/accounting/accounts/${n.id}`} className="hover:underline underline-offset-2">
               {/* D15.4: finance, admin and master-admin (the roles that reach this screen) see codes. */}
-              <span className="text-muted-foreground mr-1">{n.code}</span>{n.name}
+              <span className="font-mono text-xs text-muted-foreground mr-2">{n.code}</span>{n.name}
             </Link>
-            {!n.isActive && <Badge variant="outline">inactive</Badge>}
-            {n.flags?.map((f) => <Badge key={f} variant="destructive" title={f}>{f === "OPPOSITE_BALANCE" ? "opposite balance" : f.replace("OPEN_RULE_FLAG:", "flag ")}</Badge>)}
+            {!n.isActive && <Badge variant="outline" className="rounded-none font-mono text-[10px]">inactive</Badge>}
+            {n.flags?.map((f) => <Badge key={f} variant="destructive" className="rounded-none font-mono text-[10px]" title={f}>{f === "OPPOSITE_BALANCE" ? "opposite balance" : f.replace("OPEN_RULE_FLAG:", "flag ")}</Badge>)}
           </span>
         </th>
-        <td className="px-3 py-1.5 text-muted-foreground">{cls?.label ?? (n.accountClass || "no class")}</td>
+        <td className="px-3 py-2 text-xs text-muted-foreground">{cls?.label ?? (n.accountClass || "No class")}</td>
         <td className={num}>{drCr(n.roll.openingMinor)}</td>
         <td className={num}>{money(n.roll.debitMinor)}</td>
         <td className={num}>{money(n.roll.creditMinor)}</td>
         <td className={num}>{drCr(n.roll.closingMinor)}</td>
-        <td className="px-3 py-1.5 whitespace-nowrap">{n.last ? dayLabel(n.last.slice(0, 10)) : ""}</td>
+        <td className="px-3 py-2 font-mono text-xs text-muted-foreground whitespace-nowrap">{n.last ? dayLabel(n.last.slice(0, 10)) : ""}</td>
       </tr>
     );
     return [own, ...(open ? n.children.flatMap((c) => renderNode(c, depth + 1)) : [])];
@@ -162,79 +181,104 @@ export default function AccountsPage() {
       onSignOut={() => signOut({ callbackUrl: "/auth/finance" })}
       onRefresh={load}
     >
-      <div className="p-4 sm:p-6 lg:p-8 space-y-4 min-w-0 max-w-full">
-        <div className="flex flex-col gap-2 md:flex-row md:items-end md:justify-between">
+      <div className="p-4 sm:p-6 lg:p-8 space-y-5 min-w-0 max-w-full font-sans">
+        <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
           <div>
-            <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.04em] text-foreground">Accounts</h1>
-            <p className="text-xs sm:text-sm text-muted-foreground">Every account with its balance; open any row for its ledger.</p>
+            <div className={PAGE_EYEBROW_CLASS}>Finance · Chart of Accounts</div>
+            <h1 className={PAGE_TITLE_CLASS}>Accounts</h1>
+            <p className={PAGE_SUBTITLE_CLASS}>Hierarchical balances across assets, liabilities, equity, income, and expenses.</p>
           </div>
-          <div className="flex gap-4">
-            <Link href="/finance/accounting/opening-balances" className="text-sm text-muted-foreground underline">Opening balances</Link>
-            <Link href="/finance/accounting/chart-of-accounts" className="text-sm text-muted-foreground underline">Manage the chart (old screen)</Link>
-          </div>
+          <DashboardActionGroup count={3}>
+            <Button asChild variant="outline" size="sm" className={DASHBOARD_ACTION_BUTTON_CLASS}>
+              <Link href="/finance/accounting/opening-balances">Opening balances</Link>
+            </Button>
+            <Button asChild variant="outline" size="sm" className={DASHBOARD_ACTION_BUTTON_CLASS}>
+              <Link href="/finance/accounting/chart-of-accounts">Manage chart</Link>
+            </Button>
+            <Button variant="outline" size="sm" onClick={load} disabled={loading} className={DASHBOARD_ACTION_BUTTON_CLASS}>
+              <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} aria-hidden />
+              Refresh
+            </Button>
+          </DashboardActionGroup>
         </div>
 
         <YearEndControl isAdmin={["admin", "master-admin"].includes((session?.user as any)?.role)} onChanged={load} />
 
-        <form className="flex flex-wrap items-end gap-3 text-sm" aria-label="Accounts options" onSubmit={(e) => e.preventDefault()}>
-          <label className="flex flex-col gap-1">Period
+        <form className={`${cardSurfaceClass} p-3.5 sm:p-4 flex flex-wrap items-end gap-4 text-sm`} aria-label="Accounts options" onSubmit={(e) => e.preventDefault()}>
+          <label className="flex flex-col gap-1">
+            <span className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">Period</span>
             <select className={selectClass} value={preset} onChange={(e) => setPreset(e.target.value as PeriodPreset)}>
               {PERIOD_PRESETS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
             </select>
           </label>
           {preset === "custom" && (
-            <label className="flex flex-col gap-1">From<input type="date" className={inputClass} value={custom.from || range.from} max={custom.to} onChange={(e) => e.target.value && setCustom((c) => ({ ...c, from: e.target.value }))} /></label>
+            <label className="flex flex-col gap-1">
+              <span className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">From</span>
+              <input type="date" className={inputClass} value={custom.from || range.from} max={custom.to} onChange={(e) => e.target.value && setCustom((c) => ({ ...c, from: e.target.value }))} />
+            </label>
           )}
           {(preset === "custom" || preset === "asof") && (
-            <label className="flex flex-col gap-1">{preset === "asof" ? "As of" : "To"}<input type="date" className={inputClass} value={custom.to} onChange={(e) => e.target.value && setCustom((c) => ({ ...c, to: e.target.value }))} /></label>
+            <label className="flex flex-col gap-1">
+              <span className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">{preset === "asof" ? "As of" : "To"}</span>
+              <input type="date" className={inputClass} value={custom.to} onChange={(e) => e.target.value && setCustom((c) => ({ ...c, to: e.target.value }))} />
+            </label>
           )}
-          <label className="flex items-center gap-2"><input type="checkbox" checked={hideZero} onChange={(e) => setHideZero(e.target.checked)} /> Hide zero balances</label>
-          <label className="flex items-center gap-2"><input type="checkbox" checked={includeInactive} onChange={(e) => setIncludeInactive(e.target.checked)} /> Show inactive</label>
-          <label className="flex items-center gap-2"><input type="checkbox" checked={flaggedOnly} onChange={(e) => setFlaggedOnly(e.target.checked)} /> Flagged only</label>
-          {collapsed.size > 0 && <Button type="button" variant="ghost" size="sm" onClick={() => setCollapsed(new Set())}>Expand all</Button>}
+          <label className="flex items-center gap-2 h-9 cursor-pointer select-none">
+            <input type="checkbox" className="accent-foreground" checked={hideZero} onChange={(e) => setHideZero(e.target.checked)} />
+            <span>Hide zero balances</span>
+          </label>
+          <label className="flex items-center gap-2 h-9 cursor-pointer select-none">
+            <input type="checkbox" className="accent-foreground" checked={includeInactive} onChange={(e) => setIncludeInactive(e.target.checked)} />
+            <span>Show inactive</span>
+          </label>
+          <label className="flex items-center gap-2 h-9 cursor-pointer select-none">
+            <input type="checkbox" className="accent-foreground" checked={flaggedOnly} onChange={(e) => setFlaggedOnly(e.target.checked)} />
+            <span>Flagged only</span>
+          </label>
+          {collapsed.size > 0 && <Button type="button" variant="outline" size="sm" className="h-9 rounded-none font-mono text-xs" onClick={() => setCollapsed(new Set())}>Expand all</Button>}
         </form>
 
         {totals && (
-          <div role="status" className={`flex flex-wrap items-center gap-4 rounded-md border p-3 text-sm ${balanced ? "" : "border-red-300 bg-red-50"}`}>
-            <span>{dayLabel(range.from)} to {dayLabel(range.to)}</span>
-            <span>Total debits <strong className="tabular-nums">{money(totals.debitMinor)}</strong></span>
-            <span>Total credits <strong className="tabular-nums">{money(totals.creditMinor)}</strong></span>
-            {balanced ? <Badge variant="secondary">Debits equal credits</Badge> : (
+          <div role="status" className={`flex flex-wrap items-center gap-4 p-3.5 text-sm ${balanced ? cardSurfaceClass : alertBannerClass}`}>
+            <span className="font-mono text-xs text-muted-foreground">{dayLabel(range.from)} – {dayLabel(range.to)}</span>
+            <span>Total debits <strong className="font-mono tabular-nums ml-1">{money(totals.debitMinor)}</strong></span>
+            <span>Total credits <strong className="font-mono tabular-nums ml-1">{money(totals.creditMinor)}</strong></span>
+            {balanced ? <Badge variant="secondary" className="rounded-none font-mono text-[11px]">Debits equal credits</Badge> : (
               <>
-                <Badge variant="destructive">Out by {money(totals.debitMinor - totals.creditMinor)}</Badge>
-                <Link className="underline" href="/finance/accounting/statements/tb">See the exceptions in the trial balance</Link>
+                <Badge variant="destructive" className="rounded-none font-mono text-[11px]">Out by {money(totals.debitMinor - totals.creditMinor)}</Badge>
+                <Link className="underline text-xs font-mono" href="/finance/accounting/statements/tb">Inspect in Trial Balance →</Link>
               </>
             )}
           </div>
         )}
 
-        {loading ? (
-          <div className="space-y-2"><Skeleton className="h-10 w-full" /><Skeleton className="h-10 w-full" /><Skeleton className="h-10 w-full" /></div>
+        {loading && !data ? (
+          <div className="space-y-2"><Skeleton className="h-10 w-full rounded-none" /><Skeleton className="h-10 w-full rounded-none" /><Skeleton className="h-10 w-full rounded-none" /></div>
         ) : error ? (
-          <p role="alert" className="text-sm text-destructive">{error}</p>
+          <p role="alert" className={alertBannerClass}>{error}</p>
         ) : sections.length === 0 ? (
-          <p className="rounded-md border border-dashed p-10 text-center text-muted-foreground">No accounts match these filters.</p>
+          <p className={`${cardSurfaceClass} border-dashed p-10 text-center text-sm text-muted-foreground`}>No accounts match these filters.</p>
         ) : (
-          <div className="overflow-x-auto rounded-md border">
-            <table className="w-full text-sm">
-              <thead className="bg-muted/50">
+          <div className={`${cardSurfaceClass} overflow-x-auto ${loading ? "opacity-65 transition-opacity" : ""}`}>
+            <table className="w-full text-sm border-collapse">
+              <thead className="bg-muted/70 border-b border-border font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
                 <tr>
-                  <th scope="col" className="px-3 py-2 text-left font-medium">Account</th>
-                  <th scope="col" className="px-3 py-2 text-left font-medium">Class</th>
-                  <th scope="col" className="px-3 py-2 text-right font-medium">Opening</th>
-                  <th scope="col" className="px-3 py-2 text-right font-medium">Debits</th>
-                  <th scope="col" className="px-3 py-2 text-right font-medium">Credits</th>
-                  <th scope="col" className="px-3 py-2 text-right font-medium">Closing</th>
-                  <th scope="col" className="px-3 py-2 text-left font-medium">Last activity</th>
+                  <th scope="col" className="px-3 py-2.5 text-left font-normal">Account</th>
+                  <th scope="col" className="px-3 py-2.5 text-left font-normal">Class</th>
+                  <th scope="col" className="px-3 py-2.5 text-right font-normal">Opening</th>
+                  <th scope="col" className="px-3 py-2.5 text-right font-normal">Debits</th>
+                  <th scope="col" className="px-3 py-2.5 text-right font-normal">Credits</th>
+                  <th scope="col" className="px-3 py-2.5 text-right font-normal">Closing</th>
+                  <th scope="col" className="px-3 py-2.5 text-left font-normal">Last activity</th>
                 </tr>
               </thead>
               <tbody>
                 {sections.map((s) => {
                   const open = !collapsed.has(s.key);
                   return [
-                    <tr key={s.key} className="border-t bg-muted/30 font-semibold">
-                      <th scope="row" className="px-3 py-1.5 text-left">
-                        <button type="button" className="flex items-center gap-1" aria-expanded={open} onClick={() => toggle(s.key)}>
+                    <tr key={s.key} className="border-t border-border bg-muted font-semibold">
+                      <th scope="row" className="px-3 py-2 text-left">
+                        <button type="button" className="flex items-center gap-1.5" aria-expanded={open} onClick={() => toggle(s.key)}>
                           {open ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}{s.label}
                         </button>
                       </th>

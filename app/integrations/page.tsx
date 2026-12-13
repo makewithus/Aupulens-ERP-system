@@ -3,13 +3,20 @@
 import { Fragment, useCallback, useEffect, useState } from "react";
 import { useSession, signOut } from "next-auth/react";
 import { toast } from "sonner";
-import { Copy, Loader2, Plug, RefreshCw, Upload } from "lucide-react";
+import { Copy, Loader2, RefreshCw, Upload } from "lucide-react";
 import { DashboardLayout } from "@/components/dashboard/DashboardLayout";
-import { AuthSplash } from "@/components/dashboard/AuthSplash";
+import {
+  DASHBOARD_ACTION_BUTTON_CLASS,
+  DashboardActionGroup,
+  PAGE_EYEBROW_CLASS,
+  PAGE_SUBTITLE_CLASS,
+  PAGE_TITLE_CLASS,
+} from "@/components/dashboard/DashboardActionGroup";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import { adminSidebarConfig } from "@/config/sidebar/admin";
-import { inputClass, money, selectClass, today } from "@/components/finance/statements/shared";
+import { cardSurfaceClass, inputClass, money, selectClass, today } from "@/components/finance/statements/shared";
 import { formatBusinessDate } from "@/lib/accounting/reportDate";
 import {
   CONNECTION_MODES, REPLAYABLE, SETTING_LABELS, WIZARD_STEPS, healthTiles, type ConnectionHealth,
@@ -55,7 +62,7 @@ async function call(url: string, init?: RequestInit) {
 const jsonInit = (method: string, body: unknown): RequestInit => ({ method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 
 export default function IntegrationsPage() {
-  const { data: session, status } = useSession();
+  const { data: session } = useSession();
   const [catalogue, setCatalogue] = useState<Catalogue | null>(null);
   const [connections, setConnections] = useState<Connection[]>([]);
   const [health, setHealth] = useState<ConnectionHealth[]>([]);
@@ -76,7 +83,6 @@ export default function IntegrationsPage() {
   }, []);
   useEffect(() => { load(); }, [load]);
 
-  if (status === "loading") return <AuthSplash />;
   const current = connections.find((c) => c._id === selected) ?? null;
   const connectorOf = (id: string) => catalogue?.connectors.find((c) => c.id === id);
 
@@ -92,29 +98,37 @@ export default function IntegrationsPage() {
       onSignOut={() => signOut({ callbackUrl: "/auth/admin" })}
       onRefresh={load}
     >
-      <div className="max-w-6xl mx-auto space-y-8">
-        <header>
-          <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.05em] text-foreground flex items-center gap-2">
-            <Plug className="h-6 w-6" /> Aupulens Connect
-          </h1>
-          <p className="font-mono text-sm text-muted-foreground mt-1">
-            Payment gateways and bank statements post to the books by rule. Secrets live in the vault; webhooks are signature-checked.
-          </p>
-        </header>
+      <div className="p-4 sm:p-6 lg:p-8 max-w-6xl space-y-6 font-sans">
+        <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
+          <div>
+            <div className={PAGE_EYEBROW_CLASS}>Admin · Integrations</div>
+            <h1 className={PAGE_TITLE_CLASS}>Aupulens Connect</h1>
+            <p className={PAGE_SUBTITLE_CLASS}>
+              Payment gateways and bank statements post to the books by rule with vault-backed secrets and webhook signatures.
+            </p>
+          </div>
+          <DashboardActionGroup count={1}>
+            <Button variant="outline" size="sm" onClick={load} disabled={loading} className={DASHBOARD_ACTION_BUTTON_CLASS}>
+              <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} aria-hidden /> Refresh
+            </Button>
+          </DashboardActionGroup>
+        </div>
 
-        <section>
-          <h2 className="text-xl font-normal tracking-[-0.05em] mb-3">Your connections</h2>
+        <section className="space-y-3">
+          <h2 className="font-mono text-xs uppercase tracking-wider text-muted-foreground">Your connections</h2>
           {loading && !connections.length ? (
-            <p className="text-sm text-muted-foreground flex items-center gap-2"><Loader2 className="h-4 w-4 animate-spin" /> Loading…</p>
+            <div className="space-y-2">{[0, 1].map((i) => <Skeleton key={i} className="h-12 w-full rounded-none" />)}</div>
           ) : !connections.length ? (
-            <p className="text-sm text-muted-foreground">No connections yet. Add one from the catalogue below.</p>
+            <div className={`${cardSurfaceClass} border-dashed p-6 text-sm text-muted-foreground`}>
+              No connections yet. Select a connector from the catalogue below to get started.
+            </div>
           ) : (
-            <div className="rounded-lg border divide-y">
+            <div className={`${cardSurfaceClass} divide-y divide-border`}>
               {connections.map((c) => (
                 <button key={c._id} onClick={() => setSelected(selected === c._id ? null : c._id)}
-                  className={`w-full flex items-center gap-3 px-4 py-2 text-left text-sm hover:bg-accent ${selected === c._id ? "bg-accent" : ""}`}>
-                  <span className="flex-1 font-medium">{c.name} <span className="font-mono text-xs text-muted-foreground">{c.connectorName}</span></span>
-                  <Badge variant="outline" className="font-mono uppercase">{c.mode}</Badge>
+                  className={`w-full flex items-center gap-3 px-4 py-3 text-left text-sm hover:bg-muted/40 transition-colors ${selected === c._id ? "bg-muted/60" : ""}`}>
+                  <span className="flex-1 font-medium">{c.name} <span className="font-mono text-xs text-muted-foreground ml-2">{c.connectorName}</span></span>
+                  <Badge variant="outline" className="rounded-none font-mono text-[11px] uppercase">{c.mode}</Badge>
                   <span className="font-mono text-xs text-muted-foreground w-24 text-right">{c.status}</span>
                 </button>
               ))}
@@ -133,19 +147,19 @@ export default function IntegrationsPage() {
           />
         )}
 
-        <section>
-          <h2 className="text-xl font-normal tracking-[-0.05em] mb-3">
-            Catalogue {catalogue && <span className="font-mono text-xs text-muted-foreground uppercase">pack {catalogue.country}</span>}
+        <section className="space-y-3">
+          <h2 className="font-mono text-xs uppercase tracking-wider text-muted-foreground">
+            Catalogue {catalogue && <span className="ml-2 text-foreground">pack {catalogue.country}</span>}
           </h2>
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {catalogue?.connectors.map((c) => (
-              <div key={c.id} className="rounded-lg border bg-card p-4 flex flex-col gap-2">
-                <div className="flex items-center justify-between">
-                  <span className="font-medium">{c.name}</span>
-                  <span className="font-mono text-[10px] uppercase text-muted-foreground">{c.category}</span>
+              <div key={c.id} className={`${cardSurfaceClass} p-4 flex flex-col gap-3`}>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-medium text-foreground">{c.name}</span>
+                  <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">{c.category}</span>
                 </div>
-                <p className="font-mono text-xs text-muted-foreground flex-1">{c.blurb}</p>
-                <Button size="sm" onClick={() => setWizard(c)}>Connect</Button>
+                <p className="text-xs text-muted-foreground flex-1 leading-relaxed">{c.blurb}</p>
+                <Button size="sm" className="rounded-none font-mono text-xs self-start" onClick={() => setWizard(c)}>Connect</Button>
               </div>
             ))}
           </div>
@@ -197,7 +211,7 @@ function Wizard({ connector, catalogue, onClose, onCreated }: { connector: Conne
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" onClick={onClose}>
-      <div role="dialog" aria-label={`Connect ${connector.name}`} className="w-full max-w-lg rounded-lg border bg-card p-5" onClick={(e) => e.stopPropagation()}>
+      <div role="dialog" aria-label={`Connect ${connector.name}`} className={`${cardSurfaceClass} w-full max-w-lg p-5 font-sans`} onClick={(e) => e.stopPropagation()}>
         <h3 className="text-lg font-normal tracking-[-0.05em]">Connect {connector.name}</h3>
         <ol className="flex gap-3 font-mono text-[11px] uppercase my-3">
           {WIZARD_STEPS.map((s, i) => <li key={s} className={i === step ? "text-foreground" : "text-muted-foreground"}>{i + 1}. {s}</li>)}
@@ -305,14 +319,14 @@ function ConnectionPanel({ conn, connector, health, onChanged, onDeleted }: {
   });
 
   return (
-    <section className="rounded-lg border p-4 space-y-4">
+    <section className={`${cardSurfaceClass} p-4 sm:p-5 space-y-4 font-sans`}>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-xl font-normal tracking-[-0.05em]">{conn.name}</h2>
+        <h2 className="text-lg font-medium">{conn.name}</h2>
         {conn.lastError && <span className="font-mono text-xs text-[#F56868]">{conn.lastError}</span>}
       </div>
 
       {health ? (
-        <dl className="grid grid-cols-2 sm:grid-cols-4 gap-px rounded-lg border bg-border overflow-hidden">
+        <dl className="grid grid-cols-2 sm:grid-cols-4 gap-px border border-border bg-border overflow-hidden">
           {healthTiles(health).map((t) => (
             <div key={t.key} className="bg-card p-3" data-health={t.key}>
               <dt className="font-mono text-[11px] uppercase text-muted-foreground">{t.label}</dt>
@@ -331,28 +345,28 @@ function ConnectionPanel({ conn, connector, health, onChanged, onDeleted }: {
         <Field label="Cutover">
           <input type="date" className={inputClass} value={cutover} onChange={(e) => setCutover(e.target.value)} />
         </Field>
-        <Button size="sm" variant="outline" disabled={!!busy || (mode === conn.mode && cutover === dayOf(conn.cutoverAt))}
+        <Button size="sm" variant="outline" className="rounded-none font-mono text-xs" disabled={!!busy || (mode === conn.mode && cutover === dayOf(conn.cutoverAt))}
           onClick={() => {
             if (mode === "live" && conn.mode !== "live" && !confirm("Go live? Automatic journals will post to the books.")) return;
             run("save", () => patch({ mode, cutoverAt: istMidnight(cutover) }), "Connection saved");
           }}>Save</Button>
-        <Button size="sm" variant="outline" disabled={!!busy} onClick={() => run("test", async () => {
+        <Button size="sm" variant="outline" className="rounded-none font-mono text-xs" disabled={!!busy} onClick={() => run("test", async () => {
           const r = await call(`/api/integrations/connections/${conn._id}/test`, { method: "POST" });
           (r.ok ? toast.success : toast.error)(r.message);
         })}>{busy === "test" && <Loader2 className="h-3 w-3 animate-spin mr-1" />}Test</Button>
         {connector?.fileUpload && (
-          <label className="inline-flex items-center gap-1 h-9 rounded-md border px-3 text-sm cursor-pointer hover:bg-accent">
+          <label className="inline-flex items-center gap-1 h-9 rounded-none border border-border px-3 font-mono text-xs cursor-pointer hover:bg-muted">
             {busy === "upload" ? <Loader2 className="h-3 w-3 animate-spin" /> : <Upload className="h-3 w-3" />} Upload statement
             <input type="file" className="sr-only" accept=".csv,.xls,.xlsx,.pdf,.sta,.txt,.mt940"
               onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) upload(f); }} />
           </label>
         )}
         {conn.webhookUrl && (
-          <Button size="sm" variant="outline" onClick={() => { navigator.clipboard.writeText(conn.webhookUrl!); toast.success("Webhook URL copied"); }}>
+          <Button size="sm" variant="outline" className="rounded-none font-mono text-xs" onClick={() => { navigator.clipboard.writeText(conn.webhookUrl!); toast.success("Webhook URL copied"); }}>
             <Copy className="h-3 w-3 mr-1" /> Webhook URL
           </Button>
         )}
-        <Button size="sm" variant="outline" className="text-[#F56868]" disabled={!!busy}
+        <Button size="sm" variant="outline" className="rounded-none font-mono text-xs text-[#F56868]" disabled={!!busy}
           onClick={() => confirm("Delete this connection? Raw events and journals are kept.") && run("delete", async () => {
             await call(`/api/integrations/connections/${conn._id}`, { method: "DELETE" });
             onDeleted();

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { money, selectClass, today } from "@/components/finance/statements/shared";
+import { cardSurfaceClass, money, selectClass, today } from "@/components/finance/statements/shared";
 
 /**
  * ACC-15 (D16.7): compact year-end close / reopen control for the Accounts screen.
@@ -76,22 +76,22 @@ export function YearEndControl({ isAdmin, onChanged }: { isAdmin: boolean; onCha
 
   const closed = state?.status === "closed";
   return (
-    <section aria-label="Year-end close" className="rounded-md border p-3 text-sm space-y-2">
+    <section aria-label="Year-end close" className={`${cardSurfaceClass} p-3.5 text-sm space-y-2 font-sans`}>
       <div className="flex flex-wrap items-center gap-3">
-        <span className="font-medium">Year-end close</span>
+        <span className="font-mono text-xs uppercase tracking-wider text-muted-foreground">Year-end close</span>
         <select className={selectClass} value={fy} onChange={(e) => setFy(e.target.value)} aria-label="Fiscal year">
           {years.map((y) => <option key={y} value={y}>FY {y}</option>)}
         </select>
         <span className="text-muted-foreground">
           {!state ? "…" : closed ? "Closed" : state.status === "reopened" ? "Reopened" : "Open"}
-          {state?.plan && !closed ? ` · profit to close ${money(state.plan.profitMinor)}` : ""}
+          {state?.plan && !closed ? <span className="font-mono text-foreground ml-1">· profit to close {money(state.plan.profitMinor)}</span> : ""}
         </span>
-        {!closed && <Button size="sm" disabled={busy || !state} onClick={() => act("close")}>Close year</Button>}
-        {closed && isAdmin && <Button size="sm" variant="outline" disabled={busy} onClick={() => act("reopen")}>Reopen year</Button>}
+        {!closed && <Button size="sm" className="rounded-none font-mono text-xs" disabled={busy || !state} onClick={() => act("close")}>Close year</Button>}
+        {closed && isAdmin && <Button size="sm" variant="outline" className="rounded-none font-mono text-xs" disabled={busy} onClick={() => act("reopen")}>Reopen year</Button>}
       </div>
       {message && <p role="status" className="text-muted-foreground">{message}</p>}
       {!closed && gates.length > 0 && (
-        <ul className="list-disc pl-5 text-destructive">
+        <ul className="list-disc pl-5 text-(--negative-text)">
           {gates.map((g) => <li key={g.gate}>{g.message}{g.items?.length ? ` (${g.items.length})` : ""}</li>)}
         </ul>
       )}

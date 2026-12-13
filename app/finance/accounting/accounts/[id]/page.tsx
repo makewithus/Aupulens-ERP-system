@@ -5,15 +5,34 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useSession, signOut } from "next-auth/react";
 import { DashboardLayout } from "@/components/dashboard/DashboardLayout";
+import {
+  DASHBOARD_ACTION_BUTTON_CLASS,
+  DashboardActionGroup,
+  PAGE_EYEBROW_CLASS,
+  PAGE_SUBTITLE_CLASS,
+  PAGE_TITLE_CLASS,
+} from "@/components/dashboard/DashboardActionGroup";
 import { financeSidebarConfig } from "@/config/sidebar/finance";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Download } from "lucide-react";
+import { Download, SlidersHorizontal } from "lucide-react";
 import { getAccountClass } from "@/lib/accounting/classes/registry";
 import { DrillPanel, LineTable, type DrillLevel } from "@/components/finance/statements/DrillPanel";
 import { AdjustBalancePanel } from "@/components/finance/accounting/AdjustBalancePanel";
-import { PERIOD_PRESETS, dayLabel, drCr, inputClass, money, presetRange, selectClass, today, type PeriodPreset } from "@/components/finance/statements/shared";
+import {
+  PERIOD_PRESETS,
+  alertBannerClass,
+  cardSurfaceClass,
+  dayLabel,
+  drCr,
+  inputClass,
+  money,
+  presetRange,
+  selectClass,
+  today,
+  type PeriodPreset,
+} from "@/components/finance/statements/shared";
 
 /**
  * COA-07 account page (PRD §67.4): header (name, class, statement place, balance), period control, and the ledger
@@ -92,69 +111,85 @@ export default function AccountPage() {
       onSignOut={() => signOut({ callbackUrl: "/auth/finance" })}
       onRefresh={load}
     >
-      <div className="p-4 sm:p-6 lg:p-8 space-y-4 min-w-0 max-w-full">
-        <div className="flex flex-col gap-2 md:flex-row md:items-end md:justify-between">
+      <div className="p-4 sm:p-6 lg:p-8 space-y-5 min-w-0 max-w-full font-sans">
+        <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
           <div>
-            <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.04em] text-foreground">{name}</h1>
+            <div className={PAGE_EYEBROW_CLASS}>Finance · Account Ledger</div>
+            <h1 className={PAGE_TITLE_CLASS}>{name}</h1>
             {data && (
-              <p className="text-sm text-muted-foreground">
+              <p className={PAGE_SUBTITLE_CLASS}>
                 {cls ? cls.label : "No class (placed by inference until ACC-07)"}
-                {cls?.statementLines?.IN_DIV2 && <> · on the statements: {cls.statementLines.IN_DIV2}</>}
-                {!data.account.isActive && <Badge variant="outline" className="ml-2">inactive</Badge>}
+                {cls?.statementLines?.IN_DIV2 && <> · {cls.statementLines.IN_DIV2}</>}
+                {!data.account.isActive && <Badge variant="outline" className="ml-2 rounded-none font-mono text-[10px]">inactive</Badge>}
               </p>
             )}
           </div>
-          <div className="flex gap-2">
-            {data?.account.isActive && <Button variant="outline" onClick={() => setAdjusting(true)}>Adjust balance</Button>}
-            <Button asChild variant="outline">
-              <a href={`${base}&format=xlsx`} download><Download className="mr-2 h-4 w-4" aria-hidden /> Export xlsx</a>
+          <DashboardActionGroup count={2}>
+            {data?.account.isActive && (
+              <Button variant="outline" size="sm" className={DASHBOARD_ACTION_BUTTON_CLASS} onClick={() => setAdjusting(true)}>
+                <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden /> Adjust balance
+              </Button>
+            )}
+            <Button asChild variant="outline" size="sm" className={DASHBOARD_ACTION_BUTTON_CLASS}>
+              <a href={`${base}&format=xlsx`} download>
+                <Download className="h-3.5 w-3.5" aria-hidden /> Export xlsx
+              </a>
             </Button>
-          </div>
+          </DashboardActionGroup>
         </div>
         {adjusting && <AdjustBalancePanel accountId={id} partyType={cls?.partyType ?? null} onDone={load} onClose={() => setAdjusting(false)} />}
 
-        <form className="flex flex-wrap items-end gap-3 text-sm" aria-label="Period" onSubmit={(e) => e.preventDefault()}>
-          <label className="flex flex-col gap-1">Period
+        <form className={`${cardSurfaceClass} p-3.5 sm:p-4 flex flex-wrap items-end gap-3 text-sm`} aria-label="Period" onSubmit={(e) => e.preventDefault()}>
+          <label className="flex flex-col gap-1">
+            <span className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">Period</span>
             <select className={selectClass} value={preset} onChange={(e) => setPreset(e.target.value as PeriodPreset)}>
               {PERIOD_PRESETS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
             </select>
           </label>
           {preset === "custom" && (
-            <label className="flex flex-col gap-1">From<input type="date" className={inputClass} value={custom.from || range.from} max={custom.to} onChange={(e) => e.target.value && setCustom((c) => ({ ...c, from: e.target.value }))} /></label>
+            <label className="flex flex-col gap-1">
+              <span className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">From</span>
+              <input type="date" className={inputClass} value={custom.from || range.from} max={custom.to} onChange={(e) => e.target.value && setCustom((c) => ({ ...c, from: e.target.value }))} />
+            </label>
           )}
           {(preset === "custom" || preset === "asof") && (
-            <label className="flex flex-col gap-1">{preset === "asof" ? "As of" : "To"}<input type="date" className={inputClass} value={custom.to} onChange={(e) => e.target.value && setCustom((c) => ({ ...c, to: e.target.value }))} /></label>
+            <label className="flex flex-col gap-1">
+              <span className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">{preset === "asof" ? "As of" : "To"}</span>
+              <input type="date" className={inputClass} value={custom.to} onChange={(e) => e.target.value && setCustom((c) => ({ ...c, to: e.target.value }))} />
+            </label>
           )}
         </form>
 
-        {loading ? (
-          <div className="space-y-2"><Skeleton className="h-10 w-full" /><Skeleton className="h-10 w-full" /><Skeleton className="h-10 w-full" /></div>
+        {loading && !data ? (
+          <div className="space-y-2"><Skeleton className="h-10 w-full rounded-none" /><Skeleton className="h-10 w-full rounded-none" /><Skeleton className="h-10 w-full rounded-none" /></div>
         ) : error ? (
-          <p role="alert" className="text-sm text-destructive">{error}</p>
+          <p role="alert" className={alertBannerClass}>{error}</p>
         ) : data && (
           <>
-            <div className="grid grid-cols-2 gap-3 text-sm md:grid-cols-4">
+            <div className="grid grid-cols-2 gap-4 text-sm md:grid-cols-4">
               {[
-                [`Opening on ${dayLabel(data.from)}`, drCr(data.openingMinor)],
+                [`Opening · ${dayLabel(data.from)}`, drCr(data.openingMinor)],
                 ["Debits", money(data.debitMinor)],
                 ["Credits", money(data.creditMinor)],
-                [`Closing on ${dayLabel(data.to)}`, drCr(data.closingMinor)],
+                [`Closing · ${dayLabel(data.to)}`, drCr(data.closingMinor)],
               ].map(([label, value]) => (
-                <div key={label} className="rounded-md border p-3">
-                  <div className="text-xs text-muted-foreground">{label}</div>
-                  <div className="text-lg tabular-nums">{value}</div>
+                <div key={label} className={`${cardSurfaceClass} p-4`}>
+                  <div className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">{label}</div>
+                  <div className="mt-1 font-mono text-xl tabular-nums text-foreground">{value}</div>
                 </div>
               ))}
             </div>
-            <p className="text-xs text-muted-foreground">{data.lineCount} line(s) in the period · {data.source === "ledger_store" ? "ledger store" : "posted journals"}</p>
-            <LineTable lines={lines} onOpen={(l) => setDrill({ kind: "journal", journalId: l.journalId, title: l.journalNumber || "Journal" })} />
-            {cursor && <Button variant="outline" size="sm" onClick={loadMore} disabled={moreLoading}>{moreLoading ? "Loading…" : "Load more lines"}</Button>}
+            <p className="font-mono text-xs text-muted-foreground">{data.lineCount} line(s) in period · {data.source === "ledger_store" ? "Ledger store" : "Posted journals"}</p>
+            <div className={`${cardSurfaceClass} p-2 sm:p-3 ${loading ? "opacity-65 transition-opacity" : ""}`}>
+              <LineTable lines={lines} onOpen={(l) => setDrill({ kind: "journal", journalId: l.journalId, title: l.journalNumber || "Journal" })} />
+            </div>
+            {cursor && <Button variant="outline" size="sm" className="rounded-none font-mono text-xs" onClick={loadMore} disabled={moreLoading}>{moreLoading ? "Loading…" : "Load more lines"}</Button>}
             {!cursor && lines.length > 0 && (
-              <p className="text-sm">Closing balance <strong className="tabular-nums">{drCr(data.closingMinor)}</strong></p>
+              <p className="text-sm">Closing balance <strong className="font-mono tabular-nums ml-1">{drCr(data.closingMinor)}</strong></p>
             )}
           </>
         )}
-        <p className="text-xs"><Link className="underline text-muted-foreground" href="/finance/accounting/accounts">Back to accounts</Link></p>
+        <p className="text-xs font-mono"><Link className="underline text-muted-foreground hover:text-foreground" href="/finance/accounting/accounts">← Back to accounts</Link></p>
       </div>
       <DrillPanel start={drill} onClose={() => setDrill(null)} />
     </DashboardLayout>

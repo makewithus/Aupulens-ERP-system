@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { drCr, inputClass, money, selectClass, today } from "@/components/finance/statements/shared";
+import { alertBannerClass, cardSurfaceClass, drCr, inputClass, money, selectClass, today } from "@/components/finance/statements/shared";
 
 type Props = { accountId: string; partyType: "customer" | "vendor" | "employee" | null; onDone: () => void; onClose: () => void };
 
@@ -82,19 +82,19 @@ export function AdjustBalancePanel({ accountId, partyType, onDone, onClose }: Pr
 
   if (done) {
     return (
-      <section aria-label="Adjust balance" className="rounded-md border p-4 space-y-2 text-sm">
+      <section aria-label="Adjust balance" className={`${cardSurfaceClass} p-4 space-y-2 text-sm font-sans`}>
         <p role="status">
           {done.approvalRequired
             ? <>Saved as draft journal {done.name} for approval: another user approves it on the vouchers page. {done.approvalReasons?.join(" ")}</>
-            : <>Posted journal {done.name}. New balance {drCr(done.targetMinor)}.</>}
+            : <>Posted journal {done.name}. New balance <span className="font-mono tabular-nums">{drCr(done.targetMinor)}</span>.</>}
         </p>
-        <Button size="sm" variant="outline" onClick={onClose}>Close</Button>
+        <Button size="sm" variant="outline" className="rounded-none font-mono text-xs" onClick={onClose}>Close</Button>
       </section>
     );
   }
 
   return (
-    <section aria-label="Adjust balance" className="rounded-md border p-4 space-y-3 text-sm">
+    <section aria-label="Adjust balance" className={`${cardSurfaceClass} p-4 space-y-3 text-sm font-sans`}>
       <h2 className="text-base font-medium">Adjust balance</h2>
       <form className="flex flex-wrap items-end gap-3" onSubmit={(e) => { e.preventDefault(); send(true); }}>
         <label className="flex flex-col gap-1">Enter
@@ -126,11 +126,11 @@ export function AdjustBalancePanel({ accountId, partyType, onDone, onClose }: Pr
         <label className="flex min-w-[16rem] flex-1 flex-col gap-1">Reason
           <input className={inputClass} required maxLength={300} value={reason} onChange={(e) => { setReason(e.target.value); setPlan(null); }} />
         </label>
-        <Button type="submit" size="sm" variant="outline" disabled={busy}>{busy ? "Working…" : "Preview"}</Button>
-        <Button type="button" size="sm" variant="ghost" onClick={onClose}>Cancel</Button>
+        <Button type="submit" size="sm" variant="outline" className="rounded-none font-mono text-xs" disabled={busy}>{busy ? "Working…" : "Preview"}</Button>
+        <Button type="button" size="sm" variant="ghost" className="rounded-none font-mono text-xs" onClick={onClose}>Cancel</Button>
       </form>
       {partyType && <p className="text-xs text-muted-foreground">This account is adjusted per {partyType}, never in total.</p>}
-      {error && <p role="alert" className="text-destructive">{error}</p>}
+      {error && <p role="alert" className={alertBannerClass}>{error}</p>}
       {plan?.link && <p><Link className="underline" href={plan.link.href}>Open {plan.link.label}</Link></p>}
       {plan?.account && (
         <div className="space-y-2">
@@ -165,7 +165,7 @@ export function AdjustBalancePanel({ accountId, partyType, onDone, onClose }: Pr
             <p><Badge variant="outline">Needs approval</Badge> {plan.approval.reasons.join(" ")}</p>
           )}
           {plan.issues.length > 0 && <ul role="alert" className="text-destructive list-disc pl-5">{plan.issues.map((i: any) => <li key={i.code}>{i.message}</li>)}</ul>}
-          <Button size="sm" disabled={busy || plan.issues.length > 0} onClick={() => send(false)}>
+          <Button size="sm" className="rounded-none font-mono text-xs" disabled={busy || plan.issues.length > 0} onClick={() => send(false)}>
             {plan.approval.required ? "Save for approval" : "Post adjustment"}
           </Button>
         </div>

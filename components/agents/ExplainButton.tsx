@@ -13,7 +13,7 @@ export function ExplainButton({ query, label = "Explain", className = "" }: { qu
       type="button"
       onClick={() => ask(query)}
       aria-label={`${label}: ${query}`}
-      className={`rounded-md border px-2 py-0.5 font-mono text-[11px] uppercase text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${className}`}
+      className={`rounded-none border border-border px-2 py-0.5 font-mono text-[11px] uppercase text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring ${className}`}
     >
       {label}
     </button>

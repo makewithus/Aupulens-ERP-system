@@ -3,6 +3,13 @@
 import { useCallback, useEffect, useState } from "react";
 import { useSession, signOut } from "next-auth/react";
 import { DashboardLayout } from "@/components/dashboard/DashboardLayout";
+import {
+  DASHBOARD_ACTION_BUTTON_CLASS,
+  DashboardActionGroup,
+  PAGE_EYEBROW_CLASS,
+  PAGE_SUBTITLE_CLASS,
+  PAGE_TITLE_CLASS,
+} from "@/components/dashboard/DashboardActionGroup";
 import { adminSidebarConfig } from "@/config/sidebar/admin";
 import { financeSidebarConfig } from "@/config/sidebar/finance";
 import { salesSidebarConfig } from "@/config/sidebar/sales";
@@ -14,9 +21,10 @@ import { projectsSidebarConfig } from "@/config/sidebar/projects";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ProposalCard, type ProposalView } from "@/components/agents/ProposalCard";
-import { dayLabel, money, selectClass } from "@/components/finance/statements/shared";
+import { alertBannerClass, cardSurfaceClass, dayLabel, money, selectClass } from "@/components/finance/statements/shared";
 import { businessDate } from "@/lib/accounting/reportDate";
 import { getAgent } from "@/lib/agents/registry";
+import { CheckCircle2, RefreshCw } from "lucide-react";
 
 /**
  * PLT-10 (CM03 p. 14): the cross-module Inbox over attention items (GET /api/v2/attention).
@@ -107,21 +115,29 @@ export default function InboxPage() {
       onSignOut={() => signOut({ callbackUrl: "/" })}
       onRefresh={load}
     >
-      <div className="min-w-0 max-w-full space-y-5 p-4 sm:p-6 lg:p-8">
-        <div>
-          <h1 className="font-sans text-3xl font-normal leading-tight tracking-[-0.05em] text-foreground sm:text-4xl">Inbox</h1>
-          <p className="font-mono text-sm text-muted-foreground">Proposals, exceptions and approvals from every module, for you or your role.</p>
+      <div className="min-w-0 max-w-full space-y-5 p-4 sm:p-6 lg:p-8 font-sans">
+        <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
+          <div>
+            <div className={PAGE_EYEBROW_CLASS}>Platform · Cross-Module Queue</div>
+            <h1 className={PAGE_TITLE_CLASS}>Inbox</h1>
+            <p className={PAGE_SUBTITLE_CLASS}>Proposals, exceptions, and approvals across modules assigned to you or your role.</p>
+          </div>
+          <DashboardActionGroup count={1}>
+            <Button variant="outline" size="sm" onClick={load} disabled={loading} className={DASHBOARD_ACTION_BUTTON_CLASS}>
+              <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} aria-hidden /> Refresh
+            </Button>
+          </DashboardActionGroup>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <div role="tablist" aria-label="State" className="flex gap-1">
+        <div className={`${cardSurfaceClass} p-3 flex flex-wrap items-center gap-3`}>
+          <div role="tablist" aria-label="State" className="inline-flex border border-border bg-background p-0.5 gap-0.5">
             {STATES.map(([id, label]) => (
               <button
                 key={id}
                 role="tab"
                 aria-selected={state === id}
                 onClick={() => setState(id)}
-                className={`rounded-md border px-3 py-1.5 font-mono text-xs uppercase ${state === id ? "bg-muted text-foreground" : "text-muted-foreground hover:bg-muted"}`}
+                className={`px-3 py-1.5 font-mono text-xs uppercase transition-colors ${state === id ? "bg-foreground text-background font-medium" : "text-muted-foreground hover:text-foreground hover:bg-muted/50"}`}
               >
                 {label}
               </button>
@@ -139,19 +155,23 @@ export default function InboxPage() {
           </select>
         </div>
 
-        {loading ? (
-          <div className="space-y-2">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-14 w-full" />)}</div>
+        {loading && !items.length ? (
+          <div className="space-y-2">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-16 w-full rounded-none" />)}</div>
         ) : error ? (
-          <p role="alert" className="font-mono text-sm text-destructive">{error}</p>
+          <p role="alert" className={alertBannerClass}>{error}</p>
         ) : items.length === 0 ? (
-          <p className="font-mono text-sm text-muted-foreground">Nothing here.</p>
+          <div className={`${cardSurfaceClass} p-10 text-center space-y-2`}>
+            <CheckCircle2 className="h-5 w-5 text-(--positive) mx-auto" aria-hidden />
+            <p className="text-sm font-medium text-foreground">All caught up</p>
+            <p className="font-mono text-xs text-muted-foreground">No items match the current inbox filters.</p>
+          </div>
         ) : (
-          <ul className="divide-y rounded-md border">
+          <ul className={`${cardSurfaceClass} divide-y divide-border ${loading ? "opacity-65 transition-opacity" : ""}`}>
             {items.map((item) => {
               const agent = getAgent(item.workflowId);
               const isOpen = expanded === item._id;
               return (
-                <li key={item._id} className="space-y-3 p-3">
+                <li key={item._id} className="space-y-3 p-4 hover:bg-muted/20 transition-colors">
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <button
                       type="button"
@@ -161,32 +181,32 @@ export default function InboxPage() {
                     >
                       <span aria-label={`Severity ${item.severity}`} className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${SEVERITY_DOT[item.severity] ?? SEVERITY_DOT.info}`} />
                       <span className="min-w-0">
-                        <span className="block truncate font-mono text-sm text-foreground">{item.what}</span>
-                        <span className="block font-mono text-[11px] uppercase text-muted-foreground">
+                        <span className="block truncate text-sm font-medium text-foreground">{item.what}</span>
+                        <span className="block mt-0.5 font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
                           {item.module} · {KINDS.find(([k]) => k === item.kind)?.[1] ?? item.kind} · {agent?.label ?? item.workflowId}
                           {item.subject?.label ? ` · ${item.subject.label}` : ""}
                         </span>
                       </span>
                     </button>
                     <div className="flex items-center gap-3 font-mono text-xs text-muted-foreground">
-                      {typeof item.amountMinor === "number" && <span className="tabular-nums text-foreground">{money(item.amountMinor)}</span>}
+                      {typeof item.amountMinor === "number" && <span className="tabular-nums text-foreground font-medium">{money(item.amountMinor)}</span>}
                       {item.due && <span>Due {dayLabel(businessDate(item.due))}</span>}
                       <span>{dayLabel(businessDate(item.createdAt))}</span>
                     </div>
                   </div>
                   {isOpen && (
-                    <div className="space-y-2 pl-5">
+                    <div className="space-y-3 pl-5 pt-1">
                       {item.proposal ? (
                         <ProposalCard proposal={item.proposal} onDecided={(p) => p.status !== "proposed" && setItems((l) => l.filter((i) => i._id !== item._id))} />
                       ) : (
-                        <p className="font-mono text-sm text-muted-foreground">{item.why}</p>
+                        <p className="text-sm text-muted-foreground">{item.why}</p>
                       )}
                       <div className="flex flex-wrap gap-2">
-                        {state !== "done" && <Button size="sm" variant="outline" onClick={() => act(item._id, { op: "snooze", until: tomorrow() })}>Snooze 1 day</Button>}
-                        {!item.proposal && state !== "done" && <Button size="sm" variant="outline" onClick={() => act(item._id, { op: "done" })}>Mark done</Button>}
-                        {!item.proposal && state !== "open" && <Button size="sm" variant="ghost" onClick={() => act(item._id, { op: "reopen" })}>Reopen</Button>}
+                        {state !== "done" && <Button size="sm" variant="outline" className="rounded-none font-mono text-xs" onClick={() => act(item._id, { op: "snooze", until: tomorrow() })}>Snooze 1 day</Button>}
+                        {!item.proposal && state !== "done" && <Button size="sm" variant="outline" className="rounded-none font-mono text-xs" onClick={() => act(item._id, { op: "done" })}>Mark done</Button>}
+                        {!item.proposal && state !== "open" && <Button size="sm" variant="ghost" className="rounded-none font-mono text-xs" onClick={() => act(item._id, { op: "reopen" })}>Reopen</Button>}
                       </div>
-                      {rowError[item._id] && <p role="alert" className="font-mono text-sm text-destructive">{rowError[item._id]}</p>}
+                      {rowError[item._id] && <p role="alert" className={alertBannerClass}>{rowError[item._id]}</p>}
                     </div>
                   )}
                 </li>

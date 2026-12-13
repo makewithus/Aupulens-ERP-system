@@ -406,7 +406,7 @@ function buildCF(placements: Placement[], data: ColumnData[], columnIds: string[
       })
       .filter((r) => nonZero(r.values));
   };
-  const classLabel = (cls: AccountClassId) => getAccountClass(cls).label;
+  const classLabel = (cls: AccountClassId) => getAccountClass(cls)?.label ?? String(cls);
   const noncash = byClass("OPERATING_NONCASH", (c) => `Movement in ${classLabel(c).toLowerCase()}`, "noncash");
   const wc = byClass("OPERATING_WC", (c, el) => (el === "ASSET" ? `(Increase)/decrease in ${classLabel(c).toLowerCase()}` : `Increase/(decrease) in ${classLabel(c).toLowerCase()}`), "wc");
   const investing = byClass("INVESTING", (c) => `Net (purchase)/sale of ${classLabel(c).toLowerCase()}`, "investing");

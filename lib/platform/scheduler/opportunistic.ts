@@ -19,6 +19,12 @@ let lastCheckAt = 0;
 let checkInFlight = false;
 
 export function maybeTriggerOpportunisticRun(): void {
+  if (
+    process.env.NODE_ENV === "development" ||
+    process.env.DISABLE_OPPORTUNISTIC_SCHEDULER === "1"
+  ) {
+    return;
+  }
   const now = Date.now();
   if (checkInFlight || now - lastCheckAt < CHECK_INTERVAL_MS) return;
   lastCheckAt = now;

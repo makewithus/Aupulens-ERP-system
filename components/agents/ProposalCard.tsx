@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
-import { money } from "@/components/finance/statements/shared";
+import { alertBannerClass, cardSurfaceClass, money } from "@/components/finance/statements/shared";
 import { getAgent, PROPOSAL_KIND_LABELS, type ProposalKind } from "@/lib/agents/registry";
 
 /**
@@ -73,21 +73,21 @@ export function ProposalCard({ proposal, onDecided }: { proposal: ProposalView; 
   }
 
   return (
-    <section aria-label="Agent proposal" className="space-y-3 rounded-md border bg-card p-4">
+    <section aria-label="Agent proposal" className={`${cardSurfaceClass} space-y-3 p-4 sm:p-5 font-sans`}>
       <header className="flex flex-wrap items-baseline justify-between gap-2">
-        <h3 className="font-sans text-lg font-normal tracking-[-0.05em]">{current.preview?.summary ?? "Proposal"}</h3>
-        <span className="font-mono text-[11px] uppercase text-muted-foreground">
+        <h3 className="font-sans text-lg font-normal tracking-[-0.04em] text-foreground">{current.preview?.summary ?? "Proposal"}</h3>
+        <span className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
           {agent?.label ?? current.agentId ?? "Agent"} · {PROPOSAL_KIND_LABELS[current.actionType as ProposalKind] ?? current.actionType} · {STATUS_LABEL[current.status] ?? current.status}
         </span>
       </header>
-      {current.preview?.reason && <p className="font-mono text-sm text-muted-foreground">{current.preview.reason}</p>}
+      {current.preview?.reason && <p className="text-sm text-muted-foreground">{current.preview.reason}</p>}
       {typeof current.confidence === "number" && (
         <p className="font-mono text-xs text-muted-foreground">Confidence {Math.round(current.confidence * 100)} / 100</p>
       )}
       {(current.preview?.evidence?.length ?? 0) > 0 && (
         <div>
-          <h4 className="font-mono text-[11px] uppercase text-muted-foreground">Evidence</h4>
-          <ul className="list-disc pl-5 font-mono text-sm">
+          <h4 className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">Evidence</h4>
+          <ul className="mt-1 list-disc pl-5 text-sm space-y-0.5">
             {current.preview.evidence!.map((e, i) => (
               <li key={i}>{e.ref ? <a className="underline underline-offset-2" href={e.ref}>{e.label}</a> : e.label}</li>
             ))}
@@ -96,15 +96,15 @@ export function ProposalCard({ proposal, onDecided }: { proposal: ProposalView; 
       )}
       {posting.length > 0 && (
         <div>
-          <h4 className="font-mono text-[11px] uppercase text-muted-foreground">Posting preview</h4>
-          <table className="w-full font-mono text-sm">
-            <thead><tr className="text-left text-xs text-muted-foreground"><th className="py-1">Account</th><th className="text-right">Debit</th><th className="text-right">Credit</th></tr></thead>
+          <h4 className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">Posting preview</h4>
+          <table className="mt-1 w-full text-sm">
+            <thead><tr className="text-left font-mono text-[11px] uppercase tracking-wider text-muted-foreground"><th className="py-1.5 font-normal">Account</th><th className="text-right font-normal">Debit</th><th className="text-right font-normal">Credit</th></tr></thead>
             <tbody>
               {posting.map((l, i) => (
-                <tr key={i} className="border-t">
-                  <td className="py-1">{l.account}</td>
-                  <td className="text-right tabular-nums">{l.debitMinor ? money(l.debitMinor) : ""}</td>
-                  <td className="text-right tabular-nums">{l.creditMinor ? money(l.creditMinor) : ""}</td>
+                <tr key={i} className="border-t border-border/60">
+                  <td className="py-1.5">{l.account}</td>
+                  <td className="text-right font-mono tabular-nums">{l.debitMinor ? money(l.debitMinor) : ""}</td>
+                  <td className="text-right font-mono tabular-nums">{l.creditMinor ? money(l.creditMinor) : ""}</td>
                 </tr>
               ))}
             </tbody>
@@ -113,23 +113,23 @@ export function ProposalCard({ proposal, onDecided }: { proposal: ProposalView; 
       )}
       {editing && (
         <label className="block">
-          <span className="font-mono text-[11px] uppercase text-muted-foreground">Edit values</span>
+          <span className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">Edit values</span>
           <textarea
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             rows={8}
             spellCheck={false}
-            className="mt-1 w-full rounded-md border bg-background p-2 font-mono text-xs"
+            className="mt-1 w-full rounded-none border border-border bg-background p-2.5 font-mono text-xs"
           />
         </label>
       )}
-      {error && <p role="alert" className="font-mono text-sm text-destructive">{error}</p>}
+      {error && <p role="alert" className={alertBannerClass}>{error}</p>}
       {current.resultRef && current.status === "executed" && <p className="font-mono text-xs text-muted-foreground">Done: {current.resultRef}</p>}
       {open && (
-        <div className="flex flex-wrap gap-2">
-          <Button size="sm" disabled={busy} onClick={() => decide("approve")}>{editing ? "Approve with edits" : "Approve"}</Button>
-          <Button size="sm" variant="outline" disabled={busy} onClick={() => setEditing((v) => !v)}>{editing ? "Cancel edit" : "Edit"}</Button>
-          <Button size="sm" variant="ghost" disabled={busy} onClick={() => decide("reject")}>Reject</Button>
+        <div className="flex flex-wrap gap-2 pt-1">
+          <Button size="sm" className="rounded-none font-mono text-xs" disabled={busy} onClick={() => decide("approve")}>{editing ? "Approve with edits" : "Approve"}</Button>
+          <Button size="sm" variant="outline" className="rounded-none font-mono text-xs" disabled={busy} onClick={() => setEditing((v) => !v)}>{editing ? "Cancel edit" : "Edit"}</Button>
+          <Button size="sm" variant="ghost" className="rounded-none font-mono text-xs" disabled={busy} onClick={() => decide("reject")}>Reject</Button>
         </div>
       )}
     </section>

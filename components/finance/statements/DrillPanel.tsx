@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ChevronRight, Download } from "lucide-react";
-import { dayLabel, drCr, money, selectClass } from "./shared";
+import { dayLabel, drCr, money, selectClass, warningBannerClass, cardSurfaceClass } from "./shared";
 
 /**
  * ACC-14 side-panel drill (PRD §66.5): L1 accounts → L2 ledger lines → L3 journal → L4 source, with a breadcrumb back.
@@ -27,7 +27,7 @@ export function DrillPanel({ start, onClose, onStale }: { start: DrillLevel | nu
 
   return (
     <Sheet open={Boolean(start)} onOpenChange={(open) => !open && onClose()}>
-      <SheetContent side="right" className="w-full sm:max-w-3xl overflow-y-auto">
+      <SheetContent side="right" className="w-full sm:max-w-3xl overflow-y-auto font-sans">
         <SheetHeader>
           <SheetTitle>{level?.title ?? "Drill"}</SheetTitle>
           <SheetDescription asChild>
@@ -87,20 +87,24 @@ function Status({ loading, error }: { loading: boolean; error: string | null }) 
 
 function ExportLink({ href }: { href: string }) {
   return (
-    <Button asChild variant="outline" size="sm">
+    <Button asChild variant="outline" size="sm" className="rounded-none font-mono text-xs">
       <a href={href} download>
-        <Download className="mr-1 h-4 w-4" aria-hidden /> Export xlsx
+        <Download className="mr-1.5 h-3.5 w-3.5" aria-hidden /> Export xlsx
       </a>
     </Button>
   );
 }
 
 function TieBadge({ ok }: { ok: boolean }) {
-  return <Badge variant={ok ? "secondary" : "destructive"}>{ok ? "Ties to the cell" : "Does not tie: report this"}</Badge>;
+  return (
+    <Badge variant={ok ? "secondary" : "destructive"} className="rounded-none font-mono text-[11px]">
+      {ok ? "Ties to cell" : "Does not tie"}
+    </Badge>
+  );
 }
 
-const num = "px-2 py-1.5 text-right tabular-nums whitespace-nowrap";
-const th = "px-2 py-1.5 text-left font-medium text-muted-foreground";
+const num = "px-2.5 py-2 text-right font-mono text-xs tabular-nums whitespace-nowrap";
+const th = "px-2.5 py-2 text-left font-mono text-[11px] uppercase tracking-wider text-muted-foreground";
 
 function AccountsLevel({ level, push, onStale }: { level: Extract<DrillLevel, { kind: "accounts" }>; push: (l: DrillLevel) => void; onStale?: () => void }) {
   const q = new URLSearchParams({ cellKey: level.cellKey, level: "accounts" });
@@ -109,9 +113,9 @@ function AccountsLevel({ level, push, onStale }: { level: Extract<DrillLevel, { 
   return (
     <div className="space-y-4">
       {data.stale && (
-        <p role="status" className="rounded-md border border-amber-300 bg-amber-50 p-2 text-sm text-amber-900">
+        <p role="status" className={warningBannerClass}>
           The ledger changed after this statement was loaded; these are current figures.{" "}
-          {onStale && <button type="button" className="underline" onClick={onStale}>Refresh the statement</button>}
+          {onStale && <button type="button" className="underline ml-1" onClick={onStale}>Refresh the statement</button>}
         </p>
       )}
       <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
@@ -358,9 +362,9 @@ function SourceLevel({ level }: { level: Extract<DrillLevel, { kind: "source" }>
 
 function Stat({ label, value }: { label: string; value: string }) {
   return (
-    <div className="rounded-md border p-2">
-      <div className="text-xs text-muted-foreground">{label}</div>
-      <div className="tabular-nums">{value}</div>
+    <div className={`${cardSurfaceClass} p-3`}>
+      <div className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">{label}</div>
+      <div className="mt-1 font-mono text-base tabular-nums text-foreground">{value}</div>
     </div>
   );
 }
