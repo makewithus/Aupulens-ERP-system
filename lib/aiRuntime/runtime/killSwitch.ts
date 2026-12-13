@@ -16,3 +16,16 @@ export async function isWorkflowEnabled(tenantId: string, workflowId: string): P
   const policy = await AiWorkflowPolicy.findOne({ tenantId, workflowId }).lean();
   return policy?.killSwitchEnabled ?? false;
 }
+
+/**
+ * PLT-14 kill switch (CM03 p. 18, guardrail 5): `enabled: false` on the tenant row (`tenant`),
+ * the module row (`module:<m>`) or the agent row (`<agentId>`) stops new agent runs. A missing
+ * row or field means enabled. Separate from `killSwitchEnabled` above, which gates autonomy.
+ */
+export async function disabledAgentScope(tenantId: string, agentId: string, module: string): Promise<string | null> {
+  await connectDB();
+  const row = await AiWorkflowPolicy.findOne({ tenantId, workflowId: { $in: ["tenant", `module:${module}`, agentId] }, enabled: false })
+    .select("workflowId")
+    .lean<{ workflowId: string } | null>();
+  return row?.workflowId ?? null;
+}

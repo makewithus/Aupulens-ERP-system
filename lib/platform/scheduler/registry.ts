@@ -498,6 +498,22 @@ export const JOB_REGISTRY: JobDefinition[] = [
       return runReembedJob({ budgetMs: 50_000 });
     },
   },
+  {
+    // PLT-14 (D42): repeated agent decisions (>= 20, no reversals) become proposed P5 rules for an admin to approve.
+    jobId: "agent-rule-miner",
+    description: "Propose deterministic P5 workflow rules from agent decisions repeated at least 20 times with no undo or rejection.",
+    owner: "ai",
+    scheduleLabel: "daily at 01:00 UTC",
+    intervalMinutes: 24 * 60,
+    handler: async () => {
+      await connectDB();
+      const { mineRules } = await import("@/lib/agents/ruleMiner");
+      const orgs = await Organization.find({ isActive: true }, "subdomain").lean();
+      let proposed = 0;
+      for (const org of orgs) proposed += (await mineRules((org as { subdomain: string }).subdomain)).proposed.length;
+      return { tenants: orgs.length, proposed };
+    },
+  },
 ];
 
 export function getJobDefinition(jobId: string): JobDefinition | undefined {

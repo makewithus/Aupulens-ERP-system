@@ -31,6 +31,35 @@ export interface IAiWorkflowPolicy extends Document {
    *  CONTROLLED_AUTONOMOUS. Nothing else this batch is affected by this flag — it is
    *  narrowly scoped to schedule postings, not a general autonomy override. */
   autoPostSchedules: boolean;
+  /** PLT-14 (CM03 pp. 16-20, D42). Rows: `tenant`, `module:<m>`, `<agentId>`, `<agentId>:<docType>:<action>`. */
+  enabled?: boolean;
+  agentId?: string;
+  docType?: string;
+  action?: string;
+  mode?: "rule" | "agent_auto" | "agent_checkpoint";
+  checkpoint?: "always" | "first_time" | "never";
+  firstTimeApprovals?: number;
+  valueCapMinor?: number;
+  minConfidence?: number;
+  accountableOwnerId?: string;
+  accountableOwnerRole?: string;
+  changedBy?: string;
+  changedAt?: Date;
+  policyVersion?: number;
+  /** Clean approvals per first-time key (`kind`, `party:<id>`, `item:<id>`...). */
+  trust?: Record<string, number>;
+  maxAppliedMinor?: number;
+  lastApproved?: { model?: string; promptVersion?: string; policyVersion?: number };
+  /** Tenant row: single-action cap (default 5 lakh) and price/credit/write-off tolerance (paise). */
+  hardValueCapMinor?: number;
+  toleranceMinor?: number;
+  /** Agent row: circuit breaker. */
+  paused?: boolean;
+  pausedReason?: string;
+  pausedAt?: Date;
+  dailyActionBudget?: number;
+  dailyTokenBudget?: number;
+  stats?: { day: string; actions: number; undos: number; errors: number };
   createdAt: Date;
   updatedAt: Date;
 }
@@ -49,6 +78,31 @@ const AiWorkflowPolicySchema: Schema<IAiWorkflowPolicy> = new Schema(
     materialityThreshold: { type: Number },
     historicalStabilityThreshold: { type: Number, default: 0.9, min: 0, max: 1 },
     autoPostSchedules: { type: Boolean, default: false },
+    enabled: { type: Boolean },
+    agentId: String,
+    docType: String,
+    action: String,
+    mode: { type: String, enum: ["rule", "agent_auto", "agent_checkpoint"] },
+    checkpoint: { type: String, enum: ["always", "first_time", "never"] },
+    firstTimeApprovals: { type: Number, min: 1 },
+    valueCapMinor: { type: Number, min: 0 },
+    minConfidence: { type: Number, min: 0, max: 1 },
+    accountableOwnerId: String,
+    accountableOwnerRole: String,
+    changedBy: String,
+    changedAt: Date,
+    policyVersion: { type: Number },
+    trust: { type: Schema.Types.Mixed },
+    maxAppliedMinor: Number,
+    lastApproved: { type: Schema.Types.Mixed },
+    hardValueCapMinor: { type: Number, min: 0 },
+    toleranceMinor: { type: Number, min: 0 },
+    paused: Boolean,
+    pausedReason: String,
+    pausedAt: Date,
+    dailyActionBudget: { type: Number, min: 0 },
+    dailyTokenBudget: { type: Number, min: 0 },
+    stats: { type: Schema.Types.Mixed },
   },
   { timestamps: true },
 );

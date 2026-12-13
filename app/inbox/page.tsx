@@ -27,7 +27,7 @@ const SIDEBAR: Record<string, any> = {
   manufacturing: manufacturingSidebarConfig, hr: hrSidebarConfig, crm: crmSidebarConfig, project: projectsSidebarConfig,
 };
 const MODULES = ["finance", "sales", "inventory", "procurement", "manufacturing", "hr", "crm", "projects", "logistics", "platform"];
-const KINDS: Array<[string, string]> = [["proposal", "Proposals"], ["exception", "Exceptions"], ["approval", "Approvals"], ["sla_breach", "SLA breaches"], ["anomaly", "Anomalies"]];
+const KINDS: Array<[string, string]> = [["proposal", "Checkpoints"], ["exception", "Exceptions"], ["approval", "Approvals"], ["sla_breach", "SLA breaches"], ["anomaly", "Anomalies"]];
 const STATES: Array<[string, string]> = [["open", "Open"], ["snoozed", "Snoozed"], ["done", "Done"]];
 // Meaning colours from the brand palette: red = critical, yellow = warning, blue = information.
 const SEVERITY_DOT: Record<string, string> = { critical: "bg-[#F56868]", warn: "bg-[#F1DF38]", info: "bg-[#6CADF5]" };
@@ -63,11 +63,15 @@ export default function InboxPage() {
     setLoading(true);
     setError(null);
     try {
-      const qs = new URLSearchParams({ state, ...(module ? { module } : {}), ...(kind ? { kind } : {}) });
-      const res = await fetch(`/api/v2/attention?${qs}`);
+      // PLT-14 Today queue: checkpoints come ranked by value, then due date.
+      const checkpoints = kind === "proposal";
+      const qs = checkpoints
+        ? new URLSearchParams({ status: state === "open" ? "pending" : state, ...(module ? { module } : {}) })
+        : new URLSearchParams({ state, ...(module ? { module } : {}), ...(kind ? { kind } : {}) });
+      const res = await fetch(checkpoints ? `/api/v2/checkpoints?${qs}` : `/api/v2/attention?${qs}`);
       const body = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(body.error ?? `Request failed (${res.status})`);
-      setItems(body.items ?? []);
+      setItems((checkpoints ? body.checkpoints : body.items) ?? []);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not load the inbox.");
     } finally {

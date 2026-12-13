@@ -112,6 +112,8 @@ export interface TransitionDef {
   roles?: readonly string[];
   sod?: SodRule;
   requireReason?: boolean;
+  /** PLT-14: an agent always stops for a person here; no AI policy can lower it. */
+  checkpoint?: "always";
   periodCheck?: PeriodCheckConfig;
   guard?: (ctx: TransitionContext) => Promise<void> | void;
   /** Runs inside the transition transaction; may return additional `$set` fields to persist atomically. */
@@ -153,6 +155,11 @@ export interface CreateDocumentInput {
   actor: KernelActor;
   idempotencyKey?: string;
   proposalId?: string;
+  /** PLT-14: run inside the caller's transaction (applyAsAgent's preview check). */
+  session?: ClientSession | null;
+  afterCommit?: Array<() => Promise<void> | void>;
+  /** PLT-14: extra doc_audits fields (`agent`, `undoOf`, `reasonCode`). */
+  auditExtra?: Record<string, unknown>;
 }
 
 export interface PatchDocumentInput {
@@ -177,6 +184,8 @@ export interface TransitionDocumentInput {
   proposalId?: string;
   /** Internal flag for legacy module routes whose existing EVT-02..07 outbox contracts emit only the module key. */
   skipDocTransitionEvent?: boolean;
+  /** PLT-14: extra doc_audits fields (`agent`, `undoOf`, `reasonCode`). */
+  auditExtra?: Record<string, unknown>;
   session?: ClientSession | null;
   afterCommit?: Array<() => Promise<void> | void>;
 }

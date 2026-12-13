@@ -11,6 +11,8 @@ import { upsertItem } from "@/lib/masters/itemService";
 import { enqueueBusinessEvent } from "@/lib/events/outbox";
 import { moduleRoles } from "@/lib/ai/commandAccess";
 import { getAgent, type ProposalKind } from "./registry";
+import { disabledAgentScope } from "@/lib/aiRuntime/runtime/killSwitch";
+import { effectsOf, recordOutcome, sameEffects, type Effects } from "./checkpoint";
 
 /**
  * PLT-10 (Cross-module 03 pp. 12-15, D39a/c): agents raise proposals (AiActionProposal) and
@@ -107,6 +109,8 @@ export async function propose(input: ProposeInput) {
   if (!agent.kinds.includes(input.kind)) throw new AgentError("KIND_NOT_ALLOWED", 422, `${agent.id} may not propose ${input.kind}.`);
   validateParams(input.kind, input.params);
   str(input.preview?.summary, "preview.summary");
+  const off = await disabledAgentScope(input.tenantId, agent.id, agent.module);
+  if (off) throw new AgentError("AGENT_DISABLED", 423, `Agent runs are switched off (${off}).`);
 
   return runFinancialTransaction(async (tx) => {
     const session = tx?.session ?? undefined;
@@ -177,17 +181,22 @@ export async function raiseAttention(input: {
 
 // ── Decide ────────────────────────────────────────────────────────────────────
 
-async function execute(p: IAiActionProposal, actor: KernelActor): Promise<string | undefined> {
+type KernelTx = { session: mongoose.ClientSession | null; afterCommit: Array<() => Promise<void> | void> };
+
+async function execute(p: IAiActionProposal, actor: KernelActor, tx?: KernelTx, auditExtra?: Record<string, unknown>, onAudit?: (a: any) => void): Promise<string | undefined> {
   const params = p.params as Record<string, any>;
   const id = String(p._id);
   const key = `proposal:${id}`;
   switch (p.actionType as ProposalKind) {
     case "create_doc": {
-      const { doc } = await createDocument({ tenantId: p.tenantId, docType: params.docType, data: params.data, actor, idempotencyKey: key, proposalId: id });
+      const { doc, audit } = await createDocument({ tenantId: p.tenantId, docType: params.docType, data: params.data, actor, idempotencyKey: key, proposalId: id, ...tx, auditExtra });
+      onAudit?.(audit);
       return `${params.docType}:${String((doc as { _id?: unknown })?._id ?? "")}`;
     }
     case "transition":
-      await transition({ tenantId: p.tenantId, docType: params.docType, docId: params.docId, action: params.action, payload: params.payload, actor, idempotencyKey: key, proposalId: id, reason: `Approved proposal from ${p.agentId}` });
+      // Not `onAudit?.(await …)`: optional call would skip the transition itself when onAudit is unset.
+      const { audit } = await transition({ tenantId: p.tenantId, docType: params.docType, docId: params.docId, action: params.action, payload: params.payload, actor, idempotencyKey: key, proposalId: id, reason: `Approved proposal from ${p.agentId}`, ...tx, auditExtra });
+      onAudit?.(audit);
       return `${params.docType}:${params.docId}`;
     case "schedule":
       await patchDocument({ tenantId: p.tenantId, docType: params.docType, docId: params.docId, patch: params.fields, actor });
@@ -230,6 +239,8 @@ async function execute(p: IAiActionProposal, actor: KernelActor): Promise<string
 
 export async function decideProposal(input: {
   tenantId: string; proposalId: string; decision: "approve" | "reject"; actor: KernelActor; edits?: Record<string, unknown>;
+  /** PLT-14 apply key: a repeated apply with the same key returns the executed proposal. */
+  applyKey?: string;
 }) {
   if (!mongoose.isValidObjectId(input.proposalId)) throw new AgentError("NOT_FOUND", 404, "Proposal not found.");
   const existing = await AiActionProposal.findOne({ _id: input.proposalId, tenantId: input.tenantId }).lean<IAiActionProposal | null>();
@@ -243,22 +254,52 @@ export async function decideProposal(input: {
   // Claim atomically: a proposal is decided once, and never after it expires.
   const claimed = await AiActionProposal.findOneAndUpdate(
     { _id: existing._id, tenantId: input.tenantId, status: AI_ACTION_STATUS.PROPOSED, expiresAt: { $gt: new Date() } },
-    { $set: { status: input.decision === "approve" ? AI_ACTION_STATUS.CONFIRMED : AI_ACTION_STATUS.REJECTED, params, decidedBy, decidedAt: new Date() }, $unset: { lastError: 1 } },
+    { $set: { status: input.decision === "approve" ? AI_ACTION_STATUS.CONFIRMED : AI_ACTION_STATUS.REJECTED, params, decidedBy, decidedAt: new Date(), ...(input.applyKey ? { applyKey: input.applyKey } : {}) }, $unset: { lastError: 1 } },
     { new: true },
   );
-  if (!claimed) throw new AgentError("ALREADY_DECIDED", 409, "This proposal was already decided or has expired.");
+  if (!claimed) {
+    const now = await AiActionProposal.findOne({ _id: existing._id, tenantId: input.tenantId }).lean<IAiActionProposal | null>();
+    if (input.applyKey && now?.status === AI_ACTION_STATUS.EXECUTED && now.applyKey === input.applyKey) return { proposal: now, replayed: true };
+    throw new AgentError("ALREADY_DECIDED", 409, "This proposal was already decided or has expired.");
+  }
+
+  // PLT-14 checkpoint: an agent action that stopped for a person (applyAsAgent).
+  const autonomy = (claimed.preview as Record<string, any>)?.autonomy as
+    | { docType: string; action: string; policyVersion?: number; agentAudit: Record<string, any> }
+    | undefined;
+  const edited = Boolean(input.edits && Object.keys(input.edits).length > 0);
+  const outcome = (o: "approved" | "edited" | "rejected") =>
+    autonomy && recordOutcome({
+      tenantId: input.tenantId, agentId: String(claimed.agentId), docType: autonomy.docType, action: autonomy.action,
+      trustKeys: autonomy.agentAudit.trustKeys ?? ["kind"], outcome: o, amountMinor: autonomy.agentAudit.amountMinor,
+      run: { model: autonomy.agentAudit.model, promptVersion: autonomy.agentAudit.promptVersion }, policyVersion: autonomy.policyVersion,
+    });
 
   const closeItem = (status: string) =>
     AiAttentionItem.updateMany({ tenantId: input.tenantId, proposalId: claimed._id }, { $set: { state: "done", status, resolvedAt: new Date() } });
 
   if (input.decision === "reject") {
+    await outcome("rejected");
     await closeItem(AI_ATTENTION_STATUS.DISMISSED);
     return { proposal: claimed.toObject() };
   }
 
   let resultRef: string | undefined;
   try {
-    resultRef = await execute(claimed, input.actor);
+    if (autonomy && (claimed.actionType === "create_doc" || claimed.actionType === "transition")) {
+      // SoD, the preview check and the kernel call in one transaction (p. 19): a mismatch writes nothing.
+      const expected = (claimed.preview as Record<string, any>).effects as Effects | undefined;
+      resultRef = await runFinancialTransaction(async (tx) => {
+        let audit: any;
+        const ref = await execute(claimed, input.actor, { session: tx?.session ?? null, afterCommit: tx?.afterCommit ?? [] }, { agent: { ...autonomy.agentAudit, autonomous: false } }, (a) => { audit = a; });
+        if (expected && audit && !sameEffects(expected, effectsOf(autonomy.docType, audit), edited)) {
+          throw new AgentError("PREVIEW_MISMATCH", 409, "The real effects differ from the preview; nothing was written.");
+        }
+        return ref;
+      });
+    } else {
+      resultRef = await execute(claimed, input.actor);
+    }
   } catch (err) {
     // Release the claim so the person can fix the cause (or edit) and approve again; the idempotency key prevents a double write.
     await AiActionProposal.updateOne({ _id: claimed._id, status: AI_ACTION_STATUS.CONFIRMED }, { $set: { status: AI_ACTION_STATUS.PROPOSED, lastError: String((err as Error)?.message ?? err).slice(0, 500) }, $unset: { decidedBy: 1, decidedAt: 1 } });
@@ -269,6 +310,7 @@ export async function decideProposal(input: {
     { $set: { status: AI_ACTION_STATUS.EXECUTED, executedAt: new Date(), resultRef } },
     { new: true },
   ).lean();
+  await outcome(edited ? "edited" : "approved");
   await closeItem(AI_ATTENTION_STATUS.RESOLVED);
   return { proposal: done };
 }

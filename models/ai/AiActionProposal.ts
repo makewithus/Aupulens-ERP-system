@@ -19,6 +19,8 @@ export interface IAiActionProposal extends Document {
   decidedBy?: { id: string; name?: string };
   decidedAt?: Date;
   lastError?: string;
+  /** PLT-14: key of the apply request, so a repeated apply returns the same result. */
+  applyKey?: string;
   actionType: AiActionType;
   params: Record<string, unknown>;
   preview: Record<string, unknown>;
@@ -41,6 +43,7 @@ const AiActionProposalSchema: Schema<IAiActionProposal> = new Schema(
     decidedBy: { type: new Schema({ id: String, name: String }, { _id: false }), default: undefined },
     decidedAt: { type: Date },
     lastError: { type: String },
+    applyKey: { type: String },
     actionType: { type: String, enum: AI_ACTION_TYPE_VALUES, required: true },
     params: { type: Schema.Types.Mixed, default: {} },
     preview: { type: Schema.Types.Mixed, default: {} },

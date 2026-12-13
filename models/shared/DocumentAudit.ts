@@ -27,6 +27,24 @@ export interface IDocumentAudit extends Document {
   idempotencyKey?: string;
   eventIds: mongoose.Types.ObjectId[];
   changedFields: string[];
+  /** PLT-14: set when an agent's action wrote this row (autonomous or approved at a checkpoint). */
+  agent?: {
+    agentId: string;
+    autonomous: boolean;
+    accountableOwnerId: string;
+    agentRunId?: string;
+    provider?: string;
+    model?: string;
+    promptVersion?: string;
+    amountMinor?: number;
+    trustKeys?: string[];
+    undo?: { action: string; args?: Record<string, unknown> };
+    decision?: { key: string; trigger: string; when?: unknown };
+    preview?: Record<string, unknown>;
+  };
+  /** PLT-14: this row undid the autonomous action recorded in `undoOf`. */
+  undoOf?: mongoose.Types.ObjectId;
+  reasonCode?: string;
   createdAt: Date;
 }
 
@@ -55,6 +73,9 @@ const DocumentAuditSchema = new Schema<IDocumentAudit>(
     idempotencyKey: { type: String },
     eventIds: { type: [Schema.Types.ObjectId], default: [] },
     changedFields: { type: [String], default: [] },
+    agent: { type: Schema.Types.Mixed },
+    undoOf: { type: Schema.Types.ObjectId },
+    reasonCode: { type: String },
   },
   {
     collection: "doc_audits",
@@ -64,6 +85,8 @@ const DocumentAuditSchema = new Schema<IDocumentAudit>(
 
 DocumentAuditSchema.index({ tenantId: 1, docType: 1, docId: 1, createdAt: 1 });
 DocumentAuditSchema.index({ tenantId: 1, docType: 1, docId: 1, action: 1, createdAt: 1 });
+DocumentAuditSchema.index({ tenantId: 1, "agent.agentId": 1, createdAt: -1 }, { partialFilterExpression: { "agent.agentId": { $exists: true } } });
+DocumentAuditSchema.index({ tenantId: 1, undoOf: 1 }, { unique: true, partialFilterExpression: { undoOf: { $exists: true } } });
 
 for (const hook of ["updateOne", "updateMany", "findOneAndUpdate", "deleteOne", "deleteMany", "findOneAndDelete"] as const) {
   DocumentAuditSchema.pre(hook, function () {

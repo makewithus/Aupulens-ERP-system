@@ -27,7 +27,7 @@ export interface AgentDef {
 }
 
 const a = (d: Omit<AgentDef, "evalSet">): AgentDef => ({ ...d, evalSet: `EVAL-${d.id}` });
-// Ceilings that allow any automatic action map to "execute"; PLT-14 adds the checkpoints that gate it.
+// Ceilings that allow any automatic action map to "execute"; PLT-14 checkpoints gate it. ap-clerk: AUTO (D42, p. 17 example: bills from a known vendor).
 const SUGGEST: AiAutonomyLevel = "recommend";
 const AUTO: AiAutonomyLevel = "execute";
 
@@ -40,7 +40,7 @@ export const AGENTS: readonly AgentDef[] = [
   a({ id: "demand-planner", label: "Demand planner", module: "inventory", listensTo: ["nightly", "inventory.move.done"], proposes: "Reorder transfers and purchase requisitions from forecast + min/max", kinds: ["create_doc"], ceiling: "Auto under ₹50,000 a line", defaultAutonomy: AUTO, tier: "fast" }),
   a({ id: "inventory-valuer", label: "Inventory valuer", module: "inventory", listensTo: ["inventory.*.validated"], proposes: "Landed cost allocation, revaluation, slow-mover write-down", kinds: ["create_doc"], ceiling: "Suggest (finance guide)", defaultAutonomy: SUGGEST, tier: "fast" }),
   a({ id: "buyer", label: "Buyer", module: "procurement", listensTo: ["purchase.requisition.approved", "purchase.rfq.replied"], proposes: "PO to best supplier by price, OTIF score, lead time", kinds: ["create_doc"], ceiling: "Suggest; auto for repeat items under policy", defaultAutonomy: AUTO, tier: "fast" }),
-  a({ id: "ap-clerk", label: "AP clerk", module: "procurement", listensTo: ["purchase.bill.received"], proposes: "Bill coding and 3-way match (finance guide)", kinds: ["create_doc", "transition"], ceiling: "Finance guide", defaultAutonomy: SUGGEST, tier: "reason" }),
+  a({ id: "ap-clerk", label: "AP clerk", module: "procurement", listensTo: ["purchase.bill.received"], proposes: "Bill coding and 3-way match (finance guide)", kinds: ["create_doc", "transition"], ceiling: "Finance guide", defaultAutonomy: AUTO, tier: "reason" }),
   a({ id: "production-planner", label: "Production planner", module: "manufacturing", listensTo: ["sales.order.confirmed", "nightly"], proposes: "MRP: MOs, sequence on work centres, sub-assembly orders", kinds: ["create_doc", "schedule"], ceiling: "Suggest", defaultAutonomy: SUGGEST, tier: "fast" }),
   a({ id: "shopfloor-assistant", label: "Shop-floor assistant", module: "manufacturing", listensTo: ["mfg.operation.reported"], proposes: "Scrap reason, rework routing, OEE loss coding", kinds: ["create_doc", "schedule"], ceiling: "Auto for coding only", defaultAutonomy: AUTO, tier: "fast" }),
   a({ id: "payroll-checker", label: "Payroll checker", module: "hr", listensTo: ["hr.payroll.computed"], proposes: "Variance flags vs last month, statutory limit checks", kinds: [], ceiling: "Raises attention; never auto", defaultAutonomy: "observe", tier: "fast" }),

@@ -175,7 +175,7 @@ function getBlockedStateFields(def: DocTypeDef): Set<string> {
 }
 
 export async function createDocument(input: CreateDocumentInput) {
-  const { tenantId, docType, actor, idempotencyKey, proposalId } = input;
+  const { tenantId, docType, actor, idempotencyKey, proposalId, auditExtra } = input;
   if (!tenantId) throw new KernelError("VALIDATION_ERROR", "tenantId is required.");
 
   const def = getDocType(docType);
@@ -199,8 +199,7 @@ export async function createDocument(input: CreateDocumentInput) {
   let createdAudit: Record<string, any> | null = null;
   let eventIds: string[] = [];
 
-  await runFinancialTransaction(async (tx) => {
-    const session = tx?.session ?? null;
+  await withKernelSession(input.session, input.afterCommit, async (session) => {
     await runPeriodCheck(tenantId, def.defaultPeriodCheck, prepared, undefined, session);
 
     const docs = await def.model.create([prepared], { session: session ?? undefined });
@@ -240,6 +239,7 @@ export async function createDocument(input: CreateDocumentInput) {
           ...(idempotencyKey ? { idempotencyKey } : {}),
           eventIds: [new mongoose.Types.ObjectId(ev.eventId)],
           changedFields: Object.keys(prepared).filter((k) => k !== "tenantId"),
+          ...auditExtra,
         },
       ],
       { session: session ?? undefined },
@@ -378,6 +378,7 @@ export async function transition(input: TransitionDocumentInput) {
     approvedBy,
     proposalId,
     skipDocTransitionEvent,
+    auditExtra,
     session: callerSession,
     afterCommit: callerAfterCommit,
   } = input;
@@ -553,6 +554,7 @@ export async function transition(input: TransitionDocumentInput) {
           idempotencyKey,
           eventIds: collectedEventIds.map((eid) => new mongoose.Types.ObjectId(eid)),
           changedFields,
+          ...auditExtra,
         },
       ],
       { session: session ?? undefined },

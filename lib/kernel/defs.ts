@@ -485,7 +485,7 @@ export function registerCoreDocTypes(): void {
       },
       reject: { name: "reject", label: "Reject", from: [PAYROLL_STATUS.REVIEWED], to: PAYROLL_STATUS.REJECTED, requireReason: true },
       reopen: { name: "reopen", label: "Reopen", from: [PAYROLL_STATUS.REJECTED], to: PAYROLL_STATUS.DRAFT },
-      disburse: { name: "disburse", label: "Disburse", from: [PAYROLL_STATUS.APPROVED], to: PAYROLL_STATUS.DISBURSED },
+      disburse: { name: "disburse", label: "Disburse", from: [PAYROLL_STATUS.APPROVED], to: PAYROLL_STATUS.DISBURSED, checkpoint: "always" },
       post_to_gl: { name: "post_to_gl", label: "Post to GL", from: [PAYROLL_STATUS.DISBURSED], to: PAYROLL_STATUS.POSTED_TO_GL },
       cancel: {
         name: "cancel",
