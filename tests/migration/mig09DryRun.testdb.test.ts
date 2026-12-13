@@ -71,7 +71,7 @@ async function dryRun(projectId: unknown) {
 describe("MIG-09: dry run and reconciliation (§65.5)", () => {
   beforeAll(async () => {
     await dbConnect();
-    await Promise.all([MigrationProject.init(), MigrationStaging.init(), MigrationMap.init(), MigrationRun.init(), MigrationRecon.init()]);
+    await Promise.all(Object.values(mongoose.models).map((m) => m.init().catch(() => {})));
   });
   beforeEach(async () => {
     currentSession = { user: { id: USER, role: "admin", tenantId: TENANT } };

@@ -1,5 +1,4 @@
 import mongoose from "mongoose";
-import connectDB from "@/lib/db";
 import DocumentAudit, { AuditChainHead } from "@/models/shared/DocumentAudit";
 import { AUDIT_GENESIS, auditHash } from "@/lib/audit/hash";
 
@@ -91,6 +90,7 @@ export async function verifyAuditChain(tenantId: string, options: { tail?: numbe
 
 /** Daily SEC-01 job: full verification for every tenant that has a chain. */
 export async function runAuditChainJob(options: { tenantIds?: string[] } = {}) {
+  const { default: connectDB } = await import("@/lib/db");
   await connectDB();
   const tenants = options.tenantIds?.length
     ? options.tenantIds
