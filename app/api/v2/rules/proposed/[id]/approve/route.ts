@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { hasPermission } from "@/lib/platform/access/permissions";
 import { requireKernelSession } from "@/lib/kernel/http";
 import { approveMinedRule } from "@/lib/agents/ruleMiner";
 import { agentErrorResponse } from "@/lib/agents/http";
@@ -9,7 +10,7 @@ export async function POST(_req: Request, { params }: { params: Promise<{ id: st
     const { id } = await params;
     const ctx = await requireKernelSession();
     if (ctx.error) return ctx.error;
-    if (!["admin", "master-admin"].includes(ctx.actor.role ?? "")) return NextResponse.json({ error: "Forbidden", code: "FORBIDDEN" }, { status: 403 });
+    if (!hasPermission(ctx.actor, "finance.rules.edit")) return NextResponse.json({ error: "Forbidden", code: "FORBIDDEN" }, { status: 403 });
     return NextResponse.json({ success: true, workflow: await approveMinedRule(ctx.tenantId, id, ctx.actor) });
   } catch (err) {
     return agentErrorResponse(err);

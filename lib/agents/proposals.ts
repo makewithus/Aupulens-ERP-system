@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { appendAudit } from "@/lib/audit/chain";
 import AiActionProposal, { type IAiActionProposal } from "@/models/ai/AiActionProposal";
 import AiAttentionItem, { type AttentionKind, type AttentionSeverity } from "@/models/ai/AiAttentionItem";
 import AiWorkflowPolicy from "@/models/ai/AiWorkflowPolicy";
@@ -246,6 +247,10 @@ export async function decideProposal(input: {
   const existing = await AiActionProposal.findOne({ _id: input.proposalId, tenantId: input.tenantId }).lean<IAiActionProposal | null>();
   if (!existing) throw new AgentError("NOT_FOUND", 404, "Proposal not found.");
   if (!canSeeModule(input.actor.role, existing.module)) throw new AgentError("FORBIDDEN", 403, `Your role cannot decide ${existing.module} proposals.`);
+  // SEC-01 / G6 (FTG p. 55, B6): the requester never approves their own proposal; agents count as requesters.
+  if (input.decision === "approve" && (input.actor.kind === "agent" || (existing.userId && String(existing.userId) === String(input.actor.id)))) {
+    throw new AgentError("SOD_VIOLATION", 403, "Maker-checker violation: the requester cannot approve their own proposal.");
+  }
 
   const params = input.edits ? { ...(existing.params as Record<string, unknown>), ...input.edits } : existing.params;
   if (input.edits) validateParams(existing.actionType as ProposalKind, params as Record<string, unknown>);
@@ -262,6 +267,12 @@ export async function decideProposal(input: {
     if (input.applyKey && now?.status === AI_ACTION_STATUS.EXECUTED && now.applyKey === input.applyKey) return { proposal: now, replayed: true };
     throw new AgentError("ALREADY_DECIDED", 409, "This proposal was already decided or has expired.");
   }
+  // SEC-01: every proposal decision is on the hash chain.
+  await appendAudit({
+    tenantId: input.tenantId, objectType: "proposal", objectId: claimed._id, action: input.decision, fromState: AI_ACTION_STATUS.PROPOSED,
+    toState: String(claimed.status), actor: { kind: input.actor.kind, id: input.actor.id, ...(input.actor.name ? { name: input.actor.name } : {}) },
+    after: { agentId: claimed.agentId, actionType: claimed.actionType, edited: Boolean(input.edits && Object.keys(input.edits).length) },
+  });
 
   // PLT-14 checkpoint: an agent action that stopped for a person (applyAsAgent).
   const autonomy = (claimed.preview as Record<string, any>)?.autonomy as

@@ -18,6 +18,7 @@
  * the balance sheet, trial balance and INV-3 keep them.
  */
 import mongoose from "mongoose";
+import { appendAudit, userActor } from "@/lib/audit/chain";
 import Account from "@/models/finance/Account";
 import JournalEntry from "@/models/finance/JournalEntry";
 import FiscalYearClose, { type IFiscalYearClose } from "@/models/finance/FiscalYearClose";
@@ -293,6 +294,8 @@ export async function closeFiscalYear(tenantId: string, fy: string, actor: Actor
       if ((error as { code?: number }).code === 11000) throw new YearEndError(409, "ALREADY_CLOSED", `Fiscal year ${fiscalYear} is already closed.`);
       throw error;
     });
+    // SEC-01: period change on the hash chain, in the close transaction.
+    await appendAudit({ tenantId, objectType: "fiscal_year", objectId: record!._id, action: "close", fromState: "open", toState: "closed", docNumber: fiscalYear, actor: userActor({ id: actor.userId, name: actor.userName }), after: { closingJournalId: journalId ?? null }, session });
     return { record, journalId };
   });
 
@@ -355,6 +358,7 @@ export async function reopenFiscalYear(tenantId: string, fy: string, actor: Acto
       { $set: { reversalJournalId: reversalId ?? undefined }, $push: { history: { action: "reopened", journalId: reversalId ?? undefined, by, at, reason: why } } },
       { session },
     );
+    await appendAudit({ tenantId, objectType: "fiscal_year", objectId: record._id, action: "reopen", fromState: "closed", toState: "reopened", docNumber: fiscalYear, actor: userActor({ id: actor.userId, name: actor.userName }), reason: why, after: { reversalJournalId: reversalId }, session });
     return { reversalId };
   });
 

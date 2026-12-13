@@ -1,4 +1,5 @@
 import mongoose, { Schema, type Document, type Model } from "mongoose";
+import { AUDIT_GENESIS, auditHash } from "@/lib/audit/hash";
 
 /**
  * PLT-05 (CM03 pp. 8, 33): append-only transition and creation audit log written inside the kernel transaction.
@@ -45,6 +46,13 @@ export interface IDocumentAudit extends Document {
   /** PLT-14: this row undid the autonomous action recorded in `undoOf`. */
   undoOf?: mongoose.Types.ObjectId;
   reasonCode?: string;
+  /** SEC-01: object state before/after a change (COA, policy, period); optional. */
+  before?: Record<string, unknown>;
+  after?: Record<string, unknown>;
+  /** SEC-01 hash chain: per-tenant sequence, previous row's hash, sha256(prevHash + canonicalJSON(row)). Absent on rows written before SEC-01. */
+  seq?: number;
+  prevHash?: string;
+  hash?: string;
   createdAt: Date;
 }
 
@@ -76,6 +84,11 @@ const DocumentAuditSchema = new Schema<IDocumentAudit>(
     agent: { type: Schema.Types.Mixed },
     undoOf: { type: Schema.Types.ObjectId },
     reasonCode: { type: String },
+    before: { type: Schema.Types.Mixed },
+    after: { type: Schema.Types.Mixed },
+    seq: { type: Number },
+    prevHash: { type: String },
+    hash: { type: String },
   },
   {
     collection: "doc_audits",
@@ -87,6 +100,45 @@ DocumentAuditSchema.index({ tenantId: 1, docType: 1, docId: 1, createdAt: 1 });
 DocumentAuditSchema.index({ tenantId: 1, docType: 1, docId: 1, action: 1, createdAt: 1 });
 DocumentAuditSchema.index({ tenantId: 1, "agent.agentId": 1, createdAt: -1 }, { partialFilterExpression: { "agent.agentId": { $exists: true } } });
 DocumentAuditSchema.index({ tenantId: 1, undoOf: 1 }, { unique: true, partialFilterExpression: { undoOf: { $exists: true } } });
+
+DocumentAuditSchema.index({ tenantId: 1, seq: 1 }, { unique: true, partialFilterExpression: { seq: { $exists: true } } });
+
+/** SEC-01: one head row per tenant (`_id` = tenantId) holding the last seq and hash; moved only by the save hook below. */
+const AuditChainHeadSchema = new Schema<{ _id: string; seq: number; hash: string }>(
+  { _id: { type: String, required: true }, seq: { type: Number, required: true }, hash: { type: String, required: true } },
+  { collection: "audit_chain_heads", versionKey: false },
+);
+export const AuditChainHead: Model<{ _id: string; seq: number; hash: string }> =
+  (mongoose.models.AuditChainHead as Model<{ _id: string; seq: number; hash: string }>) ||
+  mongoose.model<{ _id: string; seq: number; hash: string }>("AuditChainHead", AuditChainHeadSchema);
+
+// SEC-01: chain every new row. Inside a transaction a concurrent head move is a write conflict, so the transaction
+// retries; without one the conditional update below retries. shortcut: without a transaction, a failed insert after
+// the head moved leaves a seq gap the verifier reports; all posting/kernel writers use transactions on a replica set.
+DocumentAuditSchema.pre("save", async function () {
+  if (!this.isNew || this.hash) return;
+  const session = this.$session() ?? null;
+  if (!this.createdAt) this.createdAt = new Date();
+  for (let attempt = 0; attempt < 20; attempt++) {
+    const head = await AuditChainHead.findById(this.tenantId).session(session).lean();
+    const seq = (head?.seq ?? 0) + 1;
+    this.seq = seq;
+    this.prevHash = head?.hash ?? AUDIT_GENESIS;
+    this.hash = auditHash(this.prevHash, this.toObject({ depopulate: true, versionKey: false }) as Record<string, unknown>);
+    try {
+      if (head) {
+        const r = await AuditChainHead.updateOne({ _id: this.tenantId, seq: head.seq }, { $set: { seq, hash: this.hash } }, { session });
+        if (r.modifiedCount === 1) return;
+      } else {
+        await AuditChainHead.create([{ _id: this.tenantId, seq, hash: this.hash }], { session });
+        return;
+      }
+    } catch (err) {
+      if ((err as { code?: number }).code !== 11000 || session) throw err;
+    }
+  }
+  throw new Error("doc_audits chain head is busy; retry the write.");
+});
 
 for (const hook of ["updateOne", "updateMany", "findOneAndUpdate", "deleteOne", "deleteMany", "findOneAndDelete"] as const) {
   DocumentAuditSchema.pre(hook, function () {

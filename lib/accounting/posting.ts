@@ -18,6 +18,7 @@ import {
   validateJournalLinesForPosting,
 } from "@/lib/accounting/journal-validation";
 import { safeEmitEvent } from "@/lib/aiRuntime/runtime/safeEmit";
+import { appendAudit } from "@/lib/audit/chain";
 import {
   acknowledgeFlag,
   evaluateJournal,
@@ -397,6 +398,27 @@ export async function checkJournal(input: {
   };
 }
 
+/** SEC-01: every posting and reversal writes one hash-chained doc_audits row in the posting transaction. */
+async function auditPosted(entry: Record<string, any>, session: mongoose.ClientSession | null) {
+  const lines: any[] = Array.isArray(entry.lineIds) ? entry.lineIds : [];
+  const sum = (k: "debit" | "credit") => lines.reduce((s, l) => s + Math.round((Number(l?.[k]) || 0) * 100), 0);
+  const by = entry.actors?.postedBy?.id ? entry.actors.postedBy : entry.createdBy ? { kind: "user", id: String(entry.createdBy) } : null;
+  await appendAudit({
+    tenantId: String(entry.tenantId),
+    objectType: "journal_entry",
+    objectId: entry._id,
+    action: entry.reversedEntryId ? "reverse" : "post",
+    toState: DOCUMENT_STATUS.POSTED,
+    docNumber: entry.header?.name,
+    actor: by,
+    after: {
+      date: entry.header?.date, origin: entry.origin, debitMinor: sum("debit"), creditMinor: sum("credit"), lineCount: lines.length,
+      ...(entry.reversedEntryId ? { reversedEntryId: entry.reversedEntryId } : {}),
+    },
+    session,
+  });
+}
+
 async function withPostingTx<T>(
   tx: PostingTx | null,
   needsTx: boolean,
@@ -457,6 +479,7 @@ export async function createJournalEntry(
 
     if (willPost) {
       await syncLedgerStoreOnPost(entry, { session });
+      await auditPosted(entry, session);
     }
 
     if (payload.voucherStatus === VOUCHER_STATUS.POSTED && options.emitEvent !== false) {
@@ -599,6 +622,7 @@ export async function updateJournalEntry(
     if (transitioningToPosted) {
       if (updated) {
         await syncLedgerStoreOnPost(updated, { session });
+        await auditPosted(updated, session);
         return updated;
       }
       // Concurrent writer transitioned first; return current posted doc cleanly.

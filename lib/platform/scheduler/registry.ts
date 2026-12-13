@@ -514,6 +514,18 @@ export const JOB_REGISTRY: JobDefinition[] = [
       return { tenants: orgs.length, proposed };
     },
   },
+  {
+    // SEC-01 (D43): full hash-chain verification of doc_audits per tenant.
+    jobId: "audit-chain-verify",
+    description: "Verify the whole doc_audits hash chain of every tenant and raise a critical alert on a changed or missing row.",
+    owner: "platform",
+    scheduleLabel: "daily at 01:30 UTC",
+    intervalMinutes: 24 * 60,
+    handler: async () => {
+      const { runAuditChainJob } = await import("@/lib/audit/chain");
+      return runAuditChainJob();
+    },
+  },
 ];
 
 export function getJobDefinition(jobId: string): JobDefinition | undefined {

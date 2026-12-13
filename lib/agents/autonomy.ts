@@ -1,4 +1,5 @@
 import mongoose, { type ClientSession } from "mongoose";
+import { hasPermission } from "@/lib/platform/access/permissions";
 import AiWorkflowPolicy, { type IAiWorkflowPolicy } from "@/models/ai/AiWorkflowPolicy";
 import AgentRun from "@/models/ai/AgentRun";
 import DocumentAudit from "@/models/shared/DocumentAudit";
@@ -303,7 +304,7 @@ const FIELDS = {
 } as const;
 
 export async function updatePolicy(tenantId: string, id: string, body: Record<string, unknown>, actor: KernelActor) {
-  if (!["admin", "master-admin"].includes(actor.role ?? "")) throw new AgentError("FORBIDDEN", 403, "Only admins change AI policies.");
+  if (!hasPermission(actor, "finance.ai.policy")) throw new AgentError("FORBIDDEN", 403, "Only admins change AI policies (finance.ai.policy).");
   const [agentId, docType, action] = id.split(":");
   const scope: keyof typeof FIELDS =
     id === "tenant" ? "tenant"

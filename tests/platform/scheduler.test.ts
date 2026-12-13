@@ -58,7 +58,7 @@ afterEach(async () => {
 
 describe("the job registry — every job from docs/admin/CRON_INCIDENT.md is present", () => {
   it("registers all scheduled jobs, including migration recovery and ledger reconcile", () => {
-    expect(JOB_REGISTRY).toHaveLength(23);
+    expect(JOB_REGISTRY).toHaveLength(24);
     const ids = JOB_REGISTRY.map((j) => j.jobId);
     expect(ids).toContain("crm-automations");
     expect(ids).toContain("ai-runtime-sweep");
@@ -71,6 +71,7 @@ describe("the job registry — every job from docs/admin/CRON_INCIDENT.md is pre
     expect(ids).toContain("migration-worker");
     expect(ids).toContain("export-worker");
     expect(ids).toContain("agent-rule-miner");
+    expect(ids).toContain("audit-chain-verify");
   });
 
   it("every job has a real handler and a positive interval", () => {

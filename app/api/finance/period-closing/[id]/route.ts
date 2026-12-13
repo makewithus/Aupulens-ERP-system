@@ -1,4 +1,5 @@
 import { PERIOD_CLOSING_FIELDS, pickFields } from "@/lib/api/editableFields";
+import { appendAudit, userActor } from "@/lib/audit/chain";
 import { NextRequest, NextResponse } from "next/server";
 import { requireTenantId } from "@/lib/auth/requireTenantId";
 import { auth } from "@/auth";
@@ -118,6 +119,9 @@ export async function PATCH(
       { $set: body },
       { new: true },
     );
+    if (item && body.status && body.status !== existing.status) {
+      await appendAudit({ tenantId, objectType: "period_closing", objectId: item._id, action: `status:${body.status}`, fromState: existing.status, toState: body.status, actor: userActor(session.user as any) });
+    }
 
     return NextResponse.json(item);
   } catch (error: any) {

@@ -60,6 +60,7 @@ vi.mock("@/models/shared/Counter", () => ({
 }));
 
 // ACC-15: posting checks for a closed fiscal year; none is closed here.
+vi.mock("@/lib/audit/chain", () => ({ appendAudit: vi.fn() }));
 vi.mock("@/models/finance/FiscalYearClose", () => ({
   default: { findOne: vi.fn(() => ({ lean: vi.fn().mockResolvedValue(null) })) },
 }));

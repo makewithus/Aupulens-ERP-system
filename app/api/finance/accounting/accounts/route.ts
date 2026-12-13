@@ -4,6 +4,7 @@ import { auth } from "@/auth";
 import connectDB from "@/lib/db";
 import mongoose from "mongoose";
 import Account from "@/models/finance/Account";
+import { accountSnapshot, appendAudit, userActor } from "@/lib/audit/chain";
 import { accountErrorResponse, assertCodeInRange, assertCodeUniqueAcrossFields, assertParentValid, requestedClass } from "@/lib/accounting/accountLifecycle";
 import { getAccountClass } from "@/lib/accounting/classes/registry";
 
@@ -105,6 +106,7 @@ export async function POST(request: Request) {
       createdBy: session.user.id,
       isLocked: false,
     });
+    await appendAudit({ tenantId, objectType: "account", objectId: account._id, action: "create", toState: "active", actor: userActor(session.user), after: accountSnapshot(account) });
 
     return NextResponse.json({ account }, { status: 201 });
   } catch (error: any) {

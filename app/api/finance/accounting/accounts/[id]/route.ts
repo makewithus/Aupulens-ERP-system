@@ -16,6 +16,10 @@ import {
   requestedClass,
 } from "@/lib/accounting/accountLifecycle";
 import { getAccountClass } from "@/lib/accounting/classes/registry";
+import { accountSnapshot, appendAudit, userActor } from "@/lib/audit/chain";
+import { hasPermission } from "@/lib/platform/access/permissions";
+
+const coaForbidden = () => NextResponse.json({ error: "finance.coa.edit permission required", code: "FORBIDDEN" }, { status: 403 });
 
 const STATUSES = ["active", "inactive", "archived"];
 
@@ -29,12 +33,14 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     const tenantIdGuard = requireTenantId(session);
     if (tenantIdGuard) return tenantIdGuard;
     const tenantId = session.user.tenantId;
+    if (!hasPermission(session.user as { role?: string; permissions?: unknown }, "finance.coa.edit")) return coaForbidden(); // SEC-01
     const { id } = await params;
     if (!mongoose.isValidObjectId(id)) return NextResponse.json({ error: "Not found" }, { status: 404 });
     const body = await request.json();
 
     const account = await Account.findOne({ _id: id, tenantId });
     if (!account) return NextResponse.json({ error: "Not found" }, { status: 404 });
+    const before = accountSnapshot(account.toObject());
 
     if (body.isLocked !== undefined && Boolean(body.isLocked) !== Boolean(account.isLocked)) {
       throw new AccountRuleError("ACCOUNT_LOCKED", 403, "Account locks change only through a platform migration");
@@ -117,6 +123,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     }
 
     await account.save();
+    await appendAudit({ tenantId, objectType: "account", objectId: account._id, action: "update", fromState: String(before?.status ?? "active"), toState: account.status ?? "active", actor: userActor(session.user), before, after: accountSnapshot(account) });
     return NextResponse.json({ account, ...(warning ? { warning } : {}) });
   } catch (error: any) {
     const rule = accountErrorResponse(error);
@@ -136,6 +143,7 @@ export async function DELETE(request: Request, { params }: { params: Promise<{ i
     const tenantIdGuard = requireTenantId(session);
     if (tenantIdGuard) return tenantIdGuard;
     const tenantId = session.user.tenantId;
+    if (!hasPermission(session.user as { role?: string; permissions?: unknown }, "finance.coa.edit")) return coaForbidden(); // SEC-01
     const { id } = await params;
     if (!mongoose.isValidObjectId(id)) return NextResponse.json({ error: "Not found" }, { status: 404 });
 
@@ -152,6 +160,7 @@ export async function DELETE(request: Request, { params }: { params: Promise<{ i
     }
 
     await Account.deleteOne({ _id: id, tenantId });
+    await appendAudit({ tenantId, objectType: "account", objectId: account._id, action: "delete", toState: "deleted", actor: userActor(session.user), before: accountSnapshot(account) });
     return NextResponse.json({ success: true });
   } catch (error) {
     const rule = accountErrorResponse(error);
