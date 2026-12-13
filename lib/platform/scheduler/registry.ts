@@ -538,6 +538,18 @@ export const JOB_REGISTRY: JobDefinition[] = [
       return runAuditChainJob();
     },
   },
+  {
+    // QA-05 (D43): replay yesterday's legacy postings through postEvent preview() and store per-account diffs.
+    jobId: "shadow-diff",
+    description: "Compare legacy posted journals of mapped flows with the rule engine's dry-run preview and store the differences in shadow_diffs.",
+    owner: "finance",
+    scheduleLabel: "daily at 02:30 UTC",
+    intervalMinutes: 24 * 60,
+    handler: async () => {
+      const { runShadowDiffJob } = await import("@/lib/accounting/shadowDiff");
+      return runShadowDiffJob();
+    },
+  },
 ];
 
 export function getJobDefinition(jobId: string): JobDefinition | undefined {

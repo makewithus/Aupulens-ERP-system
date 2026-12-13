@@ -45,6 +45,7 @@ import "@/models/finance/JournalLine";
 import "@/models/finance/LedgerBalance";
 import "@/models/finance/PostingRule";
 import "@/models/shared/DocumentAudit";
+import "@/models/finance/ShadowDiff";
 import "@/models/shared/DocTransitionRecord";
 import "@/models/shared/Party";
 import "@/models/shared/PartyRole";
