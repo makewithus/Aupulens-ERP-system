@@ -292,11 +292,11 @@ export function AupulensChart(props: AupulensChartProps) {
           type="category"
           dataKey="label"
           {...axis}
-          width={narrow ? 128 : 196}
+          width={narrow ? 140 : 216}
           tickFormatter={(v: unknown) => {
             const s = String(v ?? "");
-            const max = narrow ? 16 : 26;
-            return s.length > max ? `${s.slice(0, max - 1)}…` : s;
+            const max = narrow ? 13 : 20;
+            return s.length > max ? `${s.slice(0, max - 1).trimEnd()}…` : s;
           }}
         />
         {tooltip}

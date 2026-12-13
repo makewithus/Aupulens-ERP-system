@@ -128,7 +128,7 @@ export function AgeingCharts({ sides = ["ar", "ap"] }: { sides?: Array<"ar" | "a
   );
   const { data, loading, error, reload } = useMetrics(queries);
   return (
-    <div className={sides.length > 1 ? "grid grid-cols-1 gap-6 xl:grid-cols-2" : undefined}>
+    <div className={sides.length > 1 ? "grid grid-cols-1 gap-6 xl:grid-cols-2 items-start" : undefined}>
       {sides.map((s, i) => (
         <AupulensChart
           key={s}
@@ -196,13 +196,13 @@ export function FinanceAnalyticsCharts() {
       <div className="flex flex-wrap items-center gap-3 font-mono text-[13px]">
         <label className="flex items-center gap-2">
           Period
-          <select className={selectClass} value={period} onChange={(e) => setPeriod(e.target.value as Period)}>
+          <select id="analytics-period" name="period" className={selectClass} value={period} onChange={(e) => setPeriod(e.target.value as Period)}>
             {PERIODS.map(([p, label]) => <option key={p} value={p}>{label}</option>)}
           </select>
         </label>
         <label className="flex items-center gap-2">
           Compare with
-          <select className={selectClass} value={compare} onChange={(e) => setCompare(e.target.value as CompareMode)}>
+          <select id="analytics-compare" name="compare" className={selectClass} value={compare} onChange={(e) => setCompare(e.target.value as CompareMode)}>
             <option value="none">Nothing</option>
             <option value="prev_period">Previous period</option>
             <option value="prev_year">Same period last year</option>
