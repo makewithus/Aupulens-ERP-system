@@ -164,12 +164,12 @@ export default function StatementPage() {
       onSignOut={() => signOut({ callbackUrl: "/auth/finance" })}
       onRefresh={load}
     >
-      <div className="p-4 sm:p-6 lg:p-8 space-y-5 min-w-0 max-w-full font-sans">
+      <div className="p-1 sm:p-4 lg:p-6 space-y-5 min-w-0 max-w-full overflow-x-hidden font-sans">
         <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
-          <div>
+          <div className="min-w-0">
             <div className={PAGE_EYEBROW_CLASS}>Finance · Schedule III Statements</div>
             <h1 className={PAGE_TITLE_CLASS}>{title}</h1>
-            <nav aria-label="Statements" className="mt-3 inline-flex flex-wrap border border-border bg-card p-0.5 gap-0.5">
+            <nav aria-label="Statements" className="mt-3 flex w-full sm:w-auto sm:inline-flex flex-wrap border border-border bg-card p-0.5 gap-0.5">
               {TYPES.map(([id, label]) => (
                 <Link
                   key={id}
@@ -201,19 +201,19 @@ export default function StatementPage() {
         </div>
 
         <form
-          className={`${cardSurfaceClass} p-3.5 sm:p-4 flex flex-wrap items-end gap-3 text-sm`}
+          className={`${cardSurfaceClass} p-3 sm:p-4 grid grid-cols-1 sm:flex sm:flex-wrap items-end gap-3 text-sm`}
           onSubmit={(e) => e.preventDefault()}
           aria-label="Statement options"
         >
           {!asAt && (
-            <label className="flex flex-col gap-1">
+            <label className="flex flex-col gap-1 min-w-0">
               <span className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">From</span>
-              <input id="stmt-from" name="from" type="date" className={inputClass} value={from} max={to} onChange={(e) => e.target.value && setFrom(e.target.value)} />
+              <input id="stmt-from" name="from" type="date" className={`${inputClass} w-full sm:w-auto min-w-0`} value={from} max={to} onChange={(e) => e.target.value && setFrom(e.target.value)} />
             </label>
           )}
-          <label className="flex flex-col gap-1">
+          <label className="flex flex-col gap-1 min-w-0">
             <span className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">{asAt ? "As at" : "To"}</span>
-            <input id="stmt-to" name="to" type="date" className={inputClass} value={to} min={asAt ? undefined : from} onChange={(e) => e.target.value && setTo(e.target.value)} />
+            <input id="stmt-to" name="to" type="date" className={`${inputClass} w-full sm:w-auto min-w-0`} value={to} min={asAt ? undefined : from} onChange={(e) => e.target.value && setTo(e.target.value)} />
           </label>
           {!asAt && (
             <label className="flex flex-col gap-1">
@@ -306,9 +306,9 @@ export default function StatementPage() {
             role={v.level === "error" ? "alert" : "status"}
             className={`${v.level === "error" ? alertBannerClass : warningBannerClass} flex flex-wrap items-center justify-between gap-3`}
           >
-            <div className="flex items-start gap-2.5">
+            <div className="flex items-start gap-2.5 min-w-0">
               <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" aria-hidden />
-              <div>
+              <div className="min-w-0 break-words">
                 <span className="font-mono text-xs uppercase tracking-wider opacity-80 mr-2">{v.code}</span>
                 <span>{v.message}</span>
               </div>
@@ -334,11 +334,11 @@ export default function StatementPage() {
           </p>
         ) : (
           data && (
-            <div className={`${cardSurfaceClass} max-h-[72vh] overflow-auto ${loading ? "opacity-65 transition-opacity" : ""}`}>
+            <div className={`${cardSurfaceClass} w-full max-w-full max-h-[72vh] overflow-auto ${loading ? "opacity-65 transition-opacity" : ""}`}>
               <table className="w-full text-sm border-collapse">
                 <thead className="sticky top-0 z-20 bg-muted border-b border-border">
                   <tr>
-                    <th scope="col" className="sticky left-0 top-0 z-30 bg-card border-r border-border shadow-[4px_0_8px_-4px_rgba(0,0,0,0.45)] px-2.5 sm:px-4 py-2.5 text-left font-mono text-[11px] uppercase tracking-wider text-muted-foreground min-w-[165px] max-w-[200px] sm:min-w-[340px] sm:max-w-none">
+                    <th scope="col" className="sticky left-0 top-0 z-30 bg-card border-r border-border shadow-[4px_0_8px_-4px_rgba(0,0,0,0.45)] px-2.5 sm:px-4 py-2.5 text-left font-mono text-[11px] uppercase tracking-wider text-muted-foreground w-[150px] min-w-[150px] max-w-[155px] sm:w-auto sm:min-w-[340px] sm:max-w-none">
                       Particulars
                     </th>
                     {data.columns.map((c) => {
@@ -365,10 +365,10 @@ export default function StatementPage() {
                         <tr className={`${rowSurface} hover:bg-muted/40 transition-colors`}>
                           <th
                             scope="row"
-                            className={`sticky left-0 z-[1] ${stickySurface} border-r border-border/70 shadow-[4px_0_8px_-4px_rgba(0,0,0,0.45)] px-2.5 sm:px-4 py-2 text-left font-[inherit] min-w-[165px] max-w-[200px] sm:min-w-[340px] sm:max-w-none`}
-                            style={{ paddingLeft: `${0.75 + r.level * 1}rem` }}
+                            className={`sticky left-0 z-[1] ${stickySurface} border-r border-border/70 shadow-[4px_0_8px_-4px_rgba(0,0,0,0.45)] px-2.5 sm:px-4 py-2 text-left font-[inherit] w-[150px] min-w-[150px] max-w-[155px] sm:w-auto sm:min-w-[340px] sm:max-w-none`}
+                            style={{ paddingLeft: `${0.625 + r.level * 0.7}rem` }}
                           >
-                            <span className="flex items-center gap-1.5">
+                            <span className="flex items-start gap-1.5 min-w-0 whitespace-normal break-words [overflow-wrap:anywhere]">
                               {hasChildren.has(r.id) && (
                                 <button
                                   type="button"
@@ -381,13 +381,13 @@ export default function StatementPage() {
                                 </button>
                               )}
                               {r.kind === "account" && r.accountId ? (
-                                <Link href={`/finance/accounting/accounts/${r.accountId}`} className="text-muted-foreground hover:text-foreground hover:underline underline-offset-2">
+                                <Link href={`/finance/accounting/accounts/${r.accountId}`} className="min-w-0 text-muted-foreground hover:text-foreground hover:underline underline-offset-2">
                                   {r.label}
                                 </Link>
                               ) : r.formula ? (
                                 <button
                                   type="button"
-                                  className="text-left hover:underline underline-offset-2"
+                                  className="min-w-0 text-left hover:underline underline-offset-2"
                                   title={`= ${r.formula}`}
                                   aria-expanded={formulaShown.has(r.id)}
                                   onClick={() => setFormulaShown((s) => toggle(s, r.id))}
@@ -395,7 +395,7 @@ export default function StatementPage() {
                                   {r.label}
                                 </button>
                               ) : (
-                                <span>{r.label}</span>
+                                <span className="min-w-0">{r.label}</span>
                               )}
                             </span>
                             {formulaShown.has(r.id) && (
