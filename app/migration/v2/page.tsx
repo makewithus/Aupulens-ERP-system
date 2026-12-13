@@ -95,7 +95,7 @@ export default function MigrationV2Page() {
           >
             <label className="flex flex-col gap-1 min-w-[220px] flex-1">
               <span className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">Name</span>
-              <input id="mig-name" name="name" className={inputClass} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="e.g. FY 2025-26 from Tally" />
+              <input id="mig-name" name="name" autoComplete="off" className={inputClass} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="e.g. FY 2025-26 from Tally" />
             </label>
             <label className="flex flex-col gap-1">
               <span className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">Source</span>

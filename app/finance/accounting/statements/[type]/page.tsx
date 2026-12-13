@@ -338,14 +338,17 @@ export default function StatementPage() {
               <table className="w-full text-sm border-collapse">
                 <thead className="sticky top-0 z-20 bg-muted border-b border-border">
                   <tr>
-                    <th scope="col" className="sticky left-0 top-0 z-30 bg-card border-r border-border shadow-[4px_0_8px_-4px_rgba(0,0,0,0.45)] px-4 py-2.5 text-left font-mono text-[11px] uppercase tracking-wider text-muted-foreground min-w-[260px] sm:min-w-[340px]">
+                    <th scope="col" className="sticky left-0 top-0 z-30 bg-card border-r border-border shadow-[4px_0_8px_-4px_rgba(0,0,0,0.45)] px-2.5 sm:px-4 py-2.5 text-left font-mono text-[11px] uppercase tracking-wider text-muted-foreground min-w-[165px] max-w-[200px] sm:min-w-[340px] sm:max-w-none">
                       Particulars
                     </th>
-                    {data.columns.map((c) => (
-                      <th key={c.id} scope="col" className="bg-muted px-4 py-2.5 text-right font-mono text-[11px] uppercase tracking-wider text-muted-foreground whitespace-nowrap">
-                        {c.label}
-                      </th>
-                    ))}
+                    {data.columns.map((c) => {
+                      const colLabel = asAt && c.label === `${data.stamp.from} to ${data.stamp.to}` ? `As at ${dayLabel(data.stamp.to)}` : c.label;
+                      return (
+                        <th key={c.id} scope="col" className="bg-muted px-2.5 sm:px-4 py-2.5 text-right font-mono text-[11px] uppercase tracking-wider text-muted-foreground whitespace-nowrap">
+                          {colLabel}
+                        </th>
+                      );
+                    })}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border/60">
@@ -362,8 +365,8 @@ export default function StatementPage() {
                         <tr className={`${rowSurface} hover:bg-muted/40 transition-colors`}>
                           <th
                             scope="row"
-                            className={`sticky left-0 z-[1] ${stickySurface} border-r border-border/70 shadow-[4px_0_8px_-4px_rgba(0,0,0,0.45)] px-4 py-2 text-left font-[inherit]`}
-                            style={{ paddingLeft: `${1 + r.level * 1.25}rem` }}
+                            className={`sticky left-0 z-[1] ${stickySurface} border-r border-border/70 shadow-[4px_0_8px_-4px_rgba(0,0,0,0.45)] px-2.5 sm:px-4 py-2 text-left font-[inherit] min-w-[165px] max-w-[200px] sm:min-w-[340px] sm:max-w-none`}
+                            style={{ paddingLeft: `${0.75 + r.level * 1}rem` }}
                           >
                             <span className="flex items-center gap-1.5">
                               {hasChildren.has(r.id) && (
@@ -403,7 +406,7 @@ export default function StatementPage() {
                             const kind = data.columns[ci].kind;
                             const text = kind === "variance_pct" ? (c.amount === null ? "" : `${c.amount.toFixed(2)}%`) : money(c.amountMinor);
                             return (
-                              <td key={ci} className="px-4 py-2 text-right font-mono text-[13px] tabular-nums whitespace-nowrap">
+                              <td key={ci} className="px-2.5 sm:px-4 py-2 text-right font-mono text-[13px] tabular-nums whitespace-nowrap">
                                 {text === "" ? (
                                   ""
                                 ) : (
