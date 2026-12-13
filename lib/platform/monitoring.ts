@@ -1,0 +1,88 @@
+import connectDB from "@/lib/db";
+import Organization from "@/models/admin/Organization";
+import AiEvent from "@/models/ai/AiEvent";
+import { reconcileTenantLedger } from "@/lib/accounting/ledgerReconcile";
+import { checkInv5 } from "@/lib/accounting/invariants";
+import { verifyAuditChain } from "@/lib/audit/chain";
+import { AI_EVENT_STATUS } from "@/lib/constants/statuses";
+import { raiseBooksHealthAlert, resolveBooksHealthAlert, type HealthCheck } from "@/lib/platform/booksHealthAlerts";
+import { trackEvent, trackException, trackMetric } from "@/lib/platform/telemetry";
+
+/**
+ * QA-06 (FTG p. 7, CM03 p. 32 REL-06, D43): hourly books-health monitor per tenant. Checks INV-1..3
+ * (ledger reconcile), INV-5 (module events for documents changed in the window), outbox SLA (business events
+ * queued > 1 h or dead-lettered) and the audit-chain tail. Each failing check holds one critical finance
+ * attention item (deduped per tenant + check) until it passes again, and every run sends telemetry.
+ */
+
+export const OUTBOX_SLA_MS = 60 * 60_000;
+/** INV-5 looks at documents changed in this window (older documents predate module emission). */
+export const INV5_WINDOW_MS = 2 * 60 * 60_000;
+export const CHAIN_TAIL_ROWS = 1_000;
+
+export type TenantHealth = { tenantId: string; ok: boolean; failures: Partial<Record<HealthCheck, string>> };
+
+export async function checkTenantBooksHealth(tenantId: string, now = new Date()): Promise<TenantHealth> {
+  const failures: TenantHealth["failures"] = {};
+
+  const ledger = await reconcileTenantLedger(tenantId, { emitAlerts: false });
+  if (!ledger.ok) failures.invariants = ledger.mismatchReasons.join("; ");
+
+  const inv5 = await checkInv5(tenantId, { since: new Date(now.getTime() - INV5_WINDOW_MS) });
+  if (!inv5.ok) {
+    failures.inv5 = Object.entries(inv5.modules).filter(([, m]) => m.missing.length)
+      .map(([mod, m]) => `${mod}: ${m.missing.length} document(s) without their event`).join("; ");
+  }
+
+  const [stuck, dead] = await Promise.all([
+    AiEvent.countDocuments({
+      tenantId, stream: "business", createdAt: { $lt: new Date(now.getTime() - OUTBOX_SLA_MS) },
+      status: { $in: [AI_EVENT_STATUS.PENDING, AI_EVENT_STATUS.PROCESSING, AI_EVENT_STATUS.FAILED] },
+    }),
+    AiEvent.countDocuments({ tenantId, stream: "business", status: AI_EVENT_STATUS.DEAD_LETTER }),
+  ]);
+  if (stuck || dead) failures.outbox = `${stuck} business event(s) undelivered after 1 hour, ${dead} dead-lettered`;
+
+  const chain = await verifyAuditChain(tenantId, { tail: CHAIN_TAIL_ROWS });
+  if (!chain.ok) failures.audit_chain = `row ${chain.brokenAt}: ${chain.reason}`;
+
+  await Promise.all([
+    trackMetric("books_health.outbox_stuck", stuck, { tenantId }),
+    trackMetric("books_health.outbox_dead_letter", dead, { tenantId }),
+    trackEvent("BooksHealthCheck", { tenantId, ok: Object.keys(failures).length === 0, ...failures }),
+  ]);
+  return { tenantId, ok: Object.keys(failures).length === 0, failures };
+}
+
+const TITLES: Record<HealthCheck, string> = {
+  invariants: "Books invariants failed (INV-1..3)",
+  inv5: "Module events missing (INV-5)",
+  outbox: "Business events are stuck or dead-lettered",
+  audit_chain: "Audit log chain is broken",
+};
+
+export async function runBooksHealthMonitor(options: { tenantIds?: string[]; now?: Date; budgetMs?: number } = {}) {
+  await connectDB();
+  const started = Date.now();
+  const tenants = options.tenantIds?.length
+    ? options.tenantIds
+    : (await Organization.find({ isActive: true }, "subdomain").lean<Array<{ subdomain?: string }>>()).map((o) => o.subdomain).filter((s): s is string => Boolean(s));
+  const summary = { tenantsChecked: 0, unhealthy: [] as string[], alertsOpen: 0, errors: [] as string[] };
+  for (const tenantId of tenants) {
+    if (Date.now() - started > (options.budgetMs ?? 50_000)) break;
+    try {
+      const h = await checkTenantBooksHealth(tenantId, options.now);
+      summary.tenantsChecked += 1;
+      if (!h.ok) summary.unhealthy.push(tenantId);
+      for (const check of Object.keys(TITLES) as HealthCheck[]) {
+        const why = h.failures[check];
+        if (why) { await raiseBooksHealthAlert(tenantId, check, TITLES[check], why); summary.alertsOpen += 1; }
+        else await resolveBooksHealthAlert(tenantId, check);
+      }
+    } catch (err) {
+      summary.errors.push(`${tenantId}: ${err instanceof Error ? err.message : String(err)}`);
+      await trackException(err, { tenantId, job: "books-health-monitor" });
+    }
+  }
+  return summary;
+}

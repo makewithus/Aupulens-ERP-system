@@ -515,6 +515,18 @@ export const JOB_REGISTRY: JobDefinition[] = [
     },
   },
   {
+    // QA-06 (D43): books health per tenant (INV-1..3, INV-5, outbox SLA, audit-chain tail) -> critical inbox items + telemetry.
+    jobId: "books-health-monitor",
+    description: "Check INV-1..3, INV-5, outbox SLA (>1 h stuck or dead-lettered) and the audit-chain tail per tenant; raise critical alerts.",
+    owner: "platform",
+    scheduleLabel: "hourly",
+    intervalMinutes: 60,
+    handler: async () => {
+      const { runBooksHealthMonitor } = await import("@/lib/platform/monitoring");
+      return runBooksHealthMonitor();
+    },
+  },
+  {
     // SEC-01 (D43): full hash-chain verification of doc_audits per tenant.
     jobId: "audit-chain-verify",
     description: "Verify the whole doc_audits hash chain of every tenant and raise a critical alert on a changed or missing row.",
