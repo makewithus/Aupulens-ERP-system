@@ -46,11 +46,32 @@ export function canSeeModule(role: string | undefined, module: string): boolean 
 export async function agentAutonomy(tenantId: string, agentId: string): Promise<AiAutonomyLevel> {
   const agent = getAgent(agentId);
   if (!agent) throw new AgentError("AGENT_UNKNOWN", 404, `Unknown agent ${agentId}.`);
-  const policy = await AiWorkflowPolicy.findOne({ tenantId, workflowId: agentId }).select("maxAutonomyLevel killSwitchEnabled").lean<{ maxAutonomyLevel?: AiAutonomyLevel; killSwitchEnabled?: boolean } | null>();
+  const linked = agent.workflows ?? [];
+  const scopeIds = Array.from(new Set([agent.id, ...linked]));
+  const rows = await AiWorkflowPolicy.find({ tenantId, workflowId: { $in: scopeIds } })
+    .select("workflowId maxAutonomyLevel killSwitchEnabled enabled paused")
+    .lean<Array<{ workflowId: string; maxAutonomyLevel?: AiAutonomyLevel; killSwitchEnabled?: boolean; enabled?: boolean; paused?: boolean }>>();
   const rank = (l: AiAutonomyLevel) => Math.max(0, AI_AUTONOMY_LEVEL_ORDER.indexOf(l));
-  const ceiling = agent.defaultAutonomy === "never_autonomous" ? "recommend" : agent.defaultAutonomy;
+  if (agent.defaultAutonomy === "never_autonomous") return "recommend";
+  const ceiling = agent.defaultAutonomy;
+  const agentRow = rows.find((r) => r.workflowId === agent.id);
   // Kill switch off (the default) holds the agent at RECOMMEND, as for every AI-runtime workflow.
-  const cap: AiAutonomyLevel = policy?.killSwitchEnabled ? (policy.maxAutonomyLevel ?? "recommend") : "recommend";
+  let cap: AiAutonomyLevel = agentRow?.killSwitchEnabled ? (agentRow.maxAutonomyLevel ?? "recommend") : "recommend";
+  // Strictest wins across any existing linked AI-xx policy rows (absent rows stay neutral).
+  for (const w of rows) {
+    if (w.workflowId === agent.id) continue;
+    if (w.enabled === false || w.paused === true || w.killSwitchEnabled === false) {
+      cap = "recommend";
+      break;
+    }
+    if (w.maxAutonomyLevel === "never_autonomous") {
+      cap = "recommend";
+      break;
+    }
+    if (w.maxAutonomyLevel && rank(w.maxAutonomyLevel) < rank(cap)) {
+      cap = w.maxAutonomyLevel;
+    }
+  }
   return rank(cap) < rank(ceiling) ? cap : ceiling;
 }
 
@@ -110,7 +131,7 @@ export async function propose(input: ProposeInput) {
   if (!agent.kinds.includes(input.kind)) throw new AgentError("KIND_NOT_ALLOWED", 422, `${agent.id} may not propose ${input.kind}.`);
   validateParams(input.kind, input.params);
   str(input.preview?.summary, "preview.summary");
-  const off = await disabledAgentScope(input.tenantId, agent.id, agent.module);
+  const off = await disabledAgentScope(input.tenantId, agent.id, agent.module, agent.workflows);
   if (off) throw new AgentError("AGENT_DISABLED", 423, `Agent runs are switched off (${off}).`);
 
   return runFinancialTransaction(async (tx) => {
@@ -128,7 +149,7 @@ export async function propose(input: ProposeInput) {
       expiresAt: new Date(Date.now() + PROPOSAL_TTL_MS),
     }], { session });
     const [item] = await AiAttentionItem.create([{
-      ...attentionFields({ ...input, kind: "proposal", module: agent.module, title: input.preview.summary, why: input.preview.reason ?? agent.proposes }),
+      ...attentionFields({ ...input, agentId: agent.id, kind: "proposal", module: agent.module, title: input.preview.summary, why: input.preview.reason ?? agent.proposes }),
       proposalId: proposal._id,
       dedupeKey: `proposal:${proposal._id}`,
     }], { session });

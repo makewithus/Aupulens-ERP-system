@@ -21,6 +21,8 @@ export interface IAiToolCall extends Document {
   tenantId: string;
   runId: mongoose.Types.ObjectId;
   toolName: string;
+  invokedTool?: string;
+  canonicalTool?: string;
   idempotencyKey: string;
   argsHash: string;
   status: AiToolCallStatus;
@@ -36,6 +38,8 @@ const AiToolCallSchema: Schema<IAiToolCall> = new Schema(
     tenantId: { type: String, required: true, index: true },
     runId: { type: Schema.Types.ObjectId, ref: "AiWorkflowRun", required: true },
     toolName: { type: String, required: true },
+    invokedTool: { type: String },
+    canonicalTool: { type: String },
     idempotencyKey: { type: String, required: true },
     argsHash: { type: String, required: true },
     status: { type: String, enum: Object.values(AI_TOOL_CALL_STATUS), default: AI_TOOL_CALL_STATUS.IN_FLIGHT },

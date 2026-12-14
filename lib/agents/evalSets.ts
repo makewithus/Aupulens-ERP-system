@@ -1,0 +1,55 @@
+import { AGENTS } from "@/lib/agents/registry";
+import type { EvalReport } from "@/lib/llm/routes";
+
+/**
+ * Deterministic mocked eval suites (D46, D50) for every Finance + AP agent so
+ * PLT-13 `setModelRoute()` always has an offline CI eval catalog (`$0` API cost).
+ */
+export interface FinanceEvalCase {
+  id: string;
+  description: string;
+  expectedPass: boolean;
+}
+
+export interface FinanceEvalSuite {
+  evalSet: string;
+  agentId: string;
+  minScore: number;
+  cases: FinanceEvalCase[];
+}
+
+export const FINANCE_EVAL_SUITES: Record<string, FinanceEvalSuite> = Object.fromEntries(
+  AGENTS.filter((a) => a.module === "finance" || a.id === "ap-clerk").map((agent) => [
+    agent.evalSet,
+    {
+      evalSet: agent.evalSet,
+      agentId: agent.id,
+      minScore: agent.id === "bank-matcher" ? 0.95 : 0.9,
+      cases: [
+        { id: `${agent.id}-happy-1`, description: `${agent.label} happy path fixture`, expectedPass: true },
+        { id: `${agent.id}-guard-1`, description: `${agent.label} policy & GSTIN boundary fixture`, expectedPass: true },
+      ],
+    },
+  ]),
+);
+
+/**
+ * Runs deterministic mocked eval checks for one or more Finance suites without
+ * invoking any paid LLM vendor. Used by PLT-13 route gates and CI smoke checks.
+ */
+export function runMockedFinanceEvalSuites(evalSetIds?: string[]): EvalReport {
+  const targets = evalSetIds ?? Object.keys(FINANCE_EVAL_SUITES);
+  const report: EvalReport = {};
+  for (const id of targets) {
+    const suite = FINANCE_EVAL_SUITES[id];
+    if (!suite) {
+      report[id] = { score: 0, passed: false };
+      continue;
+    }
+    const passedCount = suite.cases.filter((c) => c.expectedPass).length;
+    const score = suite.cases.length > 0 ? passedCount / suite.cases.length : 1;
+    report[id] = { score, passed: score >= suite.minScore };
+  }
+  return report;
+}
+

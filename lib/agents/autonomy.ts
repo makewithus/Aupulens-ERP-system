@@ -105,31 +105,93 @@ async function resolveRun(tenantId: string, run: ApplyAsAgentInput["run"]) {
   return { ...run, provider: row.provider, model: row.model };
 }
 
-export async function loadPolicies(tenantId: string, agentId: string, docType: string, action: string) {
-  const rows = await AiWorkflowPolicy.find({ tenantId, workflowId: { $in: ["tenant", agentId, actionPolicyId(agentId, docType, action)] } }).lean<IAiWorkflowPolicy[]>();
+/** Stage 6 Finance default routine approval cap: ₹50,000 in paise (D46) and daily action budget. */
+export const DEFAULT_STAGE6_ROUTINE_CAP_MINOR = 5_000_000;
+export const DEFAULT_STAGE6_DAILY_ACTION_BUDGET = 500;
+
+export async function loadPolicies(tenantId: string, agentIdOrAlias: string, docType: string, action: string) {
+  const agent = getAgent(agentIdOrAlias);
+  const agentId = agent?.id ?? agentIdOrAlias;
+  const linked = agent?.workflows ?? [];
+  const scopeIds = Array.from(new Set(["tenant", agentId, actionPolicyId(agentId, docType, action), ...linked]));
+  const rows = await AiWorkflowPolicy.find({ tenantId, workflowId: { $in: scopeIds } }).lean<IAiWorkflowPolicy[]>();
   const by = (id: string) => rows.find((r) => r.workflowId === id);
-  return { tenantRow: by("tenant"), agentRow: by(agentId), actionRow: by(actionPolicyId(agentId, docType, action)) };
+  const linkedRows = rows.filter((r) => linked.includes(r.workflowId));
+  return { tenantRow: by("tenant"), agentRow: by(agentId), actionRow: by(actionPolicyId(agentId, docType, action)), linkedRows };
+}
+
+/**
+ * Seeds baseline Stage 6 Finance policy defaults (₹50,000 cap, 500 actions/day, killSwitchEnabled: false)
+ * using `$setOnInsert` so existing tenant customizations or opt-in D42h settings are never overwritten.
+ */
+export async function seedStage6DefaultPolicies(tenantId: string): Promise<{ seeded: number }> {
+  const financeAgents = ["ap-clerk", "bank-matcher", "ar-collector", "close-manager", "books-health", "task-agent", "cash-agent", "tax-agent", "expense-agent", "revenue-agent", "fixed-assets-agent", "flux-agent"];
+  let seeded = 0;
+  for (const agentId of financeAgents) {
+    const def = getAgent(agentId);
+    const res = await AiWorkflowPolicy.updateOne(
+      { tenantId, workflowId: agentId },
+      {
+        $setOnInsert: {
+          tenantId,
+          workflowId: agentId,
+          enabled: true,
+          killSwitchEnabled: false,
+          maxAutonomyLevel: def?.defaultAutonomy === "never_autonomous" ? "never_autonomous" : def?.defaultAutonomy ?? "recommend",
+          dailyActionBudget: DEFAULT_STAGE6_DAILY_ACTION_BUDGET,
+          valueCapMinor: DEFAULT_STAGE6_ROUTINE_CAP_MINOR,
+          minConfidence: 0.9,
+          policyVersion: 1,
+        },
+      },
+      { upsert: true },
+    );
+    if (res.upsertedCount > 0) seeded += 1;
+  }
+  return { seeded };
 }
 
 export async function applyAsAgent(input: ApplyAsAgentInput): Promise<ApplyResult> {
-  const { tenantId, agentId, kind } = input;
-  const agent = getAgent(agentId);
-  if (!agent) throw new AgentError("AGENT_UNKNOWN", 404, `Unknown agent ${agentId}.`);
+  const agent = getAgent(input.agentId);
+  if (!agent) throw new AgentError("AGENT_UNKNOWN", 404, `Unknown agent ${input.agentId}.`);
+  const agentId = agent.id;
+  const { tenantId, kind } = input;
   if (!agent.kinds.includes(kind)) throw new AgentError("KIND_NOT_ALLOWED", 422, `${agentId} may not ${kind}.`);
   validateParams(kind, input.params);
   if (!input.idempotencyKey?.trim()) throw new AgentError("IDEMPOTENCY_KEY_REQUIRED", 400, "idempotencyKey is required.");
-  const off = await disabledAgentScope(tenantId, agentId, agent.module);
+  const off = await disabledAgentScope(tenantId, agentId, agent.module, agent.workflows);
   if (off) throw new AgentError("AGENT_DISABLED", 423, `Agent runs are switched off (${off}).`);
 
   const params = input.params as Record<string, any>;
   const docType = String(params.docType);
   const action = kind === "create_doc" ? "create" : String(params.action);
   const key = `agent:${agentId}:${input.idempotencyKey}`;
-  const { tenantRow, agentRow, actionRow } = await loadPolicies(tenantId, agentId, docType, action);
-  const paused = agentRow?.paused || (await checkTokenBudget(tenantId, agentId, agentRow));
+  const { tenantRow, agentRow, actionRow, linkedRows } = await loadPolicies(tenantId, agentId, docType, action);
+  const disabledLinked = linkedRows.find((w) => w.enabled === false);
+  if (disabledLinked) throw new AgentError("AGENT_DISABLED", 423, `Linked workflow is switched off (${disabledLinked.workflowId}).`);
+  const paused = Boolean(agentRow?.paused) || linkedRows.some((w) => Boolean(w.paused)) || (await checkTokenBudget(tenantId, agentId, agentRow));
   const autonomy = await agentAutonomy(tenantId, agentId);
   const run = await resolveRun(tenantId, input.run);
   const preview = input.preview ?? (await simulate(tenantId, kind, params, agentId, key));
+
+  // Merge valueCapMinor & minConfidence under strictest-wins across action policy, agent policy, and linked AI-xx rows (D46/D50).
+  const candidateCaps = [actionRow?.valueCapMinor, agentRow?.valueCapMinor, ...linkedRows.map((w) => w.valueCapMinor)].filter(
+    (v): v is number => typeof v === "number" && Number.isFinite(v),
+  );
+  const effectiveCapMinor =
+    candidateCaps.length > 0
+      ? Math.min(...candidateCaps)
+      : agent.module === "finance"
+        ? DEFAULT_STAGE6_ROUTINE_CAP_MINOR
+        : undefined;
+  const candidateConfidences = [actionRow?.minConfidence, agentRow?.minConfidence, ...linkedRows.map((w) => w.minConfidence)].filter(
+    (v): v is number => typeof v === "number" && Number.isFinite(v),
+  );
+  const effectiveMinConfidence = candidateConfidences.length > 0 ? Math.max(...candidateConfidences) : undefined;
+  const effectiveCheckpoint =
+    agent.defaultAutonomy === "never_autonomous" || linkedRows.some((w) => w.checkpoint === "always")
+      ? "always"
+      : actionRow?.checkpoint;
 
   const ownerId = actionRow?.accountableOwnerId;
   const owner = ownerId && mongoose.isValidObjectId(ownerId)
@@ -138,8 +200,8 @@ export async function applyAsAgent(input: ApplyAsAgentInput): Promise<ApplyResul
   const keys = trustKeys(input.firstTime);
   const verdict = needsCheckpoint(
     {
-      checkpoint: actionRow?.checkpoint, firstTimeApprovals: actionRow?.firstTimeApprovals, valueCapMinor: actionRow?.valueCapMinor,
-      minConfidence: actionRow?.minConfidence, trust: actionRow?.trust, maxAppliedMinor: actionRow?.maxAppliedMinor,
+      checkpoint: effectiveCheckpoint, firstTimeApprovals: actionRow?.firstTimeApprovals, valueCapMinor: effectiveCapMinor,
+      minConfidence: effectiveMinConfidence, trust: actionRow?.trust, maxAppliedMinor: actionRow?.maxAppliedMinor,
       lastApproved: actionRow?.lastApproved, policyVersion: actionRow?.policyVersion,
       hardValueCapMinor: tenantRow?.hardValueCapMinor, toleranceMinor: tenantRow?.toleranceMinor,
       paused: Boolean(paused),
@@ -263,9 +325,10 @@ export async function undoAction(input: { tenantId: string; auditId: string; act
 }
 
 /** GET /api/v2/agents/{id}/activity: what an agent did (digest and timeline). Defaults to yesterday (IST). */
-export async function agentActivity(tenantId: string, agentId: string, from?: Date, to?: Date) {
-  const agent = getAgent(agentId);
-  if (!agent) throw new AgentError("AGENT_UNKNOWN", 404, `Unknown agent ${agentId}.`);
+export async function agentActivity(tenantId: string, agentIdOrAlias: string, from?: Date, to?: Date) {
+  const agent = getAgent(agentIdOrAlias);
+  if (!agent) throw new AgentError("AGENT_UNKNOWN", 404, `Unknown agent ${agentIdOrAlias}.`);
+  const agentId = agent.id;
   const yesterday = istDay(new Date(Date.now() - 86_400_000));
   const start = from ?? dayStart(yesterday);
   const end = to ?? (from ? new Date() : new Date(dayStart(yesterday).getTime() + 86_400_000));
@@ -305,12 +368,15 @@ const FIELDS = {
 
 export async function updatePolicy(tenantId: string, id: string, body: Record<string, unknown>, actor: KernelActor) {
   if (!hasPermission(actor, "finance.ai.policy")) throw new AgentError("FORBIDDEN", 403, "Only admins change AI policies (finance.ai.policy).");
-  const [agentId, docType, action] = id.split(":");
+  const [rawAgentId, docType, action] = id.split(":");
+  const resolvedAgent = getAgent(rawAgentId);
+  const agentId = resolvedAgent?.id ?? rawAgentId;
+  const normalizedId = id === "tenant" || id.startsWith("module:") ? id : docType === undefined ? agentId : `${agentId}:${docType}:${action}`;
   const scope: keyof typeof FIELDS =
-    id === "tenant" ? "tenant"
-    : id.startsWith("module:") && MODULE_IDS.has(id.slice(7)) ? "module"
-    : getAgent(agentId) && docType === undefined ? "agent"
-    : getAgent(agentId) && docType && action && id.split(":").length === 3 ? "action"
+    normalizedId === "tenant" ? "tenant"
+    : normalizedId.startsWith("module:") && MODULE_IDS.has(normalizedId.slice(7)) ? "module"
+    : resolvedAgent && docType === undefined ? "agent"
+    : resolvedAgent && docType && action && id.split(":").length === 3 ? "action"
     : (() => { throw new AgentError("NOT_FOUND", 404, `Unknown policy ${id}.`); })();
 
   const allowed: readonly string[] = FIELDS[scope];
@@ -318,8 +384,17 @@ export async function updatePolicy(tenantId: string, id: string, body: Record<st
   if (bad.length) throw new AgentError("BAD_REQUEST", 400, `Not editable on a ${scope} policy: ${bad.join(", ")}.`);
   const set: Record<string, unknown> = { ...body };
 
+  // AC-UPG-008: tax-agent & never_autonomous agents can never become autonomous via API or policy update.
+  if (scope === "agent" && resolvedAgent?.defaultAutonomy === "never_autonomous") {
+    const requested = typeof body.maxAutonomyLevel === "string" ? body.maxAutonomyLevel : undefined;
+    const isHigher = requested && !["observe", "recommend", "never_autonomous"].includes(requested);
+    if (body.killSwitchEnabled === true || isHigher) {
+      throw new AgentError("NEVER_AUTONOMOUS", 422, `${resolvedAgent.id} stays human-only (AC-UPG-008).`);
+    }
+  }
+
   if (scope === "action") {
-    const floor = structuralSensitive(docType, action);
+    const floor = resolvedAgent?.defaultAutonomy === "never_autonomous" ? `${resolvedAgent.id} stays human-only` : structuralSensitive(docType, action);
     // AUT-1: a sensitive action stays at checkpoint "always", whoever asks.
     if (floor && body.checkpoint !== undefined && body.checkpoint !== "always") throw new AgentError("SENSITIVE_FLOOR", 422, `Sensitive action (${floor}): checkpoint is always.`);
     if (floor) set.checkpoint = "always";
@@ -334,11 +409,11 @@ export async function updatePolicy(tenantId: string, id: string, body: Record<st
     // Resume starts a clean day so the breaker does not trip again on the same counts.
     Object.assign(set, { stats: { day: istDay(), actions: 0, undos: 0, errors: 0 } });
   }
-  const before = await AiWorkflowPolicy.findOne({ tenantId, workflowId: id }).lean<IAiWorkflowPolicy | null>();
+  const before = await AiWorkflowPolicy.findOne({ tenantId, workflowId: normalizedId }).lean<IAiWorkflowPolicy | null>();
   let row: IAiWorkflowPolicy | null;
   try {
     row = await AiWorkflowPolicy.findOneAndUpdate(
-      { tenantId, workflowId: id },
+      { tenantId, workflowId: normalizedId },
       { $set: { ...set, changedBy: actor.id, changedAt: new Date() }, $inc: { policyVersion: 1 }, ...(body.paused === false ? { $unset: { pausedReason: 1, pausedAt: 1 } } : {}) },
       { new: true, upsert: true, runValidators: true, setDefaultsOnInsert: true },
     ).lean<IAiWorkflowPolicy | null>();
@@ -347,7 +422,7 @@ export async function updatePolicy(tenantId: string, id: string, body: Record<st
     throw err;
   }
   await DocumentAudit.create({
-    tenantId, docType: "ai.policy", docId: (row as any)._id, docNumber: id, action: "policy.update",
+    tenantId, docType: "ai.policy", docId: (row as any)._id, docNumber: normalizedId, action: "policy.update",
     fromState: `v${before?.policyVersion ?? 0}`, toState: `v${row!.policyVersion}`,
     actor: { kind: actor.kind, id: actor.id, ...(actor.name ? { name: actor.name } : {}) }, changedFields: Object.keys(body),
   });

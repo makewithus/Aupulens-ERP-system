@@ -86,6 +86,8 @@ export interface IOrganization extends Document {
       multilingualDisabled?: boolean;
       // AI create flow: execute-and-redirect instead of prefill-and-open-form. Default off.
       autoCreateEnabled?: boolean;
+      // Stage 6 AI-native finance sidebar & /finance/today Work Queue feature flag (D47, AC-UPG-004). Default false.
+      nativeNav?: boolean;
     };
     // Per-workspace branding overrides
     branding?: {
@@ -181,6 +183,7 @@ const OrganizationSchema: Schema<IOrganization> = new Schema(
         disabled: { type: Boolean, default: false },
         multilingualDisabled: { type: Boolean, default: false },
         autoCreateEnabled: { type: Boolean, default: false },
+        nativeNav: { type: Boolean, default: false },
       },
       // Per-workspace branding overrides (Phase 2 — Step 1)
       branding: {

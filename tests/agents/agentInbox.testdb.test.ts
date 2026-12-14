@@ -31,14 +31,18 @@ const ADMIN = user("admin");
 const subject = { type: "purchase.order", id: "new", label: "Draft PO" };
 
 describe("PLT-10 agent registry (pure)", () => {
-  it("registers the 18 module agents from pp. 13-14 with valid kinds and eval sets in the PLT-13 gate", () => {
-    expect(AGENTS).toHaveLength(18);
-    expect(new Set(AGENTS.map((a) => a.id)).size).toBe(18);
+  it("registers the 18 Cross-Module agents + Stage 6 Finance agents with valid kinds, aliases, and eval sets", () => {
+    expect(AGENTS.length).toBeGreaterThanOrEqual(29);
+    expect(new Set(AGENTS.map((a) => a.id)).size).toBe(AGENTS.length);
     for (const a of AGENTS) for (const k of a.kinds) expect(PROPOSAL_KINDS).toContain(k);
     expect(getAgent("aupulens")!.kinds).toEqual([...PROPOSAL_KINDS]);
     expect(getAgent("payroll-checker")!.kinds).toEqual([]);
+    expect(getAgent("payables")?.id).toBe("ap-clerk");
+    expect(getAgent("reconcile")?.id).toBe("bank-matcher");
+    expect(getAgent("tax-agent")?.defaultAutonomy).toBe("never_autonomous");
     expect(requiredEvalSuites("reason")).toContain("EVAL-ap-clerk");
     expect(requiredEvalSuites("fast")).toContain("EVAL-sales-desk");
+    expect(requiredEvalSuites("fast")).toContain("EVAL-bank-matcher");
   });
 });
 

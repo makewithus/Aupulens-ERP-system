@@ -22,9 +22,10 @@ export async function isWorkflowEnabled(tenantId: string, workflowId: string): P
  * the module row (`module:<m>`) or the agent row (`<agentId>`) stops new agent runs. A missing
  * row or field means enabled. Separate from `killSwitchEnabled` above, which gates autonomy.
  */
-export async function disabledAgentScope(tenantId: string, agentId: string, module: string): Promise<string | null> {
+export async function disabledAgentScope(tenantId: string, agentId: string, module: string, workflows: string[] = []): Promise<string | null> {
   await connectDB();
-  const row = await AiWorkflowPolicy.findOne({ tenantId, workflowId: { $in: ["tenant", `module:${module}`, agentId] }, enabled: false })
+  const scopeIds = Array.from(new Set(["tenant", `module:${module}`, agentId, ...workflows]));
+  const row = await AiWorkflowPolicy.findOne({ tenantId, workflowId: { $in: scopeIds }, enabled: false })
     .select("workflowId")
     .lean<{ workflowId: string } | null>();
   return row?.workflowId ?? null;

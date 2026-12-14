@@ -59,6 +59,10 @@ export interface ToolCallContext {
 
 export interface ToolCallRecord {
   tool: string;
+  /** Requested tool/alias name (equals `tool` unless invoked via an AC-UPG-007 spec alias). */
+  invokedTool?: string;
+  /** Canonical runtime tool name after alias resolution (AC-UPG-007). */
+  canonicalTool?: string;
   args: Record<string, unknown>;
   result: Record<string, unknown> | null;
   error: string | null;
@@ -92,6 +96,29 @@ export interface ToolDefinition<TArgs = Record<string, unknown>, TResult = unkno
 }
 
 const registry = new Map<string, ToolDefinition<any, any>>();
+const toolAliases = new Map<string, string>([
+  // AC-UPG-007 / PRD §60.3 spec names -> canonical runtime tools (dual-logged on audit)
+  ["bill.draft", "draft_bill"],
+  ["journal.propose", "draft_journal"],
+  ["journal.draft", "draft_journal"],
+  ["journal.post", "post_journal"],
+  ["account.assign", "set_draft_account"],
+  ["bank.match", "reconcile_transaction"],
+  ["bank.reconcile", "reconcile_transaction"],
+  ["evidence.link", "link_evidence"],
+  ["task.create", "create_task"],
+  ["invoice.get", "get_invoice"],
+  ["vendor.get", "get_vendor"],
+  ["ledger.read", "get_ledger"],
+  ["coa.read", "get_chart_of_accounts"],
+  ["period.status", "get_period_status"],
+  ["period.readiness", "calculate_close_readiness"],
+  ["statement.get", "get_statement"],
+  ["statement.drill", "drill_into_account"],
+  ["receivables.allocate", "draft_receipt_allocation"],
+  ["receivables.remind", "draft_communication"],
+  ["receivables.hold", "open_dispute"],
+]);
 
 /** In-memory fast path in front of the persistent store — avoids a DB round-trip for a
  *  same-process repeat call. The persistent AiToolCall store (A.3) is the real cross-instance
@@ -101,6 +128,18 @@ const idempotencyCache = new Map<string, unknown>();
 /** How long an `in_flight` row is trusted before being treated as abandoned and retried. */
 const IN_FLIGHT_TIMEOUT_MS = 60_000;
 
+export function registerToolAlias(alias: string, canonicalName: string): void {
+  toolAliases.set(alias, canonicalName);
+}
+
+export function resolveToolName(name: string): { invokedTool: string; canonicalTool: string } {
+  return { invokedTool: name, canonicalTool: toolAliases.get(name) ?? name };
+}
+
+export function listToolAliases(): Record<string, string> {
+  return Object.fromEntries(toolAliases.entries());
+}
+
 export function registerTool<TArgs = Record<string, unknown>, TResult = unknown>(
   def: ToolDefinition<TArgs, TResult>,
 ): void {
@@ -108,7 +147,7 @@ export function registerTool<TArgs = Record<string, unknown>, TResult = unknown>
 }
 
 export function getTool(name: string): ToolDefinition | undefined {
-  return registry.get(name);
+  return registry.get(name) ?? registry.get(toolAliases.get(name) ?? "");
 }
 
 export function listTools(): ToolDefinition[] {
@@ -135,6 +174,7 @@ async function callWithPersistentIdempotency<TResult>(
   args: Record<string, unknown>,
   ctx: ToolCallContext,
   idempotencyKey: string,
+  invokedTool: string,
 ): Promise<TResult> {
   await connectDB();
   const argsHash = hashArgs(args);
@@ -145,6 +185,8 @@ async function callWithPersistentIdempotency<TResult>(
       tenantId: ctx.tenantId,
       runId: ctx.runId,
       toolName: tool.name,
+      invokedTool,
+      canonicalTool: tool.name,
       idempotencyKey,
       argsHash,
       status: AI_TOOL_CALL_STATUS.IN_FLIGHT,
@@ -203,7 +245,8 @@ export async function callTool<TResult = unknown>(
   opts?: { idempotencyKey?: string },
 ): Promise<{ result: TResult; record: ToolCallRecord }> {
   const startedAt = new Date();
-  const tool = registry.get(toolName);
+  const { invokedTool, canonicalTool } = resolveToolName(toolName);
+  const tool = registry.get(canonicalTool);
 
   if (!tool) {
     throw new ToolNotFoundError(toolName);
@@ -211,11 +254,11 @@ export async function callTool<TResult = unknown>(
 
   // The run's tenant is the only tenant. A tool never runs without one, or with arguments naming another.
   if (!ctx.tenantId || (args.tenantId !== undefined && args.tenantId !== ctx.tenantId)) {
-    throw new ToolPermissionDeniedError(toolName, "tenant mismatch");
+    throw new ToolPermissionDeniedError(tool.name, "tenant mismatch");
   }
 
   if (autonomyRank(ctx.requestedAutonomy) > autonomyRank(tool.maxAutonomyLevel)) {
-    throw new ToolAutonomyExceededError(toolName, ctx.requestedAutonomy, tool.maxAutonomyLevel);
+    throw new ToolAutonomyExceededError(tool.name, ctx.requestedAutonomy, tool.maxAutonomyLevel);
   }
 
   if (isWriteEffect(tool.sideEffect) && tool.category !== "internal_state") {
@@ -226,19 +269,21 @@ export async function callTool<TResult = unknown>(
     // financial-module permission to check against a write that only ever targets
     // `models/ai/**`, and `tests/ai/aiRuntime/safety.test.ts` proves that structurally.
     const { routePermissionCheck } = await import("@/lib/aiRuntime/tools/rbacRouter");
-    const permission = await routePermissionCheck(ctx.tenantId, ctx.userId, tool.module ?? "", toolName);
+    const permission = await routePermissionCheck(ctx.tenantId, ctx.userId, tool.module ?? "", tool.name);
     if (!permission.allowed) {
-      throw new ToolPermissionDeniedError(toolName, permission.reason);
+      throw new ToolPermissionDeniedError(tool.name, permission.reason);
     }
   }
 
-  const cacheKey = opts?.idempotencyKey ? `${toolName}::${opts.idempotencyKey}` : undefined;
+  const cacheKey = opts?.idempotencyKey ? `${tool.name}::${opts.idempotencyKey}` : undefined;
   if (cacheKey && idempotencyCache.has(cacheKey)) {
     const cached = idempotencyCache.get(cacheKey) as TResult;
     return {
       result: cached,
       record: {
-        tool: toolName,
+        tool: tool.name,
+        invokedTool,
+        canonicalTool: tool.name,
         args,
         result: cached as Record<string, unknown>,
         error: null,
@@ -252,13 +297,15 @@ export async function callTool<TResult = unknown>(
   try {
     const result =
       opts?.idempotencyKey && isWriteEffect(tool.sideEffect)
-        ? await callWithPersistentIdempotency<TResult>(tool, args, ctx, opts.idempotencyKey)
+        ? await callWithPersistentIdempotency<TResult>(tool, args, ctx, opts.idempotencyKey, invokedTool)
         : await tool.handler(args, ctx);
 
     return {
       result,
       record: {
-        tool: toolName,
+        tool: tool.name,
+        invokedTool,
+        canonicalTool: tool.name,
         args,
         result: (result as unknown as Record<string, unknown>) ?? null,
         error: null,
@@ -270,7 +317,9 @@ export async function callTool<TResult = unknown>(
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : String(err);
     const record: ToolCallRecord = {
-      tool: toolName,
+      tool: tool.name,
+      invokedTool,
+      canonicalTool: tool.name,
       args,
       result: null,
       error: message,

@@ -59,3 +59,4 @@ import "@/models/finance/DimensionRule";
 import "@/models/studio/Workflow";
 import "@/models/studio/WorkflowRun";
 import "@/models/platform/ApprovalPolicy";
+import "@/models/ai/AgentTask";

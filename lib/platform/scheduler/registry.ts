@@ -550,6 +550,18 @@ export const JOB_REGISTRY: JobDefinition[] = [
       return runShadowDiffJob();
     },
   },
+  {
+    // Stage 6 (D45): advance approved durable AgentTask steps one step at a time within budget.
+    jobId: "agent-task-runner",
+    description: "Advance approved multi-step AgentTask workflows under MongoDB step/action budgets.",
+    owner: "finance",
+    scheduleLabel: "every 5 minutes",
+    intervalMinutes: 5,
+    handler: async () => {
+      const { runDueAgentTasks } = await import("@/lib/agents/taskExecutor");
+      return runDueAgentTasks();
+    },
+  },
 ];
 
 export function getJobDefinition(jobId: string): JobDefinition | undefined {
