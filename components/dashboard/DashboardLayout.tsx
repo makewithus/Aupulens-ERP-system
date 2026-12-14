@@ -15,6 +15,9 @@ import { useAiChatStore } from "@/store/aiChatStore";
 import { usePageActionsStore } from "@/store/pageActionsStore";
 import { filterSidebarSections } from "@/lib/modules/visibility";
 import { useEnabledModules } from "@/components/dashboard/hooks/useEnabledModules";
+import { financeNativeSidebarConfig } from "@/config/sidebar/financeNative";
+import { useNativeFinanceNav } from "@/hooks/useNativeFinanceNav";
+import { CommandBar } from "@/components/dashboard/CommandBar";
 
 interface DashboardLayoutProps {
   children: ReactNode;
@@ -51,8 +54,13 @@ export function DashboardLayout({
   profilePath,
   profileHref,
 }: DashboardLayoutProps) {
-  const configuredSections = sidebarSections || sidebarConfig || [];
   const pathname = usePathname();
+  const isFinanceLayout =
+    dashboardTitle === "Finance" || (pathname?.startsWith("/finance") ?? false);
+  const nativeFinanceNav = useNativeFinanceNav(isFinanceLayout);
+  const baseSections = sidebarSections || sidebarConfig || [];
+  const configuredSections =
+    isFinanceLayout && nativeFinanceNav ? financeNativeSidebarConfig : baseSections;
   const shouldFilterModules = userRole === "admin";
   const { enabledModules, loaded: enabledModulesLoaded } = useEnabledModules(shouldFilterModules);
   // Keep the sidebar shell mounted while entitlements load, but avoid showing
@@ -264,6 +272,7 @@ export function DashboardLayout({
 
         {isAiSidebarOpen && <AiSidebar onClose={closeAiSidebar} />}
       </div>
+      <CommandBar sidebarConfig={sections} />
     </div>
   );
 }

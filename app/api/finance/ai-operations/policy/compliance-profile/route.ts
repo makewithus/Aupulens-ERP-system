@@ -4,6 +4,7 @@ import { auth } from "@/auth";
 import dbConnect from "@/lib/db";
 import AiComplianceProfile from "@/models/ai/AiComplianceProfile";
 import { canManageOrg } from "@/lib/org/rbac";
+import { withAiOpsDeprecation } from "@/lib/aiRuntime/deprecationHeaders";
 
 /**
  * Compliance profile — Policy tab (docs/ai/BRIEF-06-BATCH-E.md A.2). `AiComplianceProfile` is
@@ -24,7 +25,7 @@ export async function GET() {
     await dbConnect();
 
     const profile = await AiComplianceProfile.findOne({ tenantId }).lean();
-    return NextResponse.json({ profile: profile ?? { tenantId, registrations: [], obligations: [], thresholds: [] } });
+    return withAiOpsDeprecation(NextResponse.json({ profile: profile ?? { tenantId, registrations: [], obligations: [], thresholds: [] } }), "/api/v2/agents");
   } catch (error: any) {
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
@@ -52,7 +53,7 @@ export async function PUT(req: NextRequest) {
       { upsert: true, new: true, runValidators: true },
     );
 
-    return NextResponse.json({ profile });
+    return withAiOpsDeprecation(NextResponse.json({ profile }), "/api/v2/agents");
   } catch (error: any) {
     return NextResponse.json({ error: error.message }, { status: 500 });
   }

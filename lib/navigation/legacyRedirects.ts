@@ -20,5 +20,35 @@ export const LEGACY_CONNECT_REDIRECTS: Array<{ source: string; destination: stri
   { source: "/crm/integrations", destination: "/integrations" },
 ];
 
+/**
+ * AIN-05 / AC-UPG-006 (Stage 6 §61): retires standalone `/finance/ai-operations` via temporary 307
+ * redirects into the AI-native Finance workspace (`/inbox`, Close Cockpit, AI Policies, Statements).
+ */
+export const LEGACY_AI_OPERATIONS_REDIRECTS: Array<{
+  source: string;
+  destination: string;
+  has?: Array<{ type: "query"; key: string; value?: string }>;
+}> = [
+  {
+    source: "/finance/ai-operations",
+    has: [{ type: "query", key: "tab", value: "close" }],
+    destination: "/finance/accounting/period-closing",
+  },
+  {
+    source: "/finance/ai-operations",
+    has: [{ type: "query", key: "tab", value: "policy" }],
+    destination: "/admin/ai-policies",
+  },
+  {
+    source: "/finance/ai-operations",
+    has: [{ type: "query", key: "tab", value: "statements" }],
+    destination: "/finance/accounting/statements/pl",
+  },
+  {
+    source: "/finance/ai-operations",
+    destination: "/inbox",
+  },
+];
+
 /** Where Finance opens from the top bar (§67.6: Today, not the chart). */
 export const FINANCE_LANDING = "/finance/today";

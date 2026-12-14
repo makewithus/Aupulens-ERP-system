@@ -158,7 +158,7 @@ export function GlobalSearch({
           "
         />
 
-        {searchQuery && (
+        {searchQuery ? (
           <Button
             type="button"
             variant="ghost"
@@ -172,6 +172,16 @@ export function GlobalSearch({
           >
             <X className="h-3 w-3" />
           </Button>
+        ) : (
+          <button
+            type="button"
+            aria-label="Open command bar"
+            title="Open command bar (Ctrl+K)"
+            onClick={() => window.dispatchEvent(new CustomEvent("aupulens:open-command-bar"))}
+            className="absolute right-1.5 top-1/2 -translate-y-1/2 border border-border/60 bg-background px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground hover:text-foreground cursor-pointer"
+          >
+            ⌘K
+          </button>
         )}
       </div>
 

@@ -4,6 +4,7 @@ import { auth } from "@/auth";
 import dbConnect from "@/lib/db";
 import AiAttentionItem from "@/models/ai/AiAttentionItem";
 import { AI_ATTENTION_STATUS } from "@/lib/constants/statuses";
+import { withAiOpsDeprecation } from "@/lib/aiRuntime/deprecationHeaders";
 
 /**
  * Human actions on one attention item (docs/ai/BRIEF-05-BATCH-D.md Task 0.1) — resolve or
@@ -44,7 +45,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     }
 
     await item.save();
-    return NextResponse.json({ item });
+    return withAiOpsDeprecation(NextResponse.json({ item }), "/api/v2/attention");
   } catch (error: any) {
     return NextResponse.json({ error: error.message }, { status: 500 });
   }

@@ -3,6 +3,7 @@ import { requireTenantId } from "@/lib/auth/requireTenantId";
 import { auth } from "@/auth";
 import dbConnect from "@/lib/db";
 import AiCloseState from "@/models/ai/AiCloseState";
+import { withAiOpsDeprecation } from "@/lib/aiRuntime/deprecationHeaders";
 
 /**
  * Read-only render of AI-13's computed readiness (docs/ai/BRIEF-05-BATCH-D.md Task 0.1) — this
@@ -29,7 +30,7 @@ export async function GET(req: NextRequest) {
     const state = await AiCloseState.findOne(query).sort({ period: -1 }).lean();
     const periods = await AiCloseState.find({ tenantId }).sort({ period: -1 }).limit(24).select("period computedAt readiness.status").lean();
 
-    return NextResponse.json({ state, periods });
+    return withAiOpsDeprecation(NextResponse.json({ state, periods }), "/api/finance/close/cockpit");
   } catch (error: any) {
     return NextResponse.json({ error: error.message }, { status: 500 });
   }

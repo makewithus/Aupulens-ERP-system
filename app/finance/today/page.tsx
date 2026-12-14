@@ -12,6 +12,7 @@ import {
   PAGE_TITLE_CLASS,
 } from "@/components/dashboard/DashboardActionGroup";
 import { financeSidebarConfig } from "@/config/sidebar/finance";
+import { ExplainButton } from "@/components/agents/ExplainButton";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -220,6 +221,10 @@ export default function FinanceTodayPage() {
                           Morning Brief
                         </span>
                         <span className="font-medium text-foreground">{digest.headline}</span>
+                        <ExplainButton
+                          query={`Explain today's Finance brief: ${digest.headline}`}
+                          label="Explain brief"
+                        />
                       </div>
                       {digest.telemetry?.medianReviewSeconds != null ? (
                         <span className="font-mono text-xs text-muted-foreground tabular-nums">

@@ -13,8 +13,10 @@ import { toast } from "sonner";
 import { Skeleton } from "@/components/ui/skeleton";
 import { SearchInput } from "@/components/SearchInput";
 import { DateRangeFilter } from "@/components/shared/DateRangeFilter";
-import { Plus } from "lucide-react";
+import { Plus, FileSearch } from "lucide-react";
 import { DOCUMENT_STATUS, PAYMENT_STATE } from "@/lib/constants/statuses";
+import { RecordInspectorPanel } from "@/components/finance/RecordInspectorPanel";
+import { ExplainButton } from "@/components/agents/ExplainButton";
 
 // Extracted Subcomponents
 import { BillsTable } from "@/components/finance/bills/BillsTable";
@@ -63,6 +65,7 @@ function VendorBillsPageInner() {
   const LIMIT = 25;
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [formData, setFormData] = useState<any>(null);
+  const [inspectedBill, setInspectedBill] = useState<any>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   // Invoice Generation State
@@ -303,6 +306,36 @@ function VendorBillsPageInner() {
       ]}
     >
       <div className="p-0 sm:p-2 lg:p-6 w-full max-w-full min-w-0 space-y-4 sm:space-y-6">
+        {inspectedBill && (
+          <RecordInspectorPanel
+            title={inspectedBill.name || "Vendor Bill"}
+            subtitle={`Vendor: ${inspectedBill.partnerId?.header?.name || "Supplier"} · Total ₹${Number(inspectedBill.amountTotal ?? 0).toLocaleString("en-IN")}`}
+            status={inspectedBill.state}
+            explainQuery={`Explain vendor bill ${inspectedBill.name} for ₹${Number(inspectedBill.amountTotal ?? 0)}`}
+            headerActions={
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="rounded-none h-8 font-mono text-xs cursor-pointer"
+                onClick={() => {
+                  const target = inspectedBill;
+                  setInspectedBill(null);
+                  handleOpenEdit(target);
+                }}
+              >
+                Open Form Modal
+              </Button>
+            }
+            primary={
+              <div className="space-y-2 text-xs font-mono">
+                <p>Invoice Date: {String(inspectedBill.invoiceDate ?? "").slice(0, 10) || "--"} · Due: {String(inspectedBill.dueDate ?? "").slice(0, 10) || "--"}</p>
+                <p>Untaxed: ₹{Number(inspectedBill.amountUntaxed ?? 0).toLocaleString("en-IN")} · Tax: ₹{Number(inspectedBill.amountTax ?? 0).toLocaleString("en-IN")} · Total: ₹{Number(inspectedBill.amountTotal ?? 0).toLocaleString("en-IN")}</p>
+              </div>
+            }
+            onClose={() => setInspectedBill(null)}
+          />
+        )}
         {/* Table & Filtering Card */}
         <Card className="overflow-hidden border border-border/40 shadow-none bg-background rounded-none">
           {/* Card Toolbar */}
@@ -332,6 +365,20 @@ function VendorBillsPageInner() {
                   onDateToChange={setDateTo}
                 />
 
+                <ExplainButton
+                  query={`Explain my ${total} vendor bills and open payables balances`}
+                  label="Explain payables"
+                />
+                {filteredBills[0] && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => setInspectedBill(filteredBills[0])}
+                    className="h-11 px-3 border-border/60 rounded-none text-xs font-mono shrink-0 cursor-pointer"
+                  >
+                    <FileSearch className="h-3.5 w-3.5 mr-1.5" /> Record View
+                  </Button>
+                )}
                 <Button
                   onClick={handleOpenCreate}
                   className="h-11 px-4 sm:px-6 text-primary bg-tertiary border-secondary border hover:bg-muted transition-all rounded-none shrink-0 cursor-pointer"

@@ -5,6 +5,7 @@ import dbConnect from "@/lib/db";
 import AiWorkflowPolicy from "@/models/ai/AiWorkflowPolicy";
 import { canManageOrg } from "@/lib/org/rbac";
 import { AI_AUTONOMY_LEVEL_ORDER } from "@/lib/constants/statuses";
+import { withAiOpsDeprecation } from "@/lib/aiRuntime/deprecationHeaders";
 
 /**
  * Updates one workflow's policy row (docs/ai/BRIEF-05-BATCH-D.md Task 0.1) — admin-gated, same
@@ -67,7 +68,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ wo
 
     if (!policy) return NextResponse.json({ error: "policy row not found — visit the Policy tab to seed it first" }, { status: 404 });
 
-    return NextResponse.json({ policy });
+    return withAiOpsDeprecation(NextResponse.json({ policy }), `/api/v2/ai/policies/${encodeURIComponent(workflowId)}`);
   } catch (error: any) {
     return NextResponse.json({ error: error.message }, { status: 500 });
   }

@@ -3,6 +3,7 @@ import { requireTenantId } from "@/lib/auth/requireTenantId";
 import { auth } from "@/auth";
 import dbConnect from "@/lib/db";
 import { annotateStatement } from "@/lib/aiRuntime/statements/annotateStatement";
+import { withAiOpsDeprecation } from "@/lib/aiRuntime/deprecationHeaders";
 
 /**
  * Read-only render of AI-21's annotation layer (docs/ai/BRIEF-06-BATCH-E.md, AI-21) — computed
@@ -28,7 +29,7 @@ export async function GET(req: NextRequest) {
     const statementType = searchParams.get("type") === "income_statement" ? "income_statement" : "balance_sheet";
 
     const statement = await annotateStatement(tenantId, period, statementType);
-    return NextResponse.json({ statement });
+    return withAiOpsDeprecation(NextResponse.json({ statement }), "/api/finance/statements/pl");
   } catch (error: any) {
     return NextResponse.json({ error: error.message }, { status: 500 });
   }

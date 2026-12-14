@@ -6,6 +6,7 @@ import dbConnect from "@/lib/db";
 import { bootstrapAiRuntime } from "@/lib/aiRuntime/bootstrap";
 import { callTool } from "@/lib/aiRuntime/tools/registry";
 import { AI_AUTONOMY_LEVEL } from "@/lib/constants/statuses";
+import { withAiOpsDeprecation } from "@/lib/aiRuntime/deprecationHeaders";
 
 /**
  * The Attention tab's two anomaly-review actions (docs/ai/BRIEF-06-BATCH-E.md Part 0.3) —
@@ -40,7 +41,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       { tenantId, runId: new mongoose.Types.ObjectId().toString(), requestedAutonomy: AI_AUTONOMY_LEVEL.EXECUTE, userId },
     );
 
-    return NextResponse.json({ result });
+    return withAiOpsDeprecation(NextResponse.json({ result }), "/api/v2/attention");
   } catch (error: any) {
     return NextResponse.json({ error: error.message }, { status: 500 });
   }

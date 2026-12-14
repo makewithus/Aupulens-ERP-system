@@ -18,6 +18,7 @@ import { manufacturingSidebarConfig } from "@/config/sidebar/manufacturing";
 import { hrSidebarConfig } from "@/config/sidebar/hr";
 import { crmSidebarConfig } from "@/config/sidebar/crm";
 import { GoalTasksPanel } from "@/components/agents/GoalTasksPanel";
+import { toast } from "sonner";
 import { projectsSidebarConfig } from "@/config/sidebar/projects";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -68,6 +69,9 @@ export default function InboxPage() {
   const [error, setError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [rowError, setRowError] = useState<Record<string, string>>({});
+  const [selectedProposalIds, setSelectedProposalIds] = useState<string[]>([]);
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [batchOpenedAt, setBatchOpenedAt] = useState<number>(() => Date.now());
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -101,6 +105,49 @@ export default function InboxPage() {
     }
     setItems((list) => list.filter((i) => i._id !== id));
   }
+
+  const toggleProposalSelect = (proposalId: string) => {
+    setSelectedProposalIds((prev) => {
+      if (prev.length === 0) setBatchOpenedAt(Date.now());
+      return prev.includes(proposalId)
+        ? prev.filter((id) => id !== proposalId)
+        : [...prev, proposalId];
+    });
+  };
+
+  const openProposalIds = items
+    .map((i) => (i.proposal?.status === "proposed" ? String(i.proposal._id) : ""))
+    .filter(Boolean);
+
+  const runBulkDecide = async (decision: "approve" | "reject") => {
+    if (selectedProposalIds.length === 0) return;
+    try {
+      setBulkBusy(true);
+      const reviewMs = Math.max(10, Date.now() - batchOpenedAt);
+      const res = await fetch("/api/v2/proposals/bulk-decide", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ids: selectedProposalIds, decision, reviewMs }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json?.error || "Bulk decide failed");
+      if (json.rubberStampFlagged) {
+        toast.warning(
+          `Flagged rapid zero-edit bulk approval (EXP-HIL-003): ${json.succeeded} decided.`,
+        );
+      } else {
+        toast.success(
+          `Bulk ${decision}: ${json.succeeded}/${json.total} succeeded${json.failed ? `, ${json.failed} failed` : ""}.`,
+        );
+      }
+      setSelectedProposalIds([]);
+      await load();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Bulk decide error");
+    } finally {
+      setBulkBusy(false);
+    }
+  };
 
   const tomorrow = () => new Date(Date.now() + 24 * 3600_000).toISOString();
 
@@ -155,6 +202,47 @@ export default function InboxPage() {
             <option value="">All kinds</option>
             {KINDS.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
           </select>
+          {openProposalIds.length > 0 && state === "open" && (
+            <div className="ml-auto flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  setBatchOpenedAt(Date.now());
+                  setSelectedProposalIds(
+                    selectedProposalIds.length === openProposalIds.length ? [] : openProposalIds,
+                  );
+                }}
+                className="rounded-none h-8 font-mono text-xs cursor-pointer"
+              >
+                {selectedProposalIds.length === openProposalIds.length ? "Clear All" : `Select All (${openProposalIds.length})`}
+              </Button>
+              {selectedProposalIds.length > 0 && (
+                <>
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={bulkBusy}
+                    onClick={() => void runBulkDecide("approve")}
+                    className="rounded-none h-8 font-mono text-xs cursor-pointer"
+                  >
+                    Approve ({selectedProposalIds.length})
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={bulkBusy}
+                    onClick={() => void runBulkDecide("reject")}
+                    className="rounded-none h-8 font-mono text-xs cursor-pointer"
+                  >
+                    Reject ({selectedProposalIds.length})
+                  </Button>
+                </>
+              )}
+            </div>
+          )}
         </div>
 
         {loading && !items.length ? (
@@ -175,6 +263,15 @@ export default function InboxPage() {
               return (
                 <li key={item._id} className="space-y-3 p-4 hover:bg-muted/20 transition-colors">
                   <div className="flex flex-wrap items-start justify-between gap-3">
+                    {item.proposal?.status === "proposed" && (
+                      <input
+                        type="checkbox"
+                        aria-label={`Select proposal ${item.what}`}
+                        checked={selectedProposalIds.includes(String(item.proposal._id))}
+                        onChange={() => toggleProposalSelect(String(item.proposal._id))}
+                        className="mt-1.5 h-4 w-4 rounded-none border-border accent-primary cursor-pointer"
+                      />
+                    )}
                     <button
                       type="button"
                       className="flex min-w-0 flex-1 items-start gap-3 text-left"

@@ -6,6 +6,7 @@ import AiWorkflowPolicy from "@/models/ai/AiWorkflowPolicy";
 import { canManageOrg } from "@/lib/org/rbac";
 import { bootstrapAiRuntime } from "@/lib/aiRuntime/bootstrap";
 import { listWorkflows } from "@/lib/aiRuntime/runtime/registry";
+import { withAiOpsDeprecation } from "@/lib/aiRuntime/deprecationHeaders";
 
 /**
  * Policy tab — read + seed (docs/ai/BRIEF-05-BATCH-D.md Task 0.1/0.2). Restricted to
@@ -51,11 +52,11 @@ export async function GET() {
 
     const policies = toSeed.length > 0 ? await AiWorkflowPolicy.find({ tenantId }).lean() : existing;
 
-    return NextResponse.json({
+    return withAiOpsDeprecation(NextResponse.json({
       policies,
       workflows: workflows.map((w) => ({ id: w.id, defaultAutonomy: w.defaultAutonomy, actionClass: w.actionClass })),
       seeded: toSeed.map((w) => w.id),
-    });
+    }), "/api/v2/agents");
   } catch (error: any) {
     return NextResponse.json({ error: error.message }, { status: 500 });
   }

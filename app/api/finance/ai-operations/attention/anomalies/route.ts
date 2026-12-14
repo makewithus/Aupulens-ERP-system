@@ -3,6 +3,7 @@ import { requireTenantId } from "@/lib/auth/requireTenantId";
 import { auth } from "@/auth";
 import dbConnect from "@/lib/db";
 import AiAnomaly, { AI_ANOMALY_STATUS } from "@/models/ai/AiAnomaly";
+import { withAiOpsDeprecation } from "@/lib/aiRuntime/deprecationHeaders";
 
 /**
  * Read-only listing of AI-15's investigation records for the Attention tab's "Anomalies to
@@ -29,7 +30,7 @@ export async function GET(req: NextRequest) {
     if (detectorId) query.detectorId = detectorId;
 
     const items = await AiAnomaly.find(query).sort({ createdAt: -1 }).limit(200).lean();
-    return NextResponse.json({ items });
+    return withAiOpsDeprecation(NextResponse.json({ items }), "/api/v2/attention?kind=anomaly");
   } catch (error: any) {
     return NextResponse.json({ error: error.message }, { status: 500 });
   }

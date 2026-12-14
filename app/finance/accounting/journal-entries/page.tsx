@@ -9,6 +9,9 @@ import { useSession, signOut } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import { DashboardLayout } from "@/components/dashboard/DashboardLayout";
 import { financeSidebarConfig } from "@/config/sidebar/finance";
+import { RecordInspectorPanel } from "@/components/finance/RecordInspectorPanel";
+import { ExplainButton } from "@/components/agents/ExplainButton";
+import { AssistHintBar } from "@/components/finance/AssistHintBar";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
@@ -82,6 +85,7 @@ export default function JournalEntriesPage() {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formData, setFormData] = useState<any>(null);
+  const [inspectedEntry, setInspectedEntry] = useState<any>(null);
 
   useEffect(() => {
     const t = setTimeout(() => setDebouncedQuery(query), 300);
@@ -381,11 +385,57 @@ export default function JournalEntriesPage() {
                 Clear
               </Button>
             )}
+            <ExplainButton
+              query={`Explain the ${total} journal entries filtered in the ledger`}
+              label="Explain journals"
+            />
+            {items[0] && (
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setInspectedEntry(items[0])}
+                className="w-full sm:w-auto font-mono text-xs"
+              >
+                Record View
+              </Button>
+            )}
             <Button onClick={handleOpenCreate} className="w-full sm:w-auto">
               <Plus className="h-4 w-4 mr-2" /> New Entry
             </Button>
           </div>
         </div>
+
+        {inspectedEntry && (
+          <RecordInspectorPanel
+            title={inspectedEntry.header?.name || "Journal Entry"}
+            subtitle={`Date: ${String(inspectedEntry.header?.date ?? "").slice(0, 10) || "--"} · Ref: ${inspectedEntry.header?.ref || "--"}`}
+            status={inspectedEntry.status}
+            explainQuery={`Explain journal entry ${inspectedEntry.header?.name || inspectedEntry._id} for ₹${Number(inspectedEntry.totals?.amountTotal ?? 0)}`}
+            headerActions={
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="rounded-none h-8 font-mono text-xs cursor-pointer"
+                onClick={() => {
+                  const target = inspectedEntry;
+                  setInspectedEntry(null);
+                  setFormData(target);
+                  setIsModalOpen(true);
+                }}
+              >
+                Open Entry Modal
+              </Button>
+            }
+            primary={
+              <div className="space-y-2 text-xs font-mono">
+                <p>Type: {inspectedEntry.voucherType || inspectedEntry.header?.journalType || "general"} · Total ₹{Number(inspectedEntry.totals?.amountTotal ?? 0).toLocaleString("en-IN")}</p>
+                <p>Lines: {(inspectedEntry.lineIds ?? []).length}</p>
+              </div>
+            }
+            onClose={() => setInspectedEntry(null)}
+          />
+        )}
 
         <Card className="border-none shadow-none bg-transparent">
           <CardContent className="p-0">
@@ -549,11 +599,27 @@ export default function JournalEntriesPage() {
         }
       >
         {formData && (
-          <JournalEntryPopupContent
-            formData={formData}
-            setFormData={setFormData}
-            isViewOnly={formData.status === "posted"}
-          />
+          <>
+            <AssistHintBar
+              form="journal"
+              enabled={formData.status !== "posted"}
+              description={formData.header?.ref || formData.lineIds?.[0]?.label}
+              amount={Number(formData.totals?.amountTotal) || undefined}
+              onApply={(s) => {
+                const lines = Array.isArray(formData.lineIds) ? [...formData.lineIds] : [];
+                if (lines.length > 0) {
+                  lines[0] = { ...lines[0], accountId: s.accountId };
+                }
+                setFormData({ ...formData, lineIds: lines });
+                toast.success(`Applied suggested ledger ${s.accountCode} ${s.accountName}`);
+              }}
+            />
+            <JournalEntryPopupContent
+              formData={formData}
+              setFormData={setFormData}
+              isViewOnly={formData.status === "posted"}
+            />
+          </>
         )}
       </ModularModal>
     </DashboardLayout>

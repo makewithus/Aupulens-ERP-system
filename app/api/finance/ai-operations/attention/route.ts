@@ -4,6 +4,7 @@ import { auth } from "@/auth";
 import dbConnect from "@/lib/db";
 import AiAttentionItem from "@/models/ai/AiAttentionItem";
 import { AI_ATTENTION_STATUS, AI_ATTENTION_PRIORITY_VALUES } from "@/lib/constants/statuses";
+import { withAiOpsDeprecation } from "@/lib/aiRuntime/deprecationHeaders";
 
 const PRIORITY_RANK: Record<string, number> = Object.fromEntries(
   AI_ATTENTION_PRIORITY_VALUES.map((p, i) => [p, i]),
@@ -42,7 +43,7 @@ export async function GET(req: NextRequest) {
 
     items.sort((a, b) => (PRIORITY_RANK[a.priority] ?? 99) - (PRIORITY_RANK[b.priority] ?? 99));
 
-    return NextResponse.json({ items });
+    return withAiOpsDeprecation(NextResponse.json({ items }), "/api/v2/attention");
   } catch (error: any) {
     return NextResponse.json({ error: error.message }, { status: 500 });
   }

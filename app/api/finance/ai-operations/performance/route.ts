@@ -8,6 +8,7 @@ import { canManageOrg } from "@/lib/org/rbac";
 import { bootstrapAiRuntime } from "@/lib/aiRuntime/bootstrap";
 import { listWorkflows } from "@/lib/aiRuntime/runtime/registry";
 import { computeAndPersistTenantMetrics } from "@/lib/aiRuntime/metrics/computeMetrics";
+import { withAiOpsDeprecation } from "@/lib/aiRuntime/deprecationHeaders";
 
 /**
  * Performance tab (docs/ai/BRIEF-08b-FINAL.md C.1) — same admin-only gate as the Policy tab
@@ -68,7 +69,7 @@ export async function GET() {
       };
     });
 
-    return NextResponse.json({ rows, evidenceBar: { overrideRate: DEFAULT_OVERRIDE_RATE_BAR, minSample: DEFAULT_MIN_SAMPLE } });
+    return withAiOpsDeprecation(NextResponse.json({ rows, evidenceBar: { overrideRate: DEFAULT_OVERRIDE_RATE_BAR, minSample: DEFAULT_MIN_SAMPLE } }), "/api/v2/agents");
   } catch (error: any) {
     return NextResponse.json({ error: error.message }, { status: 500 });
   }

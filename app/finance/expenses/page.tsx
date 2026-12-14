@@ -14,7 +14,9 @@ import { toast } from "sonner";
 import { Skeleton } from "@/components/ui/skeleton";
 import { SearchInput } from "@/components/SearchInput";
 import { DateRangeFilter } from "@/components/shared/DateRangeFilter";
-import { Plus } from "lucide-react";
+import { Plus, FileSearch } from "lucide-react";
+import { RecordInspectorPanel } from "@/components/finance/RecordInspectorPanel";
+import { ExplainButton } from "@/components/agents/ExplainButton";
 
 // Extracted Subcomponents
 import { ExpensesTable } from "@/components/finance/expenses/ExpensesTable";
@@ -105,6 +107,7 @@ function ExpensesPageInner() {
     setFormData({ ...expense });
     setIsModalOpen(true);
   };
+  const [inspectedExpense, setInspectedExpense] = useState<any>(null);
 
   // AI-native: the assistant extracts expense details → open the create modal
   // pre-filled with them. The user still reviews/picks the account and clicks
@@ -225,6 +228,36 @@ function ExpensesPageInner() {
       userEmail={session?.user?.email || ""}
     >
       <div className="p-0 sm:p-2 lg:p-6 w-full max-w-full min-w-0 space-y-4 sm:space-y-6">
+        {inspectedExpense && (
+          <RecordInspectorPanel
+            title={inspectedExpense.description || "Expense Claim"}
+            subtitle={`Category: ${inspectedExpense.category || "general"} · Total ₹${Number(inspectedExpense.total ?? 0).toLocaleString("en-IN")}`}
+            status={inspectedExpense.status}
+            explainQuery={`Explain expense "${inspectedExpense.description}" for ₹${Number(inspectedExpense.total ?? 0)}`}
+            headerActions={
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="rounded-none h-8 font-mono text-xs cursor-pointer"
+                onClick={() => {
+                  const target = inspectedExpense;
+                  setInspectedExpense(null);
+                  handleOpenView(target);
+                }}
+              >
+                Open Form Modal
+              </Button>
+            }
+            primary={
+              <div className="space-y-2 text-xs font-mono">
+                <p>Paid By: {inspectedExpense.paidBy || "employee"} · Tax: ₹{Number(inspectedExpense.taxAmount ?? 0).toLocaleString("en-IN")}</p>
+                <p>Account: {inspectedExpense.accountId?.name || inspectedExpense.accountId || "--"}</p>
+              </div>
+            }
+            onClose={() => setInspectedExpense(null)}
+          />
+        )}
         {/* Table & Filtering Card */}
         <Card className="overflow-hidden border border-border/40 shadow-none bg-background rounded-none">
           {/* Card Toolbar */}
@@ -254,6 +287,20 @@ function ExpensesPageInner() {
                   onDateToChange={setDateTo}
                 />
 
+                <ExplainButton
+                  query={`Explain the ${filteredExpenses.length} recorded employee expenses`}
+                  label="Explain expenses"
+                />
+                {filteredExpenses[0] && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => setInspectedExpense(filteredExpenses[0])}
+                    className="h-11 px-3 border-border/60 rounded-none text-xs font-mono shrink-0 cursor-pointer"
+                  >
+                    <FileSearch className="h-3.5 w-3.5 mr-1.5" /> Record View
+                  </Button>
+                )}
                 <Button
                   onClick={handleOpenCreate}
                   className="h-11 px-4 sm:px-6 text-primary bg-tertiary border-secondary border hover:bg-muted transition-all rounded-none shrink-0 cursor-pointer"
