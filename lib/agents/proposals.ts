@@ -11,6 +11,8 @@ import { mergeParties, updatePartyFields } from "@/lib/masters/partyService";
 import { upsertItem } from "@/lib/masters/itemService";
 import { enqueueBusinessEvent } from "@/lib/events/outbox";
 import { createPostedJournalEntry, reverseJournal, type JournalPostingInput } from "@/lib/accounting/posting";
+import { promoteCodingMemoryToPostingRule, recordCodingDecision } from "@/lib/agents/codingMemory";
+import Invoice from "@/models/finance/Invoice";
 import { trackMetric } from "@/lib/platform/telemetry";
 import { moduleRoles } from "@/lib/ai/commandAccess";
 import { getAgent, type ProposalKind } from "./registry";
@@ -213,6 +215,89 @@ async function execute(p: IAiActionProposal, actor: KernelActor, tx?: KernelTx, 
   const key = `proposal:${id}`;
   switch (p.actionType as ProposalKind) {
     case "create_doc": {
+      if (params.docType === "finance.bill") {
+        const bData = (params.data ?? {}) as Record<string, any>;
+        const postingTx = tx
+          ? { session: tx.session ?? null, afterCommit: tx.afterCommit as unknown as Array<() => Promise<void>> }
+          : null;
+        const execBill = async (ptx: typeof postingTx) => {
+          const overrideAcct = params.accountId && mongoose.isValidObjectId(params.accountId) ? new mongoose.Types.ObjectId(String(params.accountId)) : null;
+          const patchedInvoiceLines = (bData.invoiceLines ?? []).map((l: any, idx: number) =>
+            idx === 0 && overrideAcct ? { ...l, accountId: overrideAcct } : l,
+          );
+          const patchedJournalLines = (bData.journalLines ?? []).map((l: any, idx: number) =>
+            idx === 0 && Number(l.debit ?? 0) > 0 && overrideAcct ? { ...l, accountId: overrideAcct } : l,
+          );
+          const billDoc = await Invoice.create(
+            [
+              {
+                tenantId: p.tenantId,
+                name: bData.name ?? `BILL/${String(p._id).slice(-6).toUpperCase()}`,
+                partnerId: mongoose.isValidObjectId(bData.partnerId) ? new mongoose.Types.ObjectId(bData.partnerId) : new mongoose.Types.ObjectId(),
+                ...(bData.vendorId && mongoose.isValidObjectId(bData.vendorId) ? { vendorId: mongoose.Types.ObjectId.createFromHexString(String(bData.vendorId)) } : {}),
+                invoiceDate: new Date(bData.invoiceDate ?? Date.now()),
+                dueDate: new Date(bData.dueDate ?? Date.now()),
+                state: "posted",
+                moveType: "in_invoice",
+                invoiceLines: patchedInvoiceLines,
+                currencyId: bData.currencyId ?? "INR",
+                payableAccountId: bData.payableAccountId && mongoose.isValidObjectId(bData.payableAccountId) ? new mongoose.Types.ObjectId(bData.payableAccountId) : undefined,
+                amountUntaxed: Number(bData.amountUntaxed ?? 0),
+                amountTax: Number(bData.amountTax ?? 0),
+                amountTotal: Number(bData.amountTotal ?? 0),
+                amountResidual: Number(bData.amountTotal ?? 0),
+                paymentState: "not_paid",
+                ...(bData.poReference ? { poReference: bData.poReference } : {}),
+                ...(bData.grnReference ? { grnReference: bData.grnReference } : {}),
+                ...(bData.poMatchStatus === "matched" || bData.poMatchStatus === "mismatch" ? { poMatchStatus: bData.poMatchStatus } : {}),
+                createdBy: mongoose.isValidObjectId(actor.id) ? new mongoose.Types.ObjectId(actor.id) : new mongoose.Types.ObjectId(),
+              },
+            ],
+            ptx?.session ? { session: ptx.session } : {},
+          );
+          const inv = billDoc[0];
+          await createPostedJournalEntry(
+            {
+              tenantId: p.tenantId,
+              voucherType: "purchase",
+              origin: "purchase",
+              header: {
+                date: new Date(bData.invoiceDate ?? Date.now()),
+                journalType: "purchase",
+                ref: bData.name ?? `Vendor Bill ${String(inv._id)}`,
+              },
+              lineIds: patchedJournalLines,
+              createdBy: mongoose.isValidObjectId(actor.id) ? actor.id : undefined,
+              actors: {
+                requestedBy: p.agentId ? { kind: "agent", id: p.agentId } : undefined,
+                approvedBy: { kind: actor.kind, id: actor.id, name: actor.name },
+                postedBy: { kind: actor.kind, id: actor.id, name: actor.name },
+              },
+              proposalId: id,
+            },
+            ptx,
+          );
+          const amountMinor = Math.round(Number(bData.amountTotal ?? 0) * 100) || undefined;
+          const auditRow = await appendAudit({
+            tenantId: p.tenantId,
+            objectType: "finance.bill",
+            objectId: inv._id as mongoose.Types.ObjectId,
+            docNumber: inv.name,
+            action: "create",
+            toState: "posted",
+            actor: { kind: actor.kind, id: actor.id, ...(actor.name ? { name: actor.name } : {}) },
+            agent: { agentId: p.agentId ?? "ap-clerk", autonomous: false, amountMinor, undo: { action: "cancel" } },
+            session: ptx?.session ?? null,
+          });
+          onAudit?.(auditRow);
+          return `finance.bill:${String(inv._id)}`;
+        };
+        return postingTx
+          ? execBill(postingTx)
+          : runFinancialTransaction((rt) =>
+              execBill({ session: rt?.session ?? null, afterCommit: (rt?.afterCommit ?? []) as unknown as Array<() => Promise<void>> }),
+            );
+      }
       if (params.docType === "finance.journal") {
         const jData = (params.data ?? {}) as Record<string, any>;
         const postInput: Omit<JournalPostingInput, "status" | "voucherStatus"> & { voucherType: any } = {
@@ -308,6 +393,10 @@ async function execute(p: IAiActionProposal, actor: KernelActor, tx?: KernelTx, 
       return `${params.docType}:${params.docId}`;
     }
     case "schedule":
+      if (params.docType === "finance.posting_rule") {
+        const res = await promoteCodingMemoryToPostingRule(p.tenantId, String(params.docId), actor);
+        return `finance.posting_rule:${String((res.postingRule as { _id?: unknown })._id ?? params.docId)}`;
+      }
       await patchDocument({ tenantId: p.tenantId, docType: params.docType, docId: params.docId, patch: params.fields, actor });
       return `${params.docType}:${params.docId}`;
     case "update_master": {
@@ -352,6 +441,8 @@ export async function decideProposal(input: {
   applyKey?: string;
   /** S6-EXP-06: human decision duration in milliseconds (optional client-reported review duration). */
   reviewMs?: number;
+  /** EXP-AT-008: "Do this automatically next time" sets CodingMemory.autoApprovePattern on approval. */
+  rememberPattern?: boolean;
 }) {
   if (!mongoose.isValidObjectId(input.proposalId)) throw new AgentError("NOT_FOUND", 404, "Proposal not found.");
   const existing = await AiActionProposal.findOne({ _id: input.proposalId, tenantId: input.tenantId }).lean<IAiActionProposal | null>();
@@ -449,6 +540,30 @@ export async function decideProposal(input: {
   ).lean();
   await outcome(edited ? "edited" : "approved");
   await closeItem(AI_ATTENTION_STATUS.RESOLVED);
+
+  // S6-EXP-05 / EXP-AT-008: record approved or edited vendor coding in CodingMemory cleanly.
+  const codingMeta = (claimed.preview as Record<string, any>)?.coding as
+    | { partnerKey?: string; partnerLabel?: string; description?: string; accountId?: string; accountCode?: string; accountName?: string; tdsSection?: string }
+    | undefined;
+  const editedAcct =
+    (input.edits?.accountId as string | undefined) ??
+    ((input.edits?.data as Record<string, any> | undefined)?.accountId as string | undefined);
+  const targetAccountId = editedAcct ?? codingMeta?.accountId;
+  if (codingMeta?.partnerKey && targetAccountId && mongoose.isValidObjectId(targetAccountId)) {
+    await recordCodingDecision({
+      tenantId: input.tenantId,
+      partnerKey: codingMeta.partnerKey,
+      partnerLabel: codingMeta.partnerLabel,
+      description: codingMeta.description ?? codingMeta.partnerLabel ?? "*",
+      accountId: targetAccountId,
+      accountCode: codingMeta.accountCode,
+      accountName: codingMeta.accountName,
+      tdsSection: codingMeta.tdsSection,
+      isEdit: edited || Boolean(editedAcct),
+      rememberPattern: Boolean(input.rememberPattern),
+    }).catch(() => undefined);
+  }
+
   await trackMetric("human.decision.edits", editCount, { tenantId: input.tenantId, agentId: claimed.agentId, decision: "approve" });
   if (humanReviewMs !== undefined) {
     await trackMetric("human.decision.review_ms", humanReviewMs, { tenantId: input.tenantId, agentId: claimed.agentId, decision: "approve" });

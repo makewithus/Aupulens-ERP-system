@@ -19,8 +19,9 @@ export interface ProposalView {
   preview: {
     summary?: string;
     reason?: string;
+    notAutomaticReason?: string;
     evidence?: Array<{ label: string; ref?: string }>;
-    posting?: Array<{ account: string; debitMinor?: number; creditMinor?: number }>;
+    posting?: Array<{ account?: string; accountName?: string; debitMinor?: number; creditMinor?: number }>;
   };
   confidence?: number;
   lastError?: string;
@@ -33,12 +34,22 @@ export function ProposalCard({ proposal, onDecided }: { proposal: ProposalView; 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(proposal.lastError ? `Last attempt failed: ${proposal.lastError}` : null);
   const [editing, setEditing] = useState(false);
+  const [rememberPattern, setRememberPattern] = useState(false);
   const [draft, setDraft] = useState(() => JSON.stringify(proposal.params, null, 2));
   const [current, setCurrent] = useState(proposal);
   const openedAtRef = useRef<number>(Date.now());
   const agent = current.agentId ? getAgent(current.agentId) : undefined;
   const open = current.status === "proposed";
   const posting = current.preview?.posting ?? [];
+  const canRemember = open && (current.agentId === "ap-clerk" || current.agentId === "expense-agent" || current.agentId === "bank-matcher");
+  const confidenceBand =
+    typeof current.confidence === "number"
+      ? current.confidence >= 0.85
+        ? "HIGH"
+        : current.confidence >= 0.65
+          ? "MEDIUM"
+          : "LOW"
+      : null;
 
   async function decide(decision: "approve" | "reject") {
     setError(null);
@@ -56,7 +67,7 @@ export function ProposalCard({ proposal, onDecided }: { proposal: ProposalView; 
       const res = await fetch(`/api/v2/proposals/${current._id}/decide`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ decision, ...(edits ? { edits } : {}), reviewMs: Math.max(0, Date.now() - openedAtRef.current) }),
+        body: JSON.stringify({ decision, ...(edits ? { edits } : {}), ...(decision === "approve" && rememberPattern ? { rememberPattern: true } : {}), reviewMs: Math.max(0, Date.now() - openedAtRef.current) }),
       });
       const body = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -82,8 +93,13 @@ export function ProposalCard({ proposal, onDecided }: { proposal: ProposalView; 
         </span>
       </header>
       {current.preview?.reason && <p className="text-sm text-muted-foreground">{current.preview.reason}</p>}
+      {current.preview?.notAutomaticReason && (
+        <p className="font-mono text-xs text-(--warning)">Not automatic: {current.preview.notAutomaticReason}</p>
+      )}
       {typeof current.confidence === "number" && (
-        <p className="font-mono text-xs text-muted-foreground">Confidence {Math.round(current.confidence * 100)} / 100</p>
+        <p className="font-mono text-xs text-muted-foreground">
+          {confidenceBand} confidence · {Math.round(current.confidence * 100)} / 100
+        </p>
       )}
       {(current.preview?.evidence?.length ?? 0) > 0 && (
         <div>
@@ -103,7 +119,7 @@ export function ProposalCard({ proposal, onDecided }: { proposal: ProposalView; 
             <tbody>
               {posting.map((l, i) => (
                 <tr key={i} className="border-t border-border/60">
-                  <td className="py-1.5">{l.account}</td>
+                  <td className="py-1.5">{l.account ?? l.accountName ?? "—"}</td>
                   <td className="text-right font-mono tabular-nums">{l.debitMinor ? money(l.debitMinor) : ""}</td>
                   <td className="text-right font-mono tabular-nums">{l.creditMinor ? money(l.creditMinor) : ""}</td>
                 </tr>
@@ -128,6 +144,17 @@ export function ProposalCard({ proposal, onDecided }: { proposal: ProposalView; 
       )}
       {error && <p role="alert" className={alertBannerClass}>{error}</p>}
       {current.resultRef && current.status === "executed" && <p className="font-mono text-xs text-muted-foreground">Done: {current.resultRef}</p>}
+      {open && canRemember && (
+        <label className="flex items-center gap-2 text-xs text-muted-foreground cursor-pointer select-none pt-1">
+          <input
+            type="checkbox"
+            checked={rememberPattern}
+            onChange={(e) => setRememberPattern(e.target.checked)}
+            className="h-3.5 w-3.5 rounded-none border-border accent-foreground"
+          />
+          <span>Do this automatically next time (within policy limits)</span>
+        </label>
+      )}
       {open && (
         <div className="flex flex-wrap gap-2 pt-1">
           <Button size="sm" className="rounded-none font-mono text-xs" disabled={busy} onClick={() => decide("approve")}>{editing ? "Approve with edits" : "Approve"}</Button>

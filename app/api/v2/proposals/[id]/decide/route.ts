@@ -17,7 +17,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       return NextResponse.json({ error: "edits must be an object", code: "BAD_REQUEST" }, { status: 400 });
     }
     const reviewMs = typeof body.reviewMs === "number" && Number.isFinite(body.reviewMs) ? body.reviewMs : undefined;
-    const result = await decideProposal({ tenantId: ctx.tenantId, proposalId: id, decision: body.decision, actor: ctx.actor, edits: body.decision === "approve" ? body.edits : undefined, reviewMs });
+    const rememberPattern = body.rememberPattern === true;
+    const result = await decideProposal({ tenantId: ctx.tenantId, proposalId: id, decision: body.decision, actor: ctx.actor, edits: body.decision === "approve" ? body.edits : undefined, reviewMs, rememberPattern });
     return NextResponse.json({ success: true, ...result });
   } catch (err) {
     return agentErrorResponse(err);

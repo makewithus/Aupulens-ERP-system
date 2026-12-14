@@ -132,7 +132,9 @@ export default auth(async (req) => {
   // lib/publicLinks.ts + app/api/public/invoice/[id]). Used for
   // externally-shareable links (e.g. a WhatsApp-shared invoice a recipient
   // with no ERP login must be able to open).
-  const isPublicSignedApi = pathname.startsWith("/api/public/");
+  const isPublicSignedApi =
+    pathname.startsWith("/api/public/") ||
+    (pathname === "/api/integrations/email-bills/webhook" && req.method === "POST");
   // /api/platform/* carries no tenant session at all by design (a separate
   // admin session domain, see lib/platform/auth/adminSessionEdge.ts) — the
   // blanket tenant-session check below must not 401 it. Auth is enforced
