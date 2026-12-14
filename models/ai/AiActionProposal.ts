@@ -18,6 +18,9 @@ export interface IAiActionProposal extends Document {
   confidence?: number;
   decidedBy?: { id: string; name?: string };
   decidedAt?: Date;
+  openedAt?: Date;
+  humanReviewMs?: number;
+  editCount?: number;
   lastError?: string;
   /** PLT-14: key of the apply request, so a repeated apply returns the same result. */
   applyKey?: string;
@@ -42,6 +45,9 @@ const AiActionProposalSchema: Schema<IAiActionProposal> = new Schema(
     confidence: { type: Number, min: 0, max: 1 },
     decidedBy: { type: new Schema({ id: String, name: String }, { _id: false }), default: undefined },
     decidedAt: { type: Date },
+    openedAt: { type: Date },
+    humanReviewMs: { type: Number, min: 0 },
+    editCount: { type: Number, min: 0 },
     lastError: { type: String },
     applyKey: { type: String },
     actionType: { type: String, enum: AI_ACTION_TYPE_VALUES, required: true },

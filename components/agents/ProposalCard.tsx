@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { alertBannerClass, cardSurfaceClass, money } from "@/components/finance/statements/shared";
 import { getAgent, PROPOSAL_KIND_LABELS, type ProposalKind } from "@/lib/agents/registry";
@@ -35,6 +35,7 @@ export function ProposalCard({ proposal, onDecided }: { proposal: ProposalView; 
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(() => JSON.stringify(proposal.params, null, 2));
   const [current, setCurrent] = useState(proposal);
+  const openedAtRef = useRef<number>(Date.now());
   const agent = current.agentId ? getAgent(current.agentId) : undefined;
   const open = current.status === "proposed";
   const posting = current.preview?.posting ?? [];
@@ -55,7 +56,7 @@ export function ProposalCard({ proposal, onDecided }: { proposal: ProposalView; 
       const res = await fetch(`/api/v2/proposals/${current._id}/decide`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ decision, ...(edits ? { edits } : {}) }),
+        body: JSON.stringify({ decision, ...(edits ? { edits } : {}), reviewMs: Math.max(0, Date.now() - openedAtRef.current) }),
       });
       const body = await res.json().catch(() => ({}));
       if (!res.ok) {

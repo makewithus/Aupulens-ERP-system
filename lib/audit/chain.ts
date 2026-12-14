@@ -22,6 +22,9 @@ export async function appendAudit(input: {
   after?: Record<string, unknown>;
   reason?: string;
   docNumber?: string;
+  agent?: Record<string, unknown>;
+  undoOf?: unknown;
+  reasonCode?: string;
   session?: mongoose.ClientSession | null;
 }) {
   const docId = mongoose.isValidObjectId(input.objectId) ? new mongoose.Types.ObjectId(String(input.objectId)) : null;
@@ -38,6 +41,9 @@ export async function appendAudit(input: {
     ...(input.before ? { before: input.before } : {}),
     ...(input.after ? { after: input.after } : {}),
     ...(input.reason ? { reason: input.reason } : {}),
+    ...(input.agent ? { agent: input.agent } : {}),
+    ...(input.undoOf ? { undoOf: input.undoOf } : {}),
+    ...(input.reasonCode ? { reasonCode: input.reasonCode } : {}),
   };
   const [doc] = await DocumentAudit.create([row], input.session ? { session: input.session } : {});
   return doc;

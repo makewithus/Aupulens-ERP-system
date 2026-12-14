@@ -35,6 +35,9 @@ import {
   RefreshCw,
   Scale,
 } from "lucide-react";
+import { RecordTransactionBox } from "@/components/finance/RecordTransactionBox";
+import { ActivityFeed, DecisionCard, type ActivityEntry } from "@/components/patterns";
+import type { ProposalView } from "@/components/agents/ProposalCard";
 
 const QUICK_LINKS: Array<{ label: string; desc: string; href: string }> = [
   { label: "New journal voucher", desc: "Record a manual journal or adjustment", href: "/finance/accounting/vouchers" },
@@ -54,6 +57,7 @@ const QUICK_LINKS: Array<{ label: string; desc: string; href: string }> = [
 export default function FinanceTodayPage() {
   const { data: session } = useSession();
   const [data, setData] = useState<any>(null);
+  const [digest, setDigest] = useState<any>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -61,16 +65,29 @@ export default function FinanceTodayPage() {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch("/api/finance/today");
-      const body = await res.json().catch(() => ({}));
-      if (res.ok) setData(body);
-      else setError(body.error || `Could not load Today (${res.status}).`);
+      const [todayRes, digestRes] = await Promise.all([fetch("/api/finance/today"), fetch("/api/v2/agents/digest")]);
+      const body = await todayRes.json().catch(() => ({}));
+      if (todayRes.ok) setData(body);
+      else setError(body.error || `Could not load Today (${todayRes.status}).`);
+      if (digestRes.ok) {
+        const dBody = await digestRes.json().catch(() => ({}));
+        if (dBody.digest) setDigest(dBody.digest);
+      }
     } catch {
       setError("Could not reach the server.");
     } finally {
       setLoading(false);
     }
   }, []);
+
+  async function handleUndo(auditId: string) {
+    const res = await fetch(`/api/v2/actions/${auditId}/undo`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ reasonCode: "owner_undo", note: "Reversed from Finance Today feed" }),
+    });
+    if (res.ok) await load();
+  }
   useEffect(() => {
     load();
   }, [load]);
@@ -196,7 +213,82 @@ export default function FinanceTodayPage() {
 
               <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
                 <div className="lg:col-span-2 space-y-4">
-                  {queueEmpty && (
+                  {digest ? (
+                    <div className={`${cardSurfaceClass} px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-sm`}>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
+                          Morning Brief
+                        </span>
+                        <span className="font-medium text-foreground">{digest.headline}</span>
+                      </div>
+                      {digest.telemetry?.medianReviewSeconds != null ? (
+                        <span className="font-mono text-xs text-muted-foreground tabular-nums">
+                          Median review {digest.telemetry.medianReviewSeconds}s · Target &lt;{digest.telemetry.targetSeconds}s
+                        </span>
+                      ) : null}
+                    </div>
+                  ) : null}
+
+                  <RecordTransactionBox onRecorded={load} />
+
+                  {(digest?.needsYou?.length ?? 0) > 0 ? (
+                    <div className="space-y-3">
+                      <div className="flex items-center justify-between">
+                        <h2 className="text-base font-medium text-foreground">Needs your decision</h2>
+                        <Link href="/inbox" className="font-mono text-xs text-muted-foreground hover:text-foreground">
+                          Open full Inbox →
+                        </Link>
+                      </div>
+                      {digest.needsYou.map((item: any) =>
+                        item.proposal ? (
+                          <DecisionCard
+                            key={item.attentionItemId}
+                            proposal={item.proposal as ProposalView}
+                            amountMinor={item.amountMinor}
+                            dueLabel={item.due ? dayLabel(businessDate(item.due)) : undefined}
+                            priority={item.severity === "critical" ? "critical" : item.severity === "warn" ? "warn" : "info"}
+                            onDecided={() => void load()}
+                          />
+                        ) : (
+                          <Card key={item.attentionItemId} className={cardSurfaceClass}>
+                            <CardContent className="p-4 flex flex-wrap items-center justify-between gap-2 text-sm">
+                              <div>
+                                <p className="font-medium text-foreground">{item.what}</p>
+                                <p className="text-xs text-muted-foreground">{item.why}</p>
+                              </div>
+                              <Link href="/inbox" className="font-mono text-xs text-muted-foreground hover:text-foreground">
+                                Inspect in Inbox →
+                              </Link>
+                            </CardContent>
+                          </Card>
+                        ),
+                      )}
+                    </div>
+                  ) : null}
+
+                  {(digest?.doneWithoutYou?.length ?? 0) > 0 ? (
+                    <ActivityFeed
+                      title="Done without you (last 24h)"
+                      items={(digest.doneWithoutYou as any[]).map(
+                        (d): ActivityEntry => ({
+                          auditId: d.auditId,
+                          docType: d.docType,
+                          docId: d.docId,
+                          docNumber: d.docNumber,
+                          action: "posted",
+                          agentLabel: d.agentLabel,
+                          autonomous: true,
+                          amountMinor: d.amountMinor,
+                          undone: d.undone,
+                          canUndo: d.canUndo,
+                          createdAt: d.createdAt,
+                        }),
+                      )}
+                      onUndo={handleUndo}
+                    />
+                  ) : null}
+
+                  {queueEmpty && (digest?.needsYou?.length ?? 0) === 0 && (
                     <Card className={cardSurfaceClass}>
                       <CardHeader className="pb-2">
                         <div className="flex items-center justify-between gap-2">

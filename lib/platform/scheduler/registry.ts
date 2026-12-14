@@ -562,6 +562,18 @@ export const JOB_REGISTRY: JobDefinition[] = [
       return runDueAgentTasks();
     },
   },
+  {
+    // Stage 6 Batch 6B (S6-EXP-04): build and email daily ranked Finance digest when SMTP is configured.
+    jobId: "daily-finance-digest",
+    description: "Build daily morning brief digest (ranked by money at risk) and send email digest when SMTP is configured.",
+    owner: "finance",
+    scheduleLabel: "daily at 02:45 UTC",
+    intervalMinutes: 24 * 60,
+    handler: async () => {
+      const { sendDailyFinanceDigest } = await import("@/lib/agents/digest");
+      return sendDailyFinanceDigest();
+    },
+  },
 ];
 
 export function getJobDefinition(jobId: string): JobDefinition | undefined {

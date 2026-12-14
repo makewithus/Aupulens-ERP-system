@@ -6,6 +6,8 @@ import DocumentAudit from "@/models/shared/DocumentAudit";
 import User from "@/models/auth/User";
 import { runFinancialTransaction, supportsTransactions } from "@/lib/accounting/financialTransaction";
 import { createDocument, transition } from "@/lib/kernel";
+import { appendAudit } from "@/lib/audit/chain";
+import { reverseJournal } from "@/lib/accounting/posting";
 import type { KernelActor } from "@/lib/kernel/types";
 import { disabledAgentScope } from "@/lib/aiRuntime/runtime/killSwitch";
 import { AI_AUTONOMY_LEVEL_ORDER } from "@/lib/constants/statuses";
@@ -311,6 +313,38 @@ export async function undoAction(input: { tenantId: string; auditId: string; act
   if (await DocumentAudit.exists({ tenantId: input.tenantId, undoOf: audit._id })) throw new AgentError("ALREADY_UNDONE", 409, "This action was already undone.");
 
   // The kernel applies the person's RBAC, SoD and the period lock (an undo stops once the period locks).
+  if (audit.docType === "finance.journal" || audit.docType === "JournalEntry" || agentInfo.undo.action === "reverse_journal") {
+    const out = await runFinancialTransaction(async (tx) => {
+      const reversed = await reverseJournal(
+        input.tenantId,
+        String(audit.docId),
+        {
+          date: new Date(),
+          ref: `Undo (${input.reasonCode})${input.note ? `: ${input.note}` : ""}`,
+          createdBy: mongoose.isValidObjectId(input.actor.id) ? input.actor.id : undefined,
+        },
+        tx ? { session: tx.session ?? null, afterCommit: tx.afterCommit ?? [] } : null,
+      );
+      const undoAudit = await appendAudit({
+        tenantId: input.tenantId,
+        objectType: audit.docType,
+        objectId: audit.docId,
+        docNumber: audit.docNumber,
+        action: "reverse_journal",
+        fromState: "posted",
+        toState: "reversed",
+        actor: { kind: input.actor.kind, id: input.actor.id, ...(input.actor.name ? { name: input.actor.name } : {}) },
+        undoOf: audit._id,
+        reasonCode: input.reasonCode,
+        session: tx?.session ?? null,
+      });
+      return { audit: undoAudit, doc: reversed, deduped: false };
+    });
+    await recordOutcome({ tenantId: input.tenantId, agentId: agentInfo.agentId, docType: audit.docType, action: audit.action, trustKeys: agentInfo.trustKeys ?? ["kind"], outcome: "undone" });
+    await bumpAgentStat(input.tenantId, agentInfo.agentId, "undos");
+    return out;
+  }
+
   const res = await transition({
     tenantId: input.tenantId, docType: audit.docType, docId: String(audit.docId), action: agentInfo.undo.action, payload: agentInfo.undo.args,
     actor: input.actor, idempotencyKey: `undo:${audit._id}`, reason: `Undo (${input.reasonCode})${input.note ? `: ${input.note}` : ""}`,

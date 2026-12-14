@@ -10,6 +10,8 @@ import type { KernelActor } from "@/lib/kernel/types";
 import { mergeParties, updatePartyFields } from "@/lib/masters/partyService";
 import { upsertItem } from "@/lib/masters/itemService";
 import { enqueueBusinessEvent } from "@/lib/events/outbox";
+import { createPostedJournalEntry, reverseJournal, type JournalPostingInput } from "@/lib/accounting/posting";
+import { trackMetric } from "@/lib/platform/telemetry";
 import { moduleRoles } from "@/lib/ai/commandAccess";
 import { getAgent, type ProposalKind } from "./registry";
 import { disabledAgentScope } from "@/lib/aiRuntime/runtime/killSwitch";
@@ -211,15 +213,100 @@ async function execute(p: IAiActionProposal, actor: KernelActor, tx?: KernelTx, 
   const key = `proposal:${id}`;
   switch (p.actionType as ProposalKind) {
     case "create_doc": {
+      if (params.docType === "finance.journal") {
+        const jData = (params.data ?? {}) as Record<string, any>;
+        const postInput: Omit<JournalPostingInput, "status" | "voucherStatus"> & { voucherType: any } = {
+          tenantId: p.tenantId,
+          voucherType: jData.voucherType ?? "journal",
+          origin: jData.origin ?? "expenses",
+          header: {
+            date: new Date(jData.header?.date ?? Date.now()),
+            journalType: jData.header?.journalType ?? "general",
+            ref: jData.header?.ref,
+          },
+          lineIds: jData.lineIds ?? [],
+          createdBy: mongoose.isValidObjectId(actor.id) ? actor.id : undefined,
+          actors: {
+            requestedBy: p.agentId ? { kind: "agent", id: p.agentId } : undefined,
+            approvedBy: { kind: actor.kind, id: actor.id, name: actor.name },
+            postedBy: { kind: actor.kind, id: actor.id, name: actor.name },
+          },
+          proposalId: id,
+        };
+        const postingTx = tx
+          ? { session: tx.session ?? null, afterCommit: tx.afterCommit as unknown as Array<() => Promise<void>> }
+          : null;
+        const entry = await createPostedJournalEntry(postInput, postingTx);
+        const amountMinor = Number((p.preview as Record<string, any>)?.amountMinor ?? 0) || undefined;
+        const auditRow = await appendAudit({
+          tenantId: p.tenantId,
+          objectType: "finance.journal",
+          objectId: entry._id as mongoose.Types.ObjectId,
+          docNumber: entry.header?.name,
+          action: "create",
+          toState: "posted",
+          actor: { kind: actor.kind, id: actor.id, ...(actor.name ? { name: actor.name } : {}) },
+          agent: { agentId: p.agentId, autonomous: false, amountMinor, undo: { action: "reverse_journal" } },
+          session: tx?.session ?? null,
+        });
+        onAudit?.(auditRow);
+        return `finance.journal:${String(entry._id)}`;
+      }
       const { doc, audit } = await createDocument({ tenantId: p.tenantId, docType: params.docType, data: params.data, actor, idempotencyKey: key, proposalId: id, ...tx, auditExtra });
       onAudit?.(audit);
       return `${params.docType}:${String((doc as { _id?: unknown })?._id ?? "")}`;
     }
-    case "transition":
+    case "transition": {
+      if (params.docType === "finance.journal" && params.action === "correct") {
+        const execCorrect = async (t: KernelTx | null) => {
+          const postingTx = t
+            ? { session: t.session ?? null, afterCommit: t.afterCommit as unknown as Array<() => Promise<void>> }
+            : null;
+          const rev = await reverseJournal(
+            p.tenantId,
+            params.docId,
+            {
+              date: new Date(params.reverseDate ?? Date.now()),
+              ref: String(params.reverseRef ?? `Correction reversal for proposal ${id}`),
+              createdBy: mongoose.isValidObjectId(actor.id) ? actor.id : undefined,
+            },
+            postingTx,
+          );
+          let replacementId: string | undefined;
+          if (params.replacement && typeof params.replacement === "object") {
+            const repData = params.replacement as Record<string, any>;
+            const rep = await createPostedJournalEntry(
+              {
+                tenantId: p.tenantId,
+                voucherType: repData.voucherType ?? "journal",
+                origin: repData.origin ?? "manual",
+                header: {
+                  date: new Date(repData.header?.date ?? Date.now()),
+                  journalType: repData.header?.journalType ?? "general",
+                  ref: repData.header?.ref ?? `Replacement for ${rev.header?.name ?? params.docId}`,
+                },
+                lineIds: repData.lineIds ?? [],
+                createdBy: mongoose.isValidObjectId(actor.id) ? actor.id : undefined,
+                actors: {
+                  requestedBy: p.agentId ? { kind: "agent", id: p.agentId } : undefined,
+                  approvedBy: { kind: actor.kind, id: actor.id, name: actor.name },
+                  postedBy: { kind: actor.kind, id: actor.id, name: actor.name },
+                },
+                proposalId: id,
+              },
+              postingTx,
+            );
+            replacementId = String(rep._id);
+          }
+          return replacementId ? `finance.journal:${replacementId}` : `finance.journal:${String(rev._id)}`;
+        };
+        return tx ? execCorrect(tx) : runFinancialTransaction((rt) => execCorrect({ session: rt?.session ?? null, afterCommit: rt?.afterCommit ?? [] }));
+      }
       // Not `onAudit?.(await …)`: optional call would skip the transition itself when onAudit is unset.
       const { audit } = await transition({ tenantId: p.tenantId, docType: params.docType, docId: params.docId, action: params.action, payload: params.payload, actor, idempotencyKey: key, proposalId: id, reason: `Approved proposal from ${p.agentId}`, ...tx, auditExtra });
       onAudit?.(audit);
       return `${params.docType}:${params.docId}`;
+    }
     case "schedule":
       await patchDocument({ tenantId: p.tenantId, docType: params.docType, docId: params.docId, patch: params.fields, actor });
       return `${params.docType}:${params.docId}`;
@@ -263,6 +350,8 @@ export async function decideProposal(input: {
   tenantId: string; proposalId: string; decision: "approve" | "reject"; actor: KernelActor; edits?: Record<string, unknown>;
   /** PLT-14 apply key: a repeated apply with the same key returns the executed proposal. */
   applyKey?: string;
+  /** S6-EXP-06: human decision duration in milliseconds (optional client-reported review duration). */
+  reviewMs?: number;
 }) {
   if (!mongoose.isValidObjectId(input.proposalId)) throw new AgentError("NOT_FOUND", 404, "Proposal not found.");
   const existing = await AiActionProposal.findOne({ _id: input.proposalId, tenantId: input.tenantId }).lean<IAiActionProposal | null>();
@@ -299,7 +388,15 @@ export async function decideProposal(input: {
   const autonomy = (claimed.preview as Record<string, any>)?.autonomy as
     | { docType: string; action: string; policyVersion?: number; agentAudit: Record<string, any> }
     | undefined;
-  const edited = Boolean(input.edits && Object.keys(input.edits).length > 0);
+  const editedKeys = input.edits ? Object.keys(input.edits) : [];
+  const edited = editedKeys.length > 0;
+  const editCount = editedKeys.length;
+  const humanReviewMs =
+    typeof input.reviewMs === "number" && Number.isFinite(input.reviewMs) && input.reviewMs >= 0
+      ? Math.min(86_400_000, Math.round(input.reviewMs))
+      : existing.openedAt
+        ? Math.max(0, Date.now() - new Date(existing.openedAt).getTime())
+        : undefined;
   const outcome = (o: "approved" | "edited" | "rejected") =>
     autonomy && recordOutcome({
       tenantId: input.tenantId, agentId: String(claimed.agentId), docType: autonomy.docType, action: autonomy.action,
@@ -311,9 +408,17 @@ export async function decideProposal(input: {
     AiAttentionItem.updateMany({ tenantId: input.tenantId, proposalId: claimed._id }, { $set: { state: "done", status, resolvedAt: new Date() } });
 
   if (input.decision === "reject") {
+    await AiActionProposal.updateOne(
+      { _id: claimed._id },
+      { $set: { editCount, ...(humanReviewMs !== undefined ? { humanReviewMs } : {}) } },
+    );
     await outcome("rejected");
     await closeItem(AI_ATTENTION_STATUS.DISMISSED);
-    return { proposal: claimed.toObject() };
+    await trackMetric("human.decision.edits", editCount, { tenantId: input.tenantId, agentId: claimed.agentId, decision: "reject" });
+    if (humanReviewMs !== undefined) {
+      await trackMetric("human.decision.review_ms", humanReviewMs, { tenantId: input.tenantId, agentId: claimed.agentId, decision: "reject" });
+    }
+    return { proposal: { ...claimed.toObject(), editCount, ...(humanReviewMs !== undefined ? { humanReviewMs } : {}) } };
   }
 
   let resultRef: string | undefined;
@@ -339,11 +444,15 @@ export async function decideProposal(input: {
   }
   const done = await AiActionProposal.findOneAndUpdate(
     { _id: claimed._id },
-    { $set: { status: AI_ACTION_STATUS.EXECUTED, executedAt: new Date(), resultRef } },
+    { $set: { status: AI_ACTION_STATUS.EXECUTED, executedAt: new Date(), resultRef, editCount, ...(humanReviewMs !== undefined ? { humanReviewMs } : {}) } },
     { new: true },
   ).lean();
   await outcome(edited ? "edited" : "approved");
   await closeItem(AI_ATTENTION_STATUS.RESOLVED);
+  await trackMetric("human.decision.edits", editCount, { tenantId: input.tenantId, agentId: claimed.agentId, decision: "approve" });
+  if (humanReviewMs !== undefined) {
+    await trackMetric("human.decision.review_ms", humanReviewMs, { tenantId: input.tenantId, agentId: claimed.agentId, decision: "approve" });
+  }
   return { proposal: done };
 }
 
