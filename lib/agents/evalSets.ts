@@ -1,5 +1,7 @@
 import { AGENTS } from "@/lib/agents/registry";
 import type { EvalReport } from "@/lib/llm/routes";
+import { runBankMatcherGtBEval } from "@/lib/agents/bankMatcher";
+import { runApClerk100Eval } from "@/lib/agents/apClerk";
 
 /**
  * Deterministic mocked eval suites (D46, D50) for every Finance + AP agent so
@@ -41,6 +43,16 @@ export function runMockedFinanceEvalSuites(evalSetIds?: string[]): EvalReport {
   const targets = evalSetIds ?? Object.keys(FINANCE_EVAL_SUITES);
   const report: EvalReport = {};
   for (const id of targets) {
+    if (id === "EVAL-bank-matcher") {
+      const b = runBankMatcherGtBEval();
+      report[id] = { score: b.score, passed: b.score >= 0.95 && b.crossPartnerAutoMatches === 0 };
+      continue;
+    }
+    if (id === "EVAL-ap-clerk") {
+      const a = runApClerk100Eval();
+      report[id] = { score: a.accountAccuracy, passed: a.accountAccuracy >= 0.9 && a.falseAutoApproveRate <= 0.005 };
+      continue;
+    }
     const suite = FINANCE_EVAL_SUITES[id];
     if (!suite) {
       report[id] = { score: 0, passed: false };

@@ -387,6 +387,41 @@ async function execute(p: IAiActionProposal, actor: KernelActor, tx?: KernelTx, 
         };
         return tx ? execCorrect(tx) : runFinancialTransaction((rt) => execCorrect({ session: rt?.session ?? null, afterCommit: rt?.afterCommit ?? [] }));
       }
+      if (params.docType === "finance.bank_match") {
+        const { matchBankLine, reconcileBankLineManyToOne } = await import("@/lib/accounting/bankReconcile");
+        const pl = (params.payload ?? {}) as { lineId?: string; targets?: Array<{ journalEntryId: string; journalLineId: string }> };
+        const targets = Array.isArray(pl.targets) ? pl.targets : [];
+        if (targets.length === 1) {
+          await matchBankLine({
+            tenantId: p.tenantId,
+            userId: actor.id,
+            statementId: String(params.docId),
+            lineId: String(pl.lineId ?? ""),
+            journalEntryId: targets[0].journalEntryId,
+            journalLineId: targets[0].journalLineId,
+          });
+        } else {
+          await reconcileBankLineManyToOne({
+            tenantId: p.tenantId,
+            userId: actor.id,
+            statementId: String(params.docId),
+            lineId: String(pl.lineId ?? ""),
+            targets,
+          });
+        }
+        const audit = await appendAudit({
+          tenantId: p.tenantId,
+          objectType: "finance.bank_match",
+          objectId: new mongoose.Types.ObjectId(String(params.docId)),
+          action: String(params.action || "reconcile"),
+          fromState: "unreconciled",
+          toState: "reconciled",
+          actor: { kind: actor.kind, id: actor.id, ...(actor.name ? { name: actor.name } : {}) },
+          after: { lineId: pl.lineId, targets },
+        });
+        onAudit?.(audit);
+        return `finance.bank_match:${params.docId}`;
+      }
       // Not `onAudit?.(await …)`: optional call would skip the transition itself when onAudit is unset.
       const { audit } = await transition({ tenantId: p.tenantId, docType: params.docType, docId: params.docId, action: params.action, payload: params.payload, actor, idempotencyKey: key, proposalId: id, reason: `Approved proposal from ${p.agentId}`, ...tx, auditExtra });
       onAudit?.(audit);
@@ -630,4 +665,110 @@ export async function updateInboxItem(tenantId: string, user: { id: string; role
     : action.op === "done" ? { state: "done", status: AI_ATTENTION_STATUS.RESOLVED, resolvedAt: new Date() }
     : { state: "open", status: AI_ATTENTION_STATUS.OPEN };
   return AiAttentionItem.findOneAndUpdate({ _id: item._id, tenantId }, { $set: set, ...(action.op === "reopen" ? { $unset: { snoozedUntil: 1, resolvedAt: 1 } } : {}) }, { new: true }).lean();
+}
+
+export const MAX_BULK_DECIDE = 200;
+
+export interface BulkDecideItemInput {
+  proposalId: string;
+  decision?: "approve" | "reject";
+  edits?: Record<string, unknown>;
+  reviewMs?: number;
+  rememberPattern?: boolean;
+  applyKey?: string;
+}
+
+export interface BulkDecideItemResult {
+  proposalId: string;
+  ok: boolean;
+  status: number;
+  code?: string;
+  error?: string;
+  proposal?: unknown;
+  replayed?: boolean;
+}
+
+/**
+ * Batch 6D (`POST /api/v2/proposals/bulk-decide`): decides up to 200 proposals while preserving
+ * per-item maker-checker SoD (`SOD_VIOLATION`), role checks, value caps, and human-time telemetry.
+ */
+export async function bulkDecideProposals(input: {
+  tenantId: string;
+  actor: KernelActor;
+  ids?: string[];
+  decision?: "approve" | "reject";
+  editsById?: Record<string, Record<string, unknown>>;
+  items?: BulkDecideItemInput[];
+  reviewMs?: number;
+  rememberPattern?: boolean;
+  applyKeyPrefix?: string;
+}): Promise<{ total: number; succeeded: number; failed: number; results: BulkDecideItemResult[] }> {
+  const entries: BulkDecideItemInput[] = Array.isArray(input.items)
+    ? input.items
+    : (input.ids ?? []).map((id) => ({
+        proposalId: id,
+        decision: input.decision,
+        edits: input.editsById?.[id],
+        rememberPattern: input.rememberPattern,
+      }));
+
+  if (entries.length === 0) {
+    throw new AgentError("BAD_REQUEST", 400, "Provide at least 1 proposal to decide.");
+  }
+  if (entries.length > MAX_BULK_DECIDE) {
+    throw new AgentError("BATCH_TOO_LARGE", 422, `Cannot bulk-decide more than ${MAX_BULK_DECIDE} proposals at once.`);
+  }
+
+  const perItemReviewMs =
+    typeof input.reviewMs === "number" && Number.isFinite(input.reviewMs) && input.reviewMs >= 0
+      ? Math.max(1, Math.round(input.reviewMs / entries.length))
+      : undefined;
+
+  const results: BulkDecideItemResult[] = [];
+  let succeeded = 0;
+  let failed = 0;
+
+  for (const entry of entries) {
+    const decision = entry.decision ?? input.decision;
+    if (decision !== "approve" && decision !== "reject") {
+      failed += 1;
+      results.push({ proposalId: entry.proposalId, ok: false, status: 400, code: "BAD_REQUEST", error: "decision must be approve or reject." });
+      continue;
+    }
+    try {
+      const res = await decideProposal({
+        tenantId: input.tenantId,
+        proposalId: entry.proposalId,
+        decision,
+        actor: input.actor,
+        edits: entry.edits,
+        applyKey: entry.applyKey ?? (input.applyKeyPrefix ? `${input.applyKeyPrefix}:${entry.proposalId}` : undefined),
+        reviewMs: entry.reviewMs ?? perItemReviewMs,
+        rememberPattern: entry.rememberPattern ?? input.rememberPattern,
+      });
+      succeeded += 1;
+      results.push({ proposalId: entry.proposalId, ok: true, status: 200, proposal: res.proposal, replayed: (res as any).replayed });
+    } catch (err) {
+      failed += 1;
+      if (err instanceof AgentError) {
+        results.push({ proposalId: entry.proposalId, ok: false, status: err.status, code: err.code, error: err.message });
+      } else {
+        results.push({
+          proposalId: entry.proposalId,
+          ok: false,
+          status: 500,
+          code: "INTERNAL_ERROR",
+          error: err instanceof Error ? err.message : "Failed to decide proposal.",
+        });
+      }
+    }
+  }
+
+  await trackMetric("human.bulk_decide.count", entries.length, {
+    tenantId: input.tenantId,
+    succeeded: String(succeeded),
+    failed: String(failed),
+  }).catch(() => undefined);
+
+  return { total: entries.length, succeeded, failed, results };
 }

@@ -200,3 +200,160 @@ export async function matchBankLine(input: BankMatchInput) {
     return { success: true, differenceMinor: diffMinor, adjustmentJournalId: adjustment ? String(adjustment._id) : null };
   });
 }
+
+export interface ManyToOneMatchInput {
+  tenantId: string;
+  userId: string;
+  statementId: string;
+  lineId: string;
+  targets: Array<{ journalEntryId: string; journalLineId: string }>;
+}
+
+/**
+ * Stage 6 Batch 6D (AIN-02 / EXP-AT-003): atomically match one bank statement line against
+ * 1..N posted journal lines on the same bank account whose signed sum equals the statement line
+ * to the paisa, refusing closed periods and cross-partner mismatches.
+ */
+export async function reconcileBankLineManyToOne(input: ManyToOneMatchInput) {
+  const { tenantId } = input;
+  if (!mongoose.isValidObjectId(input.statementId) || !mongoose.isValidObjectId(input.lineId)) {
+    throw new BankMatchError("INVALID_ID", 400, "Invalid statementId or lineId.");
+  }
+  if (!Array.isArray(input.targets) || input.targets.length === 0 || input.targets.length > 5) {
+    throw new BankMatchError("INVALID_TARGETS", 400, "Provide 1 to 5 journal line targets to reconcile.");
+  }
+  const seenKeys = new Set<string>();
+  for (const t of input.targets) {
+    if (!mongoose.isValidObjectId(t.journalEntryId) || !mongoose.isValidObjectId(t.journalLineId)) {
+      throw new BankMatchError("INVALID_ID", 400, "Invalid journal target id.");
+    }
+    const k = `${t.journalEntryId}:${t.journalLineId}`;
+    if (seenKeys.has(k)) throw new BankMatchError("DUPLICATE_TARGET", 400, "Duplicate journal line in many-to-one match.");
+    seenKeys.add(k);
+  }
+
+  return runFinancialTransaction(async (tx) => {
+    const session = tx?.session ?? null;
+    const statement = await BankStatement.findOne({ _id: input.statementId, tenantId }).session(session);
+    const sLine = statement?.lineIds.find((l: any) => sameId(l._id, input.lineId));
+    if (!statement || !sLine) throw new BankMatchError("NOT_FOUND", 404, "Statement line not found.");
+    if (sLine.isReconciled) throw new BankMatchError("ALREADY_RECONCILED", 409, "Statement line is already reconciled.");
+
+    await assertTransactionNotLocked(tenantId, "banking", sLine.date);
+    const windows = await getBankMatchWindows(tenantId, session);
+    const bankAccountId = statement.header.journalId;
+    const entryMap = new Map<string, any>();
+
+    let totalBookMinor = 0;
+    const ledgerPartners = new Set<string>();
+
+    for (const t of input.targets) {
+      let entry = entryMap.get(t.journalEntryId);
+      if (!entry) {
+        entry = await JournalEntry.findOne({ _id: t.journalEntryId, tenantId }).session(session);
+        if (!entry) throw new BankMatchError("NOT_FOUND", 404, "Journal entry not found.");
+        entryMap.set(t.journalEntryId, entry);
+      }
+      if (entry.status !== DOCUMENT_STATUS.POSTED) {
+        throw new BankMatchError("JOURNAL_NOT_POSTED", 422, "Only posted journals can be matched with the bank.");
+      }
+      await assertTransactionNotLocked(tenantId, "banking", entry.header?.date);
+
+      const jLine = entry.lineIds.find((l: any) => sameId(l._id, t.journalLineId));
+      if (!jLine) throw new BankMatchError("NOT_FOUND", 404, "Journal line not found.");
+      if ((jLine as any).reconciled) {
+        throw new BankMatchError("ALREADY_RECONCILED", 409, "One of the journal lines is already reconciled.");
+      }
+      if (!sameId(jLine.accountId, bankAccountId)) {
+        throw new BankMatchError("ACCOUNT_MISMATCH", 422, "Every matched journal line must belong to the statement's bank account.");
+      }
+
+      const ruleCheck = evaluateBankMatchRules({
+        statementLine: sLine,
+        journalHeader: entry.header,
+        journalLine: jLine,
+        windows,
+      });
+      if ("code" in ruleCheck) {
+        throw new BankMatchError(ruleCheck.code, 422, ruleCheck.message, ruleCheck.details);
+      }
+      totalBookMinor += ruleCheck.bookMinor;
+
+      const partner = jLine.partnerId ?? entry.lineIds.find((l: any) => l.partnerId)?.partnerId;
+      if (partner) ledgerPartners.add(String(partner));
+    }
+
+    if (sLine.partnerId && ledgerPartners.size > 0 && (ledgerPartners.size > 1 || !ledgerPartners.has(String(sLine.partnerId)))) {
+      throw new BankMatchError("CROSS_PARTNER_MISMATCH", 422, "Refusing cross-partner bank reconciliation match.");
+    }
+    if (ledgerPartners.size > 1) {
+      throw new BankMatchError("CROSS_PARTNER_MISMATCH", 422, "Many-to-one batch cannot mix different partners.");
+    }
+
+    const bankMinor = toMinor(sLine.amount);
+    if (bankMinor !== totalBookMinor) {
+      throw new BankMatchError(
+        "AMOUNT_MISMATCH",
+        422,
+        `Statement amount (${bankMinor}p) does not match summed journal targets (${totalBookMinor}p).`,
+        { differenceMinor: bankMinor - totalBookMinor },
+      );
+    }
+
+    sLine.isReconciled = true;
+    for (const entry of entryMap.values()) {
+      for (const t of input.targets) {
+        if (t.journalEntryId !== String(entry._id)) continue;
+        const jLine = entry.lineIds.find((l: any) => sameId(l._id, t.journalLineId));
+        if (jLine) (jLine as any).reconciled = true;
+      }
+      await entry.save({ session });
+    }
+    await statement.save({ session });
+    return { success: true, matchedCount: input.targets.length, differenceMinor: 0 };
+  });
+}
+
+/**
+ * Reverses a bank reconciliation match in one transaction when the period is open (W7 / X-01 Undo).
+ */
+export async function unmatchBankLine(input: {
+  tenantId: string;
+  statementId: string;
+  lineId: string;
+  targets: Array<{ journalEntryId: string; journalLineId: string }>;
+}) {
+  const { tenantId } = input;
+  if (!mongoose.isValidObjectId(input.statementId) || !mongoose.isValidObjectId(input.lineId)) {
+    throw new BankMatchError("INVALID_ID", 400, "Invalid statementId or lineId.");
+  }
+
+  return runFinancialTransaction(async (tx) => {
+    const session = tx?.session ?? null;
+    const statement = await BankStatement.findOne({ _id: input.statementId, tenantId }).session(session);
+    const sLine = statement?.lineIds.find((l: any) => sameId(l._id, input.lineId));
+    if (!statement || !sLine) throw new BankMatchError("NOT_FOUND", 404, "Statement line not found.");
+    await assertTransactionNotLocked(tenantId, "banking", sLine.date);
+
+    sLine.isReconciled = false;
+    const byEntry = new Map<string, string[]>();
+    for (const t of input.targets) {
+      if (!mongoose.isValidObjectId(t.journalEntryId)) continue;
+      const arr = byEntry.get(t.journalEntryId) ?? [];
+      arr.push(t.journalLineId);
+      byEntry.set(t.journalEntryId, arr);
+    }
+    for (const [jeId, lineIds] of byEntry.entries()) {
+      const entry = await JournalEntry.findOne({ _id: jeId, tenantId }).session(session);
+      if (!entry) continue;
+      await assertTransactionNotLocked(tenantId, "banking", entry.header?.date);
+      for (const lid of lineIds) {
+        const jl = entry.lineIds.find((l: any) => sameId(l._id, lid));
+        if (jl) (jl as any).reconciled = false;
+      }
+      await entry.save({ session });
+    }
+    await statement.save({ session });
+    return { success: true, unmatched: true };
+  });
+}

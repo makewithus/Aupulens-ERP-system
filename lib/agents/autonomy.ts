@@ -345,6 +345,42 @@ export async function undoAction(input: { tenantId: string; auditId: string; act
     return out;
   }
 
+  if (audit.docType === "finance.bank_match" && agentInfo.undo.action === "unmatch") {
+    const existingUndo = await DocumentAudit.findOne({ tenantId: input.tenantId, undoOf: audit._id }).lean<Record<string, any> | null>();
+    if (existingUndo) return { audit: existingUndo, doc: null, deduped: true };
+    const { unmatchBankLine } = await import("@/lib/accounting/bankReconcile");
+    const args = (agentInfo.undo.args ?? {}) as { statementId?: string; lineId?: string; targets?: Array<{ journalEntryId: string; journalLineId: string }> };
+    const unmatchRes = await unmatchBankLine({
+      tenantId: input.tenantId,
+      statementId: String(args.statementId ?? audit.docId),
+      lineId: String(args.lineId ?? ""),
+      targets: Array.isArray(args.targets) ? args.targets : [],
+    });
+    const undoAudit = await appendAudit({
+      tenantId: input.tenantId,
+      objectType: "finance.bank_match",
+      objectId: audit.docId,
+      docNumber: audit.docNumber,
+      action: "unmatch",
+      fromState: "reconciled",
+      toState: "unreconciled",
+      actor: { kind: input.actor.kind, id: input.actor.id, ...(input.actor.name ? { name: input.actor.name } : {}) },
+      undoOf: audit._id,
+      reasonCode: input.reasonCode,
+      after: { lineId: args.lineId, targets: args.targets, note: input.note },
+    });
+    await recordOutcome({
+      tenantId: input.tenantId,
+      agentId: agentInfo.agentId,
+      docType: audit.docType,
+      action: audit.action,
+      trustKeys: agentInfo.trustKeys ?? ["kind"],
+      outcome: "undone",
+    });
+    await bumpAgentStat(input.tenantId, agentInfo.agentId, "undos");
+    return { audit: undoAudit, doc: unmatchRes, deduped: false };
+  }
+
   const res = await transition({
     tenantId: input.tenantId, docType: audit.docType, docId: String(audit.docId), action: agentInfo.undo.action, payload: agentInfo.undo.args,
     actor: input.actor, idempotencyKey: `undo:${audit._id}`, reason: `Undo (${input.reasonCode})${input.note ? `: ${input.note}` : ""}`,
