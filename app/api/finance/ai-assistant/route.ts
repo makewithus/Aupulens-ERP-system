@@ -2,6 +2,7 @@ import { getCompletedExchange, loadConversationContext, saveCompletedExchange } 
 import { tryErpAssistant, safeErpError } from "@/lib/ai/erpAssistant";
 import { isBrainEnabled } from "@/lib/ai/brain/catalogue";
 import { parseErpIntent } from "@/lib/ai/erpIntent";
+import { answerFinanceStatementQuestion } from "@/lib/agents/statementQa";
 import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/auth';
 import connectDB from '@/lib/db';
@@ -61,6 +62,19 @@ export async function POST(request: NextRequest) {
     conversationId = conversationContext.conversationId;
     const completedRetry = await getCompletedExchange({ tenantId, userId, module: "finance", conversationId, requestId });
     if (completedRetry) return NextResponse.json({ response: completedRetry, conversationId });
+
+    // G7 / AGT-06: Schedule III statement questions return live cited figures directly from buildStatement().
+    const statementQa = message ? await answerFinanceStatementQuestion(tenantId, message) : null;
+    if (statementQa?.matched && statementQa.answer) {
+      await saveCompletedExchange({ tenantId, userId, conversationId, module: "finance", message, response: statementQa.answer, requestId });
+      return NextResponse.json({
+        response: statementQa.answer,
+        conversationId,
+        citations: statementQa.citations,
+        statement: statementQa.statement,
+        period: statementQa.period,
+      });
+    }
 
     // Profit/loss questions are answered from the posted ledger, not LLM prose.
     const plIntent = message ? parseErpIntent(message) : null;

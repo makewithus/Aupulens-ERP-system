@@ -1,6 +1,7 @@
 import { Button } from "@/components/ui/button";
 import { ModularModal } from "@/components/dashboard/ModularModal";
 import { ExpensePopupContent } from "@/components/accounting/ExpensePopupContent";
+import { AssistHintBar } from "@/components/finance/AssistHintBar";
 
 interface ExpensesModalsProps {
   isModalOpen: boolean;
@@ -107,15 +108,24 @@ export function ExpensesModals({
       }
     >
       {formData && (
-        <ExpensePopupContent
-          formData={formData}
-          setFormData={setFormData}
-          isViewOnly={
-            formData.status !== "draft" &&
-            formData.status !== "approved" &&
-            formData.status !== undefined
-          }
-        />
+        <>
+          <AssistHintBar
+            form="expense"
+            enabled={formData.status === "draft" || !formData.status}
+            description={formData.description}
+            amount={Number(formData.total) || undefined}
+            onApply={(s) => setFormData({ ...formData, accountId: s.accountId })}
+          />
+          <ExpensePopupContent
+            formData={formData}
+            setFormData={setFormData}
+            isViewOnly={
+              formData.status !== "draft" &&
+              formData.status !== "approved" &&
+              formData.status !== undefined
+            }
+          />
+        </>
       )}
     </ModularModal>
   );

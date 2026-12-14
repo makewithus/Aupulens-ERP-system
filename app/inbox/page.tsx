@@ -17,6 +17,7 @@ import { inventorySidebarConfig } from "@/config/sidebar/inventory";
 import { manufacturingSidebarConfig } from "@/config/sidebar/manufacturing";
 import { hrSidebarConfig } from "@/config/sidebar/hr";
 import { crmSidebarConfig } from "@/config/sidebar/crm";
+import { GoalTasksPanel } from "@/components/agents/GoalTasksPanel";
 import { projectsSidebarConfig } from "@/config/sidebar/projects";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -220,6 +221,8 @@ export default function InboxPage() {
             })}
           </ul>
         )}
+
+        <GoalTasksPanel onChanged={load} />
       </div>
     </DashboardLayout>
   );

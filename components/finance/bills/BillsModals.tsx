@@ -3,6 +3,7 @@ import { ModularModal } from "@/components/dashboard/ModularModal";
 import BillPopupContent from "@/components/accounting/BillPopupContent";
 import { InvoicePopupContent } from "@/components/accounting/InvoicePopupContent";
 import { DOCUMENT_STATUS, PAYMENT_STATE } from "@/lib/constants/statuses";
+import { AssistHintBar } from "@/components/finance/AssistHintBar";
 import { toast } from "sonner";
 
 interface BillsModalsProps {
@@ -186,11 +187,31 @@ export function BillsModals({
         }
       >
         {formData && (
-          <BillPopupContent
-            formData={formData}
-            setFormData={setFormData}
-            isViewOnly={formData.state !== DOCUMENT_STATUS.DRAFT}
-          />
+          <>
+            <AssistHintBar
+              form="bill"
+              enabled={formData.state === DOCUMENT_STATUS.DRAFT}
+              vendorId={typeof formData.vendorId === "string" ? formData.vendorId : formData.vendorId?._id}
+              vendorName={formData.vendorName || formData.partnerId?.header?.name}
+              description={formData.invoiceLines?.[0]?.name || formData.ref || formData.name}
+              amount={Number(formData.amountTotal) || undefined}
+              onApply={(s) => {
+                const existingLines = Array.isArray(formData.invoiceLines) ? [...formData.invoiceLines] : [];
+                if (existingLines.length > 0) {
+                  existingLines[0] = { ...existingLines[0], accountId: s.accountId };
+                } else {
+                  existingLines.push({ name: formData.ref || "Expense line", quantity: 1, priceUnit: 0, accountId: s.accountId });
+                }
+                setFormData({ ...formData, invoiceLines: existingLines });
+                toast.success(`Applied ledger ${s.accountCode} ${s.accountName}`);
+              }}
+            />
+            <BillPopupContent
+              formData={formData}
+              setFormData={setFormData}
+              isViewOnly={formData.state !== DOCUMENT_STATUS.DRAFT}
+            />
+          </>
         )}
       </ModularModal>
 
