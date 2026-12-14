@@ -432,6 +432,21 @@ async function execute(p: IAiActionProposal, actor: KernelActor, tx?: KernelTx, 
         const res = await promoteCodingMemoryToPostingRule(p.tenantId, String(params.docId), actor);
         return `finance.posting_rule:${String((res.postingRule as { _id?: unknown })._id ?? params.docId)}`;
       }
+      if (params.docType === "sales.credit_hold") {
+        const { appendAudit } = await import("@/lib/audit/chain");
+        await appendAudit({
+          tenantId: p.tenantId,
+          objectType: "Customer",
+          objectId: mongoose.isValidObjectId(params.docId) ? params.docId : p._id,
+          docNumber: String(p.subject?.label ?? params.docId),
+          action: "sales.credit_hold_approved",
+          fromState: "active",
+          toState: "credit_hold_proposed",
+          actor: { kind: "user", id: actor.id, ...(actor.name ? { name: actor.name } : {}) },
+          after: (params.fields ?? {}) as Record<string, unknown>,
+        });
+        return `sales.credit_hold:${params.docId}`;
+      }
       await patchDocument({ tenantId: p.tenantId, docType: params.docType, docId: params.docId, patch: params.fields, actor });
       return `${params.docType}:${params.docId}`;
     case "update_master": {
@@ -702,7 +717,15 @@ export async function bulkDecideProposals(input: {
   reviewMs?: number;
   rememberPattern?: boolean;
   applyKeyPrefix?: string;
-}): Promise<{ total: number; succeeded: number; failed: number; results: BulkDecideItemResult[] }> {
+}): Promise<{
+  total: number;
+  succeeded: number;
+  failed: number;
+  results: BulkDecideItemResult[];
+  rubberStampFlagged?: boolean;
+  rubberStampItemId?: string;
+}> {
+  const bulkStartedAt = Date.now();
   const entries: BulkDecideItemInput[] = Array.isArray(input.items)
     ? input.items
     : (input.ids ?? []).map((id) => ({
@@ -725,6 +748,13 @@ export async function bulkDecideProposals(input: {
       : undefined;
 
   const results: BulkDecideItemResult[] = [];
+  const rsInputs: Array<{
+    proposalId: string;
+    decision: string;
+    ok: boolean;
+    reviewMs?: number;
+    edited?: boolean;
+  }> = [];
   let succeeded = 0;
   let failed = 0;
 
@@ -736,6 +766,7 @@ export async function bulkDecideProposals(input: {
       continue;
     }
     try {
+      const itemReviewMs = entry.reviewMs ?? perItemReviewMs;
       const res = await decideProposal({
         tenantId: input.tenantId,
         proposalId: entry.proposalId,
@@ -743,11 +774,18 @@ export async function bulkDecideProposals(input: {
         actor: input.actor,
         edits: entry.edits,
         applyKey: entry.applyKey ?? (input.applyKeyPrefix ? `${input.applyKeyPrefix}:${entry.proposalId}` : undefined),
-        reviewMs: entry.reviewMs ?? perItemReviewMs,
+        reviewMs: itemReviewMs,
         rememberPattern: entry.rememberPattern ?? input.rememberPattern,
       });
       succeeded += 1;
       results.push({ proposalId: entry.proposalId, ok: true, status: 200, proposal: res.proposal, replayed: (res as any).replayed });
+      rsInputs.push({
+        proposalId: entry.proposalId,
+        decision,
+        ok: true,
+        reviewMs: itemReviewMs,
+        edited: Boolean(entry.edits && Object.keys(entry.edits).length > 0),
+      });
     } catch (err) {
       failed += 1;
       if (err instanceof AgentError) {
@@ -770,5 +808,23 @@ export async function bulkDecideProposals(input: {
     failed: String(failed),
   }).catch(() => undefined);
 
-  return { total: entries.length, succeeded, failed, results };
+  const wallElapsedMs = Math.max(1, Date.now() - bulkStartedAt);
+  const { detectAndFlagRubberStamps } = await import("@/lib/agents/demotion");
+  const rsCheck = await detectAndFlagRubberStamps({
+    tenantId: input.tenantId,
+    actorId: input.actor.id,
+    actorRole: input.actor.role,
+    approvals: rsInputs,
+    fallbackAvgMs:
+      perItemReviewMs === undefined ? Math.max(1, Math.round(wallElapsedMs / entries.length)) : undefined,
+  }).catch(() => ({ flagged: false, attentionItemId: undefined }));
+
+  return {
+    total: entries.length,
+    succeeded,
+    failed,
+    results,
+    rubberStampFlagged: rsCheck.flagged,
+    ...(rsCheck.attentionItemId ? { rubberStampItemId: rsCheck.attentionItemId } : {}),
+  };
 }

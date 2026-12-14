@@ -56,6 +56,7 @@ import {
   type PeriodClosingStatus,
 } from "@/lib/constants/statuses";
 import { StatCard } from "@/components/admin/StatCard";
+import { CloseCockpitPanel } from "@/components/finance/CloseCockpitPanel";
 
 const STEP_ICONS: Record<string, any> = {
   open: Unlock,
@@ -574,6 +575,8 @@ export default function PeriodClosingPage() {
               </Table>
             </CardContent>
           </Card>
+
+          <CloseCockpitPanel onPeriodChanged={() => void load()} />
         </div>
       </div>
 

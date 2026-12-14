@@ -14,6 +14,9 @@ export interface IPeriodClosing extends Document {
   // Step tracking
   lockedAt?: Date;
   lockedBy?: mongoose.Types.ObjectId;
+  coApprovedBy?: mongoose.Types.ObjectId;
+  coApprovedAt?: Date;
+  lockApprovalRequestId?: mongoose.Types.ObjectId;
   accrualsPostedAt?: Date;
   accrualsPostedBy?: mongoose.Types.ObjectId;
   accrualsNotes?: string;
@@ -54,6 +57,9 @@ const PeriodClosingSchema = new Schema<IPeriodClosing>(
     },
     lockedAt: { type: Date },
     lockedBy: { type: Schema.Types.ObjectId, ref: "User" },
+    coApprovedBy: { type: Schema.Types.ObjectId, ref: "User" },
+    coApprovedAt: { type: Date },
+    lockApprovalRequestId: { type: Schema.Types.ObjectId, ref: "PlatformApprovalRequest" },
     accrualsPostedAt: { type: Date },
     accrualsPostedBy: { type: Schema.Types.ObjectId, ref: "User" },
     accrualsNotes: { type: String },

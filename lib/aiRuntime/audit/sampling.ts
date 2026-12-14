@@ -58,3 +58,14 @@ export function sampleItems<T>(population: T[], refOf: (item: T) => string, size
 
   return picked.sort((a, b) => refOf(a).localeCompare(refOf(b)));
 }
+
+export {
+  evaluateWeeklyAgentSample,
+  detectAndFlagRubberStamps,
+  WEEKLY_SAMPLE_WINDOW_DAYS,
+  WEEKLY_SAMPLE_MIN_COUNT,
+  WEEKLY_SAMPLE_MAX_COUNT,
+  WEEKLY_SAMPLE_MAX_REVERSAL_RATE,
+  RUBBER_STAMP_MIN_COUNT,
+  RUBBER_STAMP_MAX_AVG_REVIEW_MS,
+} from "@/lib/agents/demotion";

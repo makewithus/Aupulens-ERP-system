@@ -574,6 +574,25 @@ export const JOB_REGISTRY: JobDefinition[] = [
       return sendDailyFinanceDigest();
     },
   },
+  {
+    // Stage 6 Batch 6E (EXP-AT-010): weekly reversal sampling auto-demotion guard.
+    jobId: "weekly-reversal-sampling",
+    description: "Sample weekly autonomous agent actions; auto-demote to checkpoint mode if reversal rate exceeds threshold.",
+    owner: "finance",
+    scheduleLabel: "weekly Sunday 03:00 UTC",
+    intervalMinutes: 7 * 24 * 60,
+    handler: async () => {
+      await connectDB();
+      const orgs = await Organization.find({}).select("_id").lean<Array<{ _id: unknown }>>();
+      const { evaluateWeeklyAgentSample } = await import("@/lib/agents/demotion");
+      const demoted: string[] = [];
+      for (const org of orgs) {
+        const res = await evaluateWeeklyAgentSample(String(org._id));
+        for (const id of res.demotedAgentIds) demoted.push(`${org._id}:${id}`);
+      }
+      return { tenantsChecked: orgs.length, demotedCount: demoted.length, demoted };
+    },
+  },
 ];
 
 export function getJobDefinition(jobId: string): JobDefinition | undefined {
