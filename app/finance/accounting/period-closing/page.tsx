@@ -547,6 +547,7 @@ export default function PeriodClosingPage() {
                               <Button
                                 variant="ghost"
                                 size="icon"
+                                aria-label={`View fiscal period ${item.name}`}
                                 className="h-8 w-8 rounded-none hover:bg-white/5 text-foreground cursor-pointer"
                                 onClick={() => openDetail(item)}
                               >
@@ -556,6 +557,7 @@ export default function PeriodClosingPage() {
                                 <Button
                                   variant="ghost"
                                   size="icon"
+                                  aria-label={`Delete fiscal period ${item.name}`}
                                   className="h-8 w-8 rounded-none hover:bg-white/5 text-muted-foreground hover:text-red-500 cursor-pointer"
                                   onClick={() => handleDelete(item._id)}
                                 >
