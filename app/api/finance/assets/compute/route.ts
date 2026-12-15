@@ -8,6 +8,7 @@ import { DOCUMENT_STATUS, VOUCHER_TYPE } from "@/lib/constants/statuses";
 import { createPostedJournalEntry } from "@/lib/accounting/posting";
 import { escapeRegex } from "@/lib/utils/regex";
 import { computeMonthlyDepreciation } from "@/lib/accounting/depreciation";
+import { resolveAccumulatedDepreciationAccount } from "@/lib/accounting/accumulatedDepreciation";
 import { assertTransactionNotLocked, TransactionLockError } from "@/lib/accounting/transactionLock";
 
 export async function POST(req: NextRequest) {
@@ -24,7 +25,9 @@ export async function POST(req: NextRequest) {
     await dbConnect();
 
     const asset = await Asset.findOne({ _id: assetId, tenantId });
-    if (!asset || asset.status !== DOCUMENT_STATUS.POSTED) {
+    const status = String(asset?.status ?? "");
+    // Fixed Assets UI confirms assets to "running"; legacy records may use "posted".
+    if (!asset || (status !== "running" && status !== DOCUMENT_STATUS.POSTED)) {
       return NextResponse.json(
         { error: "Asset not found or not in posted/running state" },
         { status: 404 },
@@ -61,9 +64,18 @@ export async function POST(req: NextRequest) {
       entryName = `${baseName}/${String(count + 1).padStart(2, "0")}`;
     }
 
+    // Resolve the §67 accumulated_depreciation contra account after lock checks succeed
+    // so the asset's gross PPE cost account stays intact (B4/G8).
+    const accumulatedAccountId = await resolveAccumulatedDepreciationAccount(
+      tenantId,
+      asset.accounts.assetAccountId,
+      asset.accounts.accumulatedDepreciationAccountId,
+    );
+
     const journalEntry = await createPostedJournalEntry({
       tenantId,
       origin: "depreciation",
+      createdBy: (session.user as any).id,
       header: {
         name: entryName,
         date: new Date(),
@@ -79,7 +91,7 @@ export async function POST(req: NextRequest) {
           credit: 0,
         },
         {
-          accountId: asset.accounts.assetAccountId,
+          accountId: accumulatedAccountId,
           label: `Depreciation for ${asset.name}`,
           debit: 0,
           credit: monthlyDepreciation,

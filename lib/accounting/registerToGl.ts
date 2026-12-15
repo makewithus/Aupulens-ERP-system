@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import Account from "@/models/finance/Account";
 import Asset from "@/models/finance/Asset";
 import JournalEntry from "@/models/finance/JournalEntry";
 import AiSchedule, { AI_SCHEDULE_TYPE } from "@/models/ai/AiSchedule";
@@ -31,8 +32,12 @@ export interface AssetAccountTieOut {
 }
 
 export async function computeAssetRegisterToGl(tenantId: string, assetAccountId: string): Promise<AssetAccountTieOut> {
-  const assets = await Asset.find({ tenantId, "accounts.assetAccountId": assetAccountId, status: DOCUMENT_STATUS.POSTED })
-    .select("_id originalValue")
+  const assets = await Asset.find({
+    tenantId,
+    "accounts.assetAccountId": assetAccountId,
+    status: { $in: [DOCUMENT_STATUS.POSTED, "running"] },
+  })
+    .select("_id originalValue accounts.accumulatedDepreciationAccountId")
     .lean();
   const assetIds = assets.map((a) => String(a._id));
   const registerCost = roundCurrency(assets.reduce((sum, a) => sum + (a.originalValue ?? 0), 0));
@@ -50,10 +55,28 @@ export async function computeAssetRegisterToGl(tenantId: string, assetAccountId:
   const registerAccumulatedDepreciation = roundCurrency(schedules.reduce((sum, s) => sum + (s.recognisedToDate ?? 0), 0));
   const registerNbv = roundCurrency(registerCost - registerAccumulatedDepreciation);
 
+  const assetAcctObjId = new mongoose.Types.ObjectId(assetAccountId);
+  const linkedContras = await Account.find({
+    tenantId,
+    accountClass: "accumulated_depreciation",
+    $or: [{ parentId: assetAcctObjId }, { parentAccountId: assetAcctObjId }],
+  })
+    .select("_id")
+    .lean<Array<{ _id: mongoose.Types.ObjectId }>>();
+  const explicitContraIds = assets
+    .map((a) => a.accounts?.accumulatedDepreciationAccountId)
+    .filter((id): id is mongoose.Types.ObjectId => Boolean(id));
+  const glAccountIds = [
+    assetAcctObjId,
+    ...linkedContras.map((c) => new mongoose.Types.ObjectId(String(c._id))),
+    ...explicitContraIds.map((id) => new mongoose.Types.ObjectId(String(id))),
+  ];
+  const uniqueGlIds = Array.from(new Map(glAccountIds.map((id) => [String(id), id])).values());
+
   const rows = await JournalEntry.aggregate([
     { $match: { tenantId, status: DOCUMENT_STATUS.POSTED } },
     { $unwind: "$lineIds" },
-    { $match: { "lineIds.accountId": new mongoose.Types.ObjectId(assetAccountId) } },
+    { $match: { "lineIds.accountId": { $in: uniqueGlIds } } },
     { $group: { _id: null, debit: { $sum: "$lineIds.debit" }, credit: { $sum: "$lineIds.credit" } } },
   ]);
   const glBalance = rows[0] ? roundCurrency(rows[0].debit - rows[0].credit) : 0;

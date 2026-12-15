@@ -5,6 +5,9 @@ import {
   type DocumentStatus,
 } from "@/lib/constants/statuses";
 
+export const ASSET_STATUS_VALUES = [...DOCUMENT_STATUS_VALUES, "running"] as const;
+export type AssetStatus = DocumentStatus | "running";
+
 export interface IAsset extends Document {
   name: string;
   purchaseDate: Date;
@@ -18,8 +21,9 @@ export interface IAsset extends Document {
   accounts: {
     assetAccountId: mongoose.Types.ObjectId;
     depreciationAccountId: mongoose.Types.ObjectId;
+    accumulatedDepreciationAccountId?: mongoose.Types.ObjectId;
   };
-  status: DocumentStatus;
+  status: AssetStatus;
   chatter: any[];
   tenantId: string;
   createdAt: Date;
@@ -51,10 +55,14 @@ const AssetSchema = new Schema<IAsset>(
         ref: "Account",
         required: true,
       },
+      accumulatedDepreciationAccountId: {
+        type: Schema.Types.ObjectId,
+        ref: "Account",
+      },
     },
     status: {
       type: String,
-      enum: DOCUMENT_STATUS_VALUES,
+      enum: ASSET_STATUS_VALUES,
       default: DOCUMENT_STATUS.DRAFT,
     },
     chatter: [
