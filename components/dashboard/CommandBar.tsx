@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { Command } from "cmdk";
 import { financeNativeSidebarConfig } from "@/config/sidebar/financeNative";
 import type { SidebarSection } from "@/components/dashboard/DashboardSidebar";
+import { useAiChatStore } from "@/store/aiChatStore";
 import { Search, Sparkles, ArrowRight, FileText } from "lucide-react";
 
 interface QuickRecord {
@@ -15,9 +16,9 @@ interface QuickRecord {
   kind?: string;
 }
 
-const FINANCE_QUICK_ACTIONS = [
+const FINANCE_QUICK_ACTIONS: Array<{ id: string; label: string; href: string; hint: string; openAi?: boolean }> = [
   { id: "act-record", label: "Record transaction in natural language", href: "/finance/today", hint: "AGT-05" },
-  { id: "act-ask", label: "Ask Aupulens (Cited Schedule III Q&A)", href: "/finance/ai-assistant", hint: "AGT-06" },
+  { id: "act-ask", label: "Ask Aupulens (Cited Schedule III Q&A)", href: "/finance/today", openAi: true, hint: "AGT-06" },
   { id: "act-inbox", label: "Open Inbox & Bulk Decide Queue", href: "/inbox", hint: "PLT-10" },
   { id: "act-close", label: "Open Period Close Cockpit", href: "/finance/accounting/period-closing", hint: "AIN-03" },
   { id: "act-recon", label: "Bank Reconciliation Queue", href: "/finance/accounting/bank-reconciliation", hint: "AIN-02" },
@@ -95,9 +96,13 @@ export function CommandBar({ sidebarConfig }: { sidebarConfig?: SidebarSection[]
     return out;
   }, [sidebarConfig]);
 
-  const go = (href: string) => {
+  const go = (href: string, openAi = false) => {
     setOpen(false);
     setQuery("");
+    if (openAi) {
+      useAiChatStore.getState().open();
+      return;
+    }
     router.push(href);
   };
 
@@ -156,7 +161,7 @@ export function CommandBar({ sidebarConfig }: { sidebarConfig?: SidebarSection[]
               <Command.Item
                 key={act.id}
                 value={`${act.label} ${act.hint}`}
-                onSelect={() => go(act.href)}
+                onSelect={() => go(act.href, act.openAi)}
                 className="flex items-center justify-between gap-2 px-2.5 py-2 text-xs text-foreground cursor-pointer aria-selected:bg-accent"
               >
                 <span className="flex items-center gap-2">

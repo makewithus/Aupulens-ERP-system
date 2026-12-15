@@ -16,7 +16,8 @@ export const WEEKLY_SAMPLE_MAX_COUNT = 50;
 export const WEEKLY_SAMPLE_MAX_REVERSAL_RATE = 0.05;
 
 export const RUBBER_STAMP_MIN_COUNT = 5;
-export const RUBBER_STAMP_MAX_AVG_REVIEW_MS = 1000;
+/** EXP-AT-006 / EXP-HIL-003: 10 bills approved in < 30s (< 3,000 ms avg) indicates rushed bulk approval. */
+export const RUBBER_STAMP_MAX_AVG_REVIEW_MS = 3000;
 
 function istDay(d = new Date()): string {
   return new Date(d.getTime() + 330 * 60_000).toISOString().slice(0, 10);
@@ -242,7 +243,7 @@ export interface RubberStampApprovalInput {
 
 /**
  * EXP-HIL-003 / EXP-AT-006: Detects rapid zero-edit bulk approvals (rubber-stamping)
- * when >= 5 proposals are approved with average review time < 1000 ms and zero edits,
+ * when >= 5 proposals are approved with average review time < 3000 ms (e.g. 10 in <30s) and zero edits,
  * raising an `AiAttentionItem` flag + `DocumentAudit` record while ignoring deliberate reviews.
  */
 export async function detectAndFlagRubberStamps(input: {

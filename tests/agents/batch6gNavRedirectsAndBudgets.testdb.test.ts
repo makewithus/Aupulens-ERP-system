@@ -153,13 +153,24 @@ describe.skipIf(!runDb)("Batch 6G Navigation Flag, 14-Item Sidebar, AIN-05 & AC-
     expect(hashAfter).toBe(hashBefore);
   });
 
-  it("AC-UPG-006 + AIN-05: Registers 307 redirects for /finance/ai-operations and returns Deprecation + Link headers on legacy API endpoints", async () => {
+  it("AC-UPG-006 + AIN-05: Registers 307 redirects for /finance/ai-operations, /finance/ai-assistant, /finance/ai-copilot, updates CommandBar, and returns Deprecation + Link headers", async () => {
     expect(LEGACY_AI_OPERATIONS_REDIRECTS.some((r) => r.source === "/finance/ai-operations" && r.destination === "/inbox")).toBe(true);
+    expect(LEGACY_AI_OPERATIONS_REDIRECTS.some((r) => r.source === "/finance/ai-assistant" && r.destination === "/finance/today")).toBe(true);
+    expect(LEGACY_AI_OPERATIONS_REDIRECTS.some((r) => r.source === "/finance/ai-copilot" && r.destination === "/inbox")).toBe(true);
 
     const redirects = await nextConfig.redirects!();
     const aiOpsRedirects = redirects.filter((r) => r.source === "/finance/ai-operations");
     expect(aiOpsRedirects.length).toBeGreaterThanOrEqual(4);
     expect(aiOpsRedirects.every((r) => r.permanent === false)).toBe(true);
+    const legacyAiRedirects = redirects.filter((r) => r.source === "/finance/ai-assistant" || r.source === "/finance/ai-copilot");
+    expect(legacyAiRedirects).toHaveLength(2);
+    expect(legacyAiRedirects.every((r) => r.permanent === false)).toBe(true);
+
+    const fs = await import("node:fs");
+    const path = await import("node:path");
+    const cmdBarSrc = fs.readFileSync(path.resolve(process.cwd(), "components/dashboard/CommandBar.tsx"), "utf8");
+    expect(cmdBarSrc).not.toContain('href: "/finance/ai-assistant"');
+    expect(cmdBarSrc).toContain("useAiChatStore.getState().open()");
 
     (auth as any).mockResolvedValue({ user: ADMIN_U });
 

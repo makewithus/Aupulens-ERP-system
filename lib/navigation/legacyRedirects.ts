@@ -21,14 +21,23 @@ export const LEGACY_CONNECT_REDIRECTS: Array<{ source: string; destination: stri
 ];
 
 /**
- * AIN-05 / AC-UPG-006 (Stage 6 §61): retires standalone `/finance/ai-operations` via temporary 307
- * redirects into the AI-native Finance workspace (`/inbox`, Close Cockpit, AI Policies, Statements).
+ * AIN-05 / AC-UPG-006 (Stage 6 §61): retires standalone `/finance/ai-operations`,
+ * `/finance/ai-assistant`, and `/finance/ai-copilot` via temporary 307 redirects
+ * into the AI-native Finance workspace (`/inbox`, Today, Close Cockpit, AI Policies, Statements).
  */
 export const LEGACY_AI_OPERATIONS_REDIRECTS: Array<{
   source: string;
   destination: string;
   has?: Array<{ type: "query"; key: string; value?: string }>;
 }> = [
+  {
+    source: "/finance/ai-assistant",
+    destination: "/finance/today",
+  },
+  {
+    source: "/finance/ai-copilot",
+    destination: "/inbox",
+  },
   {
     source: "/finance/ai-operations",
     has: [{ type: "query", key: "tab", value: "close" }],

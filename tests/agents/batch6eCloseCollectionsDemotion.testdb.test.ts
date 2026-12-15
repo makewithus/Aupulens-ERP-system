@@ -456,7 +456,7 @@ describe.skipIf(!runDb)("Batch 6E Close Cockpit, Collections, Weekly Demotion & 
     expect(demoteAlert).toBeTruthy();
   });
 
-  it("EXP-HIL-003 / EXP-AT-006: Rapid zero-edit bulk approvals (<1s avg) flag rubber-stamping without false-positiving deliberate reviews", async () => {
+  it("EXP-HIL-003 / EXP-AT-006: Rapid zero-edit bulk approvals (10 large bills < 30s / <3s avg) flag rubber-stamping without false-positiving deliberate reviews", async () => {
     const cust = await Customer.create({
       tenantId: T,
       createdBy: ADMIN_U.id,
@@ -480,27 +480,27 @@ describe.skipIf(!runDb)("Batch 6E Close Cockpit, Collections, Weekly Demotion & 
     }
 
     const fastIds: string[] = [];
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < 10; i++) {
       const p = await propose({
         tenantId: T,
         agentId: "ar-collector",
         kind: "message_draft",
         requestedBy: PERSON_A.id,
-        subject: { type: "Customer", id: String(cust._id), label: `Reminder Fast ${i}` },
-        amountMinor: 100_000,
+        subject: { type: "Customer", id: String(cust._id), label: `High Bill Fast ${i}` },
+        amountMinor: 12_000_000, // ₹1,20,000 each (> ₹1,00,000 per EXP-AT-006)
         params: { channel: "email", to: "cust@batch6e.test", body: `Fast draft ${i}` },
-        preview: { summary: `Send fast draft ${i}`, reason: "Test rapid rubber-stamp" },
+        preview: { summary: `Approve fast item ${i}`, reason: "Test rapid rubber-stamp" },
       });
       fastIds.push(String(p.proposal._id));
     }
 
-    // Person B performs deliberate review (12,000 ms for 5 items = 2,400 ms avg >= 1,000 ms)
+    // Person B performs deliberate review (20,000 ms for 5 items = 4,000 ms avg >= 3,000 ms)
     setSessionUser(PERSON_B);
     const slowRes = await bulkDecidePost(
       makeReq("/api/v2/proposals/bulk-decide", "POST", {
         ids: slowIds,
         decision: "approve",
-        reviewMs: 12_000,
+        reviewMs: 20_000,
       }),
     );
     expect(slowRes.status).toBe(200);
@@ -509,17 +509,17 @@ describe.skipIf(!runDb)("Batch 6E Close Cockpit, Collections, Weekly Demotion & 
     expect(slowJson.rubberStampFlagged).toBe(false);
     expect(await AiAttentionItem.countDocuments({ tenantId: T, kind: "anomaly" })).toBe(0);
 
-    // Person B then rubber-stamps 5 items in 300 ms total (`60 ms` avg < 1,000 ms, 0 edits)
+    // Person B then rubber-stamps 10 large bills in 25,000 ms total (`2,500 ms` avg < 3,000 ms, 0 edits)
     const fastRes = await bulkDecidePost(
       makeReq("/api/v2/proposals/bulk-decide", "POST", {
         ids: fastIds,
         decision: "approve",
-        reviewMs: 300,
+        reviewMs: 25_000,
       }),
     );
     expect(fastRes.status).toBe(200);
     const fastJson = await fastRes.json();
-    expect(fastJson.succeeded).toBe(5);
+    expect(fastJson.succeeded).toBe(10);
     expect(fastJson.rubberStampFlagged).toBe(true);
     expect(fastJson.rubberStampItemId).toBeTruthy();
 
