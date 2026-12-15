@@ -27,6 +27,7 @@ import {
 } from "@/components/finance/statements/shared";
 import { businessDate } from "@/lib/accounting/reportDate";
 import { humanizeCloseDetail, humanizeCloseTitle } from "@/lib/finance/formatCloseText";
+import { isBusinessOwnerL0Role } from "@/lib/finance/displayLabels";
 import {
   ArrowRight,
   CheckCircle2,
@@ -58,6 +59,7 @@ const QUICK_LINKS: Array<{ label: string; desc: string; href: string }> = [
  */
 export default function FinanceTodayPage() {
   const { data: session } = useSession();
+  const isL0Owner = isBusinessOwnerL0Role((session?.user as any)?.role);
   const [data, setData] = useState<any>(null);
   const [digest, setDigest] = useState<any>(null);
   const [error, setError] = useState<string | null>(null);
@@ -253,6 +255,7 @@ export default function FinanceTodayPage() {
                             amountMinor={item.amountMinor}
                             dueLabel={item.due ? dayLabel(businessDate(item.due)) : undefined}
                             priority={item.severity === "critical" ? "critical" : item.severity === "warn" ? "warn" : "info"}
+                            hideAccountCodes={isL0Owner}
                             onDecided={() => void load()}
                           />
                         ) : (
@@ -397,7 +400,7 @@ export default function FinanceTodayPage() {
                         {toClearItems.map((a: any) => (
                           <div key={a.accountId} className="px-4 py-3 flex items-center justify-between gap-3 text-sm hover:bg-muted/30">
                             <Link className="font-medium hover:underline truncate" href={`/finance/accounting/accounts/${a.accountId}`}>
-                              {a.code ? <span className="font-mono text-xs text-muted-foreground mr-2">{a.code}</span> : null}{" "}
+                              {!isL0Owner && a.code ? <span className="font-mono text-xs text-muted-foreground mr-2">{a.code}</span> : null}{" "}
                               {a.name}
                             </Link>
                             <span className="font-mono tabular-nums text-sm text-(--warning) whitespace-nowrap">

@@ -61,3 +61,11 @@ export const LEGACY_AI_OPERATIONS_REDIRECTS: Array<{
 
 /** Where Finance opens from the top bar (§67.6: Today, not the chart). */
 export const FINANCE_LANDING = "/finance/today";
+
+/** AC-UPG-001: When the upgrade flags (`nativeNav`) are active, Accountants land on the Work Queue (`/finance/today`). */
+export function resolvePostSignInTarget(defaultTarget: string, role?: string | null, nativeNav?: boolean): string {
+  if (nativeNav && String(role ?? "").toLowerCase() === "finance") {
+    return FINANCE_LANDING;
+  }
+  return defaultTarget;
+}

@@ -22,6 +22,7 @@ import { useTenantStore } from "@/store/useTenantStore";
 import { safeCallbackUrl } from "@/lib/auth/safeCallbackUrl";
 import { Preloader } from "@/components/ui/Preloader";
 import { getDefaultDashboardForRole, warmupWorkspace } from "@/lib/boot/warmupWorkspace";
+import { resolvePostSignInTarget } from "@/lib/navigation/legacyRedirects";
 
 const AUTH_ERROR_MESSAGES: Record<string, string> = {
   Configuration: "Invalid email, password, or organization domain.",
@@ -219,7 +220,18 @@ function SignInFormContent() {
           try {
             const freshSession = await getSession();
             const role = freshSession?.user?.role;
-            const resolvedTarget = safeCallback ?? getDefaultDashboardForRole(role);
+            let resolvedTarget = safeCallback ?? getDefaultDashboardForRole(role);
+            if (!safeCallback && String(role || "").toLowerCase() === "finance") {
+              try {
+                const navRes = await fetch("/api/v2/navigation/finance");
+                if (navRes.ok) {
+                  const navJson = await navRes.json().catch(() => null);
+                  resolvedTarget = resolvePostSignInTarget(resolvedTarget, role, Boolean(navJson?.nativeNav));
+                }
+              } catch {
+                // Keep default landing on network failure
+              }
+            }
             bootTargetRef.current = resolvedTarget;
             void router.refresh();
             await warmupWorkspace({

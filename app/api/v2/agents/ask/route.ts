@@ -48,6 +48,7 @@ export async function POST(req: NextRequest) {
         source: statementQa.source,
         ledgerRevision: statementQa.ledgerRevision,
         citations: statementQa.citations,
+        ...(statementQa.drivers ? { drivers: statementQa.drivers } : {}),
         validations: statementQa.validations,
       });
     }

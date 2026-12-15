@@ -14,6 +14,7 @@ export interface DecisionCardProps {
   priority?: "critical" | "warn" | "info";
   auditId?: string;
   canUndo?: boolean;
+  hideAccountCodes?: boolean;
   onDecided?: (p: ProposalView) => void;
   onUndo?: (auditId: string) => Promise<void> | void;
 }
@@ -29,6 +30,7 @@ export function DecisionCard({
   priority = "info",
   auditId,
   canUndo,
+  hideAccountCodes = false,
   onDecided,
   onUndo,
 }: DecisionCardProps) {
@@ -74,7 +76,7 @@ export function DecisionCard({
           ) : null}
         </div>
       </div>
-      <ProposalCard proposal={proposal} onDecided={onDecided} />
+      <ProposalCard proposal={proposal} hideAccountCodes={hideAccountCodes} onDecided={onDecided} />
     </div>
   );
 }

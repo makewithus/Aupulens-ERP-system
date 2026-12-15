@@ -182,6 +182,77 @@ describe.skipIf(!runDb)("Batch 6F Cited Q&A, W6 Goal Planner & /api/assist (2718
     expect(plJson.response).toContain("5,00,000.00");
   });
 
+  it("EXP-AT-004: Explains October operating expense increase with 4 ranked P&L drivers, rupee deltas, and drillable cellKeys", async () => {
+    const bankAcc = await Account.findOne({ tenantId: T, accountClass: "bank" }).lean<any>();
+    const rentAcc = await Account.findOne({ tenantId: T, code: "610310" }).lean<any>();
+    const repairAcc = await Account.findOne({ tenantId: T, code: "610510" }).lean<any>();
+    const marketingAcc = await Account.findOne({ tenantId: T, code: "610530" }).lean<any>();
+    const travelAcc = await Account.findOne({ tenantId: T, code: "610610" }).lean<any>();
+    expect(bankAcc && rentAcc && repairAcc && marketingAcc && travelAcc).toBeTruthy();
+
+    // Baseline September expenses: ₹10,000 each = ₹40,000
+    const sep = new Date("2026-09-15T10:00:00+05:30");
+    for (const [idx, acc] of [rentAcc, repairAcc, marketingAcc, travelAcc].entries()) {
+      await createPostedJournalEntry({
+        tenantId: T,
+        voucherType: "journal",
+        createdBy: ADMIN_U.id,
+        header: { name: `JV-SEP-${idx + 1}`, date: sep, journalType: "general", ref: "Sep opex baseline" },
+        lineIds: [
+          { accountId: acc._id, debit: 10_000, credit: 0, label: acc.name },
+          { accountId: bankAcc._id, debit: 0, credit: 10_000, label: "Bank payout" },
+        ],
+      });
+    }
+
+    // October spike across all 4 drivers (+₹90k, +₹45k, +₹25k, +₹15k)
+    const oct = new Date("2026-10-18T10:00:00+05:30");
+    const octAmounts: Array<[any, number]> = [
+      [marketingAcc, 100_000], // +₹90,000
+      [rentAcc, 55_000],       // +₹45,000
+      [repairAcc, 35_000],     // +₹25,000
+      [travelAcc, 25_000],     // +₹15,000
+    ];
+    for (const [idx, [acc, amt]] of octAmounts.entries()) {
+      await createPostedJournalEntry({
+        tenantId: T,
+        voucherType: "journal",
+        createdBy: ADMIN_U.id,
+        header: { name: `JV-OCT-${idx + 1}`, date: oct, journalType: "general", ref: "Oct opex increase" },
+        lineIds: [
+          { accountId: acc._id, debit: amt, credit: 0, label: acc.name },
+          { accountId: bankAcc._id, debit: 0, credit: amt, label: "Bank payout" },
+        ],
+      });
+    }
+
+    setSessionUser(ADMIN_U);
+    const res = await askPost(
+      makeReq("/api/v2/agents/ask", "POST", { question: "Why did operating expenses rise in October 2026?" }),
+    );
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    expect(json.mode).toBe("statement_cited");
+    expect(json.statement).toBe("pl");
+    expect(json.drivers).toHaveLength(4);
+    expect(json.drivers[0].deltaAmount).toBe(90_000);
+    expect(json.drivers[1].deltaAmount).toBe(45_000);
+    expect(json.drivers[2].deltaAmount).toBe(25_000);
+    expect(json.drivers[3].deltaAmount).toBe(15_000);
+    expect(json.answer).toContain("90,000.00");
+
+    // Each driver must drill cleanly through ACC-13 `drillCell`
+    for (const driver of json.drivers) {
+      expect(driver.drillUrl).toContain("/api/finance/statements/drill?cellKey=");
+      const accountId = driver.accountId ?? driver.rowId.split(".acct.")[1];
+      const drilled = await drillCell(T, driver.cellKey, "pl", { level: "lines", accountId });
+      expect(drilled.level).toBe("lines");
+      if (drilled.level === "lines") {
+        expect(drilled.lines.length).toBeGreaterThan(0);
+      }
+    }
+  });
+
   it("S6-EXP-02 + S6-EXP-03: W6 Goal Tasks require plan approval before execution, pause on wait_human checkpoint, and resume to completion", async () => {
     setSessionUser(FINANCE_U);
 

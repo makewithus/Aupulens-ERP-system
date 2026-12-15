@@ -1,6 +1,7 @@
 import mongoose, { type ClientSession } from "mongoose";
 import { hasPermission } from "@/lib/platform/access/permissions";
 import AiWorkflowPolicy, { type IAiWorkflowPolicy } from "@/models/ai/AiWorkflowPolicy";
+import AiActionProposal from "@/models/ai/AiActionProposal";
 import AgentRun from "@/models/ai/AgentRun";
 import DocumentAudit from "@/models/shared/DocumentAudit";
 import User from "@/models/auth/User";
@@ -436,6 +437,90 @@ const FIELDS = {
   action: ["mode", "checkpoint", "firstTimeApprovals", "valueCapMinor", "minConfidence", "accountableOwnerId"],
 } as const;
 
+export const L4_GRADUATION_MIN_DECISIONS = 50;
+export const L4_GRADUATION_MAX_OVERRIDE_RATE = 0.02;
+
+export interface L4GraduationCheck {
+  passed: boolean;
+  missingGates: string[];
+  decisionCount: number;
+  overrideRate: number;
+  evalPassed: boolean;
+}
+
+/**
+ * AC-UPG-003 (PRD §60.3): Promotion from L3 (`execute`) to L4 (`controlled_autonomous` / `agent_auto`)
+ * requires passing offline/mocked eval suite + measured clean approval sample (`>= 50` decisions,
+ * `<= 2%` override/undo rate) + accountable owner on action policies.
+ */
+export async function checkL4GraduationEvidence(
+  tenantId: string,
+  agentId: string,
+  options: { requireAccountableOwner?: boolean; accountableOwnerId?: unknown } = {},
+): Promise<L4GraduationCheck> {
+  const missingGates: string[] = [];
+  const def = getAgent(agentId);
+
+  let evalPassed = true;
+  if (def?.evalSet) {
+    const { FINANCE_EVAL_SUITES, runMockedFinanceEvalSuites } = await import("./evalSets");
+    if (FINANCE_EVAL_SUITES[def.evalSet]) {
+      const report = runMockedFinanceEvalSuites([def.evalSet]);
+      if (!report[def.evalSet]?.passed) {
+        evalPassed = false;
+        missingGates.push(`eval_suite:${def.evalSet}`);
+      }
+    }
+  }
+
+  if (options.requireAccountableOwner && !options.accountableOwnerId) {
+    missingGates.push("accountable_owner");
+  }
+
+  const [decidedProposals, editedOrRejected, totalAudits, undoAudits] = await Promise.all([
+    AiActionProposal.countDocuments({
+      tenantId,
+      agentId,
+      status: { $in: ["executed", "rejected"] },
+    }),
+    AiActionProposal.countDocuments({
+      tenantId,
+      agentId,
+      $or: [{ status: "rejected" }, { editCount: { $gt: 0 } }],
+    }),
+    DocumentAudit.countDocuments({
+      tenantId,
+      "agent.agentId": agentId,
+      "agent.autonomous": true,
+      undoOf: { $exists: false },
+    }),
+    DocumentAudit.countDocuments({
+      tenantId,
+      "agent.agentId": agentId,
+      undoOf: { $exists: true },
+    }),
+  ]);
+
+  const decisionCount = decidedProposals + totalAudits;
+  const overrides = editedOrRejected + undoAudits;
+  const overrideRate = decisionCount > 0 ? overrides / decisionCount : 0;
+
+  if (decisionCount < L4_GRADUATION_MIN_DECISIONS) {
+    missingGates.push(`sample_decisions (${decisionCount}/${L4_GRADUATION_MIN_DECISIONS})`);
+  }
+  if (decisionCount > 0 && overrideRate > L4_GRADUATION_MAX_OVERRIDE_RATE) {
+    missingGates.push(`override_rate (${(overrideRate * 100).toFixed(1)}% > 2%)`);
+  }
+
+  return {
+    passed: missingGates.length === 0,
+    missingGates,
+    decisionCount,
+    overrideRate,
+    evalPassed,
+  };
+}
+
 export async function updatePolicy(tenantId: string, id: string, body: Record<string, unknown>, actor: KernelActor) {
   if (!hasPermission(actor, "finance.ai.policy")) throw new AgentError("FORBIDDEN", 403, "Only admins change AI policies (finance.ai.policy).");
   const [rawAgentId, docType, action] = id.split(":");
@@ -480,6 +565,27 @@ export async function updatePolicy(tenantId: string, id: string, body: Record<st
     Object.assign(set, { stats: { day: istDay(), actions: 0, undos: 0, errors: 0 } });
   }
   const before = await AiWorkflowPolicy.findOne({ tenantId, workflowId: normalizedId }).lean<IAiWorkflowPolicy | null>();
+
+  // AC-UPG-003: Refuse promoting an agent/action class from L3 to L4 (`controlled_autonomous` / `agent_auto`)
+  // without §60.3 graduation evidence, naming every missing gate.
+  const promotesToL4 =
+    (scope === "agent" && body.maxAutonomyLevel === "controlled_autonomous") ||
+    (scope === "action" && body.mode === "agent_auto");
+  if (promotesToL4) {
+    const grad = await checkL4GraduationEvidence(tenantId, agentId, {
+      requireAccountableOwner: scope === "action",
+      accountableOwnerId: body.accountableOwnerId ?? before?.accountableOwnerId,
+    });
+    if (!grad.passed) {
+      throw new AgentError(
+        "GRADUATION_EVIDENCE_REQUIRED",
+        422,
+        `Cannot enable L4 autonomy for ${agentId} without §60.3 graduation evidence. Missing gate(s): ${grad.missingGates.join(", ")}.`,
+        { missingGates: grad.missingGates, decisionCount: grad.decisionCount, overrideRate: grad.overrideRate },
+      );
+    }
+  }
+
   let row: IAiWorkflowPolicy | null;
   try {
     row = await AiWorkflowPolicy.findOneAndUpdate(

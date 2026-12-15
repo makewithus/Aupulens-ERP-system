@@ -27,7 +27,12 @@ import { effectsOf, recordOutcome, sameEffects, type Effects } from "./checkpoin
  */
 
 export class AgentError extends Error {
-  constructor(readonly code: string, readonly status: number, message: string) {
+  constructor(
+    readonly code: string,
+    readonly status: number,
+    message: string,
+    readonly details?: Record<string, unknown>,
+  ) {
     super(message);
     this.name = "AgentError";
   }

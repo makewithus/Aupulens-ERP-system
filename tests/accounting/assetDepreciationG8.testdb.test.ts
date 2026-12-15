@@ -74,7 +74,7 @@ describe.skipIf(!runDb)("QA-02 G8 (B4): fixed asset depreciation on running asse
     process.env.POSTING_GUARD_MODE = "enforce";
     try {
       await applyStartingChart({ tenantId: T, createdBy: ADMIN_ID, rows: inStartingChart(["ind-as"]) });
-      await seedPackAccountRoles(T, ["ind-as"]);
+      await seedPackAccountRoles(T);
 
       const ppeAccount = await Account.findOne({ tenantId: T, code: "120110" }).lean<any>();
       const depExpAccount = await Account.findOne({ tenantId: T, accountClass: "depreciation_expense" }).lean<any>();

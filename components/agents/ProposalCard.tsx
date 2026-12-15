@@ -4,6 +4,7 @@ import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { ExplainButton } from "@/components/agents/ExplainButton";
 import { alertBannerClass, cardSurfaceClass, money } from "@/components/finance/statements/shared";
+import { formatAccountForDisplay } from "@/lib/finance/displayLabels";
 import { getAgent, PROPOSAL_KIND_LABELS, type ProposalKind } from "@/lib/agents/registry";
 
 /**
@@ -31,7 +32,15 @@ export interface ProposalView {
 
 const STATUS_LABEL: Record<string, string> = { proposed: "Waiting for you", confirmed: "Running", executed: "Approved", rejected: "Rejected", expired: "Expired" };
 
-export function ProposalCard({ proposal, onDecided }: { proposal: ProposalView; onDecided?: (p: ProposalView) => void }) {
+export function ProposalCard({
+  proposal,
+  onDecided,
+  hideAccountCodes = false,
+}: {
+  proposal: ProposalView;
+  onDecided?: (p: ProposalView) => void;
+  hideAccountCodes?: boolean;
+}) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(proposal.lastError ? `Last attempt failed: ${proposal.lastError}` : null);
   const [editing, setEditing] = useState(false);
@@ -94,16 +103,18 @@ export function ProposalCard({ proposal, onDecided }: { proposal: ProposalView; 
         </span>
       </header>
       {current.preview?.reason && <p className="text-sm text-muted-foreground">{current.preview.reason}</p>}
-      {current.preview?.notAutomaticReason && (
-        <p className="font-mono text-xs text-(--warning)">Not automatic: {current.preview.notAutomaticReason}</p>
+      {(current.preview?.notAutomaticReason || error) && (
+        <p data-testid="proposal-failed-gate" className="font-mono text-xs text-(--warning)">
+          {current.preview?.notAutomaticReason ? `Not automatic: ${current.preview.notAutomaticReason}` : error}
+        </p>
       )}
       {typeof current.confidence === "number" && (
-        <p className="font-mono text-xs text-muted-foreground">
+        <p data-testid="proposal-confidence" className="font-mono text-xs text-muted-foreground">
           {confidenceBand} confidence · {Math.round(current.confidence * 100)} / 100
         </p>
       )}
       {(current.preview?.evidence?.length ?? 0) > 0 && (
-        <div>
+        <div data-testid="proposal-evidence">
           <h4 className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">Evidence</h4>
           <ul className="mt-1 list-disc pl-5 text-sm space-y-0.5">
             {current.preview.evidence!.map((e, i) => (
@@ -113,14 +124,14 @@ export function ProposalCard({ proposal, onDecided }: { proposal: ProposalView; 
         </div>
       )}
       {posting.length > 0 && (
-        <div>
+        <div data-testid="proposal-consequence">
           <h4 className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">Posting preview</h4>
           <table className="mt-1 w-full text-sm">
             <thead><tr className="text-left font-mono text-[11px] uppercase tracking-wider text-muted-foreground"><th className="py-1.5 font-normal">Account</th><th className="text-right font-normal">Debit</th><th className="text-right font-normal">Credit</th></tr></thead>
             <tbody>
               {posting.map((l, i) => (
                 <tr key={i} className="border-t border-border/60">
-                  <td className="py-1.5">{l.account ?? l.accountName ?? "—"}</td>
+                  <td className="py-1.5">{formatAccountForDisplay(l, { hideAccountCodes })}</td>
                   <td className="text-right font-mono tabular-nums">{l.debitMinor ? money(l.debitMinor) : ""}</td>
                   <td className="text-right font-mono tabular-nums">{l.creditMinor ? money(l.creditMinor) : ""}</td>
                 </tr>

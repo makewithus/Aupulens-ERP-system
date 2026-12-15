@@ -26,6 +26,7 @@ import { ProposalCard, type ProposalView } from "@/components/agents/ProposalCar
 import { ExplainButton } from "@/components/agents/ExplainButton";
 import { alertBannerClass, cardSurfaceClass, dayLabel, money, selectClass } from "@/components/finance/statements/shared";
 import { humanizeCloseDetail, humanizeCloseTitle } from "@/lib/finance/formatCloseText";
+import { isBusinessOwnerL0Role } from "@/lib/finance/displayLabels";
 import { businessDate } from "@/lib/accounting/reportDate";
 import { getAgent } from "@/lib/agents/registry";
 import { CheckCircle2, RefreshCw } from "lucide-react";
@@ -63,6 +64,7 @@ interface InboxItem {
 export default function InboxPage() {
   const { data: session } = useSession();
   const role = (session?.user as any)?.role ?? "";
+  const isL0Owner = isBusinessOwnerL0Role(role);
   const [module, setModule] = useState("");
   const [kind, setKind] = useState("");
   const [state, setState] = useState("open");
@@ -303,7 +305,7 @@ export default function InboxPage() {
                         </div>
                       )}
                       {item.proposal ? (
-                        <ProposalCard proposal={item.proposal} onDecided={(p) => p.status !== "proposed" && setItems((l) => l.filter((i) => i._id !== item._id))} />
+                        <ProposalCard proposal={item.proposal} hideAccountCodes={isL0Owner} onDecided={(p) => p.status !== "proposed" && setItems((l) => l.filter((i) => i._id !== item._id))} />
                       ) : (
                         <p className="text-sm text-muted-foreground">{humanizeCloseDetail(item.why)}</p>
                       )}
