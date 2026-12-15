@@ -29,9 +29,9 @@ const NORMAL_SIDE: Record<AccountElement, "DEBIT" | "CREDIT"> = {
 const posting = ACCOUNT_CLASS_IDS.filter((id) => id !== "group").map((id) => ACCOUNT_CLASSES[id]);
 
 describe("account class registry", () => {
-  it("holds the 44 posting classes of §67.2b plus the group header", () => {
-    expect(ACCOUNT_CLASS_IDS).toHaveLength(45);
-    expect(posting).toHaveLength(44);
+  it("holds the 52 posting classes (§67.2b + §67.11.6) plus the group header", () => {
+    expect(ACCOUNT_CLASS_IDS).toHaveLength(53);
+    expect(posting).toHaveLength(52);
     for (const id of ACCOUNT_CLASS_IDS) expect(ACCOUNT_CLASSES[id].id).toBe(id);
   });
 
@@ -66,6 +66,16 @@ describe("account class registry", () => {
     else if (c.nature === "NOMINAL") expect(c.yearEnd).toBe("CLOSE_TO_RETAINED_EARNINGS");
     else if (c.nature === "SYSTEM") expect(c.yearEnd).toBe("MUST_BE_ZERO");
     else expect(c.yearEnd).toBe(c.id === "drawings" ? "CLOSE_TO_CAPITAL" : "CARRY_FORWARD");
+
+    // AT-38 (§67.11.3) & §67.11.5: every balance-sheet class has a term rule; every P&L class has a plLayer.
+    if (element === "ASSET" || element === "LIABILITY") {
+      if (c.nature === "SYSTEM") expect(c.defaultTerm).toBe("CURRENT");
+      else expect(["CURRENT", "NON_CURRENT", "SPLIT_BY_MATURITY"]).toContain(c.defaultTerm);
+    } else if (element === "INCOME" || element === "EXPENSE") {
+      expect(["REVENUE", "COGS", "OPEX", "D_AND_A", "OTHER_INCOME", "FINANCE", "EXCEPTIONAL", "TAX", "OCI"]).toContain(c.plLayer);
+    } else {
+      expect(c.defaultTerm).toBe("NA");
+    }
   });
 
   it("contra classes point at a real class on the opposite side", () => {

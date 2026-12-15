@@ -58,9 +58,12 @@ describe("AC-STM-02: same ledger in Division I and Division II", () => {
     ["cash", 5_00_000_00], ["bank", 20_00_000_00], ["trade_receivable", 12_00_000_00], ["ecl_allowance", -50_000_00],
     ["advance_to_supplier", 1_00_000_00], ["prepaid", 40_000_00], ["accrued_income", 10_000_00], ["other_receivable", 25_000_00],
     ["tax_input", 3_00_000_00], ["inventory", 8_00_000_00], ["investment", 2_00_000_00], ["ppe", 30_00_000_00],
-    ["accumulated_depreciation", -6_00_000_00], ["cwip", 1_50_000_00], ["intangible", 75_000_00], ["deposit", 60_000_00],
-    ["deferred_tax_asset", 20_000_00], ["trade_payable", -9_00_000_00], ["customer_advance", -1_00_000_00],
-    ["tax_output", -2_50_000_00], ["employee_payable", -80_000_00], ["accrued_expense", -45_000_00], ["provision", -30_000_00],
+    ["accumulated_depreciation", -6_00_000_00], ["cwip", 1_50_000_00], ["intangible", 75_000_00],
+    ["intangible_under_development", 25_000_00], ["right_of_use_asset", 1_20_000_00], ["investment_property", 3_00_000_00],
+    ["deposit", 60_000_00], ["loan_given", 50_000_00], ["intercompany", 40_000_00],
+    ["deferred_tax_asset", 20_000_00], ["trade_payable", -9_00_000_00], ["capital_creditor", -1_50_000_00],
+    ["customer_advance", -1_00_000_00], ["tax_output", -2_50_000_00], ["current_tax", -75_000_00],
+    ["employee_payable", -80_000_00], ["accrued_expense", -45_000_00], ["deposit_received", -60_000_00], ["provision", -30_000_00],
     ["borrowing", -10_00_000_00], ["lease_liability", -4_00_000_00], ["deferred_tax_liability", -15_000_00],
     ["share_capital", -25_00_000_00], ["drawings", 0], ["reserves", -5_00_000_00], ["retained_earnings", -10_00_000_00],
     ["dividend", 1_00_000_00], ["opening_difference", 0], ["suspense", -5_000_00],
@@ -90,7 +93,7 @@ describe("AC-STM-02: same ledger in Division I and Division II", () => {
 
   it("flags Ind AS-only accounts in Division I only", () => {
     expect(fill("IN-S3-DIV2", "BS").indAsOnlyAccountIds).toEqual([]);
-    expect(fill("IN-S3-DIV1", "BS").indAsOnlyAccountIds.sort()).toEqual(["lease_liability", "oci_item"]);
+    expect(fill("IN-S3-DIV1", "BS").indAsOnlyAccountIds.sort()).toEqual(["lease_liability", "oci_item", "right_of_use_asset"]);
     expect(fill("IN-S3-DIV1", "PL").indAsOnlyAccountIds).toEqual([...IND_AS_ONLY_CLASSES].filter((c) => c === "oci_item"));
   });
 

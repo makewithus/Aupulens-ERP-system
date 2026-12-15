@@ -17,6 +17,7 @@ import Customer from "@/models/sales/Customer";
 import Vendor from "@/models/admin/Vendor";
 import Employee from "@/models/hr/Employee";
 import Payroll from "@/models/hr/Payroll";
+import Organization from "@/models/admin/Organization";
 import { DOCUMENT_STATUS, TRANSACTION_LOCK_MODULE } from "@/lib/constants/statuses";
 import { assertTransactionNotLocked, TransactionLockError } from "./transactionLock";
 import { AccountRoleError, resolveRoleAccounts } from "./accountRoles";
@@ -94,8 +95,8 @@ export interface GuardFacts {
 
 export interface RuleViolation {
   rule: HardRule | SoftRule;
-  /** A named refusal inside a rule, e.g. ROUNDING_OVER_CAP under H-03. */
-  code?: "ROUNDING_OVER_CAP";
+  /** A named refusal inside a rule, e.g. ROUNDING_OVER_CAP (H-03) or CASH_BELOW_ZERO (H-09 / GT-I-03). */
+  code?: "ROUNDING_OVER_CAP" | "CASH_BELOW_ZERO";
   line: number | null; // 1-based
   accountId?: string;
   message: string;
@@ -128,6 +129,31 @@ const rupees = (minor: number) => `₹${(minor / 100).toLocaleString("en-IN", { 
 
 export function postingGuardMode(value = process.env.POSTING_GUARD_MODE): PostingGuardMode {
   return value === "enforce" || value === "off" ? value : "observe";
+}
+
+/**
+ * §67.14 / CMP-06 (Decision A1): resolves posting guard mode with per-tenant opt-in & preview defaults.
+ * Precedence: explicit `mode` > emergency env `off` > `Organization.settings.ledger.guardMode` > env `enforce`
+ * > `VERCEL_ENV === "preview"` (`enforce`) > `"observe"` fallback for un-rebuilt modules until Stage 7.
+ */
+export async function resolveTenantGuardMode(
+  tenantId: string,
+  opts: { mode?: PostingGuardMode; session?: ClientSession | null } = {},
+): Promise<PostingGuardMode> {
+  if (opts.mode) return opts.mode;
+  const envRaw = process.env.POSTING_GUARD_MODE;
+  if (envRaw === "off") return "off";
+  if (tenantId) {
+    const org = await Organization.findOne({ subdomain: tenantId })
+      .select("settings.ledger.guardMode")
+      .session(opts.session ?? null)
+      .lean<{ settings?: { ledger?: { guardMode?: string } } } | null>();
+    const tenantMode = org?.settings?.ledger?.guardMode;
+    if (tenantMode === "enforce" || tenantMode === "observe") return tenantMode;
+  }
+  if (envRaw === "enforce") return "enforce";
+  if (process.env.VERCEL_ENV === "preview") return "enforce";
+  return postingGuardMode(envRaw);
 }
 
 /** The error contract of §66.3. */
@@ -315,7 +341,14 @@ export function evaluateJournal(draft: JournalDraft, facts: GuardFacts): GuardRe
     const after = account.balanceMinor + net;
     const line = lines.findIndex((l) => String(l.accountId) === accountId) + 1;
     if (cls.balanceFloor === "ZERO" && net < 0 && after < 0) {
-      hard.push({ rule: "H-09", line, accountId, message: `${account.name} would go to ${rupees(after)}; cash cannot be negative.`, fix: "Record the cash receipt first, or pay from the bank." });
+      hard.push({
+        rule: "H-09",
+        code: "CASH_BELOW_ZERO",
+        line,
+        accountId,
+        message: `${account.name} would go to ${rupees(after)}; cash cannot be negative.`,
+        fix: "Record the cash receipt first, or pay from the bank.",
+      });
       continue;
     }
     if (cls.balanceFloor === "OVERDRAFT_LIMIT" && net < 0 && after < -account.overdraftLimitMinor) {
@@ -477,7 +510,7 @@ export async function loadGuardFacts(draft: JournalDraft, ctx: GuardContext): Pr
 }
 
 export async function guardJournal(draft: JournalDraft, ctx: GuardContext): Promise<GuardResult & { mode: PostingGuardMode; blocking: boolean }> {
-  const mode = ctx.mode ?? postingGuardMode();
+  const mode = await resolveTenantGuardMode(ctx.tenantId, { mode: ctx.mode, session: ctx.session });
   if (mode === "off") return { status: "clear", violations: [], flags: [], acknowledged: [], mode, blocking: false };
 
   let result: GuardResult;

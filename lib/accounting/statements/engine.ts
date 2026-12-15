@@ -20,7 +20,7 @@ import LedgerBalance from "@/models/finance/LedgerBalance";
 import JournalLine from "@/models/finance/JournalLine";
 import { getAccountBalances } from "@/lib/accounting/accountBalances";
 import { isLedgerV2Reports } from "@/lib/accounting/ledgerCutover";
-import { REGISTRY_VERSION, getAccountClass, type AccountClassId } from "@/lib/accounting/classes/registry";
+import { REGISTRY_VERSION, getAccountClass, resolvePlLayer, type AccountClassId, type PlLayer } from "@/lib/accounting/classes/registry";
 import { BUDGET_STATUS, DOCUMENT_STATUS } from "@/lib/constants/statuses";
 import { businessDayRange } from "@/lib/accounting/reportDate";
 import { LINE_ORDER, UNMAPPED, classLineLabel, loadPlacements, type Placement } from "./placement";
@@ -36,6 +36,7 @@ import {
 } from "./periods";
 
 export type StatementType = "pl" | "bs" | "cf" | "tb";
+export type StatementView = "management" | "statutory";
 export type CompareMode = "prior_period" | "prior_year" | "budget";
 
 /** API name → `journal_lines.dimensions` key (ledgerStore ALLOWED_DIMENSION_KEYS). */
@@ -56,6 +57,7 @@ export const MAPPING_VERSION = `IN_DIV2@registry-v${REGISTRY_VERSION}`;
 export type StatementRequest = {
   tenantId: string;
   type: StatementType;
+  view?: StatementView;
   from: string;
   to: string;
   columns?: ColumnMode;
@@ -97,6 +99,7 @@ export type StatementValidation = {
 export type Statement = {
   stamp: {
     statement: StatementType;
+    view?: StatementView;
     layout: "IN_DIV2";
     mappingVersion: string;
     ledgerRevision: string;
@@ -146,6 +149,8 @@ export type CellKeyPayload = {
   map: string;
   /** Compare mode, on comparative and variance cells only (ACC-13 needs it to rebuild them). */
   c?: CompareMode;
+  /** Compact management-view flag for ACC-13 cellKey drill reconstruction. */
+  vw?: "m";
 };
 
 export function encodeCellKey(p: CellKeyPayload): string {
@@ -306,6 +311,73 @@ function buildPL(placements: Placement[], data: ColumnData[]): BuildResult {
     ...tax.accounts,
     { id: "pl.profit_for_the_period", label: "Profit for the period", level: 0, kind: "total", formula: "pl.profit_before_tax - pl.tax_expense", values: profit },
     { id: "pl.other_comprehensive_income", label: line("oci_item"), level: 0, kind: "line", values: oci.values },
+    ...oci.accounts,
+    { id: "pl.total_comprehensive_income", label: "Total comprehensive income for the period", level: 0, kind: "total", formula: "pl.profit_for_the_period + pl.other_comprehensive_income", values: tci },
+  ];
+  return { rows, validations: unmappedValidation(placements, data) };
+}
+
+function effectivePlLayer(p: Placement): PlLayer {
+  if (p.plLayer) return p.plLayer;
+  if (p.classId) {
+    const resolved = resolvePlLayer(p.classId, p.subtype);
+    if (resolved) return resolved;
+  }
+  return p.element === "INCOME" ? "REVENUE" : "OPEX";
+}
+
+/** §67.11.5 / §62.1.8 (AT-34): Management P&L layered into Revenue -> COGS -> Gross profit -> OPEX -> EBITDA -> D&A -> EBIT -> PBT -> Net profit. */
+function buildManagementPL(placements: Placement[], data: ColumnData[]): BuildResult {
+  const n = data.length;
+  const period = (p: Placement): Vals => data.map((d) => (d.get(p.accountId) ?? ZERO).periodMinor);
+  const pl = placements.filter(isPL);
+  const layerBlock = (layer: PlLayer, sign: 1 | -1) => {
+    const list = pl
+      .filter((p) => effectivePlLayer(p) === layer)
+      .map((p) => ({ p, values: period(p).map((x) => sign * x) }));
+    return { values: sum(list.map((i) => i.values), n), accounts: accountRows("pl", 1, list) };
+  };
+
+  const revenue = layerBlock("REVENUE", -1);
+  const cogs = layerBlock("COGS", 1);
+  const opex = layerBlock("OPEX", 1);
+  const da = layerBlock("D_AND_A", 1);
+  const otherIncome = layerBlock("OTHER_INCOME", -1);
+  const finance = layerBlock("FINANCE", 1);
+  const exceptional = layerBlock("EXCEPTIONAL", 1);
+  const tax = layerBlock("TAX", 1);
+  const oci = layerBlock("OCI", -1);
+
+  const grossProfit = revenue.values.map((x, i) => x - cogs.values[i]);
+  const ebitda = grossProfit.map((x, i) => x - opex.values[i]);
+  const ebit = ebitda.map((x, i) => x - da.values[i]);
+  const pbt = ebit.map((x, i) => x + otherIncome.values[i] - finance.values[i] - exceptional.values[i]);
+  const profit = pbt.map((x, i) => x - tax.values[i]);
+  const tci = profit.map((x, i) => x + oci.values[i]);
+
+  const rows: RowDraft[] = [
+    { id: "pl.mgmt.revenue", label: "Revenue from operations", level: 0, kind: "section", values: revenue.values },
+    ...revenue.accounts,
+    { id: "pl.mgmt.cogs", label: "Cost of goods sold", level: 0, kind: "section", values: cogs.values },
+    ...cogs.accounts,
+    { id: "pl.mgmt.gross_profit", label: "Gross profit", level: 0, kind: "total", formula: "pl.mgmt.revenue - pl.mgmt.cogs", values: grossProfit },
+    { id: "pl.mgmt.opex", label: "Operating expenses", level: 0, kind: "section", values: opex.values },
+    ...opex.accounts,
+    { id: "pl.mgmt.ebitda", label: "EBITDA", level: 0, kind: "total", formula: "pl.mgmt.gross_profit - pl.mgmt.opex", values: ebitda },
+    { id: "pl.mgmt.da", label: "Depreciation and amortisation", level: 0, kind: "line", values: da.values },
+    ...da.accounts,
+    { id: "pl.mgmt.ebit", label: "Operating profit (EBIT)", level: 0, kind: "total", formula: "pl.mgmt.ebitda - pl.mgmt.da", values: ebit },
+    { id: "pl.mgmt.other_income", label: "Other income", level: 0, kind: "line", values: otherIncome.values },
+    ...otherIncome.accounts,
+    { id: "pl.mgmt.finance", label: "Finance costs", level: 0, kind: "line", values: finance.values },
+    ...finance.accounts,
+    { id: "pl.mgmt.exceptional", label: "Exceptional items", level: 0, kind: "line", values: exceptional.values },
+    ...exceptional.accounts,
+    { id: "pl.profit_before_tax", label: "Profit before tax", level: 0, kind: "total", formula: "pl.mgmt.ebit + pl.mgmt.other_income - pl.mgmt.finance - pl.mgmt.exceptional", values: pbt },
+    { id: "pl.tax_expense", label: classLineLabel("tax_expense"), level: 0, kind: "line", values: tax.values },
+    ...tax.accounts,
+    { id: "pl.profit_for_the_period", label: "Net profit (Profit for the period)", level: 0, kind: "total", formula: "pl.profit_before_tax - pl.tax_expense", values: profit },
+    { id: "pl.other_comprehensive_income", label: classLineLabel("oci_item"), level: 0, kind: "line", values: oci.values },
     ...oci.accounts,
     { id: "pl.total_comprehensive_income", label: "Total comprehensive income for the period", level: 0, kind: "total", formula: "pl.profit_for_the_period + pl.other_comprehensive_income", values: tci },
   ];
@@ -565,8 +637,15 @@ async function dimensionValues(tenantId: string, key: string, range: DayRange, l
 // ───────────────────────── entry point ─────────────────────────
 
 /** Rows of one statement over the given columns of account data (ACC-13 rebuilds single cells with it). */
-export function buildRows(type: StatementType, placements: Placement[], data: ColumnData[], ids: string[]): BuildResult {
-  const built = type === "pl" ? buildPL(placements, data)
+export function buildRows(
+  type: StatementType,
+  placements: Placement[],
+  data: ColumnData[],
+  ids: string[],
+  options?: { view?: StatementView },
+): BuildResult {
+  const built = type === "pl"
+    ? (options?.view === "management" ? buildManagementPL(placements, data) : buildPL(placements, data))
     : type === "bs" ? buildBS(placements, data, ids)
       : type === "cf" ? buildCF(placements, data, ids)
         : buildTB(placements, data, ids);
@@ -587,6 +666,7 @@ export function placementsWithUnknown(placementMap: Map<string, Placement>, data
 
 export async function buildStatement(req: StatementRequest): Promise<Statement> {
   const mode = req.columns ?? "total";
+  const view: StatementView = req.view ?? "statutory";
   const compare = req.compare ?? null;
   const breakdown = req.breakdown ?? [];
   if (req.from > req.to) throw new StatementRequestError("from must not be after to");
@@ -658,7 +738,7 @@ export async function buildStatement(req: StatementRequest): Promise<Statement> 
   const data = dataCols.map((d) => d.data);
   const placements = placementsWithUnknown(placementMap, data);
   const ids = dataCols.map((d) => d.col.id);
-  const built = buildRows(req.type, placements, data, ids);
+  const built = buildRows(req.type, placements, data, ids, { view });
   // A budget column is not a ledger column: its balance checks would only repeat the budget's own gaps.
   const validations = built.validations.filter((v) => !v.columnId || dataCols.find((d) => d.col.id === v.columnId)?.col.basis === "ledger");
 
@@ -672,7 +752,19 @@ export async function buildStatement(req: StatementRequest): Promise<Statement> 
         minor = base === 0 ? null : Math.round(((values[c.srcA as number] - base) / Math.abs(base)) * 10_000); // basis points
       } else minor = values[c.src as number];
       if (minor !== null) minor += 0; // F19: no -0 (a variance of 0 - 0 can be -0)
-      const cellKey = encodeCellKey({ v: 1, s: req.type, r: r.id, from: c.from, to: c.to, d: c.dims, k: c.kind, rev, map: MAPPING_VERSION, ...(compare && c.kind !== "actual" ? { c: compare } : {}) });
+      const cellKey = encodeCellKey({
+        v: 1,
+        s: req.type,
+        r: r.id,
+        from: c.from,
+        to: c.to,
+        d: c.dims,
+        k: c.kind,
+        rev,
+        map: MAPPING_VERSION,
+        ...(compare && c.kind !== "actual" ? { c: compare } : {}),
+        ...(view === "management" ? { vw: "m" as const } : {}),
+      });
       return c.kind === "variance_pct"
         ? { cellKey, amountMinor: null, amount: minor === null ? null : minor / 100 } // percent with two decimals
         : { cellKey, amountMinor: minor, amount: toAmount(minor) };
@@ -683,6 +775,7 @@ export async function buildStatement(req: StatementRequest): Promise<Statement> 
   return {
     stamp: {
       statement: req.type,
+      view,
       layout: "IN_DIV2",
       mappingVersion: MAPPING_VERSION,
       ledgerRevision: rev,

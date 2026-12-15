@@ -139,10 +139,10 @@ async function cellModel(tenantId: string, p: CellKeyPayload, placementMap: Map<
 const findRow = (rows: RowDraft[], id: string) => rows.find((r) => r.id === id);
 
 /** Is `rowId` a row this statement can have? A row that is zero in this column is left out of the build, so probe. */
-function rowExists(type: StatementType, placements: Placement[], rowId: string): boolean {
+function rowExists(type: StatementType, placements: Placement[], rowId: string, view: "management" | "statutory"): boolean {
   return [1, -1].some((sign) => {
     const probe: ColumnData = new Map(placements.map((pl) => [pl.accountId, { openingMinor: sign, periodMinor: sign, closingMinor: sign }]));
-    return Boolean(findRow(buildRows(type, placements, [probe], ["probe"]).rows, rowId));
+    return Boolean(findRow(buildRows(type, placements, [probe], ["probe"], { view }).rows, rowId));
   });
 }
 
@@ -183,15 +183,16 @@ async function rebuild(tenantId: string, p: CellKeyPayload): Promise<Rebuilt> {
   const model = await cellModel(tenantId, p, placementMap, active);
   const placements = placementsWithUnknown(placementMap, model.datas);
   const ids = model.datas.map((_, i) => `c${i}`);
-  const row = findRow(buildRows(p.s, placements, model.datas, ids).rows, p.r);
-  if (!row && !rowExists(p.s, placements, p.r)) throw new DrillError(404, "ROW_NOT_FOUND", "That row is not on this statement.");
+  const view = p.vw === "m" ? ("management" as const) : ("statutory" as const);
+  const row = findRow(buildRows(p.s, placements, model.datas, ids, { view }).rows, p.r);
+  if (!row && !rowExists(p.s, placements, p.r, view)) throw new DrillError(404, "ROW_NOT_FOUND", "That row is not on this statement.");
 
   const cellMinor = row ? model.value(row.values) : p.k === "variance_pct" ? null : 0;
   const shares: Share[] = [];
   if (p.k !== "variance_pct") {
     for (const pl of placements) {
       if (!model.datas.some((d) => d.has(pl.accountId))) continue;
-      const own = findRow(buildRows(p.s, [pl], model.datas, ids).rows, p.r);
+      const own = findRow(buildRows(p.s, [pl], model.datas, ids, { view }).rows, p.r);
       const amount = own ? (model.value(own.values) as number) : 0;
       if (amount !== 0) shares.push({ p: pl, amountMinor: amount });
     }
@@ -244,7 +245,8 @@ export async function drillCell(tenantId: string, cellKey: string, type: string 
 
 function accountsLevel(r: Rebuilt) {
   const ids = r.model.datas.map((_, i) => `c${i}`);
-  const rows = buildRows(r.p.s, r.placements, r.model.datas, ids).rows;
+  const view = r.p.vw === "m" ? ("management" as const) : ("statutory" as const);
+  const rows = buildRows(r.p.s, r.placements, r.model.datas, ids, { view }).rows;
   const base = { level: "accounts" as const, ...header(r) };
   const inputs = r.model.inputs?.map((i) => {
     const row = findRow(rows, r.p.r);

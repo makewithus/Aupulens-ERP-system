@@ -154,6 +154,7 @@
    "maturityPair": "BS1.L2.c",
    "cf": "CF.C.2",
    "classes": [
+    "deposit_received",
     "lease_liability"
    ]
   },
@@ -247,8 +248,10 @@
    "maturityPair": "BS1.L1.c",
    "cf": "CF.A.3.g",
    "classes": [
+    "capital_creditor",
     "customer_advance",
     "tax_output",
+    "current_tax",
     "employee_payable",
     "accrued_expense"
    ]
@@ -340,7 +343,8 @@
    "cf": "CF.B.1",
    "classes": [
     "ppe",
-    "accumulated_depreciation"
+    "accumulated_depreciation",
+    "right_of_use_asset"
    ]
   },
   {
@@ -383,7 +387,10 @@
    "applicability": [
     "DIV1"
    ],
-   "cf": "CF.B.2"
+   "cf": "CF.B.2",
+   "classes": [
+    "intangible_under_development"
+   ]
   },
   {
    "line_id": "BS1.A1.b",
@@ -397,7 +404,8 @@
    ],
    "cf": "CF.B.3",
    "classes": [
-    "investment"
+    "investment",
+    "investment_property"
    ]
   },
   {
@@ -535,7 +543,9 @@
    "cf": "CF.A.3.c",
    "classes": [
     "advance_to_supplier",
-    "other_receivable"
+    "other_receivable",
+    "loan_given",
+    "intercompany"
    ]
   },
   {

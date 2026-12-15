@@ -8,6 +8,7 @@ import {
   type CompareMode,
   type StatementRequest,
   type StatementType,
+  type StatementView,
 } from "./engine";
 import { fiscalYearStartDay, isDay, type ColumnMode } from "./periods";
 
@@ -35,6 +36,11 @@ export function parseStatementQuery(tenantId: string, type: string, q: URLSearch
 
   const columns = (q.get("columns") || "total") as ColumnMode;
   if (!COLUMNS.includes(columns)) return NextResponse.json({ error: "columns must be month, quarter, year or total." }, { status: 400 });
+  const rawView = q.get("view");
+  if (rawView && rawView !== "management" && rawView !== "statutory") {
+    return NextResponse.json({ error: "view must be management or statutory." }, { status: 400 });
+  }
+  const view = (rawView as StatementView | null) ?? undefined;
   const compare = q.get("compare") as CompareMode | null;
   if (compare && !COMPARES.includes(compare)) return NextResponse.json({ error: "compare must be prior_period, prior_year or budget." }, { status: 400 });
   const breakdown = (q.get("breakdown") || "").split(",").map((s) => s.trim()).filter(Boolean);
@@ -49,5 +55,15 @@ export function parseStatementQuery(tenantId: string, type: string, q: URLSearch
     const v = q.get(d)?.trim();
     if (v) filters[d] = v;
   }
-  return { tenantId, type: type as StatementType, from, to, columns, compare, breakdown: breakdown as BreakdownDimension[], filters };
+  return {
+    tenantId,
+    type: type as StatementType,
+    ...(view ? { view } : {}),
+    from,
+    to,
+    columns,
+    compare,
+    breakdown: breakdown as BreakdownDimension[],
+    filters,
+  };
 }

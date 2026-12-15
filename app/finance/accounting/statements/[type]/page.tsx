@@ -63,6 +63,7 @@ export default function StatementPage() {
   const [from, setFrom] = useState(fiscalYearStartDay(t));
   const [to, setTo] = useState(t);
   const [columns, setColumns] = useState("total");
+  const [view, setView] = useState<"management" | "statutory">("management");
   const [compare, setCompare] = useState("");
   const [breakdown, setBreakdown] = useState<[string, string]>(["", ""]);
   const [data, setData] = useState<Statement | null>(null);
@@ -79,18 +80,38 @@ export default function StatementPage() {
     const q = new URLSearchParams(window.location.search);
     const f = q.get("from");
     const tt = q.get("to");
+    const v = q.get("view");
     const day = /^\d{4}-\d{2}-\d{2}$/;
     if (f && day.test(f)) setFrom(f);
     if (tt && day.test(tt)) setTo(tt);
+    if (v === "management" || v === "statutory") {
+      setView(v);
+    } else {
+      try {
+        const saved = window.localStorage.getItem("aupulens.statement.view");
+        if (saved === "management" || saved === "statutory") setView(saved);
+      } catch {
+        // ignore storage errors
+      }
+    }
   }, []);
 
+  const changeView = (next: "management" | "statutory") => {
+    setView(next);
+    try {
+      window.localStorage.setItem("aupulens.statement.view", next);
+    } catch {
+      // ignore storage errors
+    }
+  };
+
   const query = useMemo(() => {
-    const q = new URLSearchParams({ from: asAt ? fiscalYearStartDay(to) : from, to, columns });
+    const q = new URLSearchParams({ from: asAt ? fiscalYearStartDay(to) : from, to, columns, view });
     if (compare) q.set("compare", compare);
     const b = breakdown.filter(Boolean);
     if (b.length) q.set("breakdown", [...new Set(b)].join(","));
     return q.toString();
-  }, [asAt, from, to, columns, compare, breakdown]);
+  }, [asAt, from, to, columns, view, compare, breakdown]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -185,6 +206,33 @@ export default function StatementPage() {
                 </Link>
               ))}
             </nav>
+            <div
+              role="group"
+              aria-label="Statement view"
+              data-testid="statement-view-toggle"
+              className="mt-2 sm:mt-3 sm:ml-2 inline-flex border border-border bg-card p-0.5 gap-0.5"
+            >
+              {(
+                [
+                  ["management", "Management"],
+                  ["statutory", "Statutory (Schedule III)"],
+                ] as const
+              ).map(([vKey, vLabel]) => (
+                <button
+                  key={vKey}
+                  type="button"
+                  aria-pressed={view === vKey}
+                  onClick={() => changeView(vKey)}
+                  className={`px-2.5 py-1 font-mono text-xs transition-colors ${
+                    view === vKey
+                      ? "bg-foreground text-background font-medium"
+                      : "text-muted-foreground hover:text-foreground hover:bg-muted/50"
+                  }`}
+                >
+                  {vLabel}
+                </button>
+              ))}
+            </div>
           </div>
           <DashboardActionGroup count={2}>
             <Button variant="outline" size="sm" onClick={load} disabled={loading} className={DASHBOARD_ACTION_BUTTON_CLASS}>

@@ -69,7 +69,10 @@
    "applicability": [
     "DIV2"
    ],
-   "cf": "CF.B.1"
+   "cf": "CF.B.1",
+   "classes": [
+    "right_of_use_asset"
+   ]
   },
   {
    "line_id": "BS.A1.c",
@@ -81,7 +84,10 @@
    "applicability": [
     "DIV2"
    ],
-   "cf": "CF.B.1"
+   "cf": "CF.B.1",
+   "classes": [
+    "investment_property"
+   ]
   },
   {
    "line_id": "BS.A1.d",
@@ -120,7 +126,10 @@
    "applicability": [
     "DIV2"
    ],
-   "cf": "CF.B.2"
+   "cf": "CF.B.2",
+   "classes": [
+    "intangible_under_development"
+   ]
   },
   {
    "line_id": "BS.A1.g",
@@ -329,7 +338,10 @@
    "applicability": [
     "DIV2"
    ],
-   "cf": "CF.B.5"
+   "cf": "CF.B.5",
+   "classes": [
+    "loan_given"
+   ]
   },
   {
    "line_id": "BS.A2.b6",
@@ -343,7 +355,8 @@
    ],
    "cf": "CF.A.3.d",
    "classes": [
-    "other_receivable"
+    "other_receivable",
+    "intercompany"
    ]
   },
   {
@@ -555,7 +568,10 @@
    "applicability": [
     "DIV2"
    ],
-   "cf": "CF.A.3.f"
+   "cf": "CF.A.3.f",
+   "classes": [
+    "deposit_received"
+   ]
   },
   {
    "line_id": "BS.L1.e",
@@ -684,7 +700,10 @@
    "applicability": [
     "DIV2"
    ],
-   "cf": "CF.A.3.f"
+   "cf": "CF.A.3.f",
+   "classes": [
+    "capital_creditor"
+   ]
   },
   {
    "line_id": "BS.L2.e",
@@ -731,7 +750,10 @@
    "applicability": [
     "DIV2"
    ],
-   "cf": "CF.A.T"
+   "cf": "CF.A.T",
+   "classes": [
+    "current_tax"
+   ]
   },
   {
    "line_id": "BS.L2.S",

@@ -1,5 +1,5 @@
 import mongoose, { Schema, Document } from "mongoose";
-import { ACCOUNT_CLASS_IDS, isAccountClassId, type AccountClassId } from "@/lib/accounting/classes/registry";
+import { ACCOUNT_CLASS_IDS, isAccountClassId, resolvePlLayer, type AccountClassId, type PlLayer } from "@/lib/accounting/classes/registry";
 import { inferAccountClass } from "@/lib/accounting/classes/inferFromLegacy";
 import { classDerivedFields, legacyFallbackFields } from "@/lib/accounting/classes/accountFields";
 import { deriveTaxonomy, taxonomyGaps } from "@/lib/accounting/classes/classificationRules";
@@ -14,6 +14,7 @@ export interface IAccount extends Document {
   element?: string | null;
   /** §62.3.1 taxonomy (`nature` is the traditional class): derived from the class by classificationRules, never from a request. */
   subtype?: string;
+  plLayer?: PlLayer;
   statementLines?: Record<string, string>;
   normalBalance?: string;
   controlRole?: string;
@@ -73,6 +74,7 @@ const AccountSchema: Schema<IAccount> = new Schema(
     nature: { type: String },
     element: { type: String },
     subtype: { type: String },
+    plLayer: { type: String },
     statementLines: { type: Schema.Types.Mixed },
     normalBalance: { type: String },
     controlRole: { type: String },
@@ -203,6 +205,7 @@ AccountSchema.pre("validate", async function () {
       return;
     }
     this.subtype = tax.subtype!;
+    this.plLayer = resolvePlLayer(this.accountClass, this.subtype);
     this.statementLines = tax.statementLines as Record<string, string>;
   }
   const legacy = legacyFallbackFields(this.accountClass);

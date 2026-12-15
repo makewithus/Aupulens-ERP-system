@@ -10,9 +10,11 @@ import {
   ACCOUNT_CLASS_IDS,
   getAccountClass,
   isAccountClassId,
+  resolvePlLayer,
   type AccountClassId,
   type AccountElement,
   type CashFlowSection,
+  type PlLayer,
 } from "@/lib/accounting/classes/registry";
 
 export type Placement = {
@@ -23,6 +25,8 @@ export type Placement = {
   /** How the class was found: stored on the account, inferred from its legacy type, or not at all. */
   classBasis: "stored" | "inferred" | "unmapped";
   inferenceNote?: string;
+  subtype?: string | null;
+  plLayer?: PlLayer | null;
   element: AccountElement | null;
   /** Schedule III Division II placement parsed from the registry path. */
   group: string | null;
@@ -55,12 +59,23 @@ export function classLineLabel(classId: AccountClassId): string {
   return lineName(segs[segs.length - 1]);
 }
 
-export function placeClass(classId: AccountClassId): Pick<Placement, "element" | "group" | "line" | "subLine" | "cashFlow"> {
+export function placeClass(
+  classId: AccountClassId,
+  subtype?: string | null,
+): Pick<Placement, "element" | "group" | "line" | "subLine" | "cashFlow" | "plLayer" | "subtype"> {
   const def = getAccountClass(classId);
   // A contra class nets into the line of the class it reduces (accumulated depreciation → PPE).
   const lineDef = def.contraOf ? getAccountClass(def.contraOf) : def;
   const { group, line, subLine } = parseStatementPath(lineDef.statementLines.IN_DIV2);
-  return { element: def.element, group, line, subLine, cashFlow: def.cashFlow };
+  return {
+    element: def.element,
+    group,
+    line,
+    subLine,
+    cashFlow: def.cashFlow,
+    plLayer: resolvePlLayer(classId, subtype) ?? null,
+    subtype: subtype ?? null,
+  };
 }
 
 /** Registry order of statement lines, so rows follow the chart (§67.2b) and output is deterministic. */
@@ -86,7 +101,7 @@ export const UNMAPPED: Omit<Placement, "accountId" | "code" | "name"> = {
 
 export async function loadPlacements(tenantId: string): Promise<Map<string, Placement>> {
   const [accounts, types] = await Promise.all([
-    Account.find({ tenantId }, "code accountCode name accountName account_type internal_group accountType accountClass").lean<Array<Record<string, any>>>(),
+    Account.find({ tenantId }, "code accountCode name accountName account_type internal_group accountType accountClass subtype plLayer").lean<Array<Record<string, any>>>(),
     AccountType.find({ tenantId }).select("name segment").lean<Array<Record<string, any>>>(),
   ]);
   const typeById = new Map(types.map((t) => [String(t._id), t]));
@@ -95,7 +110,14 @@ export async function loadPlacements(tenantId: string): Promise<Map<string, Plac
     const id = String(a._id);
     const head = { accountId: id, code: String(a.accountCode || a.code || ""), name: String(a.accountName || a.name || "Unnamed account") };
     if (isAccountClassId(a.accountClass) && a.accountClass !== "group") {
-      out.set(id, { ...head, classId: a.accountClass, classBasis: "stored", ...placeClass(a.accountClass) });
+      const placed = placeClass(a.accountClass, typeof a.subtype === "string" ? a.subtype : null);
+      out.set(id, {
+        ...head,
+        classId: a.accountClass,
+        classBasis: "stored",
+        ...placed,
+        ...(a.plLayer ? { plLayer: a.plLayer } : {}),
+      });
       continue;
     }
     const t = a.accountType ? typeById.get(String(a.accountType)) : undefined;

@@ -26,6 +26,7 @@ import {
   loadGuardFacts,
   postingGuardMode,
   postingRuleError,
+  resolveTenantGuardMode,
   toMinor,
   type GuardResult,
   type JournalDraft,
@@ -387,7 +388,7 @@ export async function checkJournal(input: {
   if (existing) draft.existingStatus = existing.status;
   const result = evaluateJournal(draft, await loadGuardFacts(draft, { tenantId: input.tenantId }));
   const renumber = (v: RuleViolation) => ({ ...v, line: v.line ? keptIndexes[v.line - 1] + 1 : null });
-  const mode = postingGuardMode();
+  const mode = await resolveTenantGuardMode(input.tenantId);
   return {
     status: result.status,
     violations: result.violations.map(renumber),

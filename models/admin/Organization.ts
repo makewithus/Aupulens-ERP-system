@@ -68,7 +68,8 @@ export interface IOrganization extends Document {
     pincode?: string;
     enabledModules?: string[];
     // D13 (Finance tech guide "Feature flags"): reports read the ledger store only once set; never set by clients.
-    ledger?: { v2?: { reports?: boolean } };
+    // §67.14 / CMP-06 (Decision A1): per-tenant posting guard mode ("enforce" opt-in; falls back to "observe").
+    ledger?: { v2?: { reports?: boolean }; guardMode?: "observe" | "enforce" };
     // LOC-01 (§62.4 / §62.5): country pack & accounting standard, immutable after first posting.
     countryPack?: {
       packId?: "IN" | "US";
@@ -155,7 +156,8 @@ const OrganizationSchema: Schema<IOrganization> = new Schema(
       pincode: { type: String },
       enabledModules: { type: [String], default: [] },
       // D13: no default, so organisations created before the ledger store read as not cut over.
-      ledger: { v2: { reports: { type: Boolean } } },
+      // §67.14 / CMP-06: optional per-tenant guardMode override ("observe" | "enforce").
+      ledger: { v2: { reports: { type: Boolean } }, guardMode: { type: String, enum: ["observe", "enforce"] } },
       // LOC-01: no schema-level default so pre-LOC-01 test fixtures & legacy orgs stay untouched; loader resolves India default.
       countryPack: {
         packId: { type: String, enum: ["IN", "US"] },

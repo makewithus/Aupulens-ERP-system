@@ -24,6 +24,7 @@ export function classDerivedFields(classId: AccountClassId) {
     partyType: c.partyType,
     manualPosting: c.manualPosting,
     isPosting: c.isPosting,
+    plLayer: c.plLayer,
     classProfileVersion: REGISTRY_VERSION,
   };
 }
