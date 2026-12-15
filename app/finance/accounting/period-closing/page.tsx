@@ -71,7 +71,7 @@ function PeriodFlowStepper({ current }: { current: PeriodClosingStatus }) {
   const currentIdx = PERIOD_CLOSING_FLOW_STEPS.indexOf(current);
 
   return (
-    <div className="flex items-center gap-1 overflow-x-auto py-1">
+    <div className="flex flex-wrap items-center gap-x-1 gap-y-1.5 py-1">
       {PERIOD_CLOSING_FLOW_STEPS.map((step, idx) => {
         const Icon = STEP_ICONS[step] || CalendarDays;
         const label = PERIOD_CLOSING_STATUS_LABELS[step];
@@ -355,7 +355,7 @@ export default function PeriodClosingPage() {
                   <h2 className="text-[30px] font-medium tracking-[-0.05em] text-foreground">
                     All Fiscal Periods
                   </h2>
-                  <p className="mt-2 font-mono text-[11px] uppercase tracking-[0.18em] text-muted-foreground/45">
+                  <p className="mt-2 font-mono text-[11px] uppercase tracking-[0.18em] text-muted-foreground">
                     {filteredItems.length}{" "}
                     {filteredItems.length === 1 ? "Period" : "Periods"}
                   </p>
@@ -484,7 +484,7 @@ export default function PeriodClosingPage() {
                           </TableCell>
 
                           {/* Quarter */}
-                          <TableCell className="px-8 py-7 text-muted-foreground/80 font-mono">
+                          <TableCell className="px-8 py-7 text-muted-foreground font-mono">
                             Q{item.quarter}
                           </TableCell>
 
@@ -661,14 +661,16 @@ export default function PeriodClosingPage() {
         title={selectedItem?.name || "Period Details"}
         className="max-w-2xl rounded-none border border-border/30 bg-background"
         footer={
-          <div className="flex items-center justify-between w-full px-6 py-4 border-t">
-            <PeriodFlowStepper
-              current={
-                (selectedItem?.status as PeriodClosingStatus) ||
-                PERIOD_CLOSING_STATUS.OPEN
-              }
-            />
-            <div className="flex gap-2">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 w-full px-6 py-4 border-t">
+            <div className="min-w-0 flex-1">
+              <PeriodFlowStepper
+                current={
+                  (selectedItem?.status as PeriodClosingStatus) ||
+                  PERIOD_CLOSING_STATUS.OPEN
+                }
+              />
+            </div>
+            <div className="flex justify-end shrink-0 gap-2">
               <Button
                 variant="outline"
                 className="rounded-none cursor-pointer"

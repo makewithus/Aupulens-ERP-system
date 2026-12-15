@@ -327,12 +327,22 @@ function VendorBillsPageInner() {
                 Open Form Modal
               </Button>
             }
-            primary={
-              <div className="space-y-2 text-xs font-mono">
-                <p>Invoice Date: {String(inspectedBill.invoiceDate ?? "").slice(0, 10) || "--"} · Due: {String(inspectedBill.dueDate ?? "").slice(0, 10) || "--"}</p>
-                <p>Untaxed: ₹{Number(inspectedBill.amountUntaxed ?? 0).toLocaleString("en-IN")} · Tax: ₹{Number(inspectedBill.amountTax ?? 0).toLocaleString("en-IN")} · Total: ₹{Number(inspectedBill.amountTotal ?? 0).toLocaleString("en-IN")}</p>
-              </div>
-            }
+            primary={(() => {
+              const totalAmt = Number(inspectedBill.amountTotal ?? 0);
+              const taxAmt = Number(inspectedBill.amountTax ?? 0);
+              const rawUntaxed = Number(inspectedBill.amountUntaxed ?? 0);
+              const lineUntaxed = Array.isArray(inspectedBill.invoiceLines)
+                ? inspectedBill.invoiceLines.reduce((s: number, l: any) => s + Number(l.priceSubtotal ?? 0), 0)
+                : 0;
+              const untaxedAmt =
+                rawUntaxed > 0 ? rawUntaxed : lineUntaxed > 0 ? lineUntaxed : Math.max(0, totalAmt - taxAmt);
+              return (
+                <div className="space-y-2 text-xs font-mono">
+                  <p>Invoice Date: {String(inspectedBill.invoiceDate ?? "").slice(0, 10) || "--"} · Due: {String(inspectedBill.dueDate ?? "").slice(0, 10) || "--"}</p>
+                  <p>Untaxed: ₹{untaxedAmt.toLocaleString("en-IN")} · Tax: ₹{taxAmt.toLocaleString("en-IN")} · Total: ₹{totalAmt.toLocaleString("en-IN")}</p>
+                </div>
+              );
+            })()}
             onClose={() => setInspectedBill(null)}
           />
         )}
@@ -342,16 +352,18 @@ function VendorBillsPageInner() {
           <div className="border-b border-border/20 px-4 sm:px-6 lg:px-8 py-4 sm:py-6">
             <div className="flex flex-col gap-4 sm:gap-6 lg:flex-row lg:items-end lg:justify-between">
               <div>
-                <h3 className="text-2xl sm:text-[30px] font-medium tracking-[-0.05em] text-foreground">Vendor Bills</h3>
-                <p className="mt-1 font-mono text-[11px] uppercase tracking-[0.18em] text-muted-foreground/45">
+                <h1 className="text-2xl sm:text-[30px] font-medium tracking-[-0.05em] text-foreground">Vendor Bills</h1>
+                <p className="mt-1 font-mono text-[11px] uppercase tracking-[0.18em] text-muted-foreground">
                   {total} {total === 1 ? "Bill" : "Bills"} Total
                 </p>
               </div>
 
-              <div className="w-full lg:max-w-xl flex flex-wrap gap-2 sm:gap-3 items-center lg:justify-end">
+              <div className="w-full lg:max-w-2xl flex flex-wrap gap-2 sm:gap-3 items-center lg:justify-end">
                 {/* Search input */}
-                <div className="w-full sm:w-auto flex-1 min-w-[160px] sm:max-w-xs">
+                <div className="w-full sm:w-auto flex-1 min-w-[220px] sm:max-w-xs">
                   <SearchInput
+                    id="bills-search"
+                    name="search"
                     value={searchQuery}
                     onChange={setSearchQuery}
                     placeholder="Search by bill or vendor..."

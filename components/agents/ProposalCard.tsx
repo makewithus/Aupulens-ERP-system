@@ -2,6 +2,7 @@
 
 import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { ExplainButton } from "@/components/agents/ExplainButton";
 import { alertBannerClass, cardSurfaceClass, money } from "@/components/finance/statements/shared";
 import { getAgent, PROPOSAL_KIND_LABELS, type ProposalKind } from "@/lib/agents/registry";
 
@@ -155,11 +156,16 @@ export function ProposalCard({ proposal, onDecided }: { proposal: ProposalView; 
           <span>Do this automatically next time (within policy limits)</span>
         </label>
       )}
-      {open && (
-        <div className="flex flex-wrap gap-2 pt-1">
+      {open ? (
+        <div className="flex flex-wrap items-center gap-2 pt-1">
           <Button size="sm" className="rounded-none font-mono text-xs" disabled={busy} onClick={() => decide("approve")}>{editing ? "Approve with edits" : "Approve"}</Button>
           <Button size="sm" variant="outline" className="rounded-none font-mono text-xs" disabled={busy} onClick={() => setEditing((v) => !v)}>{editing ? "Cancel edit" : "Edit"}</Button>
           <Button size="sm" variant="ghost" className="rounded-none font-mono text-xs" disabled={busy} onClick={() => decide("reject")}>Reject</Button>
+          <ExplainButton query={`Explain agent proposal: ${current.preview?.summary ?? current.actionType}`} label="Explain" />
+        </div>
+      ) : (
+        <div className="pt-1">
+          <ExplainButton query={`Explain agent proposal: ${current.preview?.summary ?? current.actionType}`} label="Explain" />
         </div>
       )}
     </section>

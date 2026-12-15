@@ -149,7 +149,7 @@ export function GlobalSearch({
             border-border/60
             bg-muted/50
             pl-9
-            pr-9
+            pr-11
             shadow-none
             transition-all
             focus:bg-background
@@ -175,10 +175,10 @@ export function GlobalSearch({
         ) : (
           <button
             type="button"
-            aria-label="Open command bar"
+            aria-label="⌘K Open command bar"
             title="Open command bar (Ctrl+K)"
             onClick={() => window.dispatchEvent(new CustomEvent("aupulens:open-command-bar"))}
-            className="absolute right-1.5 top-1/2 -translate-y-1/2 border border-border/60 bg-background px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground hover:text-foreground cursor-pointer"
+            className="absolute right-1.5 top-1/2 -translate-y-1/2 inline-flex min-h-6 min-w-7 items-center justify-center border border-border/60 bg-background px-1.5 py-0.5 font-mono text-[10px] leading-none text-muted-foreground hover:text-foreground cursor-pointer"
           >
             ⌘K
           </button>

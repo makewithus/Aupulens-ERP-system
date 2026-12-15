@@ -111,15 +111,15 @@ export function GoalTasksPanel({ onChanged }: { onChanged?: () => void }) {
             Goal Tasks
           </CardTitle>
         </div>
-        <form onSubmit={createGoal} className="flex items-center gap-2 w-full sm:w-auto">
+        <form onSubmit={createGoal} className="flex flex-wrap sm:flex-nowrap items-center gap-2 w-full sm:w-auto">
           <Input
             id="goal-task-input"
             name="goal"
             value={goal}
             onChange={(e) => setGoal(e.target.value)}
-            placeholder="e.g. Run November month-end close checklist"
+            placeholder="e.g. Run November close checklist"
             aria-label="New goal description"
-            className="rounded-none h-8 text-xs sm:w-72"
+            className="rounded-none h-8 text-xs flex-1 min-w-0 sm:w-72"
           />
           <Button
             type="submit"

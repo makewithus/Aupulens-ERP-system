@@ -266,7 +266,7 @@
   --radius: 0rem;
   --background: #f2f2f2; /* brand off-white (brandbook p.4) instead of pure white */
   --foreground: oklch(0.145 0 0);
-  --tertiary-foreground: #525252;
+  --tertiary-foreground: #595959; /* AA (6.3:1) on #f2f2f2 */
   --card: #fafafa;
   --card-foreground: oklch(0.145 0 0);
   --popover: #fafafa;
@@ -325,7 +325,7 @@
   --secondary-foreground: #0a0a0a;
   --muted: #161616;
   --muted-foreground: #858585; /* AA (4.9:1 on #161616, 5.4:1 on #0a0a0a) */
-  --tertiary-foreground: #525252;
+  --tertiary-foreground: #828282; /* AA (5.14:1 on #0a0a0a, 4.66:1 on #161616) */
   --accent: #272727;
   --accent-foreground: #f2f2f2;
   --destructive: #f56868;

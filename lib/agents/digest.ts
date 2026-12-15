@@ -34,6 +34,7 @@ export interface DigestNeedItem {
   why: string;
   amountMinor?: number;
   due?: string;
+  createdAt?: string;
   subject?: { type: string; id: string; label: string };
   proposal?: {
     _id: string;
@@ -176,6 +177,7 @@ export async function buildFinanceDigest(
       why: String(i.why),
       ...(typeof i.amountMinor === "number" ? { amountMinor: i.amountMinor } : {}),
       ...(i.due ? { due: new Date(i.due).toISOString() } : {}),
+      ...(i.createdAt ? { createdAt: new Date(i.createdAt).toISOString() } : {}),
       ...(i.subject ? { subject: i.subject } : {}),
       ...(prop
         ? {

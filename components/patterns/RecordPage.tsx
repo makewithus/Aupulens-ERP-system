@@ -10,6 +10,7 @@ export interface RecordPageProps {
   title: string;
   subtitle?: string;
   status?: string;
+  headingLevel?: "h1" | "h2";
   headerActions?: ReactNode;
   primary: ReactNode;
   assistRail?: ReactNode;
@@ -26,11 +27,13 @@ export function RecordPage({
   title,
   subtitle,
   status,
+  headingLevel = "h1",
   headerActions,
   primary,
   assistRail,
   footer,
 }: RecordPageProps) {
+  const Heading = headingLevel;
   return (
     <div className="space-y-5">
       <header className="flex flex-wrap items-start justify-between gap-4 border-b border-border pb-4">
@@ -39,7 +42,7 @@ export function RecordPage({
             ← {backLabel}
           </Link>
           <div className="flex flex-wrap items-center gap-3">
-            <h1 className="font-sans text-xl font-semibold tracking-tight text-foreground">{title}</h1>
+            <Heading className="font-sans text-xl font-semibold tracking-tight text-foreground">{title}</Heading>
             {status ? <PostingStatus status={status} /> : null}
           </div>
           {subtitle ? <p className="font-sans text-sm text-muted-foreground">{subtitle}</p> : null}
@@ -48,7 +51,7 @@ export function RecordPage({
       </header>
 
       <div className={`grid gap-6 ${assistRail ? "lg:grid-cols-[minmax(0,2fr)_minmax(280px,1fr)]" : "grid-cols-1"}`}>
-        <main className="min-w-0 space-y-5">{primary}</main>
+        <div className="min-w-0 space-y-5">{primary}</div>
         {assistRail ? <aside className="min-w-0 space-y-4">{assistRail}</aside> : null}
       </div>
 

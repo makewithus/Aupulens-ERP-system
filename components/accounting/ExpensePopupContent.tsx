@@ -204,17 +204,21 @@ export function ExpensePopupContent({
               {activeTab === "general" && (
                 <div className="grid grid-cols-2 gap-x-8 gap-y-6 animate-in fade-in slide-in-from-bottom-2 duration-300">
                   <div className="space-y-2">
-                    <Label className="text-[10px] font-black uppercase tracking-widest text-muted-foreground/60">
+                    <Label htmlFor="expense-category" className="text-[10px] font-black uppercase tracking-widest text-muted-foreground/60">
                       Category
                     </Label>
                     <Select
+                      name="category"
                       value={formData.category || "others"}
                       onValueChange={(v) => updateField("category", v)}
                     >
-                      <SelectTrigger className="none-xl border-2 h-12">
-                        <SelectValue />
+                      <SelectTrigger id="expense-category" aria-label="Expense category" className="none-xl border-2 h-12">
+                        <SelectValue placeholder="Select category" />
                       </SelectTrigger>
                       <SelectContent>
+                        <SelectItem value="office_supplies">
+                          Office Supplies
+                        </SelectItem>
                         <SelectItem value="communication">
                           Communication
                         </SelectItem>
@@ -222,12 +226,29 @@ export function ExpensePopupContent({
                         <SelectItem value="meals">Meals</SelectItem>
                         <SelectItem value="travel">Travel</SelectItem>
                         <SelectItem value="supplies">Supplies</SelectItem>
+                        <SelectItem value="software">Software</SelectItem>
+                        <SelectItem value="utilities">Utilities</SelectItem>
+                        {formData.category &&
+                          ![
+                            "office_supplies",
+                            "communication",
+                            "others",
+                            "meals",
+                            "travel",
+                            "supplies",
+                            "software",
+                            "utilities",
+                          ].includes(String(formData.category)) && (
+                            <SelectItem value={String(formData.category)}>
+                              {String(formData.category).replace(/_/g, " ")}
+                            </SelectItem>
+                          )}
                       </SelectContent>
                     </Select>
                   </div>
 
                   <div className="space-y-2">
-                    <Label className="text-[10px] font-black uppercase tracking-widest text-muted-foreground/60">
+                    <Label htmlFor="expense-total" className="text-[10px] font-black uppercase tracking-widest text-muted-foreground/60">
                       Total Amount (₹)
                     </Label>
                     <div className="relative">
@@ -235,6 +256,8 @@ export function ExpensePopupContent({
                         ₹
                       </div>
                       <Input
+                        id="expense-total"
+                        name="total"
                         type="number"
                         value={formData.total || 0}
                         onChange={(e) =>
@@ -246,10 +269,12 @@ export function ExpensePopupContent({
                   </div>
 
                   <div className="space-y-2">
-                    <Label className="text-[10px] font-black uppercase tracking-widest text-muted-foreground/60">
+                    <Label htmlFor="expense-date" className="text-[10px] font-black uppercase tracking-widest text-muted-foreground/60">
                       Expense Date
                     </Label>
                     <Input
+                      id="expense-date"
+                      name="expenseDate"
                       type="date"
                       value={
                         formData.expenseDate
@@ -266,14 +291,15 @@ export function ExpensePopupContent({
                   </div>
 
                   <div className="space-y-2">
-                    <Label className="text-[10px] font-black uppercase tracking-widest text-muted-foreground/60">
+                    <Label htmlFor="expense-paid-by" className="text-[10px] font-black uppercase tracking-widest text-muted-foreground/60">
                       Paid By
                     </Label>
                     <Select
+                      name="paidBy"
                       value={formData.paidBy || "employee"}
                       onValueChange={(v) => updateField("paidBy", v)}
                     >
-                      <SelectTrigger className="none-xl border-2 h-12 uppercase font-black text-xs tracking-widest">
+                      <SelectTrigger id="expense-paid-by" aria-label="Paid by" className="none-xl border-2 h-12 uppercase font-black text-xs tracking-widest">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>

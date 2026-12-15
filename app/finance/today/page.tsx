@@ -26,6 +26,7 @@ import {
   positiveBadgeClass,
 } from "@/components/finance/statements/shared";
 import { businessDate } from "@/lib/accounting/reportDate";
+import { humanizeCloseDetail, humanizeCloseTitle } from "@/lib/finance/formatCloseText";
 import {
   ArrowRight,
   CheckCircle2,
@@ -258,8 +259,17 @@ export default function FinanceTodayPage() {
                           <Card key={item.attentionItemId} className={cardSurfaceClass}>
                             <CardContent className="p-4 flex flex-wrap items-center justify-between gap-2 text-sm">
                               <div>
-                                <p className="font-medium text-foreground">{item.what}</p>
-                                <p className="text-xs text-muted-foreground">{item.why}</p>
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <p className="font-medium text-foreground">{humanizeCloseTitle(item.what)}</p>
+                                  {(item.createdAt || item.subject?.label) && (
+                                    <span className="font-mono text-[11px] text-muted-foreground">
+                                      {item.createdAt ? dayLabel(businessDate(item.createdAt)) : ""}
+                                      {item.createdAt && item.subject?.label ? " · " : ""}
+                                      {item.subject?.label ?? ""}
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="text-xs text-muted-foreground">{humanizeCloseDetail(item.why)}</p>
                               </div>
                               <Link href="/inbox" className="font-mono text-xs text-muted-foreground hover:text-foreground">
                                 Inspect in Inbox →

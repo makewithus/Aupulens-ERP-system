@@ -43,7 +43,7 @@ export function ModuleTabs({
               "group relative flex shrink-0 whitespace-nowrap items-center py-3 transition-all duration-300 cursor-pointer",
               isActive
                 ? "text-foreground"
-                : "text-muted-foreground/80 hover:text-foreground"
+                : "text-muted-foreground hover:text-foreground"
             )}
           >
             <span

@@ -2,6 +2,7 @@
 
 import { toast } from "sonner";
 import { useState, useRef, useEffect, useMemo } from "react";
+import { createPortal } from "react-dom";
 import { robotoMono } from "@/app/fonts";
 import {
   DollarSign,
@@ -191,6 +192,8 @@ export function DashboardHeader({
   const router = useRouter();
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
+  const [drawerTop, setDrawerTop] = useState(57);
+  const headerRef = useRef<HTMLElement | null>(null);
 
   const { user } = useAuthStore();
   
@@ -225,13 +228,15 @@ export function DashboardHeader({
     })),
   );
 
-  // Close mobile nav when clicking outside
+  // Close mobile nav when clicking outside or pressing Escape
   const mobileNavRef = useRef<HTMLDivElement | null>(null);
+  const mobileToggleRef = useRef<HTMLButtonElement | null>(null);
   useEffect(() => {
     const handleClickOutsideMobile = (event: MouseEvent) => {
       if (
         mobileNavRef.current &&
-        !mobileNavRef.current.contains(event.target as Node)
+        !mobileNavRef.current.contains(event.target as Node) &&
+        !mobileToggleRef.current?.contains(event.target as Node)
       ) {
         setIsMobileNavOpen(false);
       }
@@ -240,6 +245,26 @@ export function DashboardHeader({
     return () =>
       document.removeEventListener("mousedown", handleClickOutsideMobile);
   }, []);
+
+  useEffect(() => {
+    if (!isMobileNavOpen) return;
+    const updateTop = () => {
+      const bottom = headerRef.current?.getBoundingClientRect().bottom;
+      if (typeof bottom === "number" && bottom > 0) setDrawerTop(Math.round(bottom));
+    };
+    updateTop();
+    window.addEventListener("resize", updateTop);
+    const handleEscape = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setIsMobileNavOpen(false);
+      }
+    };
+    document.addEventListener("keydown", handleEscape);
+    return () => {
+      window.removeEventListener("resize", updateTop);
+      document.removeEventListener("keydown", handleEscape);
+    };
+  }, [isMobileNavOpen]);
 
   const handleRefresh = async () => {
     setIsRefreshing(true);
@@ -289,32 +314,39 @@ export function DashboardHeader({
     return MASTER_MODULES.filter((module) => enabledModules.includes(moduleEntitlementKey(module)));
   }, [enabledModules, enabledModulesLoaded, shouldFilterModules]);
 
-  // Initialize preview module based on dashboardTitle or pathname
+  const currentRouteModuleId = useMemo(() => {
+    const currentMod = visibleMasterModules.find(
+      (m) =>
+        dashboardTitle?.toLowerCase().includes(m.id) ||
+        pathname.includes(`/${m.id}`),
+    );
+    return currentMod?.id ?? null;
+  }, [dashboardTitle, pathname, visibleMasterModules]);
+
+  // Initialize preview module only when the active route maps to a header module
   useEffect(() => {
     if (activeUserRole === "master-admin" || activeUserRole === "admin") {
       if (visibleMasterModules.length === 0) {
         setPreviewModuleId(null);
         return;
       }
-      const currentMod = visibleMasterModules.find(
-        (m) =>
-          dashboardTitle?.toLowerCase().includes(m.id) ||
-          pathname.includes(`/${m.id}`),
-      );
-      setPreviewModuleId(currentMod?.id || visibleMasterModules[0]?.id || null);
+      setPreviewModuleId(currentRouteModuleId);
     }
-  }, [activeUserRole, dashboardTitle, pathname, visibleMasterModules]);
+  }, [activeUserRole, currentRouteModuleId, visibleMasterModules]);
 
   useEffect(() => {
     if (activeUserRole !== "admin" || !previewModuleId || !visibleMasterModules.length) return;
     if (!visibleMasterModules.some((module) => module.id === previewModuleId)) {
-      setPreviewModuleId(visibleMasterModules[0].id);
+      setPreviewModuleId(currentRouteModuleId);
     }
-  }, [activeUserRole, previewModuleId, visibleMasterModules]);
+  }, [activeUserRole, currentRouteModuleId, previewModuleId, visibleMasterModules]);
 
   const currentPreviewConfig =
-    visibleMasterModules.find((m) => m.id === previewModuleId)?.config ||
-    sidebarConfig;
+    previewModuleId && previewModuleId !== currentRouteModuleId
+      ? (visibleMasterModules.find((m) => m.id === previewModuleId)?.config || sidebarConfig)
+      : (sidebarConfig.length > 0
+          ? sidebarConfig
+          : (visibleMasterModules.find((m) => m.id === previewModuleId)?.config || []));
 
   useEffect(() => {
     const onClick = (e: MouseEvent) => {
@@ -350,8 +382,9 @@ export function DashboardHeader({
 
   return (
     <header
+      ref={headerRef}
       className={cn(
-        "sticky top-0 z-30 backdrop-blur-xl bg-background/80 border-b border-border/40 shadow-sm",
+        "sticky top-0 z-50 backdrop-blur-xl bg-background/80 border-b border-border/40 shadow-sm",
         robotoMono.className,
         "supports-backdrop-filter:bg-background/60",
         className,
@@ -364,12 +397,13 @@ export function DashboardHeader({
             {/* Mobile navigation is the primary route switcher below lg. */}
             <div className="shrink-0 lg:hidden">
               <Button
+                ref={mobileToggleRef}
                 size="icon"
                 variant="ghost"
-                onClick={() => setIsMobileNavOpen(!isMobileNavOpen)}
+                onClick={() => setIsMobileNavOpen((open) => !open)}
                 aria-label={isMobileNavOpen ? "Close navigation menu" : "Open navigation menu"}
                 aria-expanded={isMobileNavOpen}
-                title="Open menu"
+                title={isMobileNavOpen ? "Close navigation menu" : "Open menu"}
                 className="h-10 w-10 rounded-none"
               >
                 <Menu className="h-5 w-5" />
@@ -559,91 +593,99 @@ export function DashboardHeader({
 
       {/* Bottom gradient line */}
       <div className="absolute bottom-0 left-0 right-0 h-px bg-linear-to-r from-transparent via-primary/20 to-transparent" />
-      {/* Mobile nav overlay - shows the sidebar sections & items like the sidebar */}
-      {isMobileNavOpen && (
-        <>
-          <div
-            className="lg:hidden fixed inset-0 top-[57px] bg-black/60 z-40 backdrop-blur-xs animate-in fade-in duration-200"
-            onClick={() => setIsMobileNavOpen(false)}
-            aria-hidden="true"
-          />
-          <div
-            ref={mobileNavRef}
-            className="lg:hidden absolute left-0 right-0 top-full z-50 max-h-[85dvh] overflow-y-auto border-t border-border/40 bg-background p-3 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-2xl animate-in slide-in-from-top-2 duration-200"
-          >
-          <div className="mb-3 sm:hidden">
-            <WorkspaceSwitcher mobileFullWidth />
-          </div>
-          {(activeUserRole === "master-admin" || activeUserRole === "admin") &&
-            visibleMasterModules.length > 0 && (
-            <div className="mb-4 pb-4 border-b border-border/50">
-              <div className="text-xs text-muted-foreground uppercase tracking-widest mb-2 px-2">
-                Modules
+      {/* Mobile nav overlay - portaled to body so header backdrop-filter never clips backdrop or lets <main> overlap */}
+      {isMobileNavOpen &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <>
+            <div
+              className="lg:hidden fixed inset-x-0 bottom-0 bg-black/60 z-[55] backdrop-blur-xs animate-in fade-in duration-200"
+              style={{ top: drawerTop }}
+              onClick={() => setIsMobileNavOpen(false)}
+              aria-hidden="true"
+            />
+            <div
+              ref={mobileNavRef}
+              style={{ top: drawerTop, maxHeight: `calc(100dvh - ${drawerTop}px)` }}
+              className={cn(
+                "lg:hidden fixed inset-x-0 z-[56] overflow-y-auto border-t border-border/40 bg-background p-3 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-2xl animate-in slide-in-from-top-2 duration-200",
+                robotoMono.className,
+              )}
+            >
+              <div className="mb-3 sm:hidden">
+                <WorkspaceSwitcher mobileFullWidth />
               </div>
-              <div className="grid grid-cols-3 gap-2">
-                {visibleMasterModules.map((m) => (
-                  <button
-                    key={m.id}
-                    onClick={() => {
-                      setPreviewModuleId(m.id);
-                      if (m.landingHref) {
-                        setIsMobileNavOpen(false);
-                        router.push(m.landingHref);
-                      }
-                    }}
-                    className={cn(
-                      "flex flex-col items-center justify-center p-2 rounded border transition-all",
-                      previewModuleId === m.id
-                        ? "border-primary bg-primary/10 text-primary"
-                        : "border-border/40 bg-muted/20 text-muted-foreground hover:bg-muted/50"
-                    )}
-                  >
-                    <m.icon className="h-5 w-5 mb-1" />
-                    <span className="text-[10px] font-semibold uppercase">{m.title}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {(activeUserRole === "master-admin" || activeUserRole === "admin"
-            ? currentPreviewConfig
-            : sidebarConfig
-          ).map((section, si) => (
-            <div key={si} className="mb-3">
-              {section.title && (
-                <div className="text-xs text-muted-foreground uppercase tracking-widest mb-2 px-2">
-                  {section.title}
+              {(activeUserRole === "master-admin" || activeUserRole === "admin") &&
+                visibleMasterModules.length > 0 && (
+                <div className="mb-4 pb-4 border-b border-border/50">
+                  <div className="text-xs text-muted-foreground uppercase tracking-widest mb-2 px-2">
+                    Modules
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    {visibleMasterModules.map((m) => (
+                      <button
+                        key={m.id}
+                        onClick={() => {
+                          setPreviewModuleId(m.id);
+                          if (m.landingHref) {
+                            setIsMobileNavOpen(false);
+                            router.push(m.landingHref);
+                          }
+                        }}
+                        className={cn(
+                          "flex flex-col items-center justify-center p-2 rounded border transition-all",
+                          previewModuleId === m.id
+                            ? "border-primary bg-primary/10 text-primary"
+                            : "border-border/40 bg-muted/20 text-muted-foreground hover:bg-muted/50"
+                        )}
+                      >
+                        <m.icon className="h-5 w-5 mb-1" />
+                        <span className="text-[10px] font-semibold uppercase">{m.title}</span>
+                      </button>
+                    ))}
+                  </div>
                 </div>
               )}
-              <div className="flex flex-col gap-1">
-                {section.items.map((it: any) => {
-                  const Icon = it.icon;
-                  return (
-                    <button
-                      key={it.href}
-                      onClick={() => {
-                        setIsMobileNavOpen(false);
-                        router.push(it.href);
-                      }}
-                      className="flex items-center gap-3 text-left px-3 py-2 rounded-none text-sm text-muted-foreground hover:bg-muted/50 hover:text-foreground"
-                    >
-                      {Icon && <Icon className="h-4 w-4" />}
-                      <span className="truncate">{it.title}</span>
-                      {it.badge && (
-                        <span className="ml-auto text-[10px] px-2 py-0.5 rounded-full bg-muted text-muted-foreground font-semibold">
-                          {it.badge}
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
+
+              {(activeUserRole === "master-admin" || activeUserRole === "admin"
+                ? currentPreviewConfig
+                : sidebarConfig
+              ).map((section, si) => (
+                <div key={si} className="mb-3">
+                  {section.title && (
+                    <div className="text-xs text-muted-foreground uppercase tracking-widest mb-2 px-2">
+                      {section.title}
+                    </div>
+                  )}
+                  <div className="flex flex-col gap-1">
+                    {section.items.map((it: any) => {
+                      const Icon = it.icon;
+                      return (
+                        <button
+                          key={it.href}
+                          onClick={() => {
+                            setIsMobileNavOpen(false);
+                            router.push(it.href);
+                          }}
+                          className="flex items-center gap-3 text-left px-3 py-2 rounded-none text-sm text-muted-foreground hover:bg-muted/50 hover:text-foreground"
+                        >
+                          {Icon && <Icon className="h-4 w-4" />}
+                          <span className="truncate">{it.title}</span>
+                          {it.badge && (
+                            <span className="ml-auto text-[10px] px-2 py-0.5 rounded-full bg-muted text-muted-foreground font-semibold">
+                              {it.badge}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
             </div>
-          ))}
-        </div>
-        </>
-      )}
+          </>,
+          document.body,
+        )}
     </header>
   );
 }

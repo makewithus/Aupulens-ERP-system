@@ -336,6 +336,9 @@ export default function JournalEntriesPage() {
             <div className="relative w-full sm:w-64">
               <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
               <Input
+                id="je-search"
+                name="search"
+                aria-label="Search journal entries"
                 placeholder="Search entries..."
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
@@ -343,10 +346,11 @@ export default function JournalEntriesPage() {
               />
             </div>
             <Select
+              name="voucherType"
               value={voucherTypeFilter || "all"}
               onValueChange={(v) => setVoucherTypeFilter(v === "all" ? "" : v)}
             >
-              <SelectTrigger className="w-full sm:w-[150px] bg-background">
+              <SelectTrigger id="je-voucher-type" aria-label="Filter by voucher type" className="w-full sm:w-[150px] bg-background">
                 <SelectValue placeholder="All Types" />
               </SelectTrigger>
               <SelectContent>
@@ -359,10 +363,11 @@ export default function JournalEntriesPage() {
               </SelectContent>
             </Select>
             <Select
+              name="voucherStatus"
               value={voucherStatusFilter || "all"}
               onValueChange={(v) => setVoucherStatusFilter(v === "all" ? "" : v)}
             >
-              <SelectTrigger className="w-full sm:w-[150px] bg-background">
+              <SelectTrigger id="je-voucher-status" aria-label="Filter by status" className="w-full sm:w-[150px] bg-background">
                 <SelectValue placeholder="All Statuses" />
               </SelectTrigger>
               <SelectContent>
@@ -515,11 +520,12 @@ export default function JournalEntriesPage() {
                             </Badge>
                           )}
                         </TableCell>
-                        <TableCell className="px-3 sm:px-6 py-3 sm:py-4 text-right">
+                        <TableCell className="px-3 sm:px-6 py-3 sm:py-4 text-right whitespace-nowrap">
                           <Button
                             variant="ghost"
                             size="icon"
-                            className="h-8 w-8 text-primary sm:opacity-0 sm:group-hover:opacity-100 transition-opacity"
+                            aria-label={`View journal entry ${item.header?.name || item._id}`}
+                            className="h-8 w-8 text-foreground hover:text-primary opacity-80 sm:opacity-75 sm:group-hover:opacity-100 transition-opacity cursor-pointer"
                             onClick={() => handleOpenView(item)}
                           >
                             <Eye className="h-4 w-4" />
@@ -527,7 +533,8 @@ export default function JournalEntriesPage() {
                           <Button
                             variant="ghost"
                             size="icon"
-                            className="h-8 w-8 text-muted-foreground hover:text-red-500 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity"
+                            aria-label={`Delete journal entry ${item.header?.name || item._id}`}
+                            className="h-8 w-8 text-muted-foreground hover:text-red-500 opacity-80 sm:opacity-75 sm:group-hover:opacity-100 transition-opacity cursor-pointer"
                             onClick={() => handleDelete(item._id)}
                             disabled={item.status === "posted"}
                           >

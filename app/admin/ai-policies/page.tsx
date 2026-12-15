@@ -128,24 +128,25 @@ export default function AiPoliciesPage() {
               Agent Policies & Sensitive Floors
             </h1>
             <p className="text-sm text-muted-foreground mt-1">
-              Server-enforced autonomy ceilings (`strictest-wins` across agent + linked `AI-xx` policies). Statutory tax filings remain human-only.
+              Server-enforced autonomy ceilings (strictest-wins across agent + linked AI-xx policies). Statutory tax filings remain human-only.
             </p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
             <Input
               id="ai-policy-filter"
               name="filter"
               value={filter}
               onChange={(e) => setFilter(e.target.value)}
               placeholder="Filter agent, module, or AI-xx..."
-              className="rounded-none h-9 w-64 text-xs"
+              aria-label="Filter agent policies"
+              className="rounded-none h-9 flex-1 min-w-0 sm:flex-initial sm:w-64 text-xs"
             />
             <Button
               variant="outline"
               size="sm"
               onClick={() => void load()}
               disabled={loading}
-              className="rounded-none h-9 font-mono text-xs cursor-pointer"
+              className="rounded-none h-9 font-mono text-xs cursor-pointer shrink-0"
             >
               <RefreshCw className={`h-3.5 w-3.5 mr-1.5 ${loading ? "animate-spin" : ""}`} />
               Refresh

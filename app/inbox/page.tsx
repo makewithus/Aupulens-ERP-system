@@ -23,7 +23,9 @@ import { projectsSidebarConfig } from "@/config/sidebar/projects";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ProposalCard, type ProposalView } from "@/components/agents/ProposalCard";
+import { ExplainButton } from "@/components/agents/ExplainButton";
 import { alertBannerClass, cardSurfaceClass, dayLabel, money, selectClass } from "@/components/finance/statements/shared";
+import { humanizeCloseDetail, humanizeCloseTitle } from "@/lib/finance/formatCloseText";
 import { businessDate } from "@/lib/accounting/reportDate";
 import { getAgent } from "@/lib/agents/registry";
 import { CheckCircle2, RefreshCw } from "lucide-react";
@@ -280,7 +282,7 @@ export default function InboxPage() {
                     >
                       <span aria-label={`Severity ${item.severity}`} className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${SEVERITY_DOT[item.severity] ?? SEVERITY_DOT.info}`} />
                       <span className="min-w-0">
-                        <span className="block truncate text-sm font-medium text-foreground">{item.what}</span>
+                        <span className="block truncate text-sm font-medium text-foreground">{humanizeCloseTitle(item.what)}</span>
                         <span className="block mt-0.5 font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
                           {item.module} · {KINDS.find(([k]) => k === item.kind)?.[1] ?? item.kind} · {agent?.label ?? item.workflowId}
                           {item.subject?.label ? ` · ${item.subject.label}` : ""}
@@ -303,9 +305,15 @@ export default function InboxPage() {
                       {item.proposal ? (
                         <ProposalCard proposal={item.proposal} onDecided={(p) => p.status !== "proposed" && setItems((l) => l.filter((i) => i._id !== item._id))} />
                       ) : (
-                        <p className="text-sm text-muted-foreground">{item.why}</p>
+                        <p className="text-sm text-muted-foreground">{humanizeCloseDetail(item.why)}</p>
                       )}
-                      <div className="flex flex-wrap gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        {!item.proposal && (
+                          <ExplainButton
+                            query={`Explain ${item.module} inbox item "${humanizeCloseTitle(item.what)}": ${humanizeCloseDetail(item.why)}`}
+                            label="Explain"
+                          />
+                        )}
                         {state !== "done" && <Button size="sm" variant="outline" className="rounded-none font-mono text-xs" onClick={() => act(item._id, { op: "snooze", until: tomorrow() })}>Snooze 1 day</Button>}
                         {!item.proposal && state !== "done" && <Button size="sm" variant="outline" className="rounded-none font-mono text-xs" onClick={() => act(item._id, { op: "done" })}>Mark done</Button>}
                         {!item.proposal && state !== "open" && <Button size="sm" variant="ghost" className="rounded-none font-mono text-xs" onClick={() => act(item._id, { op: "reopen" })}>Reopen</Button>}

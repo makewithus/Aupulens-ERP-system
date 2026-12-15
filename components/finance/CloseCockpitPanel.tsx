@@ -17,6 +17,7 @@ import {
   TrendingUp,
 } from "lucide-react";
 import { toast } from "sonner";
+import { humanizeCloseDetail, humanizeCloseTitle, humanizeSnakeLabel } from "@/lib/finance/formatCloseText";
 
 interface DomainBlocker {
   id: string;
@@ -90,6 +91,9 @@ export function CloseCockpitPanel({ onPeriodChanged }: { onPeriodChanged?: () =>
   const [busy, setBusy] = useState<string | null>(null);
   const [overrideReason, setOverrideReason] = useState("");
   const [decisionNote, setDecisionNote] = useState("");
+  const [showAllBlockers, setShowAllBlockers] = useState(false);
+  const [showAllVariances, setShowAllVariances] = useState(false);
+  const [showAllOpenItems, setShowAllOpenItems] = useState(false);
 
   const loadCockpit = useCallback(async (refresh = false) => {
     try {
@@ -258,7 +262,7 @@ export function CloseCockpitPanel({ onPeriodChanged }: { onPeriodChanged?: () =>
                 <span className="text-sm font-normal text-muted-foreground"> / 100</span>
               </p>
               <p className="text-xs font-mono text-muted-foreground mt-1 uppercase">
-                {readiness?.status ?? "pending"}
+                {humanizeSnakeLabel(readiness?.status ?? "pending")}
               </p>
             </div>
             <div className="border border-border/40 p-4">
@@ -319,7 +323,7 @@ export function CloseCockpitPanel({ onPeriodChanged }: { onPeriodChanged?: () =>
                 <p className="text-xs text-muted-foreground">
                   Requested by user{" "}
                   <span className="font-mono text-foreground">{data.pendingLockRequest.requestedBy}</span>.
-                  A different Finance controller or Admin must sign off before postings lock (`SOD_VIOLATION` enforced on same-person approval).
+                  A different Finance controller or Admin must sign off before postings lock (SoD violation enforced on same-person approval).
                 </p>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                   <div>
@@ -375,7 +379,7 @@ export function CloseCockpitPanel({ onPeriodChanged }: { onPeriodChanged?: () =>
               </div>
             ) : data?.period?.status === "open" ? (
               <div className="flex flex-col md:flex-row md:items-end gap-3">
-                <div className="flex-1">
+                <div className="flex-1 min-w-0">
                   <Label htmlFor="close-init-override" className="text-[11px] font-mono uppercase text-muted-foreground">
                     Admin Override Reason (only needed if hard blockers remain)
                   </Label>
@@ -384,8 +388,8 @@ export function CloseCockpitPanel({ onPeriodChanged }: { onPeriodChanged?: () =>
                     name="overrideReason"
                     value={overrideReason}
                     onChange={(e) => setOverrideReason(e.target.value)}
-                    placeholder="Optional admin override justification"
-                    className="rounded-none mt-1"
+                    placeholder="Optional override reason"
+                    className="rounded-none mt-1 w-full"
                   />
                 </div>
                 <Button
@@ -410,25 +414,38 @@ export function CloseCockpitPanel({ onPeriodChanged }: { onPeriodChanged?: () =>
           {/* Domain status matrix & blockers */}
           {blockers.length > 0 && (
             <div className="space-y-2">
-              <p className="text-xs font-mono uppercase tracking-wider text-muted-foreground">
-                Active Close Blockers ({blockers.length})
-              </p>
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-mono uppercase tracking-wider text-muted-foreground">
+                  Active Close Blockers ({blockers.length})
+                </p>
+                {blockers.length > 6 && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setShowAllBlockers((v) => !v)}
+                    className="h-6 px-2 rounded-none font-mono text-[11px] text-muted-foreground hover:text-foreground cursor-pointer"
+                  >
+                    {showAllBlockers ? "Show fewer" : `+${blockers.length - 6} more (Show all)`}
+                  </Button>
+                )}
+              </div>
               <div className="space-y-2">
-                {blockers.slice(0, 6).map((b) => (
+                {(showAllBlockers ? blockers : blockers.slice(0, 6)).map((b) => (
                   <div
                     key={`${b.domain}-${b.id}`}
                     className="border border-border/40 px-3 py-2 flex items-start justify-between gap-3 text-xs"
                   >
-                    <div className="flex items-start gap-2">
+                    <div className="flex items-start gap-2 min-w-0">
                       <AlertTriangle className="h-4 w-4 text-amber-500 shrink-0 mt-0.5" />
-                      <div>
+                      <div className="min-w-0">
                         <span className="font-mono uppercase text-muted-foreground mr-2">[{b.domain}]</span>
-                        <span className="font-semibold">{b.title}:</span>{" "}
-                        <span className="text-muted-foreground">{b.detail}</span>
+                        <span className="font-semibold">{humanizeCloseTitle(b.title)}:</span>{" "}
+                        <span className="text-muted-foreground">{humanizeCloseDetail(b.detail)}</span>
                       </div>
                     </div>
                     <Badge variant="outline" className="rounded-none font-mono text-[10px] shrink-0">
-                      {b.severity}
+                      {humanizeSnakeLabel(b.severity)}
                     </Badge>
                   </div>
                 ))}
@@ -439,11 +456,24 @@ export function CloseCockpitPanel({ onPeriodChanged }: { onPeriodChanged?: () =>
           {/* Variance commentary & open agent items */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             <div className="space-y-2">
-              <div className="flex items-center gap-2">
-                <TrendingUp className="h-4 w-4 text-primary" />
-                <h3 className="text-xs font-mono uppercase tracking-wider text-muted-foreground">
-                  Variance Commentary vs Prior Month ({varianceRows.length})
-                </h3>
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <TrendingUp className="h-4 w-4 text-primary" />
+                  <h3 className="text-xs font-mono uppercase tracking-wider text-muted-foreground">
+                    Variance Commentary vs Prior Month ({varianceRows.length})
+                  </h3>
+                </div>
+                {varianceRows.length > 5 && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setShowAllVariances((v) => !v)}
+                    className="h-6 px-2 rounded-none font-mono text-[11px] text-muted-foreground hover:text-foreground cursor-pointer"
+                  >
+                    {showAllVariances ? "Show fewer" : `+${varianceRows.length - 5} more`}
+                  </Button>
+                )}
               </div>
               {varianceRows.length === 0 ? (
                 <div className="border border-border/40 p-4 text-xs text-muted-foreground flex items-center gap-2">
@@ -452,7 +482,7 @@ export function CloseCockpitPanel({ onPeriodChanged }: { onPeriodChanged?: () =>
                 </div>
               ) : (
                 <div className="border border-border/40 divide-y divide-border/30">
-                  {varianceRows.slice(0, 5).map((v) => (
+                  {(showAllVariances ? varianceRows : varianceRows.slice(0, 5)).map((v) => (
                     <div key={v.accountId} className="p-3 text-xs space-y-1">
                       <div className="flex items-center justify-between font-mono">
                         <span className="font-semibold text-foreground">
@@ -470,13 +500,26 @@ export function CloseCockpitPanel({ onPeriodChanged }: { onPeriodChanged?: () =>
             </div>
 
             <div className="space-y-2">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <h3 className="text-xs font-mono uppercase tracking-wider text-muted-foreground">
                   Open Close & Asset Agent Items ({openItems.length})
                 </h3>
-                <Link href="/inbox" className="text-xs font-mono text-primary hover:underline">
-                  Open Finance Inbox →
-                </Link>
+                <div className="flex items-center gap-2">
+                  {openItems.length > 5 && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setShowAllOpenItems((v) => !v)}
+                      className="h-6 px-2 rounded-none font-mono text-[11px] text-muted-foreground hover:text-foreground cursor-pointer"
+                    >
+                      {showAllOpenItems ? "Show fewer" : `+${openItems.length - 5} more`}
+                    </Button>
+                  )}
+                  <Link href="/inbox" className="text-xs font-mono text-primary hover:underline">
+                    Open Finance Inbox →
+                  </Link>
+                </div>
               </div>
               {openItems.length === 0 ? (
                 <div className="border border-border/40 p-4 text-xs text-muted-foreground">
@@ -484,15 +527,15 @@ export function CloseCockpitPanel({ onPeriodChanged }: { onPeriodChanged?: () =>
                 </div>
               ) : (
                 <div className="border border-border/40 divide-y divide-border/30">
-                  {openItems.slice(0, 5).map((item) => (
+                  {(showAllOpenItems ? openItems : openItems.slice(0, 5)).map((item) => (
                     <div key={item._id} className="p-3 text-xs space-y-1">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="font-semibold text-foreground">{item.what}</span>
+                        <span className="font-semibold text-foreground">{humanizeCloseTitle(item.what)}</span>
                         <Badge variant="outline" className="rounded-none font-mono text-[10px]">
                           {item.workflowId}
                         </Badge>
                       </div>
-                      <p className="text-muted-foreground">{item.why}</p>
+                      <p className="text-muted-foreground">{humanizeCloseDetail(item.why)}</p>
                     </div>
                   ))}
                 </div>

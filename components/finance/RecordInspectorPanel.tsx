@@ -1,6 +1,6 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { RecordPage } from "@/components/patterns/RecordPage";
@@ -30,9 +30,16 @@ export function RecordInspectorPanel({
   headerActions?: ReactNode;
   onClose: () => void;
 }) {
+  const panelRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    panelRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [title, subtitle]);
+
   return (
     <Card
-      className="rounded-none border border-border bg-card p-5 shadow-none"
+      ref={panelRef}
+      className="scroll-mt-4 rounded-none border border-border bg-card p-5 shadow-none"
       onClick={(e) => {
         if ((e.target as HTMLElement)?.closest('a[href="#close-inspector"]')) {
           e.preventDefault();
@@ -46,6 +53,7 @@ export function RecordInspectorPanel({
         title={title}
         subtitle={subtitle}
         status={status}
+        headingLevel="h2"
         headerActions={
           <div className="flex flex-wrap items-center gap-2">
             <ExplainButton query={explainQuery} label="Explain this" />

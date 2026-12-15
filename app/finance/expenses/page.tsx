@@ -264,16 +264,18 @@ function ExpensesPageInner() {
           <div className="border-b border-border/20 px-4 sm:px-6 lg:px-8 py-4 sm:py-6">
             <div className="flex flex-col gap-4 sm:gap-6 lg:flex-row lg:items-end lg:justify-between">
               <div>
-                <h3 className="text-2xl sm:text-[30px] font-medium tracking-[-0.05em] text-foreground">Employee Expenses</h3>
-                <p className="mt-1 font-mono text-[11px] uppercase tracking-[0.18em] text-muted-foreground/45">
+                <h1 className="text-2xl sm:text-[30px] font-medium tracking-[-0.05em] text-foreground">Employee Expenses</h1>
+                <p className="mt-1 font-mono text-[11px] uppercase tracking-[0.18em] text-muted-foreground">
                   {filteredExpenses.length} {filteredExpenses.length === 1 ? "Expense" : "Expenses"} Total
                 </p>
               </div>
 
-              <div className="w-full lg:max-w-xl flex flex-wrap gap-2 sm:gap-3 items-center lg:justify-end">
+              <div className="w-full lg:max-w-2xl flex flex-wrap gap-2 sm:gap-3 items-center lg:justify-end">
                 {/* Search input */}
-                <div className="w-full sm:w-auto flex-1 min-w-[160px] sm:max-w-xs">
+                <div className="w-full sm:w-auto flex-1 min-w-[210px] sm:max-w-xs">
                   <SearchInput
+                    id="expenses-search"
+                    name="search"
                     value={searchQuery}
                     onChange={setSearchQuery}
                     placeholder="Search expenses..."

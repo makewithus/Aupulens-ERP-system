@@ -39,7 +39,7 @@ export function DateRangeFilter({
   const id = useId();
   const hasFilter = !!(dateFrom || dateTo);
   const dateInputClass = cn(
-    "h-11 w-full min-w-0 sm:w-[140px] md:w-[152px] rounded-none border border-input bg-background px-2.5 sm:px-3 text-[12px] sm:text-[13px] font-medium leading-none tracking-tight text-foreground shadow-none",
+    "h-11 w-full min-w-[132px] sm:w-[152px] md:w-[162px] rounded-none border border-input bg-background px-2 sm:px-3 text-[11px] sm:text-[13px] font-medium leading-none tracking-tight text-foreground shadow-none",
     "[color-scheme:light] dark:[color-scheme:dark]",
     "hover:border-foreground/40 focus-visible:border-foreground focus-visible:ring-0",
     inputClassName,
@@ -48,14 +48,16 @@ export function DateRangeFilter({
   return (
     <div className={cn("flex flex-wrap sm:flex-nowrap items-center gap-2 sm:gap-2.5 min-w-0 max-w-full", className)}>
       <div className="flex h-11 items-center gap-1.5 sm:gap-2 flex-1 sm:flex-initial min-w-0">
-        <span className="w-8 sm:w-9 shrink-0 font-mono text-[10px] uppercase leading-none tracking-wider text-muted-foreground">
+        <label
+          htmlFor={`${id}-from`}
+          className="w-8 sm:w-9 shrink-0 font-mono text-[10px] uppercase leading-none tracking-wider text-muted-foreground"
+        >
           From
-        </span>
+        </label>
         <Input
           id={`${id}-from`}
           name="dateFrom"
           type="date"
-          aria-label="From date"
           value={dateFrom}
           onChange={(e) => onDateFromChange(e.target.value)}
           max={dateTo || undefined}
@@ -64,14 +66,16 @@ export function DateRangeFilter({
       </div>
 
       <div className="flex h-11 items-center gap-1.5 sm:gap-2 flex-1 sm:flex-initial min-w-0">
-        <span className="w-6 sm:w-9 shrink-0 font-mono text-[10px] uppercase leading-none tracking-wider text-muted-foreground">
+        <label
+          htmlFor={`${id}-to`}
+          className="w-6 sm:w-9 shrink-0 font-mono text-[10px] uppercase leading-none tracking-wider text-muted-foreground"
+        >
           To
-        </span>
+        </label>
         <Input
           id={`${id}-to`}
           name="dateTo"
           type="date"
-          aria-label="To date"
           value={dateTo}
           onChange={(e) => onDateToChange(e.target.value)}
           min={dateFrom || undefined}
