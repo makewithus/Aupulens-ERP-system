@@ -1,3 +1,4 @@
+import { CommandError } from "./errors";
 import { redactPii } from "@/lib/compliance/audit";
 import * as llm from "@/lib/llm";
 import {
@@ -461,6 +462,10 @@ export async function understandCommand(input: {
 }> {
   const textMasked = redactPii(input.text.trim());
   const permitted = commandsForActor(input.actor);
+  // F37: a role with no commands must not cost a model call that can only answer "unsupported".
+  if (permitted.length === 0) {
+    throw new CommandError("PERMISSION_FORBIDDEN", 403, "Your role has no commands available here.");
+  }
 
   const grammarFrame = parseWithGrammar(input.text, input.actor);
   if (grammarFrame && !input.forceModel) {

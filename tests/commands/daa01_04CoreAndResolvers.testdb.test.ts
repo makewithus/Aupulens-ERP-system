@@ -54,7 +54,12 @@ describe("§70 DAA-01..04 pure unit rules (registry, money, date, grammar, DA-C0
     const salesCmds = commandsForActor({ role: "sales" }).map((c) => c.id);
     expect(salesCmds).not.toContain("fin.payment.make");
     expect(salesCmds).not.toContain("ask.statement"); // F33: company statements need finance.read
-    expect(salesCmds).toContain("ask.kpi");
+    for (const role of ["sales", "hr", "inventory", "manufacturing", "crm", "project"]) {
+      expect(commandsForActor({ role }), role).toEqual([]); // F37: KPIs and search need finance.read too
+    }
+    for (const role of ["finance", "admin", "master-admin"]) {
+      expect(commandsForActor({ role }).map((c) => c.id), role).toEqual(expect.arrayContaining(["ask.kpi", "ask.search"]));
+    }
 
     const adminCmds = commandsForActor({ role: "admin" }).map((c) => c.id);
     expect(adminCmds).toContain("admin.access.grant");

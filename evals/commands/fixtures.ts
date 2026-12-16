@@ -88,7 +88,7 @@ export const E1_UNDERSTANDING_FIXTURES: E1UnderstandingFixture[] = [
   {
     id: "e1-ask-kpi",
     gtRef: "GT-DA-08",
-    role: "sales",
+    role: "finance",
     text: "What is our cash balance today?",
     expectedCommandId: "ask.kpi",
     expectedSlotNames: ["query"],

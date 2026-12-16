@@ -373,11 +373,16 @@ export async function undoCommandRun(input: {
   if (undoClass === "U4" && def.id === "admin.access.grant") {
     const draft = (run.draft ?? {}) as { userId?: string; previousPermissions?: string[]; grantPermission?: string };
     if (!draft.userId) throw new CommandError("UNDO_UNAVAILABLE", 422, "Missing user target for permission rollback.");
-    const uDoc = await User.findOne({ _id: draft.userId, tenantId: input.tenantId });
+    if (!draft.grantPermission) throw new CommandError("UNDO_UNAVAILABLE", 422, "Missing granted permission for rollback.");
+    // F37: take back only what this run added, so later grants and a permission held before it stay.
+    const removed = (draft.previousPermissions ?? []).includes(draft.grantPermission) ? [] : [draft.grantPermission];
+    const uDoc = await User.findOneAndUpdate(
+      { _id: draft.userId, tenantId: input.tenantId },
+      { $pull: { permissions: { $in: removed } } },
+      { new: false },
+    );
     if (!uDoc) throw new CommandError("USER_NOT_FOUND", 404, "Target user not found for undo.");
     const beforePerms = [...(uDoc.permissions ?? [])];
-    uDoc.permissions = Array.isArray(draft.previousPermissions) ? [...draft.previousPermissions] : [];
-    await uDoc.save();
     await recordComplianceAudit({
       tenantId: input.tenantId,
       objectType: "admin.user",
@@ -386,7 +391,7 @@ export async function undoCommandRun(input: {
       action: "permission.grant.undo",
       actor: { kind: "user", id: input.actor.id, name: input.actor.name },
       before: { permissions: beforePerms },
-      after: { permissions: uDoc.permissions },
+      after: { permissions: beforePerms.filter((p) => !removed.includes(p)) },
     });
   } else {
     // U1: Mirror reversal of posted journal entry (GT-DA-09 — never deletes original journal!)

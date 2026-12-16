@@ -3,16 +3,10 @@ import { CommandError } from "./errors";
 import type { CommandDefinition, CommandModule, DraftResult, ResolvedCommand } from "./types";
 
 const COMMAND_ROLE_PERMISSIONS: Record<string, readonly string[]> = {
-  "master-admin": ["finance.read", "finance.journal.post", "finance.payment.release", "ask.read", "admin.access.grant"],
-  admin: ["finance.read", "finance.journal.post", "finance.payment.release", "ask.read", "admin.access.grant"],
-  finance: ["finance.read", "finance.journal.post", "finance.payment.release", "ask.read"],
-  accountant: ["finance.read", "finance.journal.post", "finance.payment.release", "ask.read"],
-  sales: ["ask.read"],
-  hr: ["ask.read"],
-  inventory: ["ask.read"],
-  manufacturing: ["ask.read"],
-  crm: ["ask.read"],
-  project: ["ask.read"],
+  "master-admin": ["finance.read", "finance.journal.post", "finance.payment.release", "admin.access.grant"],
+  admin: ["finance.read", "finance.journal.post", "finance.payment.release", "admin.access.grant"],
+  finance: ["finance.read", "finance.journal.post", "finance.payment.release"],
+  accountant: ["finance.read", "finance.journal.post", "finance.payment.release"],
 };
 
 export function hasCommandPermission(actor: ActorScope, permission: string): boolean {
@@ -258,7 +252,7 @@ export const LAUNCH_COMMANDS_METADATA: CommandDefinition[] = [
     module: "ask",
     kind: "read",
     version: 1,
-    permission: "ask.read",
+    permission: "finance.read",
     sensitivity: "routine",
     undoClass: "U8",
     confidenceThreshold: 0.65,
@@ -272,7 +266,7 @@ export const LAUNCH_COMMANDS_METADATA: CommandDefinition[] = [
     module: "ask",
     kind: "read",
     version: 1,
-    permission: "ask.read",
+    permission: "finance.read",
     sensitivity: "routine",
     undoClass: "U8",
     confidenceThreshold: 0.65,

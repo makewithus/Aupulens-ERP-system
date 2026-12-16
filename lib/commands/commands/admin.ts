@@ -76,7 +76,7 @@ export const adminAccessGrant: CommandDefinition = {
       subject: { type: "admin.user", id: String(target._id), label: `Grant ${perm} to ${target.name}` },
       undoPlan: {
         undoClass: "U4",
-        action: "restore_permissions",
+        action: "remove_granted_permission",
         docType: "admin.user",
         targetId: String(target._id),
         meta: { previousPermissions, grantedPermission: perm },

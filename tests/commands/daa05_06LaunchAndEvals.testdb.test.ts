@@ -583,4 +583,43 @@ describe.skipIf(!runDb)("§70 DAA-05..06 Launch Commands End-to-End DB Suite (27
     expect(good.body.outcome).toBe("proposed");
     expect(good.body.run.draft.expenseAccountName).toBe("Rent Expense");
   });
+
+  it("F37: KPI and search answer finance and admin only, and an older run stays closed to sales", async () => {
+    const ids: string[] = [];
+    for (const text of ["What is our cash balance today?", "Search transactions with Sharma"]) {
+      for (const user of [FIN_CREATOR, ADMIN_CREATOR]) {
+        const ok = await say(user, text);
+        expect([ok.status, ok.body.outcome], text).toEqual([200, "executed"]);
+        ids.push(ok.body.run._id);
+      }
+      const refused = await say(SALES_USER, text);
+      expect([refused.status, refused.body.code], text).toEqual([403, "PERMISSION_FORBIDDEN"]);
+    }
+    expect((await CommandRun.find({ _id: { $in: ids } }).lean()).map((r) => r.frame?.commands?.[0]?.commandId).sort()).toEqual([
+      "ask.kpi", "ask.kpi", "ask.search", "ask.search",
+    ]);
+    for (const id of ids) expect((await act(cmdOneGet, SALES_USER, id)).status).toBe(403);
+  });
+
+  it("F37: undo of a grant removes only what that run added", async () => {
+    const grant = async (perm: string) => {
+      const run = await say(ADMIN_CREATOR, `Grant ${perm} permission to Arjun`);
+      const done = await act(cmdApprovePost, ADMIN_APPROVER, run.body.run._id);
+      expect(done.status, JSON.stringify(done.body)).toBe(200);
+      return run.body.run._id as string;
+    };
+    const undo = async (id: string) => expect((await act(cmdUndoPost, ADMIN_APPROVER, id, { reason: "done" })).status).toBe(200);
+    const perms = async () => (await User.findById(FIN_CREATOR.id).lean<{ permissions?: string[] }>())?.permissions;
+
+    await User.updateOne({ _id: FIN_CREATOR.id }, { $set: { permissions: ["finance.ai.policy"] } });
+    const first = await grant("finance.close.override");
+    await grant("finance.rules.edit"); // granted later
+    await undo(first);
+    expect(await perms()).toEqual(["finance.ai.policy", "finance.rules.edit"]);
+    const audit = await mongoose.connection.collection("doc_audits").findOne({ tenantId: T, action: "permission.grant.undo" });
+    expect(audit?.after).toMatchObject({ permissions: ["finance.ai.policy", "finance.rules.edit"] });
+
+    await undo(await grant("finance.ai.policy")); // already held before the grant
+    expect(await perms()).toEqual(["finance.ai.policy", "finance.rules.edit"]);
+  });
 });
