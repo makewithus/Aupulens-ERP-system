@@ -1,6 +1,5 @@
 import { describe, expect, it, beforeAll, beforeEach } from "vitest";
 import mongoose from "mongoose";
-import connectDB from "@/lib/db";
 import Account from "@/models/finance/Account";
 import Organization from "@/models/admin/Organization";
 import Party from "@/models/shared/Party";
@@ -165,6 +164,7 @@ describe("§70 DAA-01..04 pure unit rules (registry, money, date, grammar, DA-C0
 
 describe.skipIf(!runDb)("§70 DAA-01..04 DB suite (27183 replica set)", () => {
   beforeAll(async () => {
+    const { default: connectDB } = await import("@/lib/db");
     await connectDB();
     expect(mongoose.connection.name).toMatch(/^aupulens_test_/);
     Object.assign(process.env, { AZURE_OPENAI_CHAT_DEPLOYMENT: "gpt-in", AZURE_OPENAI_REGION: "centralindia", LLM_ENABLED_PROVIDERS: "" });
