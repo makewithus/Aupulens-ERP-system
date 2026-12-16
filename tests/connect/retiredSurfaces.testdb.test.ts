@@ -57,6 +57,6 @@ describe.skipIf(!run)("retired surfaces (INT-14)", () => {
       expect(fs.existsSync(path.join(ROOT, "app", ...r.source.split("/").filter(Boolean), "page.tsx"))).toBe(true);
     }
     expect(fs.existsSync(path.join(ROOT, "app", "integrations", "page.tsx"))).toBe(true);
-    expect(fs.readFileSync(path.join(ROOT, "next.config.ts"), "utf8")).toMatch(/LEGACY_CONNECT_REDIRECTS\]/);
+    expect(fs.readFileSync(path.join(ROOT, "next.config.ts"), "utf8")).toMatch(/\.\.\.LEGACY_CONNECT_REDIRECTS\b/);
   });
 });

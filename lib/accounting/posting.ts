@@ -549,6 +549,9 @@ export async function updateJournalEntry(
     const wasPosted = existing.status === DOCUMENT_STATUS.POSTED || existing.voucherStatus === VOUCHER_STATUS.POSTED;
     const mutableKeys = Object.keys(patch).filter((k) => k !== "chatter");
     if (wasPosted && mutableKeys.length > 0) {
+      // ACC-15 AT-29: closed fiscal-year protection takes precedence over H-12 immutability.
+      const newDate = patch.header?.date ?? patch["header.date"] ?? existing.header?.date;
+      await assertFiscalYearsOpen(tenantId, [existing.header?.date, newDate], session);
       // LED-03 / H-12: posted journals are append-only; corrections must go through reverseJournal / reverseEntry.
       throw new PostingRuleError({
         violations: [{ rule: "H-12", line: null, message: "This journal is posted and cannot be changed.", fix: "Post a reversal, then a corrected journal." }],

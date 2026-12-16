@@ -195,6 +195,16 @@ function applyPaidAccessExpiry(
   return endsAt && Date.now() > new Date(endsAt).getTime() ? PLAN_KEY.FREE : planKey;
 }
 
+function resolveFallbackPlanKey(
+  org?: { tier?: string | null; subscriptionStatus?: string | null; status?: string | null } | null,
+): PlanKeyType {
+  // Preserve legacy org.tier bridging when set; only un-tiered trial/unassigned orgs default to Free.
+  if (!org?.tier && (org?.subscriptionStatus === "trial" || org?.status === "trial" || !org?.subscriptionStatus)) {
+    return PLAN_KEY.FREE;
+  }
+  return bridgeTierToPlanKey(org?.tier);
+}
+
 export async function resolveEntitlements(tenantId: string): Promise<ResolvedEntitlements> {
   const cached = cache.get(tenantId);
   if (cached && cached.expiresAt > Date.now()) return cached.value;
@@ -261,19 +271,14 @@ export async function resolveEntitlements(tenantId: string): Promise<ResolvedEnt
       }
     } else {
       const org = await Organization.findOne({ subdomain: tenantId }, { tier: 1, subscriptionStatus: 1, status: 1 }).lean();
-      if (org?.subscriptionStatus === "trial" || org?.status === "trial" || (!org?.subscriptionStatus && !org?.tier)) {
-        planKey = PLAN_KEY.FREE;
-      } else {
-        planKey = bridgeTierToPlanKey(org?.tier);
-      }
+      planKey = resolveFallbackPlanKey(org);
       source = "tier_fallback";
     }
 
     planKey = applyPaidAccessExpiry(planKey, entitlement);
 
     const plan = await Plan.findOne({ key: planKey }).lean();
-    const planFeatures = plan?.features ?? PLAN_DEFINITIONS[planKey]?.features;
-    if (!planFeatures) throw new Error(`No Plan document or default definition found for key "${planKey}"`);
+    if (!plan) throw new Error(`No Plan document found for key "${planKey}"`);
 
     const isPaidExpired = Boolean(
       entitlement?.paidAccessEndsAt && Date.now() > new Date(entitlement.paidAccessEndsAt).getTime(),
@@ -283,7 +288,7 @@ export async function resolveEntitlements(tenantId: string): Promise<ResolvedEnt
     // Older plan documents predate weighted session/week credit caps. Read
     // their defaults from the canonical catalogue until the plan is edited or
     // reseeded; never silently interpret a missing field as unlimited.
-    const { modules: baseModules, featureFlags: baseFlags, limits: baseLimits } = resolvePlanLimits(planKey, planFeatures);
+    const { modules: baseModules, featureFlags: baseFlags, limits: baseLimits } = resolvePlanLimits(planKey, plan.features);
 
     const resolved: ResolvedEntitlements = {
       planKey,
@@ -368,11 +373,9 @@ export async function resolveEntitlementsBatch(tenantIds: string[]): Promise<Map
         planKeysToFetch.add(applyPaidAccessExpiry(activeKey, ent));
       } else {
         const org = orgMap.get(tenantId);
-        if (org?.subscriptionStatus === "trial" || org?.status === "trial" || (!org?.subscriptionStatus && !org?.tier)) {
-          planKeysToFetch.add(PLAN_KEY.FREE);
-        } else {
-          planKeysToFetch.add(bridgeTierToPlanKey(org?.tier));
-        }
+        let fallbackPlan = resolveFallbackPlanKey(org);
+        fallbackPlan = applyPaidAccessExpiry(fallbackPlan, ent);
+        planKeysToFetch.add(fallbackPlan);
       }
     }
 
@@ -436,18 +439,13 @@ export async function resolveEntitlementsBatch(tenantIds: string[]): Promise<Map
         }
       } else {
         const org = orgMap.get(tenantId);
-        if (org?.subscriptionStatus === "trial" || org?.status === "trial" || (!org?.subscriptionStatus && !org?.tier)) {
-          planKey = PLAN_KEY.FREE;
-        } else {
-          planKey = bridgeTierToPlanKey(org?.tier);
-        }
+        planKey = resolveFallbackPlanKey(org);
         source = "tier_fallback";
       }
 
       planKey = applyPaidAccessExpiry(planKey, ent);
       const plan = planMap.get(planKey);
-      const planFeatures = plan?.features ?? PLAN_DEFINITIONS[planKey]?.features;
-      if (!planFeatures) {
+      if (!plan) {
          await emitPlatformAuditEvent({
            actor: { id: "system", role: "system" },
            tenantId,
@@ -456,7 +454,7 @@ export async function resolveEntitlementsBatch(tenantIds: string[]): Promise<Map
            severity: PLATFORM_SEVERITY.SECURITY,
            metadata: {
              note: "resolveEntitlementsBatch threw — falling back to the permissive default",
-             error: `No Plan document or default definition found for key "${planKey}"`,
+             error: `No Plan document found for key "${planKey}"`,
            },
          });
          const def = permissiveDefault();
@@ -470,7 +468,7 @@ export async function resolveEntitlementsBatch(tenantIds: string[]): Promise<Map
       );
       const rawOverrides = isPaidExpired ? {} : (ent?.overrides ?? {});
       const { modules: overrideModules, featureFlags: overrideFlags, ...limitOverrides } = rawOverrides;
-      const { modules: baseModules, featureFlags: baseFlags, limits: baseLimits } = resolvePlanLimits(planKey, planFeatures);
+      const { modules: baseModules, featureFlags: baseFlags, limits: baseLimits } = resolvePlanLimits(planKey, plan.features);
 
       const resolved: ResolvedEntitlements = {
         planKey,

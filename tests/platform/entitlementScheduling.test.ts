@@ -550,7 +550,10 @@ describe("Entitlement Scheduling & Regression Suite (Task 1.1)", () => {
         ]),
       });
       mockPlanFind.mockReturnValue({
-        lean: vi.fn().mockResolvedValue([{ key: PLAN_KEY.PRO, features: PRO_FEATURES }]),
+        lean: vi.fn().mockResolvedValue([
+          { key: PLAN_KEY.PRO, features: PRO_FEATURES },
+          { key: PLAN_KEY.FREE, features: { ...STARTER_FEATURES, modules: ["admin"] } },
+        ]),
       });
       const result = await resolveEntitlementsBatch(["org-batch-lapsed", "org-batch-paid"]);
       expect(result.get("org-batch-lapsed")?.planKey).toBe(PLAN_KEY.FREE);

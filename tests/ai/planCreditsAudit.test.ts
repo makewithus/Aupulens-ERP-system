@@ -145,6 +145,9 @@ describe("Aupulens ERP AI Credit System Audit", () => {
     dbMock.orgDoc = null;
     dbMock.entitlementDoc = null;
     dbMock.planDocs.clear();
+    for (const [key, def] of Object.entries(PLAN_DEFINITIONS)) {
+      dbMock.planDocs.set(key, { key, features: def.features });
+    }
   });
 
   describe("1. Plan Limits as Single Source of Truth", () => {

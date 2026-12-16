@@ -81,13 +81,14 @@ export async function listOrganizations(
           planClauses.push({
             subdomain: { $nin: allExplicit },
             tier: legacyTier,
-            subscriptionStatus: { $ne: "trial" },
-            status: { $ne: "trial" },
           });
         } else if (query.planKey === PLAN_KEY.FREE) {
           planClauses.push({
             subdomain: { $nin: allExplicit },
-            $or: [{ subscriptionStatus: "trial" }, { status: "trial" }, { tier: { $exists: false } }],
+            $and: [
+              { $or: [{ tier: { $exists: false } }, { tier: null }, { tier: "" }] },
+              { $or: [{ subscriptionStatus: "trial" }, { status: "trial" }, { subscriptionStatus: { $exists: false } }] },
+            ],
           });
         }
         andClauses.push({ $or: planClauses });

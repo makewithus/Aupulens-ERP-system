@@ -12,6 +12,7 @@ import PlatformAuditLog from "@/models/platform/PlatformAuditLog";
 import AdminRole from "@/models/platform/AdminRole";
 import OrganizationEntitlement from "@/models/platform/OrganizationEntitlement";
 import Plan from "@/models/platform/Plan";
+import PlatformSubscription, { PLATFORM_SUBSCRIPTION_STATUS } from "@/models/platform/PlatformSubscription";
 import StorageUsage from "@/models/platform/StorageUsage";
 import {
   ADMIN_CAPABILITY,
@@ -21,7 +22,6 @@ import {
   PLAN_KEY,
   PLATFORM_SEVERITY,
   SUBSCRIPTION_EVENT_TYPE,
-  SUBSCRIPTION_STATUS,
   SUPPORT_LEVEL,
 } from "@/lib/constants/statuses";
 import { AdminActor } from "@/lib/platform/auth/types";
@@ -63,6 +63,7 @@ describe("Phase 11 Part 1.5 — dashboard KPIs and panels (source doc §24)", ()
     await SchedulerJobRun.init();
     await OrganizationEntitlement.init();
     await Plan.init();
+    await PlatformSubscription.init();
     await StorageUsage.init();
     await PlatformAlert.init();
     await PlatformAuditLog.init();
@@ -88,6 +89,7 @@ describe("Phase 11 Part 1.5 — dashboard KPIs and panels (source doc §24)", ()
     await SchedulerJobRun.deleteMany({});
     await OrganizationEntitlement.deleteMany({});
     await Plan.deleteMany({});
+    await PlatformSubscription.deleteMany({});
     await StorageUsage.deleteMany({});
     await PlatformAlert.deleteMany({});
     await PlatformAuditLog.deleteMany({}).setOptions({ allowRetentionDelete: true });
@@ -129,9 +131,29 @@ describe("Phase 11 Part 1.5 — dashboard KPIs and panels (source doc §24)", ()
       expect(result.activeUsers).toBe(1);
     });
 
-    it("counts active subscriptions from Organization.subscriptionStatus", async () => {
-      await Organization.create({ name: "A", subdomain: "a", ownerUserId: new mongoose.Types.ObjectId(), subscriptionStatus: SUBSCRIPTION_STATUS.ACTIVE });
-      await Organization.create({ name: "B", subdomain: "b", ownerUserId: new mongoose.Types.ObjectId(), subscriptionStatus: SUBSCRIPTION_STATUS.TRIAL });
+    it("counts active subscriptions from PlatformSubscription status", async () => {
+      const now = new Date();
+      const end = new Date(now.getTime() + 30 * 86400 * 1000);
+      await PlatformSubscription.create({
+        tenantId: "a",
+        planKey: PLAN_KEY.PRO,
+        billingCycle: "monthly",
+        status: PLATFORM_SUBSCRIPTION_STATUS.ACTIVE,
+        amount: 4999,
+        currency: "INR",
+        currentPeriodStart: now,
+        currentPeriodEnd: end,
+      });
+      await PlatformSubscription.create({
+        tenantId: "b",
+        planKey: PLAN_KEY.STARTER,
+        billingCycle: "monthly",
+        status: PLATFORM_SUBSCRIPTION_STATUS.TRIALING,
+        amount: 999,
+        currency: "INR",
+        currentPeriodStart: now,
+        currentPeriodEnd: end,
+      });
 
       const result = await getDashboardKpis(makeActor(), "test");
       expect(result.activeSubscriptions).toBe(1);
