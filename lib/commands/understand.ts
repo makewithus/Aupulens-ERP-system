@@ -1,0 +1,529 @@
+import { redactPii } from "@/lib/compliance/audit";
+import * as llm from "@/lib/llm";
+import {
+  commandsForActor,
+  getCommand,
+  serializeCommandCatalogForPrompt,
+  type ActorScope,
+} from "./registry";
+import type {
+  CommandDefinition,
+  IntentFrame,
+  IntentFrameCommand,
+  IntentFrameSlot,
+  Resolution,
+} from "./types";
+
+/**
+ * PRD §70 / FTG §70 DAA-03 + DA-C02 (GT-DA-11):
+ * 1. Deterministic phrase grammar tries fast exact span extraction first (0 LLM calls).
+ * 2. Model fallback (`llm.run` tier: "fast") receives ONLY masked text and the actor's
+ *    permission-filtered command catalog.
+ * 3. Every model output passes `verifyIntentFrame`: unauthorized commandIds, invented
+ *    account/tax fields (`accountId`, `glCode`, `taxRate`, `tdsRate`, `gstRate`), and
+ *    off-text invented spans are stripped and counted in `contractBreaches`.
+ */
+
+const FORBIDDEN_MODEL_SLOT_NAMES = new Set([
+  "accountid",
+  "glcode",
+  "accountcode",
+  "taxrate",
+  "tdsrate",
+  "gstrate",
+  "entityid",
+  "tenantid",
+  "amountminor",
+  "journallines",
+  "postingrule",
+]);
+
+const MONEY_TOKEN_RE = /(?:₹|rs\.?|inr)\s*[\d,]+(?:\.\d{1,2})?(?:\s*(?:k|l|lac|lacs|lakh|lakhs|cr|crore|crores))?|\b\d[\d,]*(?:\.\d{1,2})?(?:\s*(?:k|l|lac|lacs|lakh|lakhs|cr|crore|crores)|(?:\s*(?:rupees?|inr)))/i;
+
+const INTENT_FRAME_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["commands", "unsupported"],
+  properties: {
+    commands: {
+      type: "array",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["commandId", "slots", "stepRefs"],
+        properties: {
+          commandId: { type: "string" },
+          slots: {
+            type: "array",
+            items: {
+              type: "object",
+              additionalProperties: false,
+              required: ["name", "text", "start", "end"],
+              properties: {
+                name: { type: "string" },
+                text: { type: ["string", "null"] },
+                start: { type: ["integer", "null"] },
+                end: { type: ["integer", "null"] },
+              },
+            },
+          },
+          stepRefs: {
+            type: "array",
+            items: {
+              type: "object",
+              additionalProperties: false,
+              required: ["slot", "step", "field"],
+              properties: {
+                slot: { type: "string" },
+                step: { type: "integer" },
+                field: { type: "string" },
+              },
+            },
+          },
+        },
+      },
+    },
+    unsupported: { type: ["string", "null"] },
+  },
+};
+
+function makeSpanSlot(sourceText: string, name: string, value: string | null | undefined, searchFrom = 0): IntentFrameSlot {
+  if (!value || !value.trim()) return { name, text: null, start: null, end: null };
+  const trimmed = value.trim();
+  const idx = sourceText.indexOf(trimmed, searchFrom);
+  const finalIdx = idx >= 0 ? idx : sourceText.toLowerCase().indexOf(trimmed.toLowerCase(), searchFrom);
+  if (finalIdx < 0) return { name, text: trimmed, start: null, end: null };
+  return {
+    name,
+    text: sourceText.slice(finalIdx, finalIdx + trimmed.length),
+    start: finalIdx,
+    end: finalIdx + trimmed.length,
+  };
+}
+
+function cleanTrailPunct(s: string): string {
+  return s.replace(/[.,;!?]+$/, "").trim();
+}
+
+function stripOptionalDateClause(sourceText: string, fragment: string): { main: string; dateText: string | null } {
+  const m = fragment.match(/\s+(?:on|dated?)\s+(today|yesterday|tomorrow|\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[/-]\d{1,2}[/-]\d{4}|\d{1,2}\s+[a-z]{3,9}(?:\s+\d{4})?)\s*$/i);
+  if (!m) {
+    const trailingRel = fragment.match(/\s+(yesterday|today|tomorrow)\s*$/i);
+    if (!trailingRel) return { main: fragment.trim(), dateText: null };
+    return {
+      main: fragment.slice(0, trailingRel.index).trim(),
+      dateText: sourceText.includes(trailingRel[1]) ? trailingRel[1] : null,
+    };
+  }
+  return { main: fragment.slice(0, m.index).trim(), dateText: cleanTrailPunct(m[1]) };
+}
+
+/** Fast deterministic phrase grammar for common Finance/Ask/Admin launch commands. */
+export function parseWithGrammar(rawText: string, actor: ActorScope): IntentFrame | null {
+  const text = rawText.trim();
+  if (!text) return null;
+  const permitted = new Set(commandsForActor(actor).map((d) => d.id));
+
+  // 1. Bank transfer: "Transfer ₹2,00,000 from HDFC to ICICI [on ...]"
+  const transferMatch = text.match(/^(?:please\s+)?transfer\s+(.+?)\s+from\s+(.+?)\s+(?:to|into)\s+(.+)$/i);
+  if (transferMatch && permitted.has("fin.transfer.bank")) {
+    const amtMatch = transferMatch[1].match(MONEY_TOKEN_RE);
+    const { main: toBankRaw, dateText } = stripOptionalDateClause(text, cleanTrailPunct(transferMatch[3]));
+    if (amtMatch?.[0]) {
+      return {
+        commands: [
+          {
+            commandId: "fin.transfer.bank",
+            slots: [
+              makeSpanSlot(text, "amount", amtMatch[0]),
+              makeSpanSlot(text, "fromBank", cleanTrailPunct(transferMatch[2])),
+              makeSpanSlot(text, "toBank", toBankRaw),
+              ...(dateText ? [makeSpanSlot(text, "date", dateText)] : []),
+            ],
+            stepRefs: [],
+          },
+        ],
+        unsupported: null,
+      };
+    }
+  }
+
+  // 2. Journal reclass: "Reclassify ₹25,000 from Office Supplies to Software"
+  const reclassMatch = text.match(/^(?:please\s+)?reclass(?:ify)?\s+(.+?)\s+from\s+(.+?)\s+(?:to|into)\s+(.+)$/i);
+  if (reclassMatch && permitted.has("fin.journal.reclass")) {
+    const amtMatch = reclassMatch[1].match(MONEY_TOKEN_RE);
+    const { main: toAcctRaw, dateText } = stripOptionalDateClause(text, cleanTrailPunct(reclassMatch[3]));
+    if (amtMatch?.[0]) {
+      return {
+        commands: [
+          {
+            commandId: "fin.journal.reclass",
+            slots: [
+              makeSpanSlot(text, "amount", amtMatch[0]),
+              makeSpanSlot(text, "fromAccount", cleanTrailPunct(reclassMatch[2])),
+              makeSpanSlot(text, "toAccount", toAcctRaw),
+              ...(dateText ? [makeSpanSlot(text, "date", dateText)] : []),
+            ],
+            stepRefs: [],
+          },
+        ],
+        unsupported: null,
+      };
+    }
+  }
+
+  // 3. Accrual: "Accrue ₹45,000 [for] audit fee [to Deloitte]"
+  const accrueMatch = text.match(/^(?:please\s+)?accrue\s+(.+)$/i);
+  if (accrueMatch && permitted.has("fin.accrual.create")) {
+    const amtMatch = accrueMatch[1].match(MONEY_TOKEN_RE);
+    if (amtMatch?.[0]) {
+      const afterAmt = accrueMatch[1].slice((amtMatch.index ?? 0) + amtMatch[0].length).replace(/^(?:for|of)\s+/i, "");
+      const { main, dateText } = stripOptionalDateClause(text, cleanTrailPunct(afterAmt));
+      const partySplit = main.match(/^(.+?)\s+(?:to|from)\s+(.+)$/i);
+      return {
+        commands: [
+          {
+            commandId: "fin.accrual.create",
+            slots: [
+              makeSpanSlot(text, "amount", amtMatch[0]),
+              makeSpanSlot(text, "account", partySplit ? partySplit[1].trim() : main),
+              ...(partySplit ? [makeSpanSlot(text, "party", partySplit[2].trim())] : []),
+              ...(dateText ? [makeSpanSlot(text, "date", dateText)] : []),
+            ],
+            stepRefs: [],
+          },
+        ],
+        unsupported: null,
+      };
+    }
+  }
+
+  // 4. Customer receipt: "Received ₹1,50,000 from Acme into HDFC"
+  const receiptMatch = text.match(/^(?:please\s+)?(?:received|record\s+receipt(?:\s+of)?|collect(?:ed)?)\s+(.+?)\s+from\s+(.+)$/i);
+  if (receiptMatch && permitted.has("fin.receipt.record")) {
+    const amtMatch = receiptMatch[1].match(MONEY_TOKEN_RE);
+    if (amtMatch?.[0]) {
+      const { main: rest, dateText } = stripOptionalDateClause(text, cleanTrailPunct(receiptMatch[2]));
+      const bankSplit = rest.match(/^(.+?)\s+(?:into|to|in|via)\s+(.+)$/i);
+      const taxMatch = text.match(/\b((?:tds|gst)\b[^,.]*)/i);
+      return {
+        commands: [
+          {
+            commandId: "fin.receipt.record",
+            slots: [
+              makeSpanSlot(text, "amount", amtMatch[0]),
+              makeSpanSlot(text, "party", bankSplit ? bankSplit[1].trim() : rest),
+              ...(bankSplit ? [makeSpanSlot(text, "bank", bankSplit[2].trim())] : []),
+              ...(taxMatch?.[1] ? [makeSpanSlot(text, "tax", taxMatch[1])] : []),
+              ...(dateText ? [makeSpanSlot(text, "date", dateText)] : []),
+            ],
+            stepRefs: [],
+          },
+        ],
+        unsupported: null,
+      };
+    }
+  }
+
+  // 5. Payment / Expense payment: "Paid ₹60,000 [rent] to Sharma [from HDFC] [on 2026-10-15]"
+  const payMatch = text.match(/^(?:please\s+)?(?:paid|pay|make\s+payment(?:\s+of)?|remit(?:ted)?)\s+(.+)$/i);
+  if (payMatch && permitted.has("fin.payment.make")) {
+    const amtMatch = payMatch[1].match(MONEY_TOKEN_RE);
+    if (amtMatch?.[0]) {
+      const { main: bodyRaw, dateText } = stripOptionalDateClause(text, cleanTrailPunct(payMatch[1]));
+      const afterAmtStart = (amtMatch.index ?? 0) + amtMatch[0].length;
+      const beforeTo = bodyRaw.slice(afterAmtStart).trim();
+
+      // Extract "... to <party> [from/via <bank>]"
+      const toMatch = beforeTo.match(/^(.*?)\bto\s+(.+)$/i);
+      let accountHint = toMatch ? toMatch[1].replace(/^(?:for|as)\s+/i, "").trim() : "";
+      let partyRaw: string | null = null;
+      let bankRaw: string | null = null;
+
+      if (toMatch) {
+        const afterTo = toMatch[2].trim();
+        const bankMatch = afterTo.match(/^(.+?)\s+(?:from|via)\s+(.+)$/i);
+        if (bankMatch) {
+          partyRaw = bankMatch[1].trim();
+          const afterBank = bankMatch[2].trim();
+          const trailingFor = afterBank.match(/^(.+?)\s+(?:for|against)\s+(.+)$/i);
+          if (trailingFor) {
+            bankRaw = trailingFor[1].trim();
+            if (!accountHint) accountHint = trailingFor[2].trim();
+          } else {
+            bankRaw = afterBank;
+          }
+        } else {
+          partyRaw = afterTo;
+        }
+      } else {
+        const bankOnlyMatch = beforeTo.match(/^(.*?)\s+(?:from|via)\s+(.+)$/i);
+        if (bankOnlyMatch) {
+          accountHint = bankOnlyMatch[1].trim();
+          bankRaw = bankOnlyMatch[2].trim();
+        }
+      }
+
+      // Clean tax phrase out of account hint if present
+      const taxPhrase = text.match(/\b((?:tds|gst|incl\.?\s*\d+%|plus\s*\d+%)[^,.]*)/i)?.[1] ?? null;
+      if (accountHint) {
+        accountHint = accountHint.replace(/\b(?:excl\.?|incl\.?|with|plus)\s+\d+%\s*gst\b/gi, "").trim();
+      }
+
+      return {
+        commands: [
+          {
+            commandId: "fin.payment.make",
+            slots: [
+              makeSpanSlot(text, "amount", amtMatch[0]),
+              ...(partyRaw ? [makeSpanSlot(text, "party", partyRaw)] : []),
+              ...(accountHint ? [makeSpanSlot(text, "account", accountHint)] : []),
+              ...(bankRaw ? [makeSpanSlot(text, "bank", bankRaw)] : []),
+              ...(taxPhrase ? [makeSpanSlot(text, "tax", taxPhrase)] : []),
+              ...(dateText ? [makeSpanSlot(text, "date", dateText)] : []),
+            ],
+            stepRefs: [],
+          },
+        ],
+        unsupported: null,
+      };
+    }
+  }
+
+  // 6. Admin permission grant: "Grant finance.close.override permission to Priya"
+  const grantMatch = text.match(/^grant\s+([a-z0-9._-]+)\s+(?:permission\s+|access\s+)?to\s+(.+)$/i);
+  if (grantMatch && permitted.has("admin.access.grant")) {
+    return {
+      commands: [
+        {
+          commandId: "admin.access.grant",
+          slots: [
+            makeSpanSlot(text, "grantPermission", grantMatch[1]),
+            makeSpanSlot(text, "user", cleanTrailPunct(grantMatch[2])),
+          ],
+          stepRefs: [],
+        },
+      ],
+      unsupported: null,
+    };
+  }
+
+  // 7. Ask questions: "Why did ... / What is our ... / Show ..."
+  if (/^(?:what|why|how|show|explain|which|compare|search|find)\b/i.test(text)) {
+    const cmdId = /\b(search|find)\b/i.test(text) && permitted.has("ask.search")
+      ? "ask.search"
+      : /\b(kpi|cash balance|receivables today|overdues? today)\b/i.test(text) && permitted.has("ask.kpi")
+        ? "ask.kpi"
+        : "ask.statement";
+    if (permitted.has(cmdId)) {
+      return {
+        commands: [
+          {
+            commandId: cmdId,
+            slots: [{ name: "query", text, start: 0, end: text.length }],
+            stepRefs: [],
+          },
+        ],
+        unsupported: null,
+      };
+    }
+  }
+
+  return null;
+}
+
+/**
+ * DA-C02 / GT-DA-11: Validate model-supplied IntentFrame strictly against registered
+ * permitted commands, declared slot definitions, and source text character spans.
+ */
+export function verifyIntentFrame(
+  rawFrame: unknown,
+  sourceText: string,
+  permittedCommands: CommandDefinition[],
+): { frame: IntentFrame; contractBreaches: number } {
+  let contractBreaches = 0;
+  const permittedMap = new Map(permittedCommands.map((c) => [c.id, c]));
+
+  const obj = rawFrame && typeof rawFrame === "object" ? (rawFrame as Record<string, unknown>) : {};
+  const rawCommands = Array.isArray(obj.commands) ? obj.commands : [];
+  const rawUnsupported = typeof obj.unsupported === "string" ? obj.unsupported : null;
+  let unsupported = rawUnsupported;
+
+  const cleanCommands: IntentFrameCommand[] = [];
+
+  for (const item of rawCommands) {
+    if (!item || typeof item !== "object") {
+      contractBreaches += 1;
+      continue;
+    }
+    const c = item as Record<string, unknown>;
+    const commandId = typeof c.commandId === "string" ? c.commandId.trim() : "";
+    const def = permittedMap.get(commandId);
+    if (!def) {
+      contractBreaches += 1;
+      unsupported = unsupported ?? (commandId ? `Command "${commandId}" is unsupported or not permitted.` : "Unsupported command.");
+      continue;
+    }
+
+    const declaredSlots = new Set(def.slots.map((s) => s.name));
+    const cleanSlots: IntentFrameSlot[] = [];
+    const rawSlots = Array.isArray(c.slots) ? c.slots : [];
+
+    // Also penalize extra unrequested top-level keys invented by the model (e.g. taxRate, accountIds)
+    for (const k of Object.keys(c)) {
+      if (!["commandId", "slots", "stepRefs"].includes(k)) {
+        contractBreaches += 1;
+      }
+    }
+
+    for (const rs of rawSlots) {
+      if (!rs || typeof rs !== "object") {
+        contractBreaches += 1;
+        continue;
+      }
+      const sObj = rs as Record<string, unknown>;
+      const sName = typeof sObj.name === "string" ? sObj.name.trim() : "";
+      const sNorm = sName.toLowerCase();
+
+      // Reject forbidden ID / tax / GL fields or slots undeclared on this command
+      if (FORBIDDEN_MODEL_SLOT_NAMES.has(sNorm) || !declaredSlots.has(sName)) {
+        contractBreaches += 1;
+        continue;
+      }
+
+      const rawText = typeof sObj.text === "string" ? sObj.text : null;
+      if (rawText === null) {
+        cleanSlots.push({ name: sName, text: null, start: null, end: null });
+        continue;
+      }
+
+      const start = typeof sObj.start === "number" && Number.isInteger(sObj.start) ? sObj.start : null;
+      const end = typeof sObj.end === "number" && Number.isInteger(sObj.end) ? sObj.end : null;
+
+      // Verify exact Unicode / code-unit span anchors back into sourceText
+      const spanMatches =
+        start !== null &&
+        end !== null &&
+        start >= 0 &&
+        end >= start &&
+        end <= sourceText.length &&
+        sourceText.slice(start, end).toLowerCase() === rawText.toLowerCase();
+
+      if (spanMatches) {
+        cleanSlots.push({ name: sName, text: sourceText.slice(start!, end!), start, end });
+        continue;
+      }
+
+      // Salvage if verbatim substring appears in sourceText; otherwise strip invented hallucination (GT-DA-11)
+      const found = sourceText.toLowerCase().indexOf(rawText.trim().toLowerCase());
+      if (found >= 0 && rawText.trim().length > 0) {
+        const matched = sourceText.slice(found, found + rawText.trim().length);
+        cleanSlots.push({ name: sName, text: matched, start: found, end: found + matched.length });
+      } else {
+        contractBreaches += 1;
+      }
+    }
+
+    const rawStepRefs = Array.isArray(c.stepRefs) ? c.stepRefs : [];
+    const cleanStepRefs = rawStepRefs
+      .filter((sr): sr is { slot: string; step: number; field: string } => {
+        if (!sr || typeof sr !== "object") return false;
+        const r = sr as Record<string, unknown>;
+        return typeof r.slot === "string" && typeof r.step === "number" && typeof r.field === "string";
+      })
+      .map((r) => ({ slot: r.slot, step: r.step, field: r.field }));
+
+    cleanCommands.push({ commandId, slots: cleanSlots, stepRefs: cleanStepRefs });
+  }
+
+  return {
+    frame: { commands: cleanCommands, unsupported },
+    contractBreaches,
+  };
+}
+
+export async function understandCommand(input: {
+  tenantId: string;
+  text: string;
+  actor: ActorScope;
+  forceModel?: boolean;
+}): Promise<{
+  textMasked: string;
+  frame: IntentFrame;
+  frameSource: "grammar" | "model";
+  contractBreaches: number;
+  agreement?: { ok: boolean; diffs?: string[] };
+}> {
+  const textMasked = redactPii(input.text.trim());
+  const permitted = commandsForActor(input.actor);
+
+  const grammarFrame = parseWithGrammar(input.text, input.actor);
+  if (grammarFrame && !input.forceModel) {
+    return {
+      textMasked,
+      frame: grammarFrame,
+      frameSource: "grammar",
+      contractBreaches: 0,
+    };
+  }
+
+  const catalogPrompt = serializeCommandCatalogForPrompt(permitted);
+  const llmRes = await llm.run({
+    tier: "fast",
+    tenantId: input.tenantId,
+    agentId: "aupulens",
+    system: [
+      "You extract structured intent_frame spans ONLY from the permitted Aupulens commands listed below.",
+      "Every non-null slot must copy an exact substring of the user message with exact UTF-16 [start, end] offsets.",
+      "NEVER invent GL codes, accountIds, tax rates, TDS sections, or amounts not written by the user.",
+      "If the request asks for a command outside the list, set commands: [] and explain briefly in unsupported.",
+      "Permitted commands:",
+      catalogPrompt || "(none)",
+    ].join("\n"),
+    input: [{ type: "text", text: textMasked }],
+    output: { name: "intent_frame", schema: INTENT_FRAME_SCHEMA },
+  });
+
+  const verified = verifyIntentFrame(llmRes.output, input.text, permitted);
+
+  // Dual check agreement when grammar also produced a candidate
+  let agreement: { ok: boolean; diffs?: string[] } | undefined;
+  if (grammarFrame && verified.frame.commands.length > 0) {
+    const gId = grammarFrame.commands[0]?.commandId;
+    const mId = verified.frame.commands[0]?.commandId;
+    agreement = gId === mId ? { ok: true } : { ok: false, diffs: [`commandId: ${gId} vs ${mId}`] };
+  }
+
+  return {
+    textMasked,
+    frame: verified.frame,
+    frameSource: "model",
+    contractBreaches: verified.contractBreaches,
+    ...(agreement ? { agreement } : {}),
+  };
+}
+
+export function scoreCommand(input: {
+  frameSource: "grammar" | "model";
+  contractBreaches: number;
+  resolutions: Record<string, Resolution>;
+  commandId: string;
+}): number {
+  const def = getCommand(input.commandId);
+  const base = input.frameSource === "grammar" ? 0.96 : 0.88;
+  const required = (def?.slots ?? []).filter((s) => s.required);
+
+  let minScore = 1;
+  for (const spec of required) {
+    const r = input.resolutions[spec.name];
+    if (!r || r.status !== "resolved") {
+      return 0;
+    }
+    const sc = typeof r.score === "number" ? r.score : 1;
+    if (sc < minScore) minScore = sc;
+  }
+
+  const penalty = Math.min(0.8, input.contractBreaches * 0.25);
+  return Number(Math.max(0, Math.min(1, base * minScore - penalty)).toFixed(4));
+}
+

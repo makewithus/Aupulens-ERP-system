@@ -61,3 +61,5 @@ import "@/models/studio/WorkflowRun";
 import "@/models/platform/ApprovalPolicy";
 import "@/models/ai/AgentTask";
 import "@/models/ai/CodingMemory";
+import "@/models/ai/CommandRun";
+import "@/models/ai/ResolverAlias";
