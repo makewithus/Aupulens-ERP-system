@@ -242,7 +242,7 @@ export async function answerCommandRunAndPreview(input: {
       screenContext: run.input?.screenContext,
     });
     run.frame = { commands: [{ commandId: permittedDef.id, slots: extracted, stepRefs: [] }], unsupported: null };
-    run.resolutions = Object.values(initialRes) as Array<Record<string, unknown>>;
+    run.resolutions = Object.values(initialRes) as unknown as Array<Record<string, unknown>>;
     const restAnswers = { ...input.answers };
     delete restAnswers.__command;
     if (Object.keys(restAnswers).length === 0) {
