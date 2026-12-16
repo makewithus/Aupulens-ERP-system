@@ -22,7 +22,7 @@ export const askStatement: CommandDefinition = {
   module: "ask",
   kind: "read",
   version: 1,
-  permission: "ask.read",
+  permission: "finance.read",
   sensitivity: "routine",
   undoClass: "U8",
   confidenceThreshold: 0.6,

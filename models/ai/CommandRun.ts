@@ -1,4 +1,5 @@
 import mongoose, { Schema, type Document, type Model } from "mongoose";
+import type { AllocationDelta } from "@/lib/commands/types";
 
 /**
  * PRD §70 / FTG §70 (DAA-01..06): Persistent CommandRun ledger & audit state for
@@ -83,11 +84,14 @@ export interface ICommandRun extends Document {
     reason?: string;
     edits?: Record<string, unknown>;
   };
+  /** Who last set the values (answer or edit); the approver of a sensitive command must be someone else. */
+  preparedBy?: mongoose.Types.ObjectId;
   state: CommandRunState;
   result?: {
     docType?: string;
     docId?: string;
     entryIds?: mongoose.Types.ObjectId[];
+    allocations?: AllocationDelta[];
     error?: string;
   };
   undo?: {
@@ -147,11 +151,13 @@ const CommandRunSchema = new Schema<ICommandRun>(
       reason: { type: String },
       edits: { type: Schema.Types.Mixed },
     },
+    preparedBy: { type: Schema.Types.ObjectId, ref: "User" },
     state: { type: String, enum: COMMAND_RUN_STATES, required: true, default: "understanding" },
     result: {
       docType: { type: String },
       docId: { type: String },
       entryIds: { type: [Schema.Types.ObjectId], default: undefined },
+      allocations: { type: [Schema.Types.Mixed], default: undefined } as any,
       error: { type: String },
     },
     undo: {

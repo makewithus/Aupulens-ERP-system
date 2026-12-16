@@ -1,4 +1,5 @@
 import { FINANCE_PERMISSIONS, hasPermission, type FinancePermission } from "@/lib/platform/access/permissions";
+import { CommandError } from "./errors";
 import type { CommandDefinition, CommandModule, DraftResult, ResolvedCommand } from "./types";
 
 const COMMAND_ROLE_PERMISSIONS: Record<string, readonly string[]> = {
@@ -79,6 +80,20 @@ function actorCanInvoke(actor: ActorScope, def: CommandDefinition): boolean {
   return hasCommandPermission(actor, def.permission);
 }
 
+/** F33: every action on an existing run needs the permission of the command it holds. */
+export function assertCanUseRun(
+  actor: ActorScope,
+  run: { frame?: { commands?: Array<{ commandId: string }> } },
+): CommandDefinition {
+  const commandId = run.frame?.commands?.[0]?.commandId;
+  const def = commandId ? getCommand(commandId) : undefined;
+  if (!def) throw new CommandError("COMMAND_UNKNOWN", 404, `Unknown command "${commandId ?? "none"}".`);
+  if (!hasCommandPermission(actor, def.permission)) {
+    throw new CommandError("PERMISSION_FORBIDDEN", 403, `Missing permission "${def.permission}".`);
+  }
+  return def;
+}
+
 /** DAA-01: Permission & entitlement filtered view passed to parser/UI (`commandsForActor`). */
 export function commandsForActor(actor: ActorScope): CommandDefinition[] {
   return Array.from(REGISTRY.values()).filter((def) => actorCanInvoke(actor, def));
@@ -113,11 +128,12 @@ export const LAUNCH_COMMANDS_METADATA: CommandDefinition[] = [
     slots: [
       { name: "amount", type: "money", required: true, description: "Payment gross amount" },
       { name: "party", type: "party", required: true, description: "Payee vendor/landlord", filter: { partyRole: "vendor" } },
-      { name: "account", type: "account", required: false, description: "Expense or open bill account" },
+      { name: "account", type: "account", required: false, description: "Expense account", filter: { disallowControl: true } },
       { name: "bank", type: "bank_account", required: true, description: "Payment bank or cash account", filter: { bankOnly: true } },
       { name: "date", type: "date", required: false, description: "Payment date (defaults to today)" },
       { name: "tax", type: "tax_words", required: false, description: "Optional explicit GST/TDS hint" },
       { name: "memo", type: "text", required: false, description: "Payment narration" },
+      { name: "settlement", type: "selector", required: false, description: "Which open document this settles (asked, never guessed)" },
     ],
     build: defaultStubBuild("fin.payment.make"),
   },
@@ -139,6 +155,7 @@ export const LAUNCH_COMMANDS_METADATA: CommandDefinition[] = [
       { name: "date", type: "date", required: false, description: "Receipt date (defaults to today)" },
       { name: "tax", type: "tax_words", required: false, description: "Optional TDS deducted by customer" },
       { name: "memo", type: "text", required: false, description: "Receipt narration" },
+      { name: "settlement", type: "selector", required: false, description: "Which open document this settles (asked, never guessed)" },
     ],
     build: defaultStubBuild("fin.receipt.record"),
   },
@@ -224,7 +241,7 @@ export const LAUNCH_COMMANDS_METADATA: CommandDefinition[] = [
     module: "ask",
     kind: "read",
     version: 1,
-    permission: "ask.read",
+    permission: "finance.read",
     sensitivity: "routine",
     undoClass: "U8",
     confidenceThreshold: 0.65,

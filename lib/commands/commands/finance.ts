@@ -6,15 +6,17 @@ import Party from "@/models/shared/Party";
 import PartyRole from "@/models/shared/PartyRole";
 import { resolveRoleAccounts } from "@/lib/accounting/accountRoles";
 import { builtInRates } from "@/lib/country-packs/rateTables";
-import { DOCUMENT_STATUS } from "@/lib/constants/statuses";
+import { DOCUMENT_STATUS, PAYMENT_STATE } from "@/lib/constants/statuses";
 import { CommandError } from "@/lib/commands/errors";
 import { registerCommand } from "@/lib/commands/registry";
 import type {
+  AllocationDelta,
   CommandCheck,
   CommandDefinition,
   DraftPreviewLine,
   DraftResult,
   MasterSnapshot,
+  Question,
   ResolvedCommand,
 } from "@/lib/commands/types";
 
@@ -26,6 +28,9 @@ import type {
  * - `fin.accrual.create` (accrual journal w/ U1 mirror undo)
  * - `fin.journal.reclass` (SoD-enforced reclassification journal)
  */
+
+/** "TDS 10%", "TDS @ 7.5%", "TDS of 2%" or "10% TDS". */
+const TDS_RATE_RE = /\btds\s*(?:@|at|of|:)?\s*(\d+(?:\.\d+)?)\s*%|(\d+(?:\.\d+)?)\s*%\s*tds\b/i;
 
 function acctLabel(a: Record<string, any> | undefined): string {
   if (!a) return "Account";
@@ -125,7 +130,7 @@ export async function loadMasterSnapshot(
       amountResidual: { $gt: 0 },
       moveType: { $in: ["in_invoice", "out_invoice"] },
     })
-      .select("_id name partnerId vendorId moveType invoiceDate dueDate amountTotal amountResidual")
+      .select("_id name partnerId vendorId moveType invoiceDate dueDate amountUntaxed amountTotal amountResidual journalId")
       .sort({ dueDate: 1, invoiceDate: 1 })
       .lean<Array<Record<string, any>>>(),
   ]);
@@ -156,6 +161,137 @@ async function resolveRoleFallback(tenantId: string, roleId: Parameters<typeof r
   }
 }
 
+const dueMinor = (doc: Record<string, any>) => Math.round(Number(doc.amountResidual ?? 0) * 100);
+const inr = (minor: number) => `₹${moneyFmt(minor).toLocaleString("en-IN")}`;
+
+const SETTLE_OLDEST = "settle:oldest";
+const SETTLE_NONE = "settle:none";
+
+type Settlement =
+  | { question: Question }
+  | { amountMinor: number; allocations: Array<{ doc: Record<string, any>; settleMinor: number }>; unallocatedMinor: number };
+
+/**
+ * DA-C08: open bills/invoices win over new documents. An exact amount matches on its own; anything else is the
+ * person's choice. `docs` are oldest first. Paying a picked bill pays what is due on it; a receipt keeps the amount received.
+ */
+function settleOpenDocuments(
+  kind: "payment" | "receipt",
+  docs: Array<Record<string, any>>,
+  statedMinor: number,
+  partyName: string,
+  choice: unknown,
+): Settlement {
+  const open = docs.filter((d) => dueMinor(d) > 0);
+  const fill = (targets: Array<Record<string, any>>, amountMinor: number): Settlement => {
+    let left = amountMinor;
+    const allocations: Array<{ doc: Record<string, any>; settleMinor: number }> = [];
+    for (const doc of targets) {
+      const settleMinor = Math.min(left, dueMinor(doc));
+      if (settleMinor <= 0) break;
+      allocations.push({ doc, settleMinor });
+      left -= settleMinor;
+    }
+    return { amountMinor, allocations, unallocatedMinor: left };
+  };
+
+  if (open.length === 0 || choice === SETTLE_NONE) return fill([], statedMinor);
+  if (choice === SETTLE_OLDEST) return fill(open, statedMinor);
+  const picked = open.find((d) => choice === `settle:${String(d._id)}`);
+  if (picked) return fill([picked], kind === "payment" ? dueMinor(picked) : statedMinor);
+
+  const exact = open.filter((d) => dueMinor(d) === statedMinor);
+  if (exact.length === 1) return fill(exact, statedMinor);
+  const totalDue = open.reduce((sum, d) => sum + dueMinor(d), 0);
+  if (totalDue === statedMinor) return fill(open, statedMinor);
+
+  const extra = statedMinor - totalDue;
+  const shown = (exact.length > 1 ? exact : open).slice(0, 3);
+  const option = (id: string, label: string) => ({ id, label, score: 1 });
+  return {
+    question: {
+      id: "q_settlement",
+      slot: "settlement",
+      kind: "pick",
+      prompt: `${partyName} has ${inr(totalDue)} open on ${open.length === 1 ? String(open[0].name) : `${open.length} documents`}, not ${inr(statedMinor)}. What is this for?`,
+      options: [
+        ...shown.map((d) =>
+          option(`settle:${String(d._id)}`, kind === "payment" ? `Pay ${inr(dueMinor(d))} due on ${d.name}` : `Apply ${inr(statedMinor)} to ${d.name} (${inr(dueMinor(d))} due)`),
+        ),
+        option(SETTLE_OLDEST, `Settle ${inr(Math.min(statedMinor, totalDue))}, oldest first${extra > 0 ? `, and keep ${inr(extra)} as an advance` : ""}`),
+        option(SETTLE_NONE, kind === "payment" ? "None of these: record a new expense" : "None of these: record a customer advance"),
+      ],
+    },
+  };
+}
+
+/** A builder result that only asks: no event and no lines, so nothing can post from it. */
+function askInstead(question: Question, subject: DraftResult["subject"], draft: Record<string, unknown>): DraftResult {
+  return { draft: { ...draft, needs: question.slot }, questions: [question], checks: [], subject };
+}
+
+/** Applies the previewed allocations in the posting transaction; a document that moved since the preview stops it. */
+async function applyAllocations(
+  tenantId: string,
+  allocations: Array<{ doc: Record<string, any>; settleMinor: number }>,
+  session: mongoose.ClientSession | null,
+): Promise<AllocationDelta[]> {
+  const deltas: AllocationDelta[] = [];
+  for (const { doc, settleMinor } of allocations) {
+    const row = await Invoice.findOne({ _id: doc._id, tenantId }).session(session);
+    const before = row ? dueMinor(row) : -1;
+    if (!row || before !== dueMinor(doc)) {
+      throw new CommandError("PREVIEW_STALE", 409, `${doc.name} changed since this preview was prepared. Please review it again.`);
+    }
+    deltas.push({ invoiceId: String(row._id), settleMinor, residualBeforeMinor: before, paymentStateBefore: row.paymentState });
+    row.amountResidual = moneyFmt(before - settleMinor);
+    row.paymentState = before === settleMinor ? PAYMENT_STATE.PAID : PAYMENT_STATE.PARTIAL;
+    await row.save({ session: session ?? undefined });
+  }
+  return deltas;
+}
+
+type TdsInfo = ReturnType<typeof computeTdsForExpense>;
+
+/**
+ * F31: bills that already had TDS withheld when they were booked. Proof is a TDS payable credit on the bill's own
+ * journal, or (imported bills have no journal) an unpaid balance short of the total by exactly the TDS due on it.
+ */
+async function billsWithTdsWithheld(
+  tenantId: string,
+  bills: Array<Record<string, any>>,
+  tdsAccountId: string | undefined,
+  tdsFor: (amountMinor: number) => TdsInfo,
+): Promise<Set<string>> {
+  const out = new Set<string>();
+  for (const bill of bills) {
+    const id = String(bill._id);
+    const totalMinor = Math.round(Number(bill.amountTotal ?? 0) * 100);
+    const gap = totalMinor - dueMinor(bill);
+    const bases = [totalMinor, Math.round(Number(bill.amountUntaxed ?? 0) * 100)];
+    if (gap > 0 && bases.some((base) => tdsFor(base).tdsMinor === gap)) {
+      out.add(id);
+      continue;
+    }
+    if (!tdsAccountId) continue;
+    const booked = await JournalEntry.exists({
+      tenantId,
+      status: DOCUMENT_STATUS.POSTED,
+      isReversed: { $ne: true },
+      "source.eventType": { $ne: "purchase.bill.paid" },
+      $or: [
+        ...(bill.journalId ? [{ _id: bill.journalId }] : []),
+        { "source.docId": id },
+        { "header.name": `JE/${bill.name}` },
+        { "header.ref": String(bill.name) },
+      ],
+      lineIds: { $elemMatch: { accountId: new mongoose.Types.ObjectId(tdsAccountId), credit: { $gt: 0 } } },
+    });
+    if (booked) out.add(id);
+  }
+  return out;
+}
+
 export const finPaymentMake: CommandDefinition = {
   id: "fin.payment.make",
   module: "finance",
@@ -171,18 +307,19 @@ export const finPaymentMake: CommandDefinition = {
   slots: [
     { name: "amount", type: "money", required: true, description: "Payment gross amount" },
     { name: "party", type: "party", required: true, description: "Payee vendor/landlord", filter: { partyRole: "vendor" } },
-    { name: "account", type: "account", required: false, description: "Expense or open bill account" },
+    { name: "account", type: "account", required: false, description: "Expense account", filter: { disallowControl: true } },
     { name: "bank", type: "bank_account", required: true, description: "Payment bank or cash account", filter: { bankOnly: true } },
     { name: "date", type: "date", required: false, description: "Payment date (defaults to today)" },
     { name: "tax", type: "tax_words", required: false, description: "Optional explicit GST/TDS hint" },
     { name: "memo", type: "text", required: false, description: "Payment narration" },
+    { name: "settlement", type: "selector", required: false, description: "Which open document this settles (asked, never guessed)" },
   ],
   async build(resolved: ResolvedCommand, snap: MasterSnapshot): Promise<DraftResult> {
-    const amountMinor = Number(resolved.slots.amount?.value ?? 0);
+    const statedMinor = Number(resolved.slots.amount?.value ?? 0);
     const partyId = String(resolved.slots.party?.targetId ?? "");
     const partyName = String(resolved.slots.party?.label ?? resolved.slots.party?.rawText ?? "Vendor");
     const bankAcc = findAccountInSnap(snap, resolved.slots.bank?.targetId);
-    if (!amountMinor || !partyId || !bankAcc) {
+    if (!statedMinor || !partyId || !bankAcc) {
       throw new CommandError("UNRESOLVED_SLOTS", 422, "Amount, party, and bank account are required to build payment preview.");
     }
 
@@ -197,14 +334,39 @@ export const finPaymentMake: CommandDefinition = {
       .select("tax")
       .lean<{ tax?: { tdsSection?: string; tdsRate?: number; lowerDeductionCert?: { rate: number; validTo: Date } } } | null>();
 
-    const tds = computeTdsForExpense(amountMinor, category, entryDate, roleRow?.tax, resolved.slots.tax?.rawText ?? null);
-    const netPaidMinor = amountMinor - tds.tdsMinor;
+    const tdsFor = (baseMinor: number) =>
+      computeTdsForExpense(baseMinor, category, entryDate, roleRow?.tax, resolved.slots.tax?.rawText ?? null);
 
     const openBillsForParty = (snap.openBills ?? []).filter(
       (b) => String(b.partnerId) === partyId || String(b.vendorId) === partyId,
     );
 
+    const subject = { type: "finance.payment", id: partyId, label: `Payment to ${partyName}` };
+    const settlement = settleOpenDocuments("payment", openBillsForParty, statedMinor, partyName, resolved.slots.settlement?.value);
+    if ("question" in settlement) return askInstead(settlement.question, subject, { partyId, partyName, statedMinor });
+    const { amountMinor, allocations, unallocatedMinor } = settlement;
+
     const checks: CommandCheck[] = [];
+    let tdsBaseMinor = amountMinor;
+    if (allocations.length > 0) {
+      const withheld = await billsWithTdsWithheld(
+        snap.tenantId,
+        allocations.map((a) => a.doc),
+        (await resolveRoleFallback(snap.tenantId, "tds_payable"))?._id?.toString(),
+        tdsFor,
+      );
+      const done = allocations.filter((a) => withheld.has(String(a.doc._id)));
+      tdsBaseMinor -= done.reduce((sum, a) => sum + a.settleMinor, 0);
+      if (done.length > 0) {
+        checks.push({
+          code: "TDS_ALREADY_WITHHELD",
+          severity: "info",
+          message: `TDS was already withheld on ${done.map((a) => a.doc.name).join(", ")}; none is deducted again.`,
+        });
+      }
+    }
+    const tds = tdsFor(tdsBaseMinor);
+    const netPaidMinor = amountMinor - tds.tdsMinor;
     if (tds.tdsMinor > 0) {
       checks.push({
         code: `TDS_${tds.section}`,
@@ -229,21 +391,9 @@ export const finPaymentMake: CommandDefinition = {
       });
     }
 
-    // Case A: Settling open unpaid vendor bills (`purchase.bill.paid`) when no expense category overrides it
-    if (!explicitExpId && openBillsForParty.length > 0) {
-      let remaining = amountMinor;
-      const allocations: Array<{ billId: string; billName: string; settleMinor: number }> = [];
-      for (const bill of openBillsForParty) {
-        if (remaining <= 0) break;
-        const resMinor = Math.round(Number(bill.amountResidual ?? 0) * 100);
-        if (resMinor <= 0) continue;
-        const take = Math.min(remaining, resMinor);
-        allocations.push({ billId: String(bill._id), billName: String(bill.name), settleMinor: take });
-        remaining -= take;
-      }
-
-      const allocatedMinor = amountMinor - remaining;
-      const unallocatedMinor = remaining;
+    // Case A: settling open vendor bills (`purchase.bill.paid`), whatever purpose was named (DA-C08)
+    if (allocations.length > 0) {
+      const allocatedMinor = amountMinor - unallocatedMinor;
       const apAcc =
         findAccountInSnap(snap, snap.accounts.find((a) => a.controlRole === "AP")?._id) ??
         (await resolveRoleFallback(snap.tenantId, "ap_control"));
@@ -260,7 +410,7 @@ export const finPaymentMake: CommandDefinition = {
           creditMinor: 0,
           partnerId: partyId,
           partyName: partyName,
-          narration: `Settle ${allocations.map((a) => a.billName).join(", ")}`,
+          narration: `Settle ${allocations.map((a) => a.doc.name).join(", ")}`,
         });
       }
       if (unallocatedMinor > 0 && advAcc) {
@@ -308,7 +458,7 @@ export const finPaymentMake: CommandDefinition = {
           tdsMinor: tds.tdsMinor,
           tdsSection: tds.section,
           netPaidMinor,
-          allocations,
+          allocations: allocations.map((a) => ({ billId: String(a.doc._id), billName: String(a.doc.name), settleMinor: a.settleMinor })),
           date: isoDate,
         },
         event: {
@@ -330,20 +480,15 @@ export const finPaymentMake: CommandDefinition = {
         },
         lines,
         checks,
-        subject: { type: "finance.payment", id: partyId, label: `Payment to ${partyName}` },
+        subject,
         amountMinor,
         undoPlan: { undoClass: "U1", action: "reverse_entry" },
         async executePost({ tenantId, session }) {
-          for (const alloc of allocations) {
-            const bill = await Invoice.findOne({ _id: alloc.billId, tenantId }).session(session ?? null);
-            if (bill) {
-              const nextRes = Math.max(0, Number(((bill.amountResidual ?? 0) - moneyFmt(alloc.settleMinor)).toFixed(2)));
-              bill.amountResidual = nextRes;
-              bill.paymentState = nextRes <= 0 ? "paid" : "partial";
-              await bill.save({ session: session ?? undefined });
-            }
-          }
-          return { docType: "finance.payment", docId: allocations[0]?.billId ?? partyId };
+          return {
+            docType: "finance.payment",
+            docId: String(allocations[0].doc._id),
+            allocations: await applyAllocations(tenantId, allocations, session),
+          };
         },
       };
     }
@@ -351,20 +496,23 @@ export const finPaymentMake: CommandDefinition = {
     // Case B: Immediate expense payment (`finance.expense.paid`, GT-DA-01)
     let expenseAcc = explicitExpId ? findAccountInSnap(snap, explicitExpId) : undefined;
     if (!expenseAcc && category !== "other") {
-      expenseAcc = snap.accounts.find(
-        (a) =>
-          a.isPosting !== false &&
-          a.accountClass !== "group" &&
-          new RegExp(category, "i").test(`${a.accountName ?? ""} ${a.name ?? ""}`),
+      const named = snap.accounts.filter(
+        (a) => a.isPosting !== false && a.element === "EXPENSE" && new RegExp(`\\b${category}\\b`, "i").test(`${a.accountName ?? ""} ${a.name ?? ""}`),
       );
+      if (named.length === 1) expenseAcc = named[0];
     }
     if (!expenseAcc) {
-      expenseAcc =
-        snap.accounts.find((a) => a.isPosting !== false && a.accountClass === "other_expense") ??
-        (await resolveRoleFallback(snap.tenantId, "default_expense"));
-    }
-    if (!expenseAcc) {
-      throw new CommandError("ACCOUNTS_NOT_CONFIGURED", 422, "Missing active expense account in Chart of Accounts.");
+      // DEC-DA-03: an unstated or unmatched purpose is asked for, never defaulted.
+      return askInstead(
+        {
+          id: "q_account",
+          slot: "account",
+          kind: "input",
+          prompt: `What was the ${inr(amountMinor)} to ${partyName} for? Name the expense account.`,
+        },
+        subject,
+        { partyId, partyName, statedMinor },
+      );
     }
 
     const tdsAcc = tds.tdsMinor > 0 ? await resolveRoleFallback(snap.tenantId, "tds_payable") : undefined;
@@ -470,6 +618,7 @@ export const finReceiptRecord: CommandDefinition = {
     { name: "date", type: "date", required: false, description: "Receipt date" },
     { name: "tax", type: "tax_words", required: false, description: "Optional TDS deducted by customer" },
     { name: "memo", type: "text", required: false, description: "Receipt narration" },
+    { name: "settlement", type: "selector", required: false, description: "Which open document this settles (asked, never guessed)" },
   ],
   async build(resolved: ResolvedCommand, snap: MasterSnapshot): Promise<DraftResult> {
     const netMinor = Number(resolved.slots.amount?.value ?? 0);
@@ -483,28 +632,29 @@ export const finReceiptRecord: CommandDefinition = {
     const isoDate = String(resolved.slots.date?.value ?? snap.now.toISOString().slice(0, 10));
     const entryDate = new Date(`${isoDate}T00:00:00.000Z`);
 
-    let tdsMinor = 0;
+    const subject = { type: "finance.receipt", id: partyId, label: `Receipt from ${partyName} ${inr(netMinor)}` };
+    // Only a TDS phrase is TDS; a GST % never is. The rate applies to the gross settled, and the amount received is net of it.
     const taxText = resolved.slots.tax?.rawText ?? "";
-    const pctMatch = taxText.match(/(\d+(?:\.\d+)?)\s*%/);
-    if (pctMatch) {
-      tdsMinor = Math.round((netMinor * Number(pctMatch[1])) / 100);
+    let grossSettleMinor = netMinor;
+    if (/\btds\b/i.test(taxText) && !/\b(no|without)\s+tds\b/i.test(taxText)) {
+      const m = taxText.match(TDS_RATE_RE);
+      const rate = Number(m?.[1] ?? m?.[2] ?? NaN);
+      if (!(rate >= 0 && rate < 100)) {
+        return askInstead(
+          { id: "q_tax", slot: "tax", kind: "input", prompt: `What TDS rate did ${partyName} deduct? For example "TDS 10%", or "no TDS".` },
+          subject,
+          { partyId, partyName, netMinor },
+        );
+      }
+      grossSettleMinor = Math.round((netMinor * 100) / (100 - rate));
     }
-    const grossSettleMinor = netMinor + tdsMinor;
+    const tdsMinor = grossSettleMinor - netMinor;
 
     const openInvs = (snap.openInvoices ?? []).filter((inv) => String(inv.partnerId) === partyId);
-    let remaining = grossSettleMinor;
-    const allocations: Array<{ invoiceId: string; invoiceName: string; settleMinor: number }> = [];
-    for (const inv of openInvs) {
-      if (remaining <= 0) break;
-      const resMinor = Math.round(Number(inv.amountResidual ?? 0) * 100);
-      if (resMinor <= 0) continue;
-      const take = Math.min(remaining, resMinor);
-      allocations.push({ invoiceId: String(inv._id), invoiceName: String(inv.name), settleMinor: take });
-      remaining -= take;
-    }
-
-    const allocatedMinor = grossSettleMinor - remaining;
-    const unallocatedMinor = remaining;
+    const settlement = settleOpenDocuments("receipt", openInvs, grossSettleMinor, partyName, resolved.slots.settlement?.value);
+    if ("question" in settlement) return askInstead(settlement.question, subject, { partyId, partyName, netMinor, tdsMinor });
+    const { allocations, unallocatedMinor } = settlement;
+    const allocatedMinor = grossSettleMinor - unallocatedMinor;
     const arAcc = allocatedMinor > 0 ? await resolveRoleFallback(snap.tenantId, "ar_control") : undefined;
     const advAcc = unallocatedMinor > 0 ? await resolveRoleFallback(snap.tenantId, "customer_advance") : undefined;
     const tdsAcc = tdsMinor > 0 ? await resolveRoleFallback(snap.tenantId, "tds_receivable") : undefined;
@@ -524,7 +674,7 @@ export const finReceiptRecord: CommandDefinition = {
         ? [{ accountId: String(tdsAcc._id), accountCode: tdsAcc.code, accountName: acctLabel(tdsAcc), debitMinor: tdsMinor, creditMinor: 0, narration: `TDS receivable - ${partyName}` }]
         : []),
       ...(allocatedMinor > 0 && arAcc
-        ? [{ accountId: String(arAcc._id), accountCode: arAcc.code, accountName: acctLabel(arAcc), debitMinor: 0, creditMinor: allocatedMinor, partnerId: partyId, partyName, narration: `Settle ${allocations.map((a) => a.invoiceName).join(", ")}` }]
+        ? [{ accountId: String(arAcc._id), accountCode: arAcc.code, accountName: acctLabel(arAcc), debitMinor: 0, creditMinor: allocatedMinor, partnerId: partyId, partyName, narration: `Settle ${allocations.map((a) => a.doc.name).join(", ")}` }]
         : []),
       ...(unallocatedMinor > 0 && advAcc
         ? [{ accountId: String(advAcc._id), accountCode: advAcc.code, accountName: acctLabel(advAcc), debitMinor: 0, creditMinor: unallocatedMinor, partnerId: partyId, partyName, narration: `Customer advance - ${partyName}` }]
@@ -533,7 +683,7 @@ export const finReceiptRecord: CommandDefinition = {
 
     const docNumber = `RCPT-${isoDate.replace(/-/g, "")}`;
     return {
-      draft: { partyId, partyName, bankAccountId: String(bankAcc._id), netMinor, tdsMinor, allocatedMinor, unallocatedMinor, allocations, date: isoDate },
+      draft: { partyId, partyName, bankAccountId: String(bankAcc._id), netMinor, tdsMinor, allocatedMinor, unallocatedMinor, allocations: allocations.map((a) => ({ invoiceId: String(a.doc._id), invoiceName: String(a.doc.name), settleMinor: a.settleMinor })), date: isoDate },
       event: {
         type: "sales.payment.received",
         version: 1,
@@ -554,20 +704,15 @@ export const finReceiptRecord: CommandDefinition = {
       },
       lines,
       checks: [],
-      subject: { type: "finance.receipt", id: partyId, label: `Receipt from ${partyName} ₹${moneyFmt(netMinor).toLocaleString("en-IN")}` },
+      subject,
       amountMinor: netMinor,
       undoPlan: { undoClass: "U1", action: "reverse_entry" },
       async executePost({ tenantId, session }) {
-        for (const alloc of allocations) {
-          const inv = await Invoice.findOne({ _id: alloc.invoiceId, tenantId }).session(session ?? null);
-          if (inv) {
-            const nextRes = Math.max(0, Number(((inv.amountResidual ?? 0) - moneyFmt(alloc.settleMinor)).toFixed(2)));
-            inv.amountResidual = nextRes;
-            inv.paymentState = nextRes <= 0 ? "paid" : "partial";
-            await inv.save({ session: session ?? undefined });
-          }
-        }
-        return { docType: "finance.receipt", docId: allocations[0]?.invoiceId ?? partyId };
+        return {
+          docType: "finance.receipt",
+          docId: allocations[0] ? String(allocations[0].doc._id) : partyId,
+          allocations: await applyAllocations(tenantId, allocations, session),
+        };
       },
     };
   },

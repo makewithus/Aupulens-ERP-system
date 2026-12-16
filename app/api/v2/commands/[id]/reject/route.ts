@@ -12,7 +12,11 @@ export const POST = withApiRoute<{ id: string }>({}, async (req, ctx, { params }
     const run = await rejectCommandRun({
       runId: id,
       tenantId: ctx.tenantId,
-      actorId: ctx.userId,
+      actor: {
+        id: ctx.userId,
+        role: ctx.role,
+        permissions: Array.isArray(ctx.permissions) ? ctx.permissions.map(String) : [],
+      },
       reason: typeof body?.reason === "string" ? body.reason : undefined,
     });
     return NextResponse.json({ success: true, run });

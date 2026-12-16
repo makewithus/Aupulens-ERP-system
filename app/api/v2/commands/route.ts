@@ -18,15 +18,12 @@ export const GET = withApiRoute({}, async (req, ctx) => {
     ensureLaunchCommandsRegistered();
     await connectDB();
     const limit = Math.min(50, Math.max(1, Number(req.nextUrl.searchParams.get("limit") ?? 20)));
-    const runs = await CommandRun.find({ tenantId: ctx.tenantId })
+    const commands = commandsForActor({ id: ctx.userId, role: ctx.role, permissions: ctx.permissions });
+    const runs = await CommandRun.find({ tenantId: ctx.tenantId, "frame.commands.0.commandId": { $in: commands.map((c) => c.id) } })
       .sort({ createdAt: -1 })
       .limit(limit)
       .lean();
-    const catalog = commandsForActor({
-      id: ctx.userId,
-      role: ctx.role,
-      permissions: ctx.permissions,
-    }).map((c) => ({
+    const catalog = commands.map((c) => ({
       id: c.id,
       module: c.module,
       kind: c.kind,

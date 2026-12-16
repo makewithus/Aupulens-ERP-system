@@ -3,6 +3,7 @@ import { withApiRoute } from "@/lib/platform/access/routeGuard";
 import { answerFinanceStatementQuestion } from "@/lib/agents/statementQa";
 import { tryErpAssistant } from "@/lib/ai/erpAssistant";
 import type { StatementType } from "@/lib/accounting/statements/engine";
+import { hasCommandPermission } from "@/lib/commands/registry";
 import { trackEvent } from "@/lib/platform/telemetry";
 
 const STATEMENT_TYPES = new Set<StatementType>(["pl", "bs", "cf", "tb"]);
@@ -14,6 +15,9 @@ const STATEMENT_TYPES = new Set<StatementType>(["pl", "bs", "cf", "tb"]);
  */
 export const POST = withApiRoute({}, async (req, ctx) => {
   try {
+    if (!hasCommandPermission(ctx, "finance.read")) {
+      return NextResponse.json({ error: "Forbidden for your role", code: "PERMISSION_FORBIDDEN" }, { status: 403 });
+    }
     const body = await req.json().catch(() => ({}));
     const question = String(body?.question ?? body?.query ?? body?.message ?? "").trim();
     if (!question) {

@@ -1,6 +1,8 @@
 import mongoose from "mongoose";
 import CommandRun, { type ICommandRun } from "@/models/ai/CommandRun";
 import User from "@/models/auth/User";
+import Invoice from "@/models/finance/Invoice";
+import { PAYMENT_STATE, type PaymentState } from "@/lib/constants/statuses";
 import { postEvent, reverseEntry, type Actor } from "@/lib/accounting/postEvent";
 import { runFinancialTransaction } from "@/lib/accounting/financialTransaction";
 import { ensureDefaultPostingRules } from "@/lib/accounting/seedPostingRules";
@@ -8,10 +10,10 @@ import { appendAudit } from "@/lib/audit/chain";
 import { recordComplianceAudit } from "@/lib/compliance/audit";
 import { CommandError } from "./errors";
 import { ensureLaunchCommandsRegistered, loadMasterSnapshot } from "./commands";
-import { buildCommandPreview } from "./preview";
+import { buildCommandPreview, previewFields } from "./preview";
 import { assertRunNotExpired } from "./questions";
-import { getCommand, hasCommandPermission } from "./registry";
-import type { Resolution } from "./types";
+import { assertCanUseRun } from "./registry";
+import type { AllocationDelta, Resolution } from "./types";
 
 /**
  * PRD §70 / FTG §70 DAA-06 + U1/U4/U8:
@@ -38,7 +40,6 @@ export async function approveAndExecuteCommandRun(input: {
   tenantId: string;
   approver: { id: string; name?: string; role: string; permissions?: string[] };
   comment?: string;
-  edits?: Record<string, unknown>;
   /** For shadow testing without writing ledger entries */
   shadowOnly?: boolean;
 }): Promise<{ run: ICommandRun; entryIds: string[]; docId?: string; readOnlyAnswer?: unknown; shadowAgreement?: { ok: boolean } }> {
@@ -53,16 +54,8 @@ export async function approveAndExecuteCommandRun(input: {
   }
   assertRunNotExpired(run);
 
-  const cmdId = run.frame?.commands?.[0]?.commandId;
-  const def = cmdId ? getCommand(cmdId) : undefined;
-  if (!def) {
-    throw new CommandError("COMMAND_UNKNOWN", 404, `Unknown command "${cmdId ?? "none"}".`);
-  }
-
   // Permission enforcement under approving user
-  if (!hasCommandPermission({ role: input.approver.role, permissions: input.approver.permissions }, def.permission)) {
-    throw new CommandError("PERMISSION_FORBIDDEN", 403, `Missing permission "${def.permission}".`);
-  }
+  const def = assertCanUseRun(input.approver, run);
 
   if (run.state === "executed") {
     return {
@@ -76,7 +69,9 @@ export async function approveAndExecuteCommandRun(input: {
   }
 
   // GT-DA-06 / SEC-01 Separation of Duties: sensitive commands or reclassifications require a different approver than requester
-  const initiatorId = run.initiator?.userId ? String(run.initiator.userId) : undefined;
+  // Whoever last set the values is the maker, so an editor cannot approve their own edit.
+  const maker = run.preparedBy ?? run.initiator?.userId;
+  const initiatorId = maker ? String(maker) : undefined;
   if (
     def.kind === "write" &&
     (def.sensitivity === "sensitive" || def.id === "fin.journal.reclass" || run.initiator?.kind === "agent") &&
@@ -97,7 +92,6 @@ export async function approveAndExecuteCommandRun(input: {
     runDocId: `command:${String(run._id)}:${run.step ?? 1}`,
     confidence: run.confidence ?? 0.9,
     screenContext: run.input?.screenContext,
-    edits: input.edits,
   });
 
   if (def.kind === "read") {
@@ -123,9 +117,13 @@ export async function approveAndExecuteCommandRun(input: {
     });
   }
 
-  // AC-DA-03 / GT-DA-12: Stale Preview Guard (skip only if user explicitly submitted edits with approve)
+  // AC-DA-03 / GT-DA-12: Stale Preview Guard. The refreshed preview is stored, so it can be reviewed and approved next.
   const expectedHash = run.preview?.hash;
-  if (!input.edits && expectedHash && freshPreview.hash !== expectedHash) {
+  if (freshPreview.draftResult.questions?.length || (expectedHash && freshPreview.hash !== expectedHash)) {
+    await CommandRun.updateOne(
+      { _id: run._id, tenantId: input.tenantId, state: "proposed", "preview.hash": expectedHash ?? null },
+      { $set: previewFields(freshPreview, run._id) },
+    );
     throw new CommandError(
       "PREVIEW_STALE",
       409,
@@ -135,6 +133,7 @@ export async function approveAndExecuteCommandRun(input: {
         freshHash: freshPreview.hash,
         updatedReadback: freshPreview.readback,
         updatedLines: freshPreview.lines,
+        questions: freshPreview.draftResult.questions ?? [],
       },
     );
   }
@@ -153,7 +152,7 @@ export async function approveAndExecuteCommandRun(input: {
 
   // Atomically claim the proposed run -> executing
   const claimed = await CommandRun.findOneAndUpdate(
-    { _id: run._id, tenantId: input.tenantId, state: "proposed" },
+    { _id: run._id, tenantId: input.tenantId, state: "proposed", "preview.hash": expectedHash ?? null },
     {
       $set: {
         state: "executing",
@@ -162,7 +161,7 @@ export async function approveAndExecuteCommandRun(input: {
           decidedBy: mongoose.isValidObjectId(input.approver.id) ? new mongoose.Types.ObjectId(input.approver.id) : undefined,
           decidedAt: new Date(),
           reason: input.comment,
-          ...(input.edits ? { edits: input.edits } : {}),
+          ...(run.decision?.edits ? { edits: run.decision.edits } : {}),
         },
       },
     },
@@ -176,6 +175,7 @@ export async function approveAndExecuteCommandRun(input: {
   const entryIds: mongoose.Types.ObjectId[] = [];
   let docType: string = def.id;
   let docId: string = String(claimed._id);
+  let allocations: AllocationDelta[] | undefined;
 
   try {
     await ensureDefaultPostingRules();
@@ -197,6 +197,7 @@ export async function approveAndExecuteCommandRun(input: {
 
     await runFinancialTransaction(async (tx) => {
       const session = tx?.session ?? null;
+      entryIds.length = 0; // the transaction may rerun this callback
 
       if (freshPreview.draftResult.event) {
         const postRes = await postEvent(
@@ -241,6 +242,7 @@ export async function approveAndExecuteCommandRun(input: {
         });
         docType = execOut.docType;
         docId = execOut.docId;
+        allocations = execOut.allocations;
         if (execOut.entryIds?.length) {
           entryIds.push(...execOut.entryIds);
         }
@@ -270,7 +272,7 @@ export async function approveAndExecuteCommandRun(input: {
       summary: freshPreview.draftResult.subject,
     };
     claimed.readback = freshPreview.readback;
-    claimed.result = { docType, docId, entryIds };
+    claimed.result = { docType, docId, entryIds, ...(allocations?.length ? { allocations } : {}) };
     claimed.undo = { undoClass: def.undoClass };
     await claimed.save();
 
@@ -283,7 +285,7 @@ export async function approveAndExecuteCommandRun(input: {
     const code = err instanceof CommandError ? err.code : "EXECUTION_FAILED";
     const msg = err instanceof Error ? err.message : String(err);
     // Revert back to proposed if blocked cleanly by period lock/SoD, else failed
-    const revertState = code === "PERIOD_LOCKED" || code === "PERIOD_SOFT_CLOSED" || code === "SOD_VIOLATION" ? "proposed" : "failed";
+    const revertState = code === "PREVIEW_STALE" || code === "PERIOD_LOCKED" || code === "PERIOD_SOFT_CLOSED" || code === "SOD_VIOLATION" ? "proposed" : "failed";
     await CommandRun.updateOne(
       { _id: claimed._id, tenantId: input.tenantId },
       { $set: { state: revertState, "result.error": msg } },
@@ -295,26 +297,45 @@ export async function approveAndExecuteCommandRun(input: {
 export async function rejectCommandRun(input: {
   runId: string;
   tenantId: string;
-  actorId: string;
+  actor: { id: string; role: string; permissions?: string[] };
   reason?: string;
 }): Promise<ICommandRun> {
+  ensureLaunchCommandsRegistered();
   if (!mongoose.isValidObjectId(input.runId)) {
     throw new CommandError("INVALID_RUN_ID", 400, "Invalid command run ID.");
   }
   const run = await CommandRun.findOne({ _id: input.runId, tenantId: input.tenantId });
   if (!run) throw new CommandError("COMMAND_RUN_NOT_FOUND", 404, "Command run not found.");
+  assertCanUseRun(input.actor, run);
   if (run.state !== "asking" && run.state !== "proposed") {
     throw new CommandError("INVALID_STATE", 409, `Cannot reject command run in state "${run.state}".`);
   }
   run.state = "rejected";
   run.decision = {
     outcome: "rejected",
-    decidedBy: mongoose.isValidObjectId(input.actorId) ? new mongoose.Types.ObjectId(input.actorId) : undefined,
+    decidedBy: mongoose.isValidObjectId(input.actor.id) ? new mongoose.Types.ObjectId(input.actor.id) : undefined,
     decidedAt: new Date(),
     reason: input.reason ?? "Rejected by user",
   };
   await run.save();
   return run;
+}
+
+/** F32: gives each settled document its balance back in the same transaction as the reversal, keeping payments made since. */
+async function restoreAllocations(tenantId: string, allocations: AllocationDelta[], session: mongoose.ClientSession | null) {
+  for (const a of allocations) {
+    const doc = await Invoice.findOne({ _id: a.invoiceId, tenantId }).session(session);
+    const residual = doc ? Math.round(Number(doc.amountResidual ?? 0) * 100) + a.settleMinor : 0;
+    const total = doc ? Math.round(Number(doc.amountTotal ?? 0) * 100) : 0;
+    if (!doc || residual > total) {
+      throw new CommandError("UNDO_CONFLICT", 409, "The settled document changed since this payment, so it cannot be undone here. Post a correction instead.");
+    }
+    doc.amountResidual = Number((residual / 100).toFixed(2));
+    doc.paymentState = (
+      residual === a.residualBeforeMinor ? a.paymentStateBefore : residual === total ? PAYMENT_STATE.NOT_PAID : PAYMENT_STATE.PARTIAL
+    ) as PaymentState;
+    await doc.save({ session: session ?? undefined });
+  }
 }
 
 export async function undoCommandRun(input: {
@@ -333,6 +354,7 @@ export async function undoCommandRun(input: {
 
   const run = await CommandRun.findOne({ _id: input.runId, tenantId: input.tenantId });
   if (!run) throw new CommandError("COMMAND_RUN_NOT_FOUND", 404, "Command run not found.");
+  const def = assertCanUseRun(input.actor, run);
   if (run.state === "undone") {
     return { run, reversalEntryIds: (run.undo?.reversalEntryIds ?? []).map(String) };
   }
@@ -340,9 +362,7 @@ export async function undoCommandRun(input: {
     throw new CommandError("INVALID_STATE", 409, `Only executed commands can be undone (current state: "${run.state}").`);
   }
 
-  const cmdId = run.frame?.commands?.[0]?.commandId;
-  const def = cmdId ? getCommand(cmdId) : undefined;
-  const undoClass = run.undo?.undoClass ?? def?.undoClass ?? "U1";
+  const undoClass = run.undo?.undoClass ?? def.undoClass;
 
   if (undoClass === "U8") {
     throw new CommandError("NOT_UNDOABLE", 422, "Read-only commands have no side effects to undo.");
@@ -350,7 +370,7 @@ export async function undoCommandRun(input: {
 
   const reversalEntryIds: mongoose.Types.ObjectId[] = [];
 
-  if (undoClass === "U4" && def?.id === "admin.access.grant") {
+  if (undoClass === "U4" && def.id === "admin.access.grant") {
     const draft = (run.draft ?? {}) as { userId?: string; previousPermissions?: string[]; grantPermission?: string };
     if (!draft.userId) throw new CommandError("UNDO_UNAVAILABLE", 422, "Missing user target for permission rollback.");
     const uDoc = await User.findOne({ _id: draft.userId, tenantId: input.tenantId });
@@ -383,6 +403,7 @@ export async function undoCommandRun(input: {
     };
     await runFinancialTransaction(async (tx) => {
       const session = tx?.session ?? null;
+      reversalEntryIds.length = 0; // the transaction may rerun this callback
       for (const eid of entryIds) {
         const rev = await reverseEntry({ tenantId: input.tenantId, actor, session }, eid, `Undo: ${input.reason.trim()}`);
         if ("code" in rev) {
@@ -390,11 +411,12 @@ export async function undoCommandRun(input: {
         }
         reversalEntryIds.push(rev.entryId);
       }
+      await restoreAllocations(input.tenantId, run.result?.allocations ?? [], session);
       await appendAudit({
         tenantId: input.tenantId,
         objectType: "command.run",
         objectId: run._id as mongoose.Types.ObjectId,
-        docNumber: cmdId,
+        docNumber: def.id,
         action: "command.undo",
         fromState: "executed",
         toState: "undone",

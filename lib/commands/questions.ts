@@ -130,42 +130,30 @@ export async function applyCommandAnswers(input: {
     if (item?.slot) currentMap[item.slot] = item;
   }
 
-  const reResolveSlots: Array<{ name: string; text: string | null }> = [];
+  const reResolveSlots: Array<{ name: string; text: string | null; targetId?: string }> = [];
   const slotSpecMap = new Map(def.slots.map((s) => [s.name, s]));
+
+  // A settlement choice was made for one amount and party; a new amount or party needs a new choice.
+  if ((input.answers.amount || input.answers.party) && !input.answers.settlement) delete currentMap.settlement;
 
   for (const [slotName, ans] of Object.entries(input.answers)) {
     const spec = slotSpecMap.get(slotName);
-    if (!spec) continue;
+    if (!spec || !ans || typeof ans !== "object") continue;
 
-    const prior = currentMap[slotName];
     if (ans.targetId) {
-      // Explicit candidate selection from `pick` question
-      const candMatch = prior?.candidates?.find((c) => c.id === ans.targetId);
-      const chosenLabel = ans.label ?? candMatch?.label ?? ans.text ?? ans.targetId;
-      currentMap[slotName] = {
-        slot: slotName,
-        type: spec.type,
-        status: "resolved",
-        rawText: prior?.rawText ?? chosenLabel,
-        targetId: ans.targetId,
-        value: ans.targetId,
-        label: chosenLabel,
-        score: 1,
-        rung: "exact",
-      };
-
-      if (ans.rememberAlias && prior?.rawText && (spec.type === "party" || spec.type === "account" || spec.type === "bank_account")) {
-        await confirmResolverAlias({
-          tenantId: input.run.tenantId,
-          slotType: spec.type,
-          alias: prior.rawText,
-          targetId: ans.targetId,
-          targetLabel: chosenLabel,
-          confirmedBy: input.actorId,
-        });
+      const targetId = String(ans.targetId);
+      if (spec.type === "party" || spec.type === "account" || spec.type === "bank_account") {
+        reResolveSlots.push({ name: slotName, text: currentMap[slotName]?.rawText ?? null, targetId });
+        continue;
       }
+      // Other slots may only take an option that was offered for this run.
+      const asked = (input.run.questions as unknown as Question[]).find((q) => q.slot === slotName);
+      const option = asked?.options?.find((o) => o.id === targetId);
+      currentMap[slotName] = option
+        ? { slot: slotName, type: spec.type, status: "resolved", rawText: option.label, value: option.id, label: option.label, score: 1, rung: "exact" }
+        : { slot: slotName, type: spec.type, status: "invalid", errorCode: "INVALID_CHOICE", errorDetail: `That choice was not offered for "${slotName}".` };
     } else if (ans.text !== undefined) {
-      reResolveSlots.push({ name: slotName, text: ans.text });
+      reResolveSlots.push({ name: slotName, text: String(ans.text) });
     }
   }
 
@@ -180,7 +168,18 @@ export async function applyCommandAnswers(input: {
       screenContext: input.run.input?.screenContext,
     });
     for (const [k, v] of Object.entries(refreshed)) {
+      const alias = currentMap[k]?.rawText;
       currentMap[k] = v;
+      if (input.answers[k]?.targetId && input.answers[k]?.rememberAlias && alias && v.status === "resolved" && v.targetId) {
+        await confirmResolverAlias({
+          tenantId: input.run.tenantId,
+          slotType: v.type,
+          alias,
+          targetId: v.targetId,
+          targetLabel: v.label,
+          confirmedBy: input.actorId,
+        });
+      }
     }
   }
 

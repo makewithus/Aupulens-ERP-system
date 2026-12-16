@@ -2,7 +2,7 @@ import mongoose from "mongoose";
 import CommandRun, { type CommandChannel, type ICommandRun } from "@/models/ai/CommandRun";
 import { CommandError } from "./errors";
 import { ensureLaunchCommandsRegistered, loadMasterSnapshot } from "./commands";
-import { buildCommandPreview } from "./preview";
+import { buildCommandPreview, previewFields } from "./preview";
 import { approveAndExecuteCommandRun } from "./execute";
 import {
   ASKING_TTL_MS,
@@ -11,7 +11,7 @@ import {
   buildClarifyingQuestions,
   type AnswerSlotInput,
 } from "./questions";
-import { getCommand } from "./registry";
+import { assertCanUseRun, getCommand } from "./registry";
 import { scoreCommand, understandCommand } from "./understand";
 import { resolveCommandSlots } from "@/lib/resolvers/entityResolvers";
 import type { Resolution } from "./types";
@@ -171,35 +171,11 @@ export async function createCommandRun(input: {
     contractBreaches: understood.contractBreaches,
     agreement: understood.agreement,
     resolutions: Object.values(resolutions),
-    questions: [],
     confidence,
-    draft: built.draftResult.draft,
-    event: built.draftResult.event
-      ? {
-          type: built.draftResult.event.type,
-          version: built.draftResult.event.version ?? 1,
-          docId: `command:${String(runId)}:1`,
-          docNumber: built.draftResult.event.docNumber,
-          occurredAt: built.draftResult.event.occurredAt,
-          module: built.draftResult.event.module ?? "finance",
-          payload: built.draftResult.event.payload,
-        }
-      : undefined,
-    preview: {
-      hash: built.hash,
-      lines: built.lines as unknown as Array<Record<string, unknown>>,
-      checks: built.checks as unknown as Array<Record<string, unknown>>,
-      summary: {
-        ...built.draftResult.subject,
-        ...(built.blockingError ? { blockingCode: built.blockingError.code } : {}),
-      },
-    },
-    readback: built.readback,
-    state: "proposed",
-    expiresAt: new Date(Date.now() + PROPOSED_TTL_MS),
+    ...previewFields(built, runId),
   });
 
-  return { run, outcome: "proposed" };
+  return { run, outcome: run.state as "asking" | "proposed" };
 }
 
 export async function answerCommandRunAndPreview(input: {
@@ -207,6 +183,8 @@ export async function answerCommandRunAndPreview(input: {
   tenantId: string;
   answers: Record<string, AnswerSlotInput>;
   actor: CommandActorInput;
+  /** Recorded on the run when the answers are an approver's edits. */
+  decision?: ICommandRun["decision"];
 }): Promise<{ run: ICommandRun; outcome: "asking" | "proposed" | "executed"; readOnlyAnswer?: unknown }> {
   ensureLaunchCommandsRegistered();
   if (!mongoose.isValidObjectId(input.runId)) {
@@ -214,6 +192,7 @@ export async function answerCommandRunAndPreview(input: {
   }
   const run = await CommandRun.findOne({ _id: input.runId, tenantId: input.tenantId });
   if (!run) throw new CommandError("COMMAND_RUN_NOT_FOUND", 404, "Command run not found.");
+  const def = assertCanUseRun(input.actor, run);
 
   const answered = await applyCommandAnswers({ run, answers: input.answers, actorId: input.actor.id });
   if (answered.blockingErrors.length > 0) {
@@ -221,8 +200,7 @@ export async function answerCommandRunAndPreview(input: {
     throw new CommandError(primary.code, 422, primary.message, { blockingErrors: answered.blockingErrors });
   }
 
-  const cmdId = run.frame.commands[0].commandId;
-  const def = getCommand(cmdId)!;
+  const cmdId = def.id;
   const confidence = scoreCommand({
     frameSource: run.frameSource,
     contractBreaches: run.contractBreaches ?? 0,
@@ -230,14 +208,27 @@ export async function answerCommandRunAndPreview(input: {
     commandId: cmdId,
   });
 
-  run.resolutions = Object.values(answered.resolutions) as unknown as Array<Record<string, unknown>>;
-  run.questions = answered.questions as unknown as Array<Record<string, unknown>>;
-  run.confidence = confidence;
+  // Only the state these answers were read against may change, so an approval that already started wins.
+  const save = async (fields: Record<string, unknown>) => {
+    const saved = await CommandRun.findOneAndUpdate(
+      { _id: run._id, tenantId: input.tenantId, state: run.state, "preview.hash": run.preview?.hash ?? null },
+      {
+        $set: {
+          resolutions: Object.values(answered.resolutions),
+          confidence,
+          ...(mongoose.isValidObjectId(input.actor.id) ? { preparedBy: new mongoose.Types.ObjectId(input.actor.id) } : {}),
+          ...(input.decision ? { decision: input.decision } : {}),
+          ...fields,
+        },
+      },
+      { new: true },
+    );
+    if (!saved) throw new CommandError("ALREADY_CLAIMED", 409, "Command run was changed or decided by someone else. Reload it.");
+    return saved;
+  };
 
   if (!answered.allRequiredResolved) {
-    run.state = "asking";
-    await run.save();
-    return { run, outcome: "asking" };
+    return { run: await save({ state: "asking", questions: answered.questions }), outcome: "asking" };
   }
 
   const snap = await loadMasterSnapshot(input.tenantId, input.actor);
@@ -251,39 +242,29 @@ export async function answerCommandRunAndPreview(input: {
     screenContext: run.input?.screenContext,
   });
 
-  run.draft = built.draftResult.draft;
-  run.event = built.draftResult.event
-    ? {
-        type: built.draftResult.event.type,
-        version: built.draftResult.event.version ?? 1,
-        docId: `command:${String(run._id)}:1`,
-        docNumber: built.draftResult.event.docNumber,
-        occurredAt: built.draftResult.event.occurredAt,
-        module: built.draftResult.event.module ?? "finance",
-        payload: built.draftResult.event.payload,
-      }
-    : undefined;
-  run.preview = {
-    hash: built.hash,
-    lines: built.lines as unknown as Array<Record<string, unknown>>,
-    checks: built.checks as unknown as Array<Record<string, unknown>>,
-    summary: {
-      ...built.draftResult.subject,
-      ...(built.blockingError ? { blockingCode: built.blockingError.code } : {}),
-    },
-  };
-  run.readback = built.readback;
-
   if (def.kind === "read") {
-    run.state = "executed";
-    await run.save();
-    return { run, outcome: "executed", readOnlyAnswer: built.draftResult.readOnlyAnswer };
+    const saved = await save({ ...previewFields(built, run._id), state: "executed" });
+    return { run: saved, outcome: "executed", readOnlyAnswer: built.draftResult.readOnlyAnswer };
   }
 
-  run.state = "proposed";
-  run.expiresAt = new Date(Date.now() + PROPOSED_TTL_MS);
-  await run.save();
-  return { run, outcome: "proposed" };
+  const saved = await save(previewFields(built, run._id));
+  return { run: saved, outcome: saved.state as "asking" | "proposed" };
+}
+
+/** An approver's edit in answer form: a record id picks a record, a number is paise, text is resolved again. */
+function editsToAnswers(commandId: string, edits: Record<string, unknown>): Record<string, AnswerSlotInput> {
+  const slots = new Map((getCommand(commandId)?.slots ?? []).map((s) => [s.name, s]));
+  const out: Record<string, AnswerSlotInput> = {};
+  for (const [name, value] of Object.entries(edits)) {
+    const spec = slots.get(name);
+    if (!spec) throw new CommandError("INVALID_EDIT", 422, `"${name}" cannot be edited on this command.`);
+    if (value && typeof value === "object") out[name] = value as AnswerSlotInput;
+    else if (typeof value === "number" && spec.type === "money") out[name] = { text: (value / 100).toFixed(2) };
+    else if (typeof value === "string" && ["party", "account", "bank_account"].includes(spec.type) && mongoose.isValidObjectId(value)) out[name] = { targetId: value };
+    else if (typeof value === "string" || typeof value === "number") out[name] = { text: String(value) };
+    else throw new CommandError("INVALID_EDIT", 422, `The value for "${name}" is not valid.`);
+  }
+  return out;
 }
 
 export async function executeApprovedCommandRun(input: {
@@ -293,6 +274,31 @@ export async function executeApprovedCommandRun(input: {
   comment?: string;
   edits?: Record<string, unknown>;
 }) {
-  return approveAndExecuteCommandRun(input);
+  const { edits, ...approval } = input;
+  if (!edits || Object.keys(edits).length === 0) return approveAndExecuteCommandRun(approval);
+
+  // F34: an edit never posts. It rebuilds the preview and waits for a fresh approval.
+  ensureLaunchCommandsRegistered();
+  if (!mongoose.isValidObjectId(input.runId)) throw new CommandError("INVALID_RUN_ID", 400, "Invalid command run ID.");
+  const run = await CommandRun.findOne({ _id: input.runId, tenantId: input.tenantId });
+  if (!run) throw new CommandError("COMMAND_RUN_NOT_FOUND", 404, "Command run not found.");
+  const def = assertCanUseRun(input.approver, run);
+  if (run.state !== "proposed") {
+    throw new CommandError("INVALID_STATE", 409, `Command run is in state "${run.state}" and cannot be edited.`);
+  }
+  const res = await answerCommandRunAndPreview({
+    runId: input.runId,
+    tenantId: input.tenantId,
+    answers: editsToAnswers(def.id, edits),
+    actor: input.approver,
+    decision: {
+      outcome: "edited",
+      ...(mongoose.isValidObjectId(input.approver.id) ? { decidedBy: new mongoose.Types.ObjectId(input.approver.id) } : {}),
+      decidedAt: new Date(),
+      reason: input.comment,
+      edits,
+    },
+  });
+  return { ...res, entryIds: [] as string[] };
 }
 

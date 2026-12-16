@@ -1,7 +1,7 @@
-import mongoose from "mongoose";
 import { preview as previewPostingEvent, type Actor } from "@/lib/accounting/postEvent";
 import { ensureDefaultPostingRules } from "@/lib/accounting/seedPostingRules";
 import { CommandError } from "./errors";
+import { ASKING_TTL_MS, PROPOSED_TTL_MS } from "./questions";
 import { getCommand } from "./registry";
 import { ensureLaunchCommandsRegistered } from "./commands";
 import { buildCodeReadback, canonicalPreviewHash } from "./readback";
@@ -38,7 +38,6 @@ export async function buildCommandPreview(input: {
   runDocId: string;
   confidence: number;
   screenContext?: Record<string, unknown>;
-  edits?: Record<string, unknown>;
 }): Promise<BuiltCommandPreview> {
   ensureLaunchCommandsRegistered();
   const def = getCommand(input.commandId);
@@ -46,25 +45,11 @@ export async function buildCommandPreview(input: {
     throw new CommandError("COMMAND_UNKNOWN", 404, `Unknown command "${input.commandId}".`);
   }
 
-  // Apply explicit pre-approval edits onto a copy of resolved slots when provided
-  const resolutions = { ...input.resolutions };
-  if (input.edits) {
-    for (const [k, v] of Object.entries(input.edits)) {
-      if (v !== undefined && resolutions[k]) {
-        resolutions[k] = {
-          ...resolutions[k],
-          value: v,
-          ...(typeof v === "string" && mongoose.isValidObjectId(v) ? { targetId: v } : {}),
-        };
-      }
-    }
-  }
-
   const resolvedCmd: ResolvedCommand = {
     commandId: def.id,
     tenantId: input.tenantId,
-    resolutions,
-    slots: resolutions,
+    resolutions: input.resolutions,
+    slots: input.resolutions,
     screenContext: input.screenContext,
     confidence: input.confidence,
   };
@@ -157,5 +142,35 @@ export async function buildCommandPreview(input: {
     hash,
     readback,
     blockingError,
+  };
+}
+
+/** The run fields a freshly built preview sets. A builder question sends the run back to the person, with nothing to approve. */
+export function previewFields(built: BuiltCommandPreview, runId: unknown) {
+  const { draft, event, questions, subject } = built.draftResult;
+  const asking = Boolean(questions?.length);
+  return {
+    state: asking ? ("asking" as const) : ("proposed" as const),
+    questions: (questions ?? []) as unknown as Array<Record<string, unknown>>,
+    draft,
+    event: (event
+      ? {
+          type: event.type,
+          version: event.version ?? 1,
+          docId: `command:${String(runId)}:1`,
+          docNumber: event.docNumber,
+          occurredAt: event.occurredAt,
+          module: event.module ?? "finance",
+          payload: event.payload,
+        }
+      : null) as unknown as Record<string, unknown>,
+    preview: {
+      hash: built.hash,
+      lines: built.lines as unknown as Array<Record<string, unknown>>,
+      checks: built.checks as unknown as Array<Record<string, unknown>>,
+      summary: { ...subject, ...(built.blockingError ? { blockingCode: built.blockingError.code } : {}) },
+    },
+    readback: built.readback,
+    expiresAt: new Date(Date.now() + (asking ? ASKING_TTL_MS : PROPOSED_TTL_MS)),
   };
 }

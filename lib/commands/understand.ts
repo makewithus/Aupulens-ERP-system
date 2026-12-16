@@ -209,7 +209,8 @@ export function parseWithGrammar(rawText: string, actor: ActorScope): IntentFram
     if (amtMatch?.[0]) {
       const { main: rest, dateText } = stripOptionalDateClause(text, cleanTrailPunct(receiptMatch[2]));
       const bankSplit = rest.match(/^(.+?)\s+(?:into|to|in|via)\s+(.+)$/i);
-      const taxMatch = text.match(/\b((?:tds|gst)\b[^,.]*)/i);
+      // A TDS phrase wins over a GST one ("incl GST 18%, less TDS 10%"), and "10% TDS" / "no TDS" keep their leading words.
+      const taxMatch = text.match(/((?:\d+(?:\.\d+)?\s*%\s*|\b(?:no|without)\s+)?\btds\b(?:\s*(?:@|at|of|:)?\s*\d+(?:\.\d+)?\s*%)?)/i) ?? text.match(/\b(gst\b[^,.]*)/i);
       return {
         commands: [
           {

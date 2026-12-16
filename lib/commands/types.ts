@@ -116,6 +116,14 @@ export interface ResolvedCommand {
   confidence: number;
 }
 
+/** What a settlement changed on one bill/invoice, kept on the run so Undo can put it back (F32). */
+export interface AllocationDelta {
+  invoiceId: string;
+  settleMinor: number;
+  residualBeforeMinor: number;
+  paymentStateBefore: string;
+}
+
 export interface DraftPreviewLine {
   accountId: string;
   accountCode?: string;
@@ -149,6 +157,8 @@ export interface DraftResult {
   };
   lines?: DraftPreviewLine[];
   checks?: CommandCheck[];
+  /** Set when the builder cannot decide from master data: nothing is drafted until a person answers (DEC-DA-03). */
+  questions?: Question[];
   subject: { type: string; id: string; label: string };
   amountMinor?: number;
   undoPlan?: {
@@ -169,6 +179,7 @@ export interface DraftResult {
     docType: string;
     docId: string;
     entryIds?: mongoose.Types.ObjectId[];
+    allocations?: AllocationDelta[];
     summary?: Record<string, unknown>;
   }>;
 }

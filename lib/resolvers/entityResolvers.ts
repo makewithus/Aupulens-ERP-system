@@ -203,17 +203,39 @@ export async function confirmResolverAlias(input: {
   return { saved: true };
 }
 
+/** A picked id counts only when it is one of the records this slot may hold (F35). */
+function resolveChoice(
+  slot: string,
+  type: SlotSpec["type"],
+  raw: string,
+  targetId: string,
+  allowed: Array<{ id: string; label: string }>,
+): Resolution {
+  const hit = allowed.find((c) => c.id === targetId);
+  if (!hit) {
+    return {
+      slot,
+      type,
+      status: "invalid",
+      rawText: raw || null,
+      errorCode: "INVALID_CHOICE",
+      errorDetail: `That choice is not a valid ${type.replace("_", " ")} for "${slot}".`,
+    };
+  }
+  return { slot, type, status: "resolved", rawText: raw || hit.label, targetId: hit.id, value: hit.id, label: hit.label, score: 1, rung: "identifier" };
+}
+
 export async function resolveParty(
   tenantId: string,
   rawQuery: string | null | undefined,
-  opts?: { slot?: string; partyRole?: string; screenContext?: Record<string, unknown> },
+  opts?: { slot?: string; partyRole?: string; screenContext?: Record<string, unknown>; targetId?: string },
 ): Promise<Resolution> {
   const slot = opts?.slot ?? "party";
   const raw = typeof rawQuery === "string" ? rawQuery.trim() : "";
 
   // Rung 1: Context pronoun or empty with active screen party
   const isContextPronoun = /^(?:them|this\s+party|same\s+(?:vendor|customer|party)|that\s+(?:vendor|customer))$/i.test(raw);
-  if ((!raw || isContextPronoun) && opts?.screenContext?.partyId && mongoose.isValidObjectId(String(opts.screenContext.partyId))) {
+  if (!opts?.targetId && (!raw || isContextPronoun) && opts?.screenContext?.partyId && mongoose.isValidObjectId(String(opts.screenContext.partyId))) {
     const p = await Party.findOne({ _id: opts.screenContext.partyId, tenantId, mergedInto: { $exists: false } })
       .select("_id displayName legalName")
       .lean<{ _id: unknown; displayName?: string; legalName?: string } | null>();
@@ -232,7 +254,7 @@ export async function resolveParty(
     }
   }
 
-  if (!raw) {
+  if (!raw && !opts?.targetId) {
     return { slot, type: "party", status: "missing", rawText: null };
   }
 
@@ -267,6 +289,10 @@ export async function resolveParty(
   }
 
   const labelOf = (p: { displayName?: string; legalName?: string }) => String(p.displayName || p.legalName || "Party");
+
+  if (opts?.targetId) {
+    return resolveChoice(slot, "party", raw, opts.targetId, candidateParties.map((p) => ({ id: String(p._id), label: labelOf(p) })));
+  }
 
   // Rung 2: Identifier (GSTIN exact match)
   const upperRaw = raw.toUpperCase().replace(/\s+/g, "");
@@ -386,17 +412,21 @@ export async function resolveAccount(
     bankOnly?: boolean;
     disallowControl?: boolean;
     screenContext?: Record<string, unknown>;
+    targetId?: string;
   },
 ): Promise<Resolution> {
   const slot = opts?.slot ?? (opts?.bankOnly ? "bank" : "account");
   const slotType = opts?.bankOnly ? "bank_account" : "account";
   const raw = typeof rawQuery === "string" ? rawQuery.trim() : "";
 
-  if (!raw && opts?.screenContext?.accountId && mongoose.isValidObjectId(String(opts.screenContext.accountId))) {
+  const isAllowed = (a: Record<string, any>) =>
+    (!opts?.bankOnly || isBankAccountDoc(a)) && (!opts?.disallowControl || !isControlAccountDoc(a));
+
+  if (!raw && !opts?.targetId && opts?.screenContext?.accountId && mongoose.isValidObjectId(String(opts.screenContext.accountId))) {
     const ctxAcc = await Account.findOne({ _id: opts.screenContext.accountId, tenantId })
-      .select("_id code accountCode name accountName accountClass isPosting controlRole")
+      .select("_id code accountCode name accountName accountClass isPosting controlRole account_type")
       .lean<Record<string, any> | null>();
-    if (ctxAcc) {
+    if (ctxAcc && isAllowed(ctxAcc)) {
       if (ctxAcc.isPosting === false || ctxAcc.accountClass === "group") {
         return {
           slot,
@@ -421,7 +451,7 @@ export async function resolveAccount(
     }
   }
 
-  if (!raw) {
+  if (!raw && !opts?.targetId) {
     return { slot, type: slotType, status: "missing", rawText: null };
   }
 
@@ -435,6 +465,11 @@ export async function resolveAccount(
 
   const labelOf = (a: Record<string, any>) => String(a.accountName || a.name || a.code || "Account");
   const normQuery = normalizeText(raw);
+
+  if (opts?.targetId) {
+    const choices = allAccounts.filter((a) => a.isPosting !== false && a.accountClass !== "group" && isAllowed(a));
+    return resolveChoice(slot, slotType, raw, opts.targetId, choices.map((a) => ({ id: String(a._id), label: labelOf(a) })));
+  }
 
   // Rung 2 & Exact Group Guard (GT-DA-04): Check direct code OR exact name against ALL accounts including headers!
   const directIdentifier = allAccounts.filter(
@@ -452,6 +487,16 @@ export async function resolveAccount(
         rawText: raw,
         errorCode: "ACCOUNT_IS_GROUP",
         errorDetail: `Account "${labelOf(a)}" (${a.code ?? ""}) is a group header and cannot accept postings.`,
+      };
+    }
+    if (!isAllowed(a)) {
+      return {
+        slot,
+        type: slotType,
+        status: "invalid",
+        rawText: raw,
+        errorCode: "ACCOUNT_NOT_ALLOWED",
+        errorDetail: `Account "${labelOf(a)}" (${a.code ?? ""}) cannot be used as the ${slotType.replace("_", " ")} here.`,
       };
     }
     return {
@@ -583,11 +628,12 @@ export async function resolveAccount(
 export async function resolveCommandSlots(input: {
   tenantId: string;
   slotSpecs: SlotSpec[];
-  extractedSlots: Array<{ name: string; text: string | null }>;
+  extractedSlots: Array<{ name: string; text: string | null; targetId?: string }>;
   screenContext?: Record<string, unknown>;
   now?: Date;
 }): Promise<Record<string, Resolution>> {
   const byName = new Map(input.extractedSlots.map((s) => [s.name, s.text]));
+  const targetByName = new Map(input.extractedSlots.map((s) => [s.name, s.targetId]));
   const out: Record<string, Resolution> = {};
 
   for (const spec of input.slotSpecs) {
@@ -654,6 +700,7 @@ export async function resolveCommandSlots(input: {
         slot: spec.name,
         partyRole: spec.filter?.partyRole,
         screenContext: input.screenContext,
+        targetId: targetByName.get(spec.name),
       });
       continue;
     }
@@ -664,6 +711,7 @@ export async function resolveCommandSlots(input: {
         bankOnly: spec.type === "bank_account" || spec.filter?.bankOnly,
         disallowControl: spec.filter?.disallowControl,
         screenContext: input.screenContext,
+        targetId: targetByName.get(spec.name),
       });
       continue;
     }

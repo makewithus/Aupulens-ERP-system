@@ -26,6 +26,9 @@ import { GET as cmdListGet, POST as cmdCreatePost } from "@/app/api/v2/commands/
 import { POST as cmdAnswerPost } from "@/app/api/v2/commands/[id]/answer/route";
 import { POST as cmdApprovePost } from "@/app/api/v2/commands/[id]/approve/route";
 import { POST as cmdUndoPost } from "@/app/api/v2/commands/[id]/undo/route";
+import { POST as cmdRejectPost } from "@/app/api/v2/commands/[id]/reject/route";
+import { GET as cmdOneGet } from "@/app/api/v2/commands/[id]/route";
+import { POST as agentsAskPost } from "@/app/api/v2/agents/ask/route";
 
 const runDb = process.env.QA_RUN_DB_TESTS === "1";
 const T = "t-daa-launch";
@@ -33,6 +36,7 @@ const oid = () => new mongoose.Types.ObjectId().toString();
 
 const FIN_CREATOR = { id: oid(), tenantId: T, role: "finance", name: "Arjun", email: "arjun@daa.test" };
 const FIN_APPROVER = { id: oid(), tenantId: T, role: "finance", name: "Meera", email: "meera@daa.test" };
+const SALES_USER = { id: oid(), tenantId: T, role: "sales", name: "Sana", email: "sana@daa.test" };
 const ADMIN_CREATOR = { id: oid(), tenantId: T, role: "admin", name: "Kavya", email: "kavya@daa.test" };
 const ADMIN_APPROVER = { id: oid(), tenantId: T, role: "admin", name: "Rohan", email: "rohan@daa.test" };
 
@@ -382,5 +386,201 @@ describe.skipIf(!runDb)("§70 DAA-05..06 Launch Commands End-to-End DB Suite (27
     const listBody = await listRes.json();
     expect(listBody.runs.length).toBeGreaterThanOrEqual(4);
     expect(iciciId).toBeTruthy();
+  });
+
+  // ── F30–F35 regressions ──────────────────────────────────────────
+  type Res = { status: number; body: any };
+  const say = async (user: any, text: string): Promise<Res> => {
+    vi.mocked(auth).mockResolvedValue({ user } as any);
+    const res = await cmdCreatePost(makeReq("/api/v2/commands", "POST", { text }));
+    return { status: res.status, body: await res.json() };
+  };
+  const act = async (handler: any, user: any, id: string, body: unknown = {}): Promise<Res> => {
+    vi.mocked(auth).mockResolvedValue({ user } as any);
+    const res = await handler(makeReq(`/api/v2/commands/${id}`, "POST", body), { params: Promise.resolve({ id }) });
+    return { status: res.status, body: await res.json() };
+  };
+  const openDoc = (name: string, partyId: string, total: number, residual: number, over: Record<string, unknown> = {}) =>
+    Invoice.create({
+      tenantId: T, name, partnerId: partyId, vendorId: partyId, invoiceDate: new Date("2026-10-01T00:00:00Z"), dueDate: new Date("2026-10-20T00:00:00Z"),
+      state: "posted", moveType: "in_invoice", currencyId: "INR", payableAccountId: apAccId,
+      invoiceLines: [{ productId: new mongoose.Types.ObjectId(), name: "x", quantity: 1, priceUnit: total, priceSubtotal: total, taxIds: [] }],
+      amountUntaxed: total, amountTax: 0, amountTotal: total, amountResidual: residual, paymentState: residual < total ? "partial" : "not_paid", ...over,
+    } as any);
+  const journalCount = () => JournalEntry.countDocuments({ tenantId: T });
+  const jeLines = async (id: string) =>
+    (await JournalEntry.findById(id).lean<any>()).lineIds.map((l: any) => [String(l.accountId), Number(l.debit ?? 0), Number(l.credit ?? 0)]);
+
+  it("F30: rent named with the rent bill open asks, then settles the bill (Dr creditors 54,000, Cr HDFC 54,000)", async () => {
+    const bill = await openDoc("RB-12", sharmaPropsId, 60000, 54000);
+    const asked = await say(FIN_CREATOR, "Paid ₹60,000 rent to Sharma Properties from HDFC on 2026-10-15");
+    expect(asked.body.outcome).toBe("asking");
+    const q = asked.body.run.questions[0];
+    expect(q.slot).toBe("settlement");
+    expect(q.options.map((o: any) => o.id)).toEqual([`settle:${bill._id}`, "settle:oldest", "settle:none"]);
+
+    const id = asked.body.run._id;
+    expect((await act(cmdAnswerPost, FIN_CREATOR, id, { answers: { settlement: { targetId: `settle:${oid()}` } } })).status).toBe(422);
+    const picked = await act(cmdAnswerPost, FIN_CREATOR, id, { answers: { settlement: { targetId: `settle:${bill._id}` } } });
+    expect(picked.body.outcome).toBe("proposed");
+    expect(picked.body.run.draft).toMatchObject({ mode: "bill_settlement", grossMinor: 5_400_000, tdsMinor: 0, netPaidMinor: 5_400_000 });
+
+    const done = await act(cmdApprovePost, FIN_APPROVER, id);
+    expect(done.status, JSON.stringify(done.body)).toBe(200);
+    expect(await jeLines(done.body.entryIds[0])).toEqual([[apAccId, 54000, 0], [hdfcId, 0, 54000]]);
+    expect(await Invoice.findById(bill._id).lean()).toMatchObject({ amountResidual: 0, paymentState: "paid" });
+  });
+
+  it("F30: an exact amount settles without a question even when a purpose is named; a new amount asks again", async () => {
+    await openDoc("RB-13", sharmaPropsId, 54000, 54000);
+    const exact = await say(FIN_CREATOR, "Paid ₹54,000 rent to Sharma Properties from HDFC on 2026-10-15");
+    expect(exact.body.run.draft.mode).toBe("bill_settlement");
+    const changed = await act(cmdAnswerPost, FIN_CREATOR, exact.body.run._id, { answers: { amount: { text: "₹20,000" } } });
+    expect(changed.body.outcome).toBe("asking");
+    const part = await act(cmdAnswerPost, FIN_CREATOR, exact.body.run._id, { answers: { settlement: { targetId: "settle:oldest" } } });
+    expect(part.body.run.draft.allocations[0].settleMinor).toBe(2_000_000);
+  });
+
+  it("F31: no second TDS when the bill already withheld it (by balance or by its journal); an unwithheld bill still deducts", async () => {
+    await PartyRole.updateMany({ tenantId: T, partyId: { $in: [sharmaPropsId, alphaVendorId] } }, { $set: { "tax.tdsSection": "194I" } });
+    const net = await openDoc("RB-14", sharmaPropsId, 60000, 54000);
+    const byBalance = await say(FIN_CREATOR, "Pay ₹54,000 to Sharma Properties from HDFC on 2026-10-15");
+    expect(byBalance.body.run.draft).toMatchObject({ tdsMinor: 0, netPaidMinor: 5_400_000 });
+    expect(byBalance.body.run.readback).toContain("already withheld on RB-14");
+
+    // TDS withheld on the bill's own journal, then part paid, so the balance alone does not show it.
+    const tds = await Account.findOne({ tenantId: T, accountClass: "tax_output", name: /TDS/i }).lean<any>();
+    const role = await AccountRole.findOne({ tenantId: T, role: "tds_payable" }).lean<any>();
+    const tdsId = role?.accountId ?? tds?._id;
+    expect(tdsId).toBeTruthy();
+    await Invoice.updateOne({ _id: net._id }, { $set: { amountResidual: 51000 } });
+    await JournalEntry.collection.insertOne({
+      tenantId: T, status: "posted", header: { name: "JE/RB-14", ref: "RB-14", date: new Date("2026-10-01"), journalType: "purchase" },
+      lineIds: [{ accountId: new mongoose.Types.ObjectId(String(tdsId)), debit: 0, credit: 6000 }],
+    } as any);
+    const byJournal = await say(FIN_CREATOR, "Pay ₹51,000 to Sharma Properties from HDFC on 2026-10-15");
+    expect(byJournal.body.run.draft).toMatchObject({ tdsMinor: 0, netPaidMinor: 5_100_000 });
+
+    await openDoc("RB-15", alphaVendorId, 60000, 60000);
+    const fresh = await say(FIN_CREATOR, "Pay ₹60,000 to Alpha Metals from HDFC on 2026-10-15");
+    expect(fresh.body.run.draft).toMatchObject({ mode: "bill_settlement", tdsMinor: 600_000, netPaidMinor: 5_400_000 });
+  });
+
+  it("F32: undo gives the bill and the invoice their balance and state back, and keeps a payment made since", async () => {
+    const bill = await openDoc("B-1", alphaVendorId, 30000, 30000);
+    const pay = await say(FIN_CREATOR, "Pay ₹30,000 to Alpha Metals from HDFC on 2026-10-15");
+    const paid = await act(cmdApprovePost, FIN_APPROVER, pay.body.run._id);
+    expect(paid.body.run.result.allocations).toMatchObject([{ invoiceId: String(bill._id), settleMinor: 3_000_000, residualBeforeMinor: 3_000_000, paymentStateBefore: "not_paid" }]);
+    expect((await act(cmdUndoPost, FIN_APPROVER, pay.body.run._id, { reason: "wrong vendor" })).status).toBe(200);
+    expect(await Invoice.findById(bill._id).lean()).toMatchObject({ amountResidual: 30000, paymentState: "not_paid" });
+
+    const inv = await openDoc("INV-1", customerAcmeId, 50000, 50000, { moveType: "out_invoice" });
+    const rcpt = await say(FIN_CREATOR, "Received ₹20,000 from Acme Traders into HDFC on 2026-10-15");
+    const chosen = await act(cmdAnswerPost, FIN_CREATOR, rcpt.body.run._id, { answers: { settlement: { targetId: `settle:${inv._id}` } } });
+    expect(chosen.body.run.draft).toMatchObject({ netMinor: 2_000_000, allocatedMinor: 2_000_000 });
+    expect((await act(cmdApprovePost, FIN_CREATOR, rcpt.body.run._id)).status).toBe(200);
+    expect(await Invoice.findById(inv._id).lean()).toMatchObject({ amountResidual: 30000, paymentState: "partial" });
+    await Invoice.updateOne({ _id: inv._id }, { $set: { amountResidual: 20000 } }); // another 10,000 arrived
+    expect((await act(cmdUndoPost, FIN_CREATOR, rcpt.body.run._id, { reason: "bounced" })).status).toBe(200);
+    expect(await Invoice.findById(inv._id).lean()).toMatchObject({ amountResidual: 40000, paymentState: "partial" });
+  });
+
+  it("F32: an undo that cannot restore the document rolls the reversal back too", async () => {
+    const bill = await openDoc("B-2", alphaVendorId, 30000, 30000);
+    const pay = await say(FIN_CREATOR, "Pay ₹30,000 to Alpha Metals from HDFC on 2026-10-15");
+    const paid = await act(cmdApprovePost, FIN_APPROVER, pay.body.run._id);
+    await Invoice.updateOne({ _id: bill._id }, { $set: { amountResidual: 5000 } });
+    const before = await journalCount();
+    const undo = await act(cmdUndoPost, FIN_APPROVER, pay.body.run._id, { reason: "x" });
+    expect([undo.status, undo.body.code]).toEqual([409, "UNDO_CONFLICT"]);
+    expect(await journalCount()).toBe(before);
+    expect((await JournalEntry.findById(paid.body.entryIds[0]).lean<any>()).isReversed).not.toBe(true);
+  });
+
+  it("F33: a sales user cannot list, open, answer, reject or undo finance runs, nor read statements", async () => {
+    await openDoc("B-3", alphaVendorId, 30000, 30000);
+    const pay = await say(FIN_CREATOR, "Pay ₹30,000 to Alpha Metals from HDFC on 2026-10-15");
+    const id = pay.body.run._id;
+    const listAs = async (user: any) => {
+      vi.mocked(auth).mockResolvedValue({ user } as any);
+      return (await (await cmdListGet(makeReq("/api/v2/commands"))).json()) as any;
+    };
+    const salesList = await listAs(SALES_USER);
+    expect(salesList.runs).toEqual([]);
+    expect(salesList.catalog.map((c: any) => c.id)).not.toContain("ask.statement");
+    expect((await listAs(FIN_CREATOR)).runs.map((r: any) => r._id)).toContain(id);
+
+    for (const handler of [cmdOneGet, cmdAnswerPost, cmdRejectPost]) {
+      expect((await act(handler, SALES_USER, id, { answers: {} })).status).toBe(403);
+    }
+    expect((await act(cmdApprovePost, FIN_APPROVER, id)).status).toBe(200);
+    const undo = await act(cmdUndoPost, SALES_USER, id, { reason: "x" });
+    expect([undo.status, undo.body.code]).toEqual([403, "PERMISSION_FORBIDDEN"]);
+    expect((await CommandRun.findById(id).lean())?.state).toBe("executed");
+
+    vi.mocked(auth).mockResolvedValue({ user: SALES_USER } as any);
+    expect((await agentsAskPost(makeReq("/api/v2/agents/ask", "POST", { question: "What is our net profit?" }))).status).toBe(403);
+    expect((await say(FIN_CREATOR, "What is our net profit?")).body.outcome).toBe("executed");
+  });
+
+  it("F34: an edit re-previews and never posts, the editor cannot approve it, and edits: {} does not skip PREVIEW_STALE", async () => {
+    const pay = await say(FIN_CREATOR, "Paid ₹10,000 rent to Alpha Metals from HDFC on 2026-10-15");
+    const id = pay.body.run._id;
+    const before = await journalCount();
+    const edited = await act(cmdApprovePost, FIN_APPROVER, id, { edits: { amount: 2_000_000 } });
+    expect([edited.status, edited.body.outcome, edited.body.run.state, edited.body.entryIds]).toEqual([200, "proposed", "proposed", []]);
+    expect(edited.body.run.draft.grossMinor).toBe(2_000_000);
+    expect(edited.body.run.preview.hash).not.toBe(pay.body.run.preview.hash);
+    expect(await journalCount()).toBe(before);
+    expect((await act(cmdApprovePost, FIN_APPROVER, id)).body.code).toBe("SOD_VIOLATION");
+    expect((await act(cmdApprovePost, FIN_APPROVER, id, { edits: { nonsense: 1 } })).body.code).toBe("INVALID_EDIT");
+    const ok = await act(cmdApprovePost, FIN_CREATOR, id);
+    expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+    expect((await jeLines(ok.body.entryIds[0])).at(-1)).toEqual([hdfcId, 0, 20000]);
+    expect((await CommandRun.findById(id).lean())?.decision?.edits).toEqual({ amount: 2_000_000 });
+
+    const bill = await openDoc("B-4", alphaVendorId, 30000, 30000);
+    const settle = await say(FIN_CREATOR, "Pay ₹30,000 rent to Alpha Metals from HDFC on 2026-10-15");
+    await Invoice.updateOne({ _id: bill._id }, { $set: { amountResidual: 0, paymentState: "paid" } });
+    const n = await journalCount();
+    const stale = await act(cmdApprovePost, FIN_APPROVER, settle.body.run._id, { edits: {} });
+    expect([stale.status, stale.body.code]).toEqual([409, "PREVIEW_STALE"]);
+    expect(await journalCount()).toBe(n);
+    // The refreshed preview is stored, so the run can be reviewed and approved instead of being stuck.
+    expect((await CommandRun.findById(settle.body.run._id).lean())?.draft?.mode).toBe("expense_payment");
+    expect((await act(cmdApprovePost, FIN_APPROVER, settle.body.run._id)).status).toBe(200);
+  });
+
+  it("F35: receipts take TDS only from a TDS phrase, on the gross settled; GST % is never TDS", async () => {
+    const receipt = async (tail: string) => {
+      const asked = await say(FIN_CREATOR, `Received ₹90,000 from Acme Traders into HDFC ${tail} on 2026-10-15`);
+      return act(cmdAnswerPost, FIN_CREATOR, asked.body.run._id, { answers: { bank: { targetId: hdfcId } } });
+    };
+    expect((await receipt("incl GST 18%")).body.run.draft).toMatchObject({ tdsMinor: 0, netMinor: 9_000_000, unallocatedMinor: 9_000_000 });
+    expect((await receipt("less TDS 10%")).body.run.draft).toMatchObject({ tdsMinor: 1_000_000, unallocatedMinor: 10_000_000 });
+    expect((await receipt("after 10% TDS")).body.run.draft.tdsMinor).toBe(1_000_000);
+    expect((await receipt("incl GST 18% less TDS 10%")).body.run.draft.tdsMinor).toBe(1_000_000);
+    expect((await receipt("with no TDS")).body.run.draft.tdsMinor).toBe(0);
+    const unknown = await receipt("after TDS");
+    expect([unknown.body.outcome, unknown.body.run.questions[0].slot]).toEqual(["asking", "tax"]);
+  });
+
+  it("F35: a payment with no purpose asks for the account, and picked ids go through the slot's own filters", async () => {
+    const pay = await say(FIN_CREATOR, "Paid ₹10,000 to Alpha Metals from HDFC on 2026-10-15");
+    expect([pay.body.outcome, pay.body.run.questions[0].slot]).toEqual(["asking", "account"]);
+    const id = pay.body.run._id;
+    for (const answers of [
+      { account: { targetId: apAccId } }, // control account
+      { bank: { targetId: rentAccId } }, // not a bank
+      { bank: { text: "619810" } }, // not a bank, typed by code
+      { party: { targetId: customerAcmeId } }, // a customer, not a vendor
+      { party: { targetId: oid() } }, // no such party
+    ]) {
+      const bad = await act(cmdAnswerPost, FIN_CREATOR, id, { answers });
+      expect(bad.status, JSON.stringify(answers)).toBe(422);
+    }
+    const good = await act(cmdAnswerPost, FIN_CREATOR, id, { answers: { account: { targetId: rentAccId, label: "Spoofed" } } });
+    expect(good.body.outcome).toBe("proposed");
+    expect(good.body.run.draft.expenseAccountName).toBe("Rent Expense");
   });
 });
