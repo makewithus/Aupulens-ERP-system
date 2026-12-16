@@ -303,7 +303,7 @@ async function postJournalHandler(args: PostJournalArgs) {
     voucherType: classified.body.voucherType,
     createdBy: args.createdBy,
     origin: /revenue/i.test(String(claimed.scheduleType)) ? "revenue_recognition" : "manual",
-  } as JournalPostingInput, null, { emitEvent: false, strictDraft: true, reviewSoftFlags: true });
+  } as JournalPostingInput, null, { emitEvent: false, strictDraft: true, reviewSoftFlags: true, isAgent: true });
 
   const period = claimed.periods.find((p) => p.periodKey === args.periodKey)!;
   if (isAwaitingReview(entry)) {

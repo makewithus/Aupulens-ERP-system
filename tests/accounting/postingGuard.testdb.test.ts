@@ -13,6 +13,7 @@ import TransactionLock from "@/models/finance/TransactionLock";
 import Payroll from "@/models/hr/Payroll";
 import { setRoleAccount } from "@/lib/accounting/accountRoles";
 import { guardJournal, loadGuardFacts, type JournalDraft } from "@/lib/accounting/postingGuard";
+import { createPostedJournalEntry, PostingRuleError } from "@/lib/accounting/posting";
 
 const run = process.env.QA_RUN_DB_TESTS === "1";
 const T = "tenant-acc04";
@@ -146,5 +147,33 @@ describe.skipIf(!run)("posting guard facts and modes (ACC-04)", () => {
     expect(blocked.violations).toEqual(expect.arrayContaining([
       expect.objectContaining({ rule: "H-05", accountId: String(grni._id) }),
     ]));
+  });
+
+  it("blocks agent-initiated journal entries even when default/env guard mode is observe", async () => {
+    const T4 = "tenant-acc04-agent-block";
+    const cashA = await Account.create({ tenantId: T4, code: "110110", name: "Petty Cash", accountClass: "cash" });
+    const rentA = await Account.create({ tenantId: T4, code: "610310", name: "Rent", accountClass: "other_expense" });
+    const prevMode = process.env.POSTING_GUARD_MODE;
+    process.env.POSTING_GUARD_MODE = "observe";
+    try {
+      await expect(
+        createPostedJournalEntry({
+          tenantId: T4,
+          origin: "expenses",
+          voucherType: "journal",
+          header: { date: new Date("2026-12-01"), journalType: "general", ref: "agent-overdraw" },
+          lineIds: [
+            { accountId: rentA._id, debit: 5000, credit: 0 },
+            { accountId: cashA._id, debit: 0, credit: 5000 },
+          ],
+          createdBy: USER,
+          actors: { requestedBy: { kind: "agent", id: "expense-agent" }, postedBy: { kind: "agent", id: "expense-agent" } },
+        }, null, { emitEvent: false }),
+      ).rejects.toBeInstanceOf(PostingRuleError);
+      expect(await JournalEntry.countDocuments({ tenantId: T4 })).toBe(0);
+    } finally {
+      if (prevMode === undefined) delete process.env.POSTING_GUARD_MODE;
+      else process.env.POSTING_GUARD_MODE = prevMode;
+    }
   });
 });

@@ -13,6 +13,8 @@ import { enqueueBusinessEvent } from "@/lib/events/outbox";
 import { createPostedJournalEntry, reverseJournal, type JournalPostingInput } from "@/lib/accounting/posting";
 import { promoteCodingMemoryToPostingRule, recordCodingDecision } from "@/lib/agents/codingMemory";
 import Invoice from "@/models/finance/Invoice";
+import Vendor from "@/models/admin/Vendor";
+import PartyRole from "@/models/shared/PartyRole";
 import { trackMetric } from "@/lib/platform/telemetry";
 import { moduleRoles } from "@/lib/ai/commandAccess";
 import { getAgent, type ProposalKind } from "./registry";
@@ -227,19 +229,41 @@ async function execute(p: IAiActionProposal, actor: KernelActor, tx?: KernelTx, 
           : null;
         const execBill = async (ptx: typeof postingTx) => {
           const overrideAcct = params.accountId && mongoose.isValidObjectId(params.accountId) ? new mongoose.Types.ObjectId(String(params.accountId)) : null;
+          let resolvedPartnerId = mongoose.isValidObjectId(bData.partnerId) ? new mongoose.Types.ObjectId(bData.partnerId) : new mongoose.Types.ObjectId();
+          let resolvedVendorId = bData.vendorId && mongoose.isValidObjectId(bData.vendorId) ? mongoose.Types.ObjectId.createFromHexString(String(bData.vendorId)) : undefined;
+          const sessOpt = ptx?.session ? { session: ptx.session } : {};
+          const [hasVendor, hasPartyRole] = await Promise.all([
+            resolvedVendorId ? Vendor.exists({ _id: resolvedVendorId, tenantId: p.tenantId }).session(ptx?.session ?? null) : Vendor.exists({ _id: resolvedPartnerId, tenantId: p.tenantId }).session(ptx?.session ?? null),
+            PartyRole.exists({ partyId: resolvedPartnerId, tenantId: p.tenantId, role: "vendor" }).session(ptx?.session ?? null),
+          ]);
+          if (!hasVendor && !hasPartyRole && typeof bData.vendorName === "string" && bData.vendorName.trim()) {
+            const v = await Vendor.findOneAndUpdate(
+              { tenantId: p.tenantId, name: bData.vendorName.trim() },
+              { $setOnInsert: { tenantId: p.tenantId, name: bData.vendorName.trim(), category: "ap-clerk" } },
+              { upsert: true, new: true, ...sessOpt },
+            );
+            if (v?._id) {
+              resolvedVendorId = v._id as mongoose.Types.ObjectId;
+              resolvedPartnerId = resolvedVendorId;
+            }
+          }
           const patchedInvoiceLines = (bData.invoiceLines ?? []).map((l: any, idx: number) =>
             idx === 0 && overrideAcct ? { ...l, accountId: overrideAcct } : l,
           );
-          const patchedJournalLines = (bData.journalLines ?? []).map((l: any, idx: number) =>
-            idx === 0 && Number(l.debit ?? 0) > 0 && overrideAcct ? { ...l, accountId: overrideAcct } : l,
-          );
+          const patchedJournalLines = (bData.journalLines ?? []).map((l: any, idx: number) => {
+            let line = idx === 0 && Number(l.debit ?? 0) > 0 && overrideAcct ? { ...l, accountId: overrideAcct } : { ...l };
+            if (bData.payableAccountId && String(line.accountId) === String(bData.payableAccountId)) {
+              line = { ...line, partnerId: resolvedPartnerId };
+            }
+            return line;
+          });
           const billDoc = await Invoice.create(
             [
               {
                 tenantId: p.tenantId,
                 name: bData.name ?? `BILL/${String(p._id).slice(-6).toUpperCase()}`,
-                partnerId: mongoose.isValidObjectId(bData.partnerId) ? new mongoose.Types.ObjectId(bData.partnerId) : new mongoose.Types.ObjectId(),
-                ...(bData.vendorId && mongoose.isValidObjectId(bData.vendorId) ? { vendorId: mongoose.Types.ObjectId.createFromHexString(String(bData.vendorId)) } : {}),
+                partnerId: resolvedPartnerId,
+                ...(resolvedVendorId ? { vendorId: resolvedVendorId } : {}),
                 invoiceDate: new Date(bData.invoiceDate ?? Date.now()),
                 dueDate: new Date(bData.dueDate ?? Date.now()),
                 state: "posted",
@@ -281,6 +305,7 @@ async function execute(p: IAiActionProposal, actor: KernelActor, tx?: KernelTx, 
               proposalId: id,
             },
             ptx,
+            { isAgent: true },
           );
           const amountMinor = Math.round(Number(bData.amountTotal ?? 0) * 100) || undefined;
           const auditRow = await appendAudit({
@@ -326,7 +351,7 @@ async function execute(p: IAiActionProposal, actor: KernelActor, tx?: KernelTx, 
         const postingTx = tx
           ? { session: tx.session ?? null, afterCommit: tx.afterCommit as unknown as Array<() => Promise<void>> }
           : null;
-        const entry = await createPostedJournalEntry(postInput, postingTx);
+        const entry = await createPostedJournalEntry(postInput, postingTx, { isAgent: true });
         const amountMinor = Number((p.preview as Record<string, any>)?.amountMinor ?? 0) || undefined;
         const auditRow = await appendAudit({
           tenantId: p.tenantId,
@@ -385,6 +410,7 @@ async function execute(p: IAiActionProposal, actor: KernelActor, tx?: KernelTx, 
                 proposalId: id,
               },
               postingTx,
+              { isAgent: true },
             );
             replacementId = String(rep._id);
           }

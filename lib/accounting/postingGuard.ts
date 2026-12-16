@@ -139,11 +139,12 @@ export function postingGuardMode(value = process.env.POSTING_GUARD_MODE): Postin
  */
 export async function resolveTenantGuardMode(
   tenantId: string,
-  opts: { mode?: PostingGuardMode; session?: ClientSession | null } = {},
+  opts: { mode?: PostingGuardMode; session?: ClientSession | null; isAgent?: boolean } = {},
 ): Promise<PostingGuardMode> {
   if (opts.mode) return opts.mode;
   const envRaw = process.env.POSTING_GUARD_MODE;
   if (envRaw === "off") return "off";
+  if (opts.isAgent) return "enforce";
   if (tenantId) {
     const org = await Organization.findOne({ subdomain: tenantId })
       .select("settings.ledger.guardMode")
@@ -421,6 +422,7 @@ export interface GuardContext {
   session?: ClientSession | null;
   actorId?: string;
   mode?: PostingGuardMode;
+  isAgent?: boolean;
   anomalyScore?: number;
 }
 
@@ -530,7 +532,7 @@ export async function loadGuardFacts(draft: JournalDraft, ctx: GuardContext): Pr
 }
 
 export async function guardJournal(draft: JournalDraft, ctx: GuardContext): Promise<GuardResult & { mode: PostingGuardMode; blocking: boolean }> {
-  const mode = await resolveTenantGuardMode(ctx.tenantId, { mode: ctx.mode, session: ctx.session });
+  const mode = await resolveTenantGuardMode(ctx.tenantId, { mode: ctx.mode, session: ctx.session, isAgent: ctx.isAgent });
   if (mode === "off") return { status: "clear", violations: [], flags: [], acknowledged: [], mode, blocking: false };
 
   let result: GuardResult;

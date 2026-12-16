@@ -212,9 +212,13 @@ export async function recordTransactionIntent(
       ? pickAcct((a) => a.controlRole === "AP" || a.account_type === "liability_payable" || a.accountClass === "trade_payable")
       : pickAcct((a) => a.controlRole === "BANK" || a.accountClass === "bank" || a.accountClass === "cash" || a.account_type === "asset_cash");
 
+  const isExpenseAcct = (a: Record<string, any>) =>
+    a.element === "EXPENSE" || /^expense/.test(a.account_type ?? "") || /expense|cost|depreciation/.test(a.accountClass ?? "");
+  const catRe = new RegExp(`\\b${category.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i");
   const expenseAcct =
-    pickAcct((a) => new RegExp(category, "i").test(`${a.accountName ?? ""} ${a.name ?? ""}`)) ??
-    pickAcct((a) => a.element === "EXPENSE" || /^expense/.test(a.account_type ?? "") || /expense|rent|other_expense/.test(a.accountClass ?? ""));
+    pickAcct((a) => String(a._id) !== String(bankOrPayable?._id) && isExpenseAcct(a) && catRe.test(`${a.accountName ?? ""} ${a.name ?? ""}`)) ??
+    pickAcct((a) => String(a._id) !== String(bankOrPayable?._id) && isExpenseAcct(a)) ??
+    pickAcct((a) => String(a._id) !== String(bankOrPayable?._id) && catRe.test(`${a.accountName ?? ""} ${a.name ?? ""}`));
 
   const arOrIncome =
     pickAcct((a) => a.controlRole === "AR" || a.accountClass === "trade_receivable" || a.element === "INCOME");
@@ -385,7 +389,7 @@ export async function recordTransactionIntent(
         requestedBy: { kind: "agent", id: agent.id, name: agent.label },
         postedBy: { kind: actor.kind, id: actor.id, name: actor.name },
       },
-    });
+    }, null, { isAgent: true });
     const audit = await appendAudit({
       tenantId,
       objectType: "finance.journal",

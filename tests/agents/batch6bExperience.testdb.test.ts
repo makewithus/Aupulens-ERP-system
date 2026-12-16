@@ -87,6 +87,25 @@ describe.skipIf(!runDb)("Batch 6B DB Integration (27183 replica set)", () => {
     await applyStartingChart({ tenantId: T, createdBy: KAVYA.id, rows: inStartingChart(["ind-as"]) });
     await Account.create({ tenantId: T, code: "619810", name: "Office Rent", accountClass: "other_expense" });
     await Vendor.create({ tenantId: T, name: "Sharma Properties", category: "facilities" });
+    const [cashSeedAcct, bankSeedAcct, capSeedAcct] = await Promise.all([
+      Account.findOne({ tenantId: T, accountClass: "cash" }).lean(),
+      Account.findOne({ tenantId: T, accountClass: "bank" }).lean(),
+      Account.findOne({ tenantId: T, accountClass: "share_capital" }).lean(),
+    ]);
+    if (cashSeedAcct && bankSeedAcct && capSeedAcct) {
+      await createPostedJournalEntry({
+        tenantId: T,
+        voucherType: "journal",
+        origin: "opening_balance",
+        header: { journalType: "opening", date: new Date("2026-04-01T06:00:00Z"), ref: "Seed opening cash" },
+        lineIds: [
+          { accountId: cashSeedAcct._id, debit: 500_000, credit: 0, label: "Opening cash" },
+          { accountId: bankSeedAcct._id, debit: 500_000, credit: 0, label: "Opening bank" },
+          { accountId: capSeedAcct._id, debit: 0, credit: 1_000_000, label: "Opening capital" },
+        ],
+        createdBy: KAVYA.id,
+      }, null, { emitEvent: false });
+    }
   });
 
   afterAll(async () => {
@@ -110,7 +129,7 @@ describe.skipIf(!runDb)("Batch 6B DB Integration (27183 replica set)", () => {
     expect(preview.taxCheck.tdsSection).toBe("194I");
     expect(preview.taxCheck.tdsDueMinor).toBe(0);
     expect(preview.taxCheck.tdsNote).toMatch(/not due/i);
-    expect(await JournalEntry.countDocuments({ tenantId: T })).toBe(0);
+    expect(await JournalEntry.countDocuments({ tenantId: T, "header.ref": { $ne: "Seed opening cash" } })).toBe(0);
 
     // D42h default off -> stages checkpoint proposal with identical preview lines
     const subRes = await recordRoute(
@@ -135,7 +154,7 @@ describe.skipIf(!runDb)("Batch 6B DB Integration (27183 replica set)", () => {
     expect(decBody.proposal.humanReviewMs).toBe(4200);
     expect(decBody.proposal.editCount).toBe(0);
 
-    const posted = await JournalEntry.findOne({ tenantId: T, status: "posted" }).lean<Record<string, any>>();
+    const posted = await JournalEntry.findOne({ tenantId: T, status: "posted", "header.ref": { $ne: "Seed opening cash" } }).lean<Record<string, any>>();
     expect(posted).toBeTruthy();
     const postedLines = (posted!.lineIds as any[]).map((l) => ({ dr: Math.round(l.debit * 100), cr: Math.round(l.credit * 100) }));
     const previewLines = (preview.lines as any[]).map((l) => ({ dr: l.debitMinor, cr: l.creditMinor }));
@@ -193,7 +212,7 @@ describe.skipIf(!runDb)("Batch 6B DB Integration (27183 replica set)", () => {
       { params: Promise.resolve({ auditId: autoBody.auditId }) },
     );
     expect(undoRes.status).toBe(200);
-    expect(await JournalEntry.countDocuments({ tenantId: T })).toBe(2); // original + reversal preserved
+    expect(await JournalEntry.countDocuments({ tenantId: T, "header.ref": { $ne: "Seed opening cash" } })).toBe(2); // original + reversal preserved
     expect((await JournalEntry.findById(autoBody.journalId).lean())?.isReversed).toBe(true);
 
     // Side-by-side correction proposal on an active posted journal creates reversal + replacement on approve
@@ -232,7 +251,7 @@ describe.skipIf(!runDb)("Batch 6B DB Integration (27183 replica set)", () => {
     );
     expect(approveCorr.status).toBe(200);
     expect((await JournalEntry.findById(origJe._id).lean())?.isReversed).toBe(true);
-    expect(await JournalEntry.countDocuments({ tenantId: T })).toBe(5); // 2 from undo test + orig + rev + replacement
+    expect(await JournalEntry.countDocuments({ tenantId: T, "header.ref": { $ne: "Seed opening cash" } })).toBe(5); // 2 from undo test + orig + rev + replacement
 
     // Email digest sender builds ranked email payload without sending unless sendFn/SMTP configured
     const sent: any[] = [];

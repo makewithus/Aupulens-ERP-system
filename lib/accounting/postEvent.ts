@@ -820,7 +820,11 @@ export async function postEvent(ctx: PostEventContext, event: BusinessEventInput
         ...(event.proposalId && mongoose.isValidObjectId(event.proposalId) ? { proposalId: event.proposalId } : {}),
       },
       tx,
-      { emitEvent: false, skipPostingRuleBlock: matchedRule!.journal !== "GEN" },
+      {
+        emitEvent: false,
+        skipPostingRuleBlock: matchedRule!.journal !== "GEN",
+        isAgent: event.actors?.postedBy?.kind === "agent" || event.actors?.requestedBy?.kind === "agent",
+      },
     );
 
     if (event.eventId && mongoose.isValidObjectId(event.eventId)) {

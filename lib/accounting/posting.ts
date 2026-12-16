@@ -121,6 +121,9 @@ export type CreateJournalOptions = {
   reviewSoftFlags?: boolean;
   /** LED-03: postEvent() already enforces rule/guard checks before writing; avoid blocking valid module rules on secondary lines. */
   skipPostingRuleBlock?: boolean;
+  /** Override resolved guard mode for this entry (or mark as agent-initiated so observe defaults still enforce). */
+  guardMode?: PostingGuardMode;
+  isAgent?: boolean;
 };
 
 /** Hard posting-guard violations in enforce mode (§66.3 error contract, HTTP 422). */
@@ -449,7 +452,17 @@ export async function createJournalEntry(
     };
 
     // ACC-05: every journal goes through the posting guard, inside the active transaction.
-    const result = await guardJournal(toGuardDraft(payload, origin), { tenantId: input.tenantId, session });
+    const willActuallyPost = basePayload.status === DOCUMENT_STATUS.POSTED;
+    const agentInitiated = Boolean(
+      willActuallyPost &&
+      (options.isAgent || input.actors?.requestedBy?.kind === "agent" || input.actors?.postedBy?.kind === "agent"),
+    );
+    const result = await guardJournal(toGuardDraft(payload, origin), {
+      tenantId: input.tenantId,
+      session,
+      mode: options.guardMode,
+      isAgent: agentInitiated,
+    });
     const posting = requiresBalancedJournal(payload);
     if (result.blocking && !options.skipPostingRuleBlock && (posting || options.strictDraft)) throw new PostingRuleError(result);
     Object.assign(payload, { origin }, guardRecord(result));

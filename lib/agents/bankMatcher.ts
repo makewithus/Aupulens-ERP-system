@@ -793,8 +793,13 @@ export async function processBankStatementWithMatcher(input: {
                   { accountId: decision.ruleMatch!.accountId, debit: isDeposit ? 0 : amtMajor, credit: isDeposit ? amtMajor : 0, label: decision.ruleMatch!.ruleName },
                 ],
                 createdBy: ownerId,
+                actors: {
+                  requestedBy: { kind: "agent", id: "bank-matcher", name: "Bank matcher" },
+                  postedBy: { kind: "agent", id: "bank-matcher", name: "Bank matcher" },
+                },
               },
               tx,
+              { isAgent: true },
             );
             const bankLineObj = je.lineIds.find((l: any) => String(l.accountId) === String(bankAccountId));
             return { je, bankLineId: String(bankLineObj._id) };

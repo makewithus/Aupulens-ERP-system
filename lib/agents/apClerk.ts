@@ -268,8 +268,14 @@ export async function processIncomingBill(tenantId: string, input: IncomingBillI
   let amountUntaxedMinor = 0;
   let amountTaxMinor = 0;
 
+  const partnerObjId = vendorIdentity.partyId && mongoose.isValidObjectId(vendorIdentity.partyId)
+    ? new mongoose.Types.ObjectId(vendorIdentity.partyId)
+    : vendorIdentity.vendorId && mongoose.isValidObjectId(vendorIdentity.vendorId)
+      ? new mongoose.Types.ObjectId(vendorIdentity.vendorId)
+      : new mongoose.Types.ObjectId();
+
   const codedInvoiceLines: Array<Record<string, unknown>> = [];
-  const journalLines: Array<{ accountId: mongoose.Types.ObjectId; label: string; debit: number; credit: number }> = [];
+  const journalLines: Array<{ accountId: mongoose.Types.ObjectId; partnerId?: mongoose.Types.ObjectId; label: string; debit: number; credit: number }> = [];
   const postingPreview: LedgerPreviewLine[] = [];
   let primaryCodingMeta: Record<string, unknown> | undefined;
 
@@ -354,6 +360,7 @@ export async function processIncomingBill(tenantId: string, input: IncomingBillI
   const amountTotalMinor = amountUntaxedMinor + amountTaxMinor;
   journalLines.push({
     accountId: apAcct._id as mongoose.Types.ObjectId,
+    partnerId: partnerObjId,
     label: `Payable: ${input.vendorName} (${input.billNumber})`,
     debit: 0,
     credit: amountTotalMinor / 100,
@@ -414,25 +421,33 @@ export async function processIncomingBill(tenantId: string, input: IncomingBillI
   if (capitalPurchase) reasons.push("capital purchase requires Fixed Assets handoff review");
   if (policyRow?.paused) reasons.push("AP clerk paused by circuit breaker");
 
-  const partnerObjId = vendorIdentity.partyId && mongoose.isValidObjectId(vendorIdentity.partyId)
-    ? new mongoose.Types.ObjectId(vendorIdentity.partyId)
-    : vendorIdentity.vendorId && mongoose.isValidObjectId(vendorIdentity.vendorId)
-      ? new mongoose.Types.ObjectId(vendorIdentity.vendorId)
-      : new mongoose.Types.ObjectId();
-
   const agent = getAgent("ap-clerk")!;
   if (reasons.length === 0) {
     const out = await runFinancialTransaction(async (tx) => {
       const postingTx = tx
         ? { session: tx.session ?? null, afterCommit: tx.afterCommit as unknown as Array<() => Promise<void>> }
         : null;
+      let resolvedPartnerId = partnerObjId;
+      let resolvedVendorId = vendorDoc?._id as mongoose.Types.ObjectId | undefined;
+      if (!vendorDoc && !partyDoc) {
+        const createdVendor = await Vendor.findOneAndUpdate(
+          { tenantId, name: input.vendorName.trim() },
+          { $setOnInsert: { tenantId, name: input.vendorName.trim(), category: "ap-clerk" } },
+          { upsert: true, new: true, session: postingTx?.session ?? undefined },
+        );
+        if (createdVendor?._id) {
+          resolvedVendorId = createdVendor._id as mongoose.Types.ObjectId;
+          resolvedPartnerId = resolvedVendorId;
+        }
+      }
+      const postLines = journalLines.map((l) => (l.partnerId ? { ...l, partnerId: resolvedPartnerId } : l));
       const [inv] = await Invoice.create(
         [
           {
             tenantId,
             name: input.billNumber,
-            partnerId: partnerObjId,
-            ...(vendorDoc?._id ? { vendorId: vendorDoc._id } : {}),
+            partnerId: resolvedPartnerId,
+            ...(resolvedVendorId ? { vendorId: resolvedVendorId } : {}),
             invoiceDate,
             dueDate,
             state: DOCUMENT_STATUS.POSTED,
@@ -462,7 +477,7 @@ export async function processIncomingBill(tenantId: string, input: IncomingBillI
           voucherType: "purchase",
           origin: "purchase",
           header: { date: invoiceDate, journalType: "purchase", ref: input.billNumber },
-          lineIds: journalLines,
+          lineIds: postLines,
           idempotencyKey: input.idempotencyKey,
           actors: {
             requestedBy: { kind: "agent", id: agent.id, name: agent.label },
@@ -470,6 +485,7 @@ export async function processIncomingBill(tenantId: string, input: IncomingBillI
           },
         },
         postingTx,
+        { isAgent: true },
       );
       const audit = await appendAudit({
         tenantId,
@@ -508,6 +524,7 @@ export async function processIncomingBill(tenantId: string, input: IncomingBillI
       docType: "finance.bill",
       data: {
         name: input.billNumber,
+        vendorName: input.vendorName,
         partnerId: String(partnerObjId),
         ...(vendorDoc?._id ? { vendorId: String(vendorDoc._id) } : {}),
         invoiceDate: invoiceDate.toISOString(),
