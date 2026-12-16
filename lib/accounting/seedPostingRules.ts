@@ -263,6 +263,86 @@ export const DEFAULT_POSTING_RULES: readonly SeedRuleInput[] = [
       },
     ],
   },
+
+  // §70 Launch Command: immediate expense payment with optional TDS (BNK allows tds_payable tax_output cleanly)
+  {
+    tenantId: "*",
+    eventType: "finance.expense.paid",
+    version: 1,
+    active: true,
+    journal: "BNK",
+    lines: [
+      {
+        side: "D",
+        account: { fromPayload: "expenseAccountId" },
+        partner: "partnerId",
+        amount: "gross",
+        label: "{{narration}}",
+      },
+      {
+        side: "C",
+        when: "tds > 0",
+        account: { byRole: "tds_payable" },
+        amount: "tds",
+        label: "TDS {{tdsSection}} - {{docNumber}}",
+      },
+      {
+        side: "C",
+        account: { fromPayload: "paymentAccountId" },
+        partner: "partnerId",
+        amount: "netPaid",
+        label: "Payment {{docNumber}}",
+      },
+    ],
+  },
+
+  // §70 Launch Command: inter-bank contra transfer
+  {
+    tenantId: "*",
+    eventType: "finance.bank.transferred",
+    version: 1,
+    active: true,
+    journal: "BNK",
+    lines: [
+      {
+        side: "D",
+        account: { fromPayload: "toBankAccountId" },
+        amount: "amount",
+        label: "Transfer in - {{docNumber}}",
+      },
+      {
+        side: "C",
+        account: { fromPayload: "fromBankAccountId" },
+        amount: "amount",
+        label: "Transfer out - {{docNumber}}",
+      },
+    ],
+  },
+
+  // §70 Launch Command: period-end / expense accrual (CLS permits accrued_expense liability cleanly)
+  {
+    tenantId: "*",
+    eventType: "finance.accrual.created",
+    version: 1,
+    active: true,
+    journal: "CLS",
+    lines: [
+      {
+        side: "D",
+        account: { fromPayload: "expenseAccountId" },
+        partner: "partnerId",
+        amount: "amount",
+        label: "Accrual - {{narration}}",
+      },
+      {
+        side: "C",
+        account: { fromPayload: "accruedAccountId" },
+        partner: "partnerId",
+        amount: "amount",
+        label: "Accrued expense - {{docNumber}}",
+      },
+    ],
+  },
 ];
 
 export async function ensureDefaultPostingRules(session: ClientSession | null = null): Promise<void> {

@@ -1,0 +1,24 @@
+name: Commands Eval Gate (§70 DAA-14)
+
+on:
+  pull_request:
+    branches: ["**"]
+  push:
+    branches: [main, akshit-dev]
+
+jobs:
+  commands-gate:
+    name: Evaluate §70 Command Gate (E1..E4 & Core)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci
+      - name: Run §70 E1..E4 Eval Suite
+        run: npm run eval:commands
+      - name: Run §70 Command Unit & Route Coverage Tests
+        run: npx vitest run tests/commands/daa01_04CoreAndResolvers.testdb.test.ts tests/security/cmp02RouteCoverage.test.ts
+

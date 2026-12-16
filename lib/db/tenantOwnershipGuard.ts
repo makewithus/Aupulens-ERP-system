@@ -1,5 +1,9 @@
 import type { Mongoose } from "mongoose";
-import { getCurrentTenantContext, GLOBAL_UNSCOPED_MODELS } from "./tenantContext";
+import {
+  getCurrentTenantContext,
+  GLOBAL_UNSCOPED_MODELS,
+  SHARED_PLATFORM_READ_MODELS,
+} from "./tenantContext";
 
 /**
  * A record never changes workspace. Installed once from lib/db.ts on the shared Mongoose prototypes rather than as a
@@ -118,10 +122,15 @@ export function installTenantOwnershipGuard(mongoose: Mongoose): void {
       !GLOBAL_UNSCOPED_MODELS.has(this.model.modelName)
     ) {
       const f = this.getFilter() ?? {};
+      const isReadOnlyOp = !UPDATE_OPS.has(this.op) && !this.op.includes("delete") && !this.op.includes("Delete");
+      const scopeExpr =
+        isReadOnlyOp && SHARED_PLATFORM_READ_MODELS.has(this.model.modelName)
+          ? { $in: [tenantCtx.tenantId, "*"] }
+          : tenantCtx.tenantId;
       const nextFilter =
-        Object.prototype.hasOwnProperty.call(f, "tenantId") && f.tenantId !== tenantCtx.tenantId
-          ? { $and: [f, { tenantId: tenantCtx.tenantId }] }
-          : { ...f, tenantId: tenantCtx.tenantId };
+        Object.prototype.hasOwnProperty.call(f, "tenantId") && f.tenantId !== scopeExpr
+          ? { $and: [f, { tenantId: scopeExpr }] }
+          : { ...f, tenantId: scopeExpr };
       this.setQuery(nextFilter);
     }
     if (UPDATE_OPS.has(this.op) && hasTenant(this.model?.schema)) {

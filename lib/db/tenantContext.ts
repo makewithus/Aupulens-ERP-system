@@ -24,6 +24,13 @@ export const GLOBAL_UNSCOPED_MODELS = new Set([
   "AuditChainHead",
 ]);
 
+/** Models whose read queries may fall back to platform-wide `"*"` seed rows alongside the active tenant. */
+export const SHARED_PLATFORM_READ_MODELS = new Set([
+  "PostingRule",
+  "ModelRoute",
+  "ClassificationRuleSet",
+]);
+
 export function runWithTenantContext<T>(tenantId: string, fn: () => T): T {
   if (!tenantId || !String(tenantId).trim()) {
     throw new Error("runWithTenantContext requires a non-empty tenantId.");

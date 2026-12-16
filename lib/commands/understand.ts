@@ -177,7 +177,11 @@ export function parseWithGrammar(rawText: string, actor: ActorScope): IntentFram
   if (accrueMatch && permitted.has("fin.accrual.create")) {
     const amtMatch = accrueMatch[1].match(MONEY_TOKEN_RE);
     if (amtMatch?.[0]) {
-      const afterAmt = accrueMatch[1].slice((amtMatch.index ?? 0) + amtMatch[0].length).replace(/^(?:for|of)\s+/i, "");
+      const afterAmt = accrueMatch[1]
+        .slice((amtMatch.index ?? 0) + amtMatch[0].length)
+        .trim()
+        .replace(/^(?:for|of)\s+/i, "")
+        .trim();
       const { main, dateText } = stripOptionalDateClause(text, cleanTrailPunct(afterAmt));
       const partySplit = main.match(/^(.+?)\s+(?:to|from)\s+(.+)$/i);
       return {

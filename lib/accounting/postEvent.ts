@@ -203,6 +203,34 @@ const payrollFinalisedPayload = z.object({
   tds: z.number().finite().min(0).optional(),
 }).passthrough();
 
+const expensePaidPayload = z.object({
+  docNumber: z.string().min(1).optional(),
+  partnerId: z.string().optional(),
+  expenseAccountId: z.string().min(1),
+  paymentAccountId: z.string().min(1),
+  gross: z.number().finite().positive(),
+  tds: z.number().finite().min(0).default(0),
+  netPaid: z.number().finite().nonnegative(),
+  tdsSection: z.string().optional(),
+  narration: z.string().optional(),
+}).passthrough();
+
+const bankTransferredPayload = z.object({
+  docNumber: z.string().min(1).optional(),
+  fromBankAccountId: z.string().min(1),
+  toBankAccountId: z.string().min(1),
+  amount: z.number().finite().positive(),
+}).passthrough();
+
+const accrualCreatedPayload = z.object({
+  docNumber: z.string().min(1).optional(),
+  expenseAccountId: z.string().min(1),
+  accruedAccountId: z.string().min(1),
+  partnerId: z.string().optional(),
+  amount: z.number().finite().positive(),
+  narration: z.string().optional(),
+}).passthrough();
+
 const PAYLOAD_SCHEMAS = new Map<string, z.ZodType>();
 export function registerLedgerPayloadSchema(eventType: string, version: number, schema: z.ZodType): void {
   PAYLOAD_SCHEMAS.set(`${eventType}@${version}`, schema);
@@ -213,6 +241,9 @@ registerLedgerPayloadSchema("sales.payment.received", 1, paymentEventPayload);
 registerLedgerPayloadSchema("purchase.bill.paid", 1, paymentEventPayload);
 registerLedgerPayloadSchema("journal.manual.posted", 1, manualJournalPayload);
 registerLedgerPayloadSchema("hr.payroll.finalised", 1, payrollFinalisedPayload);
+registerLedgerPayloadSchema("finance.expense.paid", 1, expensePaidPayload);
+registerLedgerPayloadSchema("finance.bank.transferred", 1, bankTransferredPayload);
+registerLedgerPayloadSchema("finance.accrual.created", 1, accrualCreatedPayload);
 
 // ─── Canonical JSON hashing for idempotency ───────────────────────
 

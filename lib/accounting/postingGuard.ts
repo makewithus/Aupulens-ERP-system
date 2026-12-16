@@ -18,6 +18,7 @@ import Vendor from "@/models/admin/Vendor";
 import Employee from "@/models/hr/Employee";
 import Payroll from "@/models/hr/Payroll";
 import Organization from "@/models/admin/Organization";
+import PartyRole from "@/models/shared/PartyRole";
 import { DOCUMENT_STATUS, TRANSACTION_LOCK_MODULE } from "@/lib/constants/statuses";
 import { assertTransactionNotLocked, TransactionLockError } from "./transactionLock";
 import { AccountRoleError, resolveRoleAccounts } from "./accountRoles";
@@ -438,6 +439,11 @@ export async function loadGuardFacts(draft: JournalDraft, ctx: GuardContext): Pr
   const customers = await findParties(Customer);
   const vendors = await findParties(Vendor);
   const employees = await findParties(Employee);
+  const partyRoles = partyIds.length
+    ? await PartyRole.find({ partyId: { $in: partyIds }, tenantId, status: { $ne: "blocked" } }, "partyId role", { session }).lean<
+        Array<{ partyId: unknown; role: string }>
+      >()
+    : [];
 
   // Sequential on purpose (C-40); resolve each watched role independently so one broken role never hides another.
   const roleIds: Partial<Record<"rounding" | "grni", string | null>> = {};
@@ -487,6 +493,11 @@ export async function loadGuardFacts(draft: JournalDraft, ctx: GuardContext): Pr
   add(customers, ["customer", "vendor"]);
   add(vendors, ["vendor"]);
   add(employees, ["employee"]);
+  for (const pr of partyRoles) {
+    if (pr.role === "customer" || pr.role === "vendor" || pr.role === "employee") {
+      (parties.get(String(pr.partyId)) ?? parties.set(String(pr.partyId), new Set()).get(String(pr.partyId))!).add(pr.role);
+    }
+  }
 
   let periodLockMessage: string | null = null;
   try {

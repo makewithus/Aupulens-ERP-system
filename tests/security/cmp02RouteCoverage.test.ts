@@ -48,6 +48,13 @@ const STRICT_WRAPPER_REQUIRED = [
   "app/api/v2/proposals/[id]/decide/route.ts",
   "app/api/v2/ai/policies/[id]/route.ts",
   "app/api/v2/tasks/route.ts",
+  "app/api/v2/commands/route.ts",
+  "app/api/v2/commands/[id]/route.ts",
+  "app/api/v2/commands/[id]/answer/route.ts",
+  "app/api/v2/commands/[id]/approve/route.ts",
+  "app/api/v2/commands/[id]/reject/route.ts",
+  "app/api/v2/commands/[id]/undo/route.ts",
+  "app/api/assist/record/route.ts",
 ];
 
 const STATIC_TEMPLATE_ROUTES = new Set([

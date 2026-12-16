@@ -11,6 +11,7 @@
     "start:local": "cross-env NEXT_DIST_DIR=.next-build next start",
     "lint": "eslint",
     "test": "vitest run",
+    "eval:commands": "npx tsx scripts/commands/run-evals.ts",
     "check:model-health": "npx tsx scripts/check-model-health.ts",
     "seed:invoices": "npx tsx scripts/seed-invoices.ts",
     "seed:demo": "npx tsx scripts/seed-demo.ts",
