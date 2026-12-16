@@ -1,13 +1,11 @@
-import { NextRequest, NextResponse } from "next/server";
-import { requireKernelSession } from "@/lib/kernel/http";
+import { NextResponse } from "next/server";
+import { withApiRoute } from "@/lib/platform/access/routeGuard";
 import { buildFinanceDigest } from "@/lib/agents/digest";
 import { agentErrorResponse } from "@/lib/agents/http";
 
 /** S6-EXP-04 / X-01: morning brief, ranked work queue (money at risk -> due date), and undoable overnight actions. */
-export async function GET(req: NextRequest) {
+export const GET = withApiRoute({}, async (req, ctx) => {
   try {
-    const ctx = await requireKernelSession();
-    if (ctx.error) return ctx.error;
     const minMinorParam = req.nextUrl.searchParams.get("minAmountMinor");
     const minAmountMinor = minMinorParam ? Number(minMinorParam) : undefined;
     const hoursParam = req.nextUrl.searchParams.get("hours");
@@ -21,5 +19,5 @@ export async function GET(req: NextRequest) {
   } catch (err) {
     return agentErrorResponse(err);
   }
-}
+});
 

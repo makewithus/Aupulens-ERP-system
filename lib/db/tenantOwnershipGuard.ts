@@ -1,4 +1,5 @@
 import type { Mongoose } from "mongoose";
+import { getCurrentTenantContext, GLOBAL_UNSCOPED_MODELS } from "./tenantContext";
 
 /**
  * A record never changes workspace. Installed once from lib/db.ts on the shared Mongoose prototypes rather than as a
@@ -82,6 +83,21 @@ export function ownershipViolation(filter: any, update: any, opts: { upsert?: bo
 /** The one exception: an unset tenantId means "available to every workspace" here, so an upsert with no tenant is by design. */
 const GLOBAL_ROW_MODELS = new Set(["InvoiceTemplate"]);
 const UPDATE_OPS = new Set(["updateOne", "updateMany", "findOneAndUpdate", "replaceOne", "findOneAndReplace"]);
+const SCOPED_QUERY_OPS = new Set([
+  "find",
+  "findOne",
+  "countDocuments",
+  "distinct",
+  "exists",
+  "updateOne",
+  "updateMany",
+  "findOneAndUpdate",
+  "deleteOne",
+  "deleteMany",
+  "findOneAndDelete",
+  "replaceOne",
+  "findOneAndReplace",
+]);
 const INSTALLED = Symbol.for("aupulens.tenantOwnershipGuard");
 
 export function installTenantOwnershipGuard(mongoose: Mongoose): void {
@@ -89,11 +105,25 @@ export function installTenantOwnershipGuard(mongoose: Mongoose): void {
   if (target[INSTALLED]) return;
   target[INSTALLED] = true;
 
-  const { Query, Model, Document } = mongoose as any;
+  const { Query, Model, Document, Aggregate } = mongoose as any;
   const hasTenant = (schema: any) => Boolean(schema?.path?.("tenantId"));
 
   const exec = Query.prototype.exec;
   Query.prototype.exec = function guardedExec(this: any, ...args: unknown[]) {
+    const tenantCtx = getCurrentTenantContext();
+    if (
+      tenantCtx &&
+      SCOPED_QUERY_OPS.has(this.op) &&
+      hasTenant(this.model?.schema) &&
+      !GLOBAL_UNSCOPED_MODELS.has(this.model.modelName)
+    ) {
+      const f = this.getFilter() ?? {};
+      const nextFilter =
+        Object.prototype.hasOwnProperty.call(f, "tenantId") && f.tenantId !== tenantCtx.tenantId
+          ? { $and: [f, { tenantId: tenantCtx.tenantId }] }
+          : { ...f, tenantId: tenantCtx.tenantId };
+      this.setQuery(nextFilter);
+    }
     if (UPDATE_OPS.has(this.op) && hasTenant(this.model?.schema)) {
       const options = this.getOptions();
       const reason = ownershipViolation(this.getFilter(), this.getUpdate(), { upsert: options.upsert, replace: /[rR]eplace/.test(this.op) || options.overwrite, globalRows: GLOBAL_ROW_MODELS.has(this.model.modelName) });
@@ -101,6 +131,26 @@ export function installTenantOwnershipGuard(mongoose: Mongoose): void {
     }
     return exec.apply(this, args);
   };
+
+  if (Aggregate?.prototype?.exec) {
+    const aggExec = Aggregate.prototype.exec;
+    Aggregate.prototype.exec = function guardedAggExec(this: any, ...args: unknown[]) {
+      const tenantCtx = getCurrentTenantContext();
+      const model = this._model;
+      if (
+        tenantCtx &&
+        hasTenant(model?.schema) &&
+        !GLOBAL_UNSCOPED_MODELS.has(model.modelName) &&
+        Array.isArray(this._pipeline)
+      ) {
+        const first = this._pipeline[0];
+        if (first?.$match?.tenantId !== tenantCtx.tenantId) {
+          this._pipeline.unshift({ $match: { tenantId: tenantCtx.tenantId } });
+        }
+      }
+      return aggExec.apply(this, args);
+    };
+  }
 
   // doc.updateOne() applies its update inside a pre hook, after exec() starts, so exec() would see an empty update.
   const documentUpdateOne = Document.prototype.updateOne;

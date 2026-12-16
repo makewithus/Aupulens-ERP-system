@@ -45,6 +45,9 @@ jobs:
           for (let i=0;i<30;i++) { if((await client.db('admin').command({hello:1})).isWritablePrimary) break; if(i===29) throw Error('No test primary'); await new Promise(r=>setTimeout(r,1000)); }
           await client.close();
           JS
+      - run: node scripts/security/secret-scan.mjs .
+      - name: Dependency vulnerability check (critical)
+        run: npm audit --omit=dev --audit-level=critical
       - run: npm run lint
       - name: Build
         run: npm run build

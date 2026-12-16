@@ -119,7 +119,7 @@ describe.skipIf(!run)("PLT-14 autonomy and checkpoints (DB)", () => {
     n = 0;
     await Promise.all([
       AiActionProposal.deleteMany({ tenantId: T }), AiAttentionItem.deleteMany({ tenantId: T }), AiWorkflowPolicy.deleteMany({ tenantId: T }),
-      AiEvent.deleteMany({ tenantId: T }), AgentRun.deleteMany({ tenantId: T }), Invoice.deleteMany({ tenantId: T }), PurchaseOrder.deleteMany({ tenantId: T }),
+      AiEvent.deleteMany({ tenantId: T }), AgentRun.collection.deleteMany({ tenantId: T }), Invoice.deleteMany({ tenantId: T }), PurchaseOrder.deleteMany({ tenantId: T }),
       mongoose.connection.collection("doc_audits").deleteMany({ tenantId: T }), DocTransitionRecord.deleteMany({ tenantId: T }),
       Workflow.deleteMany({ tenantId: T }), WorkflowRun.deleteMany({ tenantId: T }), mongoose.connection.collection("users").deleteMany({ tenantId: T }),
     ]);

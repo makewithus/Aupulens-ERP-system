@@ -1,13 +1,11 @@
-import { NextRequest, NextResponse } from "next/server";
-import { requireKernelSession } from "@/lib/kernel/http";
+import { NextResponse } from "next/server";
+import { withApiRoute } from "@/lib/platform/access/routeGuard";
 import AgentTask from "@/models/ai/AgentTask";
 import connectDB from "@/lib/db";
 import { planAndCreateGoalTask } from "@/lib/agents/goalPlanner";
 
-export async function GET() {
+export const GET = withApiRoute({}, async (_req, ctx) => {
   try {
-    const ctx = await requireKernelSession();
-    if (ctx.error) return ctx.error;
     await connectDB();
     const tasks = await AgentTask.find({ tenantId: ctx.tenantId })
       .sort({ createdAt: -1 })
@@ -18,12 +16,10 @@ export async function GET() {
     console.error("[GET /api/v2/tasks]", err);
     return NextResponse.json({ error: "Failed to list goal tasks" }, { status: 500 });
   }
-}
+});
 
-export async function POST(req: NextRequest) {
+export const POST = withApiRoute({}, async (req, ctx) => {
   try {
-    const ctx = await requireKernelSession();
-    if (ctx.error) return ctx.error;
     const body = await req.json().catch(() => ({}));
     const goal = String(body?.goal ?? "").trim();
     if (!goal) {
@@ -33,7 +29,7 @@ export async function POST(req: NextRequest) {
     const res = await planAndCreateGoalTask({
       tenantId: ctx.tenantId,
       goal,
-      requestedBy: ctx.actor.id,
+      requestedBy: ctx.userId,
       maxSteps: typeof body?.maxSteps === "number" ? body.maxSteps : undefined,
       maxActions: typeof body?.maxActions === "number" ? body.maxActions : undefined,
     });
@@ -53,5 +49,5 @@ export async function POST(req: NextRequest) {
       { status: 500 },
     );
   }
-}
+});
 

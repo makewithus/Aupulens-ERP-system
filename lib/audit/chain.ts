@@ -25,10 +25,17 @@ export async function appendAudit(input: {
   agent?: Record<string, unknown>;
   undoOf?: unknown;
   reasonCode?: string;
+  requestId?: string;
+  ip?: string;
+  userAgent?: string;
+  aiActionId?: unknown;
   session?: mongoose.ClientSession | null;
 }) {
   const docId = mongoose.isValidObjectId(input.objectId) ? new mongoose.Types.ObjectId(String(input.objectId)) : null;
   if (!docId) throw new Error(`appendAudit: ${input.objectType} id must be an ObjectId.`);
+  const aiActionId = input.aiActionId && mongoose.isValidObjectId(input.aiActionId)
+    ? new mongoose.Types.ObjectId(String(input.aiActionId))
+    : undefined;
   const row = {
     tenantId: input.tenantId,
     docType: input.objectType,
@@ -44,6 +51,10 @@ export async function appendAudit(input: {
     ...(input.agent ? { agent: input.agent } : {}),
     ...(input.undoOf ? { undoOf: input.undoOf } : {}),
     ...(input.reasonCode ? { reasonCode: input.reasonCode } : {}),
+    ...(input.requestId ? { requestId: input.requestId } : {}),
+    ...(input.ip ? { ip: input.ip } : {}),
+    ...(input.userAgent ? { userAgent: input.userAgent } : {}),
+    ...(aiActionId ? { aiActionId } : {}),
   };
   const [doc] = await DocumentAudit.create([row], input.session ? { session: input.session } : {});
   return doc;

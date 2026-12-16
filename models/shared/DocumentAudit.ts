@@ -46,9 +46,13 @@ export interface IDocumentAudit extends Document {
   /** PLT-14: this row undid the autonomous action recorded in `undoOf`. */
   undoOf?: mongoose.Types.ObjectId;
   reasonCode?: string;
-  /** SEC-01: object state before/after a change (COA, policy, period); optional. */
+  /** SEC-01 / §69.4: object state before/after a change & optional request metadata; optional. */
   before?: Record<string, unknown>;
   after?: Record<string, unknown>;
+  requestId?: string;
+  ip?: string;
+  userAgent?: string;
+  aiActionId?: mongoose.Types.ObjectId;
   /** SEC-01 hash chain: per-tenant sequence, previous row's hash, sha256(prevHash + canonicalJSON(row)). Absent on rows written before SEC-01. */
   seq?: number;
   prevHash?: string;
@@ -86,6 +90,10 @@ const DocumentAuditSchema = new Schema<IDocumentAudit>(
     reasonCode: { type: String },
     before: { type: Schema.Types.Mixed },
     after: { type: Schema.Types.Mixed },
+    requestId: { type: String },
+    ip: { type: String },
+    userAgent: { type: String },
+    aiActionId: { type: Schema.Types.ObjectId },
     seq: { type: Number },
     prevHash: { type: String },
     hash: { type: String },

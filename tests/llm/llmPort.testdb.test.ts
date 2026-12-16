@@ -77,7 +77,7 @@ describe.skipIf(!runDb)("PLT-13 LLM provider port (DB)", () => {
     });
     await Promise.all([
       ModelRoute.deleteMany({ tenantId: { $in: [...TENANTS, "*"] } }),
-      AgentRun.deleteMany({ tenantId: { $in: TENANTS } }),
+      AgentRun.collection.deleteMany({ tenantId: { $in: TENANTS } }),
       AiEmbedding.deleteMany({ tenantId: { $in: TENANTS } }),
       Organization.collection.deleteMany({ subdomain: { $in: TENANTS } }),
     ]);
@@ -91,7 +91,7 @@ describe.skipIf(!runDb)("PLT-13 LLM provider port (DB)", () => {
     process.env = env;
     await Promise.all([
       ModelRoute.deleteMany({ tenantId: { $in: [...TENANTS, "*"] } }),
-      AgentRun.deleteMany({ tenantId: { $in: TENANTS } }),
+      AgentRun.collection.deleteMany({ tenantId: { $in: TENANTS } }),
       AiEmbedding.deleteMany({ tenantId: { $in: TENANTS } }),
       Organization.collection.deleteMany({ subdomain: { $in: TENANTS } }),
     ]);

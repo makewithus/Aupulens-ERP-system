@@ -1,5 +1,5 @@
-import { NextRequest, NextResponse } from "next/server";
-import { requireKernelSession } from "@/lib/kernel/http";
+import { NextResponse } from "next/server";
+import { withApiRoute } from "@/lib/platform/access/routeGuard";
 import { answerFinanceStatementQuestion } from "@/lib/agents/statementQa";
 import { tryErpAssistant } from "@/lib/ai/erpAssistant";
 import type { StatementType } from "@/lib/accounting/statements/engine";
@@ -12,11 +12,8 @@ const STATEMENT_TYPES = new Set<StatementType>(["pl", "bs", "cf", "tb"]);
  * Answers Finance & Schedule III statement questions strictly from live ledger/statement APIs
  * with cell-level clickable citations, falling back safely to grounded ERP Brain lookup.
  */
-export async function POST(req: NextRequest) {
+export const POST = withApiRoute({}, async (req, ctx) => {
   try {
-    const ctx = await requireKernelSession();
-    if (ctx.error) return ctx.error;
-
     const body = await req.json().catch(() => ({}));
     const question = String(body?.question ?? body?.query ?? body?.message ?? "").trim();
     if (!question) {
@@ -56,8 +53,8 @@ export async function POST(req: NextRequest) {
     const erp = await tryErpAssistant({
       text: question,
       tenantId: ctx.tenantId,
-      userId: ctx.actor.id,
-      role: ctx.actor.role ?? "finance",
+      userId: ctx.userId,
+      role: ctx.role || "finance",
       module: "finance",
       brainOnly: true,
     });
@@ -86,5 +83,5 @@ export async function POST(req: NextRequest) {
       { status: 500 },
     );
   }
-}
+});
 
