@@ -101,7 +101,7 @@ export const UNMAPPED: Omit<Placement, "accountId" | "code" | "name"> = {
 
 export async function loadPlacements(tenantId: string): Promise<Map<string, Placement>> {
   const [accounts, types] = await Promise.all([
-    Account.find({ tenantId }, "code accountCode name accountName account_type internal_group accountType accountClass subtype plLayer").lean<Array<Record<string, any>>>(),
+    Account.find({ tenantId }, "code accountCode name accountName account_type type internal_group accountType accountClass subtype plLayer").lean<Array<Record<string, any>>>(),
     AccountType.find({ tenantId }).select("name segment").lean<Array<Record<string, any>>>(),
   ]);
   const typeById = new Map(types.map((t) => [String(t._id), t]));
@@ -122,7 +122,7 @@ export async function loadPlacements(tenantId: string): Promise<Map<string, Plac
     }
     const t = a.accountType ? typeById.get(String(a.accountType)) : undefined;
     const guess = a.accountClass === "group" ? null : propose(
-      { id, code: a.code, name: a.name, accountCode: a.accountCode, accountName: a.accountName, account_type: a.account_type, internal_group: a.internal_group, typeName: t?.name, typeSegment: t?.segment },
+      { id, code: a.code, name: a.name, accountCode: a.accountCode, accountName: a.accountName, account_type: a.account_type, type: a.type, internal_group: a.internal_group, typeName: t?.name, typeSegment: t?.segment },
       false,
     );
     if (guess?.cls && isAccountClassId(guess.cls) && guess.cls !== "group") {

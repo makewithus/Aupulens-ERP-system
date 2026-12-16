@@ -171,9 +171,11 @@ describe("other posting guard rules", () => {
     expect(evaluateJournal(journal([dr("rent", 25_000), cr("bank", 25_000)]), facts([BANK_FUNDED, acct("rent", "other_expense")])).status).toBe("clear");
   });
 
-  it("unclassified legacy accounts still get the structural rules but skip the class rules", () => {
+  it("blocks posting to an unclassified account with H-04", () => {
     const legacy: GuardAccount = { id: "old", name: "Old", active: true, isPosting: true, overdraftLimitMinor: 0, balanceMinor: 0 };
-    expect(evaluateJournal(journal([dr("old", 100), cr("bank", 100)]), facts([BANK_FUNDED, legacy])).status).toBe("clear");
+    const r = evaluateJournal(journal([dr("old", 100), cr("bank", 100)]), facts([BANK_FUNDED, legacy]));
+    expect(r.status).toBe("rejected");
+    expect(r.violations).toContainEqual(expect.objectContaining({ rule: "H-04", line: 1, accountId: "old", message: expect.stringMatching(/no account class/) }));
   });
 
   it("mode defaults to observe; the error contract carries the hard violations", () => {

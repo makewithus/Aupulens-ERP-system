@@ -70,7 +70,7 @@ export interface JournalDraft {
 export interface GuardAccount {
   id: string;
   name: string;
-  accountClass?: AccountClassId; // unclassified legacy accounts skip the class rules until ACC-07
+  accountClass?: AccountClassId; // missing class blocks posting (H-04)
   active: boolean;
   isPosting: boolean;
   overdraftLimitMinor: number;
@@ -251,7 +251,16 @@ export function evaluateJournal(draft: JournalDraft, facts: GuardFacts): GuardRe
     if (!account.isPosting) {
       hard.push({ rule: "H-04", line: at(i), accountId: account.id, message: `${account.name} is a group account and takes no lines.`, fix: "Pick one of the accounts inside the group." });
     }
-    if (!account.accountClass) return;
+    if (!account.accountClass) {
+      hard.push({
+        rule: "H-04",
+        line: at(i),
+        accountId: account.id,
+        message: `${account.name} has no account class and cannot take postings.`,
+        fix: "Classify this account (ACC-07) before posting to it.",
+      });
+      return;
+    }
     const cls = getAccountClass(account.accountClass);
 
     // H-05 (§67.10 D4): the GRNI account takes only inventory receipts and purchase bills, whatever its class allows.

@@ -36,6 +36,7 @@ export interface AccountInput {
   accountCode?: string | null;
   accountName?: string | null;
   account_type?: string | null;
+  type?: string | null;
   internal_group?: string | null;
   typeName?: string | null;
   typeSegment?: string | null;
@@ -138,9 +139,9 @@ const isBlocking = (f: string, cls: string | null) =>
 export function propose(a: AccountInput, isParent: boolean): { cls: string | null; confidence: number; basis: string } {
   if (isParent) return { cls: "group", confidence: 0.9, basis: "parent of other accounts (retire in M1)" };
   const name = label(a) ?? "";
-  const inferred = inferAccountClass({ account_type: a.account_type, typeName: a.typeName, typeSegment: a.typeSegment, name });
+  const inferred = inferAccountClass({ account_type: a.account_type, type: a.type, typeName: a.typeName, typeSegment: a.typeSegment, name });
   if (inferred) {
-    const via = a.account_type ? `account_type ${a.account_type}` : `account type "${a.typeName ?? a.typeSegment}"`;
+    const via = a.account_type ? `account_type ${a.account_type}` : a.type ? `type "${a.type}"` : `account type "${a.typeName ?? a.typeSegment}"`;
     if (inferred.source === "name") return { cls: inferred.accountClass, confidence: 0.9, basis: `${via}, refined by name` };
     // Owner Q-A (2026-12-09): broad type defaults are accepted as confident.
     if (inferred.broad) return { cls: inferred.accountClass, confidence: 0.9, basis: `${via} (broad default, accepted per owner Q-A)` };
@@ -234,7 +235,7 @@ export function classifyAccounts(
       name: a.name ?? null,
       accountCode: a.accountCode ?? null,
       accountName: a.accountName ?? null,
-      legacyType: a.account_type ?? a.typeName ?? a.typeSegment ?? null,
+      legacyType: a.account_type ?? a.type ?? a.typeName ?? a.typeSegment ?? null,
       isActive: a.isActive !== false,
       currentClass: current,
       currentClassSource: current ? a.classSource ?? null : null,
@@ -545,7 +546,7 @@ export async function buildClassificationReport(
     const t = a.accountType ? typeById.get(String(a.accountType)) : undefined;
     return {
       id: String(a._id), code: a.code, name: a.name, accountCode: a.accountCode, accountName: a.accountName,
-      account_type: a.account_type, internal_group: a.internal_group, typeName: t?.name, typeSegment: t?.segment,
+      account_type: a.account_type, type: a.type, internal_group: a.internal_group, typeName: t?.name, typeSegment: t?.segment,
       accountClass: a.accountClass, classSource: a.classSource,
       parentId: a.parentId ? String(a.parentId) : null, parentCode: a.parentCode,
       isActive: a.isActive, createdAt: a.createdAt,

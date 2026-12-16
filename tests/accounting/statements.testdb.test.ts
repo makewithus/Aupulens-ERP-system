@@ -195,8 +195,10 @@ describe.skipIf(!run)("ACC-12 statement engine", () => {
     const x = await chart(TX, false);
     const now = new Date();
     const legacy = await Account.collection.insertOne({ tenantId: TX, code: "5999", name: "Old office costs", account_type: "expense", isActive: true, createdAt: now, updatedAt: now } as any);
+    const rawTypeExp = await Account.collection.insertOne({ tenantId: TX, code: "6100", name: "AWS Cloud & Azure Infrastructure", type: "expense", isActive: true, createdAt: now, updatedAt: now } as any);
     const orphanType = await Account.collection.insertOne({ tenantId: TX, code: "9998", name: "Mystery", isActive: true, createdAt: now, updatedAt: now } as any);
     await post(TX, "2026-05-01T06:00:00Z", String(legacy.insertedId), x["110210"], 100);
+    await post(TX, "2026-05-01T06:00:00Z", String(rawTypeExp.insertedId), x["110210"], 250);
     await post(TX, "2026-05-02T06:00:00Z", String(orphanType.insertedId), x["110210"], 50);
     await post(TX, "2026-05-03T06:00:00Z", x["110210"], x["999910"], 70);
     await post(TX, "2026-05-04T06:00:00Z", x["110210"], x["310110"], 1_000);
@@ -211,7 +213,8 @@ describe.skipIf(!run)("ACC-12 statement engine", () => {
 
     const pl = await buildStatement({ tenantId: TX, type: "pl", from: "2026-04-01", to: "2026-05-31" });
     expect(minor(pl, `pl.acct.${legacy.insertedId}`)).toBe(10_000); // inferred other_expense
-    expect(row(pl, "pl.line.other_expenses").cells[0].amountMinor).toBe(10_000);
+    expect(minor(pl, `pl.acct.${rawTypeExp.insertedId}`)).toBe(25_000); // raw legacy `type: "expense"` placed on P&L, not BS
+    expect(row(pl, "pl.line.other_expenses").cells[0].amountMinor).toBe(35_000);
     const tb = await buildStatement({ tenantId: TX, type: "tb", from: "2026-05-31", to: "2026-05-31" });
     expect(minor(tb, "tb.difference")).toBe(0);
     const cf = await buildStatement({ tenantId: TX, type: "cf", from: "2026-04-01", to: "2026-05-31" });

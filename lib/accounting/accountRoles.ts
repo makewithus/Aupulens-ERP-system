@@ -153,7 +153,7 @@ async function effectiveClass(account: RoleAccount, session: ClientSession | nul
     typeName = t?.name;
     typeSegment = t?.segment;
   }
-  return inferAccountClass({ account_type: account.account_type, typeName, typeSegment, name: account.name || account.accountName })
+  return inferAccountClass({ account_type: account.account_type, type: account.type, typeName, typeSegment, name: account.name || account.accountName })
     ?.accountClass ?? null;
 }
 

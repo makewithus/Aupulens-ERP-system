@@ -29,6 +29,7 @@ export interface IAccount extends Document {
   code?: string;
   name?: string;
   account_type?: string;
+  type?: string;
   reconcile?: boolean;
   tax_ids?: number[];
   internal_group?: string;
@@ -115,6 +116,8 @@ const AccountSchema: Schema<IAccount> = new Schema(
       ],
     },
     reconcile: { type: Boolean, default: false },
+    // Raw legacy `type` string written by older imports/seeds; wrapped in { type: String } for Mongoose.
+    type: { type: String, trim: true },
     tax_ids: [{ type: Number }],
     internal_group: {
       type: String,
@@ -179,6 +182,7 @@ AccountSchema.pre("validate", async function () {
     }
     const inferred = inferAccountClass({
       account_type: this.account_type,
+      type: this.type,
       typeName,
       typeSegment,
       name: this.accountName || this.name,

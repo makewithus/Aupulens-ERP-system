@@ -170,6 +170,18 @@ describe("M1 retarget (§67 chart targets, payroll map, +10 codes, Suspense 9999
     );
   });
 
+  it("reads the legacy `type` field on unclassed expense accounts (6000/6100/6200) instead of routing them to Suspense", () => {
+    const r = report([
+      { id: "e6000", code: "6000", name: "Employee Salaries & Allowances", type: "expense" },
+      { id: "e6100", code: "6100", name: "AWS Cloud & Azure Infrastructure", type: "Expense" },
+      { id: "e6200", code: "6200", name: "Corporate Office Rent & Utilities", type: "expense" },
+    ]);
+    expect(row(r, "e6000")).toMatchObject({ proposedClass: "employee_cost", legacyType: "expense" });
+    expect(row(r, "e6100")).toMatchObject({ proposedClass: "other_expense", legacyType: "Expense" });
+    expect(row(r, "e6200")).toMatchObject({ proposedClass: "other_expense", legacyType: "expense" });
+    expect(r.summary.unclassifiable).toBe(0);
+  });
+
   it("strips possessive 's in nameKey and prefers non-SYS codes on tie-breaks", () => {
     const r = report([
       { id: "own1", accountName: "Owner's Equity", code: "SYS-1", typeName: "Equity", createdAt: "2026-01-01" },

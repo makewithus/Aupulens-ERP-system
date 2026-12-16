@@ -20,6 +20,7 @@ export interface ClassInference {
 }
 export interface LegacyAccountShape {
   account_type?: string | null;
+  type?: string | null; // raw legacy `type` string stored by older imports/seeds
   typeName?: string | null; // AccountType.name
   typeSegment?: string | null; // AccountType.segment
   name?: string | null; // account name (legacy `name` or `accountName`)
@@ -134,14 +135,30 @@ const TYPE_NAME_MAP: Record<string, AccountClassId | Bucket> = {
   "deferred tax asset": "deferred_tax_asset",
   "deferred tax liability": "deferred_tax_liability",
   asset: "current_asset", // bare top-level group names (ACC-03 AccountType segments)
+  assets: "current_asset",
+  "current asset": "current_asset",
+  "current assets": "current_asset",
   equity: "equity",
   expense: "expense",
+  expenses: "expense",
+  "operating expense": "expense",
+  "operating expenses": "expense",
   "fixed asset": "fixed_asset",
+  "fixed assets": "fixed_asset",
   income: "income",
+  revenue: "income",
+  revenues: "income",
   "intangible asset": "intangible",
   liability: "current_liability",
+  liabilities: "current_liability",
+  "current liability": "current_liability",
+  "current liabilities": "current_liability",
   "non current asset": "non_current_asset",
+  "non current assets": "non_current_asset",
   "non current liability": "non_current_liability",
+  "non current liabilities": "non_current_liability",
+  cogs: "material_cost",
+  "cost of sales": "material_cost",
   "other asset": "deposit",
   "other current asset": "current_asset",
   "other current liability": "current_liability",
@@ -168,6 +185,12 @@ export function inferAccountClass(account: LegacyAccountShape): ClassInference |
   const name = String(account.name ?? "");
   if (account.account_type) {
     const target = ACCOUNT_TYPE_MAP[account.account_type];
+    if (target) return resolve(target, name);
+    if (target === null) return null;
+  }
+  if (account.type) {
+    const norm = String(account.type).trim().toLowerCase();
+    const target = ACCOUNT_TYPE_MAP[norm] !== undefined ? ACCOUNT_TYPE_MAP[norm] : TYPE_NAME_MAP[norm];
     if (target) return resolve(target, name);
     if (target === null) return null;
   }

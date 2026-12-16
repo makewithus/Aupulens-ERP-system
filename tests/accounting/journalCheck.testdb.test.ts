@@ -70,6 +70,17 @@ describe.skipIf(!run)("journal check dry run (ACC-06)", () => {
     expect(body.violations).toEqual([expect.objectContaining({ rule: "H-04", line: 1 })]);
   });
 
+  it("blocks posting to an unclassified account even in enforce mode (H-04)", async () => {
+    vi.mocked(auth).mockResolvedValue({ user: { id: USER, tenantId: T, role: "finance" } } as any);
+    process.env.POSTING_GUARD_MODE = "enforce";
+    const unclassed = await Account.collection.insertOne({ tenantId: T, code: "6000", name: "Unclassed", type: "expense", isActive: true, isPosting: true } as any);
+    const res = await check({ header: { date: "2026-12-05" }, lineIds: [line(String(unclassed.insertedId), 100, 0), line(rent, 0, 100)] });
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body).toMatchObject({ status: "rejected", blocking: true });
+    expect(body.violations).toEqual([expect.objectContaining({ rule: "H-04", line: 1, message: expect.stringMatching(/no account class/) })]);
+  });
+
   it("refuses no session (401) and a body without lines or a bad id (400)", async () => {
     vi.mocked(auth).mockResolvedValue(null as any);
     expect((await check({ lineIds: [] })).status).toBe(401);
