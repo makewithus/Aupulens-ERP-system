@@ -622,4 +622,35 @@ describe.skipIf(!runDb)("§70 DAA-05..06 Launch Commands End-to-End DB Suite (27
     await undo(await grant("finance.ai.policy")); // already held before the grant
     expect(await perms()).toEqual(["finance.ai.policy", "finance.rules.edit"]);
   });
+
+  it("asks clarifying questions instead of 500 when llm.run throws on non-grammar input", async () => {
+    const { registerLlmProvider } = await import("@/lib/llm");
+    registerLlmProvider({
+      id: "azure-openai",
+      capabilities: { strictTools: false, files: false, images: false, promptCache: false, batch: false },
+      async run() {
+        throw new Error("Simulated missing Azure OpenAI configuration");
+      },
+      async embed() {
+        throw new Error("Unused");
+      },
+    });
+
+    const payVendor = await say(FIN_CREATOR, "pay the vendor");
+    expect(payVendor.status).toBe(200);
+    expect(payVendor.body.outcome).toBe("asking");
+    expect(payVendor.body.run.questions.length).toBeGreaterThan(0);
+
+    const writeOff = await say(FIN_CREATOR, "Write off inventory worth 10 lakh");
+    expect(writeOff.status).toBe(200);
+    expect(writeOff.body.outcome).toBe("asking");
+    expect(writeOff.body.run.questions[0].slot).toBe("__command");
+
+    const picked = await act(cmdAnswerPost, FIN_CREATOR, writeOff.body.run._id, {
+      answers: { __command: { targetId: "fin.accrual.create" } },
+    });
+    expect(picked.status).toBe(200);
+    expect(picked.body.outcome).toBe("asking");
+    expect(picked.body.run.resolutions.find((r: any) => r.slot === "amount")?.value).toBe(100_000_000);
+  });
 });

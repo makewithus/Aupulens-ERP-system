@@ -11,8 +11,8 @@ import {
   buildClarifyingQuestions,
   type AnswerSlotInput,
 } from "./questions";
-import { assertCanUseRun, getCommand } from "./registry";
-import { scoreCommand, understandCommand } from "./understand";
+import { assertCanUseRun, commandsForActor, getCommand } from "./registry";
+import { extractFallbackSlotsForCommand, scoreCommand, understandCommand } from "./understand";
 import { resolveCommandSlots } from "@/lib/resolvers/entityResolvers";
 import type { Resolution } from "./types";
 
@@ -54,13 +54,53 @@ export async function createCommandRun(input: {
   });
 
   const first = understood.frame.commands[0];
+  const initiator = {
+    kind: "user" as const,
+    ...(mongoose.isValidObjectId(input.actor.id) ? { userId: new mongoose.Types.ObjectId(input.actor.id) } : {}),
+    role: input.actor.role,
+  };
+
   if (!first) {
-    throw new CommandError(
-      "COMMAND_UNSUPPORTED",
-      understood.contractBreaches > 0 ? 403 : 422,
-      understood.frame.unsupported ?? "Could not match a permitted command for this request.",
-      { contractBreaches: understood.contractBreaches },
-    );
+    if (understood.contractBreaches > 0) {
+      throw new CommandError(
+        "COMMAND_UNSUPPORTED",
+        403,
+        understood.frame.unsupported ?? "Could not match a permitted command for this request.",
+        { contractBreaches: understood.contractBreaches },
+      );
+    }
+    const choices = commandsForActor(input.actor).slice(0, 4).map((c) => ({
+      id: c.id,
+      label: c.examples[0] ? `${c.id} — e.g. "${c.examples[0]}"` : c.id,
+      score: 1,
+    }));
+    const run = await CommandRun.create({
+      tenantId: input.tenantId,
+      initiator,
+      channel: input.channel ?? "screen",
+      input: {
+        textMasked: understood.textMasked,
+        fileHashes: [],
+        screenContext: input.screenContext,
+      },
+      frame: understood.frame,
+      frameSource: understood.frameSource,
+      contractBreaches: understood.contractBreaches,
+      resolutions: [],
+      questions: [
+        {
+          id: "q:__command",
+          slot: "__command",
+          kind: "pick",
+          prompt: understood.frame.unsupported ?? "Which action would you like to perform for this request?",
+          options: choices,
+        },
+      ],
+      confidence: 0,
+      state: "asking",
+      expiresAt: new Date(Date.now() + ASKING_TTL_MS),
+    });
+    return { run, outcome: "asking" };
   }
 
   const def = getCommand(first.commandId);
@@ -87,12 +127,6 @@ export async function createCommandRun(input: {
     resolutions,
     commandId: def.id,
   });
-
-  const initiator = {
-    kind: "user" as const,
-    ...(mongoose.isValidObjectId(input.actor.id) ? { userId: new mongoose.Types.ObjectId(input.actor.id) } : {}),
-    role: input.actor.role,
-  };
 
   if (questions.length > 0) {
     const run = await CommandRun.create({
@@ -192,6 +226,41 @@ export async function answerCommandRunAndPreview(input: {
   }
   const run = await CommandRun.findOne({ _id: input.runId, tenantId: input.tenantId });
   if (!run) throw new CommandError("COMMAND_RUN_NOT_FOUND", 404, "Command run not found.");
+
+  // If the initial understanding needed the user to pick an action (`__command`), materialize it before slot answering.
+  if (!run.frame?.commands?.length && input.answers.__command) {
+    const chosenId = String(input.answers.__command.targetId ?? input.answers.__command.text ?? "").trim();
+    const permittedDef = commandsForActor(input.actor).find((c) => c.id === chosenId);
+    if (!permittedDef) {
+      throw new CommandError("COMMAND_UNKNOWN", 422, `Unsupported command selection "${chosenId}".`);
+    }
+    const extracted = extractFallbackSlotsForCommand(run.input?.textMasked ?? "", permittedDef.id);
+    const initialRes = await resolveCommandSlots({
+      tenantId: input.tenantId,
+      slotSpecs: permittedDef.slots,
+      extractedSlots: extracted,
+      screenContext: run.input?.screenContext,
+    });
+    run.frame = { commands: [{ commandId: permittedDef.id, slots: extracted, stepRefs: [] }], unsupported: null };
+    run.resolutions = Object.values(initialRes) as Array<Record<string, unknown>>;
+    const restAnswers = { ...input.answers };
+    delete restAnswers.__command;
+    if (Object.keys(restAnswers).length === 0) {
+      const q = buildClarifyingQuestions(permittedDef.id, initialRes);
+      if (q.questions.length > 0) {
+        const saved = await CommandRun.findOneAndUpdate(
+          { _id: run._id, tenantId: input.tenantId, state: run.state },
+          { $set: { frame: run.frame, resolutions: run.resolutions, state: "asking", questions: q.questions } },
+          { new: true },
+        );
+        if (!saved) throw new CommandError("ALREADY_CLAIMED", 409, "Command run was changed. Reload it.");
+        return { run: saved, outcome: "asking" };
+      }
+    }
+    await CommandRun.updateOne({ _id: run._id, tenantId: input.tenantId }, { $set: { frame: run.frame, resolutions: run.resolutions } });
+    input = { ...input, answers: restAnswers };
+  }
+
   const def = assertCanUseRun(input.actor, run);
 
   const answered = await applyCommandAnswers({ run, answers: input.answers, actorId: input.actor.id });

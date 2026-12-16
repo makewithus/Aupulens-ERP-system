@@ -102,6 +102,16 @@ describe("§70 DAA-01..04 pure unit rules (registry, money, date, grammar, DA-C0
     expect(byName.bank.text).toBe("HDFC");
     expect(byName.account.text).toBe("rent");
     expect(byName.date.text).toBe("2026-10-15");
+
+    for (const phrase of [
+      "Paid ₹60,000 from HDFC Bank Corporate Current to Sharma",
+      "Paid ₹60,000 from HDFC Bank Corporate Current",
+    ]) {
+      const f = parseWithGrammar(phrase, { role: "finance" });
+      const slots = Object.fromEntries(f!.commands[0].slots.map((s) => [s.name, s.text]));
+      expect(slots.bank, phrase).toBe("HDFC Bank Corporate Current");
+      expect(slots.account, phrase).toBeUndefined();
+    }
   });
 
   it("GT-DA-11: contract verifier strips model-invented tax rates, GL IDs, unauthorized commands, and off-text spans", () => {
