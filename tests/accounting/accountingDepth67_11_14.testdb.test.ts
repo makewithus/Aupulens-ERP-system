@@ -184,6 +184,35 @@ describe.skipIf(!runDb)("§67.11–67.14 & §62.1.8 DB suite (27183)", () => {
       expect(drill.groups).toHaveLength(2);
     }
 
+    // Management vs Statutory BS, CF and TB have distinct management layouts and exact total tie-outs + drill
+    for (const stmtType of ["bs", "cf", "tb"] as const) {
+      const [mView, sView] = await Promise.all([
+        buildStatement({ tenantId: T, type: stmtType, view: "management", from: "2026-04-01", to: "2026-06-30" }),
+        buildStatement({ tenantId: T, type: stmtType, view: "statutory", from: "2026-04-01", to: "2026-06-30" }),
+      ]);
+      expect(mView.rows.map((r) => r.id)).not.toEqual(sView.rows.map((r) => r.id));
+      if (stmtType === "bs") {
+        expect(val(mView, "bs.total_assets")).toBe(val(sView, "bs.total_assets"));
+        expect(val(mView, "bs.total_equity_and_liabilities")).toBe(val(sView, "bs.total_equity_and_liabilities"));
+        const wc = mView.rows.find((r) => r.id === "bs.mgmt.working_capital")!;
+        expect(wc).toBeTruthy();
+        const wcDrill = await drillCell(T, wc.cells[0].cellKey, "bs", { level: "accounts" });
+        expect(wcDrill.level).toBe("accounts");
+      } else if (stmtType === "cf") {
+        expect(val(mView, "cf.net_operating")).toBe(val(sView, "cf.net_operating"));
+        expect(val(mView, "cf.net_investing")).toBe(val(sView, "cf.net_investing"));
+        expect(val(mView, "cf.net_financing")).toBe(val(sView, "cf.net_financing"));
+        expect(val(mView, "cf.closing_cash")).toBe(val(sView, "cf.closing_cash"));
+        const inflows = mView.rows.find((r) => r.id === "cf.mgmt.inflows")!;
+        const inDrill = await drillCell(T, inflows.cells[0].cellKey, "cf", { level: "accounts" });
+        expect(inDrill.level).toBe("accounts");
+      } else {
+        expect(val(mView, "tb.total_debit")).toBe(val(sView, "tb.total_debit"));
+        expect(val(mView, "tb.total_credit")).toBe(val(sView, "tb.total_credit"));
+        expect(val(mView, "tb.difference")).toBe(0);
+      }
+    }
+
     // Integrity audit passes cleanly
     const audit = await runIntegrityAudit(T, { asOf: "2026-06-30" });
     expect(audit.ok).toBe(true);
