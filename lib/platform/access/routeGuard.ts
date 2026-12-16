@@ -10,7 +10,9 @@ import { hasPermission, type FinancePermission } from "@/lib/platform/access/per
 import { runWithTenantContext, runWithoutTenantContext } from "@/lib/db/tenantContext";
 import connectDB from "@/lib/db";
 import Organization from "@/models/admin/Organization";
+import OrganizationEntitlement from "@/models/platform/OrganizationEntitlement";
 import { isModuleAccessible } from "@/lib/middleware/moduleGate";
+import { resolveEntitlements } from "@/lib/platform/entitlements/resolve";
 
 export interface ApiRouteContext {
   session: any;
@@ -108,15 +110,26 @@ export function withApiRoute<P = Record<string, string>>(
 
     if (options.module && tenantId && !options.crossTenant) {
       await connectDB();
-      const org = await Organization.findOne({ subdomain: tenantId })
-        .select("tier settings.enabledModules isActive subscriptionStatus")
-        .lean<Record<string, any> | null>();
+      const [org, hasEntitlement] = await Promise.all([
+        Organization.findOne({ subdomain: tenantId })
+          .select("tier settings.enabledModules isActive subscriptionStatus")
+          .lean<Record<string, any> | null>(),
+        OrganizationEntitlement.exists({ tenantId }),
+      ]);
       if (org) {
+        let resolvedModules: string[] | undefined;
+        if (hasEntitlement) {
+          const resolved = await resolveEntitlements(tenantId);
+          if (resolved.source !== "permissive_default") {
+            resolvedModules = resolved.modules;
+          }
+        }
         const modOk = isModuleAccessible(
           options.module,
           org.tier ?? "starter",
           org.settings?.enabledModules ?? [],
           org.subscriptionStatus ?? "active",
+          resolvedModules,
         );
         if (!modOk) {
           return NextResponse.json(

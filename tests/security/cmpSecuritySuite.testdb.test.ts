@@ -7,11 +7,15 @@ vi.mock("@/auth", () => ({ auth: vi.fn() }));
 import { auth } from "@/auth";
 import connectDB from "@/lib/db";
 import Organization from "@/models/admin/Organization";
+import OrganizationEntitlement from "@/models/platform/OrganizationEntitlement";
+import Plan from "@/models/platform/Plan";
 import Account from "@/models/finance/Account";
 import JournalEntry from "@/models/finance/JournalEntry";
 import AiActionProposal from "@/models/ai/AiActionProposal";
 import DocumentAudit from "@/models/shared/DocumentAudit";
 import AgentRun from "@/models/ai/AgentRun";
+import { seedPlans } from "@/lib/platform/entitlements/planCatalog";
+import { invalidateEntitlementsCache } from "@/lib/platform/entitlements/resolve";
 import { applyStartingChart, inStartingChart } from "@/lib/accounting/startingChart";
 import { createPostedJournalEntry } from "@/lib/accounting/posting";
 import { runWithTenantContext } from "@/lib/db/tenantContext";
@@ -64,12 +68,15 @@ describe.skipIf(!runDb)("§69 Now controls DB suite: CMP-01, CMP-02, CMP-05, AIG
     await connectDB();
     await Promise.all([
       Organization.init(),
+      OrganizationEntitlement.init(),
+      Plan.init(),
       Account.init(),
       JournalEntry.init(),
       AiActionProposal.init(),
       DocumentAudit.init(),
       AgentRun.init(),
     ]);
+    await seedPlans();
   }, 60_000);
 
   beforeEach(async () => {
@@ -77,6 +84,7 @@ describe.skipIf(!runDb)("§69 Now controls DB suite: CMP-01, CMP-02, CMP-05, AIG
     const q = { tenantId: { $in: [TENANT_A, TENANT_B] } };
     await Promise.all([
       Organization.deleteMany({ subdomain: { $in: [TENANT_A, TENANT_B] } }),
+      OrganizationEntitlement.deleteMany({ tenantId: { $in: [TENANT_A, TENANT_B] } }),
       Account.deleteMany(q),
       JournalEntry.deleteMany(q),
       AiActionProposal.deleteMany(q),
@@ -84,6 +92,7 @@ describe.skipIf(!runDb)("§69 Now controls DB suite: CMP-01, CMP-02, CMP-05, AIG
       mongoose.connection.collection("audit_chain_heads").deleteMany({ _id: { $in: [TENANT_A, TENANT_B] as any } }),
       mongoose.connection.collection("agent_runs").deleteMany(q),
     ]);
+    invalidateEntitlementsCache();
 
     await Organization.create([
       { name: "Tenant A Corp", subdomain: TENANT_A, ownerUserId: USER_A, settings: { ledger: { v2: { reports: true } } } },
@@ -152,6 +161,24 @@ describe.skipIf(!runDb)("§69 Now controls DB suite: CMP-01, CMP-02, CMP-05, AIG
     expect(okRes.status).toBe(200);
     // Tenant B has 60+ accounts, Tenant A has 0 -> unscoped countDocuments({}) inside handler sees ONLY Tenant A (0)!
     expect(await okRes.json()).toEqual({ tenantId: TENANT_A, count: 0 });
+  });
+
+  it("CMP-02 entitlement bridge: withApiRoute({ module }) honors OrganizationEntitlement.modules over legacy org.tier", async () => {
+    const finGuarded = withApiRoute({ module: "finance" }, async (_req, ctx) => Response.json({ ok: true, tenantId: ctx.tenantId }));
+
+    await Organization.updateOne({ subdomain: TENANT_A }, { $set: { tier: "starter", subscriptionStatus: "active" } });
+    await OrganizationEntitlement.create({ tenantId: TENANT_A, planKey: "enterprise" });
+    invalidateEntitlementsCache(TENANT_A);
+    (auth as any).mockResolvedValueOnce({ user: { id: USER_A, tenantId: TENANT_A, role: "admin" } });
+    expect((await finGuarded(makeReq("/api/finance/statements/bs"))).status).toBe(200);
+
+    await Organization.updateOne({ subdomain: TENANT_B }, { $set: { tier: "enterprise", subscriptionStatus: "active" } });
+    await OrganizationEntitlement.create({ tenantId: TENANT_B, planKey: "starter" });
+    invalidateEntitlementsCache(TENANT_B);
+    (auth as any).mockResolvedValueOnce({ user: { id: USER_B, tenantId: TENANT_B, role: "admin" } });
+    const denied = await finGuarded(makeReq("/api/finance/statements/bs"));
+    expect(denied.status).toBe(403);
+    expect(await denied.json()).toMatchObject({ code: "MODULE_DISABLED" });
   });
 
   it("CMP-05 & AIG-05: writes PII-redacted hash-chained audit_events, enforces append-only on doc_audits & agent_runs, and exports CSV/JSON scoped per tenant", async () => {

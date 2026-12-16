@@ -608,7 +608,7 @@ export function DashboardHeader({
               ref={mobileNavRef}
               style={{ top: drawerTop, maxHeight: `calc(100dvh - ${drawerTop}px)` }}
               className={cn(
-                "lg:hidden fixed inset-x-0 z-[56] overflow-y-auto border-t border-border/40 bg-background p-3 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-2xl animate-in slide-in-from-top-2 duration-200",
+                "lg:hidden fixed inset-x-0 z-[56] overflow-y-auto border-t border-border/40 bg-background p-3 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-2xl",
                 robotoMono.className,
               )}
             >
