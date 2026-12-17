@@ -50,7 +50,7 @@ export interface IInventoryTransfer extends Document {
   partyId?: mongoose.Types.ObjectId;
   warehouseId: mongoose.Types.ObjectId;
   source?: {
-    type?: "purchase.order" | "sales.order" | "mfg.production_order" | "sales.return" | "purchase.return" | "migration";
+    type?: "purchase.order" | "sales.order" | "mfg.production_order" | "sales.return" | "purchase.return" | "migration" | "delivery_challan";
     id?: mongoose.Types.ObjectId;
     number?: string;
   };
@@ -101,7 +101,7 @@ const InventoryTransferSchema = new Schema<IInventoryTransfer>(
     source: {
       type: {
         type: String,
-        enum: ["purchase.order", "sales.order", "mfg.production_order", "sales.return", "purchase.return", "migration"],
+        enum: ["purchase.order", "sales.order", "mfg.production_order", "sales.return", "purchase.return", "migration", "delivery_challan"],
       },
       id: { type: Schema.Types.ObjectId },
       number: { type: String, trim: true },

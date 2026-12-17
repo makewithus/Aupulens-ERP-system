@@ -21,6 +21,8 @@ export interface IDeliveryChallan extends mongoose.Document {
   deliveryDate?: string;
   status: "pending" | "issued" | "delivered";
   notes?: string;
+  legacy?: boolean;
+  migratedToTransferId?: mongoose.Types.ObjectId;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -49,6 +51,8 @@ const DeliveryChallanSchema = new Schema<IDeliveryChallan>(
       default: "pending",
     },
     notes: { type: String },
+    legacy: { type: Boolean, default: false },
+    migratedToTransferId: { type: Schema.Types.ObjectId, ref: "InventoryTransfer" },
   },
   { timestamps: true },
 );

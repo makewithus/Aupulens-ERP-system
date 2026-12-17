@@ -77,6 +77,9 @@ const STRICT_WRAPPER_REQUIRED = [
   "app/api/v2/sales/orders/[id]/invoice/route.ts",
   "app/api/v2/sales/orders/[id]/margin/route.ts",
   "app/api/v2/sales/einvoice/[invoiceId]/route.ts",
+  "app/api/v2/sales/quotes/draft-from/route.ts",
+  "app/api/v2/sales/subscriptions/recognise/route.ts",
+  "app/api/v2/sales/migration/route.ts",
 ];
 
 const STATIC_TEMPLATE_ROUTES = new Set([

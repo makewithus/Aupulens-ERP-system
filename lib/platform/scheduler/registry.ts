@@ -674,6 +674,28 @@ export const JOB_REGISTRY: JobDefinition[] = [
       return { tenantsScanned: orgs.length, totalProposals, totalAlerts };
     },
   },
+  {
+    // SAL-05 (Cross-module 07 p. 4): Recognise due deferred revenue periods monthly onto revenue.
+    jobId: "sales-revenue-recognition",
+    description: "Recognise due deferred revenue schedule periods into sales revenue.",
+    owner: "sales",
+    scheduleLabel: "daily at 02:45 UTC",
+    intervalMinutes: 24 * 60,
+    handler: async () => {
+      await connectDB();
+      const orgs = await Organization.find({ "settings.kernel.sales.enabled": true })
+        .select("subdomain")
+        .lean<Array<{ subdomain?: string }>>();
+      const { runRevenueRecognitionForTenant } = await import("@/lib/sales/subscriptions");
+      let totalRecognised = 0;
+      for (const o of orgs) {
+        if (!o.subdomain) continue;
+        const r = await runRevenueRecognitionForTenant(o.subdomain);
+        totalRecognised += r.periodsRecognised;
+      }
+      return { tenantsScanned: orgs.length, totalRecognised };
+    },
+  },
 ];
 
 export function getJobDefinition(jobId: string): JobDefinition | undefined {

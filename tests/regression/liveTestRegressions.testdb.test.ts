@@ -222,7 +222,7 @@ describe.skipIf(!run)("Stage 5.8 live-test regressions REG-01..10", () => {
     expect(await StockTransfer.countDocuments({ tenantId: T })).toBe(0);
   });
 
-  pinned("REG-09 creating a quote in CRM and in Sales yields one quote (Stage 7 CRM-01, CRM-02, SAL-01)", async () => {
+  it("REG-09 creating a quote in CRM and in Sales yields one quote (Stage 7 CRM-01, CRM-02, SAL-01)", async () => {
     const T = "tenant-reg09";
     as(T);
     const [account] = await CrmAccount.collection.insertMany([{ tenantId: T, company_name: "Northwind", createdBy: new mongoose.Types.ObjectId(USER) }] as any).then((r) => Object.values(r.insertedIds));

@@ -12,6 +12,7 @@ import { Card } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Loader2 } from "lucide-react";
 import { cachedFetch } from "@/lib/api/cachedFetch";
+import { KernelSalesPanel } from "@/components/sales/KernelSalesPanel";
 
 const statusColors: Record<string, string> = {
   confirmed: "text-emerald-500",
@@ -236,6 +237,7 @@ export default function SalesOrderDetailPage() {
                 </Button>
               )}
             </div>
+            <KernelSalesPanel mode="order-detail" orderId={id} order={order} onMutated={load} />
           </>
         )}
       </div>

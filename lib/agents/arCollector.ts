@@ -6,6 +6,7 @@ import AiActionProposal from "@/models/ai/AiActionProposal";
 import { propose, raiseAttention } from "@/lib/agents/proposals";
 import { SALES_INVOICE_STATUS } from "@/lib/constants/statuses";
 import { trackEvent } from "@/lib/platform/telemetry";
+import { buildDeliveryCitationForInvoice } from "@/lib/sales/salesAgents";
 
 export type CollectionsStage = "friendly" | "firm" | "escalation" | "final";
 
@@ -199,11 +200,13 @@ export async function scanAndProposeCollections(
         ? `Urgent: Overdue Payment Reminder — Invoice ${inv.number} (₹${amountRupees})`
         : `Payment Reminder: Invoice ${inv.number} due ${new Date(inv.dueDate).toISOString().slice(0, 10)}`;
 
+    const podCitation = await buildDeliveryCitationForInvoice(tenantId, inv).catch(() => null);
     const bodyText =
       `Dear ${custName},\n\n` +
       `This is a ${stage} reminder regarding Invoice ${inv.number} for ₹${amountRupees}, ` +
-      `which is ${overdueDays} day(s) past its due date.\n\n` +
-      `Please share payment confirmation or reach out if you need a copy of the invoice.\n\n` +
+      `which is ${overdueDays} day(s) past its due date.\n` +
+      (podCitation ? `Delivery reference: ${podCitation}\n` : "") +
+      `\nPlease share payment confirmation or reach out if you need a copy of the invoice.\n\n` +
       `Regards,\nAccounts Receivable Team`;
 
     const res = await propose({

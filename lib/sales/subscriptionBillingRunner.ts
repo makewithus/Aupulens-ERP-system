@@ -10,6 +10,8 @@ import {
   SALES_SUBSCRIPTION_STATUS,
   SALES_INVOICE_STATUS,
 } from "@/lib/constants/statuses";
+import { isKernelModuleEnabled } from "@/lib/platform/featureFlags";
+import { issueSubscriptionInvoice } from "@/lib/sales/subscriptions";
 import "@/models/sales/Customer";
 
 export interface BillingRunResult {
@@ -43,6 +45,8 @@ export async function runSubscriptionBilling(tenantId: string): Promise<BillingR
   let expired = 0;
   let paymentFailures = 0;
 
+  const kernelSales = await isKernelModuleEnabled(tenantId, "sales");
+
   for (const subscription of due) {
     const wasFirstCycle = (subscription.generatedInvoiceIds?.length || 0) === 0;
 
@@ -51,22 +55,34 @@ export async function runSubscriptionBilling(tenantId: string): Promise<BillingR
       subscription.activatedOn = now;
     }
 
-    const { number } = await generateInvoiceNumber(tenantId);
-    const invoice = new SalesInvoice({
-      tenantId,
-      number,
-      customerId: subscription.customerId,
-      invoiceDate: now,
-      dueDate: addDays(now, 7),
-      lineItems: subscription.lineItems,
-      taxableAmount: subscription.subTotal,
-      totalDiscount: 0,
-      totalAmount: subscription.totalAmount,
-      taxes: { tds: 0, tcs: 0, gstBreakup: [] },
-      status: SALES_INVOICE_STATUS.SAVED,
-      notes: `Generated for subscription ${subscription.number} (${subscription.profileName})`,
-    });
-    await invoice.save();
+    let invoice: any;
+    if (kernelSales) {
+      const issued = await issueSubscriptionInvoice({
+        tenantId,
+        subscriptionId: String(subscription._id),
+        invoiceDate: now,
+        idempotencyKey: `sub-cycle:${String(subscription._id)}:${subscription.nextBillingOn ? new Date(subscription.nextBillingOn).toISOString().slice(0, 10) : now.toISOString().slice(0, 10)}`,
+      });
+      invoice = issued.invoice;
+    } else {
+      const { number } = await generateInvoiceNumber(tenantId);
+      const draftInv = new SalesInvoice({
+        tenantId,
+        number,
+        customerId: subscription.customerId,
+        invoiceDate: now,
+        dueDate: addDays(now, 7),
+        lineItems: subscription.lineItems,
+        taxableAmount: subscription.subTotal,
+        totalDiscount: 0,
+        totalAmount: subscription.totalAmount,
+        taxes: { tds: 0, tcs: 0, gstBreakup: [] },
+        status: SALES_INVOICE_STATUS.SAVED,
+        notes: `Generated for subscription ${subscription.number} (${subscription.profileName})`,
+      });
+      await draftInv.save();
+      invoice = draftInv;
+    }
 
     subscription.generatedInvoiceIds = [...(subscription.generatedInvoiceIds || []), invoice._id];
     subscription.lastBilledOn = now;

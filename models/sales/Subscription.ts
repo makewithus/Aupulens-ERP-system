@@ -19,6 +19,9 @@ import type { IQuoteLineItem } from "@/models/sales/SalesQuotation";
 export interface ISubscription extends Document {
   tenantId: string;
   customerId: mongoose.Types.ObjectId;
+  partyId?: mongoose.Types.ObjectId;
+  contractId?: mongoose.Types.ObjectId;
+  recognition?: "ratable" | "point_in_time";
   quoteId?: mongoose.Types.ObjectId;
   number?: string; // SUB-000001, auto-generated on create (Phase 2 subscriptions form)
   profileName: string;
@@ -74,6 +77,9 @@ const SubscriptionSchema = new Schema<ISubscription>(
   {
     tenantId: { type: String, required: true },
     customerId: { type: Schema.Types.ObjectId, ref: "Customer", required: true },
+    partyId: { type: Schema.Types.ObjectId, ref: "Party", index: true },
+    contractId: { type: Schema.Types.ObjectId },
+    recognition: { type: String, enum: ["ratable", "point_in_time"], default: "ratable" },
     quoteId: { type: Schema.Types.ObjectId, ref: "SalesQuotation" },
     number: { type: String },
     profileName: { type: String, required: true, trim: true },

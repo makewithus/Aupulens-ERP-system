@@ -68,6 +68,17 @@ export async function PATCH(
     const foreignRef = await rejectForeignRecords([[Product, (body.items ?? []).map((i: any) => i.productId)]], tenantId);
     if (foreignRef) return foreignRef;
 
+    const existing: any = await DeliveryChallan.findOne({ _id: id, tenantId }).select("legacy").lean();
+    if (!existing) {
+      return NextResponse.json({ error: "Delivery Challan not found" }, { status: 404 });
+    }
+    if (existing.legacy === true) {
+      return NextResponse.json(
+        { error: "Legacy delivery challan is read-only after SM3 migration to Inventory deliveries.", code: "LEGACY_CHALLAN_MIGRATED" },
+        { status: 409 },
+      );
+    }
+
     const challan = await DeliveryChallan.findOneAndUpdate(
       { _id: id, tenantId },
       { $set: body },
@@ -115,6 +126,16 @@ export async function DELETE(
     const tenantId = (session.user as any).tenantId;
     const { id } = await params;
     await connectDB();
+    const existing: any = await DeliveryChallan.findOne({ _id: id, tenantId }).select("legacy").lean();
+    if (!existing) {
+      return NextResponse.json({ error: "Delivery Challan not found" }, { status: 404 });
+    }
+    if (existing.legacy === true) {
+      return NextResponse.json(
+        { error: "Legacy delivery challan is read-only after SM3 migration to Inventory deliveries.", code: "LEGACY_CHALLAN_MIGRATED" },
+        { status: 409 },
+      );
+    }
     const challan = await DeliveryChallan.findOneAndDelete({ _id: id, tenantId });
 
     if (!challan) {

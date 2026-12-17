@@ -143,6 +143,56 @@ export async function POST(req: NextRequest) {
 
     await quote.save();
 
+    // SAL-08 / REG-09: unify CRM quotes with kernel SalesQuotation so Sales and CRM show one quote.
+    try {
+      const { default: mongooseLib } = await import("mongoose");
+      if (mongooseLib.connection?.readyState === 1) {
+        const [{ default: SalesQuotation }, { default: Party }] = await Promise.all([
+          import("@/models/sales/SalesQuotation"),
+          import("@/models/shared/Party"),
+        ]);
+        const party = quote.account_id
+          ? await Party.findOne({ tenantId: session.user.tenantId, "legacyRefs.crmAccountIds": String(quote.account_id) })
+              .select("_id legacyRefs.customerIds")
+              .lean<any>()
+          : null;
+        await SalesQuotation.findOneAndUpdate(
+          { tenantId: session.user.tenantId, crmQuoteId: quote._id },
+          {
+            $setOnInsert: {
+              tenantId: session.user.tenantId,
+              quoteNumber: quote.quote_number,
+              ...(party?._id ? { partyId: party._id } : {}),
+              ...(party?.legacyRefs?.customerIds?.[0] ? { customerId: party.legacyRefs.customerIds[0] } : {}),
+              opportunityId: quote.opportunity_id,
+              crmQuoteId: quote._id,
+              quoteDate: new Date(),
+              expiryDate: quote.validity_date,
+              lineItems: (quote.line_items ?? []).map((li: any) => ({
+                name: String(li.item_name ?? "Item"),
+                description: li.description,
+                qty: Math.max(1, Number(li.quantity ?? 1)),
+                unitPrice: Math.max(0, Number(li.unit_price ?? 0)),
+                discount: Math.max(0, Number(li.discount_percent ?? 0)),
+                discountMode: "percent",
+                taxRate: Math.max(0, Number(li.tax_percent ?? 0)),
+                lineTotal: Math.max(0, Number(li.line_total ?? 0)),
+              })),
+              totalDiscount: Number(quote.discount_total ?? 0),
+              taxableAmount: Math.max(0, Number(quote.grand_total ?? 0) - Number(quote.tax_total ?? 0)),
+              totalAmount: Number(quote.grand_total ?? 0),
+              terms: quote.terms_and_conditions,
+              status: "draft",
+              createdBy: session.user.id,
+            },
+          },
+          { upsert: true, new: true },
+        );
+      }
+    } catch {
+      // Non-fatal mirror guard for partial unit mocks without a DB connection
+    }
+
     await CrmAuditLog.create({
       tenantId: session.user.tenantId,
       user_id: session.user.id,
