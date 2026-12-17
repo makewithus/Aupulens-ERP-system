@@ -152,7 +152,7 @@ export default auth(async (req) => {
     isMigrationWorkerPath(pathname) &&
     isValidMigrationWorkerSecret(req.headers.get(MIGRATION_WORKER_SECRET_HEADER));
   const isPublicApi =
-    pathname === "/api/tenant/status" || isCronApi || isInternalApi || isPublicSignedApi || isPlatformApi || isMigrationWorkerCall;
+    pathname === "/api/tenant/status" || pathname === "/api/trust" || isCronApi || isInternalApi || isPublicSignedApi || isPlatformApi || isMigrationWorkerCall;
 
   if (isStaleTenantSession && !isPlatformSurface) {
     if (pathname.startsWith("/auth") || pathname.startsWith("/onboarding")) {

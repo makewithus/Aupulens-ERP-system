@@ -55,6 +55,10 @@ const STRICT_WRAPPER_REQUIRED = [
   "app/api/v2/commands/[id]/reject/route.ts",
   "app/api/v2/commands/[id]/undo/route.ts",
   "app/api/assist/record/route.ts",
+  "app/api/security/settings/route.ts",
+  "app/api/security/mfa/route.ts",
+  "app/api/privacy/requests/route.ts",
+  "app/api/trust/route.ts",
 ];
 
 const STATIC_TEMPLATE_ROUTES = new Set([

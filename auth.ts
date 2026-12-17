@@ -3,7 +3,6 @@ import CredentialsProvider from "next-auth/providers/credentials";
 import GoogleProvider from "next-auth/providers/google";
 import MicrosoftEntraID from "next-auth/providers/microsoft-entra-id";
 import { headers } from "next/headers";
-import bcrypt from "bcryptjs";
 import mongoose from "mongoose";
 import connectDB from "@/lib/db";
 import User from "@/models/auth/User";
@@ -11,6 +10,8 @@ import Organization from "@/models/admin/Organization";
 import { ORGANIZATION_STATUS } from "@/lib/constants/statuses";
 import { authConfig } from "./auth.config";
 import { resolveOAuthSignIn } from "@/lib/auth/oauthSignIn";
+import { checkFailedLoginSpike } from "@/lib/platform/alerts/conditions";
+import { verifyUserPasswordWithLockout } from "@/lib/security/tenantSecurity";
 import { consumeSignupToken } from "@/lib/auth/signupToken";
 
 declare module "next-auth" {
@@ -154,21 +155,13 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
             }
           }
 
-          let isPasswordValid = false;
           const inputPassword = credentials.password as string;
-
-          if (
-            user.tempToken &&
-            (await consumeSignupToken(user._id, user.tenantId, inputPassword))
-          ) {
-            isPasswordValid = true;
-          } else {
-            isPasswordValid = await bcrypt.compare(
-              inputPassword,
-              user.password,
-            );
-          }
-
+          const isPasswordValid = await verifyUserPasswordWithLockout(
+            user as any,
+            inputPassword,
+            () => consumeSignupToken(user._id, user.tenantId, inputPassword),
+            checkFailedLoginSpike,
+          );
           if (!isPasswordValid) {
             return null;
           }

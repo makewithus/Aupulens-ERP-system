@@ -63,3 +63,5 @@ import "@/models/ai/AgentTask";
 import "@/models/ai/CodingMemory";
 import "@/models/ai/CommandRun";
 import "@/models/ai/ResolverAlias";
+import "@/models/security/TenantSecuritySettings";
+import "@/models/security/PrivacyRequest";

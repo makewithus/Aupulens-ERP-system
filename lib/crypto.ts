@@ -5,16 +5,46 @@ import crypto from "crypto";
 const ALGORITHM = "aes-256-gcm";
 const IV_LENGTH = 12;
 
-function getKey(): Buffer {
-  const secret = process.env.ENCRYPTION_KEY;
-  if (!secret) {
-    throw new Error("Please define the ENCRYPTION_KEY environment variable (32-byte, base64 or hex encoded)");
-  }
+function decodeKey(secret: string): Buffer {
   const key = secret.length === 64 ? Buffer.from(secret, "hex") : Buffer.from(secret, "base64");
   if (key.length !== 32) {
     throw new Error("ENCRYPTION_KEY must decode to exactly 32 bytes (base64 or hex)");
   }
   return key;
+}
+
+function getKey(): Buffer {
+  const secret = process.env.ENCRYPTION_KEY;
+  if (!secret) {
+    throw new Error("Please define the ENCRYPTION_KEY environment variable (32-byte, base64 or hex encoded)");
+  }
+  return decodeKey(secret);
+}
+
+function getPreviousKeys(): Array<{ id: string; key: Buffer }> {
+  const out: Array<{ id: string; key: Buffer }> = [];
+  const prev = process.env.ENCRYPTION_KEY_PREVIOUS;
+  if (prev) {
+    for (const part of prev.split(",").map((s) => s.trim()).filter(Boolean)) {
+      const [idOrSecret, maybeSecret] = part.includes("=") ? part.split("=", 2) : ["prev", part];
+      if (maybeSecret) out.push({ id: idOrSecret, key: decodeKey(maybeSecret) });
+    }
+  }
+  return out;
+}
+
+export function activeKeyVersion(): string {
+  return process.env.ENCRYPTION_KEY_VERSION?.trim() || "k1";
+}
+
+function decryptWithKey(ivB64: string, authTagB64: string, ciphertextB64: string, key: Buffer): string {
+  const iv = Buffer.from(ivB64, "base64");
+  const authTag = Buffer.from(authTagB64, "base64");
+  const ciphertext = Buffer.from(ciphertextB64, "base64");
+  const decipher = crypto.createDecipheriv(ALGORITHM, key, iv);
+  decipher.setAuthTag(authTag);
+  const plaintext = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+  return plaintext.toString("utf8");
 }
 
 // Returns "iv:authTag:ciphertext", all base64, colon-joined for storage in a single string field.
@@ -27,19 +57,43 @@ export function encrypt(plainText: string): string {
   return [iv.toString("base64"), authTag.toString("base64"), ciphertext.toString("base64")].join(":");
 }
 
+/** Versioned envelope (`enc:v1:<keyId>:<iv>:<tag>:<ct>`) for key-rotation tracking (CMP-07). */
+export function encryptVersioned(plainText: string): string {
+  return `enc:v1:${activeKeyVersion()}:${encrypt(plainText)}`;
+}
+
+export function needsEncryptionRotation(payload: string): boolean {
+  if (!payload) return false;
+  if (!payload.startsWith("enc:v1:")) return true;
+  const keyId = payload.slice("enc:v1:".length).split(":")[0];
+  return keyId !== activeKeyVersion();
+}
+
 export function decrypt(payload: string): string {
-  const key = getKey();
-  const [ivB64, authTagB64, ciphertextB64] = payload.split(":");
+  const raw = payload.startsWith("enc:v1:")
+    ? payload.slice("enc:v1:".length).split(":").slice(1).join(":")
+    : payload;
+  const [ivB64, authTagB64, ciphertextB64] = raw.split(":");
   if (!ivB64 || !authTagB64 || !ciphertextB64) {
     throw new Error("Invalid encrypted payload format");
   }
-  const iv = Buffer.from(ivB64, "base64");
-  const authTag = Buffer.from(authTagB64, "base64");
-  const ciphertext = Buffer.from(ciphertextB64, "base64");
-  const decipher = crypto.createDecipheriv(ALGORITHM, key, iv);
-  decipher.setAuthTag(authTag);
-  const plaintext = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
-  return plaintext.toString("utf8");
+  const primary = getKey();
+  try {
+    return decryptWithKey(ivB64, authTagB64, ciphertextB64, primary);
+  } catch (primaryErr) {
+    for (const candidate of getPreviousKeys()) {
+      try {
+        return decryptWithKey(ivB64, authTagB64, ciphertextB64, candidate.key);
+      } catch {
+        // try next key in rotation keyring
+      }
+    }
+    throw primaryErr;
+  }
+}
+
+export function rotateEncrypted(payload: string): string {
+  return encryptVersioned(decrypt(payload));
 }
 
 /** Binary form of `encrypt` (EXP-01 export payloads): iv (12) | authTag (16) | ciphertext, same key. */

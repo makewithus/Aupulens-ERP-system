@@ -10,6 +10,7 @@ import ExtractedDocument from "@/models/ai/ExtractedDocument";
 import Customer from "@/models/sales/Customer";
 import Product from "@/models/inventory/Product";
 import { llm, type LlmPart } from "@/lib/llm";
+import { wrapUntrustedDocumentContent } from "@/lib/security/promptInjection";
 import { propose, raiseAttention, type Subject } from "@/lib/agents/proposals";
 import { escapeRegex } from "@/lib/utils/regex";
 import { DOC_INTEL_STATUS } from "./extractionSchemas";
@@ -25,7 +26,7 @@ export async function extractDocKind(tenantId: string, content: ExtractedContent
     ...(declared ? [{ type: "text" as const, text: `The uploader says this document is a ${declared}.` }] : []),
     content.kind === "image" && content.imageDataUrl
       ? { type: "image" as const, dataUrl: content.imageDataUrl }
-      : { type: "text" as const, text: `Document text:\n"""\n${content.text.slice(0, 12000)}\n"""` },
+      : { type: "text" as const, text: wrapUntrustedDocumentContent(content.text.slice(0, 12000), declared || "doc_kind").wrapped },
   ];
   const res = await llm.run({
     tier: "extract", tenantId, agentId: DOC_INTEL_AGENT, system: DOC_KIND_SYSTEM, input,

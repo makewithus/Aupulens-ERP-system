@@ -25,6 +25,7 @@ import {
   ScanText,
   Workflow,
   Zap,
+  ShieldCheck,
 } from "lucide-react";
 import { SidebarSection } from "@/components/dashboard/DashboardSidebar";
 
@@ -183,6 +184,11 @@ export const adminSidebarConfig: SidebarSection[] = [
         title: "AI Control Center",
         href: "/crm/ai/dashboard",
         icon: LayoutDashboard,
+      },
+      {
+        title: "Security & Trust",
+        href: "/admin/security",
+        icon: ShieldCheck,
       },
       {
         title: "Settings",

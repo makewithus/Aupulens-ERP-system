@@ -15,6 +15,8 @@ export interface IUser extends Document {
   role:
     | "admin"
     | "finance"
+    | "accountant"
+    | "auditor"
     | "hr"
     | "sales"
     | "inventory"
@@ -48,6 +50,14 @@ export interface IUser extends Document {
   // the emailed token, never the token itself.
   passwordResetTokenHash?: string;
   passwordResetTokenExpiry?: Date;
+  // §69 CMP-03: per-user lockout & authenticator TOTP state
+  failedLoginCount?: number;
+  lockedUntil?: Date | null;
+  mfaEnabled?: boolean;
+  mfaSecretEncrypted?: string;
+  mfaBackupCodeHashes?: string[];
+  mfaVerifiedAt?: Date;
+  lastMfaStep?: number;
 }
 
 const UserSchema: Schema<IUser> = new Schema(
@@ -67,6 +77,8 @@ const UserSchema: Schema<IUser> = new Schema(
       enum: [
         "admin",
         "finance",
+        "accountant",
+        "auditor",
         "hr",
         "sales",
         "inventory",
@@ -97,6 +109,13 @@ const UserSchema: Schema<IUser> = new Schema(
     tempTokenExpiry: { type: Date },
     passwordResetTokenHash: { type: String },
     passwordResetTokenExpiry: { type: Date },
+    failedLoginCount: { type: Number, default: 0 },
+    lockedUntil: { type: Date, default: null },
+    mfaEnabled: { type: Boolean, default: false },
+    mfaSecretEncrypted: { type: String },
+    mfaBackupCodeHashes: { type: [String], default: [] },
+    mfaVerifiedAt: { type: Date },
+    lastMfaStep: { type: Number },
   },
   { timestamps: true }
 );
