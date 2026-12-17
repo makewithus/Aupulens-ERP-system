@@ -179,7 +179,7 @@ describe.skipIf(!run)("Stage 5.8 live-test regressions REG-01..10", () => {
     expect(await Stock.countDocuments({ tenantId: T, isReserved: true })).toBe(0);
   });
 
-  pinned("REG-06 finished goods are valued at actual cost, not the product's standard cost (Stage 7 MFG-03, MFG-05)", async () => {
+  it("REG-06 finished goods are valued at actual cost, not the product's standard cost (Stage 7 MFG-03, MFG-05)", async () => {
     const T = "tenant-reg06";
     await ensureChartOfAccounts(T, USER);
     as(T, "inventory");
@@ -203,7 +203,7 @@ describe.skipIf(!run)("Stage 5.8 live-test regressions REG-01..10", () => {
     expect(line.totalValue).toBe(400);
   }, 60_000);
 
-  pinned("REG-07 saving a production order without a responsible user returns 422, not 500 (Stage 7 MFG-02)", async () => {
+  it("REG-07 saving a production order without a responsible user returns 422, not 500 (Stage 7 MFG-02)", async () => {
     const T = "tenant-reg07";
     as(T, "inventory");
     const fg = await product(T, "Lens kit");

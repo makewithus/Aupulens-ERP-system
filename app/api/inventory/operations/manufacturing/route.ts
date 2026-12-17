@@ -1,6 +1,7 @@
 import "@/models/inventory/Product";
 import "@/models/auth/User";
 import { NextRequest, NextResponse } from "next/server";
+import mongoose from "mongoose";
 import { requireTenantId } from "@/lib/auth/requireTenantId";
 import { auth } from "@/auth";
 import connectDB from "@/lib/db";
@@ -99,6 +100,20 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
 
     await connectDB();
+
+    const h = body?.header;
+    if (!h || !h.productId || !mongoose.isValidObjectId(String(h.productId))) {
+      return NextResponse.json({ error: "A valid product (header.productId) is required.", code: "VALIDATION_ERROR" }, { status: 422 });
+    }
+    if (!(Number(h.quantity) > 0)) {
+      return NextResponse.json({ error: "Production quantity must be greater than zero.", code: "VALIDATION_ERROR" }, { status: 422 });
+    }
+    if (!h.responsibleId || !mongoose.isValidObjectId(String(h.responsibleId))) {
+      return NextResponse.json(
+        { error: "A valid responsible user (header.responsibleId) is required.", code: "RESPONSIBLE_REQUIRED" },
+        { status: 422 },
+      );
+    }
 
     // Generate Name
     if (!body.header.name) {

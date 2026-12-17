@@ -86,6 +86,9 @@ export const ACCOUNT_ROLES = {
   // ACC-15: where Ind AS OCI items close (§67.2b CLOSE_TO_OCI_RESERVE); never guessed from another reserve.
   oci_reserve: { label: "OCI reserve", accountClass: "reserves", legacy: [{ name: /\boci reserve\b|other comprehensive income reserve/i, unique: true }], noClassFallback: true },
   accumulated_depreciation: { label: "Accumulated Depreciation", accountClass: "accumulated_depreciation", legacy: [] },
+  wip_inventory: { label: "Work-in-progress Inventory", accountClass: "inventory", legacy: [{ name: /work.*progress|\bwip\b/i }] },
+  finished_goods: { label: "Finished Goods Inventory", accountClass: "inventory", legacy: [{ name: /finished goods/i }] },
+  factory_overhead: { label: "Factory & Manufacturing Overhead", accountClass: "other_expense", legacy: [{ name: /consumable|overhead|factory/i }] },
 } as const satisfies Record<string, RoleDef>;
 
 export const PACK_ROLE_CODES: Partial<Record<AccountRoleId, string[]>> = {
@@ -118,6 +121,9 @@ export const PACK_ROLE_CODES: Partial<Record<AccountRoleId, string[]>> = {
   suspense: ["999910"],
   retained_earnings: ["319910"],
   accumulated_depreciation: ["120111", "120211", "120221", "120411"],
+  wip_inventory: ["114220", "114110"],
+  finished_goods: ["114230", "114110"],
+  factory_overhead: ["610420", "610520"],
 };
 
 export type AccountRoleId = keyof typeof ACCOUNT_ROLES;

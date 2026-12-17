@@ -89,3 +89,8 @@ import "@/models/sales/SalesInvoice";
 import "@/models/sales/Subscription";
 import "@/models/sales/DeliveryChallan";
 import "@/models/sales/RevenueSchedule";
+import "@/models/manufacturing/WorkCentre";
+import "@/models/manufacturing/Bom";
+import "@/models/manufacturing/Routing";
+import "@/models/manufacturing/OperationReport";
+import "@/models/manufacturing/Inspection";

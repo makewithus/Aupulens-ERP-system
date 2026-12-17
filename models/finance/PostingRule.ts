@@ -4,7 +4,7 @@ import mongoose, { Schema, type Document, type Model } from "mongoose";
  * LED-03 / LED-04 (FTG pp. 33, 36, 40): versioned declarative posting rule stored in `posting_rules`.
  * Platform defaults use `tenantId: "*"`; a tenant override wins at the same or higher active version.
  */
-export type RuleJournalCode = "GEN" | "SAL" | "PUR" | "BNK" | "CSH" | "INV" | "PAY" | "DEP" | "CLS";
+export type RuleJournalCode = "GEN" | "SAL" | "PUR" | "BNK" | "CSH" | "INV" | "PAY" | "DEP" | "CLS" | "MFG" | "LOG" | "PRJ";
 
 export interface PostingRuleAccountRef {
   byRole?: string;
@@ -66,7 +66,7 @@ const PostingRuleSchema = new Schema<IPostingRule>(
     when: { type: String },
     journal: {
       type: String,
-      enum: ["GEN", "SAL", "PUR", "BNK", "CSH", "INV", "PAY", "DEP", "CLS"],
+      enum: ["GEN", "SAL", "PUR", "BNK", "CSH", "INV", "PAY", "DEP", "CLS", "MFG", "LOG", "PRJ"],
       required: true,
     },
     requiresApproval: { type: Boolean, default: false },

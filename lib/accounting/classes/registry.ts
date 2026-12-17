@@ -397,18 +397,18 @@ const DEFS: Record<AccountClassId, Def> = {
     ...base, ...nominal("DEBIT"), label: "Cost of materials / purchases of stock-in-trade", element: "EXPENSE",
     defaultTerm: "NA", plLayer: "COGS", codeBlocks: ["51"],
     statementLines: div2("P&L › Cost of materials consumed / Purchases of stock-in-trade (by subtype)"), cashFlow: "OPERATING",
-    postedBy: ["purchase", "inventory", "manual"], yearEnd: "CLOSE_TO_RETAINED_EARNINGS",
+    postedBy: ["purchase", "inventory", "manufacturing", "manual"], yearEnd: "CLOSE_TO_RETAINED_EARNINGS",
   },
   inventory_change: {
     // §67.2b: "Dr or Cr". DEBIT is the expense element's normal side; soft rule S-01 is off because either side is normal.
     ...base, ...nominal("DEBIT"), label: "Changes in inventories", element: "EXPENSE", defaultTerm: "NA", plLayer: "COGS", codeBlocks: ["51"],
     statementLines: div2("P&L › Changes in inventories"), cashFlow: "OPERATING_NONCASH",
-    postedBy: ["inventory"], manualPosting: "BLOCKED", softRules: [], yearEnd: "CLOSE_TO_RETAINED_EARNINGS",
+    postedBy: ["inventory", "manufacturing"], manualPosting: "BLOCKED", softRules: [], yearEnd: "CLOSE_TO_RETAINED_EARNINGS",
   },
   employee_cost: {
     ...base, ...nominal("DEBIT"), label: "Employee benefits expense", element: "EXPENSE", defaultTerm: "NA", plLayer: "OPEX", codeBlocks: ["71"],
     statementLines: div2("P&L › Employee benefits expense"), cashFlow: "OPERATING",
-    postedBy: ["payroll", "manual"], yearEnd: "CLOSE_TO_RETAINED_EARNINGS",
+    postedBy: ["payroll", "manufacturing", "manual"], yearEnd: "CLOSE_TO_RETAINED_EARNINGS",
   },
   finance_cost: {
     ...base, ...nominal("DEBIT"), label: "Finance costs", element: "EXPENSE", defaultTerm: "NA", plLayer: "FINANCE", codeBlocks: ["82"],
@@ -423,7 +423,7 @@ const DEFS: Record<AccountClassId, Def> = {
   other_expense: {
     ...base, ...nominal("DEBIT"), label: "Other expenses", element: "EXPENSE", defaultTerm: "NA", plLayer: "OPEX", codeBlocks: ["61"],
     statementLines: div2("P&L › Other expenses (by subtype in the note)"), cashFlow: "OPERATING",
-    postedBy: ["purchase", "expenses", "payroll", "banking", "manual"], yearEnd: "CLOSE_TO_RETAINED_EARNINGS",
+    postedBy: ["purchase", "expenses", "payroll", "banking", "manufacturing", "projects", "manual"], yearEnd: "CLOSE_TO_RETAINED_EARNINGS",
   },
   tax_expense: {
     ...base, ...nominal("DEBIT"), label: "Tax expense (current, deferred)", element: "EXPENSE", defaultTerm: "NA",

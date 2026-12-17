@@ -222,3 +222,15 @@ for (const invKey of [
 ] as const) {
   defineBusinessEvent(invKey, inventoryTransferLedgerV1);
 }
+
+for (const mfgKey of [
+  "mfg.order.confirmed",
+  "mfg.order.released",
+  "mfg.order.material_issued",
+  "mfg.operation.reported",
+  "mfg.scrap.recorded",
+  "mfg.production.completed",
+  "mfg.order.closed",
+] as const) {
+  defineBusinessEvent(mfgKey, moduleEventV1.passthrough());
+}

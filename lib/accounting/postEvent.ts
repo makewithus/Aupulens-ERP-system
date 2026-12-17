@@ -111,6 +111,9 @@ const JOURNAL_MAP: Record<RuleJournalCode, { journalType: "general" | "sale" | "
   PAY: { journalType: "general", voucherType: VOUCHER_TYPE.JOURNAL, origin: "payroll" },
   DEP: { journalType: "general", voucherType: VOUCHER_TYPE.JOURNAL, origin: "depreciation" },
   CLS: { journalType: "general", voucherType: VOUCHER_TYPE.JOURNAL, origin: "period_close" },
+  MFG: { journalType: "general", voucherType: VOUCHER_TYPE.JOURNAL, origin: "manufacturing" },
+  LOG: { journalType: "general", voucherType: VOUCHER_TYPE.JOURNAL, origin: "logistics" },
+  PRJ: { journalType: "general", voucherType: VOUCHER_TYPE.JOURNAL, origin: "projects" },
 };
 
 const ROLE_ALIASES: Record<string, AccountRoleId> = {
@@ -329,6 +332,64 @@ const inventoryValidatedPayload = z.object({
   lines: z.array(inventoryLinePayload).min(1),
 }).passthrough();
 
+const mfgMaterialIssuedPayload = z.object({
+  docNumber: z.string().optional(),
+  wipAccountId: z.string().min(1),
+  totalMinor: z.number().int().positive(),
+  dims: z.record(z.string(), z.string()).optional(),
+  lines: z.array(z.object({
+    itemId: z.string().min(1),
+    itemCode: z.string().optional(),
+    rawAccountId: z.string().min(1),
+    valueMinor: z.number().int().positive(),
+    dims: z.record(z.string(), z.string()).optional(),
+  }).passthrough()).min(1),
+}).passthrough();
+
+const mfgOperationReportedPayload = z.object({
+  docNumber: z.string().optional(),
+  wipAccountId: z.string().min(1),
+  totalMinor: z.number().int().positive(),
+  overheadMinor: z.number().int().min(0).default(0),
+  labourMinor: z.number().int().min(0).default(0),
+  subcontractMinor: z.number().int().min(0).default(0),
+  overheadAccountId: z.string().optional(),
+  labourAccountId: z.string().optional(),
+  subcontractAccountId: z.string().optional(),
+  dims: z.record(z.string(), z.string()).optional(),
+}).passthrough();
+
+const mfgScrapRecordedPayload = z.object({
+  docNumber: z.string().optional(),
+  wipAccountId: z.string().min(1),
+  scrapAccountId: z.string().min(1),
+  amountMinor: z.number().int().positive(),
+  reason: z.string().optional(),
+  dims: z.record(z.string(), z.string()).optional(),
+}).passthrough();
+
+const mfgProductionCompletedPayload = z.object({
+  docNumber: z.string().optional(),
+  wipAccountId: z.string().min(1),
+  fgAccountId: z.string().min(1),
+  fgValueMinor: z.number().int().nonnegative(),
+  byproducts: z.array(z.object({
+    accountId: z.string().min(1),
+    valueMinor: z.number().int().positive(),
+    itemCode: z.string().optional(),
+  }).passthrough()).optional(),
+  dims: z.record(z.string(), z.string()).optional(),
+}).passthrough();
+
+const mfgOrderClosedPayload = z.object({
+  docNumber: z.string().optional(),
+  wipAccountId: z.string().min(1),
+  varianceAccountId: z.string().min(1),
+  varianceSign: z.enum(["debit_variance", "credit_variance"]),
+  varianceAbsMinor: z.number().int().positive(),
+  dims: z.record(z.string(), z.string()).optional(),
+}).passthrough();
+
 const revenueRecognisedPayload = z.object({
   docNumber: z.string().min(1).optional(),
   partnerId: z.string().min(1),
@@ -362,6 +423,11 @@ registerLedgerPayloadSchema("inventory.delivery.validated", 1, inventoryValidate
 registerLedgerPayloadSchema("inventory.adjustment.validated", 1, inventoryValidatedPayload);
 registerLedgerPayloadSchema("inventory.transfer.validated", 1, inventoryValidatedPayload);
 registerLedgerPayloadSchema("inventory.landed_cost.applied", 1, inventoryValidatedPayload);
+registerLedgerPayloadSchema("mfg.order.material_issued", 1, mfgMaterialIssuedPayload);
+registerLedgerPayloadSchema("mfg.operation.reported", 1, mfgOperationReportedPayload);
+registerLedgerPayloadSchema("mfg.scrap.recorded", 1, mfgScrapRecordedPayload);
+registerLedgerPayloadSchema("mfg.production.completed", 1, mfgProductionCompletedPayload);
+registerLedgerPayloadSchema("mfg.order.closed", 1, mfgOrderClosedPayload);
 
 // ─── Canonical JSON hashing for idempotency ───────────────────────
 

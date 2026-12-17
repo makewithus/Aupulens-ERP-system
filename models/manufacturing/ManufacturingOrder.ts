@@ -3,8 +3,10 @@ import {
   DOCUMENT_STATUS_VALUES,
   DOCUMENT_STATUS,
   type DocumentStatus,
+  PRODUCTION_ALL_STATUS_VALUES,
   PRODUCTION_STATUS_VALUES,
   PRODUCTION_STATUS,
+  type MfgKernelState,
   type ProductionStatus,
 } from "@/lib/constants/statuses";
 
@@ -30,7 +32,7 @@ export interface IManufacturingOrder extends Document {
   };
   status: DocumentStatus;
   /** Plan-to-Produce flow status */
-  productionStatus: ProductionStatus;
+  productionStatus: ProductionStatus | MfgKernelState;
   /** Demand / forecast origin details */
   demandSource?: {
     type?: "forecast" | "sales_order" | "manual";
@@ -69,6 +71,42 @@ export interface IManufacturingOrder extends Document {
     type: "comment" | "notification";
     createdAt: Date;
   }[];
+  /** Stamp for Stage 7 Kernel Manufacturing Orders */
+  kernelMode?: boolean;
+  orgUnitId?: mongoose.Types.ObjectId;
+  number?: string;
+  itemId?: mongoose.Types.ObjectId;
+  uom?: string;
+  bomIdV2?: mongoose.Types.ObjectId;
+  routingId?: mongoose.Types.ObjectId;
+  warehouseId?: mongoose.Types.ObjectId;
+  salesOrderId?: mongoose.Types.ObjectId;
+  parentMoId?: mongoose.Types.ObjectId;
+  plannedStart?: Date;
+  plannedEnd?: Date;
+  costing?: {
+    materialMinor: number;
+    labourMinor: number;
+    overheadMinor: number;
+    subcontractMinor: number;
+    scrapCreditMinor: number;
+    byproductCreditMinor: number;
+    fgCompletedMinor: number;
+    wipBalanceMinor: number;
+    actualUnitCostMinor: number;
+    producedQty: number;
+  };
+  dims?: {
+    branchId?: string;
+    departmentId?: string;
+    costCenterId?: string;
+    projectId?: string;
+    warehouseId?: string;
+  };
+  legacy?: boolean;
+  confirmedAt?: Date;
+  releasedAt?: Date;
+  closedAt?: Date;
   tenantId: string;
   createdAt: Date;
   updatedAt: Date;
@@ -109,9 +147,44 @@ const ManufacturingOrderSchema: Schema<IManufacturingOrder> = new Schema(
     // ---- Plan-to-Produce flow ----
     productionStatus: {
       type: String,
-      enum: PRODUCTION_STATUS_VALUES,
+      enum: PRODUCTION_ALL_STATUS_VALUES,
       default: PRODUCTION_STATUS.DEMAND_FORECAST,
     },
+    kernelMode: { type: Boolean, default: false },
+    orgUnitId: { type: Schema.Types.ObjectId, ref: "OrgUnit" },
+    number: { type: String, trim: true },
+    itemId: { type: Schema.Types.ObjectId },
+    uom: { type: String, default: "PCS", trim: true },
+    bomIdV2: { type: Schema.Types.ObjectId, ref: "Bom" },
+    routingId: { type: Schema.Types.ObjectId, ref: "Routing" },
+    warehouseId: { type: Schema.Types.ObjectId, ref: "Warehouse" },
+    salesOrderId: { type: Schema.Types.ObjectId, ref: "SaleOrder" },
+    parentMoId: { type: Schema.Types.ObjectId, ref: "ManufacturingOrder" },
+    plannedStart: { type: Date },
+    plannedEnd: { type: Date },
+    costing: {
+      materialMinor: { type: Number, default: 0 },
+      labourMinor: { type: Number, default: 0 },
+      overheadMinor: { type: Number, default: 0 },
+      subcontractMinor: { type: Number, default: 0 },
+      scrapCreditMinor: { type: Number, default: 0 },
+      byproductCreditMinor: { type: Number, default: 0 },
+      fgCompletedMinor: { type: Number, default: 0 },
+      wipBalanceMinor: { type: Number, default: 0 },
+      actualUnitCostMinor: { type: Number, default: 0 },
+      producedQty: { type: Number, default: 0 },
+    },
+    dims: {
+      branchId: { type: String },
+      departmentId: { type: String },
+      costCenterId: { type: String },
+      projectId: { type: String },
+      warehouseId: { type: String },
+    },
+    legacy: { type: Boolean, default: false },
+    confirmedAt: { type: Date },
+    releasedAt: { type: Date },
+    closedAt: { type: Date },
     demandSource: {
       type: {
         type: String,

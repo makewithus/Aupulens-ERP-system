@@ -275,6 +275,23 @@ export const PRODUCTION_STATUS_VALUES = Object.values(PRODUCTION_STATUS);
 export type ProductionStatus =
   (typeof PRODUCTION_STATUS)[keyof typeof PRODUCTION_STATUS];
 
+/** MFG-02 Kernel Production Order lifecycle states. */
+export const MFG_KERNEL_STATE = {
+  DRAFT: "draft",
+  CONFIRMED: "confirmed",
+  RELEASED: "released",
+  IN_PROGRESS: "in_progress",
+  DONE: "done",
+  CLOSED: "closed",
+  CANCELLED: "cancelled",
+} as const;
+export const MFG_KERNEL_STATE_VALUES = Object.values(MFG_KERNEL_STATE);
+export type MfgKernelState = (typeof MFG_KERNEL_STATE)[keyof typeof MFG_KERNEL_STATE];
+
+export const PRODUCTION_ALL_STATUS_VALUES = Array.from(
+  new Set([...PRODUCTION_STATUS_VALUES, ...MFG_KERNEL_STATE_VALUES]),
+);
+
 /** Valid transitions for the Plan-to-Produce workflow */
 export const PRODUCTION_STATUS_TRANSITIONS: Record<
   ProductionStatus,

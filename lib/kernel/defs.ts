@@ -26,6 +26,11 @@ import {
 import StockTransfer from "@/models/inventory/StockTransfer";
 import InventoryTransfer from "@/models/inventory/InventoryTransfer";
 import ManufacturingOrder from "@/models/manufacturing/ManufacturingOrder";
+import {
+  beforeCreateManufacturingOrder,
+  confirmMfgOrderEffects,
+  releaseMfgOrderEffects,
+} from "@/lib/manufacturing/mfgEngine";
 import Payroll from "@/models/hr/Payroll";
 import {
   computePayrollRunEffects,
@@ -50,6 +55,8 @@ import {
   PAYROLL_STATUS_VALUES,
   PRODUCTION_STATUS,
   PRODUCTION_STATUS_VALUES,
+  MFG_KERNEL_STATE,
+  PRODUCTION_ALL_STATUS_VALUES,
   PROJECT_STATUS,
   PROJECT_STATUS_VALUES,
   QUOTE_STATUS,
@@ -680,13 +687,19 @@ export function registerCoreDocTypes(): void {
     model: ManufacturingOrder,
     statusField: "productionStatus",
     initialState: PRODUCTION_STATUS.DEMAND_FORECAST,
-    states: PRODUCTION_STATUS_VALUES,
-    editableFields: ["header", "components_tab", "miscellaneous", "demandSource"],
-    immutableStates: [PRODUCTION_STATUS.FINISHED, PRODUCTION_STATUS.CANCELLED],
-    getDocNumber: (d) => (d.header?.name ? String(d.header.name) : undefined),
+    states: PRODUCTION_ALL_STATUS_VALUES,
+    editableFields: ["header", "components_tab", "miscellaneous", "demandSource", "orgUnitId", "bomIdV2", "routingId", "warehouseId", "plannedStart", "plannedEnd", "dims", "kernelMode"],
+    immutableStates: [PRODUCTION_STATUS.FINISHED, MFG_KERNEL_STATE.CLOSED, PRODUCTION_STATUS.CANCELLED],
+    getDocNumber: (d) => (d.number ? String(d.number) : d.header?.name ? String(d.header.name) : undefined),
     defaultPeriodCheck: { checkFiscalYear: true, getDate: (d) => d.header?.scheduledDate },
+    beforeCreate: beforeCreateManufacturingOrder,
     transitions: {
       confirm_order: { name: "confirm_order", label: "Confirm order", from: [PRODUCTION_STATUS.DEMAND_FORECAST], to: PRODUCTION_STATUS.PRODUCTION_ORDER },
+      confirm: { name: "confirm", label: "Confirm Production Order", from: [MFG_KERNEL_STATE.DRAFT, PRODUCTION_STATUS.DEMAND_FORECAST], to: MFG_KERNEL_STATE.CONFIRMED, effects: confirmMfgOrderEffects },
+      release: { name: "release", label: "Release to Shop Floor", from: [MFG_KERNEL_STATE.CONFIRMED], to: MFG_KERNEL_STATE.RELEASED, effects: releaseMfgOrderEffects },
+      start: { name: "start", label: "Start Execution", from: [MFG_KERNEL_STATE.RELEASED], to: MFG_KERNEL_STATE.IN_PROGRESS },
+      complete_production: { name: "complete_production", label: "Mark Production Done", from: [MFG_KERNEL_STATE.IN_PROGRESS, MFG_KERNEL_STATE.RELEASED], to: MFG_KERNEL_STATE.DONE },
+      close: { name: "close", label: "Close Production Order", from: [MFG_KERNEL_STATE.DONE], to: MFG_KERNEL_STATE.CLOSED },
       reserve_material: { name: "reserve_material", label: "Reserve materials", from: [PRODUCTION_STATUS.PRODUCTION_ORDER], to: PRODUCTION_STATUS.MATERIAL_RESERVED },
       issue_material: { name: "issue_material", label: "Issue materials", from: [PRODUCTION_STATUS.MATERIAL_RESERVED], to: PRODUCTION_STATUS.MATERIAL_ISSUED },
       start_production: { name: "start_production", label: "Start production", from: [PRODUCTION_STATUS.MATERIAL_ISSUED, PRODUCTION_STATUS.REWORK], to: PRODUCTION_STATUS.IN_PRODUCTION },
@@ -699,6 +712,9 @@ export function registerCoreDocTypes(): void {
         name: "cancel",
         label: "Cancel",
         from: [
+          MFG_KERNEL_STATE.DRAFT,
+          MFG_KERNEL_STATE.CONFIRMED,
+          MFG_KERNEL_STATE.RELEASED,
           PRODUCTION_STATUS.DEMAND_FORECAST,
           PRODUCTION_STATUS.PRODUCTION_ORDER,
           PRODUCTION_STATUS.MATERIAL_RESERVED,

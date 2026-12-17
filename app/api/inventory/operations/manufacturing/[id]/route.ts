@@ -6,12 +6,15 @@ import { auth } from "@/auth";
 import connectDB from "@/lib/db";
 import ManufacturingOrder from "@/models/manufacturing/ManufacturingOrder";
 import Stock from "@/models/inventory/Stock";
+import Product from "@/models/inventory/Product";
+import StockMove from "@/models/inventory/StockMove";
 import { checkNegativeStockGuardBatch } from "@/lib/inventory/stockGuard";
 import { runFinancialTransaction, FinancialTransactionError } from "@/lib/accounting/financialTransaction";
 import { enqueueModuleEvent } from "@/lib/events/outbox";
 import {
   DOCUMENT_STATUS,
   PRODUCTION_STATUS,
+  STOCK_MOVE_STATUS,
   isValidProductionTransition,
   type ProductionStatus,
 } from "@/lib/constants/statuses";
@@ -179,7 +182,7 @@ export async function PATCH(
         };
       }
 
-      // ── Finished Goods — produce into stock ──
+      // ── Finished Goods — produce into stock (REG-06: valued at actual consumed component cost) ──
       if (nextStatus === PRODUCTION_STATUS.FINISHED) {
         body.finishedAt = new Date();
         body.status = DOCUMENT_STATUS.CLOSED; // close the document too
@@ -257,6 +260,58 @@ export async function PATCH(
           : stockRows.length
             ? { status: existing.status }
             : {};
+    const willFinishProduction =
+      (body.productionStatus === PRODUCTION_STATUS.FINISHED && existing.productionStatus !== PRODUCTION_STATUS.FINISHED) ||
+      (body.status === DOCUMENT_STATUS.CLOSED && existing.status !== DOCUMENT_STATUS.CLOSED && !body.productionStatus);
+
+    let fgStockMovePayload: Record<string, unknown> | null = null;
+    if (willFinishProduction) {
+      await StockMove.createCollection().catch(() => undefined);
+      const compLines = Array.isArray(existing.components_tab) ? existing.components_tab : [];
+      const productIds = [
+        existing.header.productId,
+        ...compLines.map((c: any) => c.productId).filter(Boolean),
+      ];
+      const products = await Product.find({ tenantId, _id: { $in: productIds } })
+        .select("_id header.name tab_general_information.standard_price")
+        .lean<Array<Record<string, any>>>();
+      const prodMap = new Map(products.map((p) => [String(p._id), p]));
+
+      let totalActualCost = 0;
+      for (const comp of compLines) {
+        const q = Number((comp as any).consumed > 0 ? (comp as any).consumed : (comp as any).toConsume || 0);
+        if (q <= 0) continue;
+        const compProd = prodMap.get(String(comp.productId));
+        const unitCost = Number(compProd?.tab_general_information?.standard_price ?? 0);
+        totalActualCost += q * unitCost;
+      }
+      const fgProd = prodMap.get(String(existing.header.productId));
+      const fgQty = Math.max(1, Number(existing.header.quantity || 1));
+      const fgUnitCost = Math.round((totalActualCost / fgQty) * 100) / 100;
+      fgStockMovePayload = {
+        tenantId,
+        reference: existing.header.name,
+        moveType: "incoming",
+        scheduledDate: new Date(),
+        effectiveDate: new Date(),
+        lines: [
+          {
+            productId: existing.header.productId,
+            productName: fgProd?.header?.name || "Finished Goods",
+            demand: fgQty,
+            done: fgQty,
+            uom: "Units",
+            unitCost: fgUnitCost,
+            totalValue: Math.round(totalActualCost * 100) / 100,
+          },
+        ],
+        moveStatus: STOCK_MOVE_STATUS.VALUATION_UPDATED,
+        valuation: { method: "average", totalValue: Math.round(totalActualCost * 100) / 100, updatedAt: new Date() },
+        sourceDocument: existing.header.name,
+        createdBy: session.user.id,
+      };
+    }
+
     let updated: any;
     let transactional = false;
     try {
@@ -266,6 +321,7 @@ export async function PATCH(
         const order = await ManufacturingOrder.findOneAndUpdate({ _id: id, tenantId, ...stageFilter }, { $set: body }, { new: true, session });
         if (!order && Object.keys(stageFilter).length) throw new FinancialTransactionError("The order's stage has changed since it was checked.", 409);
         if (order && stockRows.length) await Stock.insertMany(stockRows, { session });
+        if (order && fgStockMovePayload) await StockMove.create([fgStockMovePayload], session ? { session } : undefined);
         // EVT-05 (D32): each stage change is one event in the stage's transaction; updatedAt makes a revisited stage new.
         if (order && isTransition) {
           await enqueueModuleEvent(tenantId, "mfg.order.stage_changed", `${order._id}:${order.productionStatus}:${+order.updatedAt}`, {
