@@ -63,6 +63,10 @@ const STRICT_WRAPPER_REQUIRED = [
   "app/api/finance/payment-runs/route.ts",
   "app/api/finance/allocations/route.ts",
   "app/api/finance/tax-cases/route.ts",
+  "app/api/v2/inventory/quants/route.ts",
+  "app/api/v2/inventory/moves/route.ts",
+  "app/api/v2/inventory/valuation/route.ts",
+  "app/api/v2/inventory/atp/route.ts",
 ];
 
 const STATIC_TEMPLATE_ROUTES = new Set([

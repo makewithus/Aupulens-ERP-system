@@ -167,3 +167,45 @@ export const agentMessageApprovedV1 = z.object({
   occurredAt: z.string().datetime(),
 }).strict();
 defineBusinessEvent("agent.message.approved", agentMessageApprovedV1);
+
+/** Stage 7 Wave 1 INV-04: Inventory transfer & ledger posting event schemas. */
+const inventoryEventLineSchema = z.object({
+  itemId: z.string().min(1),
+  itemCode: z.string().optional(),
+  qty: z.number().finite(),
+  unitCostMinor: z.number().int().optional(),
+  valueMinor: z.number().int().optional(),
+  cogsValueMinor: z.number().int().optional(),
+  varianceMinor: z.number().int().optional(),
+  valueDeltaMinor: z.number().int().optional(),
+  warehouseId: z.string().optional(),
+  dims: z.record(z.string(), z.string()).optional(),
+  fromDims: z.record(z.string(), z.string()).optional(),
+  toDims: z.record(z.string(), z.string()).optional(),
+  accounts: z.record(z.string(), z.string()).optional(),
+}).passthrough();
+
+export const inventoryTransferLedgerV1 = z.object({
+  version: z.literal(1).default(1),
+  docNumber: z.string().optional(),
+  documentId: z.string().optional(),
+  partnerId: z.string().optional(),
+  clearingAccountId: z.string().optional(),
+  totalMinor: z.number().int().optional(),
+  source: z.record(z.string(), z.unknown()).optional(),
+  lines: z.array(inventoryEventLineSchema).optional(),
+  occurredAt: z.string().optional(),
+}).passthrough();
+
+for (const invKey of [
+  "inventory.receipt.validated",
+  "inventory.delivery.validated",
+  "inventory.adjustment.validated",
+  "inventory.transfer.validated",
+  "inventory.landed_cost.applied",
+  "inventory.transfer.reserved",
+  "inventory.transfer.cancelled",
+  "inventory.transfer.returned",
+] as const) {
+  defineBusinessEvent(invKey, inventoryTransferLedgerV1);
+}

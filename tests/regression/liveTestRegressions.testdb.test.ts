@@ -168,7 +168,7 @@ describe.skipIf(!run)("Stage 5.8 live-test regressions REG-01..10", () => {
     expect(await postedJournals(T)).toBeGreaterThan(0);
   }, 60_000);
 
-  pinned("REG-05 reservation is refused when nothing is on hand (Stage 7 INV-02, INV-06)", async () => {
+  it("REG-05 reservation is refused when nothing is on hand (Stage 7 INV-02, INV-06)", async () => {
     const T = "tenant-reg05";
     as(T, "inventory");
     const p = await product(T, "Out of stock lens");
@@ -211,7 +211,7 @@ describe.skipIf(!run)("Stage 5.8 live-test regressions REG-01..10", () => {
     expect(res.status).toBe(422);
   });
 
-  pinned("REG-08 a receipt's partner is a vendor, never a Sales customer (Stage 7 PRC-01, INV-08)", async () => {
+  it("REG-08 a receipt's partner is a vendor, never a Sales customer (Stage 7 PRC-01, INV-08)", async () => {
     // The receipt screen's picker lists /api/sales/customers; the server must refuse a customer as a receipt partner.
     const T = "tenant-reg08";
     as(T, "inventory");

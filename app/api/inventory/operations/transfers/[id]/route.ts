@@ -12,6 +12,11 @@ import {
 } from "@/lib/constants/statuses";
 import { dropFields, STOCK_TRANSFER_SERVER_FIELDS } from "@/lib/api/editableFields";
 import { nextDocumentName } from "@/lib/sales/invoiceNumbering";
+import Product from "@/models/inventory/Product";
+import InventoryTransfer from "@/models/inventory/InventoryTransfer";
+import { isKernelModuleEnabled } from "@/lib/platform/featureFlags";
+import { transition } from "@/lib/kernel";
+import { KernelError } from "@/lib/kernel/types";
 
 /* ------------------------------------------------------------------ */
 /*  helpers                                                           */
@@ -100,6 +105,38 @@ export async function PATCH(
     delete body.createdBy; // set once by the server
 
     await connectDB();
+
+    // IM5 translation when `kernel.inventory.enabled` is true for docs created as `inventory.transfer`.
+    if (await isKernelModuleEnabled(sessionTenantId, "inventory")) {
+      const kTransfer = await InventoryTransfer.findOne({ _id: id, tenantId: sessionTenantId }).select("operation state").lean<any>().catch(() => null);
+      if (kTransfer) {
+        const actor = {
+          kind: "user" as const,
+          id: String(session.user.id),
+          role: (session.user as any).role,
+          name: session.user.name ?? undefined,
+        };
+        const actionMap: Record<string, string> = {
+          pending_approval: kTransfer.operation === "delivery" ? "reserve" : "submit_qc",
+          approved: kTransfer.operation === "delivery" ? "confirm" : "validate",
+          posted: "validate",
+          cancelled: "cancel",
+        };
+        const targetAction = body.status ? actionMap[String(body.status)] : undefined;
+        if (targetAction && !(kTransfer.state === "done" && targetAction === "validate")) {
+          const res = await transition({
+            tenantId: sessionTenantId,
+            docType: "inventory.transfer",
+            docId: id,
+            action: targetAction,
+            actor,
+            idempotencyKey: `legacy:${id}:${String(body.status)}:${Date.now()}`,
+          });
+          return NextResponse.json({ transfer: res.doc });
+        }
+        return NextResponse.json({ transfer: kTransfer });
+      }
+    }
 
     const existing = await StockTransfer.findOne({ _id: id, tenantId: sessionTenantId });
     if (!existing)
@@ -361,13 +398,39 @@ export async function PATCH(
         const shortages: string[] = [];
         const lineProductIds = existing.operations_tab.map((op: any) => op.productId.toString());
         const availMap = await availableStockBatch(lineProductIds, tenantId);
+        // REG-05: refuse reservation when nothing (or insufficient) is on hand unless allowNegativeStock is enabled.
+        let allowNegIds = new Set<string>();
+        try {
+          const prodQuery = Product.find({ _id: { $in: lineProductIds }, tenantId });
+          const prodRows =
+            typeof (prodQuery as any)?.select === "function"
+              ? await (prodQuery as any).select("allowNegativeStock").lean()
+              : [];
+          allowNegIds = new Set((prodRows ?? []).filter((p: any) => p.allowNegativeStock).map((p: any) => String(p._id)));
+        } catch {
+          allowNegIds = new Set<string>();
+        }
+
+        const blockedShortages: string[] = [];
         for (const op of existing.operations_tab) {
-          const avail = availMap.get(op.productId.toString()) ?? 0;
+          const pid = op.productId.toString();
+          const avail = availMap.get(pid) ?? 0;
           if (avail < op.demand) {
-            shortages.push(
-              `Product ${op.productId}: need ${op.demand}, available ${avail}`,
-            );
+            shortages.push(`Product ${pid}: need ${op.demand}, available ${avail}`);
+            if (!allowNegIds.has(pid)) {
+              blockedShortages.push(`Product ${pid}: need ${op.demand}, available ${avail}`);
+            }
           }
+        }
+
+        if (blockedShortages.length > 0) {
+          return NextResponse.json(
+            {
+              error: `Insufficient stock to reserve: ${blockedShortages.join("; ")}`,
+              code: "INSUFFICIENT_STOCK",
+            },
+            { status: 422 },
+          );
         }
 
         if (shortages.length > 0) {
@@ -507,6 +570,9 @@ export async function PATCH(
       .populate("operations_tab.productId", "header.name");
     return NextResponse.json({ transfer: refreshed });
   } catch (error: any) {
+    if (error instanceof KernelError) {
+      return NextResponse.json(error.toBody(), { status: error.status });
+    }
     console.error("Update Transfer Error:", error);
     return NextResponse.json({ error: error.message }, { status: 500 });
   }

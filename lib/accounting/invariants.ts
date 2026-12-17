@@ -18,6 +18,8 @@ import StockMove from "@/models/inventory/StockMove";
 import ManufacturingOrder from "@/models/manufacturing/ManufacturingOrder";
 import Payroll from "@/models/hr/Payroll";
 import Project from "@/models/shared/Project";
+import ValuationLayer from "@/models/inventory/ValuationLayer";
+import { isKernelModuleEnabled } from "@/lib/platform/featureFlags";
 
 const paise = (field: string) => ({ $round: [{ $multiply: [{ $ifNull: [field, 0] }, 100] }, 0] });
 
@@ -302,7 +304,14 @@ export type ExtendedInvariantReport = {
   inv4: { ok: boolean; arGlMinor: number; arSubMinor: number; arDiffMinor: number; apGlMinor: number; apSubMinor: number; apDiffMinor: number };
   inv6: { ok: boolean; badAccountIds: string[]; badEntryIds: string[] };
   inv7: { ok: boolean; taxGlMinor: number; invoiceTaxMinor: number; diffMinor: number };
-  inv8: { ok: true; informational: true; stockAccountCount: number; stockGlMinor: number };
+  inv8: {
+    ok: boolean;
+    informational: boolean;
+    stockAccountCount: number;
+    stockGlMinor: number;
+    valuationTotalMinor?: number;
+    diffMinor?: number;
+  };
   inv10: { ok: boolean; mismatches: Array<{ accountId: string; glMinor: number; statementMinor: number }> };
 };
 
@@ -396,11 +405,40 @@ export async function checkExtendedInvariants(tenantId: string): Promise<Extende
     }
   }
 
-  // INV-8: Stock valuation snapshot — strictly informational until Stage 7 kernel.inventory.enabled (D51)
+  // INV-8 / INV-GL: Stock valuation tie — enforced when kernel.inventory.enabled OR valuation_layers exist; informational otherwise (D51).
   const stockAccts = accounts.filter((a) => a.controlRole === "INVENTORY" || a.accountClass === "inventory");
   const stockGlMap = await sumPostedGlByAccounts(tenantId, stockAccts.map((a) => a._id));
   let stockGlMinor = 0;
   for (const v of stockGlMap.values()) stockGlMinor += v.debitMinor - v.creditMinor;
+
+  const [invKernelActive, layerAgg] = await Promise.all([
+    isKernelModuleEnabled(tenantId, "inventory"),
+    mongoose.models?.ValuationLayer
+      ? ValuationLayer.aggregate<{ total: number; count: number }>([
+          { $match: { tenantId, qtyRemaining: { $gt: 0 } } },
+          { $group: { _id: null, total: { $sum: "$valueRemainingMinor" }, count: { $sum: 1 } } },
+        ])
+      : Promise.resolve([]),
+  ]);
+  const layerTotalMinor = Math.round(Number(layerAgg[0]?.total ?? 0));
+  const hasLayers = Number(layerAgg[0]?.count ?? 0) > 0;
+  const inv8Active = invKernelActive || hasLayers;
+  const inv8Diff = stockGlMinor - layerTotalMinor;
+  const inv8Result = inv8Active
+    ? {
+        ok: inv8Diff === 0,
+        informational: false,
+        stockAccountCount: stockAccts.length,
+        stockGlMinor,
+        valuationTotalMinor: layerTotalMinor,
+        diffMinor: inv8Diff,
+      }
+    : {
+        ok: true,
+        informational: true,
+        stockAccountCount: stockAccts.length,
+        stockGlMinor,
+      };
 
   // INV-10: Bank GL vs latest posted/reconciled BankStatement closing balance
   const stmts = await BankStatement.find({ tenantId, status: { $in: [DOCUMENT_STATUS.POSTED, "reconciled", "validated"] } })
@@ -430,7 +468,7 @@ export async function checkExtendedInvariants(tenantId: string): Promise<Extende
     inv4: { ok: inv4Ok, arGlMinor, arSubMinor, arDiffMinor, apGlMinor, apSubMinor, apDiffMinor },
     inv6: { ok: badEntryIds.length === 0, badAccountIds: nonPostingIds.map(String), badEntryIds },
     inv7: { ok: inv7Ok, taxGlMinor, invoiceTaxMinor, diffMinor: taxGlMinor - invoiceTaxMinor },
-    inv8: { ok: true, informational: true, stockAccountCount: stockAccts.length, stockGlMinor },
+    inv8: inv8Result,
     inv10: { ok: mismatches.length === 0, mismatches },
   };
 }

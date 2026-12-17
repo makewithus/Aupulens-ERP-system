@@ -4,7 +4,7 @@ import { AI_ATTENTION_STATUS } from "@/lib/constants/statuses";
 import { trackEvent } from "@/lib/platform/telemetry";
 
 /** QA-06 / SEC-01 / AGT-07 (D43, D51): one critical finance attention item per tenant + failing books-health check, resolved when it passes. */
-export type HealthCheck = "invariants" | "inv5" | "inv4" | "inv6" | "inv7" | "inv10" | "outbox" | "audit_chain";
+export type HealthCheck = "invariants" | "inv5" | "inv4" | "inv6" | "inv7" | "inv8" | "inv10" | "outbox" | "audit_chain";
 export const MONITOR_WORKFLOW_ID = "books-health-monitor";
 
 const dedupeKey = (check: HealthCheck) => `${MONITOR_WORKFLOW_ID}:${check}`;

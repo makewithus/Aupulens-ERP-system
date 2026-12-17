@@ -4,9 +4,17 @@ import Invoice from "@/models/finance/Invoice";
 import SaleOrder from "@/models/sales/SaleOrder";
 import Quote from "@/models/crm/Quote";
 import { SalesInvoice } from "@/models/sales/SalesInvoice";
-import StockMove from "@/models/inventory/StockMove";
+import StockTransfer from "@/models/inventory/StockTransfer";
+import InventoryTransfer from "@/models/inventory/InventoryTransfer";
 import ManufacturingOrder from "@/models/manufacturing/ManufacturingOrder";
 import Payroll from "@/models/hr/Payroll";
+import {
+  beforeCreateInventoryTransfer,
+  createReturnTransfer,
+  releaseTransferReservations,
+  reserveTransferEffects,
+  validateTransferEffects,
+} from "@/lib/inventory/transferEngine";
 import {
   DOCUMENT_STATUS,
   DOCUMENT_STATUS_VALUES,
@@ -397,28 +405,91 @@ export function registerCoreDocTypes(): void {
     },
   });
 
-  // 7. inventory.transfer
+  // 7. inventory.transfer (INV-01: kernel transfer document driving append-only stock_moves, layers, quants, and postEvent journals)
   registerDocType({
     type: "inventory.transfer",
-    model: StockMove,
-    statusField: "moveStatus",
-    initialState: STOCK_MOVE_STATUS.REQUESTED,
-    states: STOCK_MOVE_STATUS_VALUES,
-    editableFields: ["reference", "moveType", "sourceLocation", "destinationLocation", "scheduledDate", "lines", "notes"],
-    immutableStates: [STOCK_MOVE_STATUS.MOVE_EXECUTED, STOCK_MOVE_STATUS.VALUATION_UPDATED, STOCK_MOVE_STATUS.ACCOUNTING_CREATED, STOCK_MOVE_STATUS.CANCELLED],
-    getDocNumber: (d) => (d.reference ? String(d.reference) : undefined),
-    defaultPeriodCheck: { checkFiscalYear: true, getDate: (d) => d.effectiveDate ?? d.scheduledDate },
+    model: InventoryTransfer,
+    statusField: "state",
+    initialState: "draft",
+    states: ["draft", "ready", "qc", "done", "cancelled"] as const,
+    editableFields: ["operation", "partyId", "warehouseId", "source", "lines", "scheduledAt"],
+    immutableStates: ["done", "cancelled"],
+    getDocNumber: (d) => (d.number ? String(d.number) : undefined),
+    defaultPeriodCheck: { checkFiscalYear: true, getDate: (d) => d.doneAt ?? d.scheduledAt },
+    beforeCreate: beforeCreateInventoryTransfer,
     transitions: {
-      validate_source: { name: "validate_source", label: "Validate source", from: [STOCK_MOVE_STATUS.REQUESTED], to: STOCK_MOVE_STATUS.SOURCE_VALIDATED },
-      assign_destination: { name: "assign_destination", label: "Assign destination", from: [STOCK_MOVE_STATUS.SOURCE_VALIDATED], to: STOCK_MOVE_STATUS.DESTINATION_ASSIGNED },
-      execute: { name: "execute", label: "Execute move", from: [STOCK_MOVE_STATUS.DESTINATION_ASSIGNED], to: STOCK_MOVE_STATUS.MOVE_EXECUTED },
-      update_valuation: { name: "update_valuation", label: "Update valuation", from: [STOCK_MOVE_STATUS.MOVE_EXECUTED], to: STOCK_MOVE_STATUS.VALUATION_UPDATED },
-      create_accounting: { name: "create_accounting", label: "Create accounting", from: [STOCK_MOVE_STATUS.VALUATION_UPDATED], to: STOCK_MOVE_STATUS.ACCOUNTING_CREATED },
+      confirm: {
+        name: "confirm",
+        label: "Mark Ready",
+        from: ["draft"],
+        to: "ready",
+      },
+      reserve: {
+        name: "reserve",
+        label: "Reserve Stock",
+        from: ["draft"],
+        to: "ready",
+        effects: reserveTransferEffects,
+        outboxEvent: {
+          eventKey: "inventory.transfer.reserved",
+          buildPayload: (ctx) => ({
+            version: 1,
+            documentId: String(ctx.doc._id),
+            docNumber: ctx.doc.number,
+            occurredAt: new Date().toISOString(),
+          }),
+        },
+      },
+      submit_qc: {
+        name: "submit_qc",
+        label: "Send to QC",
+        from: ["draft", "ready"],
+        to: "qc",
+      },
+      validate: {
+        name: "validate",
+        label: "Validate Transfer",
+        from: ["draft", "ready", "qc"],
+        to: "done",
+        periodCheck: { module: "accountant", checkFiscalYear: true, getDate: (d, p) => (p?.doneAt as string) ?? d.scheduledAt },
+        effects: validateTransferEffects,
+      },
       cancel: {
         name: "cancel",
         label: "Cancel",
-        from: [STOCK_MOVE_STATUS.REQUESTED, STOCK_MOVE_STATUS.SOURCE_VALIDATED, STOCK_MOVE_STATUS.DESTINATION_ASSIGNED],
-        to: STOCK_MOVE_STATUS.CANCELLED,
+        from: ["draft", "ready", "qc"],
+        to: "cancelled",
+        effects: async (ctx) => {
+          await releaseTransferReservations(ctx);
+        },
+        outboxEvent: {
+          eventKey: "inventory.transfer.cancelled",
+          buildPayload: (ctx) => ({
+            version: 1,
+            documentId: String(ctx.doc._id),
+            docNumber: ctx.doc.number,
+            occurredAt: new Date().toISOString(),
+          }),
+        },
+      },
+      return: {
+        name: "return",
+        label: "Create Return Transfer",
+        from: ["done"],
+        to: "done",
+        effects: async (ctx) => {
+          const created = await createReturnTransfer(ctx.tenantId, String(ctx.doc._id), ctx.actor);
+          return { lastReturnTransferId: created.doc?._id };
+        },
+        outboxEvent: {
+          eventKey: "inventory.transfer.returned",
+          buildPayload: (ctx) => ({
+            version: 1,
+            documentId: String(ctx.doc._id),
+            docNumber: ctx.doc.number,
+            occurredAt: new Date().toISOString(),
+          }),
+        },
       },
     },
   });

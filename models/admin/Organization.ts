@@ -77,6 +77,19 @@ export interface IOrganization extends Document {
       accountingStandard?: "IND_AS" | "IGAAP" | "US_GAAP";
       lockedAt?: Date;
     };
+    kernel?: {
+      inventory?: { enabled?: boolean };
+      procurement?: { enabled?: boolean };
+      sales?: { enabled?: boolean };
+      hr?: { enabled?: boolean };
+      manufacturing?: { enabled?: boolean };
+      crm?: { enabled?: boolean };
+      projects?: { enabled?: boolean };
+      logistics?: { enabled?: boolean };
+    };
+    modules?: {
+      logistics?: { enabled?: boolean };
+    };
     // Per-workspace AI preferences
     ai?: {
       usagePolicy?: AiWindowPolicy;
@@ -164,6 +177,20 @@ const OrganizationSchema: Schema<IOrganization> = new Schema(
         version: { type: Number, min: 1 },
         accountingStandard: { type: String, enum: ["IND_AS", "IGAAP", "US_GAAP"] },
         lockedAt: { type: Date },
+      },
+      // Stage 7 per-module kernel cutover & optional module toggles (default off when unset).
+      kernel: {
+        inventory: { enabled: { type: Boolean } },
+        procurement: { enabled: { type: Boolean } },
+        sales: { enabled: { type: Boolean } },
+        hr: { enabled: { type: Boolean } },
+        manufacturing: { enabled: { type: Boolean } },
+        crm: { enabled: { type: Boolean } },
+        projects: { enabled: { type: Boolean } },
+        logistics: { enabled: { type: Boolean } },
+      },
+      modules: {
+        logistics: { enabled: { type: Boolean } },
       },
       // Per-workspace AI preferences (Phase 2 — Step 7; Azure OpenAI migration Phase 0)
       // `model` is an Azure OpenAI deployment name override. No schema-level

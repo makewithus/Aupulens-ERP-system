@@ -231,6 +231,28 @@ const accrualCreatedPayload = z.object({
   narration: z.string().optional(),
 }).passthrough();
 
+const inventoryLinePayload = z.object({
+  itemId: z.string().min(1),
+  itemCode: z.string().optional(),
+  qty: z.number().finite(),
+  valueMinor: z.number().int().optional(),
+  cogsValueMinor: z.number().int().optional(),
+  varianceMinor: z.number().int().optional(),
+  valueDeltaMinor: z.number().int().optional(),
+  dims: z.record(z.string(), z.string()).optional(),
+  fromDims: z.record(z.string(), z.string()).optional(),
+  toDims: z.record(z.string(), z.string()).optional(),
+  accounts: z.record(z.string(), z.string()).optional(),
+}).passthrough();
+
+const inventoryValidatedPayload = z.object({
+  docNumber: z.string().optional(),
+  partnerId: z.string().optional(),
+  clearingAccountId: z.string().optional(),
+  totalMinor: z.number().int().optional(),
+  lines: z.array(inventoryLinePayload).min(1),
+}).passthrough();
+
 const PAYLOAD_SCHEMAS = new Map<string, z.ZodType>();
 export function registerLedgerPayloadSchema(eventType: string, version: number, schema: z.ZodType): void {
   PAYLOAD_SCHEMAS.set(`${eventType}@${version}`, schema);
@@ -244,6 +266,11 @@ registerLedgerPayloadSchema("hr.payroll.finalised", 1, payrollFinalisedPayload);
 registerLedgerPayloadSchema("finance.expense.paid", 1, expensePaidPayload);
 registerLedgerPayloadSchema("finance.bank.transferred", 1, bankTransferredPayload);
 registerLedgerPayloadSchema("finance.accrual.created", 1, accrualCreatedPayload);
+registerLedgerPayloadSchema("inventory.receipt.validated", 1, inventoryValidatedPayload);
+registerLedgerPayloadSchema("inventory.delivery.validated", 1, inventoryValidatedPayload);
+registerLedgerPayloadSchema("inventory.adjustment.validated", 1, inventoryValidatedPayload);
+registerLedgerPayloadSchema("inventory.transfer.validated", 1, inventoryValidatedPayload);
+registerLedgerPayloadSchema("inventory.landed_cost.applied", 1, inventoryValidatedPayload);
 
 // ─── Canonical JSON hashing for idempotency ───────────────────────
 

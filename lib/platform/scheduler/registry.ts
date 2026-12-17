@@ -605,6 +605,28 @@ export const JOB_REGISTRY: JobDefinition[] = [
       return dispatchDueAgentSchedules();
     },
   },
+  {
+    // INV-02 (Cross-module 06 p. 2, 7): Nightly stock_quants projection rebuild & INV-GL tie verification.
+    jobId: "inventory-quant-rebuild",
+    description: "Rebuild stock_quants from append-only stock_moves, valuation_layers, and active reservations.",
+    owner: "inventory",
+    scheduleLabel: "daily at 01:30 UTC",
+    intervalMinutes: 24 * 60,
+    handler: async () => {
+      await connectDB();
+      const orgs = await Organization.find({ "settings.kernel.inventory.enabled": true })
+        .select("subdomain")
+        .lean<Array<{ subdomain?: string }>>();
+      const { rebuildStockQuants } = await import("@/lib/inventory/valuation");
+      let totalQuants = 0;
+      for (const o of orgs) {
+        if (!o.subdomain) continue;
+        const r = await rebuildStockQuants(o.subdomain);
+        totalQuants += r.rebuiltCount;
+      }
+      return { tenantsRebuilt: orgs.length, totalQuants };
+    },
+  },
 ];
 
 export function getJobDefinition(jobId: string): JobDefinition | undefined {

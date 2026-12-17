@@ -29,7 +29,16 @@ export type TenantHealth = {
   ok: boolean;
   failures: Partial<Record<HealthCheck, string>>;
   repairProposals?: Partial<Record<HealthCheck, string>>;
-  info?: { inv8?: { ok: true; informational: true; stockAccountCount: number; stockGlMinor: number } };
+  info?: {
+    inv8?: {
+      ok: boolean;
+      informational: boolean;
+      stockAccountCount: number;
+      stockGlMinor: number;
+      valuationTotalMinor?: number;
+      diffMinor?: number;
+    };
+  };
 };
 
 async function ensureRepairProposal(
@@ -91,6 +100,9 @@ export async function checkTenantBooksHealth(tenantId: string, now = new Date())
   if (!ext.inv7.ok) {
     failures.inv7 = `Tax GL diff ${ext.inv7.diffMinor}p vs posted invoices`;
   }
+  if (!ext.inv8.informational && !ext.inv8.ok) {
+    failures.inv8 = `Inventory GL (${ext.inv8.stockGlMinor}p) vs valuation layers (${ext.inv8.valuationTotalMinor ?? 0}p), diff ${ext.inv8.diffMinor ?? 0}p`;
+  }
   if (!ext.inv10.ok) {
     failures.inv10 = ext.inv10.mismatches.map((m) => `Account ${m.accountId}: GL ${m.glMinor}p vs stmt ${m.statementMinor}p`).join("; ");
   }
@@ -125,6 +137,10 @@ export async function checkTenantBooksHealth(tenantId: string, now = new Date())
     const pid = await ensureRepairProposal(tenantId, "inv6", "Review non-posting account entries", failures.inv6);
     if (pid) repairProposals.inv6 = String(pid);
   }
+  if (failures.inv8) {
+    const pid = await ensureRepairProposal(tenantId, "inv8", "Reconcile Inventory GL vs valuation layers", failures.inv8);
+    if (pid) repairProposals.inv8 = String(pid);
+  }
   if (dead > 0 && failures.outbox) {
     const pid = await ensureRepairProposal(tenantId, "outbox", `Requeue ${dead} dead-lettered business event(s)`, failures.outbox);
     if (pid) repairProposals.outbox = String(pid);
@@ -151,6 +167,7 @@ const TITLES: Record<HealthCheck, string> = {
   inv4: "AR/AP subledger control mismatch (INV-4)",
   inv6: "Posted entries on non-posting or archived accounts (INV-6)",
   inv7: "Tax control GL mismatch (INV-7)",
+  inv8: "Inventory valuation vs GL mismatch (INV-GL)",
   inv10: "Bank GL vs statement closing mismatch (INV-10)",
   outbox: "Business events are stuck or dead-lettered",
   audit_chain: "Audit log chain is broken",

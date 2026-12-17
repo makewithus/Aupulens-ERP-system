@@ -8,6 +8,10 @@ import Product from "@/models/inventory/Product"; // Ensure model registration
 import { DOCUMENT_STATUS } from "@/lib/constants/statuses";
 import { dropFields, STOCK_TRANSFER_SERVER_FIELDS } from "@/lib/api/editableFields";
 import { nextDocumentName } from "@/lib/sales/invoiceNumbering";
+import { assertValidReceiptPartner } from "@/lib/inventory/transferEngine";
+import { isKernelModuleEnabled } from "@/lib/platform/featureFlags";
+import { createDocument } from "@/lib/kernel";
+import { KernelError } from "@/lib/kernel/types";
 
 export async function GET(req: NextRequest) {
   try {
@@ -107,6 +111,41 @@ export async function POST(req: NextRequest) {
 
     await connectDB();
 
+    // REG-08: a receipt partner is always a vendor, never a Sales customer (enforced regardless of kernel flag).
+    if (body?.header?.operationType === "incoming" && body?.header?.partnerId) {
+      await assertValidReceiptPartner(tenantId, "receipt", body.header.partnerId);
+    }
+
+    if (await isKernelModuleEnabled(tenantId, "inventory")) {
+      const opType = String(body?.header?.operationType || "incoming");
+      const kernelOp = opType === "incoming" ? "receipt" : opType === "outgoing" ? "delivery" : "internal";
+      const created = await createDocument({
+        tenantId,
+        docType: "inventory.transfer",
+        data: {
+          operation: kernelOp,
+          partyId: body?.header?.partnerId,
+          warehouseId: body?.header?.warehouseId,
+          scheduledAt: body?.header?.scheduledDate,
+          ...(body?.header?.name ? { number: body.header.name } : {}),
+          ...(body?.header?.sourceDocument ? { source: { number: body.header.sourceDocument } } : {}),
+          lines: (body?.operations_tab ?? []).map((l: any) => ({
+            itemId: l.productId,
+            qtyDemand: Number(l.demand ?? 0),
+            qtyDone: Number(l.done ?? 0),
+            ...(l.unitCostMinor !== undefined ? { unitCostMinor: l.unitCostMinor } : {}),
+          })),
+        },
+        actor: {
+          kind: "user",
+          id: String(session.user.id),
+          role: (session.user as any).role,
+          name: session.user.name ?? undefined,
+        },
+      });
+      return NextResponse.json({ transfer: created.doc }, { status: 201 });
+    }
+
     // Auto-generate name if not provided (Simplistic)
     if (!body.header.name) {
       const prefix =
@@ -131,6 +170,9 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ transfer }, { status: 201 });
   } catch (error: any) {
+    if (error instanceof KernelError) {
+      return NextResponse.json(error.toBody(), { status: error.status });
+    }
     console.error("Create Transfer Error:", error);
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
