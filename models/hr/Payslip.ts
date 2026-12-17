@@ -48,7 +48,7 @@ export interface IPayslip extends Document {
     projectId?: string;
     segment?: string;
   };
-  bankStatus?: "pending" | "paid" | "failed";
+  bankStatus?: "pending" | "queued" | "hold" | "paid" | "failed";
   createdAt: Date;
   updatedAt: Date;
 }
@@ -109,7 +109,7 @@ const PayslipSchema = new Schema<IPayslip>(
       projectId: { type: String },
       segment: { type: String },
     },
-    bankStatus: { type: String, enum: ["pending", "paid", "failed"] },
+    bankStatus: { type: String, enum: ["pending", "queued", "hold", "paid", "failed"] },
   },
   { timestamps: true, collection: "payslips" },
 );

@@ -11,6 +11,11 @@ export interface IAttendance extends Document {
   status: "present" | "absent" | "half-day" | "on-leave" | "holiday" | "week-off";
   leaveType?: "casual" | "sick" | "earned" | "unpaid";
   notes?: string;
+  source?: "manual" | "punch" | "regularisation";
+  deviceId?: string;
+  punchLogs?: Array<{ deviceId?: string; punchedAt: Date; externalKey: string }>;
+  regularisedBy?: mongoose.Types.ObjectId;
+  regularisedAt?: Date;
   isLocked: boolean;
   lockedBy?: mongoose.Types.ObjectId;
   lockedAt?: Date;
@@ -43,6 +48,17 @@ const AttendanceSchema = new Schema<IAttendance>(
       enum: ["casual", "sick", "earned", "unpaid"],
     },
     notes: { type: String },
+    source: { type: String, enum: ["manual", "punch", "regularisation"], default: "manual" },
+    deviceId: { type: String, trim: true },
+    punchLogs: [
+      {
+        deviceId: { type: String },
+        punchedAt: { type: Date, required: true },
+        externalKey: { type: String, required: true },
+      },
+    ],
+    regularisedBy: { type: Schema.Types.ObjectId, ref: "User" },
+    regularisedAt: { type: Date },
     isLocked: { type: Boolean, default: false },
     lockedBy: { type: Schema.Types.ObjectId, ref: "User" },
     lockedAt: { type: Date },

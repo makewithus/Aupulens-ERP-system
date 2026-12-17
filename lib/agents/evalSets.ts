@@ -5,6 +5,7 @@ import { runApClerk100Eval } from "@/lib/agents/apClerk";
 import { evaluateInventoryValuerBenchmark, runDemandPlannerEval } from "@/lib/inventory/demandPlanner";
 import { runBuyerAgentEval, runSpendAuditorEval } from "@/lib/purchase/procurementAgents";
 import { runCreditController50Eval, runSalesDesk100Eval } from "@/lib/sales/salesAgents";
+import { runHrOpsEval, runPayrollCheckerEval } from "@/lib/hr/hrAgents";
 
 /**
  * Deterministic mocked eval suites (D46, D50) for every Finance + AP agent so
@@ -84,6 +85,16 @@ export function runMockedFinanceEvalSuites(evalSetIds?: string[]): EvalReport {
     if (id === "EVAL-credit-controller") {
       const cc = runCreditController50Eval();
       report[id] = { score: cc.score, passed: cc.passedGate };
+      continue;
+    }
+    if (id === "EVAL-payroll-checker") {
+      const pc = runPayrollCheckerEval();
+      report[id] = { score: pc.score, passed: pc.passed };
+      continue;
+    }
+    if (id === "EVAL-hr-ops") {
+      const ho = runHrOpsEval();
+      report[id] = { score: ho.score, passed: ho.passed };
       continue;
     }
     const suite = FINANCE_EVAL_SUITES[id];

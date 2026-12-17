@@ -459,6 +459,34 @@ async function execute(p: IAiActionProposal, actor: KernelActor, tx?: KernelTx, 
       return `${params.docType}:${params.docId}`;
     }
     case "schedule":
+      if (params.docType === "hr.leave_approve") {
+        const { applyLeaveDecision } = await import("@/lib/hr/attendanceAndLeave");
+        const fields = (params.fields ?? {}) as { decision?: "approve" | "reject" | "cancel"; reason?: string };
+        await applyLeaveDecision({
+          tenantId: p.tenantId,
+          leaveRequestId: String(params.docId),
+          decision: fields.decision ?? "approve",
+          actorId: actor.id,
+          reason: fields.reason,
+        });
+        return `hr.leave:${params.docId}`;
+      }
+      if (params.docType === "hr.attendance_regularise") {
+        const { regulariseAttendanceDay } = await import("@/lib/hr/attendanceAndLeave");
+        const fields = (params.fields ?? {}) as Record<string, any>;
+        await regulariseAttendanceDay({
+          tenantId: p.tenantId,
+          employeeId: String(fields.employeeId ?? params.docId),
+          date: fields.date,
+          status: fields.status ?? "present",
+          leaveType: fields.leaveType,
+          checkIn: fields.checkIn,
+          checkOut: fields.checkOut,
+          notes: fields.notes,
+          actorId: actor.id,
+        });
+        return `hr.attendance:${params.docId}`;
+      }
       if (params.docType === "finance.posting_rule") {
         const res = await promoteCodingMemoryToPostingRule(p.tenantId, String(params.docId), actor);
         return `finance.posting_rule:${String((res.postingRule as { _id?: unknown })._id ?? params.docId)}`;

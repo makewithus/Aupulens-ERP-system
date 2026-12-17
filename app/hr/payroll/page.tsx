@@ -120,6 +120,7 @@ export default function PayrollPage() {
   const [confirmModal, setConfirmModal] = useState<{ open: boolean; message: string; onConfirm: () => void }>({
     open: false, message: "", onConfirm: () => {},
   });
+  const [kernelHrEnabled, setKernelHrEnabled] = useState(false);
   const openConfirm = (message: string, onConfirm: () => void) =>
     setConfirmModal({ open: true, message, onConfirm });
   const closeConfirm = () => setConfirmModal((prev) => ({ ...prev, open: false }));
@@ -154,7 +155,15 @@ export default function PayrollPage() {
 
   useEffect(() => {
 
-    if (status === "authenticated") load();
+    if (status === "authenticated") {
+      load();
+      fetch("/api/v2/hr/migration")
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => {
+          if (d?.report?.steps?.kernelEnabled) setKernelHrEnabled(true);
+        })
+        .catch(() => undefined);
+    }
   }, [status, router, load]);
 
   const handleOpenCreate = () => {
@@ -306,6 +315,48 @@ export default function PayrollPage() {
             New Payroll Run
           </Button>
         </div>
+
+        {/* Flag-gated HR Kernel v2 panel (HR-10, visible only when settings.kernel.hr.enabled === true) */}
+        {kernelHrEnabled && (
+          <Card className="border-primary/20 bg-primary/5">
+            <CardContent className="p-4 flex flex-wrap items-center justify-between gap-3">
+              <div className="space-y-0.5">
+                <div className="text-sm font-medium text-foreground">HR Kernel Mode Active</div>
+                <p className="text-xs text-muted-foreground">
+                  Paise-exact statutory engine (PF, ESI, PT, TDS s.392) and Maker-Checker SoD are enabled.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <a
+                  href="/api/v2/hr/statutory/ecr?format=txt"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-xs px-3 py-1.5 rounded-md border border-border bg-background hover:bg-muted transition-colors"
+                >
+                  Export EPFO ECR
+                </a>
+                <a
+                  href="/api/v2/hr/statutory/pt"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-xs px-3 py-1.5 rounded-md border border-border bg-background hover:bg-muted transition-colors"
+                >
+                  PT / TDS Schedules
+                </a>
+                {selectedPayroll && ["approved", "finalised", "paid"].includes(selectedPayroll.status) && (
+                  <a
+                    href={`/api/v2/hr/payroll-runs/${selectedPayroll._id}/bank-file?format=csv`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-xs px-3 py-1.5 rounded-md border border-border bg-background hover:bg-muted transition-colors"
+                  >
+                    Download NEFT CSV
+                  </a>
+                )}
+              </div>
+            </CardContent>
+          </Card>
+        )}
 
         {/* Filters */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">

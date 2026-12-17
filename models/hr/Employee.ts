@@ -66,6 +66,7 @@ export interface IEmployee extends Document {
     ifsc?: string;
     maskedAccount?: string;
     accountHash?: string;
+    accountEnc?: string;
   };
   declarations?: {
     hraRentYearlyMinor?: number;
@@ -187,6 +188,7 @@ const EmployeeSchema = new Schema<IEmployee>(
       ifsc: { type: String, uppercase: true, trim: true },
       maskedAccount: { type: String },
       accountHash: { type: String },
+      accountEnc: { type: String },
     },
     declarations: {
       hraRentYearlyMinor: { type: Number, default: 0 },

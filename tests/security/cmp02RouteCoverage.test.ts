@@ -83,6 +83,11 @@ const STRICT_WRAPPER_REQUIRED = [
   "app/api/v2/hr/statutory-schemes/route.ts",
   "app/api/v2/hr/payroll-runs/[id]/payslips/route.ts",
   "app/api/v2/hr/payslips/[id]/explain/route.ts",
+  "app/api/v2/hr/attendance/import/route.ts",
+  "app/api/v2/hr/leave/balances/route.ts",
+  "app/api/v2/hr/payroll-runs/[id]/bank-file/route.ts",
+  "app/api/v2/hr/statutory/[type]/route.ts",
+  "app/api/v2/hr/migration/route.ts",
 ];
 
 const STATIC_TEMPLATE_ROUTES = new Set([

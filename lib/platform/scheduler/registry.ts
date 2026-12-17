@@ -696,6 +696,41 @@ export const JOB_REGISTRY: JobDefinition[] = [
       return { tenantsScanned: orgs.length, totalRecognised };
     },
   },
+  {
+    // HR-09 (Cross-module 09 pp. 5-8): Run hr-ops (clean leave approvals + punch-gap alerts) & payroll-checker anomalies.
+    jobId: "hr-agents-sweep",
+    description: "Run hr-ops leave & punch-gap checks and payroll-checker variance/statutory flags on computed runs.",
+    owner: "hr",
+    scheduleLabel: "daily at 03:00 UTC",
+    intervalMinutes: 24 * 60,
+    handler: async () => {
+      await connectDB();
+      const orgs = await Organization.find({ "settings.kernel.hr.enabled": true })
+        .select("subdomain")
+        .lean<Array<{ subdomain?: string }>>();
+      const Payroll = (await import("@/models/hr/Payroll")).default;
+      const { runHrOpsSweepForTenant, runPayrollCheckerForRun } = await import("@/lib/hr/hrAgents");
+      let leaveProposalsCreated = 0;
+      let payrollFlagsRaised = 0;
+      for (const o of orgs) {
+        if (!o.subdomain) continue;
+        const ops = await runHrOpsSweepForTenant(o.subdomain);
+        leaveProposalsCreated += ops.leaveProposalsCreated;
+        const runs = await Payroll.find({
+          tenantId: o.subdomain,
+          kernelMode: true,
+          status: { $in: ["computed", "approved"] },
+        })
+          .select("_id")
+          .lean<Array<{ _id: unknown }>>();
+        for (const r of runs) {
+          const chk = await runPayrollCheckerForRun(o.subdomain, String(r._id));
+          payrollFlagsRaised += chk.flagsRaised;
+        }
+      }
+      return { tenantsScanned: orgs.length, leaveProposalsCreated, payrollFlagsRaised };
+    },
+  },
 ];
 
 export function getJobDefinition(jobId: string): JobDefinition | undefined {

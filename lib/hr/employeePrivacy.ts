@@ -88,14 +88,15 @@ export function tokenizeEmployeeBank(
   tenantId: string,
   accountNumber: string,
   ifsc?: string,
-): { accountTokenRef: string; ifsc: string; maskedAccount: string; accountHash: string } {
+): { accountTokenRef: string; ifsc: string; maskedAccount: string; accountHash: string; accountEnc: string } {
   const cleanAcc = accountNumber.replace(/\s+/g, "");
   const cleanIfsc = (ifsc || "").trim().toUpperCase();
   const accountHash = hashEmployeeBankAccount(tenantId, cleanAcc, cleanIfsc);
   const maskedAccount = `${"*".repeat(Math.max(4, cleanAcc.length - 4))}${cleanAcc.slice(-4)}`;
-  // Token reference points at vault handle rather than persisting raw digits in MongoDB
+  // Token reference points at vault handle while accountEnc keeps AES-256-GCM ciphertext for authorized NEFT export
   const accountTokenRef = `vault://hr/bank/${accountHash.slice(0, 24)}`;
-  return { accountTokenRef, ifsc: cleanIfsc, maskedAccount, accountHash };
+  const accountEnc = sealSensitiveString(cleanAcc);
+  return { accountTokenRef, ifsc: cleanIfsc, maskedAccount, accountHash, accountEnc };
 }
 
 /** Strips encrypted/raw PII and salary figures when reading employees from AI agent tools. */
