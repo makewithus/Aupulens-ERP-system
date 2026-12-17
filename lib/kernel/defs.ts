@@ -26,6 +26,9 @@ import {
 import StockTransfer from "@/models/inventory/StockTransfer";
 import InventoryTransfer from "@/models/inventory/InventoryTransfer";
 import ManufacturingOrder from "@/models/manufacturing/ManufacturingOrder";
+import CrmOpportunity from "@/models/crm/Opportunity";
+import CrmCase from "@/models/crm/Case";
+import CrmContract from "@/models/crm/Contract";
 import {
   beforeCreateManufacturingOrder,
   confirmMfgOrderEffects,
@@ -840,6 +843,120 @@ export function registerCoreDocTypes(): void {
         from: [PAYROLL_STATUS.DRAFT, PAYROLL_STATUS.ATTENDANCE_LOCKED, PAYROLL_KERNEL_STATE.INPUTS_LOCKED, PAYROLL_STATUS.COMPUTED],
         to: PAYROLL_STATUS.CANCELLED,
       },
+    },
+  });
+
+  // 10. crm.opportunity (CRM-02)
+  registerDocType({
+    type: "crm.opportunity",
+    model: CrmOpportunity,
+    statusField: "stage",
+    initialState: "Prospecting",
+    states: [
+      "Prospecting",
+      "Discovery",
+      "Requirement Gathering",
+      "Solution Fit",
+      "Proposal Sent",
+      "Negotiation",
+      "Approval",
+      "Closed Won",
+      "Closed Lost",
+    ],
+    editableFields: ["deal_name", "amount", "probability", "expected_close_date", "next_action", "notes", "partyId", "winProbabilityComputed", "is_at_risk", "risk_level"],
+    immutableStates: ["Closed Won", "Closed Lost"],
+    getDocNumber: (d) => (d.deal_name ? String(d.deal_name) : undefined),
+    transitions: {
+      advance_stage: {
+        name: "advance_stage",
+        label: "Advance Stage",
+        from: ["Prospecting", "Discovery", "Requirement Gathering", "Solution Fit", "Proposal Sent", "Negotiation", "Approval"],
+        to: "Proposal Sent",
+        effects: async (ctx) => ({
+          stage_entered_at: new Date(),
+          ...(ctx.payload?.toStage ? { stage: String(ctx.payload.toStage) } : {}),
+        }),
+      },
+      win: { name: "win", label: "Mark Closed Won", from: ["Prospecting", "Discovery", "Requirement Gathering", "Solution Fit", "Proposal Sent", "Negotiation", "Approval"], to: "Closed Won", effects: async () => ({ probability: 100 }) },
+      lose: { name: "lose", label: "Mark Closed Lost", from: ["Prospecting", "Discovery", "Requirement Gathering", "Solution Fit", "Proposal Sent", "Negotiation", "Approval"], to: "Closed Lost", requireReason: true, effects: async (ctx) => ({ probability: 0, loss_reason: String(ctx.reason ?? "") }) },
+      reopen: { name: "reopen", label: "Reopen Opportunity", from: ["Closed Lost"], to: "Negotiation" },
+    },
+  });
+
+  // 11. crm.case (CRM-03)
+  registerDocType({
+    type: "crm.case",
+    model: CrmCase,
+    statusField: "status",
+    initialState: "New",
+    states: ["New", "Open", "In Progress", "Waiting on Customer", "Waiting on Internal Team", "Resolved", "Closed", "Reopened"],
+    editableFields: ["title", "description", "category", "subcategory", "severity", "owner_id", "partyId", "invoiceId", "deliveryId", "resolution_summary"],
+    immutableStates: ["Closed"],
+    getDocNumber: (d) => (d.case_number ? String(d.case_number) : undefined),
+    transitions: {
+      triage: {
+        name: "triage",
+        label: "Triage Case",
+        from: ["New", "Reopened"],
+        to: "Open",
+        effects: async (ctx) => ({
+          ...(ctx.payload?.category ? { category: String(ctx.payload.category) } : {}),
+          ...(ctx.payload?.severity ? { severity: String(ctx.payload.severity) } : {}),
+        }),
+      },
+      start_work: { name: "start_work", label: "Start Investigation", from: ["Open", "Reopened"], to: "In Progress" },
+      wait_customer: {
+        name: "wait_customer",
+        label: "Wait on Customer (Pause SLA)",
+        from: ["Open", "In Progress"],
+        to: "Waiting on Customer",
+        effects: async () => ({ lastPausedAt: new Date() }),
+      },
+      resume_work: {
+        name: "resume_work",
+        label: "Resume SLA Work",
+        from: ["Waiting on Customer"],
+        to: "In Progress",
+        effects: async (ctx) => {
+          const pausedAt = ctx.doc.lastPausedAt ? new Date(ctx.doc.lastPausedAt).getTime() : 0;
+          const deltaMs = pausedAt > 0 ? Math.max(0, Date.now() - pausedAt) : 0;
+          const prevTarget = ctx.doc.sla_target_at ? new Date(ctx.doc.sla_target_at).getTime() : Date.now();
+          return {
+            slaPausedTotalMs: Number(ctx.doc.slaPausedTotalMs || 0) + deltaMs,
+            sla_target_at: new Date(prevTarget + deltaMs),
+            lastPausedAt: null,
+          };
+        },
+      },
+      resolve: {
+        name: "resolve",
+        label: "Resolve Case",
+        from: ["New", "Open", "In Progress", "Waiting on Customer", "Waiting on Internal Team", "Reopened"],
+        to: "Resolved",
+        effects: async (ctx) => ({ resolution_summary: String(ctx.payload?.resolution_summary ?? ctx.reason ?? "Resolved") }),
+      },
+      close: { name: "close", label: "Close Case", from: ["Resolved"], to: "Closed" },
+      reopen: { name: "reopen", label: "Reopen Case", from: ["Resolved", "Closed"], to: "Reopened" },
+    },
+  });
+
+  // 12. crm.contract (CRM-06)
+  registerDocType({
+    type: "crm.contract",
+    model: CrmContract,
+    statusField: "status",
+    initialState: "Draft",
+    states: ["Draft", "Pending Signature", "Active", "Renewal Due", "Expiring", "Renewed", "Expired", "Cancelled"],
+    editableFields: ["terms", "notes", "auto_renew", "renewal_date", "partyId"],
+    immutableStates: ["Expired", "Cancelled"],
+    getDocNumber: (d) => (d.contract_number ? String(d.contract_number) : undefined),
+    transitions: {
+      submit_signature: { name: "submit_signature", label: "Send for Signature", from: ["Draft"], to: "Pending Signature" },
+      activate: { name: "activate", label: "Activate Contract", from: ["Draft", "Pending Signature"], to: "Active" },
+      mark_renewal_due: { name: "mark_renewal_due", label: "Mark Renewal Due", from: ["Active"], to: "Renewal Due" },
+      renew: { name: "renew", label: "Renew Contract", from: ["Active", "Renewal Due", "Expiring"], to: "Renewed" },
+      expire: { name: "expire", label: "Expire", from: ["Active", "Renewal Due", "Expiring"], to: "Expired" },
+      cancel: { name: "cancel", label: "Cancel", from: ["Draft", "Pending Signature", "Active"], to: "Cancelled" },
     },
   });
 }

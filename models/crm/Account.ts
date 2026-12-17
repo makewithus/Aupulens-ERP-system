@@ -2,6 +2,7 @@ import mongoose, { Schema, Document, Model } from "mongoose";
 
 export interface IAccount extends Document {
   tenantId: string;
+  partyId?: mongoose.Types.ObjectId;
   company_name: string;
   type?: string;
   industry?: string;
@@ -23,6 +24,7 @@ export interface IAccount extends Document {
 
 const AccountSchema = new Schema<IAccount>({
   tenantId: { type: String, required: true },
+  partyId: { type: Schema.Types.ObjectId, ref: "Party", index: true },
   company_name: { type: String, required: true },
   type: { type: String, enum: ['Prospect','Customer','Partner','Vendor','Other'] },
   industry: { type: String },

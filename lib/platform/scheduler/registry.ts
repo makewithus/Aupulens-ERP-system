@@ -758,6 +758,32 @@ export const JOB_REGISTRY: JobDefinition[] = [
       return { tenantsScanned: orgs.length, proposalsCreated, flagsRaised };
     },
   },
+  {
+    // CRM-07 (Cross-module 11 pp. 4-6): Daily CRM deal-coach, service-triage and renewal-manager sweep.
+    jobId: "crm-agents-sweep",
+    description: "Run deal-coach stalled deals, service-triage inbound cases, and renewal-manager health alerts.",
+    owner: "crm",
+    scheduleLabel: "daily at 03:30 UTC",
+    intervalMinutes: 24 * 60,
+    handler: async () => {
+      await connectDB();
+      const orgs = await Organization.find({ "settings.kernel.crm.enabled": true })
+        .select("subdomain")
+        .lean<Array<{ subdomain?: string }>>();
+      const { runCrmAgentsSweepForTenant } = await import("@/lib/crm/crmAgents");
+      let proposalsCreated = 0;
+      let casesTriaged = 0;
+      let renewalAlerts = 0;
+      for (const o of orgs) {
+        if (!o.subdomain) continue;
+        const r = await runCrmAgentsSweepForTenant(o.subdomain);
+        proposalsCreated += r.coachProposals + r.renewalDrafts;
+        casesTriaged += r.casesTriaged;
+        renewalAlerts += r.renewalAlerts;
+      }
+      return { tenantsScanned: orgs.length, proposalsCreated, casesTriaged, renewalAlerts };
+    },
+  },
 ];
 
 export function getJobDefinition(jobId: string): JobDefinition | undefined {

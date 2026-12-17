@@ -2,6 +2,8 @@ import mongoose, { Schema, Document, Model } from "mongoose";
 
 export interface IContract extends Document {
   tenantId: string;
+  partyId?: mongoose.Types.ObjectId;
+  subscriptionId?: mongoose.Types.ObjectId;
   contract_number: string;
   account_id: mongoose.Types.ObjectId;
   opportunity_id?: mongoose.Types.ObjectId;
@@ -32,6 +34,8 @@ export interface IContract extends Document {
 const ContractSchema = new Schema<IContract>(
   {
     tenantId: { type: String, required: true },
+    partyId: { type: Schema.Types.ObjectId, ref: "Party", index: true },
+    subscriptionId: { type: Schema.Types.ObjectId, ref: "Subscription" },
     contract_number: { type: String, required: true },
     account_id: { type: Schema.Types.ObjectId, ref: "CrmAccount", required: true },
     opportunity_id: { type: Schema.Types.ObjectId, ref: "CrmOpportunity" },

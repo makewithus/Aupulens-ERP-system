@@ -2,6 +2,13 @@ import mongoose, { Schema, Document, Model } from "mongoose";
 
 export interface ICase extends Document {
   tenantId: string;
+  partyId?: mongoose.Types.ObjectId;
+  invoiceId?: mongoose.Types.ObjectId;
+  deliveryId?: mongoose.Types.ObjectId;
+  channel?: "email" | "whatsapp" | "web" | "phone";
+  externalThreadId?: string;
+  slaPausedTotalMs?: number;
+  lastPausedAt?: Date;
   case_number: string;
   title: string;
   description?: string;
@@ -26,6 +33,13 @@ export interface ICase extends Document {
 
 const CaseSchema = new Schema<ICase>({
   tenantId: { type: String, required: true },
+  partyId: { type: Schema.Types.ObjectId, ref: "Party", index: true },
+  invoiceId: { type: Schema.Types.ObjectId, ref: "SalesInvoice" },
+  deliveryId: { type: Schema.Types.ObjectId },
+  channel: { type: String, enum: ["email", "whatsapp", "web", "phone"] },
+  externalThreadId: { type: String, trim: true },
+  slaPausedTotalMs: { type: Number, default: 0 },
+  lastPausedAt: { type: Date },
   case_number: { type: String, required: true },
   title: { type: String, required: true },
   description: { type: String },

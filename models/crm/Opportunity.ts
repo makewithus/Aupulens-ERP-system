@@ -2,6 +2,8 @@ import mongoose, { Schema, Document, Model } from "mongoose";
 
 export interface IOpportunity extends Document {
   tenantId: string;
+  partyId?: mongoose.Types.ObjectId;
+  winProbabilityComputed?: number;
   deal_name: string;
   account_id: mongoose.Types.ObjectId;
   contact_ids: mongoose.Types.ObjectId[];
@@ -37,6 +39,8 @@ export interface IOpportunity extends Document {
 
 const OpportunitySchema = new Schema<IOpportunity>({
   tenantId: { type: String, required: true },
+  partyId: { type: Schema.Types.ObjectId, ref: "Party", index: true },
+  winProbabilityComputed: { type: Number, min: 0, max: 100 },
   deal_name: { type: String, required: true },
   account_id: { type: Schema.Types.ObjectId, ref: 'CrmAccount', required: true },
   contact_ids: [{ type: Schema.Types.ObjectId, ref: 'CrmContact' }],

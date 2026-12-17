@@ -160,6 +160,8 @@ export const WORKFLOW_BUSINESS_EVENT_KEYS = [
   "crm.case.record_created",
   "crm.case.sla_breached",
   "crm.task.overdue",
+  "crm.party_health.updated",
+  "crm.contract.converted_to_subscription",
 ] as const;
 
 for (const wfKey of WORKFLOW_BUSINESS_EVENT_KEYS) {

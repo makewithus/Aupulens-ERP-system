@@ -50,6 +50,7 @@ export default function AccountsPage() {
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
+  const [kernelCrmEnabled, setKernelCrmEnabled] = useState(false);
 
   // AI-native pre-fill (sweep): open the create sheet with any AI-extracted
   // fields merged in. Generic — only keys that exist on the form are copied.
@@ -91,6 +92,15 @@ export default function AccountsPage() {
     fetchAccounts(page, debouncedSearch);
   }, [page, debouncedSearch]);
 
+  useEffect(() => {
+    fetch("/api/v2/crm/migration")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d?.report?.steps?.cm5_kernelEnabled) setKernelCrmEnabled(true);
+      })
+      .catch(() => {});
+  }, []);
+
   const setField = (field: string, value: string) => setForm(p => ({ ...p, [field]: value }));
 
   const handleCreate = async (e: React.FormEvent) => {
@@ -122,6 +132,29 @@ export default function AccountsPage() {
 
   return (
     <div className="space-y-6 min-w-0 max-w-full">
+      {/* Flag-gated CRM Kernel v2 banner (CRM-08, shown only when settings.kernel.crm.enabled === true) */}
+      {kernelCrmEnabled && (
+        <Card className="border-primary/20 bg-primary/5 shadow-none">
+          <CardContent className="p-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="space-y-0.5">
+              <div className="text-sm font-medium text-foreground">CRM Party 360 & Health Scoring Active</div>
+              <p className="text-xs text-muted-foreground">
+                Unified Party deduplication, live GT-CRM-1 customer health drivers, SLA pause/resume triage, and subscription conversion are enabled.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <a
+                href="/api/v2/crm/health"
+                target="_blank"
+                rel="noreferrer"
+                className="text-xs px-3 py-1.5 rounded-md border border-border bg-background hover:bg-muted transition-colors"
+              >
+                Party Health JSON
+              </a>
+            </div>
+          </CardContent>
+        </Card>
+      )}
       {/* Table Card */}
       <Card className="overflow-hidden border-border/40 shadow-none bg-background">
         {/* Header */}

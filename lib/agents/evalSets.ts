@@ -7,6 +7,7 @@ import { runBuyerAgentEval, runSpendAuditorEval } from "@/lib/purchase/procureme
 import { runCreditController50Eval, runSalesDesk100Eval } from "@/lib/sales/salesAgents";
 import { runHrOpsEval, runPayrollCheckerEval } from "@/lib/hr/hrAgents";
 import { runProductionPlannerEval, runShopfloorAssistantEval } from "@/lib/manufacturing/mrpAndAgents";
+import { runDealCoachEval, runRenewalManagerEval, runServiceTriageEval } from "@/lib/crm/crmAgents";
 
 /**
  * Deterministic mocked eval suites (D46, D50) for every Finance + AP agent so
@@ -108,6 +109,21 @@ export function runMockedFinanceEvalSuites(evalSetIds?: string[]): EvalReport {
       report[id] = { score: sf.score, passed: sf.passed };
       continue;
     }
+    if (id === "EVAL-deal-coach") {
+      const dc = runDealCoachEval();
+      report[id] = { score: dc.score, passed: dc.passed };
+      continue;
+    }
+    if (id === "EVAL-service-triage") {
+      const st = runServiceTriageEval();
+      report[id] = { score: st.score, passed: st.passed };
+      continue;
+    }
+    if (id === "EVAL-renewal-manager") {
+      const rm = runRenewalManagerEval();
+      report[id] = { score: rm.score, passed: rm.passed };
+      continue;
+    }
     const suite = FINANCE_EVAL_SUITES[id];
     if (!suite) {
       report[id] = { score: 0, passed: false };
@@ -128,5 +144,12 @@ export const ALL_AGENT_EVAL_SETS = new Set<string>([
   "EVAL-spend-auditor",
   "EVAL-sales-desk",
   "EVAL-credit-controller",
+  "EVAL-payroll-checker",
+  "EVAL-hr-ops",
+  "EVAL-production-planner",
+  "EVAL-shopfloor-assistant",
+  "EVAL-deal-coach",
+  "EVAL-service-triage",
+  "EVAL-renewal-manager",
 ]);
 
