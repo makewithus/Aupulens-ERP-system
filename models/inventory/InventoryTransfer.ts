@@ -39,6 +39,7 @@ export interface IInventoryTransferLine {
   sourceLineId?: mongoose.Types.ObjectId;
   dims?: Record<string, string>;
   reasonCode?: string;
+  offsetAccountId?: mongoose.Types.ObjectId;
   overReceiptApproved?: boolean;
 }
 
@@ -49,7 +50,7 @@ export interface IInventoryTransfer extends Document {
   partyId?: mongoose.Types.ObjectId;
   warehouseId: mongoose.Types.ObjectId;
   source?: {
-    type?: "purchase.order" | "sales.order" | "mfg.production_order" | "sales.return" | "purchase.return";
+    type?: "purchase.order" | "sales.order" | "mfg.production_order" | "sales.return" | "purchase.return" | "migration";
     id?: mongoose.Types.ObjectId;
     number?: string;
   };
@@ -84,6 +85,7 @@ const TransferLineSchema = new Schema<IInventoryTransferLine>(
     sourceLineId: { type: Schema.Types.ObjectId },
     dims: { type: Schema.Types.Mixed },
     reasonCode: { type: String, trim: true },
+    offsetAccountId: { type: Schema.Types.ObjectId },
     overReceiptApproved: { type: Boolean, default: false },
   },
   { _id: true },
@@ -99,7 +101,7 @@ const InventoryTransferSchema = new Schema<IInventoryTransfer>(
     source: {
       type: {
         type: String,
-        enum: ["purchase.order", "sales.order", "mfg.production_order", "sales.return", "purchase.return"],
+        enum: ["purchase.order", "sales.order", "mfg.production_order", "sales.return", "purchase.return", "migration"],
       },
       id: { type: Schema.Types.ObjectId },
       number: { type: String, trim: true },

@@ -141,6 +141,12 @@ export async function PATCH(
     const existing = await StockTransfer.findOne({ _id: id, tenantId: sessionTenantId });
     if (!existing)
       return NextResponse.json({ error: "Not found" }, { status: 404 });
+    if (existing.legacy) {
+      return NextResponse.json(
+        { error: "LEGACY_READ_ONLY: Historical transfers migrated to kernel inventory are read-only.", code: "LEGACY_READ_ONLY" },
+        { status: 409 },
+      );
+    }
 
     const tenantId = existing.tenantId;
     const opType = existing.header.operationType; // "incoming" | "outgoing"

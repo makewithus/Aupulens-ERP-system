@@ -463,8 +463,8 @@ export async function checkL4GraduationEvidence(
 
   let evalPassed = true;
   if (def?.evalSet) {
-    const { FINANCE_EVAL_SUITES, runMockedFinanceEvalSuites } = await import("./evalSets");
-    if (FINANCE_EVAL_SUITES[def.evalSet]) {
+    const { ALL_AGENT_EVAL_SETS, runMockedFinanceEvalSuites } = await import("./evalSets");
+    if (ALL_AGENT_EVAL_SETS.has(def.evalSet)) {
       const report = runMockedFinanceEvalSuites([def.evalSet]);
       if (!report[def.evalSet]?.passed) {
         evalPassed = false;

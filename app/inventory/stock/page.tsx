@@ -8,6 +8,7 @@ import { DashboardLayout } from "@/components/dashboard/DashboardLayout";
 import { inventorySidebarConfig } from "@/config/sidebar/inventory";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { KernelInventoryBanner } from "@/components/inventory/KernelInventoryBanner";
 import { toast } from "sonner";
 import { Skeleton } from "@/components/ui/skeleton";
 import { SearchInput } from "@/components/SearchInput";
@@ -355,6 +356,8 @@ function StockTrackingPageInner() {
             </Button>
           </div>
         </div>
+
+        <KernelInventoryBanner mode="stock" onMutated={() => { void fetchProducts(); void fetchStockLevels(); }} />
 
         {/* Table & Filtering Card */}
         <Card className="overflow-hidden border border-border/40 shadow-none bg-background rounded-none flex flex-col min-h-[600px]">

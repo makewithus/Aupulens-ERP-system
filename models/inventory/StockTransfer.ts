@@ -37,6 +37,7 @@ export interface IStockTransfer extends Document {
   dispatchStatus?: "pending" | "dispatched";
   dispatchDate?: Date;
   backorderCreated?: boolean;
+  legacy?: boolean;
   status: DocumentStatus;
   chatter: {
     authorId: mongoose.Types.ObjectId;
@@ -114,6 +115,7 @@ const StockTransferSchema: Schema<IStockTransfer> = new Schema(
     },
     dispatchDate: { type: Date },
     backorderCreated: { type: Boolean, default: false },
+    legacy: { type: Boolean, default: false },
 
     status: {
       type: String,
@@ -141,6 +143,13 @@ StockTransferSchema.index({ tenantId: 1, "header.name": 1 }, { unique: true });
 // prior index covering that sort at all.
 StockTransferSchema.index({ tenantId: 1, createdAt: -1 });
 StockTransferSchema.index({ tenantId: 1, "header.operationType": 1, createdAt: -1 });
+
+StockTransferSchema.pre("findOneAndDelete", async function () {
+  const existing = await this.model.findOne(this.getFilter()).select("legacy").lean<{ legacy?: boolean } | null>();
+  if (existing?.legacy) {
+    throw new Error("LEGACY_READ_ONLY: Historical transfers migrated to kernel inventory are read-only.");
+  }
+});
 
 const StockTransfer: Model<IStockTransfer> =
   (mongoose.models.StockTransfer as Model<IStockTransfer>) ||

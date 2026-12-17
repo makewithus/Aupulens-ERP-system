@@ -10,6 +10,7 @@ import { inventorySidebarConfig } from "@/config/sidebar/inventory";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { DashboardActionGroup, DASHBOARD_ACTION_BUTTON_CLASS, PAGE_EYEBROW_CLASS, PAGE_SUBTITLE_CLASS, PAGE_TITLE_CLASS, SECTION_TITLE_CLASS } from "@/components/dashboard/DashboardActionGroup";
+import { KernelInventoryBanner } from "@/components/inventory/KernelInventoryBanner";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
@@ -294,6 +295,8 @@ export default function InventoryDashboardPage() {
             </Button>
           </DashboardActionGroup>
         </div>
+
+        <KernelInventoryBanner mode="overview" />
 
         {/* 4 Primary Inventory KPI Stat Cards */}
         {isLoading ? (

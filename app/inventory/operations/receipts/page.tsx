@@ -9,6 +9,7 @@ import { useAiPrefill } from "@/lib/hooks/useAiPrefill";
 import { inventorySidebarConfig } from "@/config/sidebar/inventory";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { KernelInventoryBanner } from "@/components/inventory/KernelInventoryBanner";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -481,6 +482,8 @@ function ReceiptsPageInner() {
             New Receipt
           </Button>
         </div>
+
+        <KernelInventoryBanner mode="receipts" onMutated={() => { fetchTransfers(); fetchAllTransfersForStats(); }} />
 
         {/* Stats cards banner */}
         <div className="space-y-4">

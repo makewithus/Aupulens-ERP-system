@@ -2,6 +2,7 @@ import { AGENTS } from "@/lib/agents/registry";
 import type { EvalReport } from "@/lib/llm/routes";
 import { runBankMatcherGtBEval } from "@/lib/agents/bankMatcher";
 import { runApClerk100Eval } from "@/lib/agents/apClerk";
+import { evaluateInventoryValuerBenchmark, runDemandPlannerEval } from "@/lib/inventory/demandPlanner";
 
 /**
  * Deterministic mocked eval suites (D46, D50) for every Finance + AP agent so
@@ -53,6 +54,16 @@ export function runMockedFinanceEvalSuites(evalSetIds?: string[]): EvalReport {
       report[id] = { score: a.accountAccuracy, passed: a.accountAccuracy >= 0.9 && a.falseAutoApproveRate <= 0.005 };
       continue;
     }
+    if (id === "EVAL-demand-planner") {
+      const d = runDemandPlannerEval();
+      report[id] = { score: d.score, passed: d.passed };
+      continue;
+    }
+    if (id === "EVAL-inventory-valuer") {
+      const v = evaluateInventoryValuerBenchmark();
+      report[id] = { score: v.score, passed: v.passed };
+      continue;
+    }
     const suite = FINANCE_EVAL_SUITES[id];
     if (!suite) {
       report[id] = { score: 0, passed: false };
@@ -64,4 +75,10 @@ export function runMockedFinanceEvalSuites(evalSetIds?: string[]): EvalReport {
   }
   return report;
 }
+
+export const ALL_AGENT_EVAL_SETS = new Set<string>([
+  ...Object.keys(FINANCE_EVAL_SUITES),
+  "EVAL-demand-planner",
+  "EVAL-inventory-valuer",
+]);
 

@@ -9,7 +9,7 @@ export async function GET(req: NextRequest) {
   try {
     const ctx = await requireKernelSession();
     if (ctx.error) return ctx.error;
-    const sp = req.nextUrl.searchParams;
+    const sp = (req.nextUrl ?? new URL(req.url)).searchParams;
     const moduleFilter = sp.get("module") || undefined;
     const kind = sp.get("kind") || undefined;
     const state = (sp.get("state") || "open") as InboxState;

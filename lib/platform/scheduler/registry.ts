@@ -627,6 +627,28 @@ export const JOB_REGISTRY: JobDefinition[] = [
       return { tenantsRebuilt: orgs.length, totalQuants };
     },
   },
+  {
+    // INV-09 (Cross-module 06 p. 6): Nightly Holt-Winters demand planner & slow-mover / cost-spike checks.
+    jobId: "inventory-demand-planner",
+    description: "Run Holt-Winters demand forecasts, replenishment proposals (< ₹50k auto), slow-mover and 3-sigma cost-spike detectors.",
+    owner: "inventory",
+    scheduleLabel: "daily at 02:15 UTC",
+    intervalMinutes: 24 * 60,
+    handler: async () => {
+      await connectDB();
+      const orgs = await Organization.find({ "settings.kernel.inventory.enabled": true })
+        .select("subdomain")
+        .lean<Array<{ subdomain?: string }>>();
+      const { runDemandPlannerForTenant } = await import("@/lib/inventory/demandPlanner");
+      let totalProposals = 0;
+      for (const o of orgs) {
+        if (!o.subdomain) continue;
+        const r = await runDemandPlannerForTenant(o.subdomain);
+        totalProposals += r.proposalsCreated;
+      }
+      return { tenantsScanned: orgs.length, totalProposals };
+    },
+  },
 ];
 
 export function getJobDefinition(jobId: string): JobDefinition | undefined {

@@ -181,7 +181,7 @@ function toBaseUnits(
   return conv.quantity;
 }
 
-async function resolveInventoryGlAccounts(
+export async function resolveInventoryGlAccounts(
   tenantId: string,
   meta: NonNullable<Awaited<ReturnType<typeof loadInventoryItemMeta>>>,
   offsetRole: "cogs" | "inventory_change" = "cogs",
@@ -437,7 +437,10 @@ export async function validateTransferEffects(ctx: TransitionContext): Promise<R
           qty: qtyBase,
           valueDeltaMinor: valueMinor,
           dims,
-          accounts: { inventory: glAccounts.inventory, offset: glAccounts.offset },
+          accounts: {
+            inventory: glAccounts.inventory,
+            offset: rawLine.offsetAccountId ? String(rawLine.offsetAccountId) : glAccounts.offset,
+          },
         });
       }
     } else if (fromInt && !toInt) {
@@ -527,7 +530,10 @@ export async function validateTransferEffects(ctx: TransitionContext): Promise<R
           qty: qtyBase,
           valueDeltaMinor: -valueMinor,
           dims,
-          accounts: { inventory: glAccounts.inventory, offset: glAccounts.offset },
+          accounts: {
+            inventory: glAccounts.inventory,
+            offset: rawLine.offsetAccountId ? String(rawLine.offsetAccountId) : glAccounts.offset,
+          },
         });
       }
     } else if (fromInt && toInt) {

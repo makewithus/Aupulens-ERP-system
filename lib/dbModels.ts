@@ -75,3 +75,4 @@ import "@/models/inventory/StockLedgerMove";
 import "@/models/inventory/ValuationLayer";
 import "@/models/inventory/StockQuant";
 import "@/models/inventory/StockReservation";
+import "@/models/inventory/LandedCost";
