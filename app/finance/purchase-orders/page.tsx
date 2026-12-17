@@ -4,7 +4,7 @@ import { cachedFetch } from "@/lib/api/cachedFetch";
 import { useAiPrefill } from "@/lib/hooks/useAiPrefill";
 
 import React, { Suspense, useState, useEffect } from "react";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { DashboardLayout } from "@/components/dashboard/DashboardLayout";
 import { financeSidebarConfig } from "@/config/sidebar/finance";
 import {
@@ -55,7 +55,16 @@ export default function PurchaseOrdersPage() {
 }
 
 function PurchaseOrdersPageInner() {
+  const router = useRouter();
   const searchParams = useSearchParams();
+  useEffect(() => {
+    fetch("/api/v2/purchase/migration", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d?.report?.steps?.prm3_kernelEnabled) router.replace("/procurement");
+      })
+      .catch(() => null);
+  }, [router]);
   const [orders, setOrders] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   // AI-native "redirect with filters" — seed filter state from the URL

@@ -44,7 +44,7 @@ export type Subject = { type: string; id: string; label: string };
 const PROPOSAL_TTL_MS = 7 * 24 * 3600_000;
 
 /** Agent module → the ERP module whose roles see and decide its items (moduleRoles in lib/ai/commandAccess.ts). */
-const ERP_MODULE: Record<string, string> = { procurement: "finance", logistics: "inventory", platform: "admin" };
+const ERP_MODULE: Record<string, string> = { logistics: "inventory", platform: "admin" };
 export const INBOX_MODULES = ["finance", "sales", "inventory", "procurement", "manufacturing", "hr", "crm", "projects", "logistics", "platform"];
 const rolesFor = (module: string) => moduleRoles(ERP_MODULE[module] ?? module);
 const SEVERITY_TO_PRIORITY: Record<AttentionSeverity, string> = { critical: "critical", warn: "medium", info: "info" };

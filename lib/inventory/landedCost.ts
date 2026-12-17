@@ -58,7 +58,8 @@ export function splitMinorExact(totalMinor: number, weights: number[]): number[]
 
 export interface ApplyLandedCostInput {
   tenantId: string;
-  transferIds: string[];
+  transferIds?: string[];
+  poId?: string;
   billId?: string;
   clearingAccountId?: string;
   totalMinor: number;
@@ -88,9 +89,23 @@ export async function applyLandedCost(
     throw new InventoryValuationError(422, "INVALID_AMOUNT", "totalMinor must be a positive integer in paise.");
   }
 
-  const transferIdList = [...new Set((input.transferIds ?? []).map((id) => String(id).trim()).filter(Boolean))];
+  let transferIdList = [...new Set((input.transferIds ?? []).map((id) => String(id).trim()).filter(Boolean))];
+  if (transferIdList.length === 0 && input.poId?.trim()) {
+    if (!mongoose.isValidObjectId(input.poId.trim())) {
+      throw new InventoryValuationError(422, "INVALID_PO", "poId is not a valid ObjectId.");
+    }
+    const poTransfers = await InventoryTransfer.find({
+      tenantId,
+      "source.type": "purchase.order",
+      "source.id": new mongoose.Types.ObjectId(input.poId.trim()),
+      state: "done",
+    })
+      .select("_id")
+      .lean<Array<{ _id: unknown }>>();
+    transferIdList = poTransfers.map((t) => String(t._id));
+  }
   if (transferIdList.length === 0 || transferIdList.some((id) => !mongoose.isValidObjectId(id))) {
-    throw new InventoryValuationError(422, "INVALID_TRANSFERS", "At least one valid transferId is required.");
+    throw new InventoryValuationError(422, "INVALID_TRANSFERS", "At least one valid transferId or done PO is required.");
   }
 
   const idemKey = input.idempotencyKey?.trim() || undefined;

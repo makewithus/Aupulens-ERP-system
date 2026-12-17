@@ -50,6 +50,7 @@ export const POST = withApiRoute(
       const res = await applyLandedCost({
         tenantId: ctx.tenantId,
         transferIds,
+        poId: body?.poId ? String(body.poId) : undefined,
         billId: body?.billId ? String(body.billId) : undefined,
         clearingAccountId: body?.clearingAccountId ? String(body.clearingAccountId) : undefined,
         totalMinor,

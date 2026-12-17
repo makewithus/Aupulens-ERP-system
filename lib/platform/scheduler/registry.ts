@@ -649,6 +649,31 @@ export const JOB_REGISTRY: JobDefinition[] = [
       return { tenantsScanned: orgs.length, totalProposals };
     },
   },
+  {
+    // PRC-07 (Cross-module 05 p. 5): Nightly buyer reorder/follow-up proposals + spend-auditor anomaly sweep.
+    jobId: "procurement-agents-sweep",
+    description: "Run buyer supplier selection/PO follow-ups and spend-auditor 7-day split-PO / maverick spend checks.",
+    owner: "procurement",
+    scheduleLabel: "daily at 02:30 UTC",
+    intervalMinutes: 24 * 60,
+    handler: async () => {
+      await connectDB();
+      const orgs = await Organization.find({ "settings.kernel.procurement.enabled": true })
+        .select("subdomain")
+        .lean<Array<{ subdomain?: string }>>();
+      const { runBuyerAgentForTenant, runSpendAuditorForTenant } = await import("@/lib/purchase/procurementAgents");
+      let totalProposals = 0;
+      let totalAlerts = 0;
+      for (const o of orgs) {
+        if (!o.subdomain) continue;
+        const b = await runBuyerAgentForTenant(o.subdomain);
+        const s = await runSpendAuditorForTenant(o.subdomain);
+        totalProposals += b.poProposalsCreated + b.followupsCreated;
+        totalAlerts += s.splitAlertsCreated + s.maverickAlertsCreated;
+      }
+      return { tenantsScanned: orgs.length, totalProposals, totalAlerts };
+    },
+  },
 ];
 
 export function getJobDefinition(jobId: string): JobDefinition | undefined {
