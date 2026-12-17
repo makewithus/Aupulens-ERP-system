@@ -76,3 +76,6 @@ import "@/models/inventory/ValuationLayer";
 import "@/models/inventory/StockQuant";
 import "@/models/inventory/StockReservation";
 import "@/models/inventory/LandedCost";
+import "@/models/purchase/PurchaseRequisition";
+import "@/models/purchase/PurchaseRfq";
+import "@/models/purchase/SupplierScore";

@@ -43,6 +43,13 @@ export interface IInvoiceLine {
       gstTreatment?: string;
     };
   };
+  poLineId?: mongoose.Types.ObjectId;
+  receiptMoveIds?: mongoose.Types.ObjectId[];
+  grniClearedMinor?: number;
+  priceVarianceMinor?: number;
+  tdsSection?: string;
+  itcBlocked17_5?: boolean;
+  dims?: Record<string, string>;
   taxComparisonDecision?: "supplier" | "product" | "manual";
 }
 
@@ -82,9 +89,17 @@ export interface IInvoice extends Document {
 
   paymentState: PaymentState;
   poReference?: string;
+  purchaseOrderId?: mongoose.Types.ObjectId;
   grnReference?: string;
   poMatchType?: "2_way" | "3_way";
-  poMatchStatus?: "pending" | "matched" | "mismatch";
+  poMatchStatus?: "pending" | "matched" | "mismatch" | "hold" | "overridden";
+  poMatchDetails?: Record<string, unknown>;
+  journalEntryId?: mongoose.Types.ObjectId;
+  tdsSection?: string;
+  tdsMinor?: number;
+  rcmApplicable?: boolean;
+  approvedBy?: mongoose.Types.ObjectId;
+  approvedAt?: Date;
   taxMismatchStatus?: "matched" | "mismatch" | "not_applicable";
   manualReviewRequired?: boolean;
   discrepancyNotes?: string;
@@ -148,6 +163,13 @@ const InvoiceSchema: Schema<IInvoice> = new Schema(
             gstTreatment: { type: String },
           },
         },
+        poLineId: { type: Schema.Types.ObjectId },
+        receiptMoveIds: [{ type: Schema.Types.ObjectId }],
+        grniClearedMinor: { type: Number },
+        priceVarianceMinor: { type: Number },
+        tdsSection: { type: String, trim: true },
+        itcBlocked17_5: { type: Boolean, default: false },
+        dims: { type: Schema.Types.Mixed },
         taxComparisonDecision: { type: String, enum: ["supplier", "product", "manual"] },
       },
     ],
@@ -173,6 +195,7 @@ const InvoiceSchema: Schema<IInvoice> = new Schema(
       default: PAYMENT_STATE.NOT_PAID,
     },
     poReference: { type: String },
+    purchaseOrderId: { type: Schema.Types.ObjectId, ref: "PurchaseOrder" },
     grnReference: { type: String },
     poMatchType: {
       type: String,
@@ -181,9 +204,16 @@ const InvoiceSchema: Schema<IInvoice> = new Schema(
     },
     poMatchStatus: {
       type: String,
-      enum: ["pending", "matched", "mismatch"],
+      enum: ["pending", "matched", "mismatch", "hold", "overridden"],
       default: "pending",
     },
+    poMatchDetails: { type: Schema.Types.Mixed },
+    journalEntryId: { type: Schema.Types.ObjectId, ref: "JournalEntry" },
+    tdsSection: { type: String, trim: true },
+    tdsMinor: { type: Number, default: 0 },
+    rcmApplicable: { type: Boolean, default: false },
+    approvedBy: { type: Schema.Types.ObjectId, ref: "User" },
+    approvedAt: { type: Date },
     taxMismatchStatus: {
       type: String,
       enum: ["matched", "mismatch", "not_applicable"],

@@ -22,6 +22,7 @@ import {
   InventoryValuationError,
   syncQuantSlice,
 } from "@/lib/inventory/valuation";
+import { recordPurchaseReceiptOnPo } from "@/lib/purchase/poEngine";
 
 /**
  * INV-01..INV-05 (Cross-module 06 pp. 2-7): Kernel transfer lifecycle, availability reservations,
@@ -688,6 +689,20 @@ export async function validateTransferEffects(ctx: TransitionContext): Promise<R
     const withJournal = moveDocs.map((m) => (journalEntryId ? { ...m, journalEntryId } : m));
     await StockLedgerMove.insertMany(withJournal, { session: session ?? undefined });
   }
+
+  // PRC-02: update linked PurchaseOrder receivedQty, status & SupplierScore inside this same transaction
+  await recordPurchaseReceiptOnPo(
+    tenantId,
+    {
+      _id: doc._id,
+      operation: String(doc.operation),
+      partyId: doc.partyId,
+      source: doc.source as { type?: string; id?: unknown } | undefined,
+      doneAt,
+    },
+    updatedTransferLines,
+    session,
+  );
 
   return {
     doneAt,

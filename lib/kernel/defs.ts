@@ -1,5 +1,15 @@
 import Project from "@/models/shared/Project";
-import PurchaseOrder from "@/models/finance/PurchaseOrder";
+import PurchaseOrder, { PURCHASE_ORDER_EXTENDED_STATUSES } from "@/models/finance/PurchaseOrder";
+import PurchaseRequisition, { REQUISITION_STATES } from "@/models/purchase/PurchaseRequisition";
+import PurchaseRfq, { RFQ_STATES } from "@/models/purchase/PurchaseRfq";
+import {
+  awardRfqToSupplier,
+  beforeCreatePurchaseOrder,
+  beforeCreateRequisition,
+  beforeCreateRfq,
+  normalizePurchaseOrderLinesAndTotals,
+  recordRfqReplyEffect,
+} from "@/lib/purchase/poEngine";
 import Invoice from "@/models/finance/Invoice";
 import SaleOrder from "@/models/sales/SaleOrder";
 import Quote from "@/models/crm/Quote";
@@ -211,34 +221,52 @@ export function registerCoreDocTypes(): void {
     },
   });
 
-  // 2. purchase.order
+  // 2. purchase.order (extended PRC-01/02)
+  const basePoTransitions = makeStandardDocumentTransitions({
+    module: "purchases",
+    statusEventKey: "purchase.order.status_changed",
+    allowPostedCancel: true,
+    getDate: (d) => d.dateOrder,
+  });
+
   registerDocType({
     type: "purchase.order",
     model: PurchaseOrder,
     statusField: "status",
     initialState: DOCUMENT_STATUS.DRAFT,
-    states: DOCUMENT_STATUS_VALUES,
-    editableFields: ["name", "partnerId", "dateOrder", "orderLines", "totals"],
-    immutableStates: [DOCUMENT_STATUS.APPROVED, DOCUMENT_STATUS.POSTED, DOCUMENT_STATUS.CLOSED, DOCUMENT_STATUS.CANCELLED],
+    states: PURCHASE_ORDER_EXTENDED_STATUSES,
+    editableFields: [
+      "name",
+      "partnerId",
+      "partyId",
+      "dateOrder",
+      "expectedDeliveryDate",
+      "orderLines",
+      "lines",
+      "totals",
+      "billToRegistrationId",
+      "shipToWarehouseId",
+      "placeOfSupply",
+      "currency",
+      "fxRate",
+      "paymentTermDays",
+      "requisitionId",
+      "rfqId",
+      "source",
+    ],
+    immutableStates: [DOCUMENT_STATUS.APPROVED, DOCUMENT_STATUS.POSTED, DOCUMENT_STATUS.CLOSED, DOCUMENT_STATUS.CANCELLED, "sent", "partially_received", "received", "billed"],
     getDocNumber: (d) => (d.name ? String(d.name) : undefined),
     defaultPeriodCheck: { module: "purchases", checkFiscalYear: true, getDate: (d) => d.dateOrder },
-    beforeCreate: (input) => {
-      if (Array.isArray(input.orderLines)) {
-        const { normalized, totals } = computePurchaseOrderTotals(input.orderLines);
-        input.orderLines = normalized;
-        if (!input.totals) input.totals = totals;
-      }
-      if (!input.dateOrder) input.dateOrder = new Date();
-      return input;
-    },
+    beforeCreate: beforeCreatePurchaseOrder,
     beforePatch: (patch, existing) => {
       for (const k of Object.keys(patch)) {
         if (/(receivedQty|billedQty)$/.test(k)) delete patch[k];
       }
-      if (Array.isArray(patch.orderLines)) {
+      const rawLines = patch.orderLines ?? patch.lines;
+      if (Array.isArray(rawLines)) {
         const existingLines = Array.isArray(existing.orderLines) ? existing.orderLines : [];
-        const linesWithProtectedQty = patch.orderLines.map((line: any) => {
-          const productId = String(line.productId?._id ?? line.productId);
+        const linesWithProtectedQty = rawLines.map((line: any) => {
+          const productId = String(line.productId?._id ?? line.productId ?? line.itemId);
           const prior =
             existingLines.find((l: any) => line._id && String(l._id) === String(line._id)) ??
             existingLines.find((l: any) => String(l.productId) === productId);
@@ -248,7 +276,7 @@ export function registerCoreDocTypes(): void {
             billedQty: prior?.billedQty ?? 0,
           };
         });
-        const { normalized, totals } = computePurchaseOrderTotals(linesWithProtectedQty);
+        const { normalized, totals } = normalizePurchaseOrderLinesAndTotals(linesWithProtectedQty);
         patch.orderLines = normalized;
         patch.totals = totals;
       }
@@ -263,12 +291,94 @@ export function registerCoreDocTypes(): void {
       [DOCUMENT_STATUS.CLOSED]: "close",
       [DOCUMENT_STATUS.CANCELLED]: "cancel",
     },
-    transitions: makeStandardDocumentTransitions({
-      module: "purchases",
-      statusEventKey: "purchase.order.status_changed",
-      allowPostedCancel: true,
-      getDate: (d) => d.dateOrder,
-    }),
+    transitions: {
+      ...basePoTransitions,
+      approve: {
+        ...basePoTransitions.approve,
+        from: [DOCUMENT_STATUS.PENDING_APPROVAL, "submitted"],
+        effects: async (ctx) => ({
+          commitmentMinor: Number(
+            ctx.doc.totals?.totalMinor ?? Math.round(Number(ctx.doc.totals?.amountTotal || 0) * 100),
+          ),
+        }),
+        outboxEvent: {
+          eventKey: "purchase.order.approved",
+          idempotencySuffix: (ctx) => `${ctx.doc._id}:approved`,
+          buildPayload: (ctx) => ({
+            version: 1,
+            documentId: String(ctx.doc._id),
+            documentNumber: ctx.doc.name ? String(ctx.doc.name) : undefined,
+            status: "approved",
+            previousStatus: String(ctx.previousState),
+            occurredAt: new Date().toISOString(),
+          }),
+        },
+      },
+      send: {
+        name: "send",
+        label: "Send PO to Supplier",
+        from: [DOCUMENT_STATUS.APPROVED],
+        to: "sent",
+        effects: async () => ({ sentAt: new Date() }),
+        outboxEvent: basePoTransitions.submit.outboxEvent,
+      },
+      close: {
+        ...basePoTransitions.close,
+        from: [DOCUMENT_STATUS.APPROVED, DOCUMENT_STATUS.POSTED, "sent", "partially_received", "received", "billed"],
+      },
+      cancel: {
+        ...basePoTransitions.cancel,
+        from: [DOCUMENT_STATUS.DRAFT, DOCUMENT_STATUS.PENDING_APPROVAL, "submitted", DOCUMENT_STATUS.APPROVED, DOCUMENT_STATUS.POSTED, "sent"],
+      },
+    },
+  });
+
+  // 2b. purchase.requisition (PRC-01)
+  registerDocType({
+    type: "purchase.requisition",
+    model: PurchaseRequisition,
+    statusField: "state",
+    initialState: "draft",
+    states: REQUISITION_STATES,
+    editableFields: ["orgUnitId", "lines", "source"],
+    immutableStates: ["approved", "ordered", "rejected", "cancelled"],
+    getDocNumber: (d) => (d.number ? String(d.number) : undefined),
+    defaultPeriodCheck: { module: "purchases", checkFiscalYear: true, getDate: (d) => d.createdAt },
+    beforeCreate: beforeCreateRequisition,
+    transitions: {
+      submit: { name: "submit", label: "Submit Requisition", from: ["draft"], to: "submitted" },
+      approve: {
+        name: "approve",
+        label: "Approve Requisition",
+        from: ["submitted"],
+        to: "approved",
+        sod: { notSameActorAs: ["create", "submit"], message: "Requester/submitter cannot self-approve requisition." },
+      },
+      reject: { name: "reject", label: "Reject Requisition", from: ["submitted"], to: "rejected", requireReason: true },
+      mark_ordered: { name: "mark_ordered", label: "Mark Ordered", from: ["approved"], to: "ordered" },
+      cancel: { name: "cancel", label: "Cancel Requisition", from: ["draft", "submitted", "approved"], to: "cancelled" },
+    },
+  });
+
+  // 2c. purchase.rfq (PRC-01)
+  registerDocType({
+    type: "purchase.rfq",
+    model: PurchaseRfq,
+    statusField: "state",
+    initialState: "draft",
+    states: RFQ_STATES,
+    editableFields: ["requisitionIds", "invitedPartyIds", "lines"],
+    immutableStates: ["closed", "awarded", "cancelled"],
+    getDocNumber: (d) => (d.number ? String(d.number) : undefined),
+    defaultPeriodCheck: { module: "purchases", checkFiscalYear: true, getDate: (d) => d.createdAt },
+    beforeCreate: beforeCreateRfq,
+    transitions: {
+      send: { name: "send", label: "Send RFQ", from: ["draft"], to: "sent" },
+      record_reply: { name: "record_reply", label: "Record Supplier Reply", from: ["sent", "closed"], to: "closed", effects: recordRfqReplyEffect },
+      close: { name: "close", label: "Close RFQ", from: ["sent"], to: "closed" },
+      award: { name: "award", label: "Award RFQ & Create PO", from: ["sent", "closed"], to: "awarded", effects: awardRfqToSupplier },
+      cancel: { name: "cancel", label: "Cancel RFQ", from: ["draft", "sent"], to: "cancelled" },
+    },
   });
 
   // 3. purchase.bill
@@ -285,10 +395,16 @@ export function registerCoreDocTypes(): void {
       "invoiceDate",
       "dueDate",
       "invoiceLines",
+      "purchaseOrderId",
       "poReference",
       "grnReference",
       "poMatchType",
       "poMatchStatus",
+      "gstInputEligible",
+      "supplierState",
+      "placeOfSupply",
+      "tdsSection",
+      "tdsMinor",
       "discrepancyNotes",
       "manualReviewRequired",
     ],

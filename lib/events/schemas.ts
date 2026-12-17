@@ -99,6 +99,10 @@ defineBusinessEvent("doc.transitioned", docTransitionedV1);
 
 for (const extraKey of [
   "purchase.order.status_changed",
+  "purchase.order.approved",
+  "purchase.requisition.status_changed",
+  "purchase.rfq.status_changed",
+  "purchase.return.validated",
   "purchase.bill.status_changed",
   "sales.order.status_changed",
   "sales.quote.status_changed",

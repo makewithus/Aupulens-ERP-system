@@ -152,6 +152,12 @@ const billApprovedPayload = z.object({
     description: z.string().optional(),
     dims: z.record(z.string(), z.string()).optional(),
   }).passthrough()).min(1),
+  variances: z.array(z.object({
+    accountId: z.string().min(1),
+    amount: z.number().finite(),
+    description: z.string().optional(),
+    dims: z.record(z.string(), z.string()).optional(),
+  }).passthrough()).optional(),
   taxes: z.array(taxEntrySchema).optional(),
   tds: z.object({
     section: z.string().optional(),
@@ -258,6 +264,7 @@ export function registerLedgerPayloadSchema(eventType: string, version: number, 
   PAYLOAD_SCHEMAS.set(`${eventType}@${version}`, schema);
 }
 registerLedgerPayloadSchema("purchase.bill.approved", 1, billApprovedPayload);
+registerLedgerPayloadSchema("purchase.return.validated", 1, billApprovedPayload);
 registerLedgerPayloadSchema("sales.invoice.issued", 1, invoiceIssuedPayload);
 registerLedgerPayloadSchema("sales.payment.received", 1, paymentEventPayload);
 registerLedgerPayloadSchema("purchase.bill.paid", 1, paymentEventPayload);

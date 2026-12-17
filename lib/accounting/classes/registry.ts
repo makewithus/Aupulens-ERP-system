@@ -216,7 +216,7 @@ const DEFS: Record<AccountClassId, Def> = {
   inventory: {
     ...base, ...real("DEBIT"), label: "Inventories", element: "ASSET", defaultTerm: "CURRENT", codeBlocks: ["11"],
     controlRole: "INVENTORY", statementLines: div2("BS › Current assets › Inventories"), cashFlow: "OPERATING_WC",
-    postedBy: ["inventory", "manufacturing"], manualPosting: "BLOCKED", yearEnd: "CARRY_FORWARD",
+    postedBy: ["inventory", "manufacturing", "purchase"], manualPosting: "BLOCKED", yearEnd: "CARRY_FORWARD",
   },
   investment: {
     ...base, ...real("DEBIT"), label: "Investments", element: "ASSET", defaultTerm: "SPLIT_BY_MATURITY", codeBlocks: ["12", "11"],
