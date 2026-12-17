@@ -390,6 +390,41 @@ const mfgOrderClosedPayload = z.object({
   dims: z.record(z.string(), z.string()).optional(),
 }).passthrough();
 
+const logisticsCustomsAssessedPayload = z.object({
+  docNumber: z.string().optional(),
+  customsAuthorityPartyId: z.string().optional(),
+  bcdPlusSwsMinor: z.number().int().nonnegative(),
+  igstMinor: z.number().int().nonnegative(),
+  totalMinor: z.number().int().positive(),
+  inventoryAccountId: z.string().optional(),
+  igstAccountId: z.string().optional(),
+  payableAccountId: z.string().optional(),
+  dims: z.record(z.string(), z.string()).optional(),
+}).passthrough();
+
+const logisticsCustomsPaidPayload = z.object({
+  docNumber: z.string().optional(),
+  customsAuthorityPartyId: z.string().optional(),
+  totalMinor: z.number().int().positive(),
+  bankAccountId: z.string().optional(),
+  payableAccountId: z.string().optional(),
+  dims: z.record(z.string(), z.string()).optional(),
+}).passthrough();
+
+const logisticsFreightBilledPayload = z.object({
+  docNumber: z.string().optional(),
+  carrierPartyId: z.string().min(1),
+  freightMinor: z.number().int().positive(),
+  gstMinor: z.number().int().nonnegative().default(0),
+  totalMinor: z.number().int().positive(),
+  expenseScope: z.enum(["inventory_landed", "operating_expense"]),
+  inventoryAccountId: z.string().optional(),
+  expenseAccountId: z.string().optional(),
+  igstAccountId: z.string().optional(),
+  payableAccountId: z.string().optional(),
+  dims: z.record(z.string(), z.string()).optional(),
+}).passthrough();
+
 const revenueRecognisedPayload = z.object({
   docNumber: z.string().min(1).optional(),
   partnerId: z.string().min(1),
@@ -428,6 +463,9 @@ registerLedgerPayloadSchema("mfg.operation.reported", 1, mfgOperationReportedPay
 registerLedgerPayloadSchema("mfg.scrap.recorded", 1, mfgScrapRecordedPayload);
 registerLedgerPayloadSchema("mfg.production.completed", 1, mfgProductionCompletedPayload);
 registerLedgerPayloadSchema("mfg.order.closed", 1, mfgOrderClosedPayload);
+registerLedgerPayloadSchema("logistics.customs.assessed", 1, logisticsCustomsAssessedPayload);
+registerLedgerPayloadSchema("logistics.customs.paid", 1, logisticsCustomsPaidPayload);
+registerLedgerPayloadSchema("logistics.freight.billed", 1, logisticsFreightBilledPayload);
 
 // ─── Canonical JSON hashing for idempotency ───────────────────────
 

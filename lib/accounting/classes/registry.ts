@@ -177,7 +177,7 @@ const DEFS: Record<AccountClassId, Def> = {
     ...base, ...real("DEBIT"), label: "Bank", element: "ASSET", defaultTerm: "CURRENT", codeBlocks: ["11"], controlRole: "BANK",
     // A credit balance is shown under Current liabilities › Borrowings (overdraft) at the reporting date.
     statementLines: div2("BS › Current assets › Cash and cash equivalents"), cashFlow: "CASH",
-    postedBy: ["banking", "sales", "purchase", "payroll", "expenses", "tax", "manual"], balanceFloor: "OVERDRAFT_LIMIT",
+    postedBy: ["banking", "sales", "purchase", "payroll", "expenses", "logistics", "tax", "manual"], balanceFloor: "OVERDRAFT_LIMIT",
     softRules: ["S-07"], yearEnd: "CARRY_FORWARD",
   },
   trade_receivable: {
@@ -203,7 +203,7 @@ const DEFS: Record<AccountClassId, Def> = {
   accrued_income: {
     ...base, ...personal("DEBIT"), label: "Accrued income (contract asset)", element: "ASSET", defaultTerm: "SPLIT_BY_MATURITY",
     codeBlocks: ["11"], statementLines: div2("BS › Current assets › Other current assets"), cashFlow: "OPERATING_WC",
-    postedBy: ["revenue_recognition"], manualPosting: "BLOCKED", yearEnd: "CARRY_FORWARD",
+    postedBy: ["revenue_recognition", "projects"], manualPosting: "BLOCKED", yearEnd: "CARRY_FORWARD",
   },
   other_receivable: {
     ...base, ...personal("DEBIT"), label: "Other receivables", element: "ASSET", defaultTerm: "SPLIT_BY_MATURITY", codeBlocks: ["11"],
@@ -218,7 +218,7 @@ const DEFS: Record<AccountClassId, Def> = {
   inventory: {
     ...base, ...real("DEBIT"), label: "Inventories", element: "ASSET", defaultTerm: "CURRENT", codeBlocks: ["11"],
     controlRole: "INVENTORY", statementLines: div2("BS › Current assets › Inventories"), cashFlow: "OPERATING_WC",
-    postedBy: ["inventory", "manufacturing", "purchase"], manualPosting: "BLOCKED", yearEnd: "CARRY_FORWARD",
+    postedBy: ["inventory", "manufacturing", "purchase", "logistics", "projects"], manualPosting: "BLOCKED", yearEnd: "CARRY_FORWARD",
   },
   investment: {
     ...base, ...real("DEBIT"), label: "Investments", element: "ASSET", defaultTerm: "SPLIT_BY_MATURITY", codeBlocks: ["12", "11"],
@@ -287,7 +287,7 @@ const DEFS: Record<AccountClassId, Def> = {
   trade_payable: {
     ...base, ...personal("CREDIT"), label: "Trade payables", element: "LIABILITY", defaultTerm: "SPLIT_BY_MATURITY", codeBlocks: ["21"],
     controlRole: "AP", partyType: "vendor", statementLines: div2("BS › Current liabilities › Trade payables"),
-    cashFlow: "OPERATING_WC", postedBy: ["purchase", "manual"], manualPosting: "ADJUSTMENT_ONLY", yearEnd: "CARRY_FORWARD",
+    cashFlow: "OPERATING_WC", postedBy: ["purchase", "logistics", "manual"], manualPosting: "ADJUSTMENT_ONLY", yearEnd: "CARRY_FORWARD",
   },
   capital_creditor: {
     ...base, ...personal("CREDIT"), label: "Capital creditors", element: "LIABILITY", defaultTerm: "SPLIT_BY_MATURITY", codeBlocks: ["21", "22"],
@@ -298,7 +298,7 @@ const DEFS: Record<AccountClassId, Def> = {
     ...base, ...personal("CREDIT"), label: "Advances from customers (contract liability)", element: "LIABILITY",
     defaultTerm: "SPLIT_BY_MATURITY", codeBlocks: ["21", "22"], partyType: "customer",
     statementLines: div2("BS › Current liabilities › Other current liabilities"), cashFlow: "OPERATING_WC",
-    postedBy: ["sales", "revenue_recognition", "manual"], manualPosting: "ADJUSTMENT_ONLY", yearEnd: "CARRY_FORWARD",
+    postedBy: ["sales", "revenue_recognition", "projects", "manual"], manualPosting: "ADJUSTMENT_ONLY", yearEnd: "CARRY_FORWARD",
   },
   tax_output: {
     ...base, ...personal("CREDIT"), label: "Statutory dues (GST output, TDS, TCS payable)", element: "LIABILITY",
@@ -397,7 +397,7 @@ const DEFS: Record<AccountClassId, Def> = {
     ...base, ...nominal("DEBIT"), label: "Cost of materials / purchases of stock-in-trade", element: "EXPENSE",
     defaultTerm: "NA", plLayer: "COGS", codeBlocks: ["51"],
     statementLines: div2("P&L › Cost of materials consumed / Purchases of stock-in-trade (by subtype)"), cashFlow: "OPERATING",
-    postedBy: ["purchase", "inventory", "manufacturing", "manual"], yearEnd: "CLOSE_TO_RETAINED_EARNINGS",
+    postedBy: ["purchase", "inventory", "manufacturing", "logistics", "projects", "manual"], yearEnd: "CLOSE_TO_RETAINED_EARNINGS",
   },
   inventory_change: {
     // §67.2b: "Dr or Cr". DEBIT is the expense element's normal side; soft rule S-01 is off because either side is normal.
@@ -408,7 +408,7 @@ const DEFS: Record<AccountClassId, Def> = {
   employee_cost: {
     ...base, ...nominal("DEBIT"), label: "Employee benefits expense", element: "EXPENSE", defaultTerm: "NA", plLayer: "OPEX", codeBlocks: ["71"],
     statementLines: div2("P&L › Employee benefits expense"), cashFlow: "OPERATING",
-    postedBy: ["payroll", "manufacturing", "manual"], yearEnd: "CLOSE_TO_RETAINED_EARNINGS",
+    postedBy: ["payroll", "manufacturing", "projects", "manual"], yearEnd: "CLOSE_TO_RETAINED_EARNINGS",
   },
   finance_cost: {
     ...base, ...nominal("DEBIT"), label: "Finance costs", element: "EXPENSE", defaultTerm: "NA", plLayer: "FINANCE", codeBlocks: ["82"],
@@ -423,7 +423,7 @@ const DEFS: Record<AccountClassId, Def> = {
   other_expense: {
     ...base, ...nominal("DEBIT"), label: "Other expenses", element: "EXPENSE", defaultTerm: "NA", plLayer: "OPEX", codeBlocks: ["61"],
     statementLines: div2("P&L › Other expenses (by subtype in the note)"), cashFlow: "OPERATING",
-    postedBy: ["purchase", "expenses", "payroll", "banking", "manufacturing", "projects", "manual"], yearEnd: "CLOSE_TO_RETAINED_EARNINGS",
+    postedBy: ["purchase", "expenses", "payroll", "banking", "manufacturing", "logistics", "projects", "manual"], yearEnd: "CLOSE_TO_RETAINED_EARNINGS",
   },
   tax_expense: {
     ...base, ...nominal("DEBIT"), label: "Tax expense (current, deferred)", element: "EXPENSE", defaultTerm: "NA",

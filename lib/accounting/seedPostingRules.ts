@@ -891,6 +891,110 @@ export const DEFAULT_POSTING_RULES: readonly SeedRuleInput[] = [
       },
     ],
   },
+  // LOG-05 (Cross-module 13, PRD §67.16): Customs duty assessment (BCD + SWS -> Inventory landed cost; IGST -> Input ITC)
+  {
+    tenantId: "*",
+    eventType: "logistics.customs.assessed",
+    version: 1,
+    active: true,
+    journal: "LOG",
+    amountUnit: "minor",
+    lines: [
+      {
+        side: "D",
+        when: "bcdPlusSwsMinor > 0",
+        account: { byRole: "inventory" },
+        amount: "bcdPlusSwsMinor",
+        dims: "dims",
+        label: "Customs BCD+SWS landed cost {{docNumber}}",
+      },
+      {
+        side: "D",
+        when: "igstMinor > 0",
+        account: { byRole: "gst_input_igst" },
+        amount: "igstMinor",
+        dims: "dims",
+        label: "Customs IGST input credit {{docNumber}}",
+      },
+      {
+        side: "C",
+        account: { byRole: "ap_control" },
+        partner: "customsAuthorityPartyId",
+        amount: "totalMinor",
+        dims: "dims",
+        label: "Customs duty payable {{docNumber}}",
+      },
+    ],
+  },
+  // LOG-05: Customs duty challan paid from bank
+  {
+    tenantId: "*",
+    eventType: "logistics.customs.paid",
+    version: 1,
+    active: true,
+    journal: "LOG",
+    amountUnit: "minor",
+    lines: [
+      {
+        side: "D",
+        account: { byRole: "ap_control" },
+        partner: "customsAuthorityPartyId",
+        amount: "totalMinor",
+        dims: "dims",
+        label: "Customs duty payment {{docNumber}}",
+      },
+      {
+        side: "C",
+        account: { byRole: "bank" },
+        amount: "totalMinor",
+        dims: "dims",
+        label: "Customs duty bank payment {{docNumber}}",
+      },
+    ],
+  },
+  // LOG-05: Carrier freight bill (inventory landed cost or operating freight expense + IGST ITC)
+  {
+    tenantId: "*",
+    eventType: "logistics.freight.billed",
+    version: 1,
+    active: true,
+    journal: "LOG",
+    amountUnit: "minor",
+    lines: [
+      {
+        side: "D",
+        when: "expenseScope == 'inventory_landed'",
+        account: { byRole: "inventory" },
+        amount: "freightMinor",
+        dims: "dims",
+        label: "Inbound freight landed cost {{docNumber}}",
+      },
+      {
+        side: "D",
+        when: "expenseScope != 'inventory_landed'",
+        account: { byRole: "default_expense" },
+        amount: "freightMinor",
+        dims: "dims",
+        label: "Outbound freight expense {{docNumber}}",
+      },
+      {
+        side: "D",
+        when: "gstMinor > 0",
+        account: { byRole: "gst_input_igst" },
+        amount: "gstMinor",
+        dims: "dims",
+        label: "Freight GST input {{docNumber}}",
+      },
+      {
+        side: "C",
+        account: { byRole: "ap_control" },
+        partner: "carrierPartyId",
+        amount: "totalMinor",
+        dims: "dims",
+        label: "Carrier freight payable {{docNumber}}",
+      },
+    ],
+  },
 ];
 
 export async function ensureDefaultPostingRules(session: ClientSession | null = null): Promise<void> {

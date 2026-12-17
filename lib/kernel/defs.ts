@@ -29,6 +29,8 @@ import ManufacturingOrder from "@/models/manufacturing/ManufacturingOrder";
 import CrmOpportunity from "@/models/crm/Opportunity";
 import CrmCase from "@/models/crm/Case";
 import CrmContract from "@/models/crm/Contract";
+import LogisticsShipment, { LOGISTICS_SHIPMENT_STATES } from "@/models/logistics/LogisticsShipment";
+import CustomsEntry, { CUSTOMS_ENTRY_STATES } from "@/models/logistics/CustomsEntry";
 import {
   beforeCreateManufacturingOrder,
   confirmMfgOrderEffects,
@@ -957,6 +959,57 @@ export function registerCoreDocTypes(): void {
       renew: { name: "renew", label: "Renew Contract", from: ["Active", "Renewal Due", "Expiring"], to: "Renewed" },
       expire: { name: "expire", label: "Expire", from: ["Active", "Renewal Due", "Expiring"], to: "Expired" },
       cancel: { name: "cancel", label: "Cancel", from: ["Draft", "Pending Signature", "Active"], to: "Cancelled" },
+    },
+  });
+
+  // 13. logistics.shipment (LOG-02/03)
+  registerDocType({
+    type: "logistics.shipment",
+    model: LogisticsShipment,
+    statusField: "state",
+    initialState: "draft",
+    states: LOGISTICS_SHIPMENT_STATES,
+    editableFields: ["mode", "direction", "carrierPartyId", "customerPartyId", "transferId", "origin", "destination", "awbNumber", "ewayBillNo", "ewayBillValidTo", "estimatedDelivery", "goodsValueMinor", "freightAmountMinor", "gstMinor", "hsCodes", "dims"],
+    immutableStates: ["delivered", "cancelled"],
+    getDocNumber: (d) => (d.shipmentNumber ? String(d.shipmentNumber) : undefined),
+    transitions: {
+      book: { name: "book", label: "Book Carrier", from: ["draft"], to: "booked" },
+      dispatch: {
+        name: "dispatch",
+        label: "Dispatch Shipment",
+        from: ["draft", "booked"],
+        to: "in_transit",
+        effects: async (ctx) => ({ dispatchedAt: ctx.payload?.at ? new Date(String(ctx.payload.at)) : new Date() }),
+      },
+      hold_customs: { name: "hold_customs", label: "Hold at Customs", from: ["in_transit"], to: "customs_hold" },
+      clear_customs: { name: "clear_customs", label: "Clear Customs", from: ["customs_hold", "in_transit"], to: "cleared" },
+      out_for_delivery: { name: "out_for_delivery", label: "Out for Delivery", from: ["in_transit", "cleared"], to: "out_for_delivery" },
+      deliver: {
+        name: "deliver",
+        label: "Mark Delivered",
+        from: ["in_transit", "cleared", "out_for_delivery"],
+        to: "delivered",
+        effects: async (ctx) => ({ deliveredAt: ctx.payload?.at ? new Date(String(ctx.payload.at)) : new Date() }),
+      },
+      cancel: { name: "cancel", label: "Cancel Shipment", from: ["draft", "booked"], to: "cancelled" },
+    },
+  });
+
+  // 14. logistics.customs_entry (LOG-05)
+  registerDocType({
+    type: "logistics.customs_entry",
+    model: CustomsEntry,
+    statusField: "state",
+    initialState: "draft",
+    states: CUSTOMS_ENTRY_STATES,
+    editableFields: ["customsOffice", "portCode", "country", "customsAuthorityPartyId", "transferId", "shipmentId", "items", "dims"],
+    immutableStates: ["cleared", "rejected"],
+    getDocNumber: (d) => (d.entryNumber ? String(d.entryNumber) : undefined),
+    transitions: {
+      assess: { name: "assess", label: "Assess Customs Duty", from: ["draft"], to: "assessed", effects: async () => ({ assessedAt: new Date() }) },
+      pay: { name: "pay", label: "Pay Duty Challan", from: ["assessed"], to: "paid", effects: async () => ({ paidAt: new Date() }) },
+      clear: { name: "clear", label: "Out of Charge / Clear", from: ["paid"], to: "cleared", effects: async () => ({ clearedAt: new Date() }) },
+      reject: { name: "reject", label: "Reject Declaration", from: ["draft", "assessed"], to: "rejected", requireReason: true },
     },
   });
 }

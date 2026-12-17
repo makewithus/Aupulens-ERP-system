@@ -95,3 +95,5 @@ import "@/models/manufacturing/Routing";
 import "@/models/manufacturing/OperationReport";
 import "@/models/manufacturing/Inspection";
 import "@/models/crm/PartyHealth";
+import "@/models/logistics/LogisticsShipment";
+import "@/models/logistics/CustomsEntry";

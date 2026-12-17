@@ -236,3 +236,16 @@ for (const mfgKey of [
 ] as const) {
   defineBusinessEvent(mfgKey, moduleEventV1.passthrough());
 }
+
+for (const logKey of [
+  "logistics.shipment.created",
+  "logistics.shipment.dispatched",
+  "logistics.shipment.tracking_updated",
+  "logistics.shipment.delivered",
+  "logistics.customs.assessed",
+  "logistics.customs.paid",
+  "logistics.customs.cleared",
+  "logistics.freight.billed",
+] as const) {
+  defineBusinessEvent(logKey, moduleEventV1.passthrough());
+}

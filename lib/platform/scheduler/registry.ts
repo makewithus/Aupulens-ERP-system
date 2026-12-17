@@ -784,6 +784,30 @@ export const JOB_REGISTRY: JobDefinition[] = [
       return { tenantsScanned: orgs.length, proposalsCreated, casesTriaged, renewalAlerts };
     },
   },
+  {
+    // LOG-06 (Cross-module 13): Daily trade-compliance HS code & e-way bill audit sweep.
+    jobId: "logistics-agents-sweep",
+    description: "Run trade-compliance HS tariff and e-way bill expiry validation on active logistics shipments.",
+    owner: "inventory",
+    scheduleLabel: "daily at 03:45 UTC",
+    intervalMinutes: 24 * 60,
+    handler: async () => {
+      await connectDB();
+      const orgs = await Organization.find({ "settings.modules.logistics.enabled": true })
+        .select("subdomain")
+        .lean<Array<{ subdomain?: string }>>();
+      const { runTradeComplianceForTenant } = await import("@/lib/logistics/tradeComplianceAgent");
+      let flagsRaised = 0;
+      let proposalsCreated = 0;
+      for (const o of orgs) {
+        if (!o.subdomain) continue;
+        const r = await runTradeComplianceForTenant(o.subdomain);
+        flagsRaised += r.flagsRaised;
+        proposalsCreated += r.proposalsCreated;
+      }
+      return { tenantsScanned: orgs.length, flagsRaised, proposalsCreated };
+    },
+  },
 ];
 
 export function getJobDefinition(jobId: string): JobDefinition | undefined {
