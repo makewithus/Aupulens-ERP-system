@@ -21,6 +21,9 @@ export interface IBankDetails {
 export interface IEmployee extends Document {
   tenantId: string;
   userId?: mongoose.Types.ObjectId;
+  partyId?: mongoose.Types.ObjectId;
+  orgUnitId?: mongoose.Types.ObjectId;
+  workStateCode?: string;
   employeeCode: string;
   firstName: string;
   lastName: string;
@@ -46,6 +49,31 @@ export interface IEmployee extends Document {
   employmentType: "full-time" | "part-time" | "contract" | "intern";
   workLocation?: string;
   shiftTiming?: string;
+  taxRegime?: "new" | "old";
+  structureId?: mongoose.Types.ObjectId;
+  ctcAnnualMinor?: number;
+  ids?: {
+    panEnc?: string;
+    uanEnc?: string;
+    esicIpEnc?: string;
+    aadhaarLast4Enc?: string;
+    panLast4?: string;
+    uanLast4?: string;
+    esicLast4?: string;
+  };
+  bank?: {
+    accountTokenRef?: string;
+    ifsc?: string;
+    maskedAccount?: string;
+    accountHash?: string;
+  };
+  declarations?: {
+    hraRentYearlyMinor?: number;
+    sec80CMinor?: number;
+    sec80DMinor?: number;
+    homeLoanInterestMinor?: number;
+    otherExemptionsMinor?: number;
+  };
   salary: {
     basic: number;
     hra: number;
@@ -107,6 +135,9 @@ const EmployeeSchema = new Schema<IEmployee>(
   {
     tenantId: { type: String, required: true, index: true },
     userId: { type: Schema.Types.ObjectId, ref: "User" },
+    partyId: { type: Schema.Types.ObjectId, ref: "Party", index: true },
+    orgUnitId: { type: Schema.Types.ObjectId, ref: "OrgUnit" },
+    workStateCode: { type: String, trim: true, uppercase: true, default: "KA" },
     employeeCode: { type: String, required: true, trim: true },
     firstName: { type: String, required: true, trim: true },
     lastName: { type: String, required: true, trim: true },
@@ -139,6 +170,31 @@ const EmployeeSchema = new Schema<IEmployee>(
     },
     workLocation: { type: String, trim: true },
     shiftTiming: { type: String, trim: true },
+    taxRegime: { type: String, enum: ["new", "old"], default: "new" },
+    structureId: { type: Schema.Types.ObjectId, ref: "SalaryStructure" },
+    ctcAnnualMinor: { type: Number },
+    ids: {
+      panEnc: { type: String },
+      uanEnc: { type: String },
+      esicIpEnc: { type: String },
+      aadhaarLast4Enc: { type: String },
+      panLast4: { type: String },
+      uanLast4: { type: String },
+      esicLast4: { type: String },
+    },
+    bank: {
+      accountTokenRef: { type: String },
+      ifsc: { type: String, uppercase: true, trim: true },
+      maskedAccount: { type: String },
+      accountHash: { type: String },
+    },
+    declarations: {
+      hraRentYearlyMinor: { type: Number, default: 0 },
+      sec80CMinor: { type: Number, default: 0 },
+      sec80DMinor: { type: Number, default: 0 },
+      homeLoanInterestMinor: { type: Number, default: 0 },
+      otherExemptionsMinor: { type: Number, default: 0 },
+    },
     salary: {
       basic: { type: Number, default: 0 },
       hra: { type: Number, default: 0 },

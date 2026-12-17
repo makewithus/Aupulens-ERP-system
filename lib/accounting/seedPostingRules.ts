@@ -260,7 +260,42 @@ export const DEFAULT_POSTING_RULES: readonly SeedRuleInput[] = [
     ],
   },
 
-  // Payroll finalisation (FTG p. 30: includes PF/ESI/PT statutory & TDS deductions)
+  // Payroll finalisation v2 (HR-06: aggregated by department dimension & role; matches only when costLines array present)
+  {
+    tenantId: "*",
+    eventType: "hr.payroll.finalised",
+    version: 2,
+    active: true,
+    when: "costLines",
+    journal: "PAY",
+    lines: [
+      {
+        side: "D",
+        foreach: "costLines",
+        account: { byRole: "{{costLines[].accountRole}}" },
+        amount: "costLines[].amount",
+        dims: "costLines[].dims",
+        label: "{{costLines[].code}} {{periodLabel}}",
+      },
+      {
+        side: "C",
+        when: "net > 0",
+        account: { byRole: "salary_payable" },
+        amount: "net",
+        label: "Net pay {{periodLabel}}",
+      },
+      {
+        side: "C",
+        foreach: "liabilities",
+        account: { byRole: "{{liabilities[].role}}" },
+        amount: "liabilities[].amount",
+        tax: "liabilities[].tax",
+        label: "{{liabilities[].code}} {{periodLabel}}",
+      },
+    ],
+  },
+
+  // Payroll finalisation v1 (FTG p. 30: backwards compatible flat fields)
   {
     tenantId: "*",
     eventType: "hr.payroll.finalised",
@@ -548,6 +583,132 @@ export const DEFAULT_POSTING_RULES: readonly SeedRuleInput[] = [
         amount: "taxes[].amount",
         tax: "taxes[]",
         label: "Reverse input {{taxes[].kind}}",
+      },
+    ],
+  },
+  // HR-06 (Cross-module 09 p. 5): Payroll payout after bank confirmation
+  {
+    tenantId: "*",
+    eventType: "hr.payroll.paid",
+    version: 1,
+    active: true,
+    journal: "PAY",
+    lines: [
+      {
+        side: "D",
+        account: { byRole: "salary_payable" },
+        amount: "net",
+        label: "Payroll payout {{docNumber}}",
+      },
+      {
+        side: "C",
+        when: "bankAccountId",
+        account: { fromPayload: "bankAccountId" },
+        amount: "net",
+        label: "Bank payout {{docNumber}}",
+      },
+      {
+        side: "C",
+        when: "!bankAccountId",
+        account: { byRole: "bank" },
+        amount: "net",
+        label: "Bank payout {{docNumber}}",
+      },
+    ],
+  },
+  // HR-06 (Cross-module 09 p. 5): Statutory remittance (PF/ESI/PT/TDS challan)
+  {
+    tenantId: "*",
+    eventType: "hr.statutory.remitted",
+    version: 1,
+    active: true,
+    journal: "PAY",
+    lines: [
+      {
+        side: "D",
+        foreach: "items",
+        account: { byRole: "{{items[].role}}" },
+        amount: "items[].amount",
+        label: "Remit {{items[].code}} {{periodLabel}}",
+      },
+      {
+        side: "C",
+        when: "bankAccountId",
+        account: { fromPayload: "bankAccountId" },
+        amount: "total",
+        label: "Statutory challan {{periodLabel}}",
+      },
+      {
+        side: "C",
+        when: "!bankAccountId",
+        account: { byRole: "bank" },
+        amount: "total",
+        label: "Statutory challan {{periodLabel}}",
+      },
+    ],
+  },
+  // HR-06 (Cross-module 09 p. 5): Approved employee expense claim
+  {
+    tenantId: "*",
+    eventType: "hr.expense_claim.approved",
+    version: 1,
+    active: true,
+    journal: "PAY",
+    lines: [
+      {
+        side: "D",
+        foreach: "lines",
+        account: { fromPayload: "lines[].accountId" },
+        amount: "lines[].amount",
+        dims: "lines[].dims",
+        label: "{{lines[].description}}",
+      },
+      {
+        side: "D",
+        foreach: "taxes",
+        account: { byRole: "gst_input_{{taxes[].kind}}" },
+        amount: "taxes[].amount",
+        tax: "taxes[]",
+        label: "Input {{taxes[].kind}}",
+      },
+      {
+        side: "C",
+        account: { byRole: "salary_payable" },
+        partner: "partnerId",
+        amount: "total",
+        label: "Expense claim {{docNumber}}",
+      },
+    ],
+  },
+  // HR-06 (Cross-module 09 p. 5): Full and final settlement
+  {
+    tenantId: "*",
+    eventType: "hr.fnf.settled",
+    version: 1,
+    active: true,
+    journal: "PAY",
+    lines: [
+      {
+        side: "D",
+        foreach: "components",
+        account: { byRole: "{{components[].role}}" },
+        amount: "components[].amount",
+        label: "F&F {{components[].code}} {{employeeName}}",
+      },
+      {
+        side: "C",
+        foreach: "recoveries",
+        account: { byRole: "{{recoveries[].role}}" },
+        amount: "recoveries[].amount",
+        label: "F&F recovery {{recoveries[].code}} {{employeeName}}",
+      },
+      {
+        side: "C",
+        when: "netPayable > 0",
+        account: { byRole: "salary_payable" },
+        partner: "partnerId",
+        amount: "netPayable",
+        label: "F&F settlement {{docNumber}}",
       },
     ],
   },

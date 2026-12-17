@@ -28,6 +28,13 @@ import InventoryTransfer from "@/models/inventory/InventoryTransfer";
 import ManufacturingOrder from "@/models/manufacturing/ManufacturingOrder";
 import Payroll from "@/models/hr/Payroll";
 import {
+  computePayrollRunEffects,
+  finalisePayrollRunEffects,
+  isKernelHrEnabled,
+  lockInputsPayrollEffects,
+  markPayrollPaidEffects,
+} from "@/lib/hr/payrollEngine";
+import {
   beforeCreateInventoryTransfer,
   createReturnTransfer,
   releaseTransferReservations,
@@ -37,6 +44,8 @@ import {
 import {
   DOCUMENT_STATUS,
   DOCUMENT_STATUS_VALUES,
+  PAYROLL_ALL_STATUS_VALUES,
+  PAYROLL_KERNEL_STATE,
   PAYROLL_STATUS,
   PAYROLL_STATUS_VALUES,
   PRODUCTION_STATUS,
@@ -709,30 +718,110 @@ export function registerCoreDocTypes(): void {
     model: Payroll,
     statusField: "status",
     initialState: PAYROLL_STATUS.DRAFT,
-    states: PAYROLL_STATUS_VALUES,
-    editableFields: ["payrollCode", "payrollPeriod", "departmentId", "lineItems", "totals", "notes"],
-    immutableStates: [PAYROLL_STATUS.APPROVED, PAYROLL_STATUS.DISBURSED, PAYROLL_STATUS.POSTED_TO_GL, PAYROLL_STATUS.CANCELLED],
+    states: PAYROLL_ALL_STATUS_VALUES,
+    editableFields: ["payrollCode", "payrollPeriod", "departmentId", "scope", "assumePresent", "kernelMode", "lineItems", "totals", "notes"],
+    immutableStates: [
+      PAYROLL_STATUS.APPROVED,
+      PAYROLL_STATUS.DISBURSED,
+      PAYROLL_STATUS.POSTED_TO_GL,
+      PAYROLL_KERNEL_STATE.FINALISED,
+      PAYROLL_KERNEL_STATE.PAID,
+      PAYROLL_STATUS.CANCELLED,
+    ],
     getDocNumber: (d) => (d.payrollCode ? String(d.payrollCode) : undefined),
     defaultPeriodCheck: { checkFiscalYear: true, getDate: (d) => d.payrollPeriod?.endDate },
+    beforeCreate: async (input, ctx) => {
+      if (input.kernelMode === undefined && (await isKernelHrEnabled(ctx.tenantId, ctx.session))) {
+        return { ...input, kernelMode: true };
+      }
+      return input;
+    },
     transitions: {
       lock_attendance: { name: "lock_attendance", label: "Lock attendance", from: [PAYROLL_STATUS.DRAFT], to: PAYROLL_STATUS.ATTENDANCE_LOCKED },
-      compute: { name: "compute", label: "Compute payroll", from: [PAYROLL_STATUS.ATTENDANCE_LOCKED], to: PAYROLL_STATUS.COMPUTED },
+      lock_inputs: {
+        name: "lock_inputs",
+        label: "Lock attendance & inputs",
+        from: [PAYROLL_KERNEL_STATE.DRAFT],
+        to: PAYROLL_KERNEL_STATE.INPUTS_LOCKED,
+        effects: async (ctx) => lockInputsPayrollEffects(ctx),
+      },
+      compute: {
+        name: "compute",
+        label: "Compute payroll",
+        from: [PAYROLL_STATUS.ATTENDANCE_LOCKED, PAYROLL_KERNEL_STATE.INPUTS_LOCKED],
+        to: PAYROLL_STATUS.COMPUTED,
+        effects: async (ctx) => {
+          if (!ctx.doc.kernelMode && !(await isKernelHrEnabled(ctx.tenantId, ctx.session))) {
+            return {};
+          }
+          return computePayrollRunEffects(ctx);
+        },
+        outboxEvent: {
+          eventKey: "hr.payroll.computed",
+          buildPayload: (ctx) => ({
+            version: 1,
+            documentId: String(ctx.doc._id),
+            documentNumber: ctx.doc.payrollCode,
+            status: ctx.toState,
+            previousStatus: ctx.previousState,
+            occurredAt: new Date().toISOString(),
+          }),
+        },
+      },
       review: { name: "review", label: "Review", from: [PAYROLL_STATUS.COMPUTED], to: PAYROLL_STATUS.REVIEWED },
       approve: {
         name: "approve",
         label: "Approve",
-        from: [PAYROLL_STATUS.REVIEWED],
+        from: [PAYROLL_STATUS.REVIEWED, PAYROLL_KERNEL_STATE.COMPUTED],
         to: PAYROLL_STATUS.APPROVED,
-        sod: { notSameActorAs: ["create", "compute", "review"] },
+        sod: { notSameActorAs: ["create", "compute", "review", "lock_inputs"] },
       },
-      reject: { name: "reject", label: "Reject", from: [PAYROLL_STATUS.REVIEWED], to: PAYROLL_STATUS.REJECTED, requireReason: true },
+      finalise: {
+        name: "finalise",
+        label: "Finalise & Post Payroll Journal",
+        from: [PAYROLL_KERNEL_STATE.APPROVED],
+        to: PAYROLL_KERNEL_STATE.FINALISED,
+        periodCheck: { module: "accountant", checkFiscalYear: true, getDate: (d) => d.payrollPeriod?.endDate },
+        effects: async (ctx) => finalisePayrollRunEffects(ctx),
+        outboxEvent: {
+          eventKey: "hr.payroll.posted",
+          buildPayload: (ctx) => ({
+            version: 1,
+            documentId: String(ctx.doc._id),
+            documentNumber: ctx.doc.payrollCode,
+            status: ctx.toState,
+            previousStatus: ctx.previousState,
+            occurredAt: new Date().toISOString(),
+          }),
+        },
+      },
+      mark_paid: {
+        name: "mark_paid",
+        label: "Mark Paid (Bank Confirmation)",
+        from: [PAYROLL_KERNEL_STATE.FINALISED, PAYROLL_KERNEL_STATE.APPROVED],
+        to: PAYROLL_KERNEL_STATE.PAID,
+        checkpoint: "always",
+        effects: async (ctx) => markPayrollPaidEffects(ctx),
+        outboxEvent: {
+          eventKey: "hr.payroll.paid",
+          buildPayload: (ctx) => ({
+            version: 1,
+            documentId: String(ctx.doc._id),
+            documentNumber: ctx.doc.payrollCode,
+            status: ctx.toState,
+            previousStatus: ctx.previousState,
+            occurredAt: new Date().toISOString(),
+          }),
+        },
+      },
+      reject: { name: "reject", label: "Reject", from: [PAYROLL_STATUS.REVIEWED, PAYROLL_KERNEL_STATE.COMPUTED], to: PAYROLL_STATUS.REJECTED, requireReason: true },
       reopen: { name: "reopen", label: "Reopen", from: [PAYROLL_STATUS.REJECTED], to: PAYROLL_STATUS.DRAFT },
       disburse: { name: "disburse", label: "Disburse", from: [PAYROLL_STATUS.APPROVED], to: PAYROLL_STATUS.DISBURSED, checkpoint: "always" },
       post_to_gl: { name: "post_to_gl", label: "Post to GL", from: [PAYROLL_STATUS.DISBURSED], to: PAYROLL_STATUS.POSTED_TO_GL },
       cancel: {
         name: "cancel",
         label: "Cancel",
-        from: [PAYROLL_STATUS.DRAFT, PAYROLL_STATUS.ATTENDANCE_LOCKED, PAYROLL_STATUS.COMPUTED],
+        from: [PAYROLL_STATUS.DRAFT, PAYROLL_STATUS.ATTENDANCE_LOCKED, PAYROLL_KERNEL_STATE.INPUTS_LOCKED, PAYROLL_STATUS.COMPUTED],
         to: PAYROLL_STATUS.CANCELLED,
       },
     },

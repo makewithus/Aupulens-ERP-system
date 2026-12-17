@@ -1,0 +1,174 @@
+{
+  "packId": "IN",
+  "table": "statutory_schemes",
+  "version": 1,
+  "verificationStatus": "REVIEW_REQUIRED",
+  "note": "Verify current notified statutory values (Code on Wages Nov 2025, EPFO/ESIC notifications, Income-tax Act 2025 s.392, state PT/LWF acts) before live payroll runs.",
+  "schemes": [
+    {
+      "code": "PF",
+      "effectiveFrom": "2025-11-21",
+      "source": "EPF Scheme / Code on Wages 50% rule [verify current notified values before go-live]",
+      "params": {
+        "employeeRatePercent": 12,
+        "employerRatePercent": 12,
+        "wageCeilingMinor": 1500000,
+        "capEmployeeToCeiling": false,
+        "codeOnWagesAddBackRatio": 0.5
+      }
+    },
+    {
+      "code": "EPS",
+      "effectiveFrom": "2014-09-01",
+      "source": "EPS 1995 [verify current notified values before go-live]",
+      "params": {
+        "ratePercent": 8.33,
+        "wageCeilingMinor": 1500000,
+        "roundToRupee": true
+      }
+    },
+    {
+      "code": "EDLI",
+      "effectiveFrom": "2014-09-01",
+      "source": "EDLI Scheme 1976 [verify current notified values before go-live]",
+      "params": {
+        "ratePercent": 0.5,
+        "wageCeilingMinor": 1500000,
+        "roundToRupee": true
+      }
+    },
+    {
+      "code": "PF_ADMIN",
+      "effectiveFrom": "2018-06-01",
+      "source": "EPFO A/c No. 2 admin charges [verify current notified values before go-live]",
+      "params": {
+        "ratePercent": 0.5,
+        "minAmountMinor": 0,
+        "roundToRupee": true
+      }
+    },
+    {
+      "code": "ESI",
+      "effectiveFrom": "2019-07-01",
+      "source": "ESIC GSR 423(E) [verify current notified values before go-live]",
+      "params": {
+        "employeeRatePercent": 0.75,
+        "employerRatePercent": 3.25,
+        "wageThresholdMinor": 2100000
+      }
+    },
+    {
+      "code": "PT",
+      "stateCode": "KA",
+      "effectiveFrom": "2023-04-01",
+      "source": "Karnataka Tax on Professions Act [verify current notified values before go-live]",
+      "params": {
+        "slabs": [
+          { "minGrossMinor": 0, "maxGrossMinor": 2499999, "taxMinor": 0 },
+          { "minGrossMinor": 2500000, "maxGrossMinor": null, "taxMinor": 20000 }
+        ]
+      }
+    },
+    {
+      "code": "PT",
+      "stateCode": "MH",
+      "effectiveFrom": "2023-04-01",
+      "source": "Maharashtra PT Act [verify current notified values before go-live]",
+      "params": {
+        "slabs": [
+          { "minGrossMinor": 0, "maxGrossMinor": 750000, "taxMinor": 0 },
+          { "minGrossMinor": 750100, "maxGrossMinor": 1000000, "taxMinor": 17500 },
+          { "minGrossMinor": 1000100, "maxGrossMinor": null, "taxMinor": 20000, "februaryTaxMinor": 30000 }
+        ]
+      }
+    },
+    {
+      "code": "PT",
+      "stateCode": "TN",
+      "effectiveFrom": "2023-04-01",
+      "source": "Tamil Nadu municipal PT [verify current notified values before go-live]",
+      "params": {
+        "slabs": [
+          { "minGrossMinor": 0, "maxGrossMinor": 2099999, "taxMinor": 0 },
+          { "minGrossMinor": 2100000, "maxGrossMinor": null, "taxMinor": 20800 }
+        ]
+      }
+    },
+    {
+      "code": "PT",
+      "stateCode": "DL",
+      "effectiveFrom": "2023-04-01",
+      "source": "Delhi NCR (no state PT levied)",
+      "params": {
+        "slabs": [{ "minGrossMinor": 0, "maxGrossMinor": null, "taxMinor": 0 }]
+      }
+    },
+    {
+      "code": "LWF",
+      "stateCode": "KA",
+      "effectiveFrom": "2024-01-01",
+      "source": "Karnataka Labour Welfare Fund [verify current notified values before go-live]",
+      "params": {
+        "months": [12],
+        "employeeMinor": 2000,
+        "employerMinor": 4000
+      }
+    },
+    {
+      "code": "LWF",
+      "stateCode": "MH",
+      "effectiveFrom": "2024-07-01",
+      "source": "Maharashtra Labour Welfare Fund [verify current notified values before go-live]",
+      "params": {
+        "months": [6, 12],
+        "employeeMinor": 2500,
+        "employerMinor": 7500
+      }
+    },
+    {
+      "code": "TDS_392",
+      "effectiveFrom": "2026-04-01",
+      "source": "Income-tax Act 2025 s.392 / s.192 successor [verify current notified values before go-live]",
+      "params": {
+        "newRegime": {
+          "standardDeductionMinor": 7500000,
+          "rebateThresholdMinor": 120000000,
+          "cessPercent": 4,
+          "slabs": [
+            { "upToMinor": 40000000, "ratePercent": 0 },
+            { "upToMinor": 80000000, "ratePercent": 5 },
+            { "upToMinor": 120000000, "ratePercent": 10 },
+            { "upToMinor": 160000000, "ratePercent": 15 },
+            { "upToMinor": 200000000, "ratePercent": 20 },
+            { "upToMinor": 240000000, "ratePercent": 25 },
+            { "upToMinor": null, "ratePercent": 30 }
+          ]
+        },
+        "oldRegime": {
+          "standardDeductionMinor": 5000000,
+          "rebateThresholdMinor": 50000000,
+          "cessPercent": 4,
+          "slabs": [
+            { "upToMinor": 25000000, "ratePercent": 0 },
+            { "upToMinor": 50000000, "ratePercent": 5 },
+            { "upToMinor": 100000000, "ratePercent": 20 },
+            { "upToMinor": null, "ratePercent": 30 }
+          ]
+        }
+      }
+    },
+    {
+      "code": "GRATUITY",
+      "effectiveFrom": "2025-11-21",
+      "source": "Code on Social Security 2020 [verify current notified values before go-live]",
+      "params": {
+        "numerator": 15,
+        "denominator": 26,
+        "ceilingMinor": 200000000,
+        "fixedTermMinYears": 1,
+        "permanentMinYears": 5
+      }
+    }
+  ]
+}
+

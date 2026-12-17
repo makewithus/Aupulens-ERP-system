@@ -108,6 +108,13 @@ for (const extraKey of [
   "sales.order.confirmed",
   "sales.quote.status_changed",
   "sales.revenue.recognised",
+  "hr.payroll.computed",
+  "hr.payroll.paid",
+  "hr.statutory.remitted",
+  "hr.expense_claim.approved",
+  "hr.fnf.settled",
+  "hr.employee.joined",
+  "hr.employee.exited",
 ] as const) {
   defineBusinessEvent(extraKey, moduleEventV1);
 }

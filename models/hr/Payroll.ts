@@ -1,6 +1,7 @@
 import mongoose, { Schema, Document, Model } from "mongoose";
 import { JournalLineSchema, MonetarySummarySchema } from "../shared/FinanceBase";
 import {
+  PAYROLL_ALL_STATUS_VALUES,
   PAYROLL_STATUS,
   PAYROLL_STATUS_VALUES,
   type PayrollStatus,
@@ -41,6 +42,12 @@ export interface IPayroll extends Document {
     endDate: Date;
   };
   departmentId?: mongoose.Types.ObjectId;
+  kernelMode?: boolean;
+  assumePresent?: boolean;
+  scope?: {
+    orgUnitIds?: mongoose.Types.ObjectId[];
+    employeeIds?: mongoose.Types.ObjectId[];
+  };
   lineItems: IPayrollLineItem[];
   totals: {
     totalGross: number;
@@ -50,7 +57,17 @@ export interface IPayroll extends Document {
     totalLOP: number;
     currency: string;
   };
-  status: PayrollStatus;
+  kernelTotals?: {
+    grossMinor: number;
+    deductionsMinor: number;
+    employerMinor: number;
+    netMinor: number;
+    headcount: number;
+  };
+  schemeVersions?: Record<string, string>;
+  status: string;
+  inputsLockedAt?: Date;
+  inputsLockedBy?: mongoose.Types.ObjectId;
   attendanceLockedAt?: Date;
   attendanceLockedBy?: mongoose.Types.ObjectId;
   computedAt?: Date;
@@ -59,12 +76,18 @@ export interface IPayroll extends Document {
   reviewedBy?: mongoose.Types.ObjectId;
   approvedAt?: Date;
   approvedBy?: mongoose.Types.ObjectId;
+  finalisedAt?: Date;
+  finalisedBy?: mongoose.Types.ObjectId;
+  paidAt?: Date;
+  paidBy?: mongoose.Types.ObjectId;
   disbursedAt?: Date;
   disbursedBy?: mongoose.Types.ObjectId;
   disbursementRef?: string;
+  bankFileRef?: string;
   journalEntryId?: mongoose.Types.ObjectId;
   salaryExpenseJournalId?: mongoose.Types.ObjectId;
   disbursementJournalId?: mongoose.Types.ObjectId;
+  statutoryRemittanceJournalId?: mongoose.Types.ObjectId;
   notes?: string;
   chatter: Array<{
     authorId: mongoose.Types.ObjectId;
@@ -120,6 +143,12 @@ const PayrollSchema = new Schema<IPayroll>(
       endDate: { type: Date, required: true },
     },
     departmentId: { type: Schema.Types.ObjectId, ref: "Department" },
+    kernelMode: { type: Boolean, default: false },
+    assumePresent: { type: Boolean, default: false },
+    scope: {
+      orgUnitIds: [{ type: Schema.Types.ObjectId, ref: "OrgUnit" }],
+      employeeIds: [{ type: Schema.Types.ObjectId, ref: "Employee" }],
+    },
     lineItems: [PayrollLineItemSchema],
     totals: {
       totalGross: { type: Number, default: 0 },
@@ -129,11 +158,21 @@ const PayrollSchema = new Schema<IPayroll>(
       totalLOP: { type: Number, default: 0 },
       currency: { type: String, default: "INR" },
     },
+    kernelTotals: {
+      grossMinor: { type: Number },
+      deductionsMinor: { type: Number },
+      employerMinor: { type: Number },
+      netMinor: { type: Number },
+      headcount: { type: Number },
+    },
+    schemeVersions: { type: Schema.Types.Mixed },
     status: {
       type: String,
-      enum: PAYROLL_STATUS_VALUES,
+      enum: PAYROLL_ALL_STATUS_VALUES,
       default: PAYROLL_STATUS.DRAFT,
     },
+    inputsLockedAt: { type: Date },
+    inputsLockedBy: { type: Schema.Types.ObjectId, ref: "User" },
     attendanceLockedAt: { type: Date },
     attendanceLockedBy: { type: Schema.Types.ObjectId, ref: "User" },
     computedAt: { type: Date },
@@ -142,15 +181,24 @@ const PayrollSchema = new Schema<IPayroll>(
     reviewedBy: { type: Schema.Types.ObjectId, ref: "User" },
     approvedAt: { type: Date },
     approvedBy: { type: Schema.Types.ObjectId, ref: "User" },
+    finalisedAt: { type: Date },
+    finalisedBy: { type: Schema.Types.ObjectId, ref: "User" },
+    paidAt: { type: Date },
+    paidBy: { type: Schema.Types.ObjectId, ref: "User" },
     disbursedAt: { type: Date },
     disbursedBy: { type: Schema.Types.ObjectId, ref: "User" },
     disbursementRef: { type: String },
+    bankFileRef: { type: String },
     journalEntryId: { type: Schema.Types.ObjectId, ref: "JournalEntry" },
     salaryExpenseJournalId: {
       type: Schema.Types.ObjectId,
       ref: "JournalEntry",
     },
     disbursementJournalId: {
+      type: Schema.Types.ObjectId,
+      ref: "JournalEntry",
+    },
+    statutoryRemittanceJournalId: {
       type: Schema.Types.ObjectId,
       ref: "JournalEntry",
     },

@@ -1098,6 +1098,25 @@ export const PAYROLL_STATUS_VALUES = Object.values(PAYROLL_STATUS);
 export type PayrollStatus =
   (typeof PAYROLL_STATUS)[keyof typeof PAYROLL_STATUS];
 
+/** HR-05 (Cross-module 09 pp. 2-3): kernel payroll run states (`hr.payroll_run`). */
+export const PAYROLL_KERNEL_STATE = {
+  DRAFT: "draft",
+  INPUTS_LOCKED: "inputs_locked",
+  COMPUTED: "computed",
+  APPROVED: "approved",
+  FINALISED: "finalised",
+  PAID: "paid",
+  CANCELLED: "cancelled",
+} as const;
+
+export const PAYROLL_KERNEL_STATE_VALUES = Object.values(PAYROLL_KERNEL_STATE);
+export type PayrollKernelState =
+  (typeof PAYROLL_KERNEL_STATE)[keyof typeof PAYROLL_KERNEL_STATE];
+
+export const PAYROLL_ALL_STATUS_VALUES = Array.from(
+  new Set<string>([...PAYROLL_STATUS_VALUES, ...PAYROLL_KERNEL_STATE_VALUES]),
+);
+
 export const PAYROLL_STATUS_TRANSITIONS: Record<
   PayrollStatus,
   PayrollStatus[]

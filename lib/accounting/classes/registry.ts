@@ -53,6 +53,8 @@ export type SourceModule =
   | "revenue_recognition"
   | "projects"
   | "manufacturing"
+  | "logistics"
+  | "crm"
   | "lease"
   | "loan"
   | "period_close"
@@ -211,7 +213,7 @@ const DEFS: Record<AccountClassId, Def> = {
   tax_input: {
     ...base, ...personal("DEBIT"), label: "Tax receivable (GST input, TDS receivable, advance tax)", element: "ASSET", defaultTerm: "SPLIT_BY_MATURITY",
     codeBlocks: ["11"], controlRole: "TAX", statementLines: div2("BS › Current assets › Other current assets"),
-    cashFlow: "OPERATING_WC", postedBy: ["purchase", "sales", "banking", "tax", "manual"], manualPosting: "ADJUSTMENT_ONLY", yearEnd: "CARRY_FORWARD",
+    cashFlow: "OPERATING_WC", postedBy: ["purchase", "sales", "banking", "payroll", "logistics", "tax", "manual"], manualPosting: "ADJUSTMENT_ONLY", yearEnd: "CARRY_FORWARD",
   },
   inventory: {
     ...base, ...real("DEBIT"), label: "Inventories", element: "ASSET", defaultTerm: "CURRENT", codeBlocks: ["11"],
@@ -421,7 +423,7 @@ const DEFS: Record<AccountClassId, Def> = {
   other_expense: {
     ...base, ...nominal("DEBIT"), label: "Other expenses", element: "EXPENSE", defaultTerm: "NA", plLayer: "OPEX", codeBlocks: ["61"],
     statementLines: div2("P&L › Other expenses (by subtype in the note)"), cashFlow: "OPERATING",
-    postedBy: ["purchase", "expenses", "banking", "manual"], yearEnd: "CLOSE_TO_RETAINED_EARNINGS",
+    postedBy: ["purchase", "expenses", "payroll", "banking", "manual"], yearEnd: "CLOSE_TO_RETAINED_EARNINGS",
   },
   tax_expense: {
     ...base, ...nominal("DEBIT"), label: "Tax expense (current, deferred)", element: "EXPENSE", defaultTerm: "NA",

@@ -209,6 +209,76 @@ const payrollFinalisedPayload = z.object({
   tds: z.number().finite().min(0).optional(),
 }).passthrough();
 
+const payrollFinalisedV2Payload = z.object({
+  docNumber: z.string().min(1).optional(),
+  payrollRunId: z.string().min(1),
+  periodLabel: z.string().min(1),
+  costLines: z.array(z.object({
+    code: z.string().min(1),
+    accountRole: z.string().min(1),
+    amount: z.number().finite().nonnegative(),
+    dims: z.record(z.string(), z.string()).optional(),
+  }).passthrough()).min(1),
+  net: z.number().finite().nonnegative(),
+  liabilities: z.array(z.object({
+    code: z.string().min(1),
+    role: z.string().min(1),
+    amount: z.number().finite().nonnegative(),
+  }).passthrough()).default([]),
+}).passthrough();
+
+const payrollPaidPayload = z.object({
+  docNumber: z.string().min(1).optional(),
+  payrollRunId: z.string().min(1),
+  net: z.number().finite().positive(),
+  bankAccountId: z.string().optional(),
+}).passthrough();
+
+const statutoryRemittedPayload = z.object({
+  docNumber: z.string().min(1).optional(),
+  periodLabel: z.string().min(1),
+  bankAccountId: z.string().optional(),
+  total: z.number().finite().positive(),
+  items: z.array(z.object({
+    code: z.string().min(1),
+    role: z.string().min(1),
+    amount: z.number().finite().positive(),
+  }).passthrough()).min(1),
+}).passthrough();
+
+const hrExpenseClaimPayload = z.object({
+  docNumber: z.string().min(1).optional(),
+  partnerId: z.string().min(1),
+  total: z.number().finite().positive(),
+  lines: z.array(z.object({
+    amount: z.number().finite().positive(),
+    accountId: z.string().optional(),
+    dims: z.record(z.string(), z.string()).optional(),
+    description: z.string().optional(),
+  }).passthrough()).min(1),
+  taxes: z.array(z.object({
+    kind: z.string().min(1),
+    amount: z.number().finite().nonnegative(),
+  }).passthrough()).optional(),
+}).passthrough();
+
+const hrFnfSettledPayload = z.object({
+  docNumber: z.string().min(1).optional(),
+  partnerId: z.string().min(1),
+  employeeName: z.string().optional(),
+  components: z.array(z.object({
+    code: z.string().min(1),
+    role: z.string().min(1),
+    amount: z.number().finite().positive(),
+  }).passthrough()).min(1),
+  recoveries: z.array(z.object({
+    code: z.string().min(1),
+    role: z.string().min(1),
+    amount: z.number().finite().positive(),
+  }).passthrough()).optional(),
+  netPayable: z.number().finite().nonnegative(),
+}).passthrough();
+
 const expensePaidPayload = z.object({
   docNumber: z.string().min(1).optional(),
   partnerId: z.string().optional(),
@@ -279,6 +349,11 @@ registerLedgerPayloadSchema("sales.payment.received", 1, paymentEventPayload);
 registerLedgerPayloadSchema("purchase.bill.paid", 1, paymentEventPayload);
 registerLedgerPayloadSchema("journal.manual.posted", 1, manualJournalPayload);
 registerLedgerPayloadSchema("hr.payroll.finalised", 1, payrollFinalisedPayload);
+registerLedgerPayloadSchema("hr.payroll.finalised", 2, payrollFinalisedV2Payload);
+registerLedgerPayloadSchema("hr.payroll.paid", 1, payrollPaidPayload);
+registerLedgerPayloadSchema("hr.statutory.remitted", 1, statutoryRemittedPayload);
+registerLedgerPayloadSchema("hr.expense_claim.approved", 1, hrExpenseClaimPayload);
+registerLedgerPayloadSchema("hr.fnf.settled", 1, hrFnfSettledPayload);
 registerLedgerPayloadSchema("finance.expense.paid", 1, expensePaidPayload);
 registerLedgerPayloadSchema("finance.bank.transferred", 1, bankTransferredPayload);
 registerLedgerPayloadSchema("finance.accrual.created", 1, accrualCreatedPayload);
