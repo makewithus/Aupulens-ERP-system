@@ -6,7 +6,7 @@ import { financeUser, schedule3ErrorResponse } from "@/lib/accounting/statements
 /** §62.5.2: GET lists recent runs; POST { layoutId, from, to, unit?, facts? } generates a DRAFT run (default unit lakhs). */
 export async function GET() {
   try {
-    const user = await financeUser();
+    const user = await financeUser({ readOnlyAuditor: true });
     if (user instanceof NextResponse) return user;
     await connectDB();
     return NextResponse.json({ success: true, data: await listStatementRuns(user.tenantId) });

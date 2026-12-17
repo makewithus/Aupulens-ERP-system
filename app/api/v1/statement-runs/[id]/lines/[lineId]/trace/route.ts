@@ -6,7 +6,7 @@ import { financeUser, schedule3ErrorResponse } from "@/lib/accounting/statements
 /** §62.5.2: drill from a run line to its operands or accounts (with account ledger links). */
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string; lineId: string }> }) {
   try {
-    const user = await financeUser();
+    const user = await financeUser({ readOnlyAuditor: true });
     if (user instanceof NextResponse) return user;
     const { id, lineId } = await params;
     await connectDB();
