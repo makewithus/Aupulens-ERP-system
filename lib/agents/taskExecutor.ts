@@ -185,6 +185,15 @@ export async function stepAgentTask(tenantId: string, taskId: string): Promise<I
   }
 
   const step = task.plan[task.currentStepIndex];
+  const { isKilled } = await import("@/lib/agents/proactive/killSwitches");
+  const kill = await isKilled(task.tenantId, { agentId: task.agentId, actionClass: step.kind });
+  if (kill.killed) {
+    task.state = "waiting_human";
+    task.error = `PAUSED_BY_KILL_SWITCH:${kill.scope}:${kill.targetKey}`;
+    await task.save();
+    return task;
+  }
+
   step.status = "running";
   step.startedAt = new Date();
   await task.save();

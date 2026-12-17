@@ -386,6 +386,61 @@ export default function FinanceTodayPage() {
                     </Card>
                   )}
 
+                  {data?.proactive &&
+                    (data.proactive.killSwitches?.length > 0 ||
+                      data.proactive.openFindingsCount > 0 ||
+                      data.proactive.closeRun ||
+                      data.proactive.upcomingCompliance?.length > 0) && (
+                      <Card className={cardSurfaceClass} data-testid="proactive-status-card">
+                        <CardHeader className="pb-3 border-b border-border flex flex-row items-center justify-between gap-2">
+                          <CardTitle className="text-base font-medium">Proactive Close, Detectors &amp; Controls</CardTitle>
+                          {data.proactive.closeRun ? (
+                            <Badge variant="outline" className="font-mono text-xs">
+                              {data.proactive.closeRun.period}: {data.proactive.closeRun.status}
+                            </Badge>
+                          ) : null}
+                        </CardHeader>
+                        <CardContent className="p-4 space-y-3 text-sm">
+                          {data.proactive.killSwitches?.length > 0 && (
+                            <div className={alertBannerClass}>
+                              Kill switch active: {data.proactive.killSwitches.map((k: any) => `${k.scope}:${k.targetKey} (${k.reason})`).join("; ")}
+                            </div>
+                          )}
+                          {data.proactive.openFindingsCount > 0 && (
+                            <div className="space-y-1.5">
+                              <div className="text-xs font-mono uppercase tracking-wider text-muted-foreground">
+                                Proactive detector findings ({data.proactive.openFindingsCount})
+                              </div>
+                              {data.proactive.openFindings.slice(0, 4).map((f: any) => (
+                                <div key={f.id} className="flex items-start justify-between gap-2 rounded border border-border px-3 py-2 text-xs">
+                                  <span>
+                                    <strong className="font-mono">{f.detectorId}</strong> · {f.observed}
+                                  </span>
+                                  <Badge variant="secondary" className="font-mono text-[10px] shrink-0">
+                                    {f.severity}
+                                  </Badge>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                          {data.proactive.upcomingCompliance?.length > 0 && (
+                            <div className="space-y-1">
+                              <div className="text-xs font-mono uppercase tracking-wider text-muted-foreground">
+                                Statutory deadlines ahead
+                              </div>
+                              <div className="flex flex-wrap gap-2">
+                                {data.proactive.upcomingCompliance.map((c: any) => (
+                                  <Badge key={c.id} variant="outline" className="font-mono text-xs">
+                                    {c.returnType} ({c.periodKey}) · {String(c.dueDate).slice(0, 10)}
+                                  </Badge>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+                        </CardContent>
+                      </Card>
+                    )}
+
                   {toClearItems.length > 0 && (
                     <Card className={cardSurfaceClass}>
                       <CardHeader className="pb-3 border-b border-border">

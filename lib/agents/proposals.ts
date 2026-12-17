@@ -58,6 +58,9 @@ export async function agentAutonomy(tenantId: string, agentId: string): Promise<
   const agent = getAgent(agentId);
   if (!agent) throw new AgentError("AGENT_UNKNOWN", 404, `Unknown agent ${agentId}.`);
   const linked = agent.workflows ?? [];
+  const { isKilled } = await import("@/lib/agents/proactive/killSwitches");
+  const kill = await isKilled(tenantId, { agentId: agent.id });
+  if (kill.killed) return "recommend";
   const scopeIds = Array.from(new Set(["tenant", `module:${agent.module}`, agent.id, ...linked]));
   const rows = await AiWorkflowPolicy.find({ tenantId, workflowId: { $in: scopeIds } })
     .select("workflowId maxAutonomyLevel killSwitchEnabled enabled paused")

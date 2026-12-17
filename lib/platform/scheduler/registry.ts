@@ -593,6 +593,18 @@ export const JOB_REGISTRY: JobDefinition[] = [
       return { tenantsChecked: orgs.length, demotedCount: demoted.length, demoted };
     },
   },
+  {
+    // PRA-01 (PRD §70.8.1): Dispatch due tenant timezone-aware agent_schedules (detectors, compliance, close).
+    jobId: "proactive-agent-dispatcher",
+    description: "Run due tenant-timezone proactive agent schedules with single-retry and missed-run alerts.",
+    owner: "finance",
+    scheduleLabel: "every 15 minutes",
+    intervalMinutes: 15,
+    handler: async () => {
+      const { dispatchDueAgentSchedules } = await import("@/lib/agents/proactive/schedules");
+      return dispatchDueAgentSchedules();
+    },
+  },
 ];
 
 export function getJobDefinition(jobId: string): JobDefinition | undefined {
