@@ -251,6 +251,7 @@ export default function ManufacturingPage() {
   // Resources
   const [products, setProducts] = useState([]);
   const [users, setUsers] = useState([]);
+  const [kernelMfgEnabled, setKernelMfgEnabled] = useState(false);
 
   const defaultFormData = {
     header: {
@@ -282,6 +283,12 @@ export default function ManufacturingPage() {
     if (status === "authenticated") {
       fetchAllOrdersForCounts();
       fetchResources();
+      fetch("/api/v2/manufacturing/migration")
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => {
+          if (d?.report?.steps?.mm4_kernelEnabled) setKernelMfgEnabled(true);
+        })
+        .catch(() => undefined);
     }
   }, [status]);
 
@@ -466,6 +473,38 @@ export default function ManufacturingPage() {
             </Button>
           </div>
         </div>
+
+        {/* Flag-gated Manufacturing Kernel v2 banner (MFG-08, shown only when settings.kernel.manufacturing.enabled === true) */}
+        {kernelMfgEnabled && (
+          <Card className="border-primary/20 bg-primary/5">
+            <CardContent className="p-4 flex flex-wrap items-center justify-between gap-3">
+              <div className="space-y-0.5">
+                <div className="text-sm font-medium text-foreground">Manufacturing Kernel & Actual WIP Costing Active</div>
+                <p className="text-xs text-muted-foreground">
+                  BOM cost roll-up, finite WorkCentre scheduling, actual WIP-to-FG GL costing, and real OperationReport OEE are enabled.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <a
+                  href="/api/v2/manufacturing/mrp?oee=1"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-xs px-3 py-1.5 rounded-md border border-border bg-background hover:bg-muted transition-colors"
+                >
+                  MRP & OEE JSON
+                </a>
+                <a
+                  href="/api/v2/manufacturing/boms?rollup=1"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-xs px-3 py-1.5 rounded-md border border-border bg-background hover:bg-muted transition-colors"
+                >
+                  BOM Cost Roll-up
+                </a>
+              </div>
+            </CardContent>
+          </Card>
+        )}
 
         {/* Status filter pills */}
         <div className="flex flex-wrap gap-2">

@@ -731,6 +731,33 @@ export const JOB_REGISTRY: JobDefinition[] = [
       return { tenantsScanned: orgs.length, leaveProposalsCreated, payrollFlagsRaised };
     },
   },
+  {
+    // MFG-07 (Cross-module 10 p. 5): Nightly production-planner MRP proposals + shopfloor-assistant OEE & scrap anomalies.
+    jobId: "manufacturing-agents-sweep",
+    description: "Run production-planner MRP replenishment and shopfloor-assistant scrap/downtime OEE checks.",
+    owner: "inventory",
+    scheduleLabel: "daily at 03:15 UTC",
+    intervalMinutes: 24 * 60,
+    handler: async () => {
+      await connectDB();
+      const orgs = await Organization.find({ "settings.kernel.manufacturing.enabled": true })
+        .select("subdomain")
+        .lean<Array<{ subdomain?: string }>>();
+      const { runProductionPlannerForTenant, runShopfloorAssistantForTenant } = await import(
+        "@/lib/manufacturing/mrpAndAgents"
+      );
+      let proposalsCreated = 0;
+      let flagsRaised = 0;
+      for (const o of orgs) {
+        if (!o.subdomain) continue;
+        const p = await runProductionPlannerForTenant(o.subdomain);
+        const s = await runShopfloorAssistantForTenant(o.subdomain);
+        proposalsCreated += p.moProposalsCreated + p.prProposalsCreated;
+        flagsRaised += s.flagsRaised;
+      }
+      return { tenantsScanned: orgs.length, proposalsCreated, flagsRaised };
+    },
+  },
 ];
 
 export function getJobDefinition(jobId: string): JobDefinition | undefined {

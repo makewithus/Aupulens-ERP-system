@@ -188,8 +188,13 @@ export async function beforeCreateManufacturingOrder(
   const kernelMode =
     input.kernelMode !== undefined ? Boolean(input.kernelMode) : await isKernelMfgEnabled(ctx.tenantId, ctx.session);
   const header = (input.header ?? {}) as Record<string, unknown>;
-  const responsibleId = header.responsibleId;
-  if ((kernelMode || responsibleId !== undefined) && (!responsibleId || !mongoose.isValidObjectId(String(responsibleId)))) {
+  const hasExplicitResp = Object.prototype.hasOwnProperty.call(header, "responsibleId");
+  const responsibleId = hasExplicitResp
+    ? header.responsibleId
+    : ctx.actor.kind === "user"
+      ? ctx.actor.id
+      : undefined;
+  if ((kernelMode || hasExplicitResp) && (!responsibleId || !mongoose.isValidObjectId(String(responsibleId)))) {
     throw new KernelError("VALIDATION_ERROR", "A valid responsible user (header.responsibleId) is required.", {
       code: "RESPONSIBLE_REQUIRED",
     });
