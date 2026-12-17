@@ -267,4 +267,90 @@ describe.skipIf(!runDb)("Batch 6B DB Integration (27183 replica set)", () => {
     expect(sent.length).toBeGreaterThanOrEqual(1);
     expect(sent[0].subject).toContain("Kaveri Finance");
   });
+
+  it("enforces expense-agent kill switch and binds Party partnerId + tds_payable on vendor_bill (Batch A)", async () => {
+    const mongoose = (await import("mongoose")).default;
+    const Account = (await import("@/models/finance/Account")).default;
+    const Party = (await import("@/models/shared/Party")).default;
+    const JournalEntry = (await import("@/models/finance/JournalEntry")).default;
+    const AiActionProposal = (await import("@/models/ai/AiActionProposal")).default;
+    const AiWorkflowPolicy = (await import("@/models/ai/AiWorkflowPolicy")).default;
+    const { recordTransactionIntent } = await import("@/lib/agents/recordBox");
+    const { updatePolicy } = await import("@/lib/agents/autonomy");
+
+    const adminActor = { kind: "user" as const, id: "u-admin", role: "admin", name: "Admin" };
+    const tRec = "t-rec-batcha-" + new mongoose.Types.ObjectId().toString();
+    await Account.create([
+      { tenantId: tRec, code: "619910", name: "Office Rent", accountClass: "other_expense" },
+      { tenantId: tRec, code: "111910", name: "HDFC Bank", accountClass: "bank" },
+      { tenantId: tRec, code: "210910", name: "Trade Payables", accountClass: "trade_payable" },
+      { tenantId: tRec, code: "130910", name: "Input GST", accountClass: "tax_input", type: "gst_input" },
+      { tenantId: tRec, code: "220910", name: "TDS Payable", accountClass: "tax_output", type: "tds_payable" },
+    ]);
+
+    const party = await Party.create({
+      tenantId: tRec,
+      kind: "company",
+      legalName: "Sharma Properties Pvt Ltd",
+      displayName: "Sharma Properties",
+      nameNorm: "sharma properties",
+    });
+
+    await AiWorkflowPolicy.findOneAndUpdate(
+      { tenantId: tRec, workflowId: "AI-22" },
+      { $set: { enabled: true, maxAutonomyLevel: "execute", valueCapMinor: 10_000_000 } },
+      { upsert: true },
+    );
+    await updatePolicy(tRec, "expense-agent", { maxAutonomyLevel: "execute", killSwitchEnabled: false, enabled: true }, adminActor);
+
+    // killSwitchEnabled: false on expense-agent forces checkpoint even though AI-22 allows execute
+    const res = await recordTransactionIntent(
+      tRec,
+      { kind: "user", id: "u-arjun", name: "Arjun", role: "finance" },
+      {
+        text: "Recorded rent bill from Sharma Properties ₹60,000 with 10% TDS 194I",
+        amountMinor: 6_000_000,
+        counterparty: "Sharma Properties",
+        category: "rent",
+        date: "2026-12-05",
+        mode: "submit",
+      },
+    );
+    expect(res.mode).toBe("checkpoint");
+    expect(await JournalEntry.countDocuments({ tenantId: tRec })).toBe(0);
+
+    // Inspect proposal payload lines: preview strips partnerId, internal lines carry Party._id and route TDS to tds_payable
+    const prop = await AiActionProposal.findById(res.proposalId).lean();
+    const params = (prop?.params ?? {}) as Record<string, any>;
+    const lines: Array<Record<string, unknown>> =
+      params.lineIds ?? params.fields?.lineIds ?? params.data?.lineIds ?? [];
+    const apLine = lines.find((l) => String(l.label ?? "").includes("AP") || (Number(l.credit ?? 0) > 0 && String(l.partnerId ?? "") !== ""));
+    expect(apLine).toBeTruthy();
+    expect(String(apLine?.partnerId)).toBe(String(party._id));
+    const previewArr = ((prop?.preview as any)?.posting ?? (res as any).preview?.lines ?? (res as any).preview?.posting ?? (res as any).lines ?? []) as Array<Record<string, unknown>>;
+    expect(previewArr.length).toBeGreaterThan(0);
+    expect(previewArr.every((l) => !("partnerId" in l))).toBe(true);
+    const tdsLine = lines.find((l) => Number(l.credit ?? 0) > 0 && /^TDS\b/i.test(String(l.label ?? "")));
+    expect(tdsLine).toBeTruthy();
+    const tdsAcct = await Account.findById(tdsLine!.accountId).lean();
+    expect(tdsAcct?.code).toBe("220910");
+    expect(tdsAcct?.accountClass).toBe("tax_output");
+
+    // Hard disable (enabled: false) refuses with AGENT_DISABLED 423
+    await updatePolicy(tRec, "expense-agent", { enabled: false }, adminActor);
+    await expect(
+      recordTransactionIntent(
+        tRec,
+        { kind: "user", id: "u-arjun", name: "Arjun", role: "finance" },
+        {
+          text: "Recorded rent bill from Sharma Properties ₹60,000 with 10% TDS 194I",
+          amountMinor: 6_000_000,
+          counterparty: "Sharma Properties",
+          category: "rent",
+          date: "2026-12-05",
+          mode: "submit",
+        },
+      ),
+    ).rejects.toMatchObject({ code: "AGENT_DISABLED", status: 423 });
+  });
 });

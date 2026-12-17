@@ -245,6 +245,41 @@ describe.skipIf(!runDb)("§69 Now controls DB suite: CMP-01, CMP-02, CMP-05, AIG
     const csvText = await csvRes.text();
     expect(csvText).toContain("VEN-001");
     expect(csvText).not.toContain("Tenant B");
+
+    // F36: export does not silently truncate at 500 rows
+    const mongooseMod = (await import("mongoose")).default;
+    const jsonInit = await (await auditExportGet(makeReq("/api/audit-events/export?format=json"))).json();
+    const activeTenantId = String(jsonInit.events?.[0]?.tenantId ?? "");
+    expect(activeTenantId).toBeTruthy();
+    const docAuditCol = mongooseMod.connection.collection("doc_audits");
+    const bulkRows = Array.from({ length: 520 }, (_, i) => ({
+      tenantId: activeTenantId,
+      docType: "purchase.bill",
+      docId: new mongooseMod.Types.ObjectId(),
+      docNumber: `BULK-${String(i + 1).padStart(4, "0")}`,
+      action: "updated",
+      fromState: "draft",
+      toState: "posted",
+      actor: { kind: "user", id: "u-bulk", name: "Bulk Tester" },
+      eventIds: [],
+      changedFields: [],
+      createdAt: new Date(Date.now() - (i + 10) * 1000),
+    }));
+    await docAuditCol.insertMany(bulkRows);
+
+    const jsonFullRes = await auditExportGet(makeReq("/api/audit-events/export?format=json"));
+    expect(jsonFullRes.status).toBe(200);
+    const jsonFull = await jsonFullRes.json();
+    expect(jsonFull.count).toBeGreaterThanOrEqual(520);
+    expect(jsonFull.events.length).toBeGreaterThanOrEqual(520);
+    expect(jsonFull.truncated).toBe(false);
+
+    const csvFullRes = await auditExportGet(makeReq("/api/audit-events/export?format=csv"));
+    expect(csvFullRes.status).toBe(200);
+    expect(Number(csvFullRes.headers.get("x-export-count"))).toBeGreaterThanOrEqual(520);
+    expect(csvFullRes.headers.get("x-export-truncated")).toBe("false");
+    const csvFullLines = (await csvFullRes.text()).trim().split(/\r?\n/);
+    expect(csvFullLines.length).toBeGreaterThan(520);
   });
 });
 

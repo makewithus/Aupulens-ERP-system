@@ -802,35 +802,40 @@ export async function processBankStatementWithMatcher(input: {
               { isAgent: true },
             );
             const bankLineObj = je.lineIds.find((l: any) => String(l.accountId) === String(bankAccountId));
-            return { je, bankLineId: String(bankLineObj._id) };
+            const bankLineId = String(bankLineObj._id);
+            await matchBankLine(
+              {
+                tenantId,
+                userId: ownerId,
+                statementId,
+                lineId: lineInput.lineId,
+                journalEntryId: String(je._id),
+                journalLineId: bankLineId,
+              },
+              tx,
+            );
+            const audit = await appendAudit({
+              tenantId,
+              objectType: "finance.bank_match",
+              objectId: new mongoose.Types.ObjectId(statementId),
+              docNumber: statement.header?.name,
+              action: "reconcile",
+              fromState: "unreconciled",
+              toState: "reconciled",
+              actor: { kind: "agent", id: ownerId, name: "Reconcile & bank matcher" },
+              after: { lineId: lineInput.lineId, ruleName: decision.ruleMatch!.ruleName, targets: [{ journalEntryId: String(je._id), journalLineId: bankLineId }] },
+              agent: {
+                agentId: "bank-matcher",
+                autonomous: true,
+                accountableOwnerId: ownerId,
+                amountMinor: absMinor,
+                undo: { action: "unmatch", args: { statementId, lineId: lineInput.lineId, targets: [{ journalEntryId: String(je._id), journalLineId: bankLineId }] } },
+              },
+              session: tx?.session ?? null,
+            });
+            return { je, bankLineId, audit };
           });
-          await matchBankLine({
-            tenantId,
-            userId: ownerId,
-            statementId,
-            lineId: lineInput.lineId,
-            journalEntryId: String(res.je._id),
-            journalLineId: res.bankLineId,
-          });
-          const audit = await appendAudit({
-            tenantId,
-            objectType: "finance.bank_match",
-            objectId: new mongoose.Types.ObjectId(statementId),
-            docNumber: statement.header?.name,
-            action: "reconcile",
-            fromState: "unreconciled",
-            toState: "reconciled",
-            actor: { kind: "agent", id: ownerId, name: "Reconcile & bank matcher" },
-            after: { lineId: lineInput.lineId, ruleName: decision.ruleMatch.ruleName, targets: [{ journalEntryId: String(res.je._id), journalLineId: res.bankLineId }] },
-            agent: {
-              agentId: "bank-matcher",
-              autonomous: true,
-              accountableOwnerId: ownerId,
-              amountMinor: absMinor,
-              undo: { action: "unmatch", args: { statementId, lineId: lineInput.lineId, targets: [{ journalEntryId: String(res.je._id), journalLineId: res.bankLineId }] } },
-            },
-          });
-          auditId = String(audit._id);
+          auditId = String(res.audit._id);
           await logTool(
             { statementId, lineId: lineInput.lineId, ruleId: decision.ruleMatch.ruleId },
             { kind: decision.kind, journalEntryId: String(res.je._id) },

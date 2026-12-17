@@ -128,7 +128,10 @@ export type BankMatchInput = {
 
 const sameId = (a: unknown, b: unknown) => String((a as any)?._id ?? a) === String((b as any)?._id ?? b);
 
-export async function matchBankLine(input: BankMatchInput) {
+export async function matchBankLine(
+  input: BankMatchInput,
+  outerTx: { session: mongoose.ClientSession | null; afterCommit: Array<() => Promise<void>> } | null = null,
+) {
   const { tenantId } = input;
   for (const id of [input.statementId, input.lineId, input.journalEntryId, input.journalLineId]) {
     if (!mongoose.isValidObjectId(id)) throw new BankMatchError("INVALID_ID", 400, "Pick one statement line and one journal line.");
@@ -137,7 +140,7 @@ export async function matchBankLine(input: BankMatchInput) {
     throw new BankMatchError("DIFFERENCE_INVALID", 400, "A difference needs an account and a reason.");
   }
 
-  return runFinancialTransaction(async (tx) => {
+  const run = async (tx: { session: mongoose.ClientSession | null; afterCommit: Array<() => Promise<void>> } | null) => {
     const session = tx?.session ?? null;
     const statement = await BankStatement.findOne({ _id: input.statementId, tenantId }).session(session);
     const sLine = statement?.lineIds.find((l: any) => sameId(l._id, input.lineId));
@@ -190,7 +193,7 @@ export async function matchBankLine(input: BankMatchInput) {
           { accountId: other._id, debit: bankDebit ? 0 : amount, credit: bankDebit ? amount : 0, label },
         ],
         createdBy: input.userId,
-      }, tx);
+      }, tx?.session ? { session: tx.session, afterCommit: tx.afterCommit } : null);
     }
 
     sLine.isReconciled = true;
@@ -198,7 +201,9 @@ export async function matchBankLine(input: BankMatchInput) {
     await statement.save({ session });
     await entry.save({ session });
     return { success: true, differenceMinor: diffMinor, adjustmentJournalId: adjustment ? String(adjustment._id) : null };
-  });
+  };
+
+  return outerTx ? run(outerTx) : runFinancialTransaction((tx) => run(tx));
 }
 
 export interface ManyToOneMatchInput {

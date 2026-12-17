@@ -171,6 +171,45 @@ export async function queryAuditEvents(
   return rows.map(toAuditEventView);
 }
 
+/**
+ * §69.5 (CMP-18): Export full matching compliance audit trail in chronological sequence batches
+ * (removes the silent 500-row query cap on exports).
+ */
+export async function exportAuditEvents(
+  tenantId: string,
+  filters: {
+    entityType?: string;
+    entityId?: string;
+    action?: string;
+    actorId?: string;
+    from?: Date;
+    to?: Date;
+    maxRows?: number;
+  } = {},
+): Promise<{ events: AuditEventView[]; truncated: boolean }> {
+  const q: Record<string, unknown> = { tenantId };
+  if (filters.entityType) q.docType = filters.entityType;
+  if (filters.entityId && mongoose.isValidObjectId(filters.entityId)) {
+    q.docId = new mongoose.Types.ObjectId(filters.entityId);
+  }
+  if (filters.action) q.action = filters.action;
+  if (filters.actorId) q["actor.id"] = filters.actorId;
+  if (filters.from || filters.to) {
+    q.createdAt = {
+      ...(filters.from ? { $gte: filters.from } : {}),
+      ...(filters.to ? { $lte: filters.to } : {}),
+    };
+  }
+  const cap = Math.max(1, Math.min(100_000, Math.trunc(filters.maxRows ?? 50_000)));
+  const rows = await DocumentAudit.find(q)
+    .sort({ seq: -1, createdAt: -1 })
+    .limit(cap + 1)
+    .lean<Array<Record<string, any>>>();
+  const truncated = rows.length > cap;
+  const sliced = truncated ? rows.slice(0, cap) : rows;
+  return { events: sliced.map(toAuditEventView), truncated };
+}
+
 export function auditEventsToCsv(events: AuditEventView[]): string {
   const esc = (v: unknown) => {
     const s = String(v ?? "");

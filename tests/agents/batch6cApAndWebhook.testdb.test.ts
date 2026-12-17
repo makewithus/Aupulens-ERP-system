@@ -276,4 +276,64 @@ describe.skipIf(!runDb)("Batch 6C DB Integration (27183 replica set)", () => {
     const dupRes = await emailWebhookRoute(signedWebhookReq(okPayload, process.env.EMAIL_BILLS_WEBHOOK_SECRET!));
     expect((await dupRes.json()).deduped).toBe(true);
   });
+
+  it("enforces GSTIN checksum (AG-04 / GT-AI-P01) and ap-clerk kill switch (Batch A)", async () => {
+    const mongoose = (await import("mongoose")).default;
+    const Account = (await import("@/models/finance/Account")).default;
+    const JournalEntry = (await import("@/models/finance/JournalEntry")).default;
+    const AiActionProposal = (await import("@/models/ai/AiActionProposal")).default;
+    const AiWorkflowPolicy = (await import("@/models/ai/AiWorkflowPolicy")).default;
+    const { processIncomingBill } = await import("@/lib/agents/apClerk");
+    const { updatePolicy } = await import("@/lib/agents/autonomy");
+
+    const adminActor = { kind: "user" as const, id: "u-admin", role: "admin", name: "Admin" };
+    const tenantAp = "t-ap-batcha-" + new mongoose.Types.ObjectId().toString();
+    await Account.create([
+      { tenantId: tenantAp, code: "610100", name: "Cloud Hosting", accountClass: "other_expense" },
+      { tenantId: tenantAp, code: "210100", name: "Accounts Payable", accountClass: "trade_payable" },
+      { tenantId: tenantAp, code: "130100", name: "Input IGST", accountClass: "tax_input", type: "gst_input" },
+    ]);
+
+    await AiWorkflowPolicy.findOneAndUpdate(
+      { tenantId: tenantAp, workflowId: "AI-03" },
+      { $set: { enabled: true, maxAutonomyLevel: "execute", valueCapMinor: 5_000_000 } },
+      { upsert: true },
+    );
+    await updatePolicy(tenantAp, "ap-clerk", { maxAutonomyLevel: "execute", enabled: true }, adminActor);
+
+    // Invalid 15th-char GSTIN checksum must stay flagged checkpoint and never post a journal
+    const badRes = await processIncomingBill(tenantAp, {
+      billNumber: "BILL-GST-BAD-01",
+      vendorName: "Invalid Checksum Vendors",
+      vendorGstin: "27AAACS1234A1Z5",
+      lines: [{ description: "Monthly cloud", amountUntaxedMinor: 100_000, gstMinor: 18_000 }],
+    });
+    expect(badRes.mode).toBe("checkpoint");
+    expect(await JournalEntry.countDocuments({ tenantId: tenantAp })).toBe(0);
+    const badProp = await AiActionProposal.findById(badRes.proposalId).lean();
+    expect(String(badProp?.preview?.reason ?? "") + JSON.stringify(badProp?.params ?? {})).toMatch(/checksum|GSTIN/i);
+
+    // Valid GSTIN checksum + autonomy killSwitchEnabled:false falls back to checkpoint; enabled:false blocks with AGENT_DISABLED (423)
+    await updatePolicy(tenantAp, "ap-clerk", { killSwitchEnabled: false, enabled: true }, adminActor);
+    const softStoppedRes = await processIncomingBill(tenantAp, {
+      billNumber: "BILL-KILL-01",
+      vendorName: "Fresh Checksum Vendor",
+      vendorGstin: "27AAACS1234A1Z2",
+      lines: [{ description: "Monthly cloud", amountUntaxedMinor: 100_000, gstMinor: 18_000 }],
+    });
+    expect(softStoppedRes.mode).toBe("checkpoint");
+    expect(await JournalEntry.countDocuments({ tenantId: tenantAp })).toBe(0);
+    const killedProp = await AiActionProposal.findById(softStoppedRes.proposalId).lean();
+    expect(String(killedProp?.preview?.reason ?? "")).not.toMatch(/checksum/i);
+
+    await updatePolicy(tenantAp, "ap-clerk", { enabled: false }, adminActor);
+    await expect(
+      processIncomingBill(tenantAp, {
+        billNumber: "BILL-KILL-02",
+        vendorName: "Fresh Checksum Vendor",
+        vendorGstin: "27AAACS1234A1Z2",
+        lines: [{ description: "Monthly cloud", amountUntaxedMinor: 100_000, gstMinor: 18_000 }],
+      }),
+    ).rejects.toMatchObject({ code: "AGENT_DISABLED", status: 423 });
+  });
 });

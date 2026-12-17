@@ -58,10 +58,11 @@ export async function agentAutonomy(tenantId: string, agentId: string): Promise<
   const agent = getAgent(agentId);
   if (!agent) throw new AgentError("AGENT_UNKNOWN", 404, `Unknown agent ${agentId}.`);
   const linked = agent.workflows ?? [];
-  const scopeIds = Array.from(new Set([agent.id, ...linked]));
+  const scopeIds = Array.from(new Set(["tenant", `module:${agent.module}`, agent.id, ...linked]));
   const rows = await AiWorkflowPolicy.find({ tenantId, workflowId: { $in: scopeIds } })
     .select("workflowId maxAutonomyLevel killSwitchEnabled enabled paused")
     .lean<Array<{ workflowId: string; maxAutonomyLevel?: AiAutonomyLevel; killSwitchEnabled?: boolean; enabled?: boolean; paused?: boolean }>>();
+  if (rows.some((r) => r.enabled === false || r.paused === true)) return "recommend";
   const rank = (l: AiAutonomyLevel) => Math.max(0, AI_AUTONOMY_LEVEL_ORDER.indexOf(l));
   if (agent.defaultAutonomy === "never_autonomous") return "recommend";
   const ceiling = agent.defaultAutonomy;
@@ -70,12 +71,8 @@ export async function agentAutonomy(tenantId: string, agentId: string): Promise<
   let cap: AiAutonomyLevel = agentRow?.killSwitchEnabled ? (agentRow.maxAutonomyLevel ?? "recommend") : "recommend";
   // Strictest wins across any existing linked AI-xx policy rows (absent rows stay neutral).
   for (const w of rows) {
-    if (w.workflowId === agent.id) continue;
-    if (w.enabled === false || w.paused === true || w.killSwitchEnabled === false) {
-      cap = "recommend";
-      break;
-    }
-    if (w.maxAutonomyLevel === "never_autonomous") {
+    if (w.workflowId === agent.id || w.workflowId === "tenant" || w.workflowId === `module:${agent.module}`) continue;
+    if (w.killSwitchEnabled === false || w.maxAutonomyLevel === "never_autonomous") {
       cap = "recommend";
       break;
     }

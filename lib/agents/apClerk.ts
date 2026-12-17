@@ -12,6 +12,8 @@ import { runFinancialTransaction } from "@/lib/accounting/financialTransaction";
 import { createPostedJournalEntry } from "@/lib/accounting/posting";
 import { appendAudit } from "@/lib/audit/chain";
 import { builtInRates } from "@/lib/country-packs/rateTables";
+import { validateGstin } from "@/lib/tax/gstinValidator";
+import { disabledAgentScope } from "@/lib/aiRuntime/runtime/killSwitch";
 import { agentAutonomy, propose, raiseAttention } from "@/lib/agents/proposals";
 import { DEFAULT_STAGE6_ROUTINE_CAP_MINOR } from "@/lib/agents/autonomy";
 import { getAgent } from "@/lib/agents/registry";
@@ -38,6 +40,7 @@ export interface IncomingBillInput {
   poReference?: string;
   grnReference?: string;
   lines: IncomingBillLineInput[];
+  expectedTotalMinor?: number;
   createdByUserId?: string;
   idempotencyKey?: string;
 }
@@ -132,9 +135,10 @@ export function classifyLineDeterministically(description: string, amountUntaxed
   };
 }
 
-function gstinLooksValid(gstin?: string): boolean {
-  if (!gstin?.trim()) return true;
-  return /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(gstin.trim().toUpperCase());
+function gstinCheck(gstin?: string): { valid: boolean; reason?: string } {
+  if (!gstin?.trim()) return { valid: true };
+  const res = validateGstin(gstin);
+  return res.ok ? { valid: true } : { valid: false, reason: res.error ?? `invalid GSTIN (${gstin})` };
 }
 
 /**
@@ -234,7 +238,7 @@ export async function processIncomingBill(tenantId: string, input: IncomingBillI
     Vendor.findOne({ tenantId, name: new RegExp(`^${vendorEscaped}$`, "i") }).lean<Record<string, any> | null>(),
     Party.findOne({ tenantId, nameNorm: input.vendorName.trim().toLowerCase().replace(/\s+/g, " ") }).lean<Record<string, any> | null>(),
     Account.find({ tenantId, isPosting: { $ne: false }, isActive: { $ne: false }, status: { $ne: "archived" } })
-      .select("_id code name accountName accountClass account_type element controlRole")
+      .select("_id code name accountName accountClass account_type type element controlRole")
       .lean<Array<Record<string, any>>>(),
   ]);
 
@@ -254,6 +258,7 @@ export async function processIncomingBill(tenantId: string, input: IncomingBillI
     accounts.find((a) => a.accountClass === "other_expense" || a.element === "EXPENSE" || /^expense/.test(a.account_type ?? "")) ??
     apAcct;
   const taxAcct =
+    accounts.find((a) => a.accountClass === "tax_input" || /input\s*gst|itc|gst\s*receivable/i.test(`${a.accountName ?? ""} ${a.name ?? ""}`)) ??
     accounts.find((a) => a.controlRole === "TAX" || /gst|tds/i.test(`${a.accountName ?? ""} ${a.name ?? ""}`)) ??
     fallbackExpenseAcct;
   if (!apAcct || !fallbackExpenseAcct) {
@@ -282,8 +287,12 @@ export async function processIncomingBill(tenantId: string, input: IncomingBillI
   // Read TDS rate table to verify statutory rates cleanly from pack JSON
   builtInRates("IN", "tds_rates", invoiceDate);
 
+  let invalidArithmetic = false;
   for (const line of input.lines) {
     const lineGst = line.gstMinor ?? 0;
+    if (!Number.isSafeInteger(line.amountUntaxedMinor) || line.amountUntaxedMinor < 0 || !Number.isSafeInteger(lineGst) || lineGst < 0) {
+      invalidArithmetic = true;
+    }
     amountUntaxedMinor += line.amountUntaxedMinor;
     amountTaxMinor += lineGst;
 
@@ -358,6 +367,9 @@ export async function processIncomingBill(tenantId: string, input: IncomingBillI
   }
 
   const amountTotalMinor = amountUntaxedMinor + amountTaxMinor;
+  if (typeof input.expectedTotalMinor === "number" && input.expectedTotalMinor !== amountTotalMinor) {
+    invalidArithmetic = true;
+  }
   journalLines.push({
     accountId: apAcct._id as mongoose.Types.ObjectId,
     partnerId: partnerObjId,
@@ -404,24 +416,28 @@ export async function processIncomingBill(tenantId: string, input: IncomingBillI
     capitalHandoffItemId = String(handoff._id);
   }
 
-  // Evaluate autonomy gates (D42h opt-in + known vendor + trusted pattern + caps + non-capital)
-  const [autonomy, policyRow, actionRow] = await Promise.all([
+  // Evaluate autonomy gates (D42h opt-in + kill switch + known vendor + AG-04 GSTIN checksum & arithmetic + caps + non-capital)
+  const agent = getAgent("ap-clerk")!;
+  const [offScope, autonomy, policyRow, actionRow] = await Promise.all([
+    disabledAgentScope(tenantId, "ap-clerk", agent.module, agent.workflows),
     agentAutonomy(tenantId, "ap-clerk"),
     AiWorkflowPolicy.findOne({ tenantId, workflowId: "ap-clerk" }).lean<Record<string, any> | null>(),
     AiWorkflowPolicy.findOne({ tenantId, workflowId: "ap-clerk:purchase.bill:create" }).lean<Record<string, any> | null>(),
   ]);
 
   const capMinor = actionRow?.valueCapMinor ?? policyRow?.valueCapMinor ?? DEFAULT_STAGE6_ROUTINE_CAP_MINOR;
+  const gstinValidation = gstinCheck(input.vendorGstin);
   const reasons: string[] = [];
+  if (offScope) reasons.push(`kill switch active (${offScope})`);
   if (autonomy !== "execute") reasons.push(`autonomy is ${autonomy} (D42h opt-in required)`);
   if (!matchedMemory || !allLinesAutoPattern) reasons.push("first-time vendor or unapproved coding pattern");
   if (amountTotalMinor > capMinor) reasons.push(`bill amount ₹${amountTotalMinor / 100} exceeds ₹${capMinor / 100} cap`);
-  if (!gstinLooksValid(input.vendorGstin)) reasons.push(`invalid GSTIN format (${input.vendorGstin})`);
+  if (!gstinValidation.valid) reasons.push(`GSTIN check failed: ${gstinValidation.reason}`);
+  if (invalidArithmetic) reasons.push("bill line/total arithmetic mismatch");
   if (poMatchStatus === "mismatch") reasons.push(`PO reference ${input.poReference} not found`);
   if (capitalPurchase) reasons.push("capital purchase requires Fixed Assets handoff review");
-  if (policyRow?.paused) reasons.push("AP clerk paused by circuit breaker");
+  if (policyRow?.paused || actionRow?.paused) reasons.push("AP clerk paused by circuit breaker");
 
-  const agent = getAgent("ap-clerk")!;
   if (reasons.length === 0) {
     const out = await runFinancialTransaction(async (tx) => {
       const postingTx = tx
@@ -543,7 +559,7 @@ export async function processIncomingBill(tenantId: string, input: IncomingBillI
     subject: { type: "finance.bill", id: input.billNumber, label: summary },
     amountMinor: amountTotalMinor,
     confidence: matchedMemory ? 0.93 : 0.79,
-    severity: capitalPurchase || poMatchStatus === "mismatch" ? "warn" : "info",
+    severity: !gstinValidation.valid || invalidArithmetic || capitalPurchase || poMatchStatus === "mismatch" ? "warn" : "info",
     preview: {
       summary,
       reason: matchedMemory
@@ -553,6 +569,8 @@ export async function processIncomingBill(tenantId: string, input: IncomingBillI
       evidence: [
         { label: `Vendor: ${input.vendorName}${input.vendorGstin ? ` (${input.vendorGstin})` : ""}` },
         { label: `Match status: ${poMatchStatus}` },
+        ...(!gstinValidation.valid ? [{ label: `GSTIN flag: ${gstinValidation.reason}` }] : []),
+        ...(invalidArithmetic ? [{ label: "Arithmetic flag: line totals do not reconcile" }] : []),
         ...(capitalHandoffItemId ? [{ label: `Capital handoff raised to fixed-assets-agent` }] : []),
       ],
       posting: postingPreview,

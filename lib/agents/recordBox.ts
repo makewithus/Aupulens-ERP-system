@@ -12,6 +12,7 @@ import { builtInRates } from "@/lib/country-packs/rateTables";
 import { assertFiscalYearsOpen } from "@/lib/accounting/fiscalYearLock";
 import { createPostedJournalEntry } from "@/lib/accounting/posting";
 import { appendAudit } from "@/lib/audit/chain";
+import { disabledAgentScope } from "@/lib/aiRuntime/runtime/killSwitch";
 import { agentAutonomy, propose } from "@/lib/agents/proposals";
 import { DEFAULT_STAGE6_ROUTINE_CAP_MINOR } from "@/lib/agents/autonomy";
 import { getAgent } from "@/lib/agents/registry";
@@ -201,7 +202,7 @@ export async function recordTransactionIntent(
     isActive: { $ne: false },
     status: { $ne: "archived" },
   })
-    .select("_id code name accountName accountClass account_type element controlRole")
+    .select("_id code name accountName accountClass account_type type element controlRole")
     .lean<Array<Record<string, any>>>();
 
   const pickAcct = (pred: (a: Record<string, any>) => boolean) => accounts.find(pred);
@@ -227,13 +228,37 @@ export async function recordTransactionIntent(
     throw new RecordBoxError("ACCOUNTS_NOT_CONFIGURED", 422, "Chart of accounts is missing a required bank, AP, or expense account.");
   }
 
-  const taxAcct =
+  const taxFallbackAcct =
     taxCheck.tdsDueMinor > 0 || taxCheck.gstMinor > 0
       ? pickAcct((a) => a.controlRole === "TAX" || /tds|gst/i.test(`${a.accountName ?? ""} ${a.name ?? ""}`)) ?? bankOrPayable
       : undefined;
+  const gstInputAcct =
+    taxCheck.gstMinor > 0
+      ? pickAcct((a) => a.accountClass === "tax_input" || /input\s*gst|itc|gst/i.test(`${a.accountName ?? ""} ${a.name ?? ""}`)) ?? taxFallbackAcct
+      : undefined;
+  const tdsPayableAcct =
+    taxCheck.tdsDueMinor > 0
+      ? pickAcct((a) => a.accountClass === "tds_payable" || /tds\s*payable|\btds\b/i.test(`${a.accountName ?? ""} ${a.name ?? ""}`)) ?? taxFallbackAcct
+      : undefined;
+
+  let resolvedCounterpartyId: mongoose.Types.ObjectId | undefined;
+  let knownPayee = false;
+  if (counterparty) {
+    const escaped = counterparty.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const nameRegex = new RegExp(`^${escaped}$`, "i");
+    const [partyHit, vendorHit] = await Promise.all([
+      Party.findOne({ tenantId, nameNorm: counterparty.toLowerCase().trim() }).select("_id").lean<{ _id?: unknown } | null>(),
+      Vendor.findOne({ tenantId, name: nameRegex }).select("_id").lean<{ _id?: unknown } | null>(),
+    ]);
+    knownPayee = Boolean(partyHit || vendorHit);
+    const hitId = vendorHit?._id ?? partyHit?._id;
+    if (hitId && mongoose.isValidObjectId(hitId)) {
+      resolvedCounterpartyId = new mongoose.Types.ObjectId(String(hitId));
+    }
+  }
 
   // Build exact balanced Dr/Cr preview lines + posting payload lines
-  const lines: Array<LedgerPreviewLine & { accountId: string }> = [];
+  const lines: Array<LedgerPreviewLine & { accountId: string; partnerId?: mongoose.Types.ObjectId }> = [];
   if (flow === "receipt") {
     lines.push({
       accountId: String(bankOrPayable._id),
@@ -250,6 +275,9 @@ export async function recordTransactionIntent(
       accountName: label(arOrIncome!),
       debitMinor: 0,
       creditMinor: totalOutMinor,
+      ...(resolvedCounterpartyId && (arOrIncome!.controlRole === "AR" || arOrIncome!.accountClass === "trade_receivable")
+        ? { partnerId: resolvedCounterpartyId }
+        : {}),
       partyName: counterparty ?? undefined,
       narration: text,
     });
@@ -263,21 +291,21 @@ export async function recordTransactionIntent(
       partyName: counterparty ?? undefined,
       narration: text,
     });
-    if (taxCheck.gstMinor > 0 && taxAcct) {
+    if (taxCheck.gstMinor > 0 && gstInputAcct) {
       lines.push({
-        accountId: String(taxAcct._id),
-        accountCode: taxAcct.code,
-        accountName: label(taxAcct),
+        accountId: String(gstInputAcct._id),
+        accountCode: gstInputAcct.code,
+        accountName: label(gstInputAcct),
         debitMinor: taxCheck.gstMinor,
         creditMinor: 0,
         narration: taxCheck.gstNote,
       });
     }
-    if (taxCheck.tdsDueMinor > 0 && taxAcct) {
+    if (taxCheck.tdsDueMinor > 0 && tdsPayableAcct) {
       lines.push({
-        accountId: String(taxAcct._id),
-        accountCode: taxAcct.code,
-        accountName: label(taxAcct),
+        accountId: String(tdsPayableAcct._id),
+        accountCode: tdsPayableAcct.code,
+        accountName: label(tdsPayableAcct),
         debitMinor: 0,
         creditMinor: taxCheck.tdsDueMinor,
         narration: `TDS ${taxCheck.tdsSection}`,
@@ -290,6 +318,9 @@ export async function recordTransactionIntent(
       accountName: label(bankOrPayable),
       debitMinor: 0,
       creditMinor: netSettlementMinor,
+      ...(resolvedCounterpartyId && (flow === "vendor_bill" || bankOrPayable.controlRole === "AP" || bankOrPayable.accountClass === "trade_payable")
+        ? { partnerId: resolvedCounterpartyId }
+        : {}),
       partyName: counterparty ?? undefined,
       narration: text,
     });
@@ -298,17 +329,6 @@ export async function recordTransactionIntent(
   const sumDr = lines.reduce((s, l) => s + l.debitMinor, 0);
   const sumCr = lines.reduce((s, l) => s + l.creditMinor, 0);
   const balanced = sumDr === sumCr && sumDr > 0;
-
-  let knownPayee = false;
-  if (counterparty) {
-    const escaped = counterparty.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const nameRegex = new RegExp(`^${escaped}$`, "i");
-    const [partyHit, vendorHit] = await Promise.all([
-      Party.exists({ tenantId, nameNorm: counterparty.toLowerCase().trim() }),
-      Vendor.exists({ tenantId, name: nameRegex }),
-    ]);
-    knownPayee = Boolean(partyHit || vendorHit);
-  }
 
   const refText = `RecordBox: ${counterparty ?? category} (${text.slice(0, 60)})`;
   const sevenDaysAgo = new Date(entryDate.getTime() - 7 * 86_400_000);
@@ -335,6 +355,8 @@ export async function recordTransactionIntent(
   const summary = `${flow === "receipt" ? "Receipt" : "Expense"} ₹${(totalOutMinor / 100).toLocaleString("en-IN")}${counterparty ? ` — ${counterparty}` : ""}`;
   const isoDate = entryDate.toISOString().slice(0, 10);
 
+  const previewLines: LedgerPreviewLine[] = lines.map(({ partnerId: _pid, ...rest }) => rest);
+
   if (mode === "preview") {
     return {
       mode: "preview",
@@ -349,33 +371,38 @@ export async function recordTransactionIntent(
       taxCheck,
       duplicateWarning,
       balanced,
-      lines,
+      lines: previewLines,
     };
   }
 
   // Exact line payload passed identically to autonomous posting or human-approved proposal
   const lineIds = lines.map((l) => ({
     accountId: new mongoose.Types.ObjectId(l.accountId),
+    ...(l.partnerId ? { partnerId: l.partnerId } : {}),
     label: l.narration ?? text,
     debit: l.debitMinor / 100,
     credit: l.creditMinor / 100,
   }));
 
-  const [autonomy, policyRow, actionPolicyRow] = await Promise.all([
+  const agent = getAgent("expense-agent")!;
+  const [offScope, autonomy, policyRow, actionPolicyRow] = await Promise.all([
+    disabledAgentScope(tenantId, "expense-agent", agent.module, agent.workflows),
     agentAutonomy(tenantId, "expense-agent"),
     AiWorkflowPolicy.findOne({ tenantId, workflowId: "expense-agent" }).lean<Record<string, any> | null>(),
     AiWorkflowPolicy.findOne({ tenantId, workflowId: "expense-agent:finance.journal:create" }).lean<Record<string, any> | null>(),
   ]);
 
-  const capMinor = actionPolicyRow?.valueCapMinor ?? policyRow?.valueCapMinor ?? DEFAULT_STAGE6_ROUTINE_CAP_MINOR;
+  const caps = [actionPolicyRow?.valueCapMinor, policyRow?.valueCapMinor].filter(
+    (v): v is number => typeof v === "number" && Number.isFinite(v),
+  );
+  const capMinor = caps.length > 0 ? Math.min(...caps) : DEFAULT_STAGE6_ROUTINE_CAP_MINOR;
   const reasons: string[] = [];
+  if (offScope) reasons.push(`kill switch active (${offScope})`);
   if (autonomy !== "execute") reasons.push(`autonomy is ${autonomy} (D42h opt-in required)`);
   if (!knownPayee) reasons.push("first-time or unmatched counterparty");
   if (totalOutMinor > capMinor) reasons.push(`amount ₹${totalOutMinor / 100} exceeds ₹${capMinor / 100} limit`);
   if (duplicateWarning) reasons.push(duplicateWarning);
-  if (policyRow?.paused) reasons.push("expense agent paused");
-
-  const agent = getAgent("expense-agent")!;
+  if (policyRow?.paused || actionPolicyRow?.paused) reasons.push("expense agent paused");
   if (reasons.length === 0) {
     const entry = await createPostedJournalEntry({
       tenantId,
@@ -413,7 +440,7 @@ export async function recordTransactionIntent(
       taxCheck,
       duplicateWarning,
       balanced,
-      lines,
+      lines: previewLines,
       journalId: String(entry._id),
       journalNumber: entry.header?.name,
       auditId: String(audit._id),
@@ -446,7 +473,7 @@ export async function recordTransactionIntent(
         { label: taxCheck.tdsNote },
         ...(duplicateWarning ? [{ label: duplicateWarning }] : []),
       ],
-      posting: lines,
+      posting: previewLines,
       amountMinor: totalOutMinor,
       taxCheck,
     },
@@ -465,7 +492,7 @@ export async function recordTransactionIntent(
     taxCheck,
     duplicateWarning,
     balanced,
-    lines,
+    lines: previewLines,
     reasons,
     proposalId: String(proposal._id),
     attentionItemId: String(attentionItem._id),
