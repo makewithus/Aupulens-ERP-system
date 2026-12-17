@@ -2,7 +2,11 @@ import mongoose, { Schema, Document, Model } from "mongoose";
 import { SalesInvoiceStatus, SALES_INVOICE_STATUS_VALUES, SALES_INVOICE_STATUS } from "@/lib/constants/statuses";
 
 export interface ISalesInvoiceLineItem {
+  _id?: mongoose.Types.ObjectId;
   itemId?: string; // Ref Item/Product
+  salesOrderLineId?: mongoose.Types.ObjectId;
+  deliveryMoveIds?: mongoose.Types.ObjectId[];
+  accountId?: mongoose.Types.ObjectId;
   name: string;
   description?: string;
   qty: number;
@@ -37,12 +41,37 @@ export interface ISalesInvoice extends Document {
   tenantId: string;
   number: string; // prefix + seq
   type: string; // Regular, Bill of Supply
-  customerId: mongoose.Types.ObjectId;
+  customerId?: mongoose.Types.ObjectId;
+  partyId?: mongoose.Types.ObjectId;
+  salesOrderId?: mongoose.Types.ObjectId;
+  deliveryTransferIds?: mongoose.Types.ObjectId[];
+  deliveryMoveIds?: mongoose.Types.ObjectId[];
   invoiceDate: Date;
   dueDate: Date;
   sourceQuoteId?: mongoose.Types.ObjectId;
   reference?: string;
   placeOfSupply?: string;
+  companyGstin?: string;
+  customerGstin?: string;
+  exportUnderLut?: boolean;
+  lutNumber?: string;
+  lutValidTo?: Date;
+  isCreditNote?: boolean;
+  creditNoteReason?: string;
+  agreedBeforeSupply?: boolean;
+  originalInvoiceId?: mongoose.Types.ObjectId;
+  einvoice?: {
+    status?: "pending" | "generated" | "cancelled" | "failed";
+    irn?: string;
+    ackNo?: string;
+    ackDate?: string;
+    signedQrCode?: string;
+    cancelDate?: string;
+    ewbNo?: string;
+    ewbDate?: string;
+    validUpto?: string;
+    lastError?: string;
+  };
 
   lineItems: ISalesInvoiceLineItem[];
   itemLevelDiscountPercent?: number;
@@ -104,16 +133,44 @@ const SalesInvoiceSchema = new Schema<ISalesInvoice>(
     tenantId: { type: String, required: true },
     number: { type: String, required: true },
     type: { type: String, default: "Regular" },
-    customerId: { type: Schema.Types.ObjectId, ref: "Customer", required: true },
+    customerId: { type: Schema.Types.ObjectId, ref: "Customer" },
+    partyId: { type: Schema.Types.ObjectId, ref: "Party", index: true },
+    salesOrderId: { type: Schema.Types.ObjectId, ref: "SaleOrder", index: true },
+    deliveryTransferIds: [{ type: Schema.Types.ObjectId, ref: "InventoryTransfer" }],
+    deliveryMoveIds: [{ type: Schema.Types.ObjectId, ref: "StockLedgerMove" }],
     invoiceDate: { type: Date, default: Date.now },
     dueDate: { type: Date, default: Date.now },
     sourceQuoteId: { type: Schema.Types.ObjectId, ref: "SalesQuotation" },
     reference: { type: String },
     placeOfSupply: { type: String },
+    companyGstin: { type: String },
+    customerGstin: { type: String },
+    exportUnderLut: { type: Boolean, default: false },
+    lutNumber: { type: String },
+    lutValidTo: { type: Date },
+    isCreditNote: { type: Boolean, default: false },
+    creditNoteReason: { type: String },
+    agreedBeforeSupply: { type: Boolean, default: false },
+    originalInvoiceId: { type: Schema.Types.ObjectId, ref: "SalesInvoice" },
+    einvoice: {
+      status: { type: String, enum: ["pending", "generated", "cancelled", "failed"] },
+      irn: String,
+      ackNo: String,
+      ackDate: String,
+      signedQrCode: String,
+      cancelDate: String,
+      ewbNo: String,
+      ewbDate: String,
+      validUpto: String,
+      lastError: String,
+    },
 
     lineItems: [
       {
         itemId: { type: Schema.Types.ObjectId, ref: "Item" },
+        salesOrderLineId: { type: Schema.Types.ObjectId },
+        deliveryMoveIds: [{ type: Schema.Types.ObjectId, ref: "StockLedgerMove" }],
+        accountId: { type: Schema.Types.ObjectId, ref: "Account" },
         name: { type: String, required: true },
         description: { type: String },
         qty: { type: Number, required: true, min: 1 },

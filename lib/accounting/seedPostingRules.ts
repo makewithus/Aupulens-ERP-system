@@ -117,6 +117,30 @@ export const DEFAULT_POSTING_RULES: readonly SeedRuleInput[] = [
     ],
   },
 
+  // SAL-05 (Cross-module 07 p. 4): Deferred revenue monthly recognition release
+  {
+    tenantId: "*",
+    eventType: "sales.revenue.recognised",
+    version: 1,
+    active: true,
+    journal: "SAL",
+    lines: [
+      {
+        side: "D",
+        account: { byRole: "customer_advance" },
+        partner: "partnerId",
+        amount: "amount",
+        label: "Revenue recognition release {{docNumber}} {{periodLabel}}",
+      },
+      {
+        side: "C",
+        account: { byRole: "default_revenue" },
+        amount: "amount",
+        label: "Recognised revenue {{docNumber}} {{periodLabel}}",
+      },
+    ],
+  },
+
   // Customer receipt
   {
     tenantId: "*",

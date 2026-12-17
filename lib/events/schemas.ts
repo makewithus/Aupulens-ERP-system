@@ -105,7 +105,9 @@ for (const extraKey of [
   "purchase.return.validated",
   "purchase.bill.status_changed",
   "sales.order.status_changed",
+  "sales.order.confirmed",
   "sales.quote.status_changed",
+  "sales.revenue.recognised",
 ] as const) {
   defineBusinessEvent(extraKey, moduleEventV1);
 }

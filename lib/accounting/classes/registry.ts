@@ -211,7 +211,7 @@ const DEFS: Record<AccountClassId, Def> = {
   tax_input: {
     ...base, ...personal("DEBIT"), label: "Tax receivable (GST input, TDS receivable, advance tax)", element: "ASSET", defaultTerm: "SPLIT_BY_MATURITY",
     codeBlocks: ["11"], controlRole: "TAX", statementLines: div2("BS › Current assets › Other current assets"),
-    cashFlow: "OPERATING_WC", postedBy: ["purchase", "tax", "manual"], manualPosting: "ADJUSTMENT_ONLY", yearEnd: "CARRY_FORWARD",
+    cashFlow: "OPERATING_WC", postedBy: ["purchase", "sales", "banking", "tax", "manual"], manualPosting: "ADJUSTMENT_ONLY", yearEnd: "CARRY_FORWARD",
   },
   inventory: {
     ...base, ...real("DEBIT"), label: "Inventories", element: "ASSET", defaultTerm: "CURRENT", codeBlocks: ["11"],

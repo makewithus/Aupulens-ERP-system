@@ -11,9 +11,18 @@ import {
   recordRfqReplyEffect,
 } from "@/lib/purchase/poEngine";
 import Invoice from "@/models/finance/Invoice";
-import SaleOrder from "@/models/sales/SaleOrder";
-import Quote from "@/models/crm/Quote";
+import SaleOrder, { SALES_ORDER_KERNEL_STATES } from "@/models/sales/SaleOrder";
+import SalesQuotation, { SALES_QUOTE_EXTENDED_STATUSES } from "@/models/sales/SalesQuotation";
 import { SalesInvoice } from "@/models/sales/SalesInvoice";
+import {
+  beforeCreateSaleOrder,
+  beforeCreateSalesQuote,
+  cancelSalesOrderEffects,
+  confirmSalesOrderEffects,
+  convertSalesQuoteToOrder,
+  holdSalesOrderEffects,
+  releaseSalesOrderEffects,
+} from "@/lib/sales/salesEngine";
 import StockTransfer from "@/models/inventory/StockTransfer";
 import InventoryTransfer from "@/models/inventory/InventoryTransfer";
 import ManufacturingOrder from "@/models/manufacturing/ManufacturingOrder";
@@ -34,6 +43,7 @@ import {
   PRODUCTION_STATUS_VALUES,
   PROJECT_STATUS,
   PROJECT_STATUS_VALUES,
+  QUOTE_STATUS,
   SALES_INVOICE_STATUS,
   SALES_INVOICE_STATUS_VALUES,
   STOCK_MOVE_STATUS,
@@ -437,11 +447,12 @@ export function registerCoreDocTypes(): void {
     model: SaleOrder,
     statusField: "status",
     initialState: DOCUMENT_STATUS.DRAFT,
-    states: DOCUMENT_STATUS_VALUES,
-    editableFields: ["header", "orderLines", "otherInfo", "totals"],
-    immutableStates: [DOCUMENT_STATUS.POSTED, DOCUMENT_STATUS.CLOSED, DOCUMENT_STATUS.CANCELLED],
+    states: SALES_ORDER_KERNEL_STATES,
+    editableFields: ["header", "orderLines", "otherInfo", "totals", "partyId", "placeOfSupply", "invoicePolicy", "customerPoRef"],
+    immutableStates: ["invoiced", DOCUMENT_STATUS.CLOSED, DOCUMENT_STATUS.CANCELLED],
     getDocNumber: (d) => (d.header?.name ? String(d.header.name) : undefined),
     defaultPeriodCheck: { module: "sales", checkFiscalYear: true, getDate: (d) => d.header?.dateOrder },
+    beforeCreate: beforeCreateSaleOrder,
     legacyStatusMap: {
       [DOCUMENT_STATUS.PENDING_APPROVAL]: "submit",
       [DOCUMENT_STATUS.APPROVED]: "approve",
@@ -451,39 +462,83 @@ export function registerCoreDocTypes(): void {
       [DOCUMENT_STATUS.CLOSED]: "close",
       [DOCUMENT_STATUS.CANCELLED]: "cancel",
     },
-    transitions: makeStandardDocumentTransitions({
-      module: "sales",
-      statusEventKey: "sales.order.status_changed",
-      getDate: (d) => d.header?.dateOrder,
-    }),
+    transitions: {
+      ...makeStandardDocumentTransitions({
+        module: "sales",
+        statusEventKey: "sales.order.status_changed",
+        getDate: (d) => d.header?.dateOrder,
+      }),
+      confirm: {
+        name: "confirm",
+        label: "Confirm Order (Credit + ATP + Delivery)",
+        from: [DOCUMENT_STATUS.DRAFT, DOCUMENT_STATUS.APPROVED, "on_hold"],
+        to: "confirmed",
+        periodCheck: { module: "sales", checkFiscalYear: true, getDate: (d) => d.header?.dateOrder },
+        effects: confirmSalesOrderEffects,
+      },
+      hold: {
+        name: "hold",
+        label: "Credit Hold",
+        from: [DOCUMENT_STATUS.DRAFT, "confirmed"],
+        to: "on_hold",
+        requireReason: true,
+        effects: holdSalesOrderEffects,
+      },
+      release: {
+        name: "release",
+        label: "Release Credit Hold",
+        from: ["on_hold"],
+        to: "confirmed",
+        effects: releaseSalesOrderEffects,
+      },
+      close: {
+        name: "close",
+        label: "Close",
+        from: ["confirmed", "delivered", "invoiced", DOCUMENT_STATUS.POSTED],
+        to: DOCUMENT_STATUS.CLOSED,
+      },
+      cancel: {
+        name: "cancel",
+        label: "Cancel Order",
+        from: [DOCUMENT_STATUS.DRAFT, DOCUMENT_STATUS.PENDING_APPROVAL, DOCUMENT_STATUS.APPROVED, "on_hold", "confirmed"],
+        to: DOCUMENT_STATUS.CANCELLED,
+        effects: cancelSalesOrderEffects,
+      },
+    },
   });
 
   // 5. sales.quote
-  const QUOTE_STATES = ["Draft", "Pending Approval", "Approved", "Sent", "Viewed", "Revised", "Accepted", "Rejected", "Expired"] as const;
   registerDocType({
     type: "sales.quote",
-    model: Quote,
+    model: SalesQuotation,
     statusField: "status",
-    initialState: "Draft",
-    states: QUOTE_STATES,
-    editableFields: ["quote_number", "validity_date", "line_items", "terms_and_conditions", "discount_total", "tax_total", "grand_total"],
-    immutableStates: ["Accepted", "Rejected", "Expired"],
-    getDocNumber: (d) => (d.quote_number ? String(d.quote_number) : undefined),
+    initialState: QUOTE_STATUS.DRAFT,
+    states: SALES_QUOTE_EXTENDED_STATUSES,
+    editableFields: ["quoteNumber", "expiryDate", "lineItems", "terms", "customerNotes", "extraDiscount", "totalAmount", "partyId"],
+    immutableStates: ["converted", QUOTE_STATUS.INVOICED, QUOTE_STATUS.REJECTED, "expired"],
+    getDocNumber: (d) => (d.quoteNumber ? String(d.quoteNumber) : undefined),
+    defaultPeriodCheck: { module: "sales", checkFiscalYear: true, getDate: (d) => d.quoteDate },
+    beforeCreate: beforeCreateSalesQuote,
     transitions: {
-      submit: { name: "submit", label: "Submit for approval", from: ["Draft"], to: "Pending Approval" },
+      submit: { name: "submit", label: "Submit for discount approval", from: [QUOTE_STATUS.DRAFT], to: "pending_approval" },
       approve: {
         name: "approve",
         label: "Approve",
-        from: ["Pending Approval"],
-        to: "Approved",
+        from: ["pending_approval"],
+        to: "approved",
         sod: { notSameActorAs: ["create", "submit"] },
       },
-      send: { name: "send", label: "Send", from: ["Draft", "Approved"], to: "Sent" },
-      mark_viewed: { name: "mark_viewed", label: "Mark viewed", from: ["Sent"], to: "Viewed" },
-      revise: { name: "revise", label: "Revise", from: ["Sent", "Viewed", "Rejected"], to: "Revised" },
-      accept: { name: "accept", label: "Accept", from: ["Sent", "Viewed"], to: "Accepted" },
-      reject: { name: "reject", label: "Reject", from: ["Pending Approval", "Sent", "Viewed"], to: "Rejected", requireReason: true },
-      expire: { name: "expire", label: "Expire", from: ["Draft", "Approved", "Sent", "Viewed"], to: "Expired" },
+      send: { name: "send", label: "Send Quote", from: [QUOTE_STATUS.DRAFT, "approved"], to: QUOTE_STATUS.SENT },
+      accept: { name: "accept", label: "Accept Quote", from: [QUOTE_STATUS.DRAFT, "approved", QUOTE_STATUS.SENT], to: QUOTE_STATUS.ACCEPTED },
+      reject: { name: "reject", label: "Reject Quote", from: ["pending_approval", QUOTE_STATUS.SENT], to: QUOTE_STATUS.REJECTED, requireReason: true },
+      expire: { name: "expire", label: "Expire", from: [QUOTE_STATUS.DRAFT, "approved", QUOTE_STATUS.SENT], to: "expired" },
+      convert: {
+        name: "convert",
+        label: "Convert to Sales Order",
+        from: [QUOTE_STATUS.DRAFT, "approved", QUOTE_STATUS.SENT, QUOTE_STATUS.ACCEPTED],
+        to: "converted",
+        effects: convertSalesQuoteToOrder,
+      },
     },
   });
 
@@ -494,7 +549,7 @@ export function registerCoreDocTypes(): void {
     statusField: "status",
     initialState: SALES_INVOICE_STATUS.DRAFT,
     states: SALES_INVOICE_STATUS_VALUES,
-    editableFields: ["number", "customerId", "invoiceDate", "dueDate", "reference", "placeOfSupply", "lineItems", "notes", "terms"],
+    editableFields: ["number", "customerId", "partyId", "salesOrderId", "invoiceDate", "dueDate", "reference", "placeOfSupply", "exportUnderLut", "lutNumber", "lineItems", "notes", "terms"],
     immutableStates: [SALES_INVOICE_STATUS.PAID, SALES_INVOICE_STATUS.CANCELLED],
     getDocNumber: (d) => (d.number ? String(d.number) : undefined),
     defaultPeriodCheck: { module: "sales", checkFiscalYear: true, getDate: (d) => d.invoiceDate },

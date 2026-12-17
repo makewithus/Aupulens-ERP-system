@@ -23,6 +23,7 @@ import {
   syncQuantSlice,
 } from "@/lib/inventory/valuation";
 import { recordPurchaseReceiptOnPo } from "@/lib/purchase/poEngine";
+import { recordSalesDeliveryOnOrder } from "@/lib/sales/salesEngine";
 
 /**
  * INV-01..INV-05 (Cross-module 06 pp. 2-7): Kernel transfer lifecycle, availability reservations,
@@ -699,6 +700,18 @@ export async function validateTransferEffects(ctx: TransitionContext): Promise<R
       partyId: doc.partyId,
       source: doc.source as { type?: string; id?: unknown } | undefined,
       doneAt,
+    },
+    updatedTransferLines,
+    session,
+  );
+
+  // SAL-02: update linked SaleOrder qtyDelivered & status inside this same transaction
+  await recordSalesDeliveryOnOrder(
+    tenantId,
+    {
+      _id: doc._id,
+      operation: String(doc.operation),
+      source: doc.source as { type?: string; id?: unknown } | undefined,
     },
     updatedTransferLines,
     session,

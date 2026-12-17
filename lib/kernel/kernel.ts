@@ -182,7 +182,7 @@ export async function createDocument(input: CreateDocumentInput) {
   await ensureKernelReady();
 
   const prepared = def.beforeCreate
-    ? await def.beforeCreate({ ...input.data }, { tenantId, actor, session: null })
+    ? await def.beforeCreate({ ...input.data }, { tenantId, actor, session: input.session ?? null })
     : { ...input.data };
 
   const blockedStates = getBlockedStateFields(def);
@@ -476,13 +476,18 @@ export async function transition(input: TransitionDocumentInput) {
 
     // 5. Domain effects inside same transaction.
     const rawExtra = await tDef.effects?.(ctx);
-    const extraSet: Record<string, unknown> = rawExtra && typeof rawExtra === "object" ? rawExtra : {};
+    const extraSet: Record<string, unknown> = rawExtra && typeof rawExtra === "object" ? { ...rawExtra } : {};
+    let targetState = tDef.to;
+    if (typeof extraSet.__toState === "string" && extraSet.__toState) {
+      targetState = extraSet.__toState;
+      delete extraSet.__toState;
+    }
 
     // 6. Conditional CAS state write (`fromState` prevents concurrent double transition -> 409).
     const updatedDoc = await def.model
       .findOneAndUpdate(
         { _id: oid, tenantId, [def.statusField]: fromState },
-        { $set: { ...extraSet, [def.statusField]: tDef.to } },
+        { $set: { ...extraSet, [def.statusField]: targetState } },
         { new: true, runValidators: true, session },
       )
       .lean<Record<string, any>>();
@@ -511,7 +516,7 @@ export async function transition(input: TransitionDocumentInput) {
           action,
           documentId: String(oid),
           ...(docNumber ? { documentNumber: docNumber } : {}),
-          status: tDef.to,
+          status: targetState,
           previousStatus: fromState,
           occurredAt: nowIso,
         },
@@ -521,7 +526,7 @@ export async function transition(input: TransitionDocumentInput) {
     }
 
     if (tDef.outboxEvent) {
-      const updatedCtx: TransitionContext = { ...ctx, doc: updatedDoc };
+      const updatedCtx: TransitionContext = { ...ctx, toState: targetState, doc: updatedDoc };
       const suffix = tDef.outboxEvent.idempotencySuffix
         ? tDef.outboxEvent.idempotencySuffix(updatedCtx)
         : `${oid}:${action}:${idempotencyKey}`;
@@ -546,7 +551,7 @@ export async function transition(input: TransitionDocumentInput) {
           ...(docNumber ? { docNumber } : {}),
           action,
           fromState,
-          toState: tDef.to,
+          toState: targetState,
           actor: { kind: actor.kind, id: actor.id, ...(actor.name ? { name: actor.name } : {}) },
           ...(approvedBy ? { approvedBy: { kind: approvedBy.kind, id: approvedBy.id, ...(approvedBy.name ? { name: approvedBy.name } : {}) } } : {}),
           ...(proposalId ? { proposalId } : {}),

@@ -18,10 +18,23 @@ import {
   type SalesOrderInvoicingStatus,
 } from "@/lib/constants/statuses";
 
+export const SALES_ORDER_KERNEL_STATES = [
+  ...DOCUMENT_STATUS_VALUES,
+  "confirmed",
+  "on_hold",
+  "partially_delivered",
+  "delivered",
+  "invoiced",
+] as const;
+export type SalesOrderKernelState = (typeof SALES_ORDER_KERNEL_STATES)[number];
+
 export interface ISaleOrderLine {
+  _id?: mongoose.Types.ObjectId;
   productId?: mongoose.Types.ObjectId;
   name: string;
   productQty: number;
+  qtyDelivered?: number;
+  qtyInvoiced?: number;
   priceUnit: number;
   taxIds: any[];
   discount: number;
@@ -29,6 +42,9 @@ export interface ISaleOrderLine {
   taxRate?: number;
   hsn?: string;
   gstTreatment?: string;
+  warehouseId?: mongoose.Types.ObjectId;
+  projectId?: mongoose.Types.ObjectId;
+  dims?: Record<string, string>;
   taxReference?: {
     sourceId?: string;
     effectiveDate?: string;
@@ -40,9 +56,28 @@ export interface ISaleOrderLine {
 export interface ISaleOrder extends mongoose.Document {
   invoiceConversionStartedAt?: Date;
   tenantId?: any; // Changed to any for Mixed type support
+  partyId?: mongoose.Types.ObjectId;
+  customerPoRef?: string;
+  billToAddressId?: mongoose.Types.ObjectId;
+  shipToAddressId?: mongoose.Types.ObjectId;
+  placeOfSupply?: string;
+  registrationId?: mongoose.Types.ObjectId;
+  invoicePolicy?: "ordered" | "delivered";
+  deliveryTransferIds?: mongoose.Types.ObjectId[];
+  credit?: {
+    checkedAt?: Date;
+    result?: "pass" | "hold";
+    reason?: string;
+    limitMinor?: number;
+    openArMinor?: number;
+    overdueMinor?: number;
+    exposureMinor?: number;
+    overrideBy?: { kind: string; id: string; name?: string };
+    overrideAt?: Date;
+  };
   header: {
     name: string;
-    partnerId: mongoose.Types.ObjectId;
+    partnerId?: mongoose.Types.ObjectId;
     validityDate?: Date;
     dateOrder: Date;
     pricelistId?: any;
@@ -66,7 +101,7 @@ export interface ISaleOrder extends mongoose.Document {
     amountTax: number;
     amountTotal: number;
   };
-  status: DocumentStatus;
+  status: SalesOrderKernelState;
   q2cStatus: Q2CStatus;
   discountApproval?: {
     required: boolean;
@@ -133,12 +168,34 @@ const SaleOrderSchema = new Schema<ISaleOrder>(
   {
     invoiceConversionStartedAt: Date,
     tenantId: { type: Schema.Types.Mixed, index: true },
+    partyId: { type: Schema.Types.ObjectId, ref: "Party", index: true },
+    customerPoRef: { type: String },
+    billToAddressId: { type: Schema.Types.ObjectId },
+    shipToAddressId: { type: Schema.Types.ObjectId },
+    placeOfSupply: { type: String },
+    registrationId: { type: Schema.Types.ObjectId },
+    invoicePolicy: { type: String, enum: ["ordered", "delivered"], default: "delivered" },
+    deliveryTransferIds: [{ type: Schema.Types.ObjectId, ref: "InventoryTransfer" }],
+    credit: {
+      checkedAt: Date,
+      result: { type: String, enum: ["pass", "hold"] },
+      reason: String,
+      limitMinor: Number,
+      openArMinor: Number,
+      overdueMinor: Number,
+      exposureMinor: Number,
+      overrideBy: {
+        kind: String,
+        id: String,
+        name: String,
+      },
+      overrideAt: Date,
+    },
     header: {
       name: { type: String, required: true },
       partnerId: {
         type: Schema.Types.ObjectId,
         ref: "Customer",
-        required: true,
       },
       validityDate: { type: Date },
       dateOrder: { type: Date, default: Date.now },
@@ -159,6 +216,8 @@ const SaleOrderSchema = new Schema<ISaleOrder>(
         },
         name: { type: String, required: true },
         productQty: { type: Number, default: 1 },
+        qtyDelivered: { type: Number, default: 0 },
+        qtyInvoiced: { type: Number, default: 0 },
         priceUnit: { type: Number, required: true },
         taxIds: [{ type: Schema.Types.Mixed }],
         discount: { type: Number, default: 0 },
@@ -166,6 +225,9 @@ const SaleOrderSchema = new Schema<ISaleOrder>(
         taxRate: { type: Number, default: 0 },
         hsn: { type: String },
         gstTreatment: { type: String },
+        warehouseId: { type: Schema.Types.ObjectId, ref: "Warehouse" },
+        projectId: { type: Schema.Types.ObjectId, ref: "Project" },
+        dims: { type: Schema.Types.Mixed },
         taxReference: {
           sourceId: { type: String },
           effectiveDate: { type: String },
@@ -193,7 +255,7 @@ const SaleOrderSchema = new Schema<ISaleOrder>(
     },
     status: {
       type: String,
-      enum: DOCUMENT_STATUS_VALUES,
+      enum: SALES_ORDER_KERNEL_STATES,
       default: DOCUMENT_STATUS.DRAFT,
     },
     // A real SaleOrder document existing at all already means "a sales

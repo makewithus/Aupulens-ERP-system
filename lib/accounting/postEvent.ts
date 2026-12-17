@@ -259,6 +259,14 @@ const inventoryValidatedPayload = z.object({
   lines: z.array(inventoryLinePayload).min(1),
 }).passthrough();
 
+const revenueRecognisedPayload = z.object({
+  docNumber: z.string().min(1).optional(),
+  partnerId: z.string().min(1),
+  amount: z.number().finite().positive(),
+  periodLabel: z.string().optional(),
+  scheduleId: z.string().optional(),
+}).passthrough();
+
 const PAYLOAD_SCHEMAS = new Map<string, z.ZodType>();
 export function registerLedgerPayloadSchema(eventType: string, version: number, schema: z.ZodType): void {
   PAYLOAD_SCHEMAS.set(`${eventType}@${version}`, schema);
@@ -266,6 +274,7 @@ export function registerLedgerPayloadSchema(eventType: string, version: number, 
 registerLedgerPayloadSchema("purchase.bill.approved", 1, billApprovedPayload);
 registerLedgerPayloadSchema("purchase.return.validated", 1, billApprovedPayload);
 registerLedgerPayloadSchema("sales.invoice.issued", 1, invoiceIssuedPayload);
+registerLedgerPayloadSchema("sales.revenue.recognised", 1, revenueRecognisedPayload);
 registerLedgerPayloadSchema("sales.payment.received", 1, paymentEventPayload);
 registerLedgerPayloadSchema("purchase.bill.paid", 1, paymentEventPayload);
 registerLedgerPayloadSchema("journal.manual.posted", 1, manualJournalPayload);
@@ -444,12 +453,33 @@ function checkTaxRules(payload: Record<string, unknown>): PostErrorItem[] {
   const errors: PostErrorItem[] = [];
   const taxes = Array.isArray(payload.taxes) ? (payload.taxes as Array<Record<string, unknown>>) : [];
 
-  const supplierCode = gstinStateCode(payload.supplierGstin);
+  if (payload.exportUnderLut === true) {
+    if (payload.lutValidTo) {
+      const lutDate = new Date(String(payload.lutValidTo));
+      if (!Number.isNaN(lutDate.getTime()) && lutDate.getTime() < Date.now()) {
+        errors.push({ code: "TAX_MISMATCH", detail: "Export LUT has expired.", at: "payload.lutValidTo" });
+      }
+    }
+    const nonZero = taxes.filter((t) => Number(t.amount ?? 0) > 0);
+    if (nonZero.length > 0) {
+      errors.push({ code: "TAX_MISMATCH", detail: "Export/SEZ under LUT is zero-rated and cannot charge GST.", at: "payload.taxes" });
+    }
+    return errors;
+  }
+
+  const counterpartyCode = gstinStateCode(payload.customerGstin ?? payload.supplierGstin);
   const companyCode = gstinStateCode(payload.companyGstin);
   let intraState: boolean | null = null;
 
-  if (supplierCode && companyCode) {
-    intraState = supplierCode === companyCode;
+  if (counterpartyCode && companyCode) {
+    intraState = counterpartyCode === companyCode;
+    const posNorm =
+      typeof payload.placeOfSupply === "string" && payload.placeOfSupply.trim()
+        ? normalizeIndianState(payload.placeOfSupply)
+        : null;
+    if (posNorm && !INDIAN_STATE_SET.has(posNorm)) {
+      errors.push({ code: "TAX_MISMATCH", detail: "Invalid placeOfSupply for GST split.", at: "payload.placeOfSupply" });
+    }
   } else if (typeof payload.supplierState === "string" && typeof payload.placeOfSupply === "string" && payload.supplierState.trim() && payload.placeOfSupply.trim()) {
     const s = normalizeIndianState(payload.supplierState);
     const p = normalizeIndianState(payload.placeOfSupply);

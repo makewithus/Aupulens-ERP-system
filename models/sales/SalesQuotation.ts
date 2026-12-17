@@ -1,7 +1,17 @@
 import mongoose, { Schema, Document, Model } from "mongoose";
 import { QUOTE_STATUS_VALUES, QUOTE_STATUS, type QuoteStatus } from "@/lib/constants/statuses";
 
+export const SALES_QUOTE_EXTENDED_STATUSES = [
+  ...QUOTE_STATUS_VALUES,
+  "pending_approval",
+  "approved",
+  "expired",
+  "converted",
+] as const;
+export type SalesQuoteExtendedStatus = (typeof SALES_QUOTE_EXTENDED_STATUSES)[number];
+
 export interface IQuoteLineItem {
+  _id?: mongoose.Types.ObjectId;
   itemId?: mongoose.Types.ObjectId;
   name: string;
   description?: string;
@@ -13,6 +23,7 @@ export interface IQuoteLineItem {
   taxRate: number;
   hsn?: string;
   gstTreatment?: string;
+  promisedDate?: Date;
   taxReference?: {
     sourceId?: string;
     effectiveDate?: string;
@@ -25,7 +36,16 @@ export interface ISalesQuotation extends Document {
   sourceAiProposalId?: mongoose.Types.ObjectId;
   tenantId: string;
   quoteNumber: string;
-  customerId: mongoose.Types.ObjectId;
+  customerId?: mongoose.Types.ObjectId;
+  partyId?: mongoose.Types.ObjectId;
+  opportunityId?: mongoose.Types.ObjectId;
+  crmQuoteId?: mongoose.Types.ObjectId;
+  priceListId?: mongoose.Types.ObjectId;
+  currency?: string;
+  version?: number;
+  approvals?: {
+    discount?: mongoose.Types.ObjectId;
+  };
   reference?: string;
   quoteDate: Date;
   expiryDate?: Date;
@@ -53,7 +73,7 @@ export interface ISalesQuotation extends Document {
   attachments: { name: string; url: string }[];
   templateKey: string;
 
-  status: QuoteStatus;
+  status: SalesQuoteExtendedStatus;
   convertedInvoiceId?: mongoose.Types.ObjectId;
   // Q2C pipeline: the sales order this quote became (or was generated from),
   // and any pipeline-only stage (discount approval / cancelled) the quote's
@@ -75,7 +95,16 @@ const SalesQuotationSchema = new Schema<ISalesQuotation>(
     sourceAiProposalId: { type: Schema.Types.ObjectId },
     tenantId: { type: String, required: true },
     quoteNumber: { type: String, required: true },
-    customerId: { type: Schema.Types.ObjectId, ref: "Customer", required: true },
+    customerId: { type: Schema.Types.ObjectId, ref: "Customer" },
+    partyId: { type: Schema.Types.ObjectId, ref: "Party", index: true },
+    opportunityId: { type: Schema.Types.ObjectId, ref: "CrmOpportunity", index: true },
+    crmQuoteId: { type: Schema.Types.ObjectId, index: true },
+    priceListId: { type: Schema.Types.ObjectId },
+    currency: { type: String, default: "INR" },
+    version: { type: Number, default: 1 },
+    approvals: {
+      discount: { type: Schema.Types.ObjectId, ref: "PlatformApprovalRequest" },
+    },
     reference: { type: String },
     quoteDate: { type: Date, default: Date.now },
     expiryDate: { type: Date },
@@ -96,6 +125,7 @@ const SalesQuotationSchema = new Schema<ISalesQuotation>(
         taxRate: { type: Number, default: 0 },
         hsn: { type: String },
         gstTreatment: { type: String },
+        promisedDate: { type: Date },
         taxReference: {
           sourceId: { type: String },
           effectiveDate: { type: String },
@@ -128,7 +158,7 @@ const SalesQuotationSchema = new Schema<ISalesQuotation>(
     ],
     templateKey: { type: String, default: "spreadsheet" },
 
-    status: { type: String, enum: QUOTE_STATUS_VALUES, default: QUOTE_STATUS.DRAFT },
+    status: { type: String, enum: SALES_QUOTE_EXTENDED_STATUSES, default: QUOTE_STATUS.DRAFT },
     convertedInvoiceId: { type: Schema.Types.ObjectId, ref: "SalesInvoice" },
     saleOrderId: { type: Schema.Types.ObjectId, ref: "SaleOrder" },
     pipelineStage: { type: String },
