@@ -175,7 +175,7 @@ const DEFS: Record<AccountClassId, Def> = {
     ...base, ...real("DEBIT"), label: "Bank", element: "ASSET", defaultTerm: "CURRENT", codeBlocks: ["11"], controlRole: "BANK",
     // A credit balance is shown under Current liabilities › Borrowings (overdraft) at the reporting date.
     statementLines: div2("BS › Current assets › Cash and cash equivalents"), cashFlow: "CASH",
-    postedBy: ["banking", "sales", "purchase", "payroll", "expenses", "manual"], balanceFloor: "OVERDRAFT_LIMIT",
+    postedBy: ["banking", "sales", "purchase", "payroll", "expenses", "tax", "manual"], balanceFloor: "OVERDRAFT_LIMIT",
     softRules: ["S-07"], yearEnd: "CARRY_FORWARD",
   },
   trade_receivable: {
@@ -262,7 +262,7 @@ const DEFS: Record<AccountClassId, Def> = {
   deposit: {
     ...base, ...personal("DEBIT"), label: "Deposits", element: "ASSET", defaultTerm: "SPLIT_BY_MATURITY", codeBlocks: ["12", "11"],
     statementLines: div2("BS › Non-current assets › Other non-current financial assets"), cashFlow: "INVESTING",
-    postedBy: ["purchase", "banking", "manual"], yearEnd: "CARRY_FORWARD",
+    postedBy: ["purchase", "banking", "tax", "manual"], yearEnd: "CARRY_FORWARD",
   },
   loan_given: {
     ...base, ...personal("DEBIT"), label: "Loans given", element: "ASSET", defaultTerm: "SPLIT_BY_MATURITY", codeBlocks: ["12", "11"],
@@ -328,7 +328,7 @@ const DEFS: Record<AccountClassId, Def> = {
   provision: {
     ...base, ...personal("CREDIT"), label: "Provisions", element: "LIABILITY", defaultTerm: "SPLIT_BY_MATURITY",
     codeBlocks: ["21", "22"], statementLines: div2("BS › Provisions (short-term or long-term by term)"),
-    cashFlow: "OPERATING_NONCASH", postedBy: ["period_close", "payroll"], manualPosting: "BLOCKED", yearEnd: "CARRY_FORWARD",
+    cashFlow: "OPERATING_NONCASH", postedBy: ["period_close", "payroll", "tax"], manualPosting: "BLOCKED", yearEnd: "CARRY_FORWARD",
   },
   borrowing: {
     ...base, ...personal("CREDIT"), label: "Borrowings", element: "LIABILITY", defaultTerm: "SPLIT_BY_MATURITY",

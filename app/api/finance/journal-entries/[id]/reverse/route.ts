@@ -5,7 +5,8 @@ import dbConnect from "@/lib/db";
 import JournalEntry from "@/models/finance/JournalEntry";
 import { DOCUMENT_STATUS, TRANSACTION_LOCK_MODULE } from "@/lib/constants/statuses";
 import { assertTransactionNotLocked, TransactionLockError } from "@/lib/accounting/transactionLock";
-import { reverseJournal } from "@/lib/accounting/posting";
+import { reverseJournal, PostingRuleError } from "@/lib/accounting/posting";
+import { FiscalYearClosedError } from "@/lib/accounting/fiscalYearLock";
 import { runFinancialTransaction } from "@/lib/accounting/financialTransaction";
 import mongoose from "mongoose";
 
@@ -94,6 +95,9 @@ export async function POST(
       reversalEntry,
     });
   } catch (error: any) {
+    if (error instanceof FiscalYearClosedError) return NextResponse.json(error.body, { status: error.status });
+    if (error instanceof PostingRuleError) return NextResponse.json(error.body, { status: error.status });
+    if (error instanceof TransactionLockError) return NextResponse.json({ error: error.message }, { status: 403 });
     console.error("Error reversing journal entry:", error);
     return NextResponse.json({ error: error.message }, { status: 500 });
   }

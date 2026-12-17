@@ -3,6 +3,7 @@ import JournalEntry from "@/models/finance/JournalEntry";
 import { getNextSequenceAtLeast } from "@/lib/sales/invoiceNumbering";
 import { runFinancialTransaction, supportsTransactions } from "@/lib/accounting/financialTransaction";
 import { ensureLedgerStoreReady, fiscalYearLabel, rebuildLedgerStore, syncLedgerStoreOnPost } from "@/lib/accounting/ledgerStore";
+import { resolveDocumentDimensions } from "@/lib/org/dimensions";
 import { escapeRegex } from "@/lib/utils/regex";
 import { assertFiscalYearsOpen } from "@/lib/accounting/fiscalYearLock";
 import {
@@ -185,6 +186,7 @@ function toGuardDraft(
       debitMinor: toMinor(l.debit),
       creditMinor: toMinor(l.credit),
       partyId: l.partnerId ? String(l.partnerId?._id ?? l.partnerId) : null,
+      ...(l.dimensions && Object.keys(l.dimensions).length ? { dimensions: l.dimensions } : {}),
     })),
   };
 }
@@ -229,12 +231,42 @@ export function sanitizeLineIds(lines: any[] = []) {
     });
 }
 
+const DIM_ALIAS_TO_LINE_KEY: Record<string, string> = {
+  branch: "branchId",
+  branchId: "branchId",
+  department: "departmentId",
+  departmentId: "departmentId",
+  costCentre: "costCenterId",
+  costCenterId: "costCenterId",
+  project: "projectId",
+  projectId: "projectId",
+  warehouse: "warehouseId",
+  warehouseId: "warehouseId",
+  location: "locationId",
+  locationId: "locationId",
+  segment: "segment",
+};
+
+export function normalizeLineDimensions(raw: unknown): Record<string, string> | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    const mapped = DIM_ALIAS_TO_LINE_KEY[k];
+    if (!mapped || v === undefined || v === null) continue;
+    const str = String(v).trim();
+    if (str) out[mapped] = str;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
 export function normalizeLine(line: any) {
   const debit = roundCurrency(Number(line.debit) || 0);
   const credit = roundCurrency(Number(line.credit) || 0);
+  const dimensions = normalizeLineDimensions(line.dimensions);
 
   return {
     ...line,
+    ...(dimensions ? { dimensions } : {}),
     debit,
     credit,
   };
@@ -451,6 +483,27 @@ export async function createJournalEntry(
       header: { ...basePayload.header },
     };
 
+    // F18: fill missing line dimensions via active tenant DimensionRules when configured (mock-safe).
+    if (mongoose.models?.DimensionRule && Array.isArray(payload.lineIds) && payload.lineIds.length > 0) {
+      const hasRules = await mongoose.models.DimensionRule.exists({ tenantId: input.tenantId, active: true })
+        .session(session)
+        .catch(() => null);
+      if (hasRules) {
+        const resolved = await resolveDocumentDimensions({
+          tenantId: input.tenantId,
+          eventType: `journal.${origin}`,
+          doc: { origin, voucherType: input.voucherType, header: payload.header },
+        }).catch(() => null);
+        const mappedDefaults = normalizeLineDimensions(resolved?.dims);
+        if (mappedDefaults) {
+          payload.lineIds = payload.lineIds.map((l: any) => ({
+            ...l,
+            dimensions: { ...mappedDefaults, ...(l.dimensions ?? {}) },
+          }));
+        }
+      }
+    }
+
     // ACC-05: every journal goes through the posting guard, inside the active transaction.
     const willActuallyPost = basePayload.status === DOCUMENT_STATUS.POSTED;
     const agentInitiated = Boolean(
@@ -565,6 +618,19 @@ export async function updateJournalEntry(
       delete patch.approvalRequired;
       if (patch.header?.ref !== undefined) patch.header = { ...patch.header, ref: existing.header.ref };
       if (patch["header.ref"] !== undefined) patch["header.ref"] = existing.header.ref;
+    }
+    // F21: editing lines/header after another user approved invalidates that prior approval.
+    if (
+      existing.approvalDetails?.approvedAt &&
+      (patch.lineIds !== undefined || patch.header !== undefined || patch["header.date"] !== undefined) &&
+      !patch.approvalDetails?.approvedAt
+    ) {
+      patch.approvalDetails = {};
+      patch.validatedAt = null;
+      patch.validatedBy = null;
+      if (patch.voucherStatus === undefined && existing.voucherStatus === VOUCHER_STATUS.APPROVED) {
+        patch.voucherStatus = VOUCHER_STATUS.DRAFT;
+      }
     }
     const next = {
       status: patch.status ?? existing.status,

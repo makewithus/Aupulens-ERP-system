@@ -65,3 +65,7 @@ import "@/models/ai/CommandRun";
 import "@/models/ai/ResolverAlias";
 import "@/models/security/TenantSecuritySettings";
 import "@/models/security/PrivacyRequest";
+import "@/models/finance/StatementLayout";
+import "@/models/finance/PaymentRun";
+import "@/models/finance/AllocationSchedule";
+import "@/models/finance/TaxCase";

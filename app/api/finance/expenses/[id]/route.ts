@@ -10,7 +10,8 @@ import Account from "@/models/finance/Account";
 import { DOCUMENT_STATUS, VOUCHER_TYPE, TRANSACTION_LOCK_MODULE } from "@/lib/constants/statuses";
 import { assertTransactionNotLocked, TransactionLockError } from "@/lib/accounting/transactionLock";
 import { AccountRoleError, getRoleAccount } from "@/lib/accounting/accountRoles";
-import { createPostedJournalEntry } from "@/lib/accounting/posting";
+import { createPostedJournalEntry, PostingRuleError } from "@/lib/accounting/posting";
+import { FiscalYearClosedError } from "@/lib/accounting/fiscalYearLock";
 
 export async function GET(
   req: NextRequest,
@@ -44,6 +45,9 @@ export async function GET(
     if (error instanceof AccountRoleError) {
       return NextResponse.json({ error: error.message, code: error.code, role: error.role }, { status: error.status });
     }
+    if (error instanceof FiscalYearClosedError) return NextResponse.json(error.body, { status: error.status });
+    if (error instanceof PostingRuleError) return NextResponse.json(error.body, { status: error.status });
+    if (error instanceof TransactionLockError) return NextResponse.json({ error: error.message }, { status: 403 });
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
 }
@@ -186,6 +190,9 @@ export async function PATCH(
     if (error instanceof AccountRoleError) {
       return NextResponse.json({ error: error.message, code: error.code, role: error.role }, { status: error.status });
     }
+    if (error instanceof FiscalYearClosedError) return NextResponse.json(error.body, { status: error.status });
+    if (error instanceof PostingRuleError) return NextResponse.json(error.body, { status: error.status });
+    if (error instanceof TransactionLockError) return NextResponse.json({ error: error.message }, { status: 403 });
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
 }
@@ -218,6 +225,9 @@ export async function DELETE(
     if (error instanceof AccountRoleError) {
       return NextResponse.json({ error: error.message, code: error.code, role: error.role }, { status: error.status });
     }
+    if (error instanceof FiscalYearClosedError) return NextResponse.json(error.body, { status: error.status });
+    if (error instanceof PostingRuleError) return NextResponse.json(error.body, { status: error.status });
+    if (error instanceof TransactionLockError) return NextResponse.json({ error: error.message }, { status: 403 });
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
 }

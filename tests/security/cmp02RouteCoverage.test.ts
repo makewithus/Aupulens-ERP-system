@@ -59,6 +59,10 @@ const STRICT_WRAPPER_REQUIRED = [
   "app/api/security/mfa/route.ts",
   "app/api/privacy/requests/route.ts",
   "app/api/trust/route.ts",
+  "app/api/v1/statement-layouts/route.ts",
+  "app/api/finance/payment-runs/route.ts",
+  "app/api/finance/allocations/route.ts",
+  "app/api/finance/tax-cases/route.ts",
 ];
 
 const STATIC_TEMPLATE_ROUTES = new Set([

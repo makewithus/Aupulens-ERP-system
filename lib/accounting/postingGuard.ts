@@ -75,6 +75,8 @@ export interface GuardAccount {
   isPosting: boolean;
   overdraftLimitMinor: number;
   balanceMinor: number; // posted debit minus credit before this journal
+  requiredDimensions?: string[];
+  blockedDimensions?: string[];
 }
 
 export interface GuardFacts {
@@ -318,10 +320,16 @@ export function evaluateJournal(draft: JournalDraft, facts: GuardFacts): GuardRe
         });
       }
     }
-    // H-07: required dimensions present.
-    for (const dim of facts.requiredDimensions) {
+    // H-07: required/blocked dimensions present (tenant global + per-account FIN-E08 rules).
+    const requiredDims = new Set([...facts.requiredDimensions, ...(account.requiredDimensions ?? [])]);
+    for (const dim of requiredDims) {
       if (!l.dimensions?.[dim]) {
         hard.push({ rule: "H-07", line: at(i), accountId: account.id, message: `This line needs a ${dim}.`, fix: `Pick the ${dim}.` });
+      }
+    }
+    for (const dim of account.blockedDimensions ?? []) {
+      if (l.dimensions?.[dim]) {
+        hard.push({ rule: "H-07", line: at(i), accountId: account.id, message: `${account.name} blocks the ${dim} dimension.`, fix: `Remove the ${dim} dimension from this line.` });
       }
     }
     // S-04: large cash movement.
@@ -436,7 +444,7 @@ export async function loadGuardFacts(draft: JournalDraft, ctx: GuardContext): Pr
 
   // Sequential on purpose: never run operations in parallel on one transaction session (C-40).
   const accounts = await Account.find({ _id: { $in: objectIds }, tenantId }, null, { session })
-    .select("accountName name accountClass status isActive isPosting overdraftLimitMinor")
+    .select("accountName name accountClass status isActive isPosting overdraftLimitMinor dimensionPolicy")
     .lean<Array<Record<string, any>>>();
   // shortcut: sums posted lines per account on every call; switch to ledger_balances when ACC-10 lands.
   const balances = await JournalEntry.aggregate<{ _id: mongoose.Types.ObjectId; net: number }>([
@@ -493,6 +501,8 @@ export async function loadGuardFacts(draft: JournalDraft, ctx: GuardContext): Pr
         isPosting: a.isPosting !== false && a.accountClass !== "group",
         overdraftLimitMinor: a.overdraftLimitMinor ?? 0,
         balanceMinor: balanceById.get(String(a._id)) ?? 0,
+        ...(a.dimensionPolicy?.required?.length ? { requiredDimensions: a.dimensionPolicy.required } : {}),
+        ...(a.dimensionPolicy?.blocked?.length ? { blockedDimensions: a.dimensionPolicy.blocked } : {}),
       },
     ]),
   );

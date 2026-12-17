@@ -60,6 +60,8 @@ export interface IAccount extends Document {
   isSystem?: boolean;
   /** §67.2: where the account came from (seed, user, agent, migration...). */
   provenance?: { source: string; confidence?: number; reason?: string };
+  /** §67.17 FIN-E08: optional per-account required or blocked ledger dimensions. */
+  dimensionPolicy?: { required?: string[]; blocked?: string[] };
 
   createdBy?: mongoose.Types.ObjectId;
   createdAt: Date;
@@ -154,6 +156,10 @@ const AccountSchema: Schema<IAccount> = new Schema(
     isSystem: { type: Boolean },
     provenance: {
       type: new Schema({ source: { type: String, required: true }, confidence: Number, reason: String }, { _id: false }),
+      default: undefined,
+    },
+    dimensionPolicy: {
+      type: new Schema({ required: { type: [String], default: [] }, blocked: { type: [String], default: [] } }, { _id: false }),
       default: undefined,
     },
 
