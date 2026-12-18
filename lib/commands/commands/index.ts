@@ -1,5 +1,6 @@
 import { registerAdminCommands } from "./admin";
 import { registerAskCommands } from "./ask";
+import { registerCrossModuleCommands } from "./crossModule";
 import { registerFinanceCommands } from "./finance";
 
 let registered = false;
@@ -9,6 +10,7 @@ export function ensureLaunchCommandsRegistered(): void {
   registerFinanceCommands();
   registerAskCommands();
   registerAdminCommands();
+  registerCrossModuleCommands();
   registered = true;
 }
 

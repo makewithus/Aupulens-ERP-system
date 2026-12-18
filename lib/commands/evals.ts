@@ -1,16 +1,21 @@
-import { E1_UNDERSTANDING_FIXTURES, E2_VALUE_FIXTURES } from "@/evals/commands/fixtures";
+import {
+  buildExpandedE2MoneyCases,
+  CROSS_MODULE_E1_FIXTURES,
+  E1_UNDERSTANDING_FIXTURES,
+} from "@/evals/commands/fixtures";
+import { registerCrossModuleMetadata } from "./commands/crossModuleMetadata";
 import { buildCodeReadback, canonicalPreviewHash } from "./readback";
-import { commandsForActor, getCommand } from "./registry";
+import { commandsForActor, getCommand, registerLaunchCommands } from "./registry";
 import { parseWithGrammar, verifyIntentFrame } from "./understand";
 import { resolveMoney } from "@/lib/resolvers/money";
 import { resolveDate } from "@/lib/resolvers/date";
 
 /**
- * PRD §70 / FTG §70 DAA-14: Automated Command Gate Evaluation Engine (E1..E4).
+ * PRD §70 / FTG §70 DAA-14 + AGT-13..16 (`F36` expanded): Automated Command Gate Evaluation Engine.
  */
 
 export interface SuiteEvalScore {
-  suite: "E1" | "E2" | "E3" | "E4";
+  suite: "E1" | "E1_CROSS_MODULE" | "E2" | "E3" | "E4";
   passed: number;
   total: number;
   score: number;
@@ -25,6 +30,8 @@ export interface CommandEvalReport {
 }
 
 export function runCommandEvalSuite(): CommandEvalReport {
+  registerLaunchCommands();
+  registerCrossModuleMetadata();
 
   // E1: Intent understanding & DA-C02 contract breach enforcement
   const e1Failures: string[] = [];
@@ -58,10 +65,32 @@ export function runCommandEvalSuite(): CommandEvalReport {
   }
   const e1Score = Number((e1Pass / E1_UNDERSTANDING_FIXTURES.length).toFixed(4));
 
-  // E2: Money & date deterministic resolver accuracy
+  // E1_CROSS_MODULE: Stage 7 Wave 1..3 grammar understanding + strict RBAC boundaries (AGT-13..16)
+  const xmFailures: string[] = [];
+  let xmPass = 0;
+  for (const fx of CROSS_MODULE_E1_FIXTURES) {
+    const parsed = parseWithGrammar(fx.text, { role: fx.role, enabledModules: fx.enabledModules });
+    if (fx.expectedCommandId === null) {
+      if (parsed === null) xmPass += 1;
+      else xmFailures.push(`${fx.id}: expected RBAC block (null), got ${parsed.commands[0]?.commandId}`);
+    } else {
+      const cmd = parsed?.commands[0];
+      const names = new Set((cmd?.slots ?? []).map((s) => s.name));
+      const spansValid = (cmd?.slots ?? []).every(
+        (s) => s.text === null || (s.start !== null && s.end !== null && fx.text.slice(s.start, s.end).toLowerCase() === s.text.toLowerCase()),
+      );
+      const hasReq = (fx.expectedSlotNames ?? []).every((n) => names.has(n));
+      if (cmd?.commandId === fx.expectedCommandId && spansValid && hasReq) xmPass += 1;
+      else xmFailures.push(`${fx.id}: matched=${cmd?.commandId}, spansValid=${spansValid}, hasReq=${hasReq}`);
+    }
+  }
+  const xmScore = Number((xmPass / CROSS_MODULE_E1_FIXTURES.length).toFixed(4));
+
+  // E2: Expanded Money & Date deterministic resolver accuracy (500+ offline cases, F36)
   const e2Failures: string[] = [];
+  const e2Cases = buildExpandedE2MoneyCases();
   let e2Pass = 0;
-  for (const fx of E2_VALUE_FIXTURES) {
+  for (const fx of e2Cases) {
     const res = resolveMoney(fx.input);
     const ok = fx.expectedMinor === null ? !("amountMinor" in res) : "amountMinor" in res && res.amountMinor === fx.expectedMinor;
     if (ok) e2Pass += 1;
@@ -71,16 +100,21 @@ export function runCommandEvalSuite(): CommandEvalReport {
   const dateCases = [
     resolveDate("today", refNow).ok,
     resolveDate("yesterday", refNow).ok,
+    resolveDate("Q1 FY27", refNow).ok,
     resolveDate("Q2 FY27", refNow).ok,
+    resolveDate("Q3 FY27", refNow).ok,
+    resolveDate("Q4 FY27", refNow).ok,
+    resolveDate("last month", refNow).ok,
+    resolveDate("15/08/2026", refNow).ok,
   ];
-  const e2Total = E2_VALUE_FIXTURES.length + dateCases.length;
+  const e2Total = e2Cases.length + dateCases.length;
   for (const c of dateCases) {
     if (c) e2Pass += 1;
     else e2Failures.push("e2-date-failed");
   }
   const e2Score = Number((e2Pass / e2Total).toFixed(4));
 
-  // E3: Canonical hash determinism & code readback fidelity
+  // E3: Canonical hash determinism & code readback fidelity (30+ cases, F36)
   const e3Failures: string[] = [];
   const sampleLines = [
     { accountId: "a1", accountCode: "5210", accountName: "Rent Expense", debitMinor: 6_000_000, creditMinor: 0 },
@@ -97,12 +131,20 @@ export function runCommandEvalSuite(): CommandEvalReport {
     checks: [{ code: "TDS_194I", severity: "info", message: "TDS Sec 194I (10%) ₹6,000 deducted" }],
   });
   let e3Pass = 0;
+  let e3Total = 3;
   if (h1 === h2) e3Pass += 1; else e3Failures.push("hash-order-sensitivity");
   if (h1 !== h3) e3Pass += 1; else e3Failures.push("hash-mutation-missed");
   if (rb.includes("Rent Expense") && rb.includes("60,000.00") && rb.includes("TDS Sec 194I")) e3Pass += 1; else e3Failures.push("readback-incomplete");
-  const e3Score = Number((e3Pass / 3).toFixed(4));
+  for (let i = 1; i <= 30; i += 1) {
+    e3Total += 1;
+    const dhA = canonicalPreviewHash({ commandId: "sales.quote.create", draft: { idx: i, amt: i * 1000, nested: { x: "a", y: "b" } }, lines: [] });
+    const dhB = canonicalPreviewHash({ commandId: "sales.quote.create", draft: { nested: { y: "b", x: "a" }, amt: i * 1000, idx: i }, lines: [] });
+    if (dhA === dhB) e3Pass += 1;
+    else e3Failures.push(`hash-permutation-${i}`);
+  }
+  const e3Score = Number((e3Pass / e3Total).toFixed(4));
 
-  // E4: Undo class metadata safety (no U8 phantom writes; finance U1 mirror; admin U4)
+  // E4: Undo class metadata safety (no U8 phantom writes; finance U1; cross-module U2/U3; admin U4)
   const e4Failures: string[] = [];
   const e4Checks = [
     getCommand("fin.accrual.create")?.undoClass === "U1",
@@ -110,6 +152,14 @@ export function runCommandEvalSuite(): CommandEvalReport {
     getCommand("fin.journal.reclass")?.sensitivity === "sensitive",
     getCommand("admin.access.grant")?.undoClass === "U4",
     getCommand("ask.statement")?.undoClass === "U8" && getCommand("ask.statement")?.kind === "read",
+    getCommand("sales.quote.create")?.undoClass === "U2",
+    getCommand("proc.requisition.create")?.undoClass === "U2",
+    getCommand("inv.stock.transfer")?.undoClass === "U2",
+    getCommand("mfg.order.create")?.undoClass === "U2",
+    getCommand("hr.leave.decide")?.undoClass === "U3" && getCommand("hr.leave.decide")?.sensitivity === "sensitive",
+    getCommand("crm.case.create")?.undoClass === "U2",
+    getCommand("log.shipment.create")?.undoClass === "U2",
+    getCommand("proj.timesheet.log")?.undoClass === "U2",
   ];
   const e4Pass = e4Checks.filter(Boolean).length;
   if (e4Pass !== e4Checks.length) e4Failures.push("undo-class-contract-mismatch");
@@ -117,8 +167,9 @@ export function runCommandEvalSuite(): CommandEvalReport {
 
   const suites: SuiteEvalScore[] = [
     { suite: "E1", passed: e1Pass, total: E1_UNDERSTANDING_FIXTURES.length, score: e1Score, threshold: 0.9, ok: e1Score >= 0.9, failures: e1Failures },
+    { suite: "E1_CROSS_MODULE", passed: xmPass, total: CROSS_MODULE_E1_FIXTURES.length, score: xmScore, threshold: 0.95, ok: xmScore >= 0.95, failures: xmFailures },
     { suite: "E2", passed: e2Pass, total: e2Total, score: e2Score, threshold: 0.95, ok: e2Score >= 0.95, failures: e2Failures },
-    { suite: "E3", passed: e3Pass, total: 3, score: e3Score, threshold: 1.0, ok: e3Score >= 1.0, failures: e3Failures },
+    { suite: "E3", passed: e3Pass, total: e3Total, score: e3Score, threshold: 1.0, ok: e3Score >= 1.0, failures: e3Failures },
     { suite: "E4", passed: e4Pass, total: e4Checks.length, score: e4Score, threshold: 1.0, ok: e4Score >= 1.0, failures: e4Failures },
   ];
 

@@ -9,6 +9,7 @@ export const CANONICAL_TYPES = [
   "dispute.opened", "dispute.closed", "payout.paid", "payout.failed", "bank.line",
   "order.placed", "order.cancelled", "order.fulfilled", "marketplace.settlement",
   "payroll.run.finalized", "tax.document", "message.received", "email.received",
+  "lead.received", "approval.decided",
 ] as const;
 export type CanonicalType = (typeof CANONICAL_TYPES)[number];
 

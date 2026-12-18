@@ -11,6 +11,8 @@ import { Badge } from "@/components/ui/badge";
 import { ArrowLeft, Download, MessageCircle, Pencil, Trash2, IndianRupee, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { cachedFetch } from "@/lib/api/cachedFetch";
+import { RecordPage, PostingStatus } from "@/components/patterns";
+import { ExplainButton } from "@/components/agents/ExplainButton";
 
 const statusColors: Record<string, string> = {
   paid: "text-emerald-500",
@@ -117,56 +119,75 @@ export default function InvoiceDetailPage() {
       userName={session?.user?.name ?? "User"}
       userEmail={session?.user?.email ?? ""}
     >
-      <div className="p-6 max-w-5xl mx-auto space-y-6">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <Link href="/sales/invoices"><Button variant="ghost" size="icon" className="rounded-none hover:bg-white/5"><ArrowLeft className="w-5 h-5" /></Button></Link>
-            <div>
-              <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.04em] text-foreground">{invoice.number}</h1>
-              <Badge className={`rounded-none border-0 bg-transparent px-0 font-mono text-[11px] uppercase tracking-[0.12em] hover:bg-transparent shadow-none ${statusColors[invoice.status] || "text-muted-foreground"}`}>
-                {invoice.status.replace("_", " ")}
-              </Badge>
-            </div>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <Button variant="outline" size="sm" className="h-9 rounded-none border-border/40 font-mono text-[11px] uppercase tracking-wider" onClick={whatsappShare}>
-              <MessageCircle className="w-4 h-4 mr-2" /> WhatsApp
-            </Button>
-            <a href={`/api/sales/invoices/${invoice._id}/pdf`} target="_blank" rel="noreferrer">
-              <Button variant="outline" size="sm" className="h-9 rounded-none border-border/40 font-mono text-[11px] uppercase tracking-wider">
-                <Download className="w-4 h-4 mr-2" /> Print / Save as PDF
+      <div className="p-4 sm:p-6 max-w-6xl mx-auto">
+        <RecordPage
+          backHref="/sales/invoices"
+          backLabel="Invoices"
+          title={invoice.number}
+          subtitle={`Customer: ${invoice.customerId?.header?.name || "Customer"} · Total ₹${Number(invoice.totalAmount ?? 0).toLocaleString("en-IN")}`}
+          status={String(invoice.status || "draft")}
+          headingLevel="h1"
+          headerActions={
+            <div className="flex flex-wrap items-center gap-2">
+              <PostingStatus status={String(invoice.status || "draft")} label={String(invoice.status || "draft").replace("_", " ")} />
+              <ExplainButton query={`Explain sales invoice ${invoice.number} and its receivables impact`} />
+              <Button variant="outline" size="sm" className="h-9 rounded-none border-border/40 font-mono text-[11px] uppercase tracking-wider" onClick={whatsappShare}>
+                <MessageCircle className="w-4 h-4 mr-2" /> WhatsApp
               </Button>
-            </a>
-            {["saved", "overdue", "partially_paid"].includes(invoice.status) && (
-              <Link href={`/sales/payments/new?customerId=${invoice.customerId?._id || invoice.customerId}&invoiceId=${invoice._id}`}>
-                <Button size="sm" className="h-9 rounded-none bg-primary text-primary-foreground font-mono text-[11px] uppercase tracking-wider hover:bg-primary/95">
-                  <IndianRupee className="w-4 h-4 mr-2" /> Record Payment
+              <a href={`/api/sales/invoices/${invoice._id}/pdf`} target="_blank" rel="noreferrer">
+                <Button variant="outline" size="sm" className="h-9 rounded-none border-border/40 font-mono text-[11px] uppercase tracking-wider">
+                  <Download className="w-4 h-4 mr-2" /> Print / Save as PDF
+                </Button>
+              </a>
+              {["saved", "overdue", "partially_paid"].includes(invoice.status) && (
+                <Link href={`/sales/payments/new?customerId=${invoice.customerId?._id || invoice.customerId}&invoiceId=${invoice._id}`}>
+                  <Button size="sm" className="h-9 rounded-none bg-primary text-primary-foreground font-mono text-[11px] uppercase tracking-wider hover:bg-primary/95">
+                    <IndianRupee className="w-4 h-4 mr-2" /> Record Payment
+                  </Button>
+                </Link>
+              )}
+              <Link href={`/sales/invoices/${invoice._id}/edit`}>
+                <Button size="sm" className="none-xl h-9 px-4 text-primary bg-tertiary border-secondary border-1 transition-all hover:bg-muted font-mono text-[11px] uppercase tracking-wider rounded-none cursor-pointer">
+                  <Pencil className="w-4 h-4 mr-2" /> Edit
                 </Button>
               </Link>
-            )}
-            <Link href={`/sales/invoices/${invoice._id}/edit`}>
-              <Button size="sm" className="none-xl h-9 px-4 text-primary bg-tertiary border-secondary border-1 transition-all hover:bg-muted font-mono text-[11px] uppercase tracking-wider rounded-none cursor-pointer">
-                <Pencil className="w-4 h-4 mr-2" /> Edit
+              <Button variant="destructive" size="sm" className="h-9 rounded-none font-mono text-[11px] uppercase tracking-wider" onClick={handleDelete}>
+                <Trash2 className="w-4 h-4 mr-2" /> Delete
               </Button>
-            </Link>
-            <Button variant="destructive" size="sm" className="h-9 rounded-none font-mono text-[11px] uppercase tracking-wider" onClick={handleDelete}>
-              <Trash2 className="w-4 h-4 mr-2" /> Delete
-            </Button>
-          </div>
-        </div>
-
-        <div className="bg-card border border-border/40 rounded-none p-4">
-          {previewHtml ? (
-            <div
-              style={{ width: previewOrientation === "landscape" ? "297mm" : "210mm", margin: "0 auto" }}
-              dangerouslySetInnerHTML={{ __html: previewHtml }}
-            />
-          ) : (
-            <div className="flex justify-center items-center h-64 gap-2 text-muted-foreground text-sm">
-              <Loader2 className="h-4 w-4 animate-spin" /> Loading preview…
             </div>
-          )}
-        </div>
+          }
+          primary={
+            <div className="bg-card border border-border/40 rounded-none p-4">
+              {previewHtml ? (
+                <div
+                  style={{ width: previewOrientation === "landscape" ? "297mm" : "210mm", margin: "0 auto" }}
+                  dangerouslySetInnerHTML={{ __html: previewHtml }}
+                />
+              ) : (
+                <div className="flex justify-center items-center h-64 gap-2 text-muted-foreground text-sm">
+                  <Loader2 className="h-4 w-4 animate-spin" /> Loading preview…
+                </div>
+              )}
+            </div>
+          }
+          assistRail={
+            <div className="space-y-4 text-xs">
+              <div>
+                <div className="font-mono uppercase text-[10px] tracking-wider text-muted-foreground">Status</div>
+                <div className="mt-1">
+                  <Badge className={`rounded-none border-0 bg-transparent px-0 font-mono text-[11px] uppercase tracking-[0.12em] hover:bg-transparent shadow-none ${statusColors[invoice.status] || "text-muted-foreground"}`}>
+                    {String(invoice.status || "").replace("_", " ")}
+                  </Badge>
+                </div>
+              </div>
+              <div className="space-y-1 border-t border-border/40 pt-3">
+                <div className="font-mono uppercase text-[10px] tracking-wider text-muted-foreground">Amounts</div>
+                <div className="flex justify-between font-mono"><span>Total</span><span>₹{Number(invoice.totalAmount ?? 0).toLocaleString("en-IN")}</span></div>
+                <div className="flex justify-between font-mono"><span>Balance Due</span><span>₹{Number(invoice.balanceDue ?? invoice.totalAmount ?? 0).toLocaleString("en-IN")}</span></div>
+              </div>
+            </div>
+          }
+        />
       </div>
     </DashboardLayout>
   );

@@ -206,6 +206,27 @@ export function extractFallbackSlotsForCommand(rawText: string, commandId: strin
   if (commandId.startsWith("ask.")) {
     return [{ name: "query", text, start: 0, end: text.length }];
   }
+  if (commandId === "sales.quote.create") {
+    const m = text.match(/^(?:please\s+)?(?:create|draft)\s+(?:a\s+)?(?:sales\s+)?quot(?:e|ation)\s+(?:of\s+)?(.+?)\s+for\s+(.+?)\s+(?:for|on|item)\s+(.+)$/i);
+    if (m) {
+      return [
+        ...(amtToken ? [makeSpanSlot(text, "amount", amtToken)] : []),
+        makeSpanSlot(text, "party", cleanTrailPunct(m[2])),
+        makeSpanSlot(text, "item", cleanTrailPunct(m[3])),
+        ...(dateText ? [makeSpanSlot(text, "date", dateText)] : []),
+      ];
+    }
+  }
+  if (commandId === "log.shipment.create") {
+    const m = text.match(/shipment\s+(?:from\s+)?(.+?)\s+to\s+([^\s,.]+(?:\s+[A-Za-z]+)?)/i);
+    if (m) {
+      return [
+        makeSpanSlot(text, "origin", cleanTrailPunct(m[1])),
+        makeSpanSlot(text, "destination", cleanTrailPunct(m[2])),
+        ...(amtToken ? [makeSpanSlot(text, "amount", amtToken)] : []),
+      ];
+    }
+  }
   return [];
 }
 
@@ -403,6 +424,168 @@ export function parseWithGrammar(rawText: string, actor: ActorScope): IntentFram
         unsupported: null,
       };
     }
+  }
+
+  // 8. Stage 7 Sales quote: "Create quote of ₹50,000 for Acme Traders for Cloud Implementation"
+  const quoteMatch = text.match(/^(?:please\s+)?(?:create|draft)\s+(?:a\s+)?(?:sales\s+)?quot(?:e|ation)\s+(?:of\s+)?(.+?)\s+for\s+(.+?)\s+(?:for|of|item)\s+(.+)$/i);
+  if (quoteMatch && permitted.has("sales.quote.create")) {
+    const amtMatch = quoteMatch[1].match(MONEY_TOKEN_RE);
+    const { main: itemRaw, dateText } = stripOptionalDateClause(text, cleanTrailPunct(quoteMatch[3]));
+    if (amtMatch?.[0]) {
+      return {
+        commands: [
+          {
+            commandId: "sales.quote.create",
+            slots: [
+              makeSpanSlot(text, "amount", amtMatch[0]),
+              makeSpanSlot(text, "party", cleanTrailPunct(quoteMatch[2])),
+              makeSpanSlot(text, "item", itemRaw),
+              ...(dateText ? [makeSpanSlot(text, "date", dateText)] : []),
+            ],
+            stepRefs: [],
+          },
+        ],
+        unsupported: null,
+      };
+    }
+  }
+
+  // 9. Stage 7 Procurement requisition: "Request 20 Laptops for procurement" / "Create purchase requisition for 20 Laptops"
+  const reqMatch =
+    text.match(/^(?:please\s+)?(?:create|raise)\s+(?:a\s+)?(?:purchase\s+)?requisition\s+(?:for\s+)?(\d+(?:\.\d+)?)\s+(?:units?\s+of\s+)?(.+)$/i) ??
+    text.match(/^(?:please\s+)?request\s+(\d+(?:\.\d+)?)\s+(?:units?\s+of\s+)?(.+?)\s+for\s+procurement$/i);
+  if (reqMatch && permitted.has("proc.requisition.create")) {
+    const { main: itemRaw, dateText } = stripOptionalDateClause(text, cleanTrailPunct(reqMatch[2]));
+    return {
+      commands: [
+        {
+          commandId: "proc.requisition.create",
+          slots: [
+            makeSpanSlot(text, "quantity", reqMatch[1]),
+            makeSpanSlot(text, "item", itemRaw),
+            ...(dateText ? [makeSpanSlot(text, "date", dateText)] : []),
+          ],
+          stepRefs: [],
+        },
+      ],
+      unsupported: null,
+    };
+  }
+
+  // 10. Stage 7 Inventory stock transfer: "Stock transfer 25 Steel Rods [inside warehouse]"
+  const stockXferMatch = text.match(/^(?:please\s+)?stock\s+transfer\s+(\d+(?:\.\d+)?)\s+(?:units?\s+of\s+)?(.+?)(?:\s+inside\s+warehouse|\s+internal)?$/i);
+  if (stockXferMatch && permitted.has("inv.stock.transfer")) {
+    return {
+      commands: [
+        {
+          commandId: "inv.stock.transfer",
+          slots: [
+            makeSpanSlot(text, "quantity", stockXferMatch[1]),
+            makeSpanSlot(text, "item", cleanTrailPunct(stockXferMatch[2])),
+          ],
+          stepRefs: [],
+        },
+      ],
+      unsupported: null,
+    };
+  }
+
+  // 11. Stage 7 Manufacturing order: "Produce 50 Electric Motors" / "Create manufacturing order for 50 Electric Motors"
+  const mfgMatch = text.match(/^(?:please\s+)?(?:produce|create\s+(?:a\s+)?manufacturing\s+order\s+for)\s+(\d+(?:\.\d+)?)\s+(?:units?\s+of\s+)?(.+)$/i);
+  if (mfgMatch && permitted.has("mfg.order.create")) {
+    const { main: itemRaw, dateText } = stripOptionalDateClause(text, cleanTrailPunct(mfgMatch[2]));
+    return {
+      commands: [
+        {
+          commandId: "mfg.order.create",
+          slots: [
+            makeSpanSlot(text, "quantity", mfgMatch[1]),
+            makeSpanSlot(text, "item", itemRaw),
+            ...(dateText ? [makeSpanSlot(text, "date", dateText)] : []),
+          ],
+          stepRefs: [],
+        },
+      ],
+      unsupported: null,
+    };
+  }
+
+  // 12. Stage 7 HR leave decision (always sensitive / SoD): "Approve leave for Rohan Verma" / "Reject leave for Priya"
+  const leaveMatch = text.match(/^(?:please\s+)?(approve|reject)\s+leave\s+(?:request\s+)?(?:for\s+)?(.+)$/i);
+  if (leaveMatch && permitted.has("hr.leave.decide")) {
+    return {
+      commands: [
+        {
+          commandId: "hr.leave.decide",
+          slots: [
+            makeSpanSlot(text, "decision", leaveMatch[1]),
+            makeSpanSlot(text, "employee", cleanTrailPunct(leaveMatch[2])),
+          ],
+          stepRefs: [],
+        },
+      ],
+      unsupported: null,
+    };
+  }
+
+  // 13. Stage 7 CRM case: "Open support case for Acme Traders: Shipment delayed by 2 days"
+  const caseMatch = text.match(/^(?:please\s+)?(?:open|log|create)\s+(?:a\s+)?(?:support\s+)?case\s+(?:for\s+)?(.+?)\s*[:\-]\s*(.+)$/i);
+  if (caseMatch && permitted.has("crm.case.create")) {
+    return {
+      commands: [
+        {
+          commandId: "crm.case.create",
+          slots: [
+            makeSpanSlot(text, "party", cleanTrailPunct(caseMatch[1])),
+            makeSpanSlot(text, "subject", cleanTrailPunct(caseMatch[2])),
+          ],
+          stepRefs: [],
+        },
+      ],
+      unsupported: null,
+    };
+  }
+
+  // 14. Stage 7 Logistics shipment: "Book shipment from Mumbai to Delhi via road [for ₹1,50,000]"
+  const shipMatch = text.match(/^(?:please\s+)?(?:book|create)\s+(?:a\s+)?shipment\s+(?:from\s+)?(.+?)\s+to\s+(.+?)(?:\s+via\s+(air|sea|road|rail|courier))?(?:\s+for\s+(.+))?$/i);
+  if (shipMatch && permitted.has("log.shipment.create")) {
+    const amtToken = shipMatch[4]?.match(MONEY_TOKEN_RE)?.[0] ?? null;
+    return {
+      commands: [
+        {
+          commandId: "log.shipment.create",
+          slots: [
+            makeSpanSlot(text, "origin", cleanTrailPunct(shipMatch[1])),
+            makeSpanSlot(text, "destination", cleanTrailPunct(shipMatch[2])),
+            ...(shipMatch[3] ? [makeSpanSlot(text, "mode", shipMatch[3])] : []),
+            ...(amtToken ? [makeSpanSlot(text, "amount", amtToken)] : []),
+          ],
+          stepRefs: [],
+        },
+      ],
+      unsupported: null,
+    };
+  }
+
+  // 15. Stage 7 Projects timesheet: "Log 8 hours for Arjun on Apollo ERP [on 2026-10-15]"
+  const tsMatch = text.match(/^(?:please\s+)?(?:log|record)\s+(?:timesheet\s+)?(\d+(?:\.\d+)?)\s*(?:hours?|hrs?)\s+(?:for\s+)?(.+?)\s+on\s+(.+)$/i);
+  if (tsMatch && permitted.has("proj.timesheet.log")) {
+    const { main: projRaw, dateText } = stripOptionalDateClause(text, cleanTrailPunct(tsMatch[3]));
+    return {
+      commands: [
+        {
+          commandId: "proj.timesheet.log",
+          slots: [
+            makeSpanSlot(text, "hours", tsMatch[1]),
+            makeSpanSlot(text, "employee", cleanTrailPunct(tsMatch[2])),
+            makeSpanSlot(text, "project", projRaw),
+            ...(dateText ? [makeSpanSlot(text, "date", dateText)] : []),
+          ],
+          stepRefs: [],
+        },
+      ],
+      unsupported: null,
+    };
   }
 
   return null;

@@ -1,0 +1,47 @@
+{
+  "name": "inbound email from a contact to sales inbox with PDF attachment",
+  "source": "Synthetic Gmail API / push payload matching XINT-02",
+  "delivery": {
+    "headers": {},
+    "body": {
+      "id": "gmail_msg_01",
+      "threadId": "thr_991",
+      "historyId": "h_501",
+      "from": "procurement@acmetraders.in",
+      "to": "bills@aupulens-tenant.in",
+      "subject": "INV-2026-441 GST Tax Invoice",
+      "receivedAt": "2026-12-10T09:15:00.000Z",
+      "matchedPartyId": "party_acme_01",
+      "attachments": [
+        { "filename": "INV-2026-441.pdf", "mimeType": "application/pdf", "size": 24512 }
+      ]
+    }
+  },
+  "expected": [
+    {
+      "type": "email.received",
+      "tenantId": "t-fixture",
+      "entityId": "t-fixture",
+      "connectionId": "c-fixture",
+      "source": {
+        "provider": "gmail",
+        "objectType": "message",
+        "objectId": "gmail_msg_01",
+        "eventId": "gmail:gmail_msg_01:h_501"
+      },
+      "occurredAt": "2026-12-10T09:15:00.000Z",
+      "amountMinor": null,
+      "currency": null,
+      "fields": {
+        "channel": "gmail",
+        "threadId": "thr_991",
+        "mailboxRole": "bills",
+        "hasAttachment": true,
+        "attachmentCount": 1,
+        "hasPdfBill": true,
+        "matchedPartyId": "party_acme_01"
+      }
+    }
+  ]
+}
+

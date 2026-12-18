@@ -1,0 +1,50 @@
+{
+  "name": "IndiaMART Push API lead enquiry",
+  "source": "Synthetic IndiaMART Lead Manager Push API payload matching XINT-06",
+  "delivery": {
+    "headers": {},
+    "body": {
+      "CODE": 200,
+      "RESPONSE": {
+        "UNIQUE_QUERY_ID": "2678901234",
+        "QUERY_TYPE": "W",
+        "QUERY_TIME": "2026-12-10T11:00:00.000Z",
+        "SENDER_NAME": "Ramesh Kumar",
+        "SENDER_MOBILE": "+919876543210",
+        "SENDER_EMAIL": "ramesh@punemetals.in",
+        "SENDER_CITY": "Pune",
+        "SENDER_STATE": "Maharashtra",
+        "QUERY_PRODUCT_NAME": "SS 304 Seamless Pipes 50mm",
+        "QTY": "250 Meters"
+      }
+    }
+  },
+  "expected": [
+    {
+      "type": "lead.received",
+      "tenantId": "t-fixture",
+      "entityId": "t-fixture",
+      "connectionId": "c-fixture",
+      "source": {
+        "provider": "indiamart",
+        "objectType": "lead",
+        "objectId": "2678901234",
+        "eventId": "im:2678901234"
+      },
+      "occurredAt": "2026-12-10T11:00:00.000Z",
+      "amountMinor": null,
+      "currency": null,
+      "fields": {
+        "channel": "indiamart",
+        "productName": "SS 304 Seamless Pipes 50mm",
+        "qtyNumeric": 250,
+        "city": "Pune",
+        "state": "Maharashtra",
+        "queryType": "W",
+        "hasContactEmail": true,
+        "hasPhone": true
+      }
+    }
+  ]
+}
+

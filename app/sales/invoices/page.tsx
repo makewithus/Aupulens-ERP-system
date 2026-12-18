@@ -23,6 +23,7 @@ import { useSyncStateFromSearchParams } from "@/lib/hooks/useSyncStateFromSearch
 import { formatSalesDate, formatSalesCurrency } from "@/lib/sales/formatters";
 import { toast } from "sonner";
 import { PosBillingDialog } from "@/components/sales/invoices/PosBillingDialog";
+import { RecordInspectorPanel } from "@/components/finance/RecordInspectorPanel";
 
 export default function SalesInvoicesLandingPage() {
   return (
@@ -41,6 +42,7 @@ function SalesInvoicesLandingPageInner() {
   const [totalPages, setTotalPages] = useState(1);
   const [loading, setLoading] = useState(true);
   const [posOpen, setPosOpen] = useState(false);
+  const [inspectedInvoice, setInspectedInvoice] = useState<any | null>(null);
   // AI-native "redirect with filters" — when the AI assistant sends the user
   // here with ?search=/&status=/&dateFrom=/&dateTo=/&customerId=/&amountMin=/
   // &amountMax=, seed the filter state from the URL synchronously (lazy
@@ -311,6 +313,9 @@ function SalesInvoicesLandingPageInner() {
                               </Button>
                             </DropdownMenuTrigger>
                             <DropdownMenuContent align="end" className="rounded-none">
+                              <DropdownMenuItem onClick={() => setInspectedInvoice(inv)}>
+                                Quick Inspect
+                              </DropdownMenuItem>
                               <DropdownMenuItem asChild>
                                 <Link href={`/sales/invoices/${inv._id}`}>View Details</Link>
                               </DropdownMenuItem>
@@ -351,6 +356,50 @@ function SalesInvoicesLandingPageInner() {
           </Card>
         )}
         <PosBillingDialog open={posOpen} onOpenChange={setPosOpen} onSuccess={fetchInvoices} />
+        {inspectedInvoice && (
+          <div className="mt-4">
+            <RecordInspectorPanel
+              title={inspectedInvoice.number || "Sales Invoice"}
+              subtitle={`Customer: ${inspectedInvoice.customerId?.header?.name || "Customer"} · Total ${formatSalesCurrency(Number(inspectedInvoice.totalAmount ?? 0))}`}
+              status={String(inspectedInvoice.status || "draft")}
+              explainQuery={`Explain sales invoice ${inspectedInvoice.number} totaling ${formatSalesCurrency(Number(inspectedInvoice.totalAmount ?? 0))}`}
+              headerActions={
+                <Button asChild size="sm" variant="outline" className="rounded-none h-8 font-mono text-xs cursor-pointer">
+                  <Link href={`/sales/invoices/${inspectedInvoice._id}`}>Open Full Record</Link>
+                </Button>
+              }
+              primary={
+                <div className="space-y-3 text-sm">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 border border-border/40 p-3">
+                    <div>
+                      <div className="font-mono text-[10px] uppercase text-muted-foreground">Invoice Date</div>
+                      <div className="font-mono">{inspectedInvoice.invoiceDate ? formatSalesDate(inspectedInvoice.invoiceDate) : "—"}</div>
+                    </div>
+                    <div>
+                      <div className="font-mono text-[10px] uppercase text-muted-foreground">Due Date</div>
+                      <div className="font-mono">{inspectedInvoice.dueDate ? formatSalesDate(inspectedInvoice.dueDate) : "—"}</div>
+                    </div>
+                    <div>
+                      <div className="font-mono text-[10px] uppercase text-muted-foreground">Total</div>
+                      <div className="font-mono font-semibold">{formatSalesCurrency(Number(inspectedInvoice.totalAmount ?? 0))}</div>
+                    </div>
+                    <div>
+                      <div className="font-mono text-[10px] uppercase text-muted-foreground">Balance Due</div>
+                      <div className="font-mono font-semibold">{formatSalesCurrency(Number(inspectedInvoice.balanceDue ?? inspectedInvoice.totalAmount ?? 0))}</div>
+                    </div>
+                  </div>
+                </div>
+              }
+              assistRail={
+                <div className="space-y-2 text-xs text-muted-foreground">
+                  <div className="font-mono uppercase text-[10px] tracking-wider text-foreground">Stage 6 Sales Inspector</div>
+                  <p>Invoice status, tax summary, and receivables tie-out inspected with shared Stage 6 RecordPage controls.</p>
+                </div>
+              }
+              onClose={() => setInspectedInvoice(null)}
+            />
+          </div>
+        )}
       </div>
     </DashboardLayout>
   );

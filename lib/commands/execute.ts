@@ -8,6 +8,7 @@ import { runFinancialTransaction } from "@/lib/accounting/financialTransaction";
 import { ensureDefaultPostingRules } from "@/lib/accounting/seedPostingRules";
 import { appendAudit } from "@/lib/audit/chain";
 import { recordComplianceAudit } from "@/lib/compliance/audit";
+import { executeU2CancelUndo } from "./commands/crossModule";
 import { CommandError } from "./errors";
 import { ensureLaunchCommandsRegistered, loadMasterSnapshot } from "./commands";
 import { buildCommandPreview, previewFields } from "./preview";
@@ -392,6 +393,14 @@ export async function undoCommandRun(input: {
       actor: { kind: "user", id: input.actor.id, name: input.actor.name },
       before: { permissions: beforePerms },
       after: { permissions: beforePerms.filter((p) => !removed.includes(p)) },
+    });
+  } else if (undoClass === "U2" && run.result?.docType && run.result?.docId) {
+    await executeU2CancelUndo({
+      tenantId: input.tenantId,
+      docType: run.result.docType,
+      docId: run.result.docId,
+      reason: input.reason.trim(),
+      actor: input.actor,
     });
   } else {
     // U1: Mirror reversal of posted journal entry (GT-DA-09 — never deletes original journal!)

@@ -1,0 +1,17 @@
+{
+  "name": "unrelated personal email is filtered before raw event creation (AC-XINT-02b)",
+  "source": "Synthetic personal mail filter check for XINT-02",
+  "delivery": {
+    "headers": {},
+    "body": {
+      "id": "gmail_personal_99",
+      "from": "friend@gmail.com",
+      "to": "founder-personal@aupulens-tenant.in",
+      "subject": "Weekend dinner plans",
+      "receivedAt": "2026-12-10T09:20:00.000Z",
+      "unrelatedPersonal": true
+    }
+  },
+  "expected": []
+}
+

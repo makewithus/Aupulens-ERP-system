@@ -1,0 +1,50 @@
+{
+  "name": "inbound Microsoft Graph change notification to support mailbox",
+  "source": "Synthetic Microsoft Graph mail notification for XINT-03",
+  "delivery": {
+    "headers": {},
+    "body": {
+      "value": [
+        {
+          "resourceData": {
+            "id": "m365_msg_101",
+            "conversationId": "conv_42",
+            "changeKey": "ck_1",
+            "from": { "emailAddress": { "address": "buyer@zenithmotors.in" } },
+            "toRecipients": [{ "emailAddress": { "address": "support@aupulens-tenant.in" } }],
+            "receivedDateTime": "2026-12-10T10:30:00.000Z",
+            "hasAttachments": false,
+            "matchedPartyId": "party_zenith_01"
+          }
+        }
+      ]
+    }
+  },
+  "expected": [
+    {
+      "type": "email.received",
+      "tenantId": "t-fixture",
+      "entityId": "t-fixture",
+      "connectionId": "c-fixture",
+      "source": {
+        "provider": "outlook",
+        "objectType": "message",
+        "objectId": "m365_msg_101",
+        "eventId": "m365:m365_msg_101:ck_1"
+      },
+      "occurredAt": "2026-12-10T10:30:00.000Z",
+      "amountMinor": null,
+      "currency": null,
+      "fields": {
+        "channel": "outlook",
+        "conversationId": "conv_42",
+        "mailboxRole": "support",
+        "hasAttachment": false,
+        "attachmentCount": 0,
+        "hasPdfBill": false,
+        "matchedPartyId": "party_zenith_01"
+      }
+    }
+  ]
+}
+

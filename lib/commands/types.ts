@@ -16,6 +16,7 @@ export type CommandModule =
   | "manufacturing"
   | "hr"
   | "crm"
+  | "logistics"
   | "projects";
 
 export type SlotType =

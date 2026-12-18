@@ -3,10 +3,46 @@ import { CommandError } from "./errors";
 import type { CommandDefinition, CommandModule, DraftResult, ResolvedCommand } from "./types";
 
 const COMMAND_ROLE_PERMISSIONS: Record<string, readonly string[]> = {
-  "master-admin": ["finance.read", "finance.journal.post", "finance.payment.release", "admin.access.grant"],
-  admin: ["finance.read", "finance.journal.post", "finance.payment.release", "admin.access.grant"],
+  "master-admin": [
+    "finance.read",
+    "finance.journal.post",
+    "finance.payment.release",
+    "admin.access.grant",
+    "sales.write",
+    "procurement.write",
+    "inventory.write",
+    "manufacturing.write",
+    "hr.approve",
+    "crm.write",
+    "logistics.write",
+    "projects.write",
+  ],
+  admin: [
+    "finance.read",
+    "finance.journal.post",
+    "finance.payment.release",
+    "admin.access.grant",
+    "sales.write",
+    "procurement.write",
+    "inventory.write",
+    "manufacturing.write",
+    "hr.approve",
+    "crm.write",
+    "logistics.write",
+    "projects.write",
+  ],
   finance: ["finance.read", "finance.journal.post", "finance.payment.release"],
   accountant: ["finance.read", "finance.journal.post", "finance.payment.release"],
+  sales: ["sales.write"],
+  procurement: ["procurement.write"],
+  purchase: ["procurement.write"],
+  inventory: ["inventory.write"],
+  manufacturing: ["manufacturing.write"],
+  hr: ["hr.approve"],
+  crm: ["crm.write"],
+  logistics: ["logistics.write"],
+  project: ["projects.write"],
+  projects: ["projects.write"],
 };
 
 export function hasCommandPermission(actor: ActorScope, permission: string): boolean {
@@ -64,7 +100,13 @@ function actorCanInvoke(actor: ActorScope, def: CommandDefinition): boolean {
   const role = String(actor.role ?? "").toLowerCase();
   const isAdmin = role === "admin" || role === "master-admin";
 
-  if (actor.enabledModules && !isAdmin && def.module !== "ask") {
+  if (!isModuleLaunchEnabled(def.module)) {
+    const modKey = def.module === "projects" ? "project" : def.module;
+    const enabled = actor.enabledModules;
+    if (!enabled || (!enabled.includes(modKey) && !enabled.includes(def.module))) {
+      return false;
+    }
+  } else if (actor.enabledModules && !isAdmin && def.module !== "ask") {
     const modKey = def.module === "projects" ? "project" : def.module;
     if (modKey !== "admin" && !actor.enabledModules.includes(modKey)) {
       return false;

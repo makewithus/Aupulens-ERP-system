@@ -5,6 +5,7 @@ import { withApiRoute } from "@/lib/platform/access/routeGuard";
 import { commandsForActor } from "@/lib/commands/registry";
 import { ensureLaunchCommandsRegistered } from "@/lib/commands/commands";
 import { createCommandRun } from "@/lib/commands/service";
+import { resolveEnabledCommandModules } from "@/lib/commands/tenantModules";
 import { commandErrorResponse } from "@/lib/commands/http";
 
 /**
@@ -18,7 +19,8 @@ export const GET = withApiRoute({}, async (req, ctx) => {
     ensureLaunchCommandsRegistered();
     await connectDB();
     const limit = Math.min(50, Math.max(1, Number(req.nextUrl.searchParams.get("limit") ?? 20)));
-    const commands = commandsForActor({ id: ctx.userId, role: ctx.role, permissions: ctx.permissions });
+    const enabledModules = await resolveEnabledCommandModules(ctx.tenantId);
+    const commands = commandsForActor({ id: ctx.userId, role: ctx.role, permissions: ctx.permissions, enabledModules });
     const runs = await CommandRun.find({
       tenantId: ctx.tenantId,
       $or: [
@@ -48,6 +50,7 @@ export const POST = withApiRoute({}, async (req, ctx) => {
   try {
     await connectDB();
     const body = await req.json().catch(() => ({}));
+    const enabledModules = await resolveEnabledCommandModules(ctx.tenantId);
     const res = await createCommandRun({
       tenantId: ctx.tenantId,
       text: String(body?.text ?? ""),
@@ -59,6 +62,7 @@ export const POST = withApiRoute({}, async (req, ctx) => {
         name: ctx.userName,
         role: ctx.role,
         permissions: Array.isArray(ctx.permissions) ? ctx.permissions.map(String) : [],
+        enabledModules,
       },
     });
     return NextResponse.json({ success: true, ...res });

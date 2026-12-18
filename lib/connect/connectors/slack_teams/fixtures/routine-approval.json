@@ -1,0 +1,43 @@
+{
+  "name": "routine work item approved directly from Slack card",
+  "source": "Synthetic Slack interactive action payload matching XINT-01",
+  "delivery": {
+    "headers": {},
+    "body": {
+      "type": "approval_action",
+      "actionId": "act_901",
+      "workItemId": "wi_001",
+      "surface": "slack",
+      "decision": "approve",
+      "sensitivity": "routine",
+      "actorUserId": "user_fin_01",
+      "occurredAt": "2026-12-10T11:30:00.000Z"
+    }
+  },
+  "expected": [
+    {
+      "type": "approval.decided",
+      "tenantId": "t-fixture",
+      "entityId": "t-fixture",
+      "connectionId": "c-fixture",
+      "source": {
+        "provider": "slack_teams",
+        "objectType": "approval_action",
+        "objectId": "act_901",
+        "eventId": "act:act_901"
+      },
+      "occurredAt": "2026-12-10T11:30:00.000Z",
+      "amountMinor": null,
+      "currency": null,
+      "fields": {
+        "surface": "slack",
+        "workItemId": "wi_001",
+        "decision": "approve",
+        "sensitivity": "routine",
+        "requiresWebAuth": false,
+        "actorUserId": "user_fin_01"
+      }
+    }
+  ]
+}
+
