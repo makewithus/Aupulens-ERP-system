@@ -11,7 +11,7 @@ import { Badge } from "@/components/ui/badge";
 import { ArrowLeft, Download, MessageCircle, Pencil, Trash2, IndianRupee, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { cachedFetch } from "@/lib/api/cachedFetch";
-import { RecordPage, PostingStatus } from "@/components/patterns";
+import { RecordPage } from "@/components/patterns";
 import { ExplainButton } from "@/components/agents/ExplainButton";
 
 const statusColors: Record<string, string> = {
@@ -30,6 +30,7 @@ export default function InvoiceDetailPage() {
   const [loading, setLoading] = useState(true);
   const [previewHtml, setPreviewHtml] = useState<string | null>(null);
   const [previewOrientation, setPreviewOrientation] = useState<"portrait" | "landscape">("portrait");
+  const [previewTotalAmount, setPreviewTotalAmount] = useState<number | null>(null);
 
   useEffect(() => {
     cachedFetch(`/api/sales/invoices/${params.id}`)
@@ -53,6 +54,9 @@ export default function InvoiceDetailPage() {
         if (data.success) {
           setPreviewHtml(data.data.html);
           setPreviewOrientation(data.data.orientation || "portrait");
+          if (typeof data.data.totalAmount === "number") {
+            setPreviewTotalAmount(data.data.totalAmount);
+          }
         }
       })
       .catch(() => {});
@@ -109,6 +113,14 @@ export default function InvoiceDetailPage() {
     );
   }
 
+  const displayTotal = previewTotalAmount ?? Number(invoice.totalAmount ?? 0);
+  const paidAmount = Array.isArray(invoice.payments)
+    ? invoice.payments.reduce((sum: number, p: any) => sum + Number(p?.amount || 0), 0)
+    : 0;
+  const displayBalanceDue = invoice.markedFullyPaid
+    ? 0
+    : Math.max(0, Math.round((displayTotal - paidAmount) * 100) / 100);
+
   return (
     <DashboardLayout
       sidebarSections={salesSidebarConfig}
@@ -124,12 +136,11 @@ export default function InvoiceDetailPage() {
           backHref="/sales/invoices"
           backLabel="Invoices"
           title={invoice.number}
-          subtitle={`Customer: ${invoice.customerId?.header?.name || "Customer"} · Total ₹${Number(invoice.totalAmount ?? 0).toLocaleString("en-IN")}`}
+          subtitle={`Customer: ${invoice.customerId?.header?.name || "Customer"} · Total ₹${displayTotal.toLocaleString("en-IN")}`}
           status={String(invoice.status || "draft")}
           headingLevel="h1"
           headerActions={
             <div className="flex flex-wrap items-center gap-2">
-              <PostingStatus status={String(invoice.status || "draft")} label={String(invoice.status || "draft").replace("_", " ")} />
               <ExplainButton query={`Explain sales invoice ${invoice.number} and its receivables impact`} />
               <Button variant="outline" size="sm" className="h-9 rounded-none border-border/40 font-mono text-[11px] uppercase tracking-wider" onClick={whatsappShare}>
                 <MessageCircle className="w-4 h-4 mr-2" /> WhatsApp
@@ -151,16 +162,17 @@ export default function InvoiceDetailPage() {
                   <Pencil className="w-4 h-4 mr-2" /> Edit
                 </Button>
               </Link>
-              <Button variant="destructive" size="sm" className="h-9 rounded-none font-mono text-[11px] uppercase tracking-wider" onClick={handleDelete}>
+              <Button variant="destructive" size="sm" className="h-9 rounded-none bg-red-700 text-white hover:bg-red-800 font-mono text-[11px] uppercase tracking-wider" onClick={handleDelete}>
                 <Trash2 className="w-4 h-4 mr-2" /> Delete
               </Button>
             </div>
           }
           primary={
-            <div className="bg-card border border-border/40 rounded-none p-4">
+            <div className="bg-card border border-border/40 rounded-none p-4 overflow-x-auto max-w-full flow-root">
               {previewHtml ? (
                 <div
-                  style={{ width: previewOrientation === "landscape" ? "297mm" : "210mm", margin: "0 auto" }}
+                  className="bg-white text-black"
+                  style={{ width: previewOrientation === "landscape" ? "297mm" : "210mm", minWidth: "100%", margin: "0 auto" }}
                   dangerouslySetInnerHTML={{ __html: previewHtml }}
                 />
               ) : (
@@ -171,19 +183,27 @@ export default function InvoiceDetailPage() {
             </div>
           }
           assistRail={
-            <div className="space-y-4 text-xs">
-              <div>
-                <div className="font-mono uppercase text-[10px] tracking-wider text-muted-foreground">Status</div>
-                <div className="mt-1">
-                  <Badge className={`rounded-none border-0 bg-transparent px-0 font-mono text-[11px] uppercase tracking-[0.12em] hover:bg-transparent shadow-none ${statusColors[invoice.status] || "text-muted-foreground"}`}>
+            <div className="space-y-4 text-xs border border-border/40 bg-card p-4">
+              <div className="space-y-1">
+                <div className="font-mono uppercase text-[10px] tracking-wider text-muted-foreground">Summary</div>
+                <div className="flex justify-between font-mono">
+                  <span className="text-muted-foreground">Customer</span>
+                  <span className="text-right truncate max-w-[160px]">{invoice.customerId?.header?.name || "Customer"}</span>
+                </div>
+                <div className="flex justify-between font-mono">
+                  <span className="text-muted-foreground">Status</span>
+                  <span className={`uppercase ${statusColors[invoice.status] || "text-muted-foreground"}`}>
                     {String(invoice.status || "").replace("_", " ")}
-                  </Badge>
+                  </span>
                 </div>
               </div>
               <div className="space-y-1 border-t border-border/40 pt-3">
                 <div className="font-mono uppercase text-[10px] tracking-wider text-muted-foreground">Amounts</div>
-                <div className="flex justify-between font-mono"><span>Total</span><span>₹{Number(invoice.totalAmount ?? 0).toLocaleString("en-IN")}</span></div>
-                <div className="flex justify-between font-mono"><span>Balance Due</span><span>₹{Number(invoice.balanceDue ?? invoice.totalAmount ?? 0).toLocaleString("en-IN")}</span></div>
+                <div className="flex justify-between font-mono"><span>Total</span><span>₹{displayTotal.toLocaleString("en-IN")}</span></div>
+                {paidAmount > 0 ? (
+                  <div className="flex justify-between font-mono text-muted-foreground"><span>Paid</span><span>₹{paidAmount.toLocaleString("en-IN")}</span></div>
+                ) : null}
+                <div className="flex justify-between font-mono font-semibold"><span>Balance Due</span><span>₹{displayBalanceDue.toLocaleString("en-IN")}</span></div>
               </div>
             </div>
           }

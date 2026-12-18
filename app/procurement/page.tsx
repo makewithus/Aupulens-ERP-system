@@ -106,9 +106,9 @@ export default function ProcurementWorkspacePage() {
     <DashboardLayout
       sidebarSections={financeSidebarConfig}
       companyName="Aupulens"
-      dashboardTitle="Procurement · Buy Workspace"
+      dashboardTitle="Procurement"
       pageName="Buy Workspace"
-      breadcrumbs={[{ label: "Procurement", href: "/procurement" }, { label: "Buy Workspace" }]}
+      breadcrumbs={[{ label: "Buy Workspace" }]}
       userName={session?.user?.name || "Buyer"}
       userEmail={session?.user?.email || ""}
       userRole={(session?.user as any)?.role || "procurement"}

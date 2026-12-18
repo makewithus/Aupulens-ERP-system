@@ -305,11 +305,20 @@ export function AupulensChart(props: AupulensChartProps) {
     );
   } else {
     const barLike = kind !== "line" && kind !== "area";
+    const yDomain =
+      unit === "percent"
+        ? ([
+            (min: number) => Math.max(0, Math.min(0, Math.floor(min))),
+            (max: number) => (max <= 100 ? 100 : Math.ceil(max)),
+          ] as [any, any])
+        : barLike
+          ? ([(min: number) => Math.min(0, min), "auto"] as [any, any])
+          : (["auto", "auto"] as [any, any]);
     plot = (
       <ComposedChart data={rows} margin={{ top: 8, right: 24, bottom: 4, left: 8 }} onClick={onClick} accessibilityLayer>
         <CartesianGrid stroke={GRID} vertical={false} />
         <XAxis dataKey="label" {...axis} interval="preserveStartEnd" minTickGap={narrow ? 24 : 8} />
-        <YAxis {...axis} tickFormatter={fmtAxis} tickCount={6} width={78} domain={barLike ? [(min: number) => Math.min(0, min), "auto"] : ["auto", "auto"]} />
+        <YAxis {...axis} tickFormatter={fmtAxis} tickCount={6} width={78} domain={yDomain} />
         <ReferenceLine y={0} stroke={TEXT} />
         {active !== null && rows[active] && <ReferenceLine x={rows[active].label} stroke={TEXT} strokeDasharray="3 3" />}
         {tooltip}

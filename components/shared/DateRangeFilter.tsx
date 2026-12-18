@@ -46,7 +46,7 @@ export function DateRangeFilter({
   );
 
   return (
-    <div className={cn("flex flex-wrap sm:flex-nowrap items-center gap-2 sm:gap-2.5 min-w-0 max-w-full", className)}>
+    <div className={cn("grid grid-cols-1 gap-2 sm:flex sm:flex-nowrap sm:items-center sm:gap-2.5 min-w-0 max-w-full", className)}>
       <div className="flex h-11 items-center gap-1.5 sm:gap-2 flex-1 sm:flex-initial min-w-0">
         <label
           htmlFor={`${id}-from`}

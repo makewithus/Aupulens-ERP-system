@@ -851,6 +851,7 @@ function AnalyticsExplorerChartInner({
             />
             <YAxis
               orientation="right" width={Y_AXIS_W} tickLine={false} axisLine={false} tickCount={7}
+              allowDecimals={currencyPrefix !== ""}
               tick={{ fill: "var(--muted-foreground)", fontSize: 12, fontFamily: "var(--font-roboto-mono)" }}
               tickFormatter={(v: number) => compact.format(v)}
             />

@@ -25,7 +25,7 @@ export async function renderInvoiceHtmlById(opts: {
   templateKeyOverride?: string | null;
   fallbackCompanyName?: string;
   embed?: boolean;
-}): Promise<{ ok: true; html: string; orientation?: string } | { ok: false; status: number; message: string }> {
+}): Promise<{ ok: true; html: string; orientation?: string; totalAmount: number } | { ok: false; status: number; message: string }> {
   await connectDB();
 
   const invoice = await (SalesInvoice as any)
@@ -82,7 +82,7 @@ export async function renderInvoiceHtmlById(opts: {
   });
 
   if (opts.embed) {
-    return { ok: true, html: renderInvoiceTemplateFragment(def, ctx), orientation: def.orientation };
+    return { ok: true, html: renderInvoiceTemplateFragment(def, ctx), orientation: def.orientation, totalAmount: ctx.totals.totalAmount };
   }
-  return { ok: true, html: renderInvoiceTemplate(def, ctx) };
+  return { ok: true, html: renderInvoiceTemplate(def, ctx), totalAmount: ctx.totals.totalAmount };
 }

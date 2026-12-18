@@ -81,29 +81,36 @@ function ProductionBadge({ status }: { status: ProductionStatus }) {
 function ProductionFlowStepper({
   current,
 }: {
-  current: ProductionStatus;
+  current: string;
 }) {
-  const currentIdx = PRODUCTION_FLOW_STEPS.indexOf(current);
-  // Handle special statuses not on the main line
-  const specialStatuses: ProductionStatus[] = [
+  // Normalize non-linear & MFG-02 kernel states onto PRODUCTION_FLOW_STEPS so progress dots render for every row.
+  const stepAlias: Record<string, ProductionStatus> = {
+    [PRODUCTION_STATUS.QC_PASSED]: PRODUCTION_STATUS.FINISHED,
+    draft: PRODUCTION_STATUS.DEMAND_FORECAST,
+    confirmed: PRODUCTION_STATUS.PRODUCTION_ORDER,
+    released: PRODUCTION_STATUS.MATERIAL_RESERVED,
+    in_progress: PRODUCTION_STATUS.IN_PRODUCTION,
+    done: PRODUCTION_STATUS.FINISHED,
+    closed: PRODUCTION_STATUS.FINISHED,
+  };
+  const mappedStep = stepAlias[current] ?? (current as ProductionStatus);
+  const currentIdx = PRODUCTION_FLOW_STEPS.indexOf(mappedStep);
+  const specialStatuses = [
     PRODUCTION_STATUS.QC_FAILED,
     PRODUCTION_STATUS.REWORK,
     PRODUCTION_STATUS.CANCELLED,
-  ];
-  const isSpecial = specialStatuses.includes(current);
+  ] as const;
+  const isSpecial = (specialStatuses as readonly string[]).includes(current);
 
-  // Compact: a slim row of progress dots (one per step, hover shows its name)
-  // PLUS a single current-stage label — not the old 7x repeated icon+text+
-  // chevron chain, which is what made this column look cluttered/noisy.
-  const CurrentIcon = STEP_ICONS[current] || Circle;
-  const currentLabel = PRODUCTION_STATUS_LABELS[current];
+  const CurrentIcon = STEP_ICONS[current] || STEP_ICONS[mappedStep] || Circle;
+  const currentLabel = PRODUCTION_STATUS_LABELS[current as ProductionStatus] || current.replace(/_/g, " ");
 
   return (
     <div className="flex items-center gap-2.5">
       <div className="flex items-center gap-1 shrink-0">
         {PRODUCTION_FLOW_STEPS.map((step, idx) => {
-          const isDone = !isSpecial && currentIdx > idx;
-          const isActive = !isSpecial && step === current;
+          const isDone = !isSpecial && (currentIdx > idx || (current === PRODUCTION_STATUS.QC_PASSED && idx < PRODUCTION_FLOW_STEPS.length - 1));
+          const isActive = !isSpecial && (step === current || (current === PRODUCTION_STATUS.QC_PASSED && step === PRODUCTION_STATUS.QC_PENDING));
           return (
             <span
               key={step}
@@ -456,6 +463,9 @@ export default function ManufacturingPage() {
             <div className="relative w-full sm:w-64 min-w-0">
               <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
               <Input
+                id="mfg-orders-search"
+                name="search"
+                aria-label="Search manufacturing orders"
                 placeholder="Search by reference..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}

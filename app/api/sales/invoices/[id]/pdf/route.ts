@@ -38,7 +38,10 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     // page's in-page preview (CSP `frame-ancestors 'none'` blocks iframes even
     // same-origin). Direct download/new-tab/print use the full document.
     if (embed) {
-      return NextResponse.json({ success: true, data: { html: result.html, orientation: result.orientation } });
+      return NextResponse.json({
+        success: true,
+        data: { html: result.html, orientation: result.orientation, totalAmount: result.totalAmount },
+      });
     }
 
     return new NextResponse(result.html, { headers: { "Content-Type": "text/html; charset=utf-8" } });

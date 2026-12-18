@@ -365,6 +365,9 @@ export default function PayrollPage() {
               <Search className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground/40" />
 
               <Input
+                id="payroll-search"
+                name="search"
+                aria-label="Search payroll code"
                 placeholder="Search payroll code..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
@@ -409,6 +412,9 @@ export default function PayrollPage() {
               </SelectContent>
             </Select>
             <Input
+              id="payroll-filter-month"
+              name="filterMonth"
+              aria-label="Filter by month"
               type="month"
               value={filterMonth}
               onChange={(e) => setFilterMonth(e.target.value)}
@@ -463,8 +469,8 @@ export default function PayrollPage() {
           </p>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="text-xs font-semibold text-muted-foreground">Month *</label>
-              <select className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm" value={createForm.month} onChange={(e) => setCreateForm({ ...createForm, month: +e.target.value })}>
+              <label htmlFor="payroll-create-month" className="text-xs font-semibold text-muted-foreground">Month *</label>
+              <select id="payroll-create-month" name="month" className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm" value={createForm.month} onChange={(e) => setCreateForm({ ...createForm, month: +e.target.value })}>
                 {Array.from({ length: 12 }, (_, i) => (
                   <option key={i + 1} value={i + 1}>
                     {new Date(2000, i).toLocaleString("default", { month: "long" })}
@@ -473,16 +479,16 @@ export default function PayrollPage() {
               </select>
             </div>
             <div>
-              <label className="text-xs font-semibold text-muted-foreground">Year *</label>
-              <Input type="number" value={createForm.year || ""} onChange={(e) => setCreateForm({ ...createForm, year: +e.target.value })} />
+              <label htmlFor="payroll-create-year" className="text-xs font-semibold text-muted-foreground">Year *</label>
+              <Input id="payroll-create-year" name="year" type="number" value={createForm.year || ""} onChange={(e) => setCreateForm({ ...createForm, year: +e.target.value })} />
             </div>
             <div>
-              <label className="text-xs font-semibold text-muted-foreground">Period Start</label>
-              <Input type="date" value={createForm.startDate || ""} onChange={(e) => setCreateForm({ ...createForm, startDate: e.target.value })} />
+              <label htmlFor="payroll-create-start" className="text-xs font-semibold text-muted-foreground">Period Start</label>
+              <Input id="payroll-create-start" name="startDate" type="date" value={createForm.startDate || ""} onChange={(e) => setCreateForm({ ...createForm, startDate: e.target.value })} />
             </div>
             <div>
-              <label className="text-xs font-semibold text-muted-foreground">Period End</label>
-              <Input type="date" value={createForm.endDate || ""} onChange={(e) => setCreateForm({ ...createForm, endDate: e.target.value })} />
+              <label htmlFor="payroll-create-end" className="text-xs font-semibold text-muted-foreground">Period End</label>
+              <Input id="payroll-create-end" name="endDate" type="date" value={createForm.endDate || ""} onChange={(e) => setCreateForm({ ...createForm, endDate: e.target.value })} />
             </div>
           </div>
           <div className="flex flex-col-reverse sm:flex-row justify-end gap-3 pt-4 border-t">

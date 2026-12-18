@@ -113,4 +113,39 @@ describe("Stage 6 Chrome audit regressions", () => {
     const todayPage = readSrc("app/finance/today/page.tsx");
     expect(todayPage).toContain("humanizeCloseTitle");
   });
+
+  it("Stage 7 Chrome UI fixes prevent invoice preview sidebar overlap, duplicate SAVED badges, subtotal mismatch, bottom inspector hiding, and DOM/breadcrumb/chart glitches", () => {
+    const invDetail = readSrc("app/sales/invoices/[id]/page.tsx");
+    expect(invDetail).toContain("overflow-x-auto max-w-full flow-root");
+    expect(invDetail).toContain("previewTotalAmount");
+    expect(invDetail).not.toContain("<PostingStatus");
+
+    const invList = readSrc("app/sales/invoices/page.tsx");
+    expect(invList).toContain('id="sales-invoices-search"');
+    expect(invList.indexOf("<RecordInspectorPanel")).toBeLessThan(invList.indexOf("<Table>"));
+
+    const pdfRender = readSrc("lib/invoiceTemplates/renderInvoiceHtml.ts");
+    expect(pdfRender).toContain("totalAmount: ctx.totals.totalAmount");
+
+    const procurement = readSrc("app/procurement/page.tsx");
+    expect(procurement).toContain('dashboardTitle="Procurement"');
+    expect(procurement).toContain('breadcrumbs={[{ label: "Buy Workspace" }]}');
+
+    const logistics = readSrc("app/logistics/page.tsx");
+    expect(logistics).toContain("useSession");
+    expect(logistics).toContain("onSignOut");
+
+    const payroll = readSrc("app/hr/payroll/page.tsx");
+    expect(payroll).toContain('id="payroll-search"');
+    expect(payroll).toContain('id="payroll-filter-month"');
+
+    const mfg = readSrc("app/manufacturing/manufacturing/page.tsx");
+    expect(mfg).toContain('id="mfg-orders-search"');
+    expect(mfg).toContain("PRODUCTION_STATUS.QC_PASSED");
+
+    const chart = readSrc("components/charts/AupulensChart.tsx");
+    expect(chart).toContain('unit === "percent"');
+    const explorer = readSrc("components/charts/AnalyticsExplorerChart.tsx");
+    expect(explorer).toContain('allowDecimals={currencyPrefix !== ""}');
+  });
 });

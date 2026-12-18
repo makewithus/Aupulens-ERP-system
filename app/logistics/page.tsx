@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { signOut, useSession } from "next-auth/react";
 import { DashboardLayout } from "@/components/dashboard/DashboardLayout";
 import { logisticsSidebarConfig } from "@/config/sidebar/logistics";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -8,6 +9,7 @@ import { Badge } from "@/components/ui/badge";
 import Link from "next/link";
 
 export default function LogisticsWorkspacePage() {
+  const { data: session } = useSession();
   const [shipments, setShipments] = useState<any[]>([]);
   const [customs, setCustoms] = useState<any[]>([]);
   const [migration, setMigration] = useState<any>(null);
@@ -30,6 +32,11 @@ export default function LogisticsWorkspacePage() {
       companyName="Aupulens"
       dashboardTitle="Logistics"
       pageName="Logistics & Trade Compliance"
+      breadcrumbs={[{ label: "Logistics & Customs" }]}
+      userName={session?.user?.name || "User"}
+      userEmail={session?.user?.email || ""}
+      userRole={(session?.user as any)?.role || "inventory"}
+      onSignOut={() => signOut({ callbackUrl: "/auth" })}
     >
       <div className="p-6 space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3">

@@ -33,7 +33,11 @@ export function RecordInspectorPanel({
   const panelRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    panelRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    // Defer until after Radix dropdown focus restoration finishes so scrollIntoView stays pinned to the panel.
+    const raf = requestAnimationFrame(() => {
+      panelRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+    return () => cancelAnimationFrame(raf);
   }, [title, subtitle]);
 
   return (

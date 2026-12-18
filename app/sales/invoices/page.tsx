@@ -168,6 +168,61 @@ function SalesInvoicesLandingPageInner() {
       <div className="p-0 sm:p-2 lg:p-6 w-full max-w-full min-w-0 space-y-4 sm:space-y-6">
         <SalesTabNav />
 
+        {inspectedInvoice && (
+          <RecordInspectorPanel
+            title={inspectedInvoice.number || "Sales Invoice"}
+            subtitle={`Customer: ${inspectedInvoice.customerId?.header?.name || "Customer"} · Total ${formatSalesCurrency(Number(inspectedInvoice.totalAmount ?? 0))}`}
+            status={String(inspectedInvoice.status || "draft")}
+            explainQuery={`Explain sales invoice ${inspectedInvoice.number} totaling ${formatSalesCurrency(Number(inspectedInvoice.totalAmount ?? 0))}`}
+            headerActions={
+              <Button asChild size="sm" variant="outline" className="rounded-none h-8 font-mono text-xs cursor-pointer">
+                <Link href={`/sales/invoices/${inspectedInvoice._id}`}>Open Full Record</Link>
+              </Button>
+            }
+            primary={
+              <div className="space-y-3 text-sm">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 border border-border/40 p-3">
+                  <div>
+                    <div className="font-mono text-[10px] uppercase text-muted-foreground">Invoice Date</div>
+                    <div className="font-mono">{inspectedInvoice.invoiceDate ? formatSalesDate(inspectedInvoice.invoiceDate) : "—"}</div>
+                  </div>
+                  <div>
+                    <div className="font-mono text-[10px] uppercase text-muted-foreground">Due Date</div>
+                    <div className="font-mono">{inspectedInvoice.dueDate ? formatSalesDate(inspectedInvoice.dueDate) : "—"}</div>
+                  </div>
+                  <div>
+                    <div className="font-mono text-[10px] uppercase text-muted-foreground">Total</div>
+                    <div className="font-mono font-semibold">{formatSalesCurrency(Number(inspectedInvoice.totalAmount ?? 0))}</div>
+                  </div>
+                  <div>
+                    <div className="font-mono text-[10px] uppercase text-muted-foreground">Balance Due</div>
+                    <div className="font-mono font-semibold">
+                      {formatSalesCurrency(
+                        inspectedInvoice.markedFullyPaid
+                          ? 0
+                          : Math.max(
+                              0,
+                              Number(inspectedInvoice.totalAmount ?? 0) -
+                                (Array.isArray(inspectedInvoice.payments)
+                                  ? inspectedInvoice.payments.reduce((s: number, p: any) => s + Number(p?.amount || 0), 0)
+                                  : 0),
+                            ),
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            }
+            assistRail={
+              <div className="space-y-2 text-xs text-muted-foreground">
+                <div className="font-mono uppercase text-[10px] tracking-wider text-foreground">Stage 6 Sales Inspector</div>
+                <p>Invoice status, tax summary, and receivables tie-out inspected with shared Stage 6 RecordPage controls.</p>
+              </div>
+            }
+            onClose={() => setInspectedInvoice(null)}
+          />
+        )}
+
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 sm:gap-6 min-w-0">
           <div className="space-y-1">
             <h1 className={SALES_PAGE_TITLE_CLASS}>
@@ -218,6 +273,9 @@ function SalesInvoicesLandingPageInner() {
                   <div className="relative flex-1 min-w-[180px] sm:min-w-[220px]">
                     <Search className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground/35" />
                     <Input
+                      id="sales-invoices-search"
+                      name="search"
+                      aria-label="Search invoices"
                       placeholder="Search invoices..."
                       className="h-11 rounded-none border-border/40 bg-transparent pl-11 pr-4 text-[14px] tracking-tight shadow-none placeholder:text-muted-foreground/60 hover:border-border/40 focus-visible:border-primary/40 focus-visible:ring-0 w-full text-foreground"
                       value={search}
@@ -294,7 +352,7 @@ function SalesInvoicesLandingPageInner() {
                           {formatSalesDate(inv.dueDate)}
                         </TableCell>
                         <TableCell className="px-4 sm:px-6 lg:px-8 py-4 sm:py-7 border-r last:border-0 border-border/10 text-sm text-foreground/80 whitespace-nowrap">
-                          {inv.customerId?.header?.name || "Unknown"}
+                          {inv.customerId?.header?.name || "Customer"}
                         </TableCell>
                         <TableCell className="px-4 sm:px-6 lg:px-8 py-4 sm:py-7 border-r last:border-0 border-border/10 whitespace-nowrap">
                           <Badge className={`rounded-none border-0 bg-transparent px-0 font-mono text-[12px] uppercase tracking-[0.12em] hover:bg-transparent shadow-none ${statusColors[inv.status] || "text-muted-foreground"}`}>
@@ -341,13 +399,13 @@ function SalesInvoicesLandingPageInner() {
                 </TableBody>
               </Table>
               {totalPages > 1 && (
-                <div className="flex items-center justify-between border-t border-border/30 px-6 py-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/30 px-4 sm:px-6 py-4">
                   <p className="text-xs text-muted-foreground">
                     Showing {(page - 1) * 25 + 1}–{Math.min(page * 25, invoiceTotal)} of {invoiceTotal} invoices
                   </p>
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 shrink-0">
                     <Button variant="outline" size="sm" disabled={loading || page <= 1} onClick={() => setPage((current) => Math.max(1, current - 1))}>Previous</Button>
-                    <span className="text-xs text-muted-foreground">Page {page} of {totalPages}</span>
+                    <span className="text-xs text-muted-foreground whitespace-nowrap">Page {page} of {totalPages}</span>
                     <Button variant="outline" size="sm" disabled={loading || page >= totalPages} onClick={() => setPage((current) => Math.min(totalPages, current + 1))}>Next</Button>
                   </div>
                 </div>
@@ -356,50 +414,6 @@ function SalesInvoicesLandingPageInner() {
           </Card>
         )}
         <PosBillingDialog open={posOpen} onOpenChange={setPosOpen} onSuccess={fetchInvoices} />
-        {inspectedInvoice && (
-          <div className="mt-4">
-            <RecordInspectorPanel
-              title={inspectedInvoice.number || "Sales Invoice"}
-              subtitle={`Customer: ${inspectedInvoice.customerId?.header?.name || "Customer"} · Total ${formatSalesCurrency(Number(inspectedInvoice.totalAmount ?? 0))}`}
-              status={String(inspectedInvoice.status || "draft")}
-              explainQuery={`Explain sales invoice ${inspectedInvoice.number} totaling ${formatSalesCurrency(Number(inspectedInvoice.totalAmount ?? 0))}`}
-              headerActions={
-                <Button asChild size="sm" variant="outline" className="rounded-none h-8 font-mono text-xs cursor-pointer">
-                  <Link href={`/sales/invoices/${inspectedInvoice._id}`}>Open Full Record</Link>
-                </Button>
-              }
-              primary={
-                <div className="space-y-3 text-sm">
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 border border-border/40 p-3">
-                    <div>
-                      <div className="font-mono text-[10px] uppercase text-muted-foreground">Invoice Date</div>
-                      <div className="font-mono">{inspectedInvoice.invoiceDate ? formatSalesDate(inspectedInvoice.invoiceDate) : "—"}</div>
-                    </div>
-                    <div>
-                      <div className="font-mono text-[10px] uppercase text-muted-foreground">Due Date</div>
-                      <div className="font-mono">{inspectedInvoice.dueDate ? formatSalesDate(inspectedInvoice.dueDate) : "—"}</div>
-                    </div>
-                    <div>
-                      <div className="font-mono text-[10px] uppercase text-muted-foreground">Total</div>
-                      <div className="font-mono font-semibold">{formatSalesCurrency(Number(inspectedInvoice.totalAmount ?? 0))}</div>
-                    </div>
-                    <div>
-                      <div className="font-mono text-[10px] uppercase text-muted-foreground">Balance Due</div>
-                      <div className="font-mono font-semibold">{formatSalesCurrency(Number(inspectedInvoice.balanceDue ?? inspectedInvoice.totalAmount ?? 0))}</div>
-                    </div>
-                  </div>
-                </div>
-              }
-              assistRail={
-                <div className="space-y-2 text-xs text-muted-foreground">
-                  <div className="font-mono uppercase text-[10px] tracking-wider text-foreground">Stage 6 Sales Inspector</div>
-                  <p>Invoice status, tax summary, and receivables tie-out inspected with shared Stage 6 RecordPage controls.</p>
-                </div>
-              }
-              onClose={() => setInspectedInvoice(null)}
-            />
-          </div>
-        )}
       </div>
     </DashboardLayout>
   );
