@@ -107,6 +107,12 @@ const STRICT_WRAPPER_REQUIRED = [
   "app/api/v2/logistics/customs/[id]/assess/route.ts",
   "app/api/v2/logistics/freight-bill/route.ts",
   "app/api/v2/logistics/migration/route.ts",
+  "app/api/v2/projects/portfolio/route.ts",
+  "app/api/v2/projects/timesheets/route.ts",
+  "app/api/v2/projects/timesheets/[id]/approve/route.ts",
+  "app/api/v2/projects/milestones/[id]/bill/route.ts",
+  "app/api/v2/projects/recognise/route.ts",
+  "app/api/v2/projects/migration/route.ts",
 ];
 
 const STATIC_TEMPLATE_ROUTES = new Set([

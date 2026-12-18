@@ -808,6 +808,30 @@ export const JOB_REGISTRY: JobDefinition[] = [
       return { tenantsScanned: orgs.length, flagsRaised, proposalsCreated };
     },
   },
+  {
+    // PRJ-07 (Cross-module 12): Weekly project-controller budget overrun & EAC change oversight.
+    jobId: "projects-agents-sweep",
+    description: "Run project-controller EAC overrun checks, unapproved timesheet alerts, and task progress oversight.",
+    owner: "project",
+    scheduleLabel: "weekly on Monday at 04:00 UTC",
+    intervalMinutes: 7 * 24 * 60,
+    handler: async () => {
+      await connectDB();
+      const orgs = await Organization.find({ "settings.kernel.projects.enabled": true })
+        .select("subdomain")
+        .lean<Array<{ subdomain?: string }>>();
+      const { runProjectControllerForTenant } = await import("@/lib/projects/projectControllerAgent");
+      let flagsRaised = 0;
+      let proposalsCreated = 0;
+      for (const o of orgs) {
+        if (!o.subdomain) continue;
+        const r = await runProjectControllerForTenant(o.subdomain);
+        flagsRaised += r.flagsRaised;
+        proposalsCreated += r.proposalsCreated;
+      }
+      return { tenantsScanned: orgs.length, flagsRaised, proposalsCreated };
+    },
+  },
 ];
 
 export function getJobDefinition(jobId: string): JobDefinition | undefined {

@@ -278,9 +278,74 @@ export const OPERATIONAL: Partial<Record<MetricId, OpMetric>> = {
       ])),
   },
 
-  // Budget burn needs project budgets and posted project-dimension costs: neither exists yet (Project has no
-  // budget field; postings carry no project dimension, F18). Empty, never invented, until they do.
-  "proj.budget_burn": { load: async () => [] },
+  // PRJ-07 / REG-10: Real budget burn across projects that have an explicit budgetCostMinor > 0 and posted project-dimension costs.
+  // When no project carries a budget or project-dimension cost (legacy/unbudgeted tenants), stays empty and never invented (AC-CH-10a).
+  "proj.budget_burn": {
+    load: async ({ tenantId, to, ledgerStoreActive }) => {
+      const budgeted = await Project.find({ tenantId, budgetCostMinor: { $gt: 0 } })
+        .select("_id dimensionCode budgetCostMinor")
+        .lean<Array<{ _id: unknown; dimensionCode?: string; budgetCostMinor?: number }>>();
+      if (budgeted.length === 0) return [];
+      const dimVals = [
+        ...new Set(
+          budgeted.flatMap((p) => [p.dimensionCode, String(p._id)].filter((x): x is string => Boolean(x))),
+        ),
+      ];
+      const totalBudgetMinor = budgeted.reduce((s, p) => s + Number(p.budgetCostMinor || 0), 0);
+      if (totalBudgetMinor <= 0) return [];
+
+      const costClasses = ["material_cost", "employee_cost", "other_expense"];
+      const end = endOf(to);
+      const costRows = ledgerStoreActive
+        ? await JournalLine.aggregate([
+            {
+              $match: {
+                tenantId,
+                accountingDate: { $lte: end },
+                accountClass: { $in: costClasses },
+                $or: [{ "dimensions.projectId": { $in: dimVals } }, { "dimensions.project": { $in: dimVals } }],
+                debitMinor: { $gt: 0 },
+              },
+            },
+            { $project: { d: dayOf("$accountingDate"), n: "$debitMinor" } },
+            { $group: { _id: "$d", costMinor: { $sum: "$n" } } },
+            { $sort: { _id: 1 } },
+          ])
+        : await JournalEntry.aggregate([
+            {
+              $match: {
+                tenantId,
+                status: DOCUMENT_STATUS.POSTED,
+                "header.date": { $lte: end },
+                $or: [
+                  { "lineIds.dimensions.projectId": { $in: dimVals } },
+                  { "lineIds.dimensions.project": { $in: dimVals } },
+                ],
+              },
+            },
+            { $unwind: "$lineIds" },
+            {
+              $match: {
+                $or: [
+                  { "lineIds.dimensions.projectId": { $in: dimVals } },
+                  { "lineIds.dimensions.project": { $in: dimVals } },
+                ],
+                "lineIds.debit": { $gt: 0 },
+              },
+            },
+            { $project: { d: dayOf({ $ifNull: ["$header.date", "$createdAt"] }), n: paise("$lineIds.debit") } },
+            { $group: { _id: "$d", costMinor: { $sum: "$n" } } },
+            { $sort: { _id: 1 } },
+          ]);
+
+      if (costRows.length === 0) return [];
+      return costRows.map((r: any, idx: number) => ({
+        d: r._id,
+        n: Number(r.costMinor || 0),
+        den: idx === 0 ? totalBudgetMinor : 0,
+      }));
+    },
+  },
 
   // CH-12: open pipeline value by stage as at each bucket end. A deal adds its amount on the day it was created
   // and, once closed (won or lost), leaves on the day it entered the closed stage, under its last open stage.

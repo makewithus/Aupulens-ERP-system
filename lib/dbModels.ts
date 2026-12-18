@@ -97,3 +97,7 @@ import "@/models/manufacturing/Inspection";
 import "@/models/crm/PartyHealth";
 import "@/models/logistics/LogisticsShipment";
 import "@/models/logistics/CustomsEntry";
+import "@/models/projects/ProjectTask";
+import "@/models/projects/ProjectMilestone";
+import "@/models/projects/Timesheet";
+import "@/models/projects/ProjectSnapshot";

@@ -31,6 +31,10 @@ import CrmCase from "@/models/crm/Case";
 import CrmContract from "@/models/crm/Contract";
 import LogisticsShipment, { LOGISTICS_SHIPMENT_STATES } from "@/models/logistics/LogisticsShipment";
 import CustomsEntry, { CUSTOMS_ENTRY_STATES } from "@/models/logistics/CustomsEntry";
+import ProjectTask, { PROJECT_TASK_STATES } from "@/models/projects/ProjectTask";
+import ProjectMilestone, { PROJECT_MILESTONE_STATES } from "@/models/projects/ProjectMilestone";
+import Timesheet, { TIMESHEET_STATES } from "@/models/projects/Timesheet";
+import Dimension from "@/models/finance/Dimension";
 import {
   beforeCreateManufacturingOrder,
   confirmMfgOrderEffects,
@@ -211,9 +215,48 @@ export function registerCoreDocTypes(): void {
     statusField: "status",
     initialState: PROJECT_STATUS.PLANNING,
     states: PROJECT_STATUS_VALUES,
-    editableFields: ["name", "description", "priority", "progress", "startDate", "dueDate", "ownerId", "members"],
+    editableFields: [
+      "name",
+      "description",
+      "priority",
+      "progress",
+      "startDate",
+      "dueDate",
+      "ownerId",
+      "members",
+      "contractType",
+      "customerPartyId",
+      "projectCode",
+      "dimensionCode",
+      "dimensionId",
+      "contractValueMinor",
+      "budgetCostMinor",
+      "eacCostMinor",
+      "recognitionMethod",
+    ],
     immutableStates: [PROJECT_STATUS.COMPLETED, PROJECT_STATUS.CANCELLED],
     getDocNumber: (d) => (d.name ? String(d.name) : undefined),
+    beforeCreate: async (input, ctx) => {
+      const codeRaw = String(input.projectCode ?? input.dimensionCode ?? input.name ?? "PRJ")
+        .trim()
+        .toUpperCase()
+        .replace(/[^A-Z0-9]+/g, "-")
+        .slice(0, 20);
+      const code = codeRaw.startsWith("PRJ-") ? codeRaw : `PRJ-${codeRaw}`;
+      const dim = await Dimension.findOneAndUpdate(
+        { tenantId: ctx.tenantId, kind: "project", code },
+        { $setOnInsert: { tenantId: ctx.tenantId, kind: "project", code, name: String(input.name || code), active: true } },
+        { upsert: true, new: true },
+      ).lean<any>();
+      return {
+        ...input,
+        dimensionCode: dim?.code ?? code,
+        ...(dim?._id ? { dimensionId: dim._id } : {}),
+        ...(input.budgetCostMinor !== undefined && input.eacCostMinor === undefined
+          ? { eacCostMinor: Number(input.budgetCostMinor) }
+          : {}),
+      };
+    },
     legacyStatusMap: {
       [PROJECT_STATUS.ACTIVE]: "activate",
       [PROJECT_STATUS.ON_HOLD]: "hold",
@@ -1010,6 +1053,61 @@ export function registerCoreDocTypes(): void {
       pay: { name: "pay", label: "Pay Duty Challan", from: ["assessed"], to: "paid", effects: async () => ({ paidAt: new Date() }) },
       clear: { name: "clear", label: "Out of Charge / Clear", from: ["paid"], to: "cleared", effects: async () => ({ clearedAt: new Date() }) },
       reject: { name: "reject", label: "Reject Declaration", from: ["draft", "assessed"], to: "rejected", requireReason: true },
+    },
+  });
+
+  // 15. projects.task (PRJ-01)
+  registerDocType({
+    type: "projects.task",
+    model: ProjectTask,
+    statusField: "state",
+    initialState: "todo",
+    states: PROJECT_TASK_STATES,
+    editableFields: ["title", "description", "assigneeUserId", "plannedHours", "loggedHours", "plannedStart", "plannedEnd", "percentDone", "dependsOnTaskIds"],
+    immutableStates: ["done", "cancelled"],
+    getDocNumber: (d) => (d.title ? String(d.title) : undefined),
+    transitions: {
+      start: { name: "start", label: "Start Task", from: ["todo", "blocked"], to: "in_progress" },
+      submit_review: { name: "submit_review", label: "Send to Review", from: ["in_progress"], to: "review" },
+      block: { name: "block", label: "Mark Blocked", from: ["todo", "in_progress"], to: "blocked" },
+      complete: { name: "complete", label: "Complete Task", from: ["todo", "in_progress", "review"], to: "done", effects: async () => ({ percentDone: 100, actualEnd: new Date() }) },
+      cancel: { name: "cancel", label: "Cancel Task", from: ["todo", "in_progress", "blocked"], to: "cancelled" },
+    },
+  });
+
+  // 16. projects.milestone (PRJ-04)
+  registerDocType({
+    type: "projects.milestone",
+    model: ProjectMilestone,
+    statusField: "state",
+    initialState: "planned",
+    states: PROJECT_MILESTONE_STATES,
+    editableFields: ["title", "sequence", "percentWeight", "amountMinor", "taxRate", "dueDate", "salesInvoiceId"],
+    immutableStates: ["paid"],
+    getDocNumber: (d) => (d.title ? String(d.title) : undefined),
+    transitions: {
+      mark_due: { name: "mark_due", label: "Mark Due", from: ["planned"], to: "due" },
+      accept: { name: "accept", label: "Accept Milestone", from: ["planned", "due"], to: "accepted", effects: async (ctx) => ({ acceptedAt: new Date(), acceptedBy: ctx.actor.id }) },
+      bill: { name: "bill", label: "Bill Milestone", from: ["accepted"], to: "billed" },
+      mark_paid: { name: "mark_paid", label: "Mark Paid", from: ["billed"], to: "paid" },
+    },
+  });
+
+  // 17. projects.timesheet (PRJ-02)
+  registerDocType({
+    type: "projects.timesheet",
+    model: Timesheet,
+    statusField: "state",
+    initialState: "draft",
+    states: TIMESHEET_STATES,
+    editableFields: ["taskId", "entries", "totalHours", "billableHours", "costRateMinor", "totalCostMinor"],
+    immutableStates: ["posted"],
+    getDocNumber: (d) => (d.timesheetNumber ? String(d.timesheetNumber) : undefined),
+    transitions: {
+      submit: { name: "submit", label: "Submit Timesheet", from: ["draft"], to: "submitted" },
+      approve: { name: "approve", label: "Approve Timesheet", from: ["draft", "submitted"], to: "approved", effects: async (ctx) => ({ approvedAt: new Date(), approvedBy: ctx.actor.id }) },
+      post: { name: "post", label: "Post Cost to Project", from: ["approved"], to: "posted" },
+      reject: { name: "reject", label: "Reject Timesheet", from: ["submitted"], to: "rejected", requireReason: true },
     },
   });
 }

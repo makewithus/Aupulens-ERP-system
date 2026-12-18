@@ -425,6 +425,51 @@ const logisticsFreightBilledPayload = z.object({
   dims: z.record(z.string(), z.string()).optional(),
 }).passthrough();
 
+const projectsTimesheetApprovedPayload = z.object({
+  docNumber: z.string().optional(),
+  totalMinor: z.number().int().positive(),
+  labourCostAccountId: z.string().optional(),
+  labourAbsorbedAccountId: z.string().optional(),
+  dims: z.record(z.string(), z.string()).optional(),
+}).passthrough();
+
+const projectsMaterialIssuedPayload = z.object({
+  docNumber: z.string().optional(),
+  totalMinor: z.number().int().positive(),
+  materialCostAccountId: z.string().optional(),
+  inventoryAccountId: z.string().optional(),
+  dims: z.record(z.string(), z.string()).optional(),
+}).passthrough();
+
+const projectsRevenueRecognisedPayload = z.object({
+  docNumber: z.string().optional(),
+  direction: z.enum(["accrual", "reversal"]),
+  absDeltaMinor: z.number().int().positive(),
+  unbilledAccountId: z.string().min(1),
+  revenueAccountId: z.string().optional(),
+  partnerId: z.string().optional(),
+  dims: z.record(z.string(), z.string()).optional(),
+}).passthrough();
+
+const projectsClosedPayload = z.object({
+  docNumber: z.string().optional(),
+  direction: z.enum(["clear_asset", "clear_liability"]),
+  absResidualMinor: z.number().int().positive(),
+  unbilledAccountId: z.string().min(1),
+  partnerId: z.string().optional(),
+  liabilityAccountId: z.string().optional(),
+  revenueAccountId: z.string().optional(),
+  dims: z.record(z.string(), z.string()).optional(),
+}).passthrough();
+
+const projectsLossProvidedPayload = z.object({
+  docNumber: z.string().optional(),
+  lossMinor: z.number().int().positive(),
+  lossExpenseAccountId: z.string().min(1),
+  provisionAccountId: z.string().min(1),
+  dims: z.record(z.string(), z.string()).optional(),
+}).passthrough();
+
 const revenueRecognisedPayload = z.object({
   docNumber: z.string().min(1).optional(),
   partnerId: z.string().min(1),
@@ -466,6 +511,11 @@ registerLedgerPayloadSchema("mfg.order.closed", 1, mfgOrderClosedPayload);
 registerLedgerPayloadSchema("logistics.customs.assessed", 1, logisticsCustomsAssessedPayload);
 registerLedgerPayloadSchema("logistics.customs.paid", 1, logisticsCustomsPaidPayload);
 registerLedgerPayloadSchema("logistics.freight.billed", 1, logisticsFreightBilledPayload);
+registerLedgerPayloadSchema("projects.timesheet.approved", 1, projectsTimesheetApprovedPayload);
+registerLedgerPayloadSchema("projects.cost.material_issued", 1, projectsMaterialIssuedPayload);
+registerLedgerPayloadSchema("projects.revenue.recognised", 1, projectsRevenueRecognisedPayload);
+registerLedgerPayloadSchema("projects.project.closed", 1, projectsClosedPayload);
+registerLedgerPayloadSchema("projects.loss.provided", 1, projectsLossProvidedPayload);
 
 // ─── Canonical JSON hashing for idempotency ───────────────────────
 

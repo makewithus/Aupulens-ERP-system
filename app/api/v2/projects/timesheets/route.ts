@@ -1,0 +1,74 @@
+import { NextRequest, NextResponse } from "next/server";
+import connectDB from "@/lib/db";
+import Timesheet from "@/models/projects/Timesheet";
+import { withApiRoute } from "@/lib/platform/access/routeGuard";
+import { resolveEmployeeHourlyRateMinor } from "@/lib/projects/projectsKernel";
+import { getNextSequenceAtLeast } from "@/lib/sales/invoiceNumbering";
+
+/** PRJ-02: GET /api/v2/projects/timesheets */
+export const GET = withApiRoute(
+  { roles: ["admin", "project", "hr", "manager", "accountant"] },
+  async (req: NextRequest, ctx) => {
+    await connectDB();
+    const sp = (req.nextUrl ?? new URL(req.url)).searchParams;
+    const query: Record<string, unknown> = { tenantId: ctx.tenantId };
+    if (sp.get("projectId")) query.projectId = sp.get("projectId");
+    const items = await Timesheet.find(query).sort({ createdAt: -1 }).limit(100).lean();
+    return NextResponse.json({ success: true, items });
+  },
+);
+
+/** PRJ-02: POST /api/v2/projects/timesheets — Log weekly hours & compute cost rate from employee Payslip. */
+export const POST = withApiRoute(
+  { roles: ["admin", "project", "hr", "manager"] },
+  async (req: NextRequest, ctx) => {
+    await connectDB();
+    const body = await req.json().catch(() => ({}));
+    if (!body?.employeeId || !body?.projectId || !body?.weekStart || !Array.isArray(body?.entries)) {
+      return NextResponse.json(
+        { success: false, error: "MISSING_FIELDS", message: "employeeId, projectId, weekStart, and entries are required." },
+        { status: 400 },
+      );
+    }
+    const costRateMinor = await resolveEmployeeHourlyRateMinor(
+      ctx.tenantId,
+      String(body.employeeId),
+      body.hourlyRateMinor ? Number(body.hourlyRateMinor) : undefined,
+    );
+    let totalHours = 0;
+    let billableHours = 0;
+    let totalCostMinor = 0;
+    const entries = body.entries.map((e: any) => {
+      const hrs = Math.max(0, Number(e.hours || 0));
+      const costMinor = Math.round(hrs * costRateMinor);
+      totalHours += hrs;
+      if (e.billable !== false) billableHours += hrs;
+      totalCostMinor += costMinor;
+      return {
+        workDate: new Date(e.workDate || body.weekStart),
+        hours: hrs,
+        billable: e.billable !== false,
+        costRateMinor,
+        costMinor,
+        notes: e.notes,
+      };
+    });
+    const seq = await getNextSequenceAtLeast(ctx.tenantId, "projects_timesheet", 1);
+    const ts = await Timesheet.create({
+      tenantId: ctx.tenantId,
+      timesheetNumber: `TS-${String(seq).padStart(5, "0")}`,
+      employeeId: body.employeeId,
+      projectId: body.projectId,
+      ...(body.taskId ? { taskId: body.taskId } : {}),
+      weekStart: String(body.weekStart),
+      entries,
+      totalHours,
+      billableHours,
+      costRateMinor,
+      totalCostMinor,
+      state: body.submit ? "submitted" : "draft",
+    });
+    return NextResponse.json({ success: true, timesheet: ts }, { status: 201 });
+  },
+);
+

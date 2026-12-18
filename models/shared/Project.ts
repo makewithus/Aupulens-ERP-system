@@ -16,6 +16,21 @@ export interface IProject extends Document {
   members: mongoose.Types.ObjectId[];
   startDate?: Date;
   dueDate?: Date;
+  contractType?: "fixed_fee" | "tm" | "milestone" | "internal" | "capex";
+  customerPartyId?: mongoose.Types.ObjectId;
+  projectCode?: string;
+  dimensionCode?: string;
+  dimensionId?: mongoose.Types.ObjectId;
+  contractValueMinor?: number;
+  budgetCostMinor?: number;
+  eacCostMinor?: number;
+  recognitionMethod?: "cost_to_cost" | "milestone" | "none";
+  costToDateMinor?: number;
+  billedToDateMinor?: number;
+  recognisedRevenueMinor?: number;
+  unbilledRevenueMinor?: number;
+  deferredRevenueMinor?: number;
+  onerousProvisionMinor?: number;
   createdBy?: mongoose.Types.ObjectId;
   createdAt: Date;
   updatedAt: Date;
@@ -44,6 +59,21 @@ const ProjectSchema = new Schema<IProject>(
     members: [{ type: Schema.Types.ObjectId, ref: "User" }],
     startDate: { type: Date },
     dueDate: { type: Date },
+    contractType: { type: String, enum: ["fixed_fee", "tm", "milestone", "internal", "capex"] },
+    customerPartyId: { type: Schema.Types.ObjectId, ref: "Party", index: true },
+    projectCode: { type: String, trim: true },
+    dimensionCode: { type: String, trim: true, uppercase: true },
+    dimensionId: { type: Schema.Types.ObjectId, ref: "Dimension" },
+    contractValueMinor: { type: Number, default: 0, min: 0 },
+    budgetCostMinor: { type: Number, default: 0, min: 0 },
+    eacCostMinor: { type: Number, default: 0, min: 0 },
+    recognitionMethod: { type: String, enum: ["cost_to_cost", "milestone", "none"], default: "none" },
+    costToDateMinor: { type: Number, default: 0 },
+    billedToDateMinor: { type: Number, default: 0 },
+    recognisedRevenueMinor: { type: Number, default: 0 },
+    unbilledRevenueMinor: { type: Number, default: 0 },
+    deferredRevenueMinor: { type: Number, default: 0 },
+    onerousProvisionMinor: { type: Number, default: 0 },
     createdBy: { type: Schema.Types.ObjectId, ref: "User" },
   },
   { timestamps: true }

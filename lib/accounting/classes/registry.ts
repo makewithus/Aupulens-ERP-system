@@ -330,7 +330,7 @@ const DEFS: Record<AccountClassId, Def> = {
   provision: {
     ...base, ...personal("CREDIT"), label: "Provisions", element: "LIABILITY", defaultTerm: "SPLIT_BY_MATURITY",
     codeBlocks: ["21", "22"], statementLines: div2("BS › Provisions (short-term or long-term by term)"),
-    cashFlow: "OPERATING_NONCASH", postedBy: ["period_close", "payroll", "tax"], manualPosting: "BLOCKED", yearEnd: "CARRY_FORWARD",
+    cashFlow: "OPERATING_NONCASH", postedBy: ["period_close", "payroll", "tax", "projects"], manualPosting: "BLOCKED", yearEnd: "CARRY_FORWARD",
   },
   borrowing: {
     ...base, ...personal("CREDIT"), label: "Borrowings", element: "LIABILITY", defaultTerm: "SPLIT_BY_MATURITY",

@@ -74,6 +74,8 @@ export default function ProjectsDashboardPage() {
   const [criticalSprintTasks, setCriticalSprintTasks] = useState<any[]>([]);
   const [dailyDeliverables, setDailyDeliverables] = useState<any[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [kernelPrjEnabled, setKernelPrjEnabled] = useState(false);
+  const [portfolioTotals, setPortfolioTotals] = useState<any>(null);
 
   const applyProjectsPayload = useCallback((json: any) => {
     setLoadError(json?.success ? null : "Couldn't load projects. Try refreshing.");
@@ -178,6 +180,19 @@ export default function ProjectsDashboardPage() {
       }
     }
     loadProjects();
+    fetch("/api/v2/projects/migration")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((m) => {
+        if (m?.report?.steps?.pjm_kernelEnabled) {
+          setKernelPrjEnabled(true);
+          return fetch("/api/v2/projects/portfolio").then((p) => (p.ok ? p.json() : null));
+        }
+        return null;
+      })
+      .then((p) => {
+        if (p?.portfolio?.totals) setPortfolioTotals(p.portfolio.totals);
+      })
+      .catch(() => {});
     return () => { isMounted = false; };
   }, [applyProjectsPayload]);
 
@@ -320,6 +335,30 @@ export default function ProjectsDashboardPage() {
             />
           </div>
         </div>
+
+        {/* Flag-gated Projects Kernel v2 POC & Portfolio panel (PRJ-08) */}
+        {kernelPrjEnabled && portfolioTotals && (
+          <Card className="border-primary/20 bg-primary/5 rounded-none">
+            <CardContent className="p-4 flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <div className="text-sm font-medium text-foreground">Project Costing &amp; POC Accounting Active</div>
+                <p className="text-xs text-muted-foreground">
+                  Recognised: {formatCurrency((portfolioTotals.recognisedRevenueMinor || 0) / 100)} · Margin:{" "}
+                  {formatCurrency((portfolioTotals.marginToDateMinor || 0) / 100)} · Over-budget / loss projects:{" "}
+                  {portfolioTotals.losingCount || 0}
+                </p>
+              </div>
+              <a
+                href="/api/v2/projects/portfolio"
+                target="_blank"
+                rel="noreferrer"
+                className="text-xs px-3 py-1.5 border border-border bg-background hover:bg-muted transition-colors"
+              >
+                Portfolio JSON
+              </a>
+            </CardContent>
+          </Card>
+        )}
 
         {/* Section 2: Visual Charts Grid */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">

@@ -249,3 +249,16 @@ for (const logKey of [
 ] as const) {
   defineBusinessEvent(logKey, moduleEventV1.passthrough());
 }
+
+for (const prjKey of [
+  "projects.task.completed",
+  "projects.milestone.accepted",
+  "projects.milestone.billed",
+  "projects.timesheet.approved",
+  "projects.cost.material_issued",
+  "projects.revenue.recognised",
+  "projects.project.closed",
+  "projects.loss.provided",
+] as const) {
+  defineBusinessEvent(prjKey, moduleEventV1.passthrough());
+}
