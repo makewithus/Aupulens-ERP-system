@@ -76,7 +76,8 @@ import {
   STOCK_MOVE_STATUS_VALUES,
 } from "@/lib/constants/statuses";
 import { registerDocType } from "./kernel";
-import type { KernelPeriodModule, PeriodCheckConfig, TransitionDef } from "./types";
+import { KernelError, type KernelPeriodModule, type PeriodCheckConfig, type TransitionDef } from "./types";
+import PlatformApprovalPolicy, { PlatformApprovalRequest } from "@/models/platform/ApprovalPolicy";
 
 /**
  * PLT-05 (CM03 pp. 26-28): Canonical document type definitions registered in the Shared Document Kernel.
@@ -371,11 +372,48 @@ export function registerCoreDocTypes(): void {
       approve: {
         ...basePoTransitions.approve,
         from: [DOCUMENT_STATUS.PENDING_APPROVAL, "submitted"],
-        effects: async (ctx) => ({
-          commitmentMinor: Number(
+        roles: ["admin", "master-admin", "finance", "manager"],
+        effects: async (ctx) => {
+          const commitmentMinor = Number(
             ctx.doc.totals?.totalMinor ?? Math.round(Number(ctx.doc.totals?.amountTotal || 0) * 100),
-          ),
-        }),
+          );
+          // PRM4: enforce seeded ₹1,00,000 second-approver policy when enabled for this tenant.
+          if (ctx.actor.kind !== "system" && commitmentMinor >= 100_000_00) {
+            const policy = await PlatformApprovalPolicy.findOne({
+              tenantId: ctx.tenantId,
+              key: "purchase.order.above_1l",
+              enabled: true,
+            })
+              .select("_id")
+              .session(ctx.session ?? null)
+              .lean();
+            if (policy) {
+              const reqDoc = await PlatformApprovalRequest.findOne({
+                tenantId: ctx.tenantId,
+                docType: "purchase.order",
+                docId: String(ctx.doc._id),
+                status: "approved",
+              })
+                .select("approverIds")
+                .session(ctx.session ?? null)
+                .lean<{ approverIds?: string[] }>();
+              const creatorId = ctx.doc.createdBy ? String(ctx.doc.createdBy) : "";
+              const hasDistinctSecond = Boolean(
+                reqDoc &&
+                  Array.isArray(reqDoc.approverIds) &&
+                  reqDoc.approverIds.some((id) => String(id) !== ctx.actor.id && String(id) !== creatorId),
+              );
+              if (!hasDistinctSecond) {
+                throw new KernelError(
+                  "GUARD_FAILED",
+                  "PO >= ₹1,00,000 requires an approved second-approver request (purchase.order.above_1l).",
+                  { code: "SECOND_APPROVAL_REQUIRED", policyKey: "purchase.order.above_1l" },
+                );
+              }
+            }
+          }
+          return { commitmentMinor };
+        },
         outboxEvent: {
           eventKey: "purchase.order.approved",
           idempotencySuffix: (ctx) => `${ctx.doc._id}:approved`,

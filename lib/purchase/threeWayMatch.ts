@@ -352,6 +352,13 @@ export async function approveMatchedVendorBill(input: {
   if (billPre.state === DOCUMENT_STATUS.POSTED) {
     throw new ProcurementMatchError(409, "ALREADY_POSTED", "Vendor bill is already posted.");
   }
+  if (billPre.createdBy && actor.kind === "user" && String(billPre.createdBy) === actor.id) {
+    throw new ProcurementMatchError(
+      403,
+      "SOD_VIOLATION",
+      "Maker-checker violation: bill creator cannot approve the same vendor bill.",
+    );
+  }
 
   const poPre = await resolveTargetPoForBill(tenantId, billPre);
   let preMatch: ThreeWayMatchResult | null = null;
@@ -377,6 +384,13 @@ export async function approveMatchedVendorBill(input: {
     if (!bill) throw new ProcurementMatchError(404, "BILL_NOT_FOUND", "Vendor bill not found.");
     if (bill.state === DOCUMENT_STATUS.POSTED) {
       throw new ProcurementMatchError(409, "ALREADY_POSTED", "Vendor bill is already posted.");
+    }
+    if (bill.createdBy && actor.kind === "user" && String(bill.createdBy) === actor.id) {
+      throw new ProcurementMatchError(
+        403,
+        "SOD_VIOLATION",
+        "Maker-checker violation: bill creator cannot approve the same vendor bill.",
+      );
     }
 
     const po = await resolveTargetPoForBill(tenantId, bill, session);

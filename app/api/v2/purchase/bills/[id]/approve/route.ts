@@ -8,7 +8,7 @@ import { withApiRoute } from "@/lib/platform/access/routeGuard";
  * split price variance (on-hand Inventory vs COGS), post via `postEvent`, and update PO `billedQty`.
  */
 export const POST = withApiRoute<{ id: string }>(
-  { roles: ["admin", "finance", "accountant", "procurement"] },
+  { roles: ["admin", "master-admin", "finance", "accountant"] },
   async (req: NextRequest, ctx, { params }) => {
     try {
       await connectDB();
