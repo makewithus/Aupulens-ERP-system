@@ -26,8 +26,13 @@ function getPreviousKeys(): Array<{ id: string; key: Buffer }> {
   const prev = process.env.ENCRYPTION_KEY_PREVIOUS;
   if (prev) {
     for (const part of prev.split(",").map((s) => s.trim()).filter(Boolean)) {
-      const [idOrSecret, maybeSecret] = part.includes("=") ? part.split("=", 2) : ["prev", part];
-      if (maybeSecret) out.push({ id: idOrSecret, key: decodeKey(maybeSecret) });
+      // "id=secret" only when the prefix is a short id and a secret follows; base64 "=" padding
+      // (raw key, no id) must never be read as a separator, and the secret keeps its own padding.
+      const eq = part.indexOf("=");
+      const id = eq > 0 ? part.slice(0, eq) : "";
+      const rest = eq > 0 ? part.slice(eq + 1) : "";
+      const idForm = /^[A-Za-z0-9_-]{1,32}$/.test(id) && rest.replace(/=+$/, "").length > 0;
+      out.push(idForm ? { id, key: decodeKey(rest) } : { id: "prev", key: decodeKey(part) });
     }
   }
   return out;
