@@ -5,13 +5,17 @@ import PeriodClosing from "@/models/finance/PeriodClosing";
 import BankStatement from "@/models/finance/BankStatement";
 import JournalEntry from "@/models/finance/JournalEntry";
 import AiAnomaly from "@/models/ai/AiAnomaly";
-import DocumentAudit from "@/models/shared/DocumentAudit";
+import PlatformApprovalPolicy, { PlatformApprovalRequest } from "@/models/platform/ApprovalPolicy";
 import Account from "@/models/finance/Account";
 import FiscalYearClose from "@/models/finance/FiscalYearClose";
 import { getAccountBalances } from "@/lib/accounting/accountBalances";
 import { checkLedgerInvariants, checkExtendedInvariants } from "@/lib/accounting/invariants";
 import { closeFiscalYear } from "@/lib/accounting/yearEndClose";
-import { buildVarianceCommentary } from "@/lib/agents/closeManager";
+import { buildVarianceCommentary, isFinanceOperatorRole } from "@/lib/agents/closeManager";
+import { runFinancialTransaction } from "@/lib/accounting/financialTransaction";
+import { appendAudit } from "@/lib/audit/chain";
+import { createApprovalRequestForPolicy, decideApprovalRequest } from "@/lib/workflows/approvals";
+import { hasPermission } from "@/lib/platform/access/permissions";
 import { processBankStatementWithMatcher } from "@/lib/agents/bankMatcher";
 import { propose, raiseAttention } from "@/lib/agents/proposals";
 import { computeCloseReadiness } from "@/lib/aiRuntime/closeReadiness/compute";
@@ -478,119 +482,274 @@ export interface AdvanceCloseRunInput {
   month: number;
   targetState: "soft_closed" | "closed" | "locked";
   actor: KernelActor;
-  secondaryActor?: KernelActor;
   ownerFallbackUserId?: string;
+  /** Override reason for live hard blockers; needs `finance.close.override`. */
   reason?: string;
 }
 
-/**
- * Human-only state transitions (`soft_closed -> closed -> locked`) per `AC-PRA-02`.
- * On March lock, runs `closeFiscalYear` to post profit to Retained Earnings (`GT-PRA-06`).
- */
-export async function advanceCloseRunState(input: AdvanceCloseRunInput): Promise<ICloseRun> {
-  if (input.actor.kind !== "user") {
+type CloseBlocker = { code: string; label: string; ref?: string; domain?: string };
+
+export const CLOSE_RUN_LOCK_POLICY_KEY = "finance.close_run.lock.two_person";
+const CLOSE_RUN_DOC_TYPE = "finance.close_run";
+const CLOSE_ORDER: CloseRunState[] = ["open", "preparing", "ready_for_review", "soft_closed", "closed", "locked"];
+
+function assertClosePerson(actor: KernelActor, target: string) {
+  if (actor.kind !== "user") {
+    throw new CloseOrchestratorError(403, "CLOSE_HUMAN_REQUIRED", `Only a person may move a close run to ${target} (AC-PRA-02).`);
+  }
+  if (!isFinanceOperatorRole(actor.role)) {
+    throw new CloseOrchestratorError(403, "FORBIDDEN", "A finance or admin role is required to close or lock a period.");
+  }
+}
+
+/** Hard checks evaluated now, never the copy stored at the last orchestration (§70.8.2, AC-PRA-02). */
+async function liveCloseBlockers(run: ICloseRun): Promise<CloseBlocker[]> {
+  const blockers = await evaluateHardCloseGate(run.tenantId, run.fiscalYear, run.month, periodEndDate(run.fiscalYear, run.month));
+  if (CLOSE_ORDER.indexOf(run.status) < CLOSE_ORDER.indexOf("ready_for_review")) {
+    blockers.unshift({ code: "NOT_READY_FOR_REVIEW", label: `Close run is still ${run.status}; it has not passed ready_for_review`, domain: "controls" });
+  }
+  return blockers;
+}
+
+/** Same rule as the Close Cockpit lock (closeManager.ts): blockers stop the move unless an admin gives a reason. */
+function assertBlockersCleared(blockers: CloseBlocker[], reason: string | undefined, actor: KernelActor) {
+  if (blockers.length === 0) return;
+  if (!reason?.trim()) {
     throw new CloseOrchestratorError(
-      403,
-      "CLOSE_HUMAN_REQUIRED",
-      `Only a person may move a close run to ${input.targetState} (AC-PRA-02).`,
+      422,
+      "BLOCKERS_PRESENT",
+      `Resolve ${blockers.length} hard close blocker(s) or give an override reason: ${blockers.slice(0, 3).map((b) => b.label).join("; ")}`,
+      { blockers },
     );
   }
-  if (input.targetState === "locked") {
-    if (!input.secondaryActor || input.secondaryActor.kind !== "user" || input.secondaryActor.id === input.actor.id) {
-      throw new CloseOrchestratorError(
-        422,
-        "TWO_PERSON_LOCK_REQUIRED",
-        "Locking a period requires two distinct human approvers (controller + CFO).",
-      );
-    }
+  if (!hasPermission({ role: actor.role }, "finance.close.override")) {
+    throw new CloseOrchestratorError(403, "FORBIDDEN", "Overriding hard close blockers requires finance.close.override (admin).", { blockers });
   }
+}
 
+const oidOrUndefined = (id: string | undefined) => (id && mongoose.isValidObjectId(id) ? new mongoose.Types.ObjectId(id) : undefined);
+
+/**
+ * Human-only transitions (`soft_closed`, `closed`, `locked`) per `AC-PRA-02`, each gated on live hard checks.
+ * `soft_closed`/`closed` write the run, `PeriodClosing` and the audit row in one transaction. `locked` only opens a
+ * two-person `PlatformApprovalRequest`; a different signed-in person locks with `decideCloseRunLock`.
+ */
+export async function advanceCloseRunState(input: AdvanceCloseRunInput): Promise<ICloseRun> {
+  assertClosePerson(input.actor, input.targetState);
   await connectDB();
   const run = await ensureCloseRun(input.tenantId, input.fiscalYear, input.month, { entityKey: input.entityKey });
-  const order: CloseRunState[] = ["open", "preparing", "ready_for_review", "soft_closed", "closed", "locked"];
-  const curIdx = order.indexOf(run.status);
-  const nextIdx = order.indexOf(input.targetState);
+  const curIdx = CLOSE_ORDER.indexOf(run.status);
+  const nextIdx = CLOSE_ORDER.indexOf(input.targetState);
   if (nextIdx <= curIdx) {
     throw new CloseOrchestratorError(409, "INVALID_TRANSITION", `Close run is already ${run.status}.`);
   }
-  if (run.blockers.length > 0 && !input.reason?.trim() && run.status !== "ready_for_review") {
-    throw new CloseOrchestratorError(422, "BLOCKERS_PRESENT", "Resolve hard close blockers or supply an override reason.");
+  const blockers = await liveCloseBlockers(run);
+  assertBlockersCleared(blockers, input.reason, input.actor);
+  const gateBlockers = blockers.filter((b) => b.code !== "NOT_READY_FOR_REVIEW");
+  const pName = periodKey(input.fiscalYear, input.month);
+
+  if (input.targetState === "locked") {
+    const existing = await PlatformApprovalRequest.findOne({ tenantId: input.tenantId, docType: CLOSE_RUN_DOC_TYPE, docId: String(run._id), status: "pending" });
+    if (existing) {
+      run.lockApprovalRequestId = existing._id as mongoose.Types.ObjectId;
+      return run;
+    }
+    await PlatformApprovalPolicy.findOneAndUpdate(
+      { tenantId: input.tenantId, key: CLOSE_RUN_LOCK_POLICY_KEY },
+      {
+        $setOnInsert: {
+          tenantId: input.tenantId,
+          key: CLOSE_RUN_LOCK_POLICY_KEY,
+          name: "Two-person close run lock",
+          docType: CLOSE_RUN_DOC_TYPE,
+          slaHours: 48,
+          createdBy: input.actor.id,
+          levels: [{ name: "Second lock approver (CFO)", order: 1, approvers: { role: "finance" }, quorum: 1 }],
+        },
+        $set: { enabled: true },
+      },
+      { upsert: true, new: true, setDefaultsOnInsert: true },
+    );
+    const created = await createApprovalRequestForPolicy({
+      tenantId: input.tenantId,
+      policyKey: CLOSE_RUN_LOCK_POLICY_KEY,
+      requestedBy: input.actor.id,
+      docType: CLOSE_RUN_DOC_TYPE,
+      docId: String(run._id),
+      subjectLabel: `Lock ${pName}`,
+      context: { period: pName, hardBlockerCount: blockers.length, overrideReason: input.reason?.trim() || undefined },
+    });
+    if (!created.request) throw new CloseOrchestratorError(500, "POLICY_ERROR", "Could not create the two-person lock request.");
+    const requestId = created.request._id as mongoose.Types.ObjectId;
+    await CloseRun.updateOne({ _id: run._id, tenantId: input.tenantId }, { $set: { lockApprovalRequestId: requestId, blockers: gateBlockers } });
+    run.lockApprovalRequestId = requestId;
+    run.blockers = gateBlockers;
+    await appendAudit({
+      tenantId: input.tenantId,
+      objectType: CLOSE_RUN_DOC_TYPE,
+      objectId: run._id,
+      docNumber: pName,
+      action: "close_run.lock_requested",
+      fromState: run.status,
+      toState: run.status,
+      actor: { kind: "user", id: input.actor.id, ...(input.actor.name ? { name: input.actor.name } : {}) },
+      reason: input.reason?.trim() || undefined,
+      after: { requestId: String(requestId), hardBlockerCount: blockers.length },
+    });
+    return run;
   }
 
   const now = new Date();
-  if (input.targetState === "soft_closed") {
-    run.status = "soft_closed";
-    run.softClosedBy = input.actor.id;
-    run.softClosedAt = now;
-  } else if (input.targetState === "closed") {
-    run.status = "closed";
-    run.closedBy = input.actor.id;
-    run.closedAt = now;
-  } else if (input.targetState === "locked") {
-    run.status = "locked";
-    run.lockedBy = input.actor.id;
-    run.lockedSecondApproverBy = input.secondaryActor!.id;
-    run.lockedAt = now;
+  const fromState = run.status;
+  const set: Record<string, unknown> =
+    input.targetState === "soft_closed"
+      ? { status: "soft_closed", softClosedBy: input.actor.id, softClosedAt: now, blockers: gateBlockers }
+      : { status: "closed", closedBy: input.actor.id, closedAt: now, blockers: gateBlockers };
+  const createdByOid = oidOrUndefined(input.actor.id) ?? oidOrUndefined(input.ownerFallbackUserId) ?? new mongoose.Types.ObjectId();
+
+  await runFinancialTransaction(async (tx) => {
+    const session = tx?.session ?? null;
+    await PeriodClosing.findOneAndUpdate(
+      { tenantId: input.tenantId, fiscalYear: input.fiscalYear, month: input.month },
+      {
+        $setOnInsert: { tenantId: input.tenantId, name: pName, fiscalYear: input.fiscalYear, month: input.month, createdBy: createdByOid },
+        $set: {
+          status: input.targetState === "closed" ? PERIOD_CLOSING_STATUS.CLOSED : PERIOD_CLOSING_STATUS.STATEMENTS_GENERATED,
+          closedAt: now,
+          closedBy: createdByOid,
+        },
+      },
+      { upsert: true, session },
+    );
+    await CloseRun.updateOne({ _id: run._id, tenantId: input.tenantId }, { $set: set }, { session });
+    await appendAudit({
+      tenantId: input.tenantId,
+      objectType: CLOSE_RUN_DOC_TYPE,
+      objectId: run._id,
+      docNumber: pName,
+      action: `close_run.${input.targetState}`,
+      fromState,
+      toState: input.targetState,
+      actor: { kind: "user", id: input.actor.id, ...(input.actor.name ? { name: input.actor.name } : {}) },
+      reason: input.reason?.trim() || undefined,
+      session,
+    });
+  });
+  run.set(set);
+  return run;
+}
+
+/**
+ * EXP-AT-011 / §70.8.2 step 2: a second signed-in person (never the requester) approves the lock. Live blockers
+ * are checked again, then the approval, the March year-end close, `PeriodClosing` and the run commit together.
+ */
+export async function decideCloseRunLock(input: {
+  tenantId: string;
+  requestId: string;
+  actor: KernelActor;
+  decision: "approve" | "reject";
+  reason?: string;
+  note?: string;
+}): Promise<ICloseRun> {
+  assertClosePerson(input.actor, "locked");
+  await connectDB();
+  if (!mongoose.isValidObjectId(input.requestId)) throw new CloseOrchestratorError(404, "NOT_FOUND", "Lock request not found.");
+  const reqDoc = await PlatformApprovalRequest.findOne({ _id: input.requestId, tenantId: input.tenantId, docType: CLOSE_RUN_DOC_TYPE });
+  if (!reqDoc) throw new CloseOrchestratorError(404, "NOT_FOUND", "Lock request not found.");
+  if (reqDoc.status !== "pending") throw new CloseOrchestratorError(409, "ALREADY_DECIDED", `The lock request is already "${reqDoc.status}".`);
+  if (input.decision === "approve" && String(reqDoc.requestedBy) === String(input.actor.id)) {
+    throw new CloseOrchestratorError(403, "SOD_VIOLATION", "The person who requested the lock cannot approve it (two-person lock).");
+  }
+  const run = mongoose.isValidObjectId(reqDoc.docId) ? await CloseRun.findOne({ _id: reqDoc.docId, tenantId: input.tenantId }) : null;
+  if (!run) throw new CloseOrchestratorError(404, "NOT_FOUND", "The close run of this request no longer exists.");
+  if (input.decision === "approve" && run.status === "locked") throw new CloseOrchestratorError(409, "INVALID_TRANSITION", "Close run is already locked.");
+
+  const initiatorId = String(reqDoc.requestedBy);
+  const pName = periodKey(run.fiscalYear, run.month);
+  let gateBlockers: CloseBlocker[] = run.blockers ?? [];
+  let overrideReason = "";
+  if (input.decision === "approve") {
+    const blockers = await liveCloseBlockers(run);
+    overrideReason = input.reason?.trim() || String(reqDoc.contextSnapshot?.overrideReason ?? "");
+    assertBlockersCleared(blockers, overrideReason, input.actor);
+    gateBlockers = blockers.filter((b) => b.code !== "NOT_READY_FOR_REVIEW");
   }
 
-  const pName = periodKey(input.fiscalYear, input.month);
-  const createdByOid = mongoose.isValidObjectId(input.actor.id)
-    ? new mongoose.Types.ObjectId(input.actor.id)
-    : input.ownerFallbackUserId && mongoose.isValidObjectId(input.ownerFallbackUserId)
-      ? new mongoose.Types.ObjectId(input.ownerFallbackUserId)
-      : new mongoose.Types.ObjectId();
+  await runFinancialTransaction(async (tx) => {
+    const session = tx?.session ?? null;
+    if (!reqDoc.approverIds.includes(input.actor.id)) {
+      await PlatformApprovalRequest.updateOne({ _id: reqDoc._id, tenantId: input.tenantId }, { $addToSet: { approverIds: input.actor.id } }, { session });
+    }
+    const decided = await decideApprovalRequest({
+      tenantId: input.tenantId,
+      requestId: String(reqDoc._id),
+      userId: input.actor.id,
+      userRole: input.actor.role,
+      decision: input.decision === "approve" ? "approved" : "rejected",
+      note: input.note,
+      session,
+    });
+    const actorRow = { kind: "user" as const, id: input.actor.id, ...(input.actor.name ? { name: input.actor.name } : {}) };
+    if (decided.request.status !== "approved") {
+      await appendAudit({
+        tenantId: input.tenantId, objectType: CLOSE_RUN_DOC_TYPE, objectId: run._id, docNumber: pName, action: "close_run.lock_rejected",
+        fromState: run.status, toState: run.status, actor: actorRow, reason: input.note, session,
+      });
+      return;
+    }
 
-  const periodStatus =
-    input.targetState === "locked"
-      ? PERIOD_CLOSING_STATUS.LOCKED
-      : input.targetState === "closed"
-        ? PERIOD_CLOSING_STATUS.CLOSED
-        : PERIOD_CLOSING_STATUS.STATEMENTS_GENERATED;
-
-  await PeriodClosing.findOneAndUpdate(
-    { tenantId: input.tenantId, fiscalYear: input.fiscalYear, month: input.month },
-    {
-      $setOnInsert: { tenantId: input.tenantId, name: pName, fiscalYear: input.fiscalYear, month: input.month, createdBy: createdByOid },
-      $set: {
-        status: periodStatus,
-        ...(input.targetState === "locked"
-          ? { lockedAt: now, lockedBy: createdByOid, coApprovedAt: now }
-          : { closedAt: now, closedBy: createdByOid }),
-      },
-    },
-    { upsert: true },
-  );
-
-  // GT-PRA-06: After March lock, trigger year-end close entry (profit -> Retained Earnings) if not already closed.
-  if (input.targetState === "locked" && run.isYearEnd) {
-    const fy = indianFyLabel(input.fiscalYear, input.month);
-    const alreadyClosed = await FiscalYearClose.findOne({ tenantId: input.tenantId, fiscalYear: fy, status: "closed" }).lean();
-    if (!alreadyClosed) {
-      const closed = await closeFiscalYear(
-        input.tenantId,
-        fy,
-        { userId: input.actor.id, userName: input.actor.name, userRole: input.actor.role ?? "admin" },
-        periodEndDate(input.fiscalYear, input.month),
-      );
-      if (closed.closingJournalId && mongoose.isValidObjectId(closed.closingJournalId)) {
-        run.yearEndCloseJournalId = new mongoose.Types.ObjectId(closed.closingJournalId);
+    // GT-PRA-06: after the March lock the year-end close moves profit to retained earnings, in this same transaction.
+    let yearEndCloseJournalId: mongoose.Types.ObjectId | undefined;
+    if (run.isYearEnd) {
+      const fy = indianFyLabel(run.fiscalYear, run.month);
+      const alreadyClosed = await FiscalYearClose.findOne({ tenantId: input.tenantId, fiscalYear: fy, status: "closed" }).session(session).lean();
+      if (!alreadyClosed) {
+        const closed = await closeFiscalYear(
+          input.tenantId,
+          fy,
+          { userId: input.actor.id, userName: input.actor.name, userRole: input.actor.role ?? "admin" },
+          periodEndDate(run.fiscalYear, run.month),
+          tx,
+        );
+        yearEndCloseJournalId = oidOrUndefined(closed.closingJournalId ?? undefined);
       }
     }
-  }
 
-  await run.save();
-  await DocumentAudit.create({
-    tenantId: input.tenantId,
-    docType: "finance.close_run",
-    docId: run._id,
-    docNumber: pName,
-    action: `close_run.${input.targetState}`,
-    fromState: order[curIdx],
-    toState: run.status,
-    actor: { kind: "user", id: input.actor.id, ...(input.actor.name ? { name: input.actor.name } : {}) },
-    ...(input.secondaryActor ? { approvedBy: { kind: "user", id: input.secondaryActor.id, name: input.secondaryActor.name } } : {}),
-    reason: input.reason,
+    const now = new Date();
+    await PeriodClosing.findOneAndUpdate(
+      { tenantId: input.tenantId, fiscalYear: run.fiscalYear, month: run.month },
+      {
+        $setOnInsert: {
+          tenantId: input.tenantId, name: pName, fiscalYear: run.fiscalYear, month: run.month,
+          createdBy: oidOrUndefined(initiatorId) ?? new mongoose.Types.ObjectId(),
+        },
+        $set: {
+          status: PERIOD_CLOSING_STATUS.LOCKED,
+          lockedAt: now,
+          ...(oidOrUndefined(initiatorId) ? { lockedBy: oidOrUndefined(initiatorId) } : {}),
+          ...(oidOrUndefined(input.actor.id) ? { coApprovedBy: oidOrUndefined(input.actor.id) } : {}),
+          coApprovedAt: now,
+          lockApprovalRequestId: reqDoc._id,
+        },
+      },
+      { upsert: true, session },
+    );
+    await CloseRun.updateOne(
+      { _id: run._id, tenantId: input.tenantId, status: { $ne: "locked" } },
+      {
+        $set: {
+          status: "locked", lockedBy: initiatorId, lockedSecondApproverBy: input.actor.id, lockedAt: now, blockers: gateBlockers,
+          ...(yearEndCloseJournalId ? { yearEndCloseJournalId } : {}),
+        },
+      },
+      { session },
+    );
+    await appendAudit({
+      tenantId: input.tenantId, objectType: CLOSE_RUN_DOC_TYPE, objectId: run._id, docNumber: pName, action: "close_run.locked",
+      fromState: run.status, toState: "locked", actor: actorRow, reason: overrideReason || undefined,
+      after: { requestedBy: initiatorId, approvedBy: input.actor.id, requestId: String(reqDoc._id) }, session,
+    });
   });
 
-  return run;
+  return (await CloseRun.findOne({ _id: run._id, tenantId: input.tenantId }))!;
 }

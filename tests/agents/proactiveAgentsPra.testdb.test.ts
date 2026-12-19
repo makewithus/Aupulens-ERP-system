@@ -21,13 +21,16 @@ import { computeNextRunAt, dispatchDueAgentSchedules, seedDefaultAgentSchedules 
 import { generateIndiaComplianceCalendar } from "@/lib/agents/proactive/complianceCalendar";
 import {
   advanceCloseRunState,
+  decideCloseRunLock,
   closeHorizonStart,
   ensureCloseRun,
   isCloseHorizonReached,
   orchestrateCloseRun,
 } from "@/lib/agents/proactive/closeOrchestrator";
 import { reviewDetectorFinding, runProactiveDetectors } from "@/lib/agents/proactive/detectors";
-import { flipKillSwitch, isKilled } from "@/lib/agents/proactive/killSwitches";
+import { decidePlatformKillSwitch, flipKillSwitch, isKilled, requestPlatformKillSwitch } from "@/lib/agents/proactive/killSwitches";
+import PeriodClosing from "@/models/finance/PeriodClosing";
+import { runWithTenantContext } from "@/lib/db/tenantContext";
 import { createAgentTask, approveAgentTaskPlan, resumeAgentTask, stepAgentTask } from "@/lib/agents/taskExecutor";
 import { runE5ProactiveSimulation } from "@/lib/agents/proactive/e5Simulation";
 import { runAstraCapabilityAndEvalReport } from "@/lib/agents/proactive/astraEval";
@@ -206,20 +209,23 @@ describe.skipIf(!runDb)("§70.8 Proactive Agents Suite PRA-01..09 (27183 replica
     // Human soft-close -> close -> two-person lock
     await advanceCloseRunState({ tenantId: T, fiscalYear: 2026, month: 12, targetState: "soft_closed", actor: { kind: "user", id: adminId, role: "admin" } });
     await advanceCloseRunState({ tenantId: T, fiscalYear: 2026, month: 12, targetState: "closed", actor: { kind: "user", id: adminId, role: "admin" } });
-    // Single-person lock must be refused
+    // One person only opens a two-person lock request; the period is not locked yet
+    const pending = await advanceCloseRunState({ tenantId: T, fiscalYear: 2026, month: 12, targetState: "locked", actor: { kind: "user", id: adminId, role: "admin" } });
+    expect(pending.status).toBe("closed");
+    expect(pending.lockApprovalRequestId).toBeTruthy();
     await expect(
-      advanceCloseRunState({ tenantId: T, fiscalYear: 2026, month: 12, targetState: "locked", actor: { kind: "user", id: adminId, role: "admin" } }),
-    ).rejects.toMatchObject({ code: "TWO_PERSON_LOCK_REQUIRED" });
+      decideCloseRunLock({ tenantId: T, requestId: String(pending.lockApprovalRequestId), actor: { kind: "user", id: adminId, role: "admin" }, decision: "approve" }),
+    ).rejects.toMatchObject({ code: "SOD_VIOLATION" });
 
-    const lockedRun = await advanceCloseRunState({
+    const lockedRun = await decideCloseRunLock({
       tenantId: T,
-      fiscalYear: 2026,
-      month: 12,
-      targetState: "locked",
-      actor: { kind: "user", id: adminId, role: "admin" },
-      secondaryActor: { kind: "user", id: cfoId, role: "admin" },
+      requestId: String(pending.lockApprovalRequestId),
+      actor: { kind: "user", id: cfoId, role: "admin" },
+      decision: "approve",
     });
     expect(lockedRun.status).toBe("locked");
+    expect(lockedRun.lockedBy).toBe(adminId);
+    expect(lockedRun.lockedSecondApproverBy).toBe(cfoId);
   });
 
   it("PRA-05 & GT-PRA-06: March year-end drafts Ind AS estimate proposals only and posts profit to Retained Earnings on lock", async () => {
@@ -252,13 +258,20 @@ describe.skipIf(!runDb)("§70.8 Proactive Agents Suite PRA-01..09 (27183 replica
     // Estimate proposals were staged, never auto-posted into P&L
     expect(await JournalEntry.countDocuments({ tenantId: T })).toBe(1);
 
-    const locked = await advanceCloseRunState({
+    const lockReq = await advanceCloseRunState({
       tenantId: T,
       fiscalYear: 2026,
       month: 3,
       targetState: "locked",
       actor: { kind: "user", id: adminId, role: "admin" },
-      secondaryActor: { kind: "user", id: cfoId, role: "admin" },
+    });
+    // Nothing posts until the second person approves
+    expect(await JournalEntry.countDocuments({ tenantId: T })).toBe(1);
+    const locked = await decideCloseRunLock({
+      tenantId: T,
+      requestId: String(lockReq.lockApprovalRequestId),
+      actor: { kind: "user", id: cfoId, role: "admin" },
+      decision: "approve",
     });
     expect(locked.yearEndCloseJournalId).toBeTruthy();
     const reJe = await JournalEntry.findById(locked.yearEndCloseJournalId).lean();
@@ -386,7 +399,7 @@ describe.skipIf(!runDb)("§70.8 Proactive Agents Suite PRA-01..09 (27183 replica
     expect(paused.currentStepIndex).toBe(1);
     expect(paused.plan[1].status).toBe("pending"); // s2 untouched at step boundary
 
-    // Platform kill switch requires two people
+    // Platform kill switch: tenant admins are refused; master-admins must go through the two-person request
     await expect(
       flipKillSwitch({
         tenantId: T,
@@ -395,6 +408,16 @@ describe.skipIf(!runDb)("§70.8 Proactive Agents Suite PRA-01..09 (27183 replica
         active: true,
         reason: "Single admin platform halt",
         actor: { kind: "user", id: adminId, role: "admin" },
+      }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(
+      flipKillSwitch({
+        tenantId: T,
+        scope: "platform",
+        targetKey: "*",
+        active: true,
+        reason: "Single master-admin platform halt",
+        actor: { kind: "user", id: adminId, role: "master-admin" },
       }),
     ).rejects.toMatchObject({ code: "TWO_PERSON_REQUIRED" });
 
@@ -462,5 +485,104 @@ describe.skipIf(!runDb)("§70.8 Proactive Agents Suite PRA-01..09 (27183 replica
     // GT-PRA-04: Today reflects DET-13 trip
     const todaySnap = await financeToday(T);
     expect(todaySnap.proactive.killSwitches.some((k) => k.targetKey === "posting_agents")).toBe(true);
+  });
+
+  it("Chat 1 #1/#2: live close blockers need finance.close.override; route ignores a body-supplied second approver; lock needs a distinct signed-in approver", async () => {
+    const T = `t-close-sod-${newOid().toString()}`;
+    const adminId = String(newOid());
+    const admin2Id = String(newOid());
+    const finId = String(newOid());
+    await ensureCloseRun(T, 2026, 11, { defaultOwnerId: adminId });
+
+    // open -> closed skips the task graph: a live blocker, so a reason AND finance.close.override are required
+    await expect(
+      advanceCloseRunState({ tenantId: T, fiscalYear: 2026, month: 11, targetState: "closed", actor: { kind: "user", id: finId, role: "finance" } }),
+    ).rejects.toMatchObject({ code: "BLOCKERS_PRESENT" });
+    await expect(
+      advanceCloseRunState({ tenantId: T, fiscalYear: 2026, month: 11, targetState: "closed", actor: { kind: "user", id: finId, role: "finance" }, reason: "Month is fine" }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    const closed = await advanceCloseRunState({
+      tenantId: T, fiscalYear: 2026, month: 11, targetState: "closed", actor: { kind: "user", id: adminId, role: "admin" }, reason: "Admin override for test",
+    });
+    expect(closed.status).toBe("closed");
+    expect((await PeriodClosing.findOne({ tenantId: T, fiscalYear: 2026, month: 11 }).lean())?.status).toBe("closed");
+
+    // A body-supplied second approver is ignored: the route only opens a lock request
+    vi.mocked(auth).mockResolvedValue({ user: { id: adminId, tenantId: T, role: "admin", email: "a@test.local" } } as any);
+    const post = (body: Record<string, unknown>) =>
+      proactivePost(makeRequest("http://localhost/api/finance/proactive", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }) as any);
+    const spoof = await post({ action: "advance_close_run", fiscalYear: 2026, month: 11, targetState: "locked", reason: "Override", secondaryUserId: String(newOid()), secondaryUserRole: "admin" });
+    expect(spoof.status).toBe(200);
+    const spoofBody = await spoof.json();
+    expect(spoofBody.closeRun.status).toBe("closed");
+    const requestId = String(spoofBody.closeRun.lockApprovalRequestId);
+    expect(requestId).not.toBe("undefined");
+    expect((await PeriodClosing.findOne({ tenantId: T, fiscalYear: 2026, month: 11 }).lean())?.status).toBe("closed");
+
+    const self = await post({ action: "decide_close_lock", requestId, decision: "approve", reason: "Override" });
+    expect(self.status).toBe(403);
+    expect((await self.json()).code).toBe("SOD_VIOLATION");
+
+    vi.mocked(auth).mockResolvedValue({ user: { id: admin2Id, tenantId: T, role: "admin", email: "b@test.local" } } as any);
+    const ok = await post({ action: "decide_close_lock", requestId, decision: "approve", reason: "Override" });
+    expect(ok.status).toBe(200);
+    const okBody = await ok.json();
+    expect(okBody.closeRun.status).toBe("locked");
+    expect(okBody.closeRun.lockedSecondApproverBy).toBe(admin2Id);
+    const pc = await PeriodClosing.findOne({ tenantId: T, fiscalYear: 2026, month: 11 }).lean<Record<string, any>>();
+    expect(pc?.status).toBe("locked");
+    expect(String(pc?.coApprovedBy)).toBe(admin2Id);
+  });
+
+  it("Chat 1 #8 & #13: tenant kill switch is owner-only, platform needs two master-admins, and GET skips the Astra eval unless asked", async () => {
+    const T = `t-ks-roles-${newOid().toString()}`;
+    const ownerId = String(newOid());
+    const adminId = String(newOid());
+    await Organization.create({ name: "KS Roles", subdomain: T, ownerUserId: ownerId, isActive: true });
+
+    await expect(
+      flipKillSwitch({ tenantId: T, scope: "tenant", targetKey: "*", active: true, reason: "Non-owner halt", actor: { kind: "user", id: adminId, role: "admin" } }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await flipKillSwitch({ tenantId: T, scope: "tenant", targetKey: "*", active: true, reason: "Owner halt", actor: { kind: "user", id: ownerId, role: "admin" } });
+    expect((await isKilled(T, { agentId: "ap-clerk" })).killed).toBe(true);
+    await flipKillSwitch({ tenantId: T, scope: "tenant", targetKey: "*", active: false, reason: "Owner resume", actor: { kind: "user", id: ownerId, role: "admin" } });
+
+    // Route: a tenant admin cannot start a platform switch, even naming a second approver
+    vi.mocked(auth).mockResolvedValue({ user: { id: adminId, tenantId: T, role: "admin", email: "a@test.local" } } as any);
+    const post = (body: Record<string, unknown>) =>
+      proactivePost(makeRequest("http://localhost/api/finance/proactive", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }) as any);
+    const denied = await post({ action: "flip_kill_switch", scope: "platform", active: true, reason: "x", secondaryUserId: String(newOid()), secondaryUserRole: "master-admin" });
+    expect(denied.status).toBe(403);
+    expect((await isKilled(T, {})).killed).toBe(false);
+
+    const m1 = String(newOid());
+    const m2 = String(newOid());
+    vi.mocked(auth).mockResolvedValue({ user: { id: m1, tenantId: T, role: "master-admin", email: "m1@test.local" } } as any);
+    const reqRes = await post({ action: "flip_kill_switch", scope: "platform", active: true, reason: "Provider incident" });
+    expect(reqRes.status).toBe(200);
+    const platformRequestId = String((await reqRes.json()).approvalRequest._id);
+    expect((await isKilled(T, {})).killed).toBe(false);
+    const selfRes = await post({ action: "decide_platform_kill_switch", requestId: platformRequestId, decision: "approve" });
+    expect(selfRes.status).toBe(403);
+
+    try {
+      vi.mocked(auth).mockResolvedValue({ user: { id: m2, tenantId: T, role: "master-admin", email: "m2@test.local" } } as any);
+      const okRes = await post({ action: "decide_platform_kill_switch", requestId: platformRequestId, decision: "approve" });
+      expect(okRes.status).toBe(200);
+      expect((await isKilled(T, {})).scope).toBe("platform");
+      // Agent work started from a request runs inside the tenant pin: the platform row must still be seen
+      expect((await runWithTenantContext(T, () => isKilled(T, { agentId: "ap-clerk" }))).scope).toBe("platform");
+    } finally {
+      const resume = await requestPlatformKillSwitch({ active: false, reason: "Incident over", actor: { kind: "user", id: m1, role: "master-admin" } });
+      await decidePlatformKillSwitch({ requestId: String(resume._id), decision: "approve", actor: { kind: "user", id: m2, role: "master-admin" } });
+    }
+    expect((await isKilled(T, {})).killed).toBe(false);
+
+    // #13: the Astra eval is opt-in on GET
+    vi.mocked(auth).mockResolvedValue({ user: { id: adminId, tenantId: T, role: "admin", email: "a@test.local" } } as any);
+    const plain = await (await proactiveGet(makeRequest("http://localhost/api/finance/proactive") as any)).json();
+    expect(plain.astraReport).toBeUndefined();
+    const withEval = await (await proactiveGet(makeRequest("http://localhost/api/finance/proactive?includeEval=1") as any)).json();
+    expect(withEval.astraReport.residencyByPack.IN.allowed).toBe(false);
   });
 });

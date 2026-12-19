@@ -6,7 +6,7 @@ import ComplianceCalendarEntry from "@/models/ai/ComplianceCalendarEntry";
 import AiAnomaly from "@/models/ai/AiAnomaly";
 import { seedDefaultAgentSchedules } from "@/lib/agents/proactive/schedules";
 import { generateIndiaComplianceCalendar } from "@/lib/agents/proactive/complianceCalendar";
-import { advanceCloseRunState, CloseOrchestratorError, orchestrateCloseRun } from "@/lib/agents/proactive/closeOrchestrator";
+import { advanceCloseRunState, CloseOrchestratorError, decideCloseRunLock, orchestrateCloseRun } from "@/lib/agents/proactive/closeOrchestrator";
 import { reviewDetectorFinding, runProactiveDetectors } from "@/lib/agents/proactive/detectors";
 import {
   decidePlatformKillSwitch,
@@ -107,18 +107,25 @@ export const POST = withApiRoute({ permission: "finance.ai.policy" }, async (req
     if (action === "advance_close_run") {
       const fiscalYear = Number(body.fiscalYear ?? new Date().getUTCFullYear());
       const month = Number(body.month ?? new Date().getUTCMonth() + 1);
-      const secondary = body.secondaryUserId
-        ? { kind: "user" as const, id: String(body.secondaryUserId), role: String(body.secondaryUserRole ?? "admin") }
-        : undefined;
       const run = await advanceCloseRunState({
         tenantId: ctx.tenantId,
         fiscalYear,
         month,
         targetState: body.targetState,
         actor,
-        secondaryActor: secondary,
         ownerFallbackUserId: ctx.userId,
         reason: typeof body.reason === "string" ? body.reason : undefined,
+      });
+      return NextResponse.json({ success: true, closeRun: run });
+    }
+    if (action === "decide_close_lock") {
+      const run = await decideCloseRunLock({
+        tenantId: ctx.tenantId,
+        requestId: String(body.requestId ?? ""),
+        actor,
+        decision: body.decision === "reject" ? "reject" : "approve",
+        reason: typeof body.reason === "string" ? body.reason : undefined,
+        note: typeof body.note === "string" ? body.note : undefined,
       });
       return NextResponse.json({ success: true, closeRun: run });
     }

@@ -62,6 +62,8 @@ export interface ICloseRun extends Document {
   lockedBy?: string;
   lockedSecondApproverBy?: string;
   lockedAt?: Date;
+  /** Pending/last two-person lock request (`PlatformApprovalRequest`, docType `finance.close_run`). */
+  lockApprovalRequestId?: mongoose.Types.ObjectId;
   yearEndCloseJournalId?: mongoose.Types.ObjectId;
   lastOrchestratedAt?: Date;
   createdAt: Date;
@@ -111,6 +113,7 @@ const CloseRunSchema = new Schema<ICloseRun>(
     lockedBy: { type: String },
     lockedSecondApproverBy: { type: String },
     lockedAt: { type: Date },
+    lockApprovalRequestId: { type: Schema.Types.ObjectId, ref: "PlatformApprovalRequest" },
     yearEndCloseJournalId: { type: Schema.Types.ObjectId, ref: "JournalEntry" },
     lastOrchestratedAt: { type: Date },
   },

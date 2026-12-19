@@ -29,7 +29,7 @@ import { loadPlacements } from "@/lib/accounting/statements/placement";
 import { getAccountClass, type YearEnd } from "@/lib/accounting/classes/registry";
 import { checkLedgerInvariants } from "@/lib/accounting/invariants";
 import { AccountRoleError, findRoleAccount, type AccountRoleId } from "@/lib/accounting/accountRoles";
-import { createPostedJournalEntry } from "@/lib/accounting/posting";
+import { createPostedJournalEntry, type PostingTx } from "@/lib/accounting/posting";
 import { runFinancialTransaction } from "@/lib/accounting/financialTransaction";
 import { BUSINESS_TIMEZONE, dateInTimeZone } from "@/lib/accounting/reportDate";
 import { DOCUMENT_STATUS } from "@/lib/constants/statuses";
@@ -239,7 +239,8 @@ export async function yearEndStatus(tenantId: string, fy?: string) {
 }
 
 /** AT-28: close the year (all gates must pass). */
-export async function closeFiscalYear(tenantId: string, fy: string, actor: Actor, now = new Date()) {
+/** `outerTx`: run inside the caller's transaction (the two-person close lock), so the close and the lock commit together. */
+export async function closeFiscalYear(tenantId: string, fy: string, actor: Actor, now = new Date(), outerTx: PostingTx | null = null) {
   const { fiscalYear } = parseFiscalYear(fy);
   const existing = await FiscalYearClose.findOne({ tenantId, fiscalYear }).lean<IFiscalYearClose>();
   if (existing?.status === "closed") throw new YearEndError(409, "ALREADY_CLOSED", `Fiscal year ${fiscalYear} is already closed.`);
@@ -251,7 +252,7 @@ export async function closeFiscalYear(tenantId: string, fy: string, actor: Actor
   const plan = await planYearEndClose(tenantId, fiscalYear, now);
   if (plan.gates.length) throw new YearEndError(422, "CLOSE_GATES_FAILED", `Fiscal year ${fiscalYear} cannot be closed yet.`, { gates: plan.gates });
 
-  const result = await runFinancialTransaction(async (tx) => {
+  const body = async (tx: PostingTx | null) => {
     const session = tx?.session ?? null;
     // shortcut: postings committed between the plan and this transaction are caught here; a posting racing this very
     // transaction is not (it read the year as open). Serialise through a per-tenant lock document if that matters.
@@ -297,9 +298,14 @@ export async function closeFiscalYear(tenantId: string, fy: string, actor: Actor
     // SEC-01: period change on the hash chain, in the close transaction.
     await appendAudit({ tenantId, objectType: "fiscal_year", objectId: record!._id, action: "close", fromState: "open", toState: "closed", docNumber: fiscalYear, actor: userActor({ id: actor.userId, name: actor.userName }), after: { closingJournalId: journalId ?? null }, session });
     return { record, journalId };
-  });
+  };
+  const result = outerTx ? await body(outerTx) : await runFinancialTransaction(body);
 
-  await audit(tenantId, actor, "fiscal_year_closed", `FY ${fiscalYear} closed${result.journalId ? `; closing journal ${result.journalId}` : " (nothing to close)"}`).catch(() => {});
+  const logClose = async () => {
+    await audit(tenantId, actor, "fiscal_year_closed", `FY ${fiscalYear} closed${result.journalId ? `; closing journal ${result.journalId}` : " (nothing to close)"}`).catch(() => {});
+  };
+  if (outerTx) outerTx.afterCommit.push(logClose);
+  else await logClose();
   return {
     fiscalYear,
     status: "closed" as const,

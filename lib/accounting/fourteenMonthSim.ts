@@ -14,7 +14,7 @@ import { notesTemplate } from "@/lib/accounting/statements/notes";
 import { buildAuditorStatutoryPack, renderAuditorPackXlsx } from "@/lib/accounting/statements/auditorPack";
 import { checkLedgerInvariants, checkExtendedInvariants } from "@/lib/accounting/invariants";
 import { verifyAuditChain } from "@/lib/audit/chain";
-import { orchestrateCloseRun, advanceCloseRunState } from "@/lib/agents/proactive/closeOrchestrator";
+import { orchestrateCloseRun, advanceCloseRunState, decideCloseRunLock } from "@/lib/agents/proactive/closeOrchestrator";
 import { BUDGET_PERIOD, BUDGET_SEGMENT, BUDGET_STATUS } from "@/lib/constants/statuses";
 
 /**
@@ -286,13 +286,18 @@ export async function runFourteenMonthSimulation(tenantId: string): Promise<Four
 
   // March 2026 year-end close orchestration + two-person lock + closeFiscalYear (profit -> Retained Earnings)
   await orchestrateCloseRun(tenantId, 2026, 3, { asOf: new Date("2026-04-05T10:00:00Z"), defaultOwnerId: adminId });
-  await advanceCloseRunState({
+  const lockRequest = await advanceCloseRunState({
     tenantId,
     fiscalYear: 2026,
     month: 3,
     targetState: "locked",
     actor: { kind: "user", id: adminId, role: "admin" },
-    secondaryActor: { kind: "user", id: cfoId, role: "admin" },
+  });
+  await decideCloseRunLock({
+    tenantId,
+    requestId: String(lockRequest.lockApprovalRequestId),
+    actor: { kind: "user", id: cfoId, role: "admin" },
+    decision: "approve",
   });
   // Ensure FY 2025-26 closed (if orchestrate didn't close via CloseRun check or fallback)
   let fy2526ProfitMinor = statProfit;
