@@ -51,7 +51,6 @@ import {
 import {
   beforeCreateInventoryTransfer,
   createReturnTransfer,
-  INVENTORY_TRANSFER_ROLES,
   releaseTransferReservations,
   reserveTransferEffects,
   validateTransferEffects,
@@ -76,7 +75,7 @@ import {
   STOCK_MOVE_STATUS_VALUES,
 } from "@/lib/constants/statuses";
 import { registerDocType } from "./kernel";
-import { KernelError, type KernelPeriodModule, type PeriodCheckConfig, type TransitionDef } from "./types";
+import { INVENTORY_TRANSFER_ROLES, KernelError, type KernelPeriodModule, type PeriodCheckConfig, type TransitionDef } from "./types";
 import PlatformApprovalPolicy, { PlatformApprovalRequest } from "@/models/platform/ApprovalPolicy";
 
 /**

@@ -3,7 +3,7 @@ import mongoose from "mongoose";
 import { KernelError, getDocType, patchDocument } from "@/lib/kernel";
 import { kernelErrorResponse, requireKernelSession } from "@/lib/kernel/http";
 import { isKernelModuleEnabled } from "@/lib/platform/featureFlags";
-import { INVENTORY_TRANSFER_ROLES } from "@/lib/inventory/transferEngine";
+import { INVENTORY_TRANSFER_ROLES } from "@/lib/kernel/types";
 
 /**
  * PLT-06: GET & PATCH /api/v2/docs/:type/:id.

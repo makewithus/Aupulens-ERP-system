@@ -15,7 +15,7 @@ import { convertQuantity, resolveItemAccount } from "@/lib/masters/itemService";
 import { postEvent } from "@/lib/accounting/postEvent";
 import { enqueueBusinessEvent } from "@/lib/events/outbox";
 import { createDocument } from "@/lib/kernel";
-import { KernelError, type KernelActor, type TransitionContext } from "@/lib/kernel/types";
+import { KernelError, INVENTORY_TRANSFER_ROLES, type KernelActor, type TransitionContext } from "@/lib/kernel/types";
 import { ensureDefaultLocations, loadInventoryItemMeta } from "@/lib/inventory/locations";
 import {
   consumeOutboundLayers,
@@ -31,15 +31,6 @@ import { recordSalesDeliveryOnOrder } from "@/lib/sales/salesEngine";
  * append-only `stock_moves`, exact-paise valuation layer drawdowns, and atomic `postEvent` ledger entries.
  */
 
-export const INVENTORY_TRANSFER_ROLES = [
-  "inventory",
-  "procurement",
-  "warehouse",
-  "manufacturing",
-  "finance",
-  "admin",
-  "master-admin",
-];
 const INVENTORY_PRIVILEGED_OFFSET_ROLES = ["admin", "master-admin", "finance"];
 
 const OP_NUMBER_TAG: Record<InventoryTransferOperation, string> = {

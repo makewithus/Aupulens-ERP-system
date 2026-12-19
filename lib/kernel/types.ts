@@ -9,6 +9,17 @@ import type { ClientSession } from "mongoose";
 
 export type ActorKind = "user" | "agent" | "system";
 
+// Lives in the leaf kernel types module to avoid circular TDZ when defs.ts runs registerCoreDocTypes() at load time.
+export const INVENTORY_TRANSFER_ROLES = [
+  "inventory",
+  "procurement",
+  "warehouse",
+  "manufacturing",
+  "finance",
+  "admin",
+  "master-admin",
+];
+
 export interface KernelActor {
   kind: ActorKind;
   id: string;
