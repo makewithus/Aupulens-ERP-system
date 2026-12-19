@@ -61,7 +61,7 @@ export interface ICommandRun extends Document {
     commands: ICommandFrameEntry[];
     unsupported: string | null;
   };
-  frameSource: "grammar" | "model";
+  frameSource: "grammar" | "model" | "rules";
   contractBreaches?: number;
   agreement?: { ok: boolean; diffs?: string[] };
   resolutions: Array<Record<string, unknown>>;
@@ -130,7 +130,7 @@ const CommandRunSchema = new Schema<ICommandRun>(
       commands: { type: [Schema.Types.Mixed], default: [] },
       unsupported: { type: String, default: null },
     },
-    frameSource: { type: String, enum: ["grammar", "model"], required: true },
+    frameSource: { type: String, enum: ["grammar", "model", "rules"], required: true },
     contractBreaches: { type: Number, default: 0 },
     agreement: {
       ok: { type: Boolean },

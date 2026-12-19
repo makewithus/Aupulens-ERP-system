@@ -13,7 +13,7 @@ import {
 } from "./questions";
 import { assertCanUseRun, commandsForActor, getCommand } from "./registry";
 import { withEnabledModules } from "./tenantModules";
-import { extractFallbackSlotsForCommand, scoreCommand, understandCommand } from "./understand";
+import { extractFallbackSlotsForCommand, rankCommandsForText, scoreCommand, understandCommand } from "./understand";
 import { resolveCommandSlots } from "@/lib/resolvers/entityResolvers";
 import type { Resolution } from "./types";
 
@@ -70,10 +70,11 @@ export async function createCommandRun(input: {
         { contractBreaches: understood.contractBreaches },
       );
     }
-    const choices = commandsForActor(input.actor).slice(0, 4).map((c) => ({
+    // F39 #14: best match first, with its real score (was the first four commands, all scored 1).
+    const choices = rankCommandsForText(understood.textMasked, commandsForActor(input.actor)).slice(0, 4).map(({ def: c, score }) => ({
       id: c.id,
       label: c.examples[0] ? `${c.id} — e.g. "${c.examples[0]}"` : c.id,
-      score: 1,
+      score,
     }));
     const run = await CommandRun.create({
       tenantId: input.tenantId,

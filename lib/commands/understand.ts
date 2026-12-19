@@ -709,7 +709,7 @@ export async function understandCommand(input: {
 }): Promise<{
   textMasked: string;
   frame: IntentFrame;
-  frameSource: "grammar" | "model";
+  frameSource: FrameSource;
   contractBreaches: number;
   agreement?: { ok: boolean; diffs?: string[] };
 }> {
@@ -756,7 +756,7 @@ export async function understandCommand(input: {
       return {
         textMasked,
         frame: keywordFrame,
-        frameSource: "model",
+        frameSource: "rules", // F39 #14: the model failed; this frame came from keyword rules
         contractBreaches: 0,
       };
     }
@@ -766,7 +766,7 @@ export async function understandCommand(input: {
         commands: [],
         unsupported: "Which action would you like to perform for this request?",
       },
-      frameSource: "model",
+      frameSource: "rules",
       contractBreaches: 0,
     };
   }
@@ -790,8 +790,25 @@ export async function understandCommand(input: {
   };
 }
 
+/** Where a frame came from: phrase grammar, the model, or keyword rules when the model call failed. */
+export type FrameSource = "grammar" | "model" | "rules";
+
+/** Ranks commands for a "which action?" question by word overlap with the command id and examples (0..1, best first). */
+export function rankCommandsForText(text: string, defs: CommandDefinition[]): Array<{ def: CommandDefinition; score: number }> {
+  const words = (t: string) => new Set(t.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 2));
+  const asked = words(text);
+  return defs
+    .map((def) => {
+      const known = words([def.id.replace(/\./g, " "), ...def.examples].join(" "));
+      let hits = 0;
+      for (const w of asked) if (known.has(w)) hits++;
+      return { def, score: asked.size ? Number((hits / asked.size).toFixed(4)) : 0 };
+    })
+    .sort((a, b) => b.score - a.score);
+}
+
 export function scoreCommand(input: {
-  frameSource: "grammar" | "model";
+  frameSource: FrameSource;
   contractBreaches: number;
   resolutions: Record<string, Resolution>;
   commandId: string;
