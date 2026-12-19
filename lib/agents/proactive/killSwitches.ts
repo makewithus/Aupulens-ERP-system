@@ -6,6 +6,7 @@ import AiAttentionItem from "@/models/ai/AiAttentionItem";
 import Organization from "@/models/admin/Organization";
 import PlatformApprovalPolicy, { PlatformApprovalRequest } from "@/models/platform/ApprovalPolicy";
 import { appendAudit } from "@/lib/audit/chain";
+import { runWithoutTenantContext } from "@/lib/db/tenantContext";
 import { hasPermission } from "@/lib/platform/access/permissions";
 import { AI_ATTENTION_STATUS, AI_FINDING_SEVERITY } from "@/lib/constants/statuses";
 import { getAgent } from "@/lib/agents/registry";
@@ -191,6 +192,11 @@ function assertMasterAdmin(actor: KernelActor) {
  */
 export async function requestPlatformKillSwitch(input: { active: boolean; reason: string; actor: KernelActor }) {
   assertMasterAdmin(input.actor);
+  // Platform requests and policy live under PLATFORM_KILL_TENANT, not the caller's workspace.
+  return runWithoutTenantContext(() => requestPlatformKillSwitchUnscoped(input));
+}
+
+async function requestPlatformKillSwitchUnscoped(input: { active: boolean; reason: string; actor: KernelActor }) {
   await connectDB();
   const reason = input.reason?.trim();
   if (!reason) throw new KillSwitchError(400, "REASON_REQUIRED", "A reason is required for the platform kill switch.");
@@ -237,6 +243,15 @@ export async function decidePlatformKillSwitch(input: {
   note?: string;
 }): Promise<{ request: unknown; killSwitch: IKillSwitch | null }> {
   assertMasterAdmin(input.actor);
+  return runWithoutTenantContext(() => decidePlatformKillSwitchUnscoped(input));
+}
+
+async function decidePlatformKillSwitchUnscoped(input: {
+  requestId: string;
+  decision: "approve" | "reject";
+  actor: KernelActor;
+  note?: string;
+}): Promise<{ request: unknown; killSwitch: IKillSwitch | null }> {
   await connectDB();
   if (!mongoose.isValidObjectId(input.requestId)) throw new KillSwitchError(404, "NOT_FOUND", "Platform kill switch request not found.");
   const req = await PlatformApprovalRequest.findOne({ _id: input.requestId, tenantId: PLATFORM_KILL_TENANT, docType: PLATFORM_KILL_DOC_TYPE });
@@ -305,7 +320,8 @@ export async function isKilled(
     orConds.push({ tenantId, scope: "detector", targetKey: ctx.detectorId, active: true });
   }
 
-  const hits = await KillSwitch.find({ $or: orConds }).lean<IKillSwitch[]>();
+  // Platform rows live under PLATFORM_KILL_TENANT: read outside the request's tenant pin, or they never match.
+  const hits = await runWithoutTenantContext(() => KillSwitch.find({ $or: orConds }).lean<IKillSwitch[]>().exec());
   if (hits.length === 0) return { killed: false };
   const top =
     hits.find((h) => h.scope === "platform") ??
@@ -334,10 +350,13 @@ export async function postingKillReason(tenantId: string, agentId: string, actio
 
 export async function listKillSwitches(tenantId: string) {
   await connectDB();
-  return KillSwitch.find({
-    $or: [{ tenantId }, { tenantId: PLATFORM_KILL_TENANT, scope: "platform" }],
-  })
-    .sort({ active: -1, updatedAt: -1 })
-    .lean<IKillSwitch[]>();
+  return runWithoutTenantContext(() =>
+    KillSwitch.find({
+      $or: [{ tenantId }, { tenantId: PLATFORM_KILL_TENANT, scope: "platform" }],
+    })
+      .sort({ active: -1, updatedAt: -1 })
+      .lean<IKillSwitch[]>()
+      .exec(),
+  );
 }
 
