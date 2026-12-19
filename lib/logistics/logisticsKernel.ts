@@ -150,7 +150,10 @@ export async function createLogisticsShipment(input: {
   hsCodes?: string[];
   estimatedDelivery?: string | Date;
   actor: Actor;
+  /** Join the caller's transaction (§70 commands). */
+  session?: mongoose.ClientSession | null;
 }) {
+  const session = input.session ?? null;
   let carrierId = input.carrierPartyId && mongoose.isValidObjectId(input.carrierPartyId)
     ? new mongoose.Types.ObjectId(input.carrierPartyId)
     : undefined;
@@ -172,10 +175,10 @@ export async function createLogisticsShipment(input: {
   });
   const dims = compactDims(resolvedDims.dims);
 
-  const seq = await getNextSequenceAtLeast(input.tenantId, "logistics_shipment", 1);
+  const seq = await getNextSequenceAtLeast(input.tenantId, "logistics_shipment", 1, session ?? undefined);
   const shipmentNumber = input.shipmentNumber?.trim() || `SHP-${String(seq).padStart(5, "0")}`;
 
-  const doc = await LogisticsShipment.create({
+  const [doc] = await LogisticsShipment.create([{
     tenantId: input.tenantId,
     shipmentNumber,
     mode: input.mode ?? "road",
@@ -196,12 +199,13 @@ export async function createLogisticsShipment(input: {
     computedTransitHours: null,
     state: "draft",
     ...(dims ? { dims } : {}),
-  });
+  }], { session });
 
   await enqueueBusinessEvent({
     tenantId: input.tenantId,
     eventKey: "logistics.shipment.created",
     idempotencyKey: `logistics:shipment:created:${doc._id}`,
+    session,
     payload: {
       version: 1,
       documentId: String(doc._id),

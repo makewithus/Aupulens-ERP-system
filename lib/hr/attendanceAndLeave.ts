@@ -345,14 +345,15 @@ export async function applyLeaveDecision(input: {
   decision: "approve" | "reject" | "cancel";
   actorId: string;
   reason?: string;
+  /** Join the caller's transaction (§70 commands) instead of opening one. */
+  session?: mongoose.ClientSession | null;
 }) {
   const { tenantId, leaveRequestId, decision, actorId, reason } = input;
   if (!mongoose.isValidObjectId(leaveRequestId)) {
     throw new HrAttendanceLeaveError("NOT_FOUND", 404, "Leave request not found.");
   }
 
-  return runFinancialTransaction(async (tx) => {
-    const session = tx?.session ?? null;
+  const work = async (session: mongoose.ClientSession | null) => {
     const leave = await LeaveRequest.findOne({ _id: leaveRequestId, tenantId }).session(session);
     if (!leave) throw new HrAttendanceLeaveError("NOT_FOUND", 404, "Leave request not found.");
 
@@ -460,6 +461,7 @@ export async function applyLeaveDecision(input: {
     leave.status = "cancelled";
     await leave.save({ session: session ?? undefined });
     return leave;
-  });
+  };
+  return input.session ? work(input.session) : runFinancialTransaction((tx) => work(tx?.session ?? null));
 }
 

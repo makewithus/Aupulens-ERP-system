@@ -99,17 +99,15 @@ export const salesQuoteCreate: CommandDefinition = {
       subject: { type: "sales.quote", id: partyId, label: `Quote ₹${(amountMinor / 100).toLocaleString("en-IN")} to ${partyLabel} (${itemDesc})` },
       amountMinor,
       undoPlan: { undoClass: "U2", action: "cancel_draft_quote", docType: "sales.quote" },
-      async executePost({ tenantId, actor }) {
-        let cust = await Customer.findOne({ tenantId, $or: [{ partyId }, { "header.name": partyLabel }] }).lean<{ _id: unknown } | null>();
+      async executePost({ tenantId, actor, session }) {
+        let cust = await Customer.findOne({ tenantId, $or: [{ partyId }, { "header.name": partyLabel }] }).session(session ?? null).lean<{ _id: unknown } | null>();
         if (!cust) {
-          const p = await Party.findById(partyId).lean<{ displayName?: string; legalName?: string } | null>();
+          const p = await Party.findOne({ _id: partyId, tenantId }).session(session ?? null).lean<{ displayName?: string; legalName?: string } | null>();
           const name = p?.displayName || p?.legalName || partyLabel;
-          const created = await Customer.create({
-            tenantId,
-            partyId,
-            header: { name, displayName: name, is_company: true },
-            createdBy: mongoose.isValidObjectId(actor.id) ? new mongoose.Types.ObjectId(actor.id) : undefined,
-          });
+          const [created] = await Customer.create(
+            [{ tenantId, partyId, header: { name, displayName: name, is_company: true }, createdBy: mongoose.isValidObjectId(actor.id) ? new mongoose.Types.ObjectId(actor.id) : undefined }],
+            { session: session ?? null },
+          );
           cust = { _id: created._id };
         }
         const quote = await createSalesQuote(tenantId, actor.id, {
@@ -117,7 +115,7 @@ export const salesQuoteCreate: CommandDefinition = {
           quoteDate,
           lineItems: [{ name: itemDesc, qty, unitPrice: unitPriceMajor, discount: 0, discountMode: "percent", taxRate: 0 }],
           status: "draft",
-        });
+        }, undefined, session ?? null);
         return { docType: "sales.quote", docId: String(quote._id), summary: { quoteNumber: quote.quoteNumber } };
       },
     };
@@ -255,8 +253,8 @@ export const hrLeaveDecide: CommandDefinition = {
       checks: [{ code: "HR_SOD_REQUIRED", severity: "warn", message: `Manager sign-off required to ${decision} ${pending.totalDays}d ${pending.leaveType} leave for ${emp.firstName} ${emp.lastName}.` }],
       subject: { type: "hr.leave", id: String(pending._id), label: `${decision === "approve" ? "Approve" : "Reject"} ${pending.totalDays}d ${pending.leaveType} leave for ${emp.firstName} ${emp.lastName}` },
       undoPlan: { undoClass: "U3", action: "reverse_leave_decision", docType: "hr.leave" },
-      async executePost({ tenantId, actor }) {
-        await applyLeaveDecision({ tenantId, leaveRequestId: String(pending._id), decision, actorId: actor.id, reason });
+      async executePost({ tenantId, actor, session }) {
+        await applyLeaveDecision({ tenantId, leaveRequestId: String(pending._id), decision, actorId: actor.id, reason, session });
         return { docType: "hr.leave", docId: String(pending._id) };
       },
     };
@@ -327,8 +325,8 @@ export const logShipmentCreate: CommandDefinition = {
       subject: { type: "logistics.shipment", id: `${origin}-${destination}`, label: `Shipment (${mode}) ${origin} → ${destination}` },
       ...(goodsValueMinor > 0 ? { amountMinor: goodsValueMinor } : {}),
       undoPlan: { undoClass: "U2", action: "cancel_shipment", docType: "logistics.shipment" },
-      async executePost({ tenantId, actor }) {
-        const sh = await createLogisticsShipment({ tenantId, origin, destination, mode, goodsValueMinor, actor: { kind: "user", id: actor.id, name: actor.name } });
+      async executePost({ tenantId, actor, session }) {
+        const sh = await createLogisticsShipment({ tenantId, origin, destination, mode, goodsValueMinor, actor: { kind: "user", id: actor.id, name: actor.name }, session });
         return { docType: "logistics.shipment", docId: String(sh._id), summary: { shipmentNumber: sh.shipmentNumber } };
       },
     };
