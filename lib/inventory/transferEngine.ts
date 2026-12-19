@@ -824,6 +824,7 @@ export async function validateTransferEffects(ctx: TransitionContext): Promise<R
       _id: doc._id,
       operation: String(doc.operation),
       source: doc.source as { type?: string; id?: unknown } | undefined,
+      doneAt,
     },
     updatedTransferLines,
     session,

@@ -262,23 +262,26 @@ export async function issueSubscriptionInvoice(input: {
     };
     await invoice.save({ session: session ?? undefined });
 
-    const schedule = await createRevenueScheduleForInvoice({
-      tenantId,
-      subscriptionId: sub._id,
-      invoiceId: invoice._id,
-      partyId: resolved.partyId,
-      customerId: resolved.customerId ?? resolved.partnerRefId,
-      docNumber: invNumber,
-      totalAmountMinor: toMinor(totals.taxableAmount),
-      startDate: invoiceDate,
-      months,
-      recognition,
-      session,
-    });
+    const schedule =
+      recognition === "ratable"
+        ? await createRevenueScheduleForInvoice({
+            tenantId,
+            subscriptionId: sub._id,
+            invoiceId: invoice._id,
+            partyId: resolved.partyId,
+            customerId: resolved.customerId ?? resolved.partnerRefId,
+            docNumber: invNumber,
+            totalAmountMinor: toMinor(totals.taxableAmount),
+            startDate: invoiceDate,
+            months,
+            recognition,
+            session,
+          })
+        : null;
 
     return {
       invoice: invoice.toObject(),
-      schedule: schedule.toObject(),
+      schedule: schedule ? schedule.toObject() : null,
       journalEntryId: postRes.entryId,
     };
   });
@@ -298,6 +301,7 @@ export async function runRevenueRecognitionForTenant(
   const active = await RevenueSchedule.find({
     tenantId,
     status: "active",
+    recognition: "ratable",
     "periods.periodStart": { $lte: asOf },
   })
     .select("_id")
@@ -309,7 +313,7 @@ export async function runRevenueRecognitionForTenant(
   for (const row of active) {
     await runFinancialTransaction(async (tx) => {
       const session = tx?.session ?? null;
-      const sched = await RevenueSchedule.findOne({ _id: row._id, tenantId, status: "active" }).session(session);
+      const sched = await RevenueSchedule.findOne({ _id: row._id, tenantId, status: "active", recognition: "ratable" }).session(session);
       if (!sched) return;
 
       const partnerId = String(sched.customerId ?? sched.partyId ?? "");

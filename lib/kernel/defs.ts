@@ -592,6 +592,12 @@ export function registerCoreDocTypes(): void {
         label: "Release Credit Hold",
         from: ["on_hold"],
         to: "confirmed",
+        roles: ["admin", "master-admin", "finance", "credit_controller"],
+        requireReason: true,
+        sod: {
+          notSameActorAs: ["create", "confirm"],
+          message: "Maker-checker violation: order creator or confirmer cannot release the credit hold.",
+        },
         effects: releaseSalesOrderEffects,
       },
       close: {

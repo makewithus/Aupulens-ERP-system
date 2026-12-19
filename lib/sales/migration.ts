@@ -1,7 +1,6 @@
 import mongoose from "mongoose";
 import Organization from "@/models/admin/Organization";
 import CrmQuote from "@/models/crm/Quote";
-import InventoryTransfer from "@/models/inventory/InventoryTransfer";
 import Product from "@/models/inventory/Product";
 import Customer from "@/models/sales/Customer";
 import DeliveryChallan from "@/models/sales/DeliveryChallan";
@@ -13,6 +12,7 @@ import ItemMaster from "@/models/shared/ItemMaster";
 import Party from "@/models/shared/Party";
 import PartyRole from "@/models/shared/PartyRole";
 import type { KernelActor } from "@/lib/kernel/types";
+import { createDocument } from "@/lib/kernel";
 import { QUOTE_STATUS } from "@/lib/constants/statuses";
 import { ensureDefaultLocations } from "@/lib/inventory/locations";
 
@@ -35,6 +35,7 @@ export interface SalesMigrationReport {
     sm2CrmQuotesCopied: number;
     sm3ChallansMigratedToDelivery: number;
     sm3ChallansMarkedLegacy: number;
+    sm3UnmappedLinesSkipped?: number;
     sm4OrdersBackfilled: number;
     sm5OrderLinesRemappedToItemMaster: number;
     sm6KernelSalesEnabled: boolean;
@@ -192,49 +193,74 @@ export async function runSalesMigration(input: {
     }
   }
 
-  // SM3: Delivery challans (open -> Inventory delivery, closed/all marked legacy read-only)
+  // SM3: Delivery challans (open -> Inventory delivery via kernel, closed/all marked legacy read-only)
   const challans = await DeliveryChallan.find({ tenantId, legacy: { $ne: true } }).lean<any[]>();
-  const firstItem = challans.length > 0 ? await ItemMaster.findOne({ tenantId }).select("_id code name uom").lean<any>() : null;
   const defaultLocs = challans.length > 0 && apply ? await ensureDefaultLocations(tenantId, undefined, actor.id) : null;
+  const allItems = challans.length > 0 ? await ItemMaster.find({ tenantId }).select("_id uom legacyRefs").lean<any[]>() : [];
+  const itemByLegacyProduct = new Map<string, any>();
+  const itemById = new Map<string, any>();
+  for (const im of allItems) {
+    itemById.set(String(im._id), im);
+    for (const pid of im.legacyRefs?.productIds ?? []) {
+      itemByLegacyProduct.set(String(pid), im);
+    }
+  }
+  let sm3UnmappedLinesSkipped = 0;
 
   for (const dc of challans) {
     const isOpen = dc.status === "pending" || dc.status === "issued";
-    if (isOpen) stats.sm3ChallansMigratedToDelivery += 1;
     stats.sm3ChallansMarkedLegacy += 1;
+    const rawItems = Array.isArray(dc.items) ? dc.items : [];
+    const mappedLines: Array<Record<string, unknown>> = [];
+    for (const it of rawItems) {
+      if (!it.productId || !mongoose.isValidObjectId(String(it.productId))) {
+        if (isOpen) sm3UnmappedLinesSkipped += 1;
+        continue;
+      }
+      const matchedItem = itemById.get(String(it.productId)) ?? itemByLegacyProduct.get(String(it.productId));
+      const targetItemId = matchedItem?._id ?? new mongoose.Types.ObjectId(String(it.productId));
+      mappedLines.push({
+        itemId: targetItemId,
+        itemName: it.description,
+        uom: it.unit || matchedItem?.uom?.base || "PCS",
+        qtyDemand: Math.max(1, Number(it.quantity ?? 1)),
+        qtyDone: 0,
+        ...(defaultLocs
+          ? {
+              fromLocationId: defaultLocs.byKind.internal._id,
+              toLocationId: defaultLocs.byKind.customer._id,
+            }
+          : {}),
+      });
+    }
+    if (isOpen && mappedLines.length > 0) stats.sm3ChallansMigratedToDelivery += 1;
     if (apply) {
       let migratedTransferId: mongoose.Types.ObjectId | undefined;
-      if (isOpen && defaultLocs) {
-        const mappedLines = (Array.isArray(dc.items) ? dc.items : [])
-          .map((it: any) => ({
-            itemId: it.productId ?? firstItem?._id,
-            itemName: it.description,
-            uom: it.unit || firstItem?.uom?.base || "PCS",
-            qtyDemand: Math.max(1, Number(it.quantity ?? 1)),
-            qtyDone: 0,
-            fromLocationId: defaultLocs.byKind.internal._id,
-            toLocationId: defaultLocs.byKind.customer._id,
-          }))
-          .filter((l: any) => Boolean(l.itemId));
-        if (mappedLines.length > 0) {
-          const xfr = await InventoryTransfer.create({
-            tenantId,
+      if (isOpen && defaultLocs && mappedLines.length > 0) {
+        const created = await createDocument({
+          tenantId,
+          docType: "inventory.transfer",
+          actor,
+          idempotencyKey: `sm3-dc:${String(dc._id)}`,
+          data: {
             number: `MIG-${dc.dcNumber}`,
             operation: "delivery",
-            state: "draft",
             warehouseId: defaultLocs.warehouseId,
             scheduledAt: dc.createdAt ?? new Date(),
             source: { type: "delivery_challan", id: dc._id, number: dc.dcNumber },
             lines: mappedLines,
-            createdBy: mongoose.isValidObjectId(actor.id) ? new mongoose.Types.ObjectId(actor.id) : new mongoose.Types.ObjectId(),
-          } as any);
-          migratedTransferId = xfr._id as mongoose.Types.ObjectId;
-        }
+          },
+        });
+        migratedTransferId = (created.doc as any)._id as mongoose.Types.ObjectId;
       }
       await DeliveryChallan.updateOne(
         { _id: dc._id, tenantId },
         { $set: { legacy: true, ...(migratedTransferId ? { migratedToTransferId: migratedTransferId } : {}) } },
       );
     }
+  }
+  if (sm3UnmappedLinesSkipped > 0) {
+    stats.sm3UnmappedLinesSkipped = sm3UnmappedLinesSkipped;
   }
 
   // SM4 & SM5: Backfill qtyDelivered/qtyInvoiced + remap Product IDs to ItemMaster

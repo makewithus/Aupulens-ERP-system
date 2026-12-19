@@ -678,6 +678,16 @@ export async function confirmSalesOrderEffects(ctx: TransitionContext): Promise<
   const orderAmountMinor = toMinor(Number(doc.totals?.amountTotal ?? 0));
   const partnerRef = doc.partyId ?? doc.header?.partnerId;
   const overrideCredit = payload?.overrideCredit === true;
+  if (
+    overrideCredit &&
+    actor.kind !== "system" &&
+    !["admin", "master-admin", "finance", "credit_controller"].includes(actor.role ?? "")
+  ) {
+    throw new KernelError(
+      "FORBIDDEN",
+      `Role "${actor.role ?? "none"}" is not permitted to override a customer credit hold.`,
+    );
+  }
 
   const creditRes = await checkCustomerCredit(tenantId, partnerRef, orderAmountMinor, session, {
     excludeOrderId: doc._id,
@@ -919,7 +929,7 @@ export async function cancelSalesOrderEffects(ctx: TransitionContext): Promise<R
  */
 export async function recordSalesDeliveryOnOrder(
   tenantId: string,
-  transfer: { _id: unknown; operation: string; source?: { type?: string; id?: unknown } },
+  transfer: { _id: unknown; operation: string; source?: { type?: string; id?: unknown }; doneAt?: Date },
   validatedLines: Array<Record<string, any>>,
   session: ClientSession | null,
 ): Promise<void> {
@@ -934,6 +944,7 @@ export async function recordSalesDeliveryOnOrder(
 
   const sign = transfer.operation === "delivery" ? 1 : -1;
   const orderLines = order.orderLines as any[];
+  const deliveredDeltas: Array<{ lineId: string; prevDelivered: number; newDelivered: number }> = [];
 
   for (const vLine of validatedLines) {
     const qty = Math.max(0, Number(vLine.qtyDone || vLine.qtyDemand || 0));
@@ -942,7 +953,12 @@ export async function recordSalesDeliveryOnOrder(
       (vLine.sourceLineId && orderLines.find((ol) => String(ol._id) === String(vLine.sourceLineId))) ||
       orderLines.find((ol) => ol.productId && String(ol.productId) === String(vLine.itemId));
     if (match) {
-      match.qtyDelivered = Math.max(0, Number(match.qtyDelivered ?? 0) + sign * qty);
+      const prevDelivered = Math.max(0, Number(match.qtyDelivered ?? 0));
+      const newDelivered = Math.max(0, prevDelivered + sign * qty);
+      match.qtyDelivered = newDelivered;
+      if (transfer.operation === "delivery" && newDelivered > prevDelivered) {
+        deliveredDeltas.push({ lineId: String(match._id), prevDelivered, newDelivered });
+      }
     }
   }
 
@@ -968,6 +984,69 @@ export async function recordSalesDeliveryOnOrder(
   ).map((id) => new mongoose.Types.ObjectId(id));
 
   await order.save({ session: session ?? undefined });
+
+  // PRD §67.16.2 S-03: release pre-delivery billed revenue from contract liability (customer_advance) on delivery.
+  if (deliveredDeltas.length > 0) {
+    const deferredAcc = await getRoleAccount(tenantId, "customer_advance", { session: session ?? undefined }).catch(() => null);
+    if (deferredAcc) {
+      const invoices = await SalesInvoice.find({
+        tenantId,
+        salesOrderId: order._id,
+        status: { $ne: SALES_INVOICE_STATUS.CANCELLED },
+      })
+        .sort({ invoiceDate: 1, _id: 1 })
+        .session(session ?? null)
+        .lean<any[]>();
+      const sysActor: KernelActor = { kind: "system", id: "system", name: "Delivery Revenue Release", role: "sales" };
+      for (const delta of deliveredDeltas) {
+        let offset = 0;
+        for (const inv of invoices) {
+          for (const il of inv.lineItems ?? []) {
+            if (String(il.salesOrderLineId ?? "") !== delta.lineId) continue;
+            const lineQty = Math.max(0, Number(il.qty ?? 0));
+            if (!(lineQty > 0)) continue;
+            const lineStart = offset;
+            const lineEnd = offset + lineQty;
+            offset = lineEnd;
+            if (String(il.accountId ?? "") !== String(deferredAcc._id)) continue;
+            const lineTaxableMinor = Math.round(Number(il.taxableValue ?? 0) * 100);
+            if (!(lineTaxableMinor > 0)) continue;
+            const prevCov = Math.min(lineQty, Math.max(0, delta.prevDelivered - lineStart));
+            const newCov = Math.min(lineQty, Math.max(0, delta.newDelivered - lineStart));
+            if (newCov <= prevCov) continue;
+            const releaseMinor =
+              Math.round((lineTaxableMinor * newCov) / lineQty) -
+              Math.round((lineTaxableMinor * prevCov) / lineQty);
+            if (!(releaseMinor > 0)) continue;
+            const postRes = await postEvent(
+              { tenantId, actor: sysActor, session },
+              {
+                type: "sales.revenue.recognised",
+                docId: `${String(inv._id)}:${String(transfer._id)}:${delta.lineId}`,
+                docNumber: inv.number,
+                occurredAt: transfer.doneAt ?? new Date(),
+                module: "sales",
+                eventId: `del-revrec:${String(inv._id)}:${String(transfer._id)}:${delta.lineId}`,
+                payload: {
+                  version: 1,
+                  docNumber: inv.number,
+                  partnerId: String(inv.partyId ?? inv.customerId),
+                  amount: releaseMinor / 100,
+                  periodLabel: `DEL-${String(transfer._id).slice(-6)}`,
+                  scheduleId: String(order._id),
+                },
+              },
+            );
+            if (postRes.ok === false) {
+              throw new KernelError("GUARD_FAILED", `Deferred revenue release failed: ${postRes.detail}`, {
+                code: postRes.code,
+              });
+            }
+          }
+        }
+      }
+    }
+  }
 }
 
 /**
@@ -1033,10 +1112,23 @@ export async function invoiceDeliveredSaleOrder(input: {
     const customerGstin = party.gstin;
     const exportUnderLut = Boolean(input.exportUnderLut);
 
-    if (exportUnderLut && input.lutValidTo) {
+    if (exportUnderLut) {
+      if (!input.lutNumber?.trim()) {
+        throw new SalesEngineError("LUT_NUMBER_REQUIRED", "Export under LUT requires a valid LUT number.", 422);
+      }
+      if (!input.lutValidTo) {
+        throw new SalesEngineError("LUT_VALIDITY_REQUIRED", "Export under LUT requires a LUT validity date.", 422);
+      }
       const validTo = new Date(input.lutValidTo);
-      if (!Number.isNaN(validTo.getTime()) && validTo.getTime() < invoiceDate.getTime()) {
+      if (Number.isNaN(validTo.getTime()) || validTo.getTime() < invoiceDate.getTime()) {
         throw new SalesEngineError("LUT_EXPIRED", "Export LUT has expired as of the invoice date.", 422);
+      }
+      if (indianStateCodeFromGstin(customerGstin) && !/sez|outside|export/i.test(String(placeOfSupply || ""))) {
+        throw new SalesEngineError(
+          "LUT_DOMESTIC_NOT_ALLOWED",
+          "Zero-rated export under LUT cannot be applied to a domestic GSTIN customer.",
+          422,
+        );
       }
     }
 
@@ -1241,6 +1333,7 @@ export async function invoiceDeliveredSaleOrder(input: {
           supplierState: effectiveSellerState || undefined,
           placeOfSupply: effectiveBuyerPos || undefined,
           exportUnderLut,
+          ...(input.lutNumber ? { lutNumber: input.lutNumber.trim() } : {}),
           ...(input.lutValidTo ? { lutValidTo: new Date(input.lutValidTo).toISOString() } : {}),
           lines: invoiceLinesDoc.map((l) => ({
             accountId: String(l.accountId),
@@ -1290,6 +1383,29 @@ export async function invoiceDeliveredSaleOrder(input: {
       order.invoicingStatus = "partially_invoiced" as any;
     }
     await order.save({ session });
+
+    if (input.deferRevenue === true && deferredAcc) {
+      const deferredServiceMinor = invoiceLinesDoc.reduce((sum, il, idx) => {
+        if (billableMeta[idx].itemMeta.tracked) return sum;
+        if (String(il.accountId ?? "") !== String(deferredAcc._id)) return sum;
+        return sum + Math.round(Number(il.taxableValue ?? 0) * 100);
+      }, 0);
+      if (deferredServiceMinor > 0) {
+        const { createRevenueScheduleForInvoice } = await import("@/lib/sales/subscriptions");
+        await createRevenueScheduleForInvoice({
+          tenantId,
+          invoiceId: invoiceDoc._id,
+          partyId: party.partyId,
+          customerId: party.customerId ?? party.partnerRefId,
+          docNumber: invNumber,
+          totalAmountMinor: deferredServiceMinor,
+          startDate: invoiceDate,
+          months: 1,
+          recognition: "ratable",
+          session,
+        });
+      }
+    }
 
     return {
       invoice: invoiceDoc.toObject(),

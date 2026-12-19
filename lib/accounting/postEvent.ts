@@ -678,15 +678,16 @@ function gstinStateCode(gstin: unknown): string | null {
   return m ? m[1] : null;
 }
 
-function checkTaxRules(payload: Record<string, unknown>): PostErrorItem[] {
+function checkTaxRules(payload: Record<string, unknown>, eventDate?: Date): PostErrorItem[] {
   const errors: PostErrorItem[] = [];
   const taxes = Array.isArray(payload.taxes) ? (payload.taxes as Array<Record<string, unknown>>) : [];
 
   if (payload.exportUnderLut === true) {
+    const refDate = eventDate && !Number.isNaN(eventDate.getTime()) ? eventDate : new Date();
     if (payload.lutValidTo) {
       const lutDate = new Date(String(payload.lutValidTo));
-      if (!Number.isNaN(lutDate.getTime()) && lutDate.getTime() < Date.now()) {
-        errors.push({ code: "TAX_MISMATCH", detail: "Export LUT has expired.", at: "payload.lutValidTo" });
+      if (!Number.isNaN(lutDate.getTime()) && lutDate.getTime() < refDate.getTime()) {
+        errors.push({ code: "TAX_MISMATCH", detail: "Export LUT has expired as of the invoice date.", at: "payload.lutValidTo" });
       }
     }
     const nonZero = taxes.filter((t) => Number(t.amount ?? 0) > 0);
@@ -1021,7 +1022,7 @@ export async function postEvent(ctx: PostEventContext, event: BusinessEventInput
   // 5. Run currency, tax, period, SoD, and posting-guard checks (collect all errors)
   const fxError = await checkCurrency(ctx.tenantId, event.payload, eventDate, ctx.session ?? null);
   if (fxError) errors.push(fxError);
-  errors.push(...checkTaxRules(event.payload));
+  errors.push(...checkTaxRules(event.payload, eventDate));
 
   const { errors: periodErrors, softClosedOverride } = await checkPeriodState(ctx.tenantId, eventOrigin, eventDate, ctx.actor, ctx.session ?? null);
   errors.push(...periodErrors);
