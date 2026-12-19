@@ -51,6 +51,7 @@ import {
 import {
   beforeCreateInventoryTransfer,
   createReturnTransfer,
+  INVENTORY_TRANSFER_ROLES,
   releaseTransferReservations,
   reserveTransferEffects,
   validateTransferEffects,
@@ -658,12 +659,14 @@ export function registerCoreDocTypes(): void {
         label: "Mark Ready",
         from: ["draft"],
         to: "ready",
+        roles: INVENTORY_TRANSFER_ROLES,
       },
       reserve: {
         name: "reserve",
         label: "Reserve Stock",
         from: ["draft"],
         to: "ready",
+        roles: [...INVENTORY_TRANSFER_ROLES, "sales"],
         effects: reserveTransferEffects,
         outboxEvent: {
           eventKey: "inventory.transfer.reserved",
@@ -680,12 +683,14 @@ export function registerCoreDocTypes(): void {
         label: "Send to QC",
         from: ["draft", "ready"],
         to: "qc",
+        roles: INVENTORY_TRANSFER_ROLES,
       },
       validate: {
         name: "validate",
         label: "Validate Transfer",
         from: ["draft", "ready", "qc"],
         to: "done",
+        roles: INVENTORY_TRANSFER_ROLES,
         periodCheck: { module: "accountant", checkFiscalYear: true, getDate: (d, p) => (p?.doneAt as string) ?? d.scheduledAt },
         effects: validateTransferEffects,
       },
@@ -694,6 +699,7 @@ export function registerCoreDocTypes(): void {
         label: "Cancel",
         from: ["draft", "ready", "qc"],
         to: "cancelled",
+        roles: INVENTORY_TRANSFER_ROLES,
         effects: async (ctx) => {
           await releaseTransferReservations(ctx);
         },
@@ -712,6 +718,7 @@ export function registerCoreDocTypes(): void {
         label: "Create Return Transfer",
         from: ["done"],
         to: "done",
+        roles: INVENTORY_TRANSFER_ROLES,
         effects: async (ctx) => {
           const created = await createReturnTransfer(ctx.tenantId, String(ctx.doc._id), ctx.actor);
           return { lastReturnTransferId: created.doc?._id };

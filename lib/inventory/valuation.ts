@@ -233,6 +233,9 @@ export async function consumeOutboundLayers(
     tenantId: string;
     itemId: mongoose.Types.ObjectId;
     warehouseId: mongoose.Types.ObjectId;
+    locationId?: mongoose.Types.ObjectId;
+    moveId?: mongoose.Types.ObjectId;
+    at?: Date;
     qty: number;
     method: ItemValuationMethod;
     standardCostMinor?: number;
@@ -274,6 +277,26 @@ export async function consumeOutboundLayers(
     }
     const shortQty = input.qty - totalOpenQty;
     const shortVal = Math.round(shortQty * fallbackUnit);
+    // Record a negative deficit layer so sum(valuation_layers) continues to match the Inventory GL account.
+    if (shortQty > 0) {
+      await ValuationLayer.create(
+        [
+          {
+            tenantId: input.tenantId,
+            itemId: input.itemId,
+            warehouseId: input.warehouseId,
+            locationId: input.locationId ?? layers[0]?.locationId ?? input.warehouseId,
+            moveId: input.moveId ?? new mongoose.Types.ObjectId(),
+            qtyIn: 0,
+            qtyRemaining: -shortQty,
+            unitCostMinor: fallbackUnit,
+            valueRemainingMinor: -shortVal,
+            at: input.at ?? new Date(),
+          },
+        ],
+        { session: session ?? undefined },
+      );
+    }
     return {
       method: input.method,
       qtyConsumed: input.qty,
@@ -316,7 +339,7 @@ export async function syncQuantSlice(
     tenantId: input.tenantId,
     itemId: input.itemId,
     warehouseId: input.warehouseId,
-    qtyRemaining: { $gt: 0 },
+    qtyRemaining: { $ne: 0 },
   })
     .session(session ?? null)
     .lean<any[]>();
@@ -376,7 +399,7 @@ export async function rebuildStockQuants(
   const [locations, moves, layers, reservations] = await Promise.all([
     Location.find({ tenantId }).session(session ?? null).lean<any[]>(),
     StockLedgerMove.find({ tenantId }).session(session ?? null).lean<any[]>(),
-    ValuationLayer.find({ tenantId, qtyRemaining: { $gt: 0 } }).session(session ?? null).lean<any[]>(),
+    ValuationLayer.find({ tenantId, qtyRemaining: { $ne: 0 } }).session(session ?? null).lean<any[]>(),
     StockReservation.find({ tenantId, state: "active" }).session(session ?? null).lean<any[]>(),
   ]);
 

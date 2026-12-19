@@ -162,6 +162,19 @@ export async function applyLandedCost(
       if (bill.state !== DOCUMENT_STATUS.POSTED) {
         throw new InventoryValuationError(422, "BILL_NOT_POSTED", "Only posted vendor bills can be linked to landed costs.");
       }
+      const billCapMinor = Math.round(Number(bill.amountUntaxed ?? bill.amountTotal ?? 0) * 100);
+      const priorAgg = await LandedCost.aggregate<{ allocated: number }>([
+        { $match: { tenantId, billId: billOid } },
+        { $group: { _id: null, allocated: { $sum: "$totalMinor" } } },
+      ]).session(session ?? null);
+      const alreadyAllocatedMinor = Math.round(Number(priorAgg[0]?.allocated ?? 0));
+      if (billCapMinor > 0 && alreadyAllocatedMinor + input.totalMinor > billCapMinor) {
+        throw new InventoryValuationError(
+          409,
+          "LANDED_COST_EXCEEDS_BILL",
+          `Landed cost bill ${bill.name ?? billOid} already has ${alreadyAllocatedMinor}p allocated; adding ${input.totalMinor}p exceeds ${billCapMinor}p.`,
+        );
+      }
       const rawPartner = bill.vendorId ?? bill.partnerId;
       if (rawPartner && mongoose.isValidObjectId(String(rawPartner))) {
         partnerOid = new mongoose.Types.ObjectId(String(rawPartner));

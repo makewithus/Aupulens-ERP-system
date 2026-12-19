@@ -415,7 +415,7 @@ export async function checkExtendedInvariants(tenantId: string): Promise<Extende
     isKernelModuleEnabled(tenantId, "inventory"),
     mongoose.models?.ValuationLayer
       ? ValuationLayer.aggregate<{ total: number; count: number }>([
-          { $match: { tenantId, qtyRemaining: { $gt: 0 } } },
+          { $match: { tenantId, qtyRemaining: { $ne: 0 } } },
           { $group: { _id: null, total: { $sum: "$valueRemainingMinor" }, count: { $sum: 1 } } },
         ])
       : Promise.resolve([]),

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { transition } from "@/lib/kernel";
 import { kernelErrorResponse, readIdempotencyKey, requireKernelSession } from "@/lib/kernel/http";
+import { isKernelModuleEnabled } from "@/lib/platform/featureFlags";
 
 /**
  * PLT-06: POST /api/v2/docs/:type/:id/actions/:action — idempotent transactional state transition.
@@ -13,6 +14,13 @@ export async function POST(
     const { type, id, action } = await params;
     const ctx = await requireKernelSession();
     if (ctx.error) return ctx.error;
+
+    if (type === "inventory.transfer" && !(await isKernelModuleEnabled(ctx.tenantId, "inventory"))) {
+      return NextResponse.json(
+        { error: "Module inventory is not enabled for this tenant", code: "MODULE_DISABLED" },
+        { status: 403 },
+      );
+    }
 
     const idempotencyKey = readIdempotencyKey(req);
     let body: Record<string, unknown> = {};

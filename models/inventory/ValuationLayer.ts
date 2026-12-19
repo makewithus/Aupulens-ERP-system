@@ -27,10 +27,11 @@ const ValuationLayerSchema = new Schema<IValuationLayer>(
     warehouseId: { type: Schema.Types.ObjectId, ref: "Warehouse", required: true },
     locationId: { type: Schema.Types.ObjectId, ref: "Location", required: true },
     moveId: { type: Schema.Types.ObjectId, ref: "StockLedgerMove", required: true },
-    qtyIn: { type: Number, required: true, gt: 0 },
-    qtyRemaining: { type: Number, required: true, min: 0 },
+    qtyIn: { type: Number, required: true, min: 0 },
+    // Negative deficit layers are permitted when allowNegativeStock runs short so INV-GL stays exact.
+    qtyRemaining: { type: Number, required: true },
     unitCostMinor: { type: Number, required: true, min: 0 },
-    valueRemainingMinor: { type: Number, required: true, min: 0 },
+    valueRemainingMinor: { type: Number, required: true },
     landedCostAddedMinor: { type: Number, default: 0, min: 0 },
     revaluations: [
       {

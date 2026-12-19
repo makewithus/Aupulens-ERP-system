@@ -27,7 +27,7 @@ export const GET = withApiRoute(
         qty: number;
         valueMinor: number;
       }>([
-        { $match: { tenantId: ctx.tenantId, qtyRemaining: { $gt: 0 } } },
+        { $match: { tenantId: ctx.tenantId, qtyRemaining: { $ne: 0 } } },
         {
           $group: {
             _id: { itemId: "$itemId", warehouseId: "$warehouseId" },

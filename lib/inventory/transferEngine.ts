@@ -1,4 +1,5 @@
 import mongoose, { type ClientSession } from "mongoose";
+import Account from "@/models/finance/Account";
 import InventoryTransfer, { type InventoryTransferOperation } from "@/models/inventory/InventoryTransfer";
 import Location from "@/models/inventory/Location";
 import StockLedgerMove from "@/models/inventory/StockLedgerMove";
@@ -29,6 +30,17 @@ import { recordSalesDeliveryOnOrder } from "@/lib/sales/salesEngine";
  * INV-01..INV-05 (Cross-module 06 pp. 2-7): Kernel transfer lifecycle, availability reservations,
  * append-only `stock_moves`, exact-paise valuation layer drawdowns, and atomic `postEvent` ledger entries.
  */
+
+export const INVENTORY_TRANSFER_ROLES = [
+  "inventory",
+  "procurement",
+  "warehouse",
+  "manufacturing",
+  "finance",
+  "admin",
+  "master-admin",
+];
+const INVENTORY_PRIVILEGED_OFFSET_ROLES = ["admin", "master-admin", "finance"];
 
 const OP_NUMBER_TAG: Record<InventoryTransferOperation, string> = {
   receipt: "IN",
@@ -76,6 +88,12 @@ export async function beforeCreateInventoryTransfer(
   input: Record<string, unknown>,
   ctx: { tenantId: string; actor: KernelActor; session: ClientSession | null },
 ): Promise<Record<string, unknown>> {
+  if (ctx.actor.kind !== "system" && !INVENTORY_TRANSFER_ROLES.includes(ctx.actor.role ?? "")) {
+    throw new KernelError(
+      "FORBIDDEN",
+      `Role "${ctx.actor.role ?? "none"}" is not permitted to create inventory transfers.`,
+    );
+  }
   const opRaw = String(input.operation ?? "").trim();
   const operation: InventoryTransferOperation = (
     opRaw === "incoming"
@@ -135,8 +153,7 @@ export async function beforeCreateInventoryTransfer(
     if (!(qtyDemand > 0 || qtyDone > 0)) {
       throw new KernelError("VALIDATION_ERROR", "Each transfer line must specify a positive quantity.");
     }
-    normalizedLines.push({
-      ...line,
+    const sanitized: Record<string, unknown> = {
       itemId: new mongoose.Types.ObjectId(String(line.itemId)),
       itemCode: line.itemCode ? String(line.itemCode) : meta?.code,
       itemName: line.itemName ? String(line.itemName) : meta?.name,
@@ -149,7 +166,54 @@ export async function beforeCreateInventoryTransfer(
       toLocationId: line.toLocationId
         ? new mongoose.Types.ObjectId(String(line.toLocationId))
         : defaults.to,
-    });
+    };
+    if (line.lotId && mongoose.isValidObjectId(String(line.lotId))) {
+      sanitized.lotId = new mongoose.Types.ObjectId(String(line.lotId));
+    }
+    if (Array.isArray(line.serials)) {
+      sanitized.serials = line.serials.map((s) => String(s));
+    }
+    if (line.sourceLineId && mongoose.isValidObjectId(String(line.sourceLineId))) {
+      sanitized.sourceLineId = new mongoose.Types.ObjectId(String(line.sourceLineId));
+    }
+    if (line.dims && typeof line.dims === "object" && !Array.isArray(line.dims)) {
+      sanitized.dims = line.dims;
+    }
+    if (line.unitCostMinor !== undefined && line.unitCostMinor !== null) {
+      const uc = Number(line.unitCostMinor);
+      if (!Number.isFinite(uc) || uc < 0) {
+        throw new KernelError("VALIDATION_ERROR", "unitCostMinor must be a non-negative finite number.");
+      }
+      sanitized.unitCostMinor = Math.round(uc);
+    }
+    if (line.valueMinor !== undefined && line.valueMinor !== null) {
+      const vm = Number(line.valueMinor);
+      if (!Number.isFinite(vm) || vm < 0) {
+        throw new KernelError("VALIDATION_ERROR", "valueMinor must be a non-negative finite number.");
+      }
+      sanitized.valueMinor = Math.round(vm);
+    }
+    if (line.offsetAccountId !== undefined && line.offsetAccountId !== null && String(line.offsetAccountId).trim() !== "") {
+      if (ctx.actor.kind !== "system" && !INVENTORY_PRIVILEGED_OFFSET_ROLES.includes(ctx.actor.role ?? "")) {
+        throw new KernelError(
+          "FORBIDDEN",
+          "Only finance or admin roles may specify an adjustment offset account.",
+        );
+      }
+      const offId = String(line.offsetAccountId).trim();
+      if (!mongoose.isValidObjectId(offId)) {
+        throw new KernelError("VALIDATION_ERROR", "offsetAccountId must be a valid ObjectId.");
+      }
+      const acc = await Account.findOne({ _id: offId, tenantId: ctx.tenantId, isPosting: { $ne: false } })
+        .select("_id")
+        .session(ctx.session ?? null)
+        .lean();
+      if (!acc) {
+        throw new KernelError("VALIDATION_ERROR", "offsetAccountId is not an active posting account for this tenant.");
+      }
+      sanitized.offsetAccountId = new mongoose.Types.ObjectId(offId);
+    }
+    normalizedLines.push(sanitized);
   }
 
   let number = input.number ? String(input.number).trim() : "";
@@ -357,6 +421,48 @@ export async function validateTransferEffects(ctx: TransitionContext): Promise<R
     const qtyBase = toBaseUnits(meta, qty, String(rawLine.uom || meta.baseUom));
     const fromInt = fromLoc.kind === "internal";
     const toInt = toLoc.kind === "internal";
+    if (operation === "mfg_issue" || operation === "mfg_output") {
+      throw new KernelError(
+        "VALIDATION_ERROR",
+        `Transfer operation "${operation}" is blocked until WIP journal posting is enabled.`,
+      );
+    }
+    const validLocPair =
+      (operation === "receipt" && fromLoc.kind === "supplier" && toInt) ||
+      (operation === "delivery" && fromInt && toLoc.kind === "customer") ||
+      (operation === "return_in" && fromLoc.kind === "customer" && toInt) ||
+      (operation === "return_out" && fromInt && toLoc.kind === "supplier") ||
+      (operation === "internal" && fromInt && toInt) ||
+      (operation === "adjustment" &&
+        (((fromLoc.kind === "adjustment" || fromLoc.kind === "scrap") && toInt) ||
+          (fromInt && (toLoc.kind === "adjustment" || toLoc.kind === "scrap"))));
+    if (!validLocPair) {
+      throw new KernelError(
+        "VALIDATION_ERROR",
+        `Invalid location pair (${fromLoc.kind} -> ${toLoc.kind}) for operation "${operation}".`,
+      );
+    }
+    let verifiedOffsetAccountId: string | undefined;
+    if (operation === "adjustment" && rawLine.offsetAccountId) {
+      if (actor.kind !== "system" && !INVENTORY_PRIVILEGED_OFFSET_ROLES.includes(actor.role ?? "")) {
+        throw new KernelError(
+          "FORBIDDEN",
+          "Only finance or admin roles may post an adjustment to a custom offset account.",
+        );
+      }
+      const offId = String(rawLine.offsetAccountId);
+      if (!mongoose.isValidObjectId(offId)) {
+        throw new KernelError("VALIDATION_ERROR", "offsetAccountId must be a valid ObjectId.");
+      }
+      const acc = await Account.findOne({ _id: offId, tenantId, isPosting: { $ne: false } })
+        .select("_id")
+        .session(session ?? null)
+        .lean();
+      if (!acc) {
+        throw new KernelError("VALIDATION_ERROR", "offsetAccountId is not an active posting account for this tenant.");
+      }
+      verifiedOffsetAccountId = offId;
+    }
     const moveId = new mongoose.Types.ObjectId();
     const glAccounts = await resolveInventoryGlAccounts(
       tenantId,
@@ -441,7 +547,7 @@ export async function validateTransferEffects(ctx: TransitionContext): Promise<R
           dims,
           accounts: {
             inventory: glAccounts.inventory,
-            offset: rawLine.offsetAccountId ? String(rawLine.offsetAccountId) : glAccounts.offset,
+            offset: verifiedOffsetAccountId ?? glAccounts.offset,
           },
         });
       }
@@ -471,6 +577,9 @@ export async function validateTransferEffects(ctx: TransitionContext): Promise<R
             tenantId,
             itemId: new mongoose.Types.ObjectId(meta.id),
             warehouseId: fromLoc.warehouseId,
+            locationId: fromLoc._id,
+            moveId,
+            at: doneAt,
             qty: qtyBase,
             method: meta.valuation,
             standardCostMinor: meta.standardCostMinor,
@@ -534,7 +643,7 @@ export async function validateTransferEffects(ctx: TransitionContext): Promise<R
           dims,
           accounts: {
             inventory: glAccounts.inventory,
-            offset: rawLine.offsetAccountId ? String(rawLine.offsetAccountId) : glAccounts.offset,
+            offset: verifiedOffsetAccountId ?? glAccounts.offset,
           },
         });
       }
@@ -547,6 +656,9 @@ export async function validateTransferEffects(ctx: TransitionContext): Promise<R
             tenantId,
             itemId: new mongoose.Types.ObjectId(meta.id),
             warehouseId: fromLoc.warehouseId,
+            locationId: fromLoc._id,
+            moveId,
+            at: doneAt,
             qty: qtyBase,
             method: meta.valuation,
             standardCostMinor: meta.standardCostMinor,

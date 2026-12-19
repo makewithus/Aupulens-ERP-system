@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import mongoose from "mongoose";
 import { KernelError, getDocType, patchDocument } from "@/lib/kernel";
 import { kernelErrorResponse, requireKernelSession } from "@/lib/kernel/http";
+import { isKernelModuleEnabled } from "@/lib/platform/featureFlags";
+import { INVENTORY_TRANSFER_ROLES } from "@/lib/inventory/transferEngine";
 
 /**
  * PLT-06: GET & PATCH /api/v2/docs/:type/:id.
@@ -40,6 +42,21 @@ export async function PATCH(
     const { type, id } = await params;
     const ctx = await requireKernelSession();
     if (ctx.error) return ctx.error;
+
+    if (type === "inventory.transfer") {
+      if (!(await isKernelModuleEnabled(ctx.tenantId, "inventory"))) {
+        return NextResponse.json(
+          { error: "Module inventory is not enabled for this tenant", code: "MODULE_DISABLED" },
+          { status: 403 },
+        );
+      }
+      if (ctx.actor.kind !== "system" && !INVENTORY_TRANSFER_ROLES.includes(ctx.actor.role ?? "")) {
+        return NextResponse.json(
+          { error: `Role "${ctx.actor.role ?? "none"}" is not permitted to edit inventory transfers.`, code: "FORBIDDEN" },
+          { status: 403 },
+        );
+      }
+    }
 
     const body = await req.json();
     const result = await patchDocument({

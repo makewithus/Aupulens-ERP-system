@@ -31,6 +31,7 @@ export interface InventoryMigrationReport {
   alreadyMigrated: boolean;
   cutOverDate: string;
   clearingAccountId: string | null;
+  existingInventoryGlMinor?: number;
   steps: {
     im1_warehouses: number;
     im1_locationsCreatedOrVerified: number;
@@ -99,9 +100,11 @@ export async function runInventoryMigration(input: {
     const acc = await Account.findOne({ _id: clearingAccId, tenantId }).select("_id").lean();
     if (!acc) throw new Error("openingOffsetAccountId does not belong to this tenant.");
   } else {
-    const invChange = await getRoleAccount(tenantId, "inventory_change").catch(() => null);
-    if (invChange) clearingAccId = String(invChange._id);
+    // IM2: default to opening-balance clearing / suspense, never P&L inventory_change.
+    const suspense = await getRoleAccount(tenantId, "suspense").catch(() => null);
+    if (suspense) clearingAccId = String(suspense._id);
   }
+  const existingInvGlMinor = (await checkExtendedInvariants(tenantId)).inv8.stockGlMinor ?? 0;
 
   const whByNameOrCode = new Map<string, string>();
   for (const w of warehouses) {
@@ -172,6 +175,7 @@ export async function runInventoryMigration(input: {
       alreadyMigrated: Boolean(existingOpening),
       cutOverDate: cutOver.toISOString(),
       clearingAccountId: clearingAccId || null,
+      existingInventoryGlMinor: existingInvGlMinor,
       steps: {
         im1_warehouses: Math.max(1, warehouses.length),
         im1_locationsCreatedOrVerified: Math.max(1, warehouses.length) * 8,
@@ -208,7 +212,12 @@ export async function runInventoryMigration(input: {
   // IM2 + IM4: Idempotent opening adjustment transfer against opening-balance clearing account
   if (!existingOpening && previewLines.length > 0) {
     if (!clearingAccId) {
-      throw new Error("Cannot run IM2 opening stock posting without openingOffsetAccountId or inventory_change account.");
+      throw new Error("Cannot run IM2 opening stock posting without openingOffsetAccountId or suspense clearing account.");
+    }
+    if (existingInvGlMinor !== 0) {
+      throw new Error(
+        `Cannot post IM2 opening stock while Inventory GL has a non-zero legacy balance (${existingInvGlMinor}p). Clear or reconcile the legacy balance first.`,
+      );
     }
     const groupedByWh = new Map<string, typeof previewLines>();
     for (const pl of previewLines) {
