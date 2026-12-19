@@ -28,6 +28,7 @@ export const POST = withApiRoute({}, async (req, ctx) => {
       amountMinor: typeof body.amountMinor === "number" ? body.amountMinor : undefined,
       counterparty: typeof body.counterparty === "string" ? body.counterparty : undefined,
       category: typeof body.category === "string" ? body.category : undefined,
+      expenseAccountId: typeof body.expenseAccountId === "string" ? body.expenseAccountId : undefined,
       date: typeof body.date === "string" ? body.date : undefined,
       mode,
       idempotencyKey: typeof body.idempotencyKey === "string" ? body.idempotencyKey : undefined,
@@ -84,7 +85,7 @@ export const POST = withApiRoute({}, async (req, ctx) => {
     return NextResponse.json({ success: true, ...result, commandRunId: String(cmdRun._id) });
   } catch (err) {
     if (err instanceof RecordBoxError) {
-      return NextResponse.json({ error: err.message, code: err.code }, { status: err.status });
+      return NextResponse.json({ error: err.message, code: err.code, ...(err.details ? { details: err.details } : {}) }, { status: err.status });
     }
     return agentErrorResponse(err);
   }

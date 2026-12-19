@@ -24,6 +24,8 @@ export interface RecordBoxInput {
   amountMinor?: number;
   counterparty?: string;
   category?: string;
+  /** Answer to an `EXPENSE_ACCOUNT_REQUIRED` question: the expense account to debit. */
+  expenseAccountId?: string;
   date?: string;
   mode?: "preview" | "submit";
   idempotencyKey?: string;
@@ -63,7 +65,7 @@ export interface RecordBoxOutcome {
 }
 
 export class RecordBoxError extends Error {
-  constructor(readonly code: string, readonly status: number, message: string) {
+  constructor(readonly code: string, readonly status: number, message: string, readonly details?: Record<string, unknown>) {
     super(message);
     this.name = "RecordBoxError";
   }
@@ -216,30 +218,51 @@ export async function recordTransactionIntent(
   const isExpenseAcct = (a: Record<string, any>) =>
     a.element === "EXPENSE" || /^expense/.test(a.account_type ?? "") || /expense|cost|depreciation/.test(a.accountClass ?? "");
   const catRe = new RegExp(`\\b${category.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i");
-  const expenseAcct =
-    pickAcct((a) => String(a._id) !== String(bankOrPayable?._id) && isExpenseAcct(a) && catRe.test(`${a.accountName ?? ""} ${a.name ?? ""}`)) ??
-    pickAcct((a) => String(a._id) !== String(bankOrPayable?._id) && isExpenseAcct(a)) ??
-    pickAcct((a) => String(a._id) !== String(bankOrPayable?._id) && catRe.test(`${a.accountName ?? ""} ${a.name ?? ""}`));
+  // DEC-DA-03: only an expense account named for the category is taken; otherwise ask (never the first expense
+  // account, never a non-expense account that happens to share the word).
+  const expenseAccounts = accounts.filter((a) => String(a._id) !== String(bankOrPayable?._id) && isExpenseAcct(a));
+  const named = category === "other" ? [] : expenseAccounts.filter((a) => catRe.test(`${a.accountName ?? ""} ${a.name ?? ""}`));
+  let expenseAcct: Record<string, any> | undefined;
+  if (input.expenseAccountId) {
+    expenseAcct = expenseAccounts.find((a) => String(a._id) === String(input.expenseAccountId));
+    if (!expenseAcct) throw new RecordBoxError("INVALID_EXPENSE_ACCOUNT", 422, "The chosen account is not an active expense account.");
+  } else if (named.length === 1) {
+    expenseAcct = named[0];
+  }
 
   const arOrIncome =
     pickAcct((a) => a.controlRole === "AR" || a.accountClass === "trade_receivable" || a.element === "INCOME");
 
-  if (!bankOrPayable || (flow === "receipt" ? !arOrIncome : !expenseAcct)) {
+  if (!bankOrPayable || (flow === "receipt" && !arOrIncome) || (flow !== "receipt" && expenseAccounts.length === 0)) {
     throw new RecordBoxError("ACCOUNTS_NOT_CONFIGURED", 422, "Chart of accounts is missing a required bank, AP, or expense account.");
   }
+  if (flow !== "receipt" && !expenseAcct) {
+    const options = (named.length > 1 ? named : expenseAccounts).slice(0, 4).map((a) => ({ id: String(a._id), code: a.code, label: label(a) }));
+    throw new RecordBoxError(
+      "EXPENSE_ACCOUNT_REQUIRED",
+      422,
+      named.length > 1 ? `More than one expense account matches "${category}". Which one should be debited?` : "Which expense account should this be booked to?",
+      { slot: "expenseAccountId", options },
+    );
+  }
 
-  const taxFallbackAcct =
-    taxCheck.tdsDueMinor > 0 || taxCheck.gstMinor > 0
-      ? pickAcct((a) => a.controlRole === "TAX" || /tds|gst/i.test(`${a.accountName ?? ""} ${a.name ?? ""}`)) ?? bankOrPayable
-      : undefined;
+  // Tax lines go only to a tax account of the right kind; a missing one is refused, never booked to the bank or AP.
+  const nameOf = (a: Record<string, any>) => `${a.accountName ?? ""} ${a.name ?? ""}`;
   const gstInputAcct =
-    taxCheck.gstMinor > 0
-      ? pickAcct((a) => a.accountClass === "tax_input" || /input\s*gst|itc|gst/i.test(`${a.accountName ?? ""} ${a.name ?? ""}`)) ?? taxFallbackAcct
+    flow !== "receipt" && taxCheck.gstMinor > 0
+      ? pickAcct((a) => a.accountClass === "tax_input" || a.type === "gst_input" || /input\s*gst|\bitc\b/i.test(nameOf(a)))
       : undefined;
   const tdsPayableAcct =
-    taxCheck.tdsDueMinor > 0
-      ? pickAcct((a) => a.accountClass === "tds_payable" || /tds\s*payable|\btds\b/i.test(`${a.accountName ?? ""} ${a.name ?? ""}`)) ?? taxFallbackAcct
+    flow !== "receipt" && taxCheck.tdsDueMinor > 0
+      ? pickAcct((a) => a.accountClass === "tds_payable" || a.type === "tds_payable" || /tds\s*payable/i.test(nameOf(a)))
       : undefined;
+  if ((flow !== "receipt" && taxCheck.gstMinor > 0 && !gstInputAcct) || (flow !== "receipt" && taxCheck.tdsDueMinor > 0 && !tdsPayableAcct)) {
+    throw new RecordBoxError(
+      "TAX_ACCOUNT_REQUIRED",
+      422,
+      `Set up ${!gstInputAcct && taxCheck.gstMinor > 0 ? "an Input GST" : "a TDS payable"} account before recording this.`,
+    );
+  }
 
   let resolvedCounterpartyId: mongoose.Types.ObjectId | undefined;
   let knownPayee = false;
