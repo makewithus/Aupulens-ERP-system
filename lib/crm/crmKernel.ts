@@ -16,13 +16,14 @@ import Subscription from "@/models/sales/Subscription";
 import InventoryTransfer from "@/models/inventory/InventoryTransfer";
 import Project from "@/models/shared/Project";
 import Party from "@/models/shared/Party";
+import PartyRole from "@/models/shared/PartyRole";
 import { upsertPartyWithRole } from "@/lib/masters/partyService";
 import { calculateSlaTarget } from "@/lib/crm/slaEngine";
 import { runFinancialTransaction } from "@/lib/accounting/financialTransaction";
 import { enqueueBusinessEvent } from "@/lib/events/outbox";
 import { getNextSequenceAtLeast } from "@/lib/sales/invoiceNumbering";
 import { SALES_SUBSCRIPTION_STATUS, SUBSCRIPTION_BILL_UNIT, SUBSCRIPTION_BILLING_FREQUENCY } from "@/lib/constants/statuses";
-import type { KernelActor } from "@/lib/kernel/types";
+import { KernelError, type KernelActor, type TransitionContext } from "@/lib/kernel/types";
 
 /**
  * CRM-01..06 (Cross-module 11 pp. 2-6):
@@ -550,6 +551,106 @@ export async function handleInboundCrmMessage(input: {
   return { deduplicated: false, crmCase, partyId: String(party._id), accountId: String(account._id) };
 }
 
+/** CRM-02: Winning an opportunity requires an accepted quote, ensures customer role, and converts quote to a draft SaleOrder. */
+export async function winCrmOpportunityEffects(ctx: TransitionContext): Promise<Record<string, unknown>> {
+  const { tenantId, doc, actor, session } = ctx;
+  const salesQuote = await SalesQuotation.findOne({
+    tenantId,
+    opportunityId: doc._id,
+    status: { $in: ["accepted", "converted"] },
+  })
+    .session(session ?? null);
+  const crmQuote = salesQuote
+    ? null
+    : await CrmQuote.findOne({
+        tenantId,
+        opportunity_id: doc._id,
+        status: "Accepted",
+      })
+        .session(session ?? null)
+        .lean<any>();
+
+  if (!salesQuote && !crmQuote) {
+    throw new KernelError(
+      "GUARD_FAILED",
+      "Winning an opportunity requires an accepted quote linked to this deal.",
+      { subCode: "ACCEPTED_QUOTE_REQUIRED" },
+    );
+  }
+
+  let partyId = doc.partyId as mongoose.Types.ObjectId | undefined;
+  if (!partyId && doc.account_id) {
+    const acc = await CrmAccount.findOne({ _id: doc.account_id, tenantId }).select("partyId").session(session ?? null).lean<any>();
+    partyId = acc?.partyId;
+  }
+  if (partyId) {
+    await PartyRole.updateOne(
+      { tenantId, partyId, role: "customer" },
+      { $setOnInsert: { tenantId, partyId, role: "customer", active: true } },
+      { upsert: true, session: session ?? undefined },
+    );
+  }
+
+  if (salesQuote && !salesQuote.saleOrderId) {
+    const { convertSalesQuoteToOrder } = await import("@/lib/sales/salesEngine");
+    const converted = await convertSalesQuoteToOrder({
+      ...ctx,
+      docType: "sales.quote",
+      doc: salesQuote,
+      previousState: String(salesQuote.status),
+      toState: "converted",
+      action: "convert_to_order",
+    });
+    if (converted.saleOrderId) {
+      salesQuote.saleOrderId = converted.saleOrderId as mongoose.Types.ObjectId;
+      salesQuote.status = "converted";
+      await salesQuote.save({ session: session ?? undefined });
+    }
+  } else if (crmQuote) {
+    const existingSo = await SaleOrder.exists({ tenantId, quoteNumber: crmQuote.quote_number }).session(session ?? null);
+    if (!existingSo) {
+      const { createDocument } = await import("@/lib/kernel");
+      const orderLines = (Array.isArray(crmQuote.line_items) ? crmQuote.line_items : []).map((li: any) => {
+        const qty = Math.max(0.0001, Number(li.quantity ?? 1));
+        const unitPrice = Math.max(0, Number(li.unit_price ?? 0));
+        const discount = Math.max(0, Number(li.discount_percent ?? 0));
+        const net = Math.round(qty * unitPrice * (1 - discount / 100) * 100) / 100;
+        return {
+          name: String(li.item_name ?? "Item"),
+          productQty: qty,
+          qtyDelivered: 0,
+          qtyInvoiced: 0,
+          priceUnit: unitPrice,
+          discount,
+          discountMode: "percent",
+          taxRate: Math.max(0, Number(li.tax_percent ?? 0)),
+          priceSubtotal: net,
+          taxIds: [],
+        };
+      });
+      await createDocument({
+        tenantId,
+        docType: "sales.order",
+        actor,
+        idempotencyKey: `crm-opp-win:${String(doc._id)}`,
+        session,
+        data: {
+          quoteNumber: crmQuote.quote_number,
+          ...(partyId ? { partyId } : {}),
+          header: { partnerId: partyId ?? doc.account_id, dateOrder: new Date() },
+          orderLines,
+        },
+      });
+    }
+  }
+
+  return {
+    probability: 100,
+    stage_entered_at: new Date(),
+    ...(partyId ? { partyId } : {}),
+  };
+}
+
 /** CRM-06: Activate a CRM Contract into a Sales recurring Subscription + emit outbox event. */
 export async function convertContractToSubscription(input: {
   tenantId: string;
@@ -568,6 +669,22 @@ export async function convertContractToSubscription(input: {
     if (contract.subscriptionId) {
       const existingSub = await Subscription.findOne({ _id: contract.subscriptionId, tenantId }).session(session).lean();
       if (existingSub) return { contract, subscription: existingSub, created: false };
+    }
+
+    const activeStatuses = ["Active", "Renewal Due", "Expiring"];
+    if (["Expired", "Cancelled", "Renewed"].includes(String(contract.status))) {
+      throw new CrmKernelError(
+        "INVALID_CONTRACT_STATE",
+        409,
+        `Cannot create a subscription from a ${contract.status} contract.`,
+      );
+    }
+    if (!activeStatuses.includes(String(contract.status))) {
+      throw new CrmKernelError(
+        "CONTRACT_NOT_ACTIVE",
+        409,
+        "Contract must be signed and active before converting to a billing subscription.",
+      );
     }
 
     const account = await CrmAccount.findOne({ _id: contract.account_id, tenantId }).session(session).lean<any>();
@@ -605,14 +722,40 @@ export async function convertContractToSubscription(input: {
     }
 
     const freq = String(contract.billing_frequency || "Annual");
-    const billEveryUnit = freq === "Monthly" ? SUBSCRIPTION_BILL_UNIT.MONTHS : freq === "Quarterly" ? SUBSCRIPTION_BILL_UNIT.MONTHS : SUBSCRIPTION_BILL_UNIT.YEARS;
-    const billEvery = freq === "Quarterly" ? 3 : 1;
+    const termMs = Math.max(0, new Date(contract.end_date).getTime() - new Date(contract.start_date).getTime());
+    const termMonths = Math.max(1, Math.round(termMs / (30.4375 * 86_400_000)));
+    const periods =
+      freq === "Monthly"
+        ? termMonths
+        : freq === "Quarterly"
+          ? Math.max(1, Math.round(termMonths / 3))
+          : freq === "Semi-Annual"
+            ? Math.max(1, Math.round(termMonths / 6))
+            : freq === "Annual"
+              ? Math.max(1, Math.round(termMonths / 12))
+              : 1;
+    const billEveryUnit =
+      freq === "Monthly" || freq === "Quarterly" || freq === "Semi-Annual"
+        ? SUBSCRIPTION_BILL_UNIT.MONTHS
+        : SUBSCRIPTION_BILL_UNIT.YEARS;
+    const billEvery = freq === "Quarterly" ? 3 : freq === "Semi-Annual" ? 6 : 1;
     const billingFrequency =
       freq === "Monthly"
         ? SUBSCRIPTION_BILLING_FREQUENCY.MONTHLY
         : freq === "Quarterly"
           ? SUBSCRIPTION_BILLING_FREQUENCY.QUARTERLY
-          : SUBSCRIPTION_BILLING_FREQUENCY.YEARLY;
+          : freq === "Semi-Annual"
+            ? SUBSCRIPTION_BILLING_FREQUENCY.HALF_YEARLY
+            : SUBSCRIPTION_BILLING_FREQUENCY.YEARLY;
+
+    // contract_value on CRM contracts is the TOTAL contract value; divide across billing periods in integer paise.
+    const totalContractMinor = Math.round(Number(contract.contract_value || 0) * 100);
+    const periodSubtotalMinor = Math.round(totalContractMinor / periods);
+    const taxRate = 18;
+    const taxMinor = Math.round((periodSubtotalMinor * taxRate) / 100);
+    const periodSubtotal = periodSubtotalMinor / 100;
+    const taxAmount = taxMinor / 100;
+    const totalAmount = (periodSubtotalMinor + taxMinor) / 100;
 
     const seq = await getNextSequenceAtLeast(tenantId, "sales_subscription", 1, session ?? undefined);
     const subNumber = `SUB-${String(seq).padStart(6, "0")}`;
@@ -632,16 +775,16 @@ export async function convertContractToSubscription(input: {
               name: `Contract ${contract.contract_number}`,
               description: contract.terms || "Recurring contract billing",
               qty: 1,
-              unitPrice: Number(contract.contract_value || 0),
+              unitPrice: periodSubtotal,
               discount: 0,
               discountMode: "percent",
-              taxRate: 18,
-              lineTotal: Number(contract.contract_value || 0),
+              taxRate,
+              lineTotal: periodSubtotal,
             },
           ],
-          subTotal: Number(contract.contract_value || 0),
-          taxAmount: 0,
-          totalAmount: Number(contract.contract_value || 0),
+          subTotal: periodSubtotal,
+          taxAmount,
+          totalAmount,
           billEvery,
           billEveryUnit,
           billingFrequency,
@@ -660,9 +803,6 @@ export async function convertContractToSubscription(input: {
 
     contract.subscriptionId = sub._id as mongoose.Types.ObjectId;
     if (partyId) contract.partyId = partyId;
-    if (contract.status === "Draft" || contract.status === "Pending Signature") {
-      contract.status = "Active";
-    }
     await contract.save({ session: session ?? undefined });
 
     await enqueueBusinessEvent({

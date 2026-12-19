@@ -40,6 +40,7 @@ import {
   confirmMfgOrderEffects,
   releaseMfgOrderEffects,
 } from "@/lib/manufacturing/mfgEngine";
+import { winCrmOpportunityEffects } from "@/lib/crm/crmKernel";
 import Payroll from "@/models/hr/Payroll";
 import {
   computePayrollRunEffects,
@@ -851,7 +852,18 @@ export function registerCoreDocTypes(): void {
       return input;
     },
     transitions: {
-      lock_attendance: { name: "lock_attendance", label: "Lock attendance", from: [PAYROLL_STATUS.DRAFT], to: PAYROLL_STATUS.ATTENDANCE_LOCKED },
+      lock_attendance: {
+        name: "lock_attendance",
+        label: "Lock attendance",
+        from: [PAYROLL_STATUS.DRAFT],
+        to: PAYROLL_STATUS.ATTENDANCE_LOCKED,
+        effects: async (ctx) => {
+          if (ctx.doc.kernelMode || (await isKernelHrEnabled(ctx.tenantId, ctx.session))) {
+            throw new KernelError("INVALID_TRANSITION", "Use lock_inputs on kernel payroll runs.", { subCode: "KERNEL_MODE_REQUIRED" });
+          }
+          return {};
+        },
+      },
       lock_inputs: {
         name: "lock_inputs",
         label: "Lock attendance & inputs",
@@ -882,7 +894,18 @@ export function registerCoreDocTypes(): void {
           }),
         },
       },
-      review: { name: "review", label: "Review", from: [PAYROLL_STATUS.COMPUTED], to: PAYROLL_STATUS.REVIEWED },
+      review: {
+        name: "review",
+        label: "Review",
+        from: [PAYROLL_STATUS.COMPUTED],
+        to: PAYROLL_STATUS.REVIEWED,
+        effects: async (ctx) => {
+          if (ctx.doc.kernelMode || (await isKernelHrEnabled(ctx.tenantId, ctx.session))) {
+            throw new KernelError("INVALID_TRANSITION", "Kernel payroll runs skip legacy review; use approve.", { subCode: "KERNEL_MODE_REQUIRED" });
+          }
+          return {};
+        },
+      },
       approve: {
         name: "approve",
         label: "Approve",
@@ -912,7 +935,7 @@ export function registerCoreDocTypes(): void {
       mark_paid: {
         name: "mark_paid",
         label: "Mark Paid (Bank Confirmation)",
-        from: [PAYROLL_KERNEL_STATE.FINALISED, PAYROLL_KERNEL_STATE.APPROVED],
+        from: [PAYROLL_KERNEL_STATE.FINALISED],
         to: PAYROLL_KERNEL_STATE.PAID,
         checkpoint: "always",
         effects: async (ctx) => markPayrollPaidEffects(ctx),
@@ -930,8 +953,31 @@ export function registerCoreDocTypes(): void {
       },
       reject: { name: "reject", label: "Reject", from: [PAYROLL_STATUS.REVIEWED, PAYROLL_KERNEL_STATE.COMPUTED], to: PAYROLL_STATUS.REJECTED, requireReason: true },
       reopen: { name: "reopen", label: "Reopen", from: [PAYROLL_STATUS.REJECTED], to: PAYROLL_STATUS.DRAFT },
-      disburse: { name: "disburse", label: "Disburse", from: [PAYROLL_STATUS.APPROVED], to: PAYROLL_STATUS.DISBURSED, checkpoint: "always" },
-      post_to_gl: { name: "post_to_gl", label: "Post to GL", from: [PAYROLL_STATUS.DISBURSED], to: PAYROLL_STATUS.POSTED_TO_GL },
+      disburse: {
+        name: "disburse",
+        label: "Disburse",
+        from: [PAYROLL_STATUS.APPROVED],
+        to: PAYROLL_STATUS.DISBURSED,
+        checkpoint: "always",
+        effects: async (ctx) => {
+          if (ctx.doc.kernelMode || (await isKernelHrEnabled(ctx.tenantId, ctx.session))) {
+            throw new KernelError("INVALID_TRANSITION", "Use finalise then mark_paid on kernel payroll runs.", { subCode: "KERNEL_MODE_REQUIRED" });
+          }
+          return {};
+        },
+      },
+      post_to_gl: {
+        name: "post_to_gl",
+        label: "Post to GL",
+        from: [PAYROLL_STATUS.DISBURSED],
+        to: PAYROLL_STATUS.POSTED_TO_GL,
+        effects: async (ctx) => {
+          if (ctx.doc.kernelMode || (await isKernelHrEnabled(ctx.tenantId, ctx.session))) {
+            throw new KernelError("INVALID_TRANSITION", "Use finalise then mark_paid on kernel payroll runs.", { subCode: "KERNEL_MODE_REQUIRED" });
+          }
+          return {};
+        },
+      },
       cancel: {
         name: "cancel",
         label: "Cancel",
@@ -967,12 +1013,47 @@ export function registerCoreDocTypes(): void {
         label: "Advance Stage",
         from: ["Prospecting", "Discovery", "Requirement Gathering", "Solution Fit", "Proposal Sent", "Negotiation", "Approval"],
         to: "Proposal Sent",
-        effects: async (ctx) => ({
-          stage_entered_at: new Date(),
-          ...(ctx.payload?.toStage ? { stage: String(ctx.payload.toStage) } : {}),
-        }),
+        effects: async (ctx) => {
+          const openStages = [
+            "Prospecting",
+            "Discovery",
+            "Requirement Gathering",
+            "Solution Fit",
+            "Proposal Sent",
+            "Negotiation",
+            "Approval",
+          ];
+          const requested = ctx.payload?.toStage !== undefined ? String(ctx.payload.toStage) : undefined;
+          if (requested === "Closed Won" || requested === "Closed Lost") {
+            throw new KernelError("GUARD_FAILED", 'Use the "win" or "lose" action to close an opportunity.', { subCode: "USE_WIN_OR_LOSE_ACTION" });
+          }
+          if (requested !== undefined && !openStages.includes(requested)) {
+            throw new KernelError("GUARD_FAILED", `Invalid opportunity stage "${requested}".`, { subCode: "INVALID_STAGE" });
+          }
+          return {
+            stage_entered_at: new Date(),
+            ...(requested ? { stage: requested } : {}),
+          };
+        },
       },
-      win: { name: "win", label: "Mark Closed Won", from: ["Prospecting", "Discovery", "Requirement Gathering", "Solution Fit", "Proposal Sent", "Negotiation", "Approval"], to: "Closed Won", effects: async () => ({ probability: 100 }) },
+      win: {
+        name: "win",
+        label: "Mark Closed Won",
+        from: ["Prospecting", "Discovery", "Requirement Gathering", "Solution Fit", "Proposal Sent", "Negotiation", "Approval"],
+        to: "Closed Won",
+        effects: winCrmOpportunityEffects,
+        outboxEvent: {
+          eventKey: "crm.opportunity.won",
+          buildPayload: (ctx) => ({
+            version: 1,
+            documentId: String(ctx.doc._id),
+            documentNumber: ctx.doc.deal_name ? String(ctx.doc.deal_name) : String(ctx.doc._id),
+            status: ctx.toState,
+            previousStatus: ctx.previousState,
+            occurredAt: new Date().toISOString(),
+          }),
+        },
+      },
       lose: { name: "lose", label: "Mark Closed Lost", from: ["Prospecting", "Discovery", "Requirement Gathering", "Solution Fit", "Proposal Sent", "Negotiation", "Approval"], to: "Closed Lost", requireReason: true, effects: async (ctx) => ({ probability: 0, loss_reason: String(ctx.reason ?? "") }) },
       reopen: { name: "reopen", label: "Reopen Opportunity", from: ["Closed Lost"], to: "Negotiation" },
     },
@@ -1047,7 +1128,7 @@ export function registerCoreDocTypes(): void {
     getDocNumber: (d) => (d.contract_number ? String(d.contract_number) : undefined),
     transitions: {
       submit_signature: { name: "submit_signature", label: "Send for Signature", from: ["Draft"], to: "Pending Signature" },
-      activate: { name: "activate", label: "Activate Contract", from: ["Draft", "Pending Signature"], to: "Active" },
+      activate: { name: "activate", label: "Activate Contract", from: ["Pending Signature"], to: "Active" },
       mark_renewal_due: { name: "mark_renewal_due", label: "Mark Renewal Due", from: ["Active"], to: "Renewal Due" },
       renew: { name: "renew", label: "Renew Contract", from: ["Active", "Renewal Due", "Expiring"], to: "Renewed" },
       expire: { name: "expire", label: "Expire", from: ["Active", "Renewal Due", "Expiring"], to: "Expired" },

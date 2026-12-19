@@ -149,6 +149,7 @@ export const WORKFLOW_BUSINESS_EVENT_KEYS = [
   "crm.opportunity.field_changed",
   "crm.opportunity.stage_changed",
   "crm.opportunity.no_activity",
+  "crm.opportunity.won",
   "crm.account.record_created",
   "crm.account.field_changed",
   "crm.quote.record_created",

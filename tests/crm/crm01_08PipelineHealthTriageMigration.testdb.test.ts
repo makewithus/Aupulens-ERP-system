@@ -337,6 +337,9 @@ describe.skipIf(!run)("Stage 7 CRM-01..08: Party 360, GT-CRM-1 Health, Inbound T
       createdBy: new mongoose.Types.ObjectId(adminId),
     });
 
+    await transition({ tenantId: T, docType: "crm.contract", docId: String(contract._id), action: "submit_signature", idempotencyKey: "crm-ctr-sig", actor });
+    await transition({ tenantId: T, docType: "crm.contract", docId: String(contract._id), action: "activate", idempotencyKey: "crm-ctr-act", actor });
+
     const actRes = await postActivateSub(
       new NextRequest(`http://localhost/api/v2/crm/contracts/${contract._id}/activate-subscription`, { method: "POST" }),
       { params: Promise.resolve({ id: String(contract._id) }) },
