@@ -263,7 +263,7 @@ export function KernelSalesPanel({
               <TrendingUp className="h-3.5 w-3.5" /> Live Order Margin ({margin.orderNumber})
             </span>
             <span>
-              Rev {formatInrMinor(margin.revenueMinor)} · COGS {formatInrMinor(margin.cogsMinor)} · Margin{" "}
+              Invoiced {formatInrMinor(margin.revenueMinor)} · COGS {formatInrMinor(margin.cogsMinor)} · Margin{" "}
               <strong className="text-foreground">
                 {formatInrMinor(margin.marginMinor)} ({margin.marginPct}%)
               </strong>
@@ -276,7 +276,7 @@ export function KernelSalesPanel({
                   <tr className="border-b border-border/30 text-left font-mono text-[10px] uppercase text-muted-foreground">
                     <th className="py-1.5 pr-3">Item</th>
                     <th className="py-1.5 pr-3">Ord / Del / Inv</th>
-                    <th className="py-1.5 pr-3 text-right">Revenue</th>
+                    <th className="py-1.5 pr-3 text-right">Invoiced</th>
                     <th className="py-1.5 pr-3 text-right">COGS</th>
                     <th className="py-1.5 text-right">Margin</th>
                   </tr>
