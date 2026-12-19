@@ -27,6 +27,10 @@ export const POST = withApiRoute({ roles: FINANCE_ROLES }, async (req, ctx) => {
       const updated = await assessTaxCase(ctx.tenantId, String(body?.caseId ?? ""), {
         probableTaxMinor: Number(body?.probableTaxMinor ?? 0),
         probablePenaltyMinor: body?.probablePenaltyMinor !== undefined ? Number(body.probablePenaltyMinor) : undefined,
+        provisionExpenseAccountId: typeof body?.provisionExpenseAccountId === "string" ? body.provisionExpenseAccountId : undefined,
+        provisionAccountId: typeof body?.provisionAccountId === "string" ? body.provisionAccountId : undefined,
+        date: body?.date ? new Date(body.date) : undefined,
+        userId: ctx.userId,
       });
       return NextResponse.json({ taxCase: updated });
     }

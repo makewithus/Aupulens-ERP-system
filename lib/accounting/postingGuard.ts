@@ -98,8 +98,8 @@ export interface GuardFacts {
 
 export interface RuleViolation {
   rule: HardRule | SoftRule;
-  /** A named refusal inside a rule, e.g. ROUNDING_OVER_CAP (H-03) or CASH_BELOW_ZERO (H-09 / GT-I-03). */
-  code?: "ROUNDING_OVER_CAP" | "CASH_BELOW_ZERO";
+  /** A named refusal inside a rule, e.g. ROUNDING_OVER_CAP (H-03), CASH_BELOW_ZERO (H-09 / GT-I-03), or I_24_NO_PL_POSTING (I-24). */
+  code?: "ROUNDING_OVER_CAP" | "CASH_BELOW_ZERO" | "I_24_NO_PL_POSTING";
   line: number | null; // 1-based
   accountId?: string;
   message: string;
@@ -180,6 +180,25 @@ export function acknowledgeFlag(
 
 const dimsKey = (d?: Record<string, string>) =>
   JSON.stringify(Object.entries(d ?? {}).filter(([, v]) => v).sort(([a], [b]) => a.localeCompare(b)));
+
+export const DIM_ALIAS_TO_LINE_KEY: Record<string, string> = {
+  branch: "branchId",
+  branchId: "branchId",
+  department: "departmentId",
+  departmentId: "departmentId",
+  costCentre: "costCenterId",
+  costCenterId: "costCenterId",
+  project: "projectId",
+  projectId: "projectId",
+  warehouse: "warehouseId",
+  warehouseId: "warehouseId",
+  location: "locationId",
+  locationId: "locationId",
+  segment: "segment",
+};
+
+const normalizePolicyDims = (dims?: string[]) =>
+  dims?.map((d) => DIM_ALIAS_TO_LINE_KEY[d] ?? d).filter(Boolean);
 
 export function evaluateJournal(draft: JournalDraft, facts: GuardFacts): GuardResult {
   const hard: RuleViolation[] = [];
@@ -265,6 +284,18 @@ export function evaluateJournal(draft: JournalDraft, facts: GuardFacts): GuardRe
       return;
     }
     const cls = getAccountClass(account.accountClass);
+
+    // I-24 (§67.18.1): tax demand/pre-deposit/DRC-03 entries never hit P&L accounts.
+    if (draft.origin === "tax" && (cls.element === "EXPENSE" || cls.element === "INCOME")) {
+      hard.push({
+        rule: "H-05",
+        code: "I_24_NO_PL_POSTING",
+        line: at(i),
+        accountId: account.id,
+        message: `Guard I-24: tax demand entry cannot post to ${cls.element.toLowerCase()} account ${account.name}.`,
+        fix: "Post pre-deposits to a deposit asset account or DRC-03 to a provision/liability account.",
+      });
+    }
 
     // H-05 (§67.10 D4): the GRNI account takes only inventory receipts and purchase bills, whatever its class allows.
     // shortcut: the side (receipt credits, bill debits) is not checked; receipt reversals and bill credit notes
@@ -501,8 +532,8 @@ export async function loadGuardFacts(draft: JournalDraft, ctx: GuardContext): Pr
         isPosting: a.isPosting !== false && a.accountClass !== "group",
         overdraftLimitMinor: a.overdraftLimitMinor ?? 0,
         balanceMinor: balanceById.get(String(a._id)) ?? 0,
-        ...(a.dimensionPolicy?.required?.length ? { requiredDimensions: a.dimensionPolicy.required } : {}),
-        ...(a.dimensionPolicy?.blocked?.length ? { blockedDimensions: a.dimensionPolicy.blocked } : {}),
+        ...(a.dimensionPolicy?.required?.length ? { requiredDimensions: normalizePolicyDims(a.dimensionPolicy.required) } : {}),
+        ...(a.dimensionPolicy?.blocked?.length ? { blockedDimensions: normalizePolicyDims(a.dimensionPolicy.blocked) } : {}),
       },
     ]),
   );

@@ -4,7 +4,15 @@ import Account from "@/models/finance/Account";
 import { createPostedJournalEntry } from "@/lib/accounting/posting";
 import { runFinancialTransaction } from "@/lib/accounting/financialTransaction";
 import { appendAudit } from "@/lib/audit/chain";
+import { getAccountClass, isAccountClassId } from "@/lib/accounting/classes/registry";
 import { VOUCHER_TYPE } from "@/lib/constants/statuses";
+
+function resolveAccountElement(acct: { accountClass?: string; element?: string }): string | undefined {
+  if (acct.accountClass && isAccountClassId(acct.accountClass)) {
+    return getAccountClass(acct.accountClass).element;
+  }
+  return acct.element;
+}
 
 /**
  * §67.18.1 (GT-TAX-01 / Guard I-24):
@@ -57,36 +65,69 @@ export async function createTaxCase(
 export async function assessTaxCase(
   tenantId: string,
   caseId: string,
-  input: { probableTaxMinor: number; probablePenaltyMinor?: number },
+  input: {
+    probableTaxMinor: number;
+    probablePenaltyMinor?: number;
+    provisionExpenseAccountId?: string;
+    provisionAccountId?: string;
+    date?: Date;
+    userId?: string;
+  },
 ): Promise<ITaxCase> {
-  const existing = await TaxCase.findOne({ _id: caseId, tenantId }).lean<ITaxCase | null>();
-  if (!existing) throw new TaxCaseError(404, "TAX_CASE_NOT_FOUND", "Tax case not found.");
-  if (input.probableTaxMinor < 0 || input.probableTaxMinor > existing.taxMinor) {
-    throw new TaxCaseError(400, "INVALID_PROBABLE_AMOUNT", "Probable tax must sit between 0 and total demand tax.");
-  }
+  return runFinancialTransaction(async (tx) => {
+    const existing = await TaxCase.findOne({ _id: caseId, tenantId }).session(tx.session);
+    if (!existing) throw new TaxCaseError(404, "TAX_CASE_NOT_FOUND", "Tax case not found.");
+    if (input.probableTaxMinor < 0 || input.probableTaxMinor > existing.taxMinor) {
+      throw new TaxCaseError(400, "INVALID_PROBABLE_AMOUNT", "Probable tax must sit between 0 and total demand tax.");
+    }
 
-  const ratio = existing.taxMinor > 0 ? input.probableTaxMinor / existing.taxMinor : 0;
-  const probableInterestMinor = Math.round(existing.interestMinor * ratio);
-  const probablePenaltyMinor = input.probablePenaltyMinor ?? 0;
+    const ratio = existing.taxMinor > 0 ? input.probableTaxMinor / existing.taxMinor : 0;
+    const probableInterestMinor = Math.round(existing.interestMinor * ratio);
+    const probablePenaltyMinor = input.probablePenaltyMinor ?? 0;
 
-  const possibleTax = existing.taxMinor - input.probableTaxMinor;
-  const possibleInterest = existing.interestMinor - probableInterestMinor;
-  const possiblePenalty = existing.penaltyMinor - probablePenaltyMinor;
-  const contingentMinor = Math.max(0, possibleTax + possibleInterest + possiblePenalty);
+    const possibleTax = existing.taxMinor - input.probableTaxMinor;
+    const possibleInterest = existing.interestMinor - probableInterestMinor;
+    const possiblePenalty = existing.penaltyMinor - probablePenaltyMinor;
+    const contingentMinor = Math.max(0, possibleTax + possibleInterest + possiblePenalty);
 
-  const updated = await TaxCase.findOneAndUpdate(
-    { _id: caseId, tenantId },
-    {
-      $set: {
-        probableTaxMinor: input.probableTaxMinor,
-        probableInterestMinor,
-        probablePenaltyMinor,
-        contingentMinor,
-      },
-    },
-    { new: true },
-  ).lean<ITaxCase>();
-  return updated!;
+    const prevProbableTotal =
+      (existing.probableTaxMinor ?? 0) + (existing.probableInterestMinor ?? 0) + (existing.probablePenaltyMinor ?? 0);
+    const nextProbableTotal = input.probableTaxMinor + probableInterestMinor + probablePenaltyMinor;
+    const deltaMinor = nextProbableTotal - prevProbableTotal;
+
+    existing.probableTaxMinor = input.probableTaxMinor;
+    existing.probableInterestMinor = probableInterestMinor;
+    existing.probablePenaltyMinor = probablePenaltyMinor;
+    existing.contingentMinor = contingentMinor;
+
+    // Ind AS 37 / AS 29: post incremental probable provision when provision accounts are supplied.
+    if (input.provisionExpenseAccountId && input.provisionAccountId && deltaMinor > 0) {
+      const amtRupees = deltaMinor / 100;
+      const je = await createPostedJournalEntry(
+        {
+          tenantId,
+          origin: "period_close",
+          voucherType: VOUCHER_TYPE.JOURNAL,
+          header: {
+            journalType: "general",
+            date: input.date ?? new Date(),
+            ref: `${existing.caseNumber}-PROV`,
+          },
+          lineIds: [
+            { accountId: input.provisionExpenseAccountId, debit: amtRupees, credit: 0, label: `${existing.caseNumber} Ind AS 37 provision` },
+            { accountId: input.provisionAccountId, debit: 0, credit: amtRupees, label: `Provision for ${existing.caseNumber}` },
+          ],
+          createdBy: input.userId || existing.createdBy,
+        },
+        tx,
+        { emitEvent: false },
+      );
+      existing.journalIds.push(je._id as mongoose.Types.ObjectId);
+    }
+
+    await existing.save({ session: tx.session });
+    return existing.toObject();
+  });
 }
 
 /**
@@ -108,6 +149,9 @@ export async function postTaxDemandPayment(
     throw new TaxCaseError(422, "I_24_TAX_CASE_REQUIRED", "Guard I-24: tax demand payments must link to an active Tax Case.");
   }
 
+  if (!Number.isSafeInteger(input.amountMinor) || input.amountMinor <= 0) {
+    throw new TaxCaseError(400, "INVALID_AMOUNT", "Tax demand payment amount must be a positive integer in paise.");
+  }
   return runFinancialTransaction(async (tx) => {
     const taxCase = await TaxCase.findOne({ _id: input.taxCaseId, tenantId }).session(tx.session);
     if (!taxCase) throw new TaxCaseError(404, "TAX_CASE_NOT_FOUND", "Linked tax case does not exist.");
@@ -120,11 +164,19 @@ export async function postTaxDemandPayment(
       .session(tx.session)
       .lean<{ accountClass?: string; element?: string; name?: string } | null>();
     if (!targetAcct) throw new TaxCaseError(404, "ACCOUNT_NOT_FOUND", "Target account not found.");
-    if (targetAcct.element === "EXPENSE") {
+    const element = resolveAccountElement(targetAcct);
+    if (element === "EXPENSE") {
       throw new TaxCaseError(
         422,
         "I_24_NO_EXPENSE_POSTING",
         "Guard I-24: pre-deposit or DRC-03 payment for an open tax case cannot post to an expense account.",
+      );
+    }
+    if (element === "INCOME") {
+      throw new TaxCaseError(
+        422,
+        "I_24_NO_INCOME_POSTING",
+        "Guard I-24: pre-deposit or DRC-03 payment for an open tax case cannot post to an income account.",
       );
     }
     if (input.kind === "pre_deposit" && targetAcct.accountClass !== "deposit") {
@@ -193,6 +245,8 @@ export async function resolveTaxCaseOutcome(
 
     let journalId: string | null = null;
     if (taxCase.preDepositMinor > 0) {
+      const targetExists = await Account.exists({ _id: input.targetAccountId, tenantId }).session(tx.session);
+      if (!targetExists) throw new TaxCaseError(404, "ACCOUNT_NOT_FOUND", "Target account not found.");
       const amtRupees = taxCase.preDepositMinor / 100;
       const je = await createPostedJournalEntry(
         {

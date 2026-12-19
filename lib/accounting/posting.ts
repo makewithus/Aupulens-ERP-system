@@ -22,6 +22,7 @@ import { safeEmitEvent } from "@/lib/aiRuntime/runtime/safeEmit";
 import { appendAudit } from "@/lib/audit/chain";
 import {
   acknowledgeFlag,
+  DIM_ALIAS_TO_LINE_KEY,
   evaluateJournal,
   guardJournal,
   loadGuardFacts,
@@ -230,22 +231,6 @@ export function sanitizeLineIds(lines: any[] = []) {
       return hasAccount || hasPartner || hasLabel || hasDebit || hasCredit;
     });
 }
-
-const DIM_ALIAS_TO_LINE_KEY: Record<string, string> = {
-  branch: "branchId",
-  branchId: "branchId",
-  department: "departmentId",
-  departmentId: "departmentId",
-  costCentre: "costCenterId",
-  costCenterId: "costCenterId",
-  project: "projectId",
-  projectId: "projectId",
-  warehouse: "warehouseId",
-  warehouseId: "warehouseId",
-  location: "locationId",
-  locationId: "locationId",
-  segment: "segment",
-};
 
 export function normalizeLineDimensions(raw: unknown): Record<string, string> | undefined {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
