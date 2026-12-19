@@ -15,6 +15,7 @@ import {
   verifyAdminSessionTokenEdge,
 } from "@/lib/platform/auth/adminSessionEdge";
 import { getTenantFromHost } from "@/lib/tenant/host";
+import { financeRouteAccess } from "@/lib/middleware/financeAccess";
 import {
   isMigrationWorkerPath,
   isValidMigrationWorkerSecret,
@@ -347,12 +348,12 @@ export default auth(async (req) => {
     if (!user) {
       return handleUnauthorized(isApiRoute, "/auth");
     }
-    if (
-      user.role !== "finance" &&
-      user.role !== "admin" &&
-      user.role !== "master-admin"
-    ) {
+    const financeAccess = financeRouteAccess(user.role as string, req.method);
+    if (financeAccess === "deny") {
       return handleForbidden(isApiRoute, user.role as string);
+    }
+    if (financeAccess === "read_only") {
+      return NextResponse.json({ error: "Auditors have read-only access", code: "READ_ONLY_ROLE" }, { status: 403 });
     }
   }
 
