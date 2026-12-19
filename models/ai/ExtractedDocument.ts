@@ -32,6 +32,8 @@ export interface IExtractedDocument extends mongoose.Document {
   /** SHA-256 of the uploaded file's bytes, hashed at upload time (docs/ai/BRIEF-02-BATCH-A.md
    *  AI-01 step 1) — the only point the raw bytes exist, since this document never stores them. */
   fileHash?: string;
+  /** AIG-08: the text looked like instructions to the model; nothing is drafted from it automatically. */
+  promptInjectionFlagged?: boolean;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -53,6 +55,7 @@ const ExtractedDocumentSchema = new Schema<IExtractedDocument>(
     rejectedReason: { type: String },
     createdBy: { type: Schema.Types.ObjectId, ref: "User", required: true },
     fileHash: { type: String },
+    promptInjectionFlagged: { type: Boolean },
   },
   { timestamps: true },
 );

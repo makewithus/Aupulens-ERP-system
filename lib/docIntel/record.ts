@@ -10,7 +10,8 @@ import ExtractedDocument from "@/models/ai/ExtractedDocument";
 import Customer from "@/models/sales/Customer";
 import Product from "@/models/inventory/Product";
 import { llm, type LlmPart } from "@/lib/llm";
-import { wrapUntrustedDocumentContent } from "@/lib/security/promptInjection";
+import { detectPromptInjectionAttempt, wrapUntrustedDocumentContent } from "@/lib/security/promptInjection";
+import { appendAudit } from "@/lib/audit/chain";
 import { propose, raiseAttention, type Subject } from "@/lib/agents/proposals";
 import { escapeRegex } from "@/lib/utils/regex";
 import { DOC_INTEL_STATUS } from "./extractionSchemas";
@@ -84,6 +85,7 @@ export interface RecordOutcome {
   extraction: DocKindExtraction;
   proposalId?: string;
   attentionItemId?: string;
+  promptInjectionFlagged?: boolean;
 }
 
 /** Store the extraction and raise the kind's proposal or inbox item. */
@@ -128,12 +130,32 @@ export async function recordDocument(input: {
   tenantId: string; userId: string; fileName: string; fileHash?: string; content: ExtractedContent; declared?: DocKind;
 }): Promise<RecordOutcome> {
   const extraction = await extractDocKind(input.tenantId, input.content, input.declared);
+  // AIG-08: the same text the model saw; a document carrying instructions never drafts anything on its own.
+  const injection = input.content.kind === "image" ? null : detectPromptInjectionAttempt(input.content.text.slice(0, 12000));
+  const flagged = Boolean(injection?.suspicious);
   const doc = await ExtractedDocument.create({
     tenantId: input.tenantId, docType: extraction.docKind, fileName: input.fileName, status: DOC_INTEL_STATUS.EXTRACTED,
     extraction: extraction as unknown as Record<string, unknown>, aiConfidence: extraction.confidence,
     createdBy: new mongoose.Types.ObjectId(input.userId), ...(input.fileHash ? { fileHash: input.fileHash } : {}),
+    ...(flagged ? { promptInjectionFlagged: true } : {}),
   });
   const documentId = String(doc._id);
+  if (flagged) {
+    await appendAudit({
+      tenantId: input.tenantId, objectType: "extracted_document", objectId: doc._id, action: "prompt_injection_flagged",
+      actor: { kind: "agent", id: DOC_INTEL_AGENT }, reason: "Document text contains instruction-like content (AIG-08)",
+      after: { patterns: injection!.matchedPatterns.length },
+    });
+    const spec = DOC_KINDS[extraction.docKind];
+    const item = await raiseAttention({
+      tenantId: input.tenantId, agentId: spec.agentId, kind: "exception", dedupeKey: `docintel:${documentId}`,
+      title: `Review ${spec.label} ${input.fileName}`.trim(),
+      why: "The document contains text that looks like instructions to the AI; nothing was drafted from it. Check it by hand.",
+      subject: { type: "document.extracted", id: documentId, label: input.fileName },
+      evidence: [{ label: `Extracted ${spec.label}`, ref: `/api/document-intelligence/${documentId}` }],
+    });
+    return { documentId, docKind: extraction.docKind, extraction, attentionItemId: String(item?._id), promptInjectionFlagged: true };
+  }
   const raised = await proposeFromExtraction({ tenantId: input.tenantId, documentId, extraction, requestedBy: input.userId });
   return { documentId, docKind: extraction.docKind, extraction, ...raised };
 }

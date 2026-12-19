@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import connectDB from "@/lib/db";
 import AiToolCall, { AI_TOOL_CALL_STATUS } from "@/models/ai/AiToolCall";
+import { findForbiddenToolArg, validateAgentToolCall } from "@/lib/security/promptInjection";
 import {
   AI_AUTONOMY_LEVEL_ORDER,
   AI_AUTONOMY_LEVEL,
@@ -55,6 +56,8 @@ export interface ToolCallContext {
   runId: string;
   requestedAutonomy: AiAutonomyLevel;
   userId?: string;
+  /** Registry agent making the call (AIG-08): the tool must be on that agent's allowlist. */
+  agentId?: string;
 }
 
 export interface ToolCallRecord {
@@ -255,6 +258,24 @@ export async function callTool<TResult = unknown>(
   // The run's tenant is the only tenant. A tool never runs without one, or with arguments naming another.
   if (!ctx.tenantId || (args.tenantId !== undefined && args.tenantId !== ctx.tenantId)) {
     throw new ToolPermissionDeniedError(tool.name, "tenant mismatch");
+  }
+
+  // AIG-08: injected control keys never reach a handler; an agent may call only its allowlisted tools.
+  const forbiddenKey = findForbiddenToolArg(args);
+  if (forbiddenKey) {
+    throw new ToolPermissionDeniedError(tool.name, `INJECTED_ARGUMENT_BLOCKED (${forbiddenKey})`);
+  }
+  if (ctx.agentId) {
+    // shortcut: workflow runs (AI-xx) carry no agentId yet, so only agent-tagged calls hit the allowlist; set it in the executor once allowlists name canonical tools.
+    const check = await validateAgentToolCall({
+      agentId: ctx.agentId,
+      toolName: invokedTool,
+      toolAliases: [canonicalTool],
+      tenantId: ctx.tenantId,
+      args,
+      recordAuditOnBlock: true,
+    });
+    if (!check.allowed) throw new ToolPermissionDeniedError(tool.name, `${check.code}: ${check.reason}`);
   }
 
   if (autonomyRank(ctx.requestedAutonomy) > autonomyRank(tool.maxAutonomyLevel)) {

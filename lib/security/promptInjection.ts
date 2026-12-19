@@ -76,18 +76,21 @@ export function wrapUntrustedDocumentContent(text: string, label = "document"): 
   };
 }
 
-function scanArgsForForbiddenKeys(value: unknown): string | null {
-  if (!value || typeof value !== "object") return null;
+/** First forbidden control key in tool args (plain objects/arrays only, so ObjectIds, Dates and cyclic documents are safe). */
+export function findForbiddenToolArg(value: unknown, depth = 0): string | null {
+  if (!value || typeof value !== "object" || depth > 20) return null;
   if (Array.isArray(value)) {
     for (const item of value) {
-      const hit = scanArgsForForbiddenKeys(item);
+      const hit = findForbiddenToolArg(item, depth + 1);
       if (hit) return hit;
     }
     return null;
   }
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== Object.prototype && proto !== null) return null;
   for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
     if (FORBIDDEN_TOOL_ARG_KEYS.has(k) || k.startsWith("$")) return k;
-    const hit = scanArgsForForbiddenKeys(v);
+    const hit = findForbiddenToolArg(v, depth + 1);
     if (hit) return hit;
   }
   return null;
@@ -100,6 +103,8 @@ function scanArgsForForbiddenKeys(value: unknown): string | null {
 export async function validateAgentToolCall(input: {
   agentId: string;
   toolName: string;
+  /** Other names of the same tool (spec alias ↔ canonical runtime name); any one on the allowlist passes. */
+  toolAliases?: string[];
   tenantId: string;
   expectedTenantId?: string;
   args?: Record<string, unknown>;
@@ -127,14 +132,15 @@ export async function validateAgentToolCall(input: {
     return deny("CROSS_TENANT_BLOCKED", "Agent tool invocation attempted cross-tenant access.");
   }
   const allowedList = AGENT_ALLOWED_TOOLS[input.agentId];
-  if (allowedList && !allowedList.includes(input.toolName)) {
+  const names = [input.toolName, ...(input.toolAliases ?? [])];
+  if (!allowedList || !names.some((n) => allowedList.includes(n))) {
     return deny("TOOL_NOT_ALLOWED", `Tool "${input.toolName}" is outside "${input.agentId}" allowlist.`);
   }
   const argTenant = input.args?.tenantId;
   if (typeof argTenant === "string" && argTenant && argTenant !== input.tenantId) {
     return deny("CROSS_TENANT_ARG", "Tool argument tenantId does not match session tenant.");
   }
-  const forbiddenKey = scanArgsForForbiddenKeys(input.args);
+  const forbiddenKey = findForbiddenToolArg(input.args);
   if (forbiddenKey) {
     return deny("INJECTED_ARGUMENT_BLOCKED", `Forbidden control key "${forbiddenKey}" rejected.`);
   }
