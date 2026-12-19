@@ -15,6 +15,7 @@
  */
 import mongoose from "mongoose";
 import Budget from "@/models/finance/Budget";
+import { StatementLayout, type IStatementLayout } from "@/models/finance/StatementLayout";
 import JournalEntry from "@/models/finance/JournalEntry";
 import LedgerBalance from "@/models/finance/LedgerBalance";
 import JournalLine from "@/models/finance/JournalLine";
@@ -326,8 +327,51 @@ function effectivePlLayer(p: Placement): PlLayer {
   return p.element === "INCOME" ? "REVENUE" : "OPEX";
 }
 
+/** Safe arithmetic evaluator for custom StatementLayout formula rows (zero eval). */
+function evalLayoutFormula(formula: string, valuesById: Map<string, number>): number {
+  const tokens = formula.match(/\d+(?:\.\d+)?|[a-zA-Z_][a-zA-Z0-9_.]*|[+\-*/()]/g);
+  if (!tokens?.length) return 0;
+  let pos = 0;
+  const parseExpr = (): number => {
+    let left = parseTerm();
+    while (tokens[pos] === "+" || tokens[pos] === "-") {
+      const op = tokens[pos++];
+      const right = parseTerm();
+      left = op === "+" ? left + right : left - right;
+    }
+    return left;
+  };
+  const parseTerm = (): number => {
+    let left = parseFactor();
+    while (tokens[pos] === "*" || tokens[pos] === "/") {
+      const op = tokens[pos++];
+      const right = parseFactor();
+      left = op === "*" ? left * right : right === 0 ? 0 : left / right;
+    }
+    return left;
+  };
+  const parseFactor = (): number => {
+    const tok = tokens[pos++];
+    if (!tok) return 0;
+    if (tok === "(") {
+      const v = parseExpr();
+      if (tokens[pos] === ")") pos++;
+      return v;
+    }
+    if (tok === "-") return -parseFactor();
+    if (/^\d/.test(tok)) return Number(tok);
+    return valuesById.get(tok) ?? 0;
+  };
+  const out = parseExpr();
+  return Number.isFinite(out) ? out : 0;
+}
+
 /** §67.11.5 / §62.1.8 (AT-34): Management P&L layered into Revenue -> COGS -> Gross profit -> OPEX -> EBITDA -> D&A -> EBIT -> PBT -> Net profit. */
-function buildManagementPL(placements: Placement[], data: ColumnData[]): BuildResult {
+function buildManagementPL(
+  placements: Placement[],
+  data: ColumnData[],
+  layout?: Pick<IStatementLayout, "lines"> | null,
+): BuildResult {
   const n = data.length;
   const period = (p: Placement): Vals => data.map((d) => (d.get(p.accountId) ?? ZERO).periodMinor);
   const pl = placements.filter(isPL);
@@ -381,6 +425,25 @@ function buildManagementPL(placements: Placement[], data: ColumnData[]): BuildRe
     ...oci.accounts,
     { id: "pl.total_comprehensive_income", label: "Total comprehensive income for the period", level: 0, kind: "total", formula: "pl.profit_for_the_period + pl.other_comprehensive_income", values: tci },
   ];
+  if (layout?.lines?.length) {
+    // §62.1.8–9: apply saved management layout renames and formula rows without altering statutory ties or drill accountIds.
+    for (const l of layout.lines) {
+      if (l.formula) {
+        const vals = Array.from({ length: n }, (_, i) => {
+          const map = new Map(rows.map((r) => [r.id, r.values[i]]));
+          return Math.round(evalLayoutFormula(l.formula!, map) * 100);
+        });
+        rows.push({ id: l.id, label: l.label, level: 0, kind: "line", formula: l.formula, values: vals });
+      } else if (l.locked) {
+        if (l.accountIds?.length === 1) {
+          const row = rows.find((r) => r.accountId === l.accountIds![0]);
+          if (row) row.label = l.label;
+        }
+        const byId = rows.find((r) => r.id === l.id);
+        if (byId) byId.label = l.label;
+      }
+    }
+  }
   return { rows, validations: unmappedValidation(placements, data) };
 }
 
@@ -728,6 +791,7 @@ function buildManagementCF(placements: Placement[], data: ColumnData[], columnId
   const financingRows = [
     ...stream("cf.mgmt.financing.debt", "Loans and lease financing", financingBs.filter((p) => p.element === "LIABILITY"), 1),
     ...stream("cf.mgmt.financing.equity", "Capital, drawings and dividends", financingBs.filter((p) => p.element === "EQUITY"), 1),
+    ...stream("cf.mgmt.financing.assets", "Intercompany and other financing assets", financingBs.filter((p) => p.element === "ASSET"), 1),
     ...stream("cf.mgmt.financing.cost", "Finance costs paid", financeCostPl, 1),
   ];
   const financingTotal = sum(financingRows.map((r) => r.values), n);
@@ -948,11 +1012,11 @@ export function buildRows(
   placements: Placement[],
   data: ColumnData[],
   ids: string[],
-  options?: { view?: StatementView },
+  options?: { view?: StatementView; layout?: Pick<IStatementLayout, "lines"> | null },
 ): BuildResult {
   const mgmt = options?.view === "management";
   const built = type === "pl"
-    ? (mgmt ? buildManagementPL(placements, data) : buildPL(placements, data))
+    ? (mgmt ? buildManagementPL(placements, data, options?.layout) : buildPL(placements, data))
     : type === "bs"
       ? (mgmt ? buildManagementBS(placements, data, ids) : buildBS(placements, data, ids))
       : type === "cf"
@@ -1047,7 +1111,11 @@ export async function buildStatement(req: StatementRequest): Promise<Statement> 
   const data = dataCols.map((d) => d.data);
   const placements = placementsWithUnknown(placementMap, data);
   const ids = dataCols.map((d) => d.col.id);
-  const built = buildRows(req.type, placements, data, ids, { view });
+  const customLayout =
+    req.type === "pl" && view === "management"
+      ? await StatementLayout.findOne({ tenantId, statementType: "pl", view: "management" }).select("lines").lean<Pick<IStatementLayout, "lines"> | null>()
+      : null;
+  const built = buildRows(req.type, placements, data, ids, { view, layout: customLayout });
   // A budget column is not a ledger column: its balance checks would only repeat the budget's own gaps.
   const validations = built.validations.filter((v) => !v.columnId || dataCols.find((d) => d.col.id === v.columnId)?.col.basis === "ledger");
 

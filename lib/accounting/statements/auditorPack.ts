@@ -54,6 +54,7 @@ export interface AuditorStatutoryPack {
     ok: boolean;
     headSeq: number;
     checked: number;
+    checkedMode: "tail" | "full";
   };
 }
 
@@ -71,7 +72,8 @@ export async function buildAuditorStatutoryPack(tenantId: string, runId: string)
     AuditorNote.find({ tenantId, runId: run._id }).sort({ createdAt: -1 }).lean<Array<Record<string, any>>>(),
     controlAccountIds.length > 0 ? loadOpenItems(tenantId, controlAccountIds, run.period.to) : Promise.resolve([]),
     checkLedgerInvariants(tenantId),
-    verifyAuditChain(tenantId),
+    // Verify the recent tail in O(1) on download; daily audit-chain-verify job runs full verification.
+    verifyAuditChain(tenantId, { tail: 200 }),
   ]);
 
   return {
@@ -117,6 +119,7 @@ export async function buildAuditorStatutoryPack(tenantId: string, runId: string)
       ok: auditChain.ok,
       headSeq: auditChain.headSeq,
       checked: auditChain.checked,
+      checkedMode: "tail",
     },
   };
 }
@@ -143,7 +146,7 @@ export async function renderAuditorPackXlsx(pack: AuditorStatutoryPack): Promise
     { k: "Values Hash", v: pack.run.valuesHash },
     { k: "Finalized By", v: pack.run.finalizedBy ?? "Pending" },
     { k: "Ledger Invariants", v: pack.invariants.ok ? "PASS (INV-1..3)" : "FAIL" },
-    { k: "Audit Hash Chain", v: pack.auditChain.ok ? `VALID (seq 1..${pack.auditChain.headSeq})` : "BROKEN" },
+    { k: "Audit Hash Chain", v: pack.auditChain.ok ? `VALID (tail ${pack.auditChain.checked}, head seq ${pack.auditChain.headSeq})` : "BROKEN" },
     { k: "Open Party Items", v: pack.openControlItemsCount },
   ]);
 

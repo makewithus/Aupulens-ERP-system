@@ -52,8 +52,8 @@ export async function buildAdaptiveManagementLayout(
     stat.rows.find((r) => r.id === "pl.profit_for_the_period")?.cells?.[0]?.amountMinor ?? 0;
 
   const [accounts, balances] = await Promise.all([
-    Account.find({ tenantId, isActive: { $ne: false }, accountClass: { $ne: "group" } })
-      .select("_id code accountCode name accountName accountClass element plLayer subtype")
+    Account.find({ tenantId, accountClass: { $ne: "group" } })
+      .select("_id code accountCode name accountName accountClass element plLayer subtype isActive")
       .lean<Array<Record<string, any>>>(),
     getAccountBalances(tenantId, {
       from,
@@ -65,20 +65,38 @@ export async function buildAdaptiveManagementLayout(
   ]);
 
   const netByAcct = new Map(balances.accounts.map((b) => [b.id, b.periodNetMinor]));
-  const plAccounts = accounts.filter((a) => a.element === "INCOME" || a.element === "EXPENSE");
+  const plAccounts = accounts.filter(
+    (a) =>
+      (a.element === "INCOME" || a.element === "EXPENSE") &&
+      (a.isActive !== false || (netByAcct.get(String(a._id)) ?? 0) !== 0),
+  );
+  const acctById = new Map(plAccounts.map((a) => [String(a._id), a]));
 
-  // Preserve locked user customizations & account ownership so refreshes never overwrite manual edits
-  const lockedLines = (existing?.lines ?? []).filter((l) => l.locked);
+  const resolveAccountLayer = (a: Record<string, any>): PlLayer =>
+    (a.plLayer as PlLayer) ||
+    (a.accountClass ? resolvePlLayer(a.accountClass, a.subtype) : null) ||
+    (a.element === "INCOME" ? "REVENUE" : "OPEX");
+
+  // Preserve locked user customizations & account ownership, recomputing live amounts from netByAcct.
+  const lockedLines: ILayoutLine[] = (existing?.lines ?? [])
+    .filter((l) => l.locked)
+    .map((l) => {
+      if (l.formula || !l.accountIds?.length) return { ...l };
+      const refreshedMinor = l.accountIds.reduce((s, id) => {
+        const a = acctById.get(id);
+        const raw = netByAcct.get(id) ?? 0;
+        const sign = a ? LAYER_META[resolveAccountLayer(a)].sign : 1;
+        return s + (sign === -1 ? -raw : raw);
+      }, 0);
+      return { ...l, amountMinor: refreshedMinor };
+    });
   const lockedAcctIds = new Set(lockedLines.flatMap((l) => l.accountIds ?? []));
 
   const byLayer = new Map<PlLayer, Array<{ id: string; label: string; minor: number }>>();
   for (const a of plAccounts) {
     const id = String(a._id);
     if (lockedAcctIds.has(id)) continue;
-    const layer: PlLayer =
-      (a.plLayer as PlLayer) ||
-      (a.accountClass ? resolvePlLayer(a.accountClass, a.subtype) : null) ||
-      (a.element === "INCOME" ? "REVENUE" : "OPEX");
+    const layer = resolveAccountLayer(a);
     const rawMinor = netByAcct.get(id) ?? 0;
     const meta = LAYER_META[layer];
     const signedMinor = meta.sign === -1 ? -rawMinor : rawMinor;
@@ -99,13 +117,10 @@ export async function buildAdaptiveManagementLayout(
     "TAX",
   ];
 
-  const layerTotals: Partial<Record<PlLayer, number>> = {};
   for (const layer of layerOrder) {
     const meta = LAYER_META[layer];
     const items = byLayer.get(layer) ?? [];
     const totalAbs = items.reduce((s, i) => s + Math.abs(i.minor), 0);
-    const layerTotalMinor = items.reduce((s, i) => s + i.minor, 0);
-    layerTotals[layer] = layerTotalMinor;
 
     const major = items.filter((i) => totalAbs === 0 || Math.abs(i.minor) * 100 >= totalAbs);
     const minorBucket = items.filter((i) => totalAbs > 0 && Math.abs(i.minor) * 100 < totalAbs);
@@ -135,20 +150,9 @@ export async function buildAdaptiveManagementLayout(
     }
   }
 
-  // Verify every placed non-formula line reproduces exact statutory net profit
-  const lockedNetContribution = lockedLines
-    .filter((l) => !l.formula)
-    .reduce((s, l) => s + (l.amountMinor ?? 0), 0);
-  const mgmtProfitMinor =
-    (layerTotals.REVENUE ?? 0) -
-    (layerTotals.COGS ?? 0) -
-    (layerTotals.OPEX ?? 0) -
-    (layerTotals.D_AND_A ?? 0) +
-    (layerTotals.OTHER_INCOME ?? 0) -
-    (layerTotals.FINANCE ?? 0) -
-    (layerTotals.EXCEPTIONAL ?? 0) -
-    (layerTotals.TAX ?? 0) +
-    lockedNetContribution;
+  // Sum signed account contribution (-periodNetMinor = income+, expense-) across all placed lines (locked + unlocked).
+  const placedAcctIds = new Set(lines.filter((l) => !l.formula).flatMap((l) => l.accountIds ?? []));
+  const mgmtProfitMinor = [...placedAcctIds].reduce((s, id) => s - (netByAcct.get(id) ?? 0), 0);
 
   if (mgmtProfitMinor !== statProfitMinor) {
     throw new LayoutBuilderError(

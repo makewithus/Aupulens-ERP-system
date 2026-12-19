@@ -12,7 +12,7 @@ import DocumentAudit from "@/models/shared/DocumentAudit";
 import { applyStartingChart, inStartingChart } from "@/lib/accounting/startingChart";
 import { createPostedJournalEntry, PostingRuleError } from "@/lib/accounting/posting";
 import { resolveTenantGuardMode } from "@/lib/accounting/postingGuard";
-import { buildStatement } from "@/lib/accounting/statements/engine";
+import { buildRows, buildStatement } from "@/lib/accounting/statements/engine";
 import { drillCell } from "@/lib/accounting/statements/drill";
 import {
   splitOpenItemsByMaturity,
@@ -78,6 +78,20 @@ describe("§67.11 pure maturity split, wrong-side regrouping & intercompany elim
 
   it("defines all 23 integrity rules I-01..I-23", () => {
     expect(INTEGRITY_RULES).toHaveLength(23);
+  });
+
+  it("includes asset-side financing (intercompany) in Management CF with zero CF_NOT_RECONCILED error", () => {
+    const placements = [
+      { accountId: "bank", code: "110210", name: "HDFC Bank", classId: "bank" as const, classBasis: "explicit" as const, element: "ASSET" as const, cashFlow: "CASH" as const, group: "Current assets", line: "Cash", subLine: null },
+      { accountId: "ic", code: "122910", name: "Due from Subsidiary", classId: "intercompany" as const, classBasis: "explicit" as const, element: "ASSET" as const, cashFlow: "FINANCING" as const, group: "Current assets", line: "Intercompany", subLine: null },
+    ];
+    const col = new Map([
+      ["bank", { openingMinor: 100_000, periodMinor: -40_000, closingMinor: 60_000, periodDrMinor: 0, periodCrMinor: 40_000 }],
+      ["ic", { openingMinor: 0, periodMinor: 40_000, closingMinor: 40_000, periodDrMinor: 40_000, periodCrMinor: 0 }],
+    ]);
+    const res = buildRows("cf", placements as any, [col as any], ["c0"], { view: "management" });
+    expect(res.validations.some((v) => v.code === "CF_NOT_RECONCILED")).toBe(false);
+    expect(res.rows.find((r) => r.id === "cf.mgmt.financing.assets")?.values).toEqual([-40_000]);
   });
 });
 
