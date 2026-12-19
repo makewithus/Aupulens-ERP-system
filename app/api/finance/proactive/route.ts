@@ -8,7 +8,14 @@ import { seedDefaultAgentSchedules } from "@/lib/agents/proactive/schedules";
 import { generateIndiaComplianceCalendar } from "@/lib/agents/proactive/complianceCalendar";
 import { advanceCloseRunState, CloseOrchestratorError, orchestrateCloseRun } from "@/lib/agents/proactive/closeOrchestrator";
 import { reviewDetectorFinding, runProactiveDetectors } from "@/lib/agents/proactive/detectors";
-import { flipKillSwitch, KillSwitchError, listKillSwitches } from "@/lib/agents/proactive/killSwitches";
+import {
+  decidePlatformKillSwitch,
+  flipKillSwitch,
+  KillSwitchError,
+  listKillSwitches,
+  requestPlatformKillSwitch,
+} from "@/lib/agents/proactive/killSwitches";
+import { WorkflowError } from "@/lib/workflows/types";
 import { runAstraCapabilityAndEvalReport } from "@/lib/agents/proactive/astraEval";
 
 /**
@@ -65,20 +72,31 @@ export const POST = withApiRoute({ permission: "finance.ai.policy" }, async (req
       const result = await reviewDetectorFinding(ctx.tenantId, String(body.anomalyId ?? ""), outcome);
       return NextResponse.json({ success: true, result });
     }
+    // Second approvers are never read from the body: a two-person change is a request another signed-in user decides.
     if (action === "flip_kill_switch") {
-      const secondary = body.secondaryUserId
-        ? { kind: "user" as const, id: String(body.secondaryUserId), role: String(body.secondaryUserRole ?? "admin") }
-        : undefined;
+      const reason = String(body.reason ?? "Updated from proactive control");
+      if (body.scope === "platform") {
+        const approvalRequest = await requestPlatformKillSwitch({ active: Boolean(body.active), reason, actor });
+        return NextResponse.json({ success: true, pending: true, approvalRequest });
+      }
       const ks = await flipKillSwitch({
         tenantId: ctx.tenantId,
         scope: body.scope,
         targetKey: body.targetKey,
         active: Boolean(body.active),
-        reason: String(body.reason ?? "Updated from proactive control"),
+        reason,
         actor,
-        secondaryActor: secondary,
       });
       return NextResponse.json({ success: true, killSwitch: ks });
+    }
+    if (action === "decide_platform_kill_switch") {
+      const out = await decidePlatformKillSwitch({
+        requestId: String(body.requestId ?? ""),
+        decision: body.decision === "reject" ? "reject" : "approve",
+        actor,
+        note: typeof body.note === "string" ? body.note : undefined,
+      });
+      return NextResponse.json({ success: true, ...out });
     }
     if (action === "orchestrate_close") {
       const fiscalYear = Number(body.fiscalYear ?? new Date().getUTCFullYear());
@@ -107,7 +125,7 @@ export const POST = withApiRoute({ permission: "finance.ai.policy" }, async (req
 
     return NextResponse.json({ error: `Unknown proactive action "${action}".` }, { status: 400 });
   } catch (err) {
-    if (err instanceof KillSwitchError || err instanceof CloseOrchestratorError) {
+    if (err instanceof KillSwitchError || err instanceof CloseOrchestratorError || err instanceof WorkflowError) {
       return NextResponse.json({ error: err.message, code: err.code }, { status: err.status });
     }
     return NextResponse.json({ error: err instanceof Error ? err.message : "Failed" }, { status: 500 });
