@@ -340,8 +340,8 @@ async function sumPostedGlByAccounts(tenantId: string, accountIds: mongoose.Type
  */
 export async function checkExtendedInvariants(tenantId: string): Promise<ExtendedInvariantReport> {
   const accounts = await Account.find({ tenantId })
-    .select("_id account_type accountClass controlRole isPosting isActive status")
-    .lean<Array<{ _id: mongoose.Types.ObjectId; account_type?: string; accountClass?: string; controlRole?: string; isPosting?: boolean; isActive?: boolean; status?: string }>>();
+    .select("_id name account_type accountClass controlRole isPosting isActive status")
+    .lean<Array<{ _id: mongoose.Types.ObjectId; name?: string; account_type?: string; accountClass?: string; controlRole?: string; isPosting?: boolean; isActive?: boolean; status?: string }>>();
 
   // INV-4: AR/AP subledger control tie (Invoice out_invoice / in_invoice vs AR/AP control GL)
   const arAccts = accounts.filter(
@@ -381,26 +381,43 @@ export async function checkExtendedInvariants(tenantId: string): Promise<Extende
     ).map(String);
   }
 
-  // INV-7: Tax control GL vs posted Invoice GST
-  const taxAccts = accounts.filter(
-    (a) => a.controlRole === "TAX" || /^(tax_|gst_|tds_)/.test(a.accountClass ?? ""),
-  );
+  // INV-7: GST control GL vs posted Invoice + SalesInvoice GST (excludes TDS/TCS/payroll/income-tax accounts).
+  const taxAccts = accounts.filter((a) => {
+    const isTaxClass = a.controlRole === "TAX" || /^(tax_|gst_)/.test(a.accountClass ?? "");
+    if (!isTaxClass) return false;
+    const nm = String(a.name ?? "");
+    if (/\b(tds|tcs|provident|pf|esi|professional tax|income tax|refund|advance tax|statutory)\b/i.test(nm)) return false;
+    return /\b(gst|cgst|sgst|igst|utgst|cess|input tax|output tax)\b/i.test(nm) || /^gst_/.test(a.accountClass ?? "");
+  });
   let taxGlMinor = 0;
   let invoiceTaxMinor = 0;
   let inv7Ok = true;
   if (taxAccts.length > 0) {
-    const [taxGlMap, taxInvoices] = await Promise.all([
+    const [taxGlMap, taxInvoices, taxSalesInvoices] = await Promise.all([
       sumPostedGlByAccounts(tenantId, taxAccts.map((a) => a._id)),
       Invoice.find({ tenantId, state: DOCUMENT_STATUS.POSTED, moveType: { $in: ["out_invoice", "in_invoice"] }, amountTax: { $gt: 0 } })
         .select("moveType amountTax")
         .lean<Array<{ moveType: string; amountTax?: number }>>(),
+      mongoose.models?.SalesInvoice
+        ? SalesInvoice.find({ tenantId, status: { $nin: ["draft", "cancelled", "void"] } })
+            .select("postedSnapshot.totalTax taxes.gstBreakup")
+            .lean<Array<{ postedSnapshot?: { totalTax?: number }; taxes?: { gstBreakup?: Array<{ amount?: number }> } }>>()
+        : Promise.resolve([]),
     ]);
     for (const v of taxGlMap.values()) taxGlMinor += v.creditMinor - v.debitMinor;
     for (const inv of taxInvoices) {
       const t = Math.round((inv.amountTax ?? 0) * 100);
       invoiceTaxMinor += inv.moveType === "out_invoice" ? t : -t;
     }
-    if (taxInvoices.length > 0 && Math.abs(taxGlMinor - invoiceTaxMinor) > 100) {
+    for (const sinv of taxSalesInvoices) {
+      const snap = sinv.postedSnapshot?.totalTax;
+      const gst =
+        typeof snap === "number"
+          ? snap
+          : (sinv.taxes?.gstBreakup ?? []).reduce((s, g) => s + Number(g.amount ?? 0), 0);
+      invoiceTaxMinor += Math.round(gst * 100);
+    }
+    if ((taxInvoices.length > 0 || taxSalesInvoices.length > 0) && Math.abs(taxGlMinor - invoiceTaxMinor) > 100) {
       inv7Ok = false;
     }
   }

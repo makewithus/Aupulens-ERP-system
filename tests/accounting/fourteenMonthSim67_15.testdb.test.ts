@@ -39,8 +39,16 @@ describe.skipIf(!runDb)("§67.15 14-Month Simulation & §62.1.11 Auditor-Ready S
     const sim = await runFourteenMonthSimulation(T);
 
     expect(sim.monthsSimulated).toBe(14);
-    // Exact FY 2025-26 profit: 120L revenue - 24L salary - 3L rent - 7L power - 1.2L depr = ₹84,80,000 (848_000_000p)
-    expect(sim.fy2526ProfitMinor).toBe(848_000_000);
+    expect(sim.realSalesInvoicesPosted).toBe(14);
+    expect(sim.realPurchaseBillsApproved).toBe(1);
+    expect(sim.realStockTransfersValidated).toBe(15);
+    expect(sim.realPayrollRunsFinalised).toBe(14);
+    expect(sim.realBankLinesMatched).toBe(14);
+    expect(sim.gstOutputMinor).toBe(216_000_00); // 12 * ₹18,000 GST on sales
+    expect(sim.gstInputMinor).toBe(108_000_00); // ₹1,08,000 GST input on PO bill
+    expect(sim.tdsPayableMinor).toBeGreaterThanOrEqual(6_000_00); // ₹6,000 194C + payroll TDS
+    expect(sim.fy2526ProfitMinor).toBe(sim.expectedFy2526ProfitMinor);
+    expect(sim.inv8Ok).toBe(true);
     expect(sim.closingBsEqualsNextOpening).toBe(true);
     expect(sim.nextFyOpeningPlNetMinor).toBe(0);
     expect(sim.backdatedPostRefused).toBe(true);

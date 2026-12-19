@@ -626,7 +626,7 @@ export async function approveMatchedVendorBill(input: {
     if (taxEntries.length === 0 && Number(bill.amountTax || 0) > 0) {
       const taxMinor = Math.round(Number(bill.amountTax) * 100);
       totalTaxMinor = taxMinor;
-      const itc = Boolean(bill.gstInputEligible);
+      const itc = bill.gstInputEligible !== false;
       const fallbackExp = blockedAccountFallback(bill, defaultExpAcc);
       if (isIntra) {
         const half = Math.floor(taxMinor / 2);
@@ -640,7 +640,16 @@ export async function approveMatchedVendorBill(input: {
     const totalMinor = totalTaxableMinor + totalTaxMinor;
     const totalRupees = Number((totalMinor / 100).toFixed(2));
     const tdsAmt = Number(input.tds?.amount ?? (bill.tdsMinor || 0) / 100);
-    const tdsPayload = tdsAmt > 0 ? { section: input.tds?.section || bill.tdsSection || "194C", amount: tdsAmt, rate: input.tds?.rate } : undefined;
+    // CBDT Circular 23/2017: TDS base is the ex-GST taxable value, never the GST-inclusive bill total.
+    const tdsPayload =
+      tdsAmt > 0
+        ? {
+            section: input.tds?.section || bill.tdsSection || "194C",
+            amount: tdsAmt,
+            rate: input.tds?.rate,
+            base: Number((totalTaxableMinor / 100).toFixed(2)),
+          }
+        : undefined;
     const partnerStr = String(bill.vendorId ?? bill.partnerId);
 
     // Ensure RuleEvaluator receives a valid bill.lines array even if all stock variance happened to cancel (always keep >=1 line)
