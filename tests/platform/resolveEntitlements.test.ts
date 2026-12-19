@@ -136,14 +136,27 @@ describe("resolveEntitlements — the single source of truth for what a tenant g
     expect(result.limits.aiCreditsPerMonth).toBe(100);
   });
 
+  it("a missing Plan document falls back to the built-in catalogue for that key, not the permissive default", async () => {
+    await Organization.create({ name: "No Plan Org", subdomain: "no-plan-org", ownerUserId: new mongoose.Types.ObjectId() });
+    await OrganizationEntitlement.create({ tenantId: "no-plan-org", planKey: PLAN_KEY.FREE });
+    await Plan.deleteOne({ key: PLAN_KEY.FREE });
+
+    const result = await resolveEntitlements("no-plan-org");
+    expect(result.source).not.toBe("permissive_default");
+    expect(result.planKey).toBe(PLAN_KEY.FREE);
+    expect(result.modules).toEqual(["admin"]);
+    expect(await PlatformAuditLog.countDocuments({ tenantId: "no-plan-org" })).toBe(0);
+  });
+
   it("defaults to permissive (never a lockout) and audits at SECURITY severity when the resolver errors", async () => {
     await Organization.create({ name: "Broken Org", subdomain: "broken-org", ownerUserId: new mongoose.Types.ObjectId() });
-    // No Plan document for whatever key the tier bridges to is impossible here
-    // (STARTER/PRO both seeded) — force a real error path instead: corrupt the
-    // stored entitlement's planKey to one with no matching Plan document.
     await OrganizationEntitlement.create({ tenantId: "broken-org", planKey: PLAN_KEY.ENTERPRISE });
+    const spy = vi.spyOn(Plan, "findOne").mockImplementationOnce(() => {
+      throw new Error("plan catalogue unavailable");
+    });
 
     const result = await resolveEntitlements("broken-org");
+    spy.mockRestore();
     expect(result.source).toBe("permissive_default");
     expect(result.modules.length).toBeGreaterThan(0); // permissive, not empty/lockout
 

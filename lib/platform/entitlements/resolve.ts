@@ -278,7 +278,9 @@ export async function resolveEntitlements(tenantId: string): Promise<ResolvedEnt
     planKey = applyPaidAccessExpiry(planKey, entitlement);
 
     const plan = await Plan.findOne({ key: planKey }).lean();
-    if (!plan) throw new Error(`No Plan document found for key "${planKey}"`);
+    // A missing Plan row falls back to the built-in catalogue for that key, never to the all-modules permissive default.
+    const planFeatures = plan?.features ?? PLAN_DEFINITIONS[planKey]?.features;
+    if (!planFeatures) throw new Error(`No Plan document or built-in definition for key "${planKey}"`);
 
     const isPaidExpired = Boolean(
       entitlement?.paidAccessEndsAt && Date.now() > new Date(entitlement.paidAccessEndsAt).getTime(),
@@ -288,7 +290,7 @@ export async function resolveEntitlements(tenantId: string): Promise<ResolvedEnt
     // Older plan documents predate weighted session/week credit caps. Read
     // their defaults from the canonical catalogue until the plan is edited or
     // reseeded; never silently interpret a missing field as unlimited.
-    const { modules: baseModules, featureFlags: baseFlags, limits: baseLimits } = resolvePlanLimits(planKey, plan.features);
+    const { modules: baseModules, featureFlags: baseFlags, limits: baseLimits } = resolvePlanLimits(planKey, planFeatures);
 
     const resolved: ResolvedEntitlements = {
       planKey,
@@ -444,8 +446,8 @@ export async function resolveEntitlementsBatch(tenantIds: string[]): Promise<Map
       }
 
       planKey = applyPaidAccessExpiry(planKey, ent);
-      const plan = planMap.get(planKey);
-      if (!plan) {
+      const planFeatures = planMap.get(planKey)?.features ?? PLAN_DEFINITIONS[planKey]?.features;
+      if (!planFeatures) {
          await emitPlatformAuditEvent({
            actor: { id: "system", role: "system" },
            tenantId,
@@ -468,7 +470,7 @@ export async function resolveEntitlementsBatch(tenantIds: string[]): Promise<Map
       );
       const rawOverrides = isPaidExpired ? {} : (ent?.overrides ?? {});
       const { modules: overrideModules, featureFlags: overrideFlags, ...limitOverrides } = rawOverrides;
-      const { modules: baseModules, featureFlags: baseFlags, limits: baseLimits } = resolvePlanLimits(planKey, plan.features);
+      const { modules: baseModules, featureFlags: baseFlags, limits: baseLimits } = resolvePlanLimits(planKey, planFeatures);
 
       const resolved: ResolvedEntitlements = {
         planKey,

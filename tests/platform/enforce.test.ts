@@ -1,4 +1,4 @@
-import { describe, expect, it, beforeAll, afterAll, afterEach } from "vitest";
+import { describe, expect, it, beforeAll, afterAll, afterEach, vi } from "vitest";
 import mongoose from "mongoose";
 
 process.env.MONGODB_URI = "mongodb://localhost:27017/aupulens_test_platform_enforce";
@@ -86,10 +86,16 @@ describe("entitlement enforcement (Phase 3b) — the primitive, in isolation", (
 
   it("fails OPEN when the resolver itself is in its own permissive-default mode — never compounds a resolver error into a lockout", async () => {
     await Organization.create({ name: "Broken Org", subdomain: "broken-org", ownerUserId: new mongoose.Types.ObjectId() });
-    // No Plan for this key at all -> resolver falls back to permissive_default
     await OrganizationEntitlement.create({ tenantId: "broken-org", planKey: PLAN_KEY.ENTERPRISE });
-
-    expect(await moduleIsEnabled("broken-org", "some-module-not-in-any-real-plan")).toBe(true);
-    expect(await requireModuleEnabled("broken-org", "some-module-not-in-any-real-plan")).toBeNull();
+    // A resolver error (not a missing Plan row, which now uses the built-in catalogue) -> permissive_default
+    const spy = vi.spyOn(Plan, "findOne").mockImplementation(() => {
+      throw new Error("plan catalogue unavailable");
+    });
+    try {
+      expect(await moduleIsEnabled("broken-org", "some-module-not-in-any-real-plan")).toBe(true);
+      expect(await requireModuleEnabled("broken-org", "some-module-not-in-any-real-plan")).toBeNull();
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

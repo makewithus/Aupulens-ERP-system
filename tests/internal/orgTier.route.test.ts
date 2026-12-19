@@ -78,23 +78,21 @@ describe("GET /api/internal/org-tier — resolvedModules bridge", () => {
     );
   });
 
-  it("a tenant with an entitlement row but no matching Plan document: resolvedModules falls back to absent, not a false-permissive value", async () => {
+  it("a tenant with an entitlement row but no matching Plan document: resolvedModules come from the built-in catalogue, not a false-permissive value", async () => {
     await Organization.create({
       name: "Broken Co",
       subdomain: "broken-co",
       ownerUserId: new mongoose.Types.ObjectId(),
       tier: ORGANIZATION_TIER.STARTER,
     });
-    // A valid planKey whose Plan document has gone missing from the catalog
-    // (e.g. removed after the entitlement row was created) — forces
-    // resolveEntitlements() into its own permissive_default path without
-    // needing an invalid enum value the schema would reject outright.
-    await Plan.deleteOne({ key: PLAN_KEY.CUSTOM });
-    await OrganizationEntitlement.create({ tenantId: "broken-co", planKey: PLAN_KEY.CUSTOM });
+    // A valid planKey whose Plan document has gone missing (removed after the
+    // entitlement row was created): the resolver uses PLAN_DEFINITIONS for it.
+    await Plan.deleteOne({ key: PLAN_KEY.FREE });
+    await OrganizationEntitlement.create({ tenantId: "broken-co", planKey: PLAN_KEY.FREE });
 
     const res = await GET(new NextRequest(`${URL}?tenantId=broken-co`));
     const body = await res.json();
     expect(res.status).toBe(200);
-    expect("resolvedModules" in body).toBe(false);
+    expect(body.resolvedModules).toEqual(["admin"]);
   });
 });
