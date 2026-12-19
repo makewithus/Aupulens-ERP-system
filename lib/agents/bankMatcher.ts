@@ -24,6 +24,7 @@ import { agentAutonomy, propose, raiseAttention } from "@/lib/agents/proposals";
 import { DEFAULT_STAGE6_ROUTINE_CAP_MINOR, loadPolicies } from "@/lib/agents/autonomy";
 import { createPostedJournalEntry } from "@/lib/accounting/posting";
 import { runFinancialTransaction } from "@/lib/accounting/financialTransaction";
+import { AUTO_POST_ACTION_CLASS, postingKillReason } from "@/lib/agents/proactive/killSwitches";
 
 /**
  * Stage 6 Batch 6D — Bank Reconciler Agent (`AIN-02` / `AGT-04`, `bank-matcher`, linked to `AI-03` & `AI-22`).
@@ -621,6 +622,7 @@ export async function processBankStatementWithMatcher(input: {
   // Determine effective autonomy & kill switches across bank-matcher + linked AI-03 & AI-22 (D50)
   const offScope = await disabledAgentScope(tenantId, "bank-matcher", "finance", ["AI-03", "AI-22"]);
   const autonomyLevel = await agentAutonomy(tenantId, "bank-matcher");
+  const postKill = await postingKillReason(tenantId, "bank-matcher", AUTO_POST_ACTION_CLASS.bankMatch);
   const { agentRow, actionRow, linkedRows } = await loadPolicies(tenantId, "bank-matcher", "finance.bank_match", "reconcile");
   const paused = Boolean(agentRow?.paused) || linkedRows.some((w) => Boolean(w.paused));
   const candidateCaps = [actionRow?.valueCapMinor, agentRow?.valueCapMinor, ...linkedRows.map((w) => w.valueCapMinor)].filter(
@@ -640,8 +642,9 @@ export async function processBankStatementWithMatcher(input: {
 
   // Check explicit shadow flag on policy or input
   const policyShadow = Boolean((await AiWorkflowPolicy.findOne({ tenantId, workflowId: "bank-matcher" }).select("autoPostSchedules").lean<any>())?.autoPostSchedules === false && input.shadowMode === undefined);
+  // A posting kill switch wins over an explicit shadowMode: false (GT-PRA-04).
   const effectiveShadow =
-    input.shadowMode ?? (Boolean(offScope) || paused || autonomyLevel !== "execute" || policyShadow || !ownerId);
+    Boolean(postKill) || (input.shadowMode ?? (Boolean(offScope) || paused || autonomyLevel !== "execute" || policyShadow || !ownerId));
 
   // Preload posted unreconciled bank journal lines across window
   const dates = unreconciled.map((l: any) => new Date(l.date).getTime());

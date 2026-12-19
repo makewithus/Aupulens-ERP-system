@@ -194,6 +194,22 @@ export async function isKilled(
   return { killed: true, scope: top.scope, targetKey: top.targetKey, reason: top.reason, docId: String(top._id) };
 }
 
+/** Action classes of the agents' own auto-posts: an `action_class` switch on one stops the auto-post; the agent still proposes. */
+export const AUTO_POST_ACTION_CLASS = {
+  apBill: "ap.bill.auto_post",
+  expense: "expense.auto_post",
+  bankMatch: "bank.auto_match",
+} as const;
+
+/**
+ * GT-PRA-04 / §70.8.5: checked before any agent posts on its own. Covers platform, tenant, the DET-13
+ * `posting_agents` trip, the agent and the action class. Returns a checkpoint reason, or null when nothing is on.
+ */
+export async function postingKillReason(tenantId: string, agentId: string, actionClass: string): Promise<string | null> {
+  const k = await isKilled(tenantId, { agentId, isPosting: true, actionClass });
+  return k.killed ? `kill switch ${k.scope}:${k.targetKey}` : null;
+}
+
 export async function listKillSwitches(tenantId: string) {
   await connectDB();
   return KillSwitch.find({

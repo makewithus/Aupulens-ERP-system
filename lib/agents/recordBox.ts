@@ -17,6 +17,7 @@ import { agentAutonomy, propose } from "@/lib/agents/proposals";
 import { DEFAULT_STAGE6_ROUTINE_CAP_MINOR } from "@/lib/agents/autonomy";
 import { getAgent } from "@/lib/agents/registry";
 import { DOCUMENT_STATUS } from "@/lib/constants/statuses";
+import { AUTO_POST_ACTION_CLASS, postingKillReason } from "@/lib/agents/proactive/killSwitches";
 import type { LedgerPreviewLine } from "@/components/patterns/LedgerDrawer";
 
 export interface RecordBoxInput {
@@ -228,6 +229,16 @@ export async function recordTransactionIntent(
     if (!expenseAcct) throw new RecordBoxError("INVALID_EXPENSE_ACCOUNT", 422, "The chosen account is not an active expense account.");
   } else if (named.length === 1) {
     expenseAcct = named[0];
+  } else if (named.length > 1) {
+    // Several match the category: take the one whose whole name the sentence spells out ("office rent" -> Office Rent,
+    // not Rent), and only when exactly one has the longest such name; otherwise ask.
+    const lc = text.toLowerCase();
+    const spelled = named
+      .map((a) => ({ a, w: `${a.accountName ?? ""} ${a.name ?? ""}`.toLowerCase().match(/[a-z0-9]+/g) ?? [] }))
+      .filter(({ w }) => w.length > 0 && w.every((x) => new RegExp(`\\b${x}\\b`).test(lc)));
+    const longest = Math.max(0, ...spelled.map(({ w }) => new Set(w).size));
+    const best = spelled.filter(({ w }) => new Set(w).size === longest);
+    if (best.length === 1) expenseAcct = best[0].a;
   }
 
   const arOrIncome =
@@ -408,11 +419,12 @@ export async function recordTransactionIntent(
   }));
 
   const agent = getAgent("expense-agent")!;
-  const [offScope, autonomy, policyRow, actionPolicyRow] = await Promise.all([
+  const [offScope, autonomy, policyRow, actionPolicyRow, postKill] = await Promise.all([
     disabledAgentScope(tenantId, "expense-agent", agent.module, agent.workflows),
     agentAutonomy(tenantId, "expense-agent"),
     AiWorkflowPolicy.findOne({ tenantId, workflowId: "expense-agent" }).lean<Record<string, any> | null>(),
     AiWorkflowPolicy.findOne({ tenantId, workflowId: "expense-agent:finance.journal:create" }).lean<Record<string, any> | null>(),
+    postingKillReason(tenantId, "expense-agent", AUTO_POST_ACTION_CLASS.expense),
   ]);
 
   const caps = [actionPolicyRow?.valueCapMinor, policyRow?.valueCapMinor].filter(
@@ -421,6 +433,7 @@ export async function recordTransactionIntent(
   const capMinor = caps.length > 0 ? Math.min(...caps) : DEFAULT_STAGE6_ROUTINE_CAP_MINOR;
   const reasons: string[] = [];
   if (offScope) reasons.push(`kill switch active (${offScope})`);
+  if (postKill) reasons.push(postKill);
   if (autonomy !== "execute") reasons.push(`autonomy is ${autonomy} (D42h opt-in required)`);
   if (!knownPayee) reasons.push("first-time or unmatched counterparty");
   if (totalOutMinor > capMinor) reasons.push(`amount ₹${totalOutMinor / 100} exceeds ₹${capMinor / 100} limit`);

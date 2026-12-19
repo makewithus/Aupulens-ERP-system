@@ -353,4 +353,46 @@ describe.skipIf(!runDb)("Batch 6B DB Integration (27183 replica set)", () => {
       ),
     ).rejects.toMatchObject({ code: "AGENT_DISABLED", status: 423 });
   });
+
+  it("Chat 1 #3/#10: posting_agents and action-class kill switches stop Record Box auto-post; unclear expense or missing tax accounts ask instead of guessing", async () => {
+    const { flipKillSwitch } = await import("@/lib/agents/proactive/killSwitches");
+    const { recordTransactionIntent } = await import("@/lib/agents/recordBox");
+    const arjun = { kind: "user" as const, id: ARJUN.id, name: "Arjun", role: "finance" };
+    const kavya = { kind: "user" as const, id: KAVYA.id, name: "Kavya", role: "admin" };
+    await updatePolicy(T, "expense-agent", { killSwitchEnabled: true, maxAutonomyLevel: "execute" }, kavya);
+
+    // DET-13-style automatic trip pauses every posting agent (GT-PRA-04)
+    await flipKillSwitch({ tenantId: T, scope: "tenant", targetKey: "posting_agents", active: true, automaticTrip: true, reason: "INV-2 broken", actor: { kind: "agent", id: "books-health" } });
+    const killed = await recordTransactionIntent(T, arjun, { text: "Paid office rent ₹12,000 for November to Sharma Properties", mode: "submit", date: "2026-11-20" });
+    expect(killed.mode).toBe("checkpoint");
+    expect((killed.reasons ?? []).join(" ")).toMatch(/posting_agents/);
+    await flipKillSwitch({ tenantId: T, scope: "tenant", targetKey: "posting_agents", active: false, reason: "Books fixed", actor: kavya });
+
+    // "Auto-post off" for the action class: the agent still proposes (§70.8.5)
+    await flipKillSwitch({ tenantId: T, scope: "action_class", targetKey: "expense.auto_post", active: true, reason: "Auto-post off", actor: kavya });
+    const classKilled = await recordTransactionIntent(T, arjun, { text: "Paid office rent ₹11,000 for November to Sharma Properties", mode: "submit", date: "2026-11-21" });
+    expect(classKilled.mode).toBe("checkpoint");
+    expect((classKilled.reasons ?? []).join(" ")).toMatch(/expense\.auto_post/);
+    await flipKillSwitch({ tenantId: T, scope: "action_class", targetKey: "expense.auto_post", active: false, reason: "Back on", actor: kavya });
+
+    // No category: ask which expense account instead of taking the first one (DEC-DA-03)
+    await expect(
+      recordTransactionIntent(T, arjun, { text: "Paid ₹4,000 for courier charges to Bluedart", mode: "preview", date: "2026-11-22" }),
+    ).rejects.toMatchObject({ code: "EXPENSE_ACCOUNT_REQUIRED", status: 422, details: { slot: "expenseAccountId" } });
+    const rent = await Account.findOne({ tenantId: T, code: "619810" }).lean<{ _id: unknown }>();
+    const answered = await recordTransactionIntent(T, arjun, {
+      text: "Paid ₹4,000 for courier charges to Bluedart", mode: "preview", date: "2026-11-22", expenseAccountId: String(rent!._id),
+    });
+    expect(answered.lines[0].accountCode).toBe("619810");
+
+    // GST with no input-GST account refuses instead of booking tax to the bank
+    const tTax = `t-rb-tax-${oid().toString()}`;
+    await Account.create([
+      { tenantId: tTax, code: "619911", name: "Office Rent", accountClass: "other_expense" },
+      { tenantId: tTax, code: "111911", name: "HDFC Bank", accountClass: "bank" },
+    ]);
+    await expect(
+      recordTransactionIntent(tTax, arjun, { text: "Paid office rent ₹10,000 plus 18% GST to Sharma Properties", mode: "preview", date: "2026-11-22" }),
+    ).rejects.toMatchObject({ code: "TAX_ACCOUNT_REQUIRED", status: 422 });
+  });
 });

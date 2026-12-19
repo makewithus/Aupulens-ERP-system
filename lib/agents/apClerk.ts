@@ -19,6 +19,7 @@ import { DEFAULT_STAGE6_ROUTINE_CAP_MINOR } from "@/lib/agents/autonomy";
 import { getAgent } from "@/lib/agents/registry";
 import { lookupCodingMemory, partnerKeysForVendor } from "@/lib/agents/codingMemory";
 import { DOCUMENT_STATUS } from "@/lib/constants/statuses";
+import { AUTO_POST_ACTION_CLASS, postingKillReason } from "@/lib/agents/proactive/killSwitches";
 import type { LedgerPreviewLine } from "@/components/patterns/LedgerDrawer";
 
 export interface IncomingBillLineInput {
@@ -418,17 +419,19 @@ export async function processIncomingBill(tenantId: string, input: IncomingBillI
 
   // Evaluate autonomy gates (D42h opt-in + kill switch + known vendor + AG-04 GSTIN checksum & arithmetic + caps + non-capital)
   const agent = getAgent("ap-clerk")!;
-  const [offScope, autonomy, policyRow, actionRow] = await Promise.all([
+  const [offScope, autonomy, policyRow, actionRow, postKill] = await Promise.all([
     disabledAgentScope(tenantId, "ap-clerk", agent.module, agent.workflows),
     agentAutonomy(tenantId, "ap-clerk"),
     AiWorkflowPolicy.findOne({ tenantId, workflowId: "ap-clerk" }).lean<Record<string, any> | null>(),
     AiWorkflowPolicy.findOne({ tenantId, workflowId: "ap-clerk:purchase.bill:create" }).lean<Record<string, any> | null>(),
+    postingKillReason(tenantId, "ap-clerk", AUTO_POST_ACTION_CLASS.apBill),
   ]);
 
   const capMinor = actionRow?.valueCapMinor ?? policyRow?.valueCapMinor ?? DEFAULT_STAGE6_ROUTINE_CAP_MINOR;
   const gstinValidation = gstinCheck(input.vendorGstin);
   const reasons: string[] = [];
   if (offScope) reasons.push(`kill switch active (${offScope})`);
+  if (postKill) reasons.push(postKill);
   if (autonomy !== "execute") reasons.push(`autonomy is ${autonomy} (D42h opt-in required)`);
   if (!matchedMemory || !allLinesAutoPattern) reasons.push("first-time vendor or unapproved coding pattern");
   if (amountTotalMinor > capMinor) reasons.push(`bill amount ₹${amountTotalMinor / 100} exceeds ₹${capMinor / 100} cap`);

@@ -14,6 +14,7 @@ import { disabledAgentScope } from "@/lib/aiRuntime/runtime/killSwitch";
 import { AI_AUTONOMY_LEVEL_ORDER } from "@/lib/constants/statuses";
 import { AgentError, agentAutonomy, propose, raiseAttention, validateParams, type Subject } from "./proposals";
 import { getAgent } from "./registry";
+import { postingKillReason } from "./proactive/killSwitches";
 import {
   UNDO_WINDOW_MS,
   structuralSensitive,
@@ -213,6 +214,9 @@ export async function applyAsAgent(input: ApplyAsAgentInput): Promise<ApplyResul
     { kind, docType, action, params, fromState: preview?.fromState, amountMinor: input.amountMinor, confidence: input.confidence, trustKeys: keys, run, hasUndo: Boolean(input.undo?.action), hasOwner: Boolean(owner) },
   );
   if (!preview) verdict.reasons.push("no dry run possible (database without transactions)");
+  // An agent's own write may post (postEvent): platform/tenant/posting_agents/agent/action-class switches send it to a person.
+  const postKill = await postingKillReason(tenantId, agentId, `${docType}:${action}`);
+  if (postKill) verdict.reasons.push(postKill);
 
   const agentAudit = {
     agentId, accountableOwnerId: owner ? String(owner._id) : "", agentRunId: run.agentRunId, provider: run.provider, model: run.model,
