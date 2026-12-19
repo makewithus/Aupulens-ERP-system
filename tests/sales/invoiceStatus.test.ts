@@ -29,3 +29,12 @@ describe("resolveInvoiceStatus", () => {
     expect(resolveInvoiceStatus({ requestedStatus: "saved", totalAmount: 500, payments: [], dueDate: tomorrow })).toBe("saved");
   });
 });
+
+describe("invoiceAmounts (F39 #9: detail screen figures come from the server)", () => {
+  it("sums payments in paise and never goes below zero; markedFullyPaid means nothing due", async () => {
+    const { invoiceAmounts } = await import("@/lib/sales/invoiceStatus");
+    expect(invoiceAmounts({ totalAmount: 1357.1, payments: [{ amount: 0.1 }, { amount: 0.2 }] })).toEqual({ paidAmount: 0.3, balanceDue: 1356.8 });
+    expect(invoiceAmounts({ totalAmount: 100, payments: [{ amount: 150 }] }).balanceDue).toBe(0);
+    expect(invoiceAmounts({ totalAmount: 100, payments: [], markedFullyPaid: true })).toEqual({ paidAmount: 0, balanceDue: 0 });
+  });
+});

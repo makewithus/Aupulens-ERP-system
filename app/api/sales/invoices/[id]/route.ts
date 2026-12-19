@@ -11,7 +11,7 @@ import Organization from "@/models/admin/Organization";
 import "@/models/sales/Customer"; // side-effect import: registers "Customer" for .populate("customerId") below
 import "@/models/finance/BankAccount"; // side-effect import: registers "BankAccount" for .populate("bankAccountId") below
 import { computeInvoiceTotals } from "@/lib/sales/invoiceMath";
-import { resolveInvoiceStatus } from "@/lib/sales/invoiceStatus";
+import { invoiceAmounts, resolveInvoiceStatus } from "@/lib/sales/invoiceStatus";
 import { SALES_INVOICE_STATUS } from "@/lib/constants/statuses";
 import { postSalesInvoiceJournal, type SalesInvoiceSnapshot } from "@/lib/accounting/salesInvoicePosting";
 import { settleInvoiceShortfallWithSystemPayment } from "@/lib/sales/paymentAllocation";
@@ -47,7 +47,8 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
       return NextResponse.json({ success: false, message: "Invoice not found" }, { status: 404 });
     }
 
-    return NextResponse.json({ success: true, data: invoice });
+    // F39 #9: the detail screen shows these server figures as-is.
+    return NextResponse.json({ success: true, data: { ...invoice, ...invoiceAmounts(invoice) } });
   } catch (error: any) {
     console.error("Sales Invoice GET error:", error);
     return NextResponse.json({ success: false, message: error.message }, { status: 500 });

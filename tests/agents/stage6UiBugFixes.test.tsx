@@ -117,8 +117,12 @@ describe("Stage 6 Chrome audit regressions", () => {
   it("Stage 7 Chrome UI fixes prevent invoice preview sidebar overlap, duplicate SAVED badges, subtotal mismatch, bottom inspector hiding, and DOM/breadcrumb/chart glitches", () => {
     const invDetail = readSrc("app/sales/invoices/[id]/page.tsx");
     expect(invDetail).toContain("overflow-x-auto max-w-full flow-root");
-    expect(invDetail).toContain("previewTotalAmount");
-    expect(invDetail).not.toContain("<PostingStatus");
+    // F39 #9/#12 (D47): one PostingStatus, server totals only, semantic destructive button.
+    expect(invDetail.match(/<PostingStatus\b/g)).toHaveLength(1);
+    expect(invDetail).not.toMatch(/<RecordPage[^>]*\bstatus=/);
+    expect(invDetail).toContain("invoice.balanceDue");
+    expect(invDetail).not.toMatch(/payments\.reduce|previewTotalAmount/);
+    expect(invDetail).not.toMatch(/bg-red-\d+|text-white/);
 
     const invList = readSrc("app/sales/invoices/page.tsx");
     expect(invList).toContain('id="sales-invoices-search"');

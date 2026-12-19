@@ -11,16 +11,8 @@ import { Badge } from "@/components/ui/badge";
 import { ArrowLeft, Download, MessageCircle, Pencil, Trash2, IndianRupee, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { cachedFetch } from "@/lib/api/cachedFetch";
-import { RecordPage } from "@/components/patterns";
+import { PostingStatus, RecordPage } from "@/components/patterns";
 import { ExplainButton } from "@/components/agents/ExplainButton";
-
-const statusColors: Record<string, string> = {
-  paid: "text-emerald-500",
-  partially_paid: "text-amber-500",
-  draft: "text-muted-foreground",
-  saved: "text-blue-500",
-  overdue: "text-red-500",
-};
 
 export default function InvoiceDetailPage() {
   const params = useParams<{ id: string }>();
@@ -30,7 +22,6 @@ export default function InvoiceDetailPage() {
   const [loading, setLoading] = useState(true);
   const [previewHtml, setPreviewHtml] = useState<string | null>(null);
   const [previewOrientation, setPreviewOrientation] = useState<"portrait" | "landscape">("portrait");
-  const [previewTotalAmount, setPreviewTotalAmount] = useState<number | null>(null);
 
   useEffect(() => {
     cachedFetch(`/api/sales/invoices/${params.id}`)
@@ -54,9 +45,6 @@ export default function InvoiceDetailPage() {
         if (data.success) {
           setPreviewHtml(data.data.html);
           setPreviewOrientation(data.data.orientation || "portrait");
-          if (typeof data.data.totalAmount === "number") {
-            setPreviewTotalAmount(data.data.totalAmount);
-          }
         }
       })
       .catch(() => {});
@@ -113,13 +101,10 @@ export default function InvoiceDetailPage() {
     );
   }
 
-  const displayTotal = previewTotalAmount ?? Number(invoice.totalAmount ?? 0);
-  const paidAmount = Array.isArray(invoice.payments)
-    ? invoice.payments.reduce((sum: number, p: any) => sum + Number(p?.amount || 0), 0)
-    : 0;
-  const displayBalanceDue = invoice.markedFullyPaid
-    ? 0
-    : Math.max(0, Math.round((displayTotal - paidAmount) * 100) / 100);
+  // F39 #9: server figures only (GET /api/sales/invoices/[id] adds paidAmount and balanceDue); no arithmetic here.
+  const displayTotal = Number(invoice.totalAmount ?? 0);
+  const paidAmount = Number(invoice.paidAmount ?? 0);
+  const displayBalanceDue = Number(invoice.balanceDue ?? 0);
 
   return (
     <DashboardLayout
@@ -137,7 +122,6 @@ export default function InvoiceDetailPage() {
           backLabel="Invoices"
           title={invoice.number}
           subtitle={`Customer: ${invoice.customerId?.header?.name || "Customer"} · Total ₹${displayTotal.toLocaleString("en-IN")}`}
-          status={String(invoice.status || "draft")}
           headingLevel="h1"
           headerActions={
             <div className="flex flex-wrap items-center gap-2">
@@ -162,7 +146,7 @@ export default function InvoiceDetailPage() {
                   <Pencil className="w-4 h-4 mr-2" /> Edit
                 </Button>
               </Link>
-              <Button variant="destructive" size="sm" className="h-9 rounded-none bg-red-700 text-white hover:bg-red-800 font-mono text-[11px] uppercase tracking-wider" onClick={handleDelete}>
+              <Button variant="destructive" size="sm" className="h-9 rounded-none font-mono text-[11px] uppercase tracking-wider" onClick={handleDelete}>
                 <Trash2 className="w-4 h-4 mr-2" /> Delete
               </Button>
             </div>
@@ -192,9 +176,7 @@ export default function InvoiceDetailPage() {
                 </div>
                 <div className="flex justify-between font-mono">
                   <span className="text-muted-foreground">Status</span>
-                  <span className={`uppercase ${statusColors[invoice.status] || "text-muted-foreground"}`}>
-                    {String(invoice.status || "").replace("_", " ")}
-                  </span>
+                  <PostingStatus status={String(invoice.status || "draft")} label={String(invoice.status || "draft").replace("_", " ")} />
                 </div>
               </div>
               <div className="space-y-1 border-t border-border/40 pt-3">
