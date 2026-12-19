@@ -18,7 +18,9 @@ import { runAstraCapabilityAndEvalReport } from "@/lib/agents/proactive/astraEva
 
 export const GET = withApiRoute(
   { roles: ["admin", "master-admin", "finance", "accountant", "auditor", "owner"] },
-  async (_req: NextRequest, ctx) => {
+  async (req: NextRequest, ctx) => {
+  // The Astra report runs the whole command eval suite: only on request (?includeEval=1), never on every load.
+  const includeEval = (req.nextUrl ?? new URL(req.url)).searchParams.get("includeEval") === "1";
   const [schedules, closeRuns, compliance, findings, killSwitches] = await Promise.all([
     AgentSchedule.find({ tenantId: ctx.tenantId }).sort({ jobKey: 1 }).lean(),
     CloseRun.find({ tenantId: ctx.tenantId }).sort({ period: -1 }).limit(12).lean(),
@@ -33,7 +35,7 @@ export const GET = withApiRoute(
     compliance,
     findings,
     killSwitches,
-    astraReport: runAstraCapabilityAndEvalReport(),
+    ...(includeEval ? { astraReport: runAstraCapabilityAndEvalReport() } : {}),
   });
 });
 
