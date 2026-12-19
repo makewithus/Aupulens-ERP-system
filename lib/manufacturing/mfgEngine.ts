@@ -314,6 +314,28 @@ async function resolveFgAccountId(tenantId: string, itemId: string, session: Cli
   }
 }
 
+async function assertMfgOrderActionable(
+  tenantId: string,
+  mo: any,
+  action: "issue" | "report-operation" | "complete",
+  session: ClientSession | null,
+) {
+  if (!(await isKernelMfgEnabled(tenantId, session))) {
+    throw new MfgEngineError("MODULE_DISABLED", 403, "Manufacturing kernel module is not enabled for this workspace.");
+  }
+  if (mo.kernelMode === false) {
+    throw new MfgEngineError("KERNEL_MODE_REQUIRED", 409, "Production order is not in kernel mode.");
+  }
+  const allowed = [MFG_KERNEL_STATE.RELEASED, MFG_KERNEL_STATE.IN_PROGRESS];
+  if (!allowed.includes(mo.productionStatus)) {
+    throw new MfgEngineError(
+      "INVALID_STATE",
+      409,
+      `Cannot ${action} production order in state "${mo.productionStatus}". Order must be released or in progress.`,
+    );
+  }
+}
+
 /** MFG-03 + MFG-05: Consume RM valuation layers into WIP and post `mfg.order.material_issued`. */
 export async function issueMaterialsForMo(input: {
   tenantId: string;
@@ -327,6 +349,7 @@ export async function issueMaterialsForMo(input: {
   const runInTx = async (session: ClientSession | null) => {
     const mo = await ManufacturingOrder.findOne({ _id: input.moId, tenantId: input.tenantId }).session(session);
     if (!mo) throw new MfgEngineError("MO_NOT_FOUND", 404, "Production order not found.");
+    await assertMfgOrderActionable(input.tenantId, mo, "issue", session);
 
     const { warehouseId, byKind } = await ensureDefaultLocations(
       input.tenantId,
@@ -553,6 +576,7 @@ export async function reportOperationForMo(input: {
     const session = tx?.session ?? null;
     const mo = await ManufacturingOrder.findOne({ _id: input.moId, tenantId: input.tenantId }).session(session);
     if (!mo) throw new MfgEngineError("MO_NOT_FOUND", 404, "Production order not found.");
+    await assertMfgOrderActionable(input.tenantId, mo, "report-operation", session);
 
     const wc = await WorkCentre.findOne({ _id: input.workCentreId, tenantId: input.tenantId }).session(session).lean<any>();
     if (!wc) throw new MfgEngineError("WORK_CENTRE_NOT_FOUND", 404, "Work centre not found.");
@@ -736,6 +760,20 @@ export async function completeProductionForMo(input: {
     const session = tx?.session ?? null;
     const mo = await ManufacturingOrder.findOne({ _id: input.moId, tenantId: input.tenantId }).session(session);
     if (!mo) throw new MfgEngineError("MO_NOT_FOUND", 404, "Production order not found.");
+    await assertMfgOrderActionable(input.tenantId, mo, "complete", session);
+    const curCosting = (mo.costing ?? {}) as Record<string, any>;
+    const grossWipInMinor =
+      Number(curCosting.materialMinor ?? 0) +
+      Number(curCosting.labourMinor ?? 0) +
+      Number(curCosting.overheadMinor ?? 0) +
+      Number(curCosting.subcontractMinor ?? 0);
+    if (grossWipInMinor <= 0) {
+      throw new MfgEngineError(
+        "NO_WIP_TO_COMPLETE",
+        422,
+        "Cannot complete production order with no materials issued or operation costs recorded.",
+      );
+    }
 
     const doneAt = input.occurredAt ?? new Date();
     const targetQty = Math.max(0.0001, Number(mo.header.quantity || 1));
@@ -997,16 +1035,52 @@ export async function completeProductionForMo(input: {
         costing.wipBalanceMinor = 0;
       }
 
-      // Zero out remaining production-location physical quants cleanly so physical = internal warehouse stock
-      const prodQuants = await StockQuant.find({
+      // Reduce production-location quants strictly for this order's own issued component moves
+      // so closing one MO never wipes another open order's issued stock.
+      const orderMoves = await StockLedgerMove.find({
         tenantId: input.tenantId,
-        locationId: byKind.production._id,
-        onHand: { $ne: 0 },
+        transferId: mo._id,
+        toLocationId: byKind.production._id,
       })
+        .select("itemId warehouseId qty")
         .session(session ?? null)
-        .lean<any[]>();
-      for (const pq of prodQuants) {
-        await StockQuant.updateOne({ _id: pq._id }, { $set: { onHand: 0, available: 0 } }, { session: session ?? undefined });
+        .lean<Array<{ itemId: mongoose.Types.ObjectId; warehouseId: mongoose.Types.ObjectId; qty: number }>>();
+      const issuedByItem = new Map<string, { itemId: mongoose.Types.ObjectId; warehouseId: mongoose.Types.ObjectId; qty: number }>();
+      for (const mv of orderMoves) {
+        const key = `${String(mv.warehouseId)}:${String(mv.itemId)}`;
+        const cur = issuedByItem.get(key) ?? { itemId: mv.itemId, warehouseId: mv.warehouseId, qty: 0 };
+        cur.qty += Number(mv.qty || 0);
+        issuedByItem.set(key, cur);
+      }
+      if (issuedByItem.size > 0) {
+        const returnedMoves = await StockLedgerMove.find({
+          tenantId: input.tenantId,
+          transferId: mo._id,
+          fromLocationId: byKind.production._id,
+          itemId: { $in: Array.from(issuedByItem.values()).map((v) => v.itemId) },
+        })
+          .select("itemId warehouseId qty")
+          .session(session ?? null)
+          .lean<Array<{ itemId: mongoose.Types.ObjectId; warehouseId: mongoose.Types.ObjectId; qty: number }>>();
+        for (const rm of returnedMoves) {
+          const key = `${String(rm.warehouseId)}:${String(rm.itemId)}`;
+          const cur = issuedByItem.get(key);
+          if (cur) cur.qty -= Number(rm.qty || 0);
+        }
+        for (const entry of issuedByItem.values()) {
+          if (entry.qty > 0) {
+            await syncQuantSlice(
+              {
+                tenantId: input.tenantId,
+                itemId: entry.itemId,
+                warehouseId: entry.warehouseId,
+                locationId: byKind.production._id as mongoose.Types.ObjectId,
+                onHandDelta: -entry.qty,
+              },
+              session,
+            );
+          }
+        }
       }
       mo.productionStatus = MFG_KERNEL_STATE.CLOSED as any;
       mo.closedAt = doneAt;
