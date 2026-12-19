@@ -13,7 +13,9 @@ export interface IPaymentRunItem {
   dueDate?: Date;
   amountMinor: number;
   beneficiaryAccountMasked: string;
+  beneficiaryAccountEncrypted?: string;
   beneficiaryIfsc: string;
+  bankDetailsOverridden?: boolean;
   status: "pending" | "confirmed" | "rejected";
   rejectionReason?: string;
   journalId?: mongoose.Types.ObjectId;
@@ -46,7 +48,9 @@ const PaymentRunItemSchema = new Schema<IPaymentRunItem>(
     dueDate: { type: Date },
     amountMinor: { type: Number, required: true, min: 1 },
     beneficiaryAccountMasked: { type: String, required: true },
+    beneficiaryAccountEncrypted: { type: String },
     beneficiaryIfsc: { type: String, required: true },
+    bankDetailsOverridden: { type: Boolean, default: false },
     status: { type: String, enum: ["pending", "confirmed", "rejected"], default: "pending" },
     rejectionReason: { type: String },
     journalId: { type: Schema.Types.ObjectId, ref: "JournalEntry" },

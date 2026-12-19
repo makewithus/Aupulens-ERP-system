@@ -1,7 +1,9 @@
 import mongoose from "mongoose";
-import PaymentRun, { type IPaymentRun } from "@/models/finance/PaymentRun";
+import PaymentRun, { type IPaymentRun, type IPaymentRunItem } from "@/models/finance/PaymentRun";
+import Account from "@/models/finance/Account";
 import Invoice from "@/models/finance/Invoice";
 import Customer from "@/models/sales/Customer";
+import { decrypt, encryptVersioned } from "@/lib/crypto";
 import { getRoleAccount } from "@/lib/accounting/accountRoles";
 import { createPostedJournalEntry } from "@/lib/accounting/posting";
 import { runFinancialTransaction } from "@/lib/accounting/financialTransaction";
@@ -37,6 +39,17 @@ function maskAccount(acct: string): string {
   return clean.length <= 4 ? clean : `${"*".repeat(Math.max(2, clean.length - 4))}${clean.slice(-4)}`;
 }
 
+function sanitizeRunForCaller(run: IPaymentRun): IPaymentRun {
+  return {
+    ...run,
+    items: (run.items ?? []).map((item) => {
+      const rest = { ...item };
+      delete rest.beneficiaryAccountEncrypted;
+      return rest;
+    }),
+  };
+}
+
 export async function createPaymentRun(
   tenantId: string,
   input: {
@@ -47,15 +60,55 @@ export async function createPaymentRun(
   },
 ): Promise<IPaymentRun> {
   if (!input.billIds.length) throw new PaymentRunError(400, "NO_BILLS", "Pick at least one due vendor bill.");
+  const uniqueBillIds = [...new Set(input.billIds.map((id) => String(id).trim()))];
+  if (uniqueBillIds.length !== input.billIds.length) {
+    throw new PaymentRunError(400, "DUPLICATE_BILL_IDS", "Each vendor bill may appear only once in a payment run.");
+  }
+  if (uniqueBillIds.some((id) => !mongoose.isValidObjectId(id))) {
+    throw new PaymentRunError(400, "INVALID_BILL_ID", "One or more bill IDs are invalid.");
+  }
+  if (!mongoose.isValidObjectId(input.bankAccountId)) {
+    throw new PaymentRunError(422, "INVALID_BANK_ACCOUNT", "A valid company bank or cash account is required.");
+  }
+  const sourceBank = await Account.findOne({
+    _id: new mongoose.Types.ObjectId(input.bankAccountId),
+    tenantId,
+    isActive: { $ne: false },
+    isPosting: { $ne: false },
+    accountClass: { $in: ["bank", "cash"] },
+  })
+    .select("_id")
+    .lean();
+  if (!sourceBank) {
+    throw new PaymentRunError(422, "INVALID_BANK_ACCOUNT", "Payment run bank account must be an active bank or cash posting account in this workspace.");
+  }
+
+  const billOids = uniqueBillIds.map((id) => new mongoose.Types.ObjectId(id));
+  const overlap = await PaymentRun.findOne({
+    tenantId,
+    status: { $in: ["draft", "approved", "exported"] },
+    items: { $elemMatch: { billId: { $in: billOids }, status: "pending" } },
+  })
+    .select("runNumber")
+    .lean<{ runNumber?: string } | null>();
+  if (overlap) {
+    throw new PaymentRunError(
+      409,
+      "BILL_ALREADY_IN_RUN",
+      `One or more bills are already pending in open payment run ${overlap.runNumber ?? ""}.`,
+    );
+  }
+
   const bankDetailsMap = new Map((input.bankDetailsByParty ?? []).map((b) => [b.partyId, b]));
 
   const bills = await Invoice.find({
-    _id: { $in: input.billIds.map((id) => new mongoose.Types.ObjectId(id)) },
+    _id: { $in: billOids },
     tenantId,
+    moveType: "in_invoice",
     state: DOCUMENT_STATUS.POSTED,
   }).lean<Array<Record<string, any>>>();
-  if (bills.length !== input.billIds.length) {
-    throw new PaymentRunError(404, "BILL_NOT_FOUND", "One or more posted vendor bills were not found.");
+  if (bills.length !== billOids.length) {
+    throw new PaymentRunError(404, "BILL_NOT_FOUND", "One or more posted vendor bills (in_invoice) were not found.");
   }
 
   const partyIds = [...new Set(bills.map((b) => String(b.partnerId)).filter(Boolean))];
@@ -66,16 +119,19 @@ export async function createPaymentRun(
     : [];
   const partnerById = new Map(partners.map((p) => [String(p._id), p]));
 
-  const builtItems = bills.map((b) => {
+  const builtItems: IPaymentRunItem[] = bills.map((b) => {
     const pid = String(b.partnerId);
     const partner = partnerById.get(pid);
     const ov = bankDetailsMap.get(pid);
-    const accountNum = String(
-      ov?.accountNumber || partner?.accountNumber || partner?.bankAccount?.accountNumber || "",
-    ).trim();
-    const ifsc = String(ov?.ifsc || partner?.ifscCode || partner?.bankAccount?.ifsc || "")
+    const storedAcct = String(partner?.accountNumber || partner?.bankAccount?.accountNumber || "").trim();
+    const storedIfsc = String(partner?.ifscCode || partner?.bankAccount?.ifsc || "")
       .trim()
       .toUpperCase();
+    const accountNum = String(ov?.accountNumber || storedAcct).trim();
+    const ifsc = String(ov?.ifsc || storedIfsc)
+      .trim()
+      .toUpperCase();
+    const bankDetailsOverridden = Boolean(ov && (accountNum !== storedAcct || ifsc !== storedIfsc));
     const billNo = String(b.name || b.invoiceNumber || b._id);
     // I-13: beneficiary bank details must be present/verified before queueing
     if (!accountNum || !/^[A-Z]{4}0[A-Z0-9]{6}$/.test(ifsc)) {
@@ -100,7 +156,9 @@ export async function createPaymentRun(
       dueDate: b.dueDate ? new Date(b.dueDate) : undefined,
       amountMinor,
       beneficiaryAccountMasked: maskAccount(accountNum),
+      beneficiaryAccountEncrypted: encryptVersioned(accountNum),
       beneficiaryIfsc: ifsc,
+      bankDetailsOverridden,
       status: "pending" as const,
     };
   });
@@ -130,16 +188,22 @@ export async function createPaymentRun(
     action: "create",
     actor: { kind: "user", id: input.createdBy },
     docNumber: runNumber,
-    after: { totalMinor, count: builtItems.length, msmeCount: builtItems.filter((i) => i.isMsme).length },
+    after: {
+      totalMinor,
+      count: builtItems.length,
+      msmeCount: builtItems.filter((i) => i.isMsme).length,
+      overriddenCount: builtItems.filter((i) => i.bankDetailsOverridden).length,
+    },
   });
 
-  return run.toObject();
+  return sanitizeRunForCaller(run.toObject());
 }
 
 export async function approvePaymentRun(
   tenantId: string,
   runId: string,
   approverId: string,
+  options?: { confirmBankOverrides?: boolean },
 ): Promise<IPaymentRun> {
   const existing = await PaymentRun.findOne({ _id: runId, tenantId }).lean<IPaymentRun | null>();
   if (!existing) throw new PaymentRunError(404, "RUN_NOT_FOUND", "Payment run not found.");
@@ -150,12 +214,26 @@ export async function approvePaymentRun(
     throw new PaymentRunError(409, "INVALID_STATUS", "Only draft payment runs can be approved.");
   }
 
+  // I-13: beneficiary overrides must be explicitly confirmed by the independent approver.
+  const overriddenBills = existing.items.filter((i) => i.bankDetailsOverridden).map((i) => i.billNumber);
+  if (overriddenBills.length > 0 && !options?.confirmBankOverrides) {
+    throw new PaymentRunError(
+      409,
+      "BANK_DETAILS_APPROVAL_REQUIRED",
+      `Verify and explicitly confirm overridden beneficiary bank details for: ${overriddenBills.join(", ")} (I-13).`,
+    );
+  }
+
   const csvRows = [
-    "Bill,Vendor,MSME,IFSC,MaskedAccount,AmountINR",
-    ...existing.items.map(
-      (i) =>
-        `${i.billNumber},${i.partyName.replace(/,/g, " ")},${i.isMsme ? "YES" : "NO"},${i.beneficiaryIfsc},${i.beneficiaryAccountMasked},${(i.amountMinor / 100).toFixed(2)}`,
-    ),
+    "Bill,Vendor,MSME,IFSC,AccountNumber,AmountINR",
+    ...existing.items.map((i) => {
+      if (!i.beneficiaryAccountEncrypted) {
+        throw new PaymentRunError(422, "BANK_ACCOUNT_MISSING_EXECUTABLE", `Missing executable bank account for bill ${i.billNumber}.`);
+      }
+      const acct = decrypt(i.beneficiaryAccountEncrypted).replace(/[,\r\n]/g, "");
+      const safeName = i.partyName.replace(/[,\r\n]/g, " ");
+      return `${i.billNumber},${safeName},${i.isMsme ? "YES" : "NO"},${i.beneficiaryIfsc},${acct},${(i.amountMinor / 100).toFixed(2)}`;
+    }),
   ];
 
   const updated = await PaymentRun.findOneAndUpdate(
@@ -180,9 +258,10 @@ export async function approvePaymentRun(
     toState: "exported",
     actor: { kind: "user", id: approverId },
     docNumber: existing.runNumber,
+    after: { bankOverridesConfirmed: Boolean(options?.confirmBankOverrides), overriddenBills },
   });
 
-  return updated!;
+  return sanitizeRunForCaller(updated!);
 }
 
 export async function settlePaymentRunFeedback(
@@ -199,7 +278,7 @@ export async function settlePaymentRunFeedback(
       throw new PaymentRunError(409, "RUN_NOT_APPROVED", "Payment run must be approved/exported before settlement.");
     }
 
-    const apRole = await getRoleAccount(tenantId, "ap_control", { session: tx.session });
+    let fallbackApId: mongoose.Types.ObjectId | undefined;
     const feedbackMap = new Map(feedback.map((f) => [f.billId, f]));
 
     for (const item of run.items) {
@@ -211,6 +290,28 @@ export async function settlePaymentRunFeedback(
         continue;
       }
 
+      const bill = await Invoice.findOne({ _id: item.billId, tenantId, moveType: "in_invoice" }).session(tx.session);
+      if (!bill) {
+        throw new PaymentRunError(404, "BILL_NOT_FOUND", `Vendor bill ${item.billNumber} not found.`);
+      }
+      const residualMinor = Math.round(Number(bill.amountResidual ?? bill.amountTotal ?? 0) * 100);
+      if (item.amountMinor > residualMinor) {
+        throw new PaymentRunError(
+          409,
+          "BILL_OVERPAYMENT",
+          `Cannot settle ${(item.amountMinor / 100).toFixed(2)} for ${item.billNumber}; only ${(residualMinor / 100).toFixed(2)} remains due.`,
+        );
+      }
+
+      let debitAccountId = bill.payableAccountId as mongoose.Types.ObjectId | undefined;
+      if (!debitAccountId) {
+        if (!fallbackApId) {
+          const apRole = await getRoleAccount(tenantId, "ap_control", { session: tx.session });
+          fallbackApId = apRole._id as mongoose.Types.ObjectId;
+        }
+        debitAccountId = fallbackApId;
+      }
+
       const amountRupees = item.amountMinor / 100;
       const je = await createPostedJournalEntry(
         {
@@ -220,7 +321,7 @@ export async function settlePaymentRunFeedback(
           header: { journalType: "bank", date, ref: `${run.runNumber}:${item.billNumber}` },
           lineIds: [
             {
-              accountId: apRole._id as mongoose.Types.ObjectId,
+              accountId: debitAccountId,
               partnerId: item.partyId,
               debit: amountRupees,
               credit: 0,
@@ -239,19 +340,27 @@ export async function settlePaymentRunFeedback(
         { emitEvent: false },
       );
 
+      const nextResidualMinor = residualMinor - item.amountMinor;
       await Invoice.updateOne(
         { _id: item.billId, tenantId },
-        { $inc: { amountResidual: -amountRupees }, $set: { paymentState: PAYMENT_STATE.PAID } },
+        {
+          $set: {
+            amountResidual: nextResidualMinor / 100,
+            paymentState: nextResidualMinor === 0 ? PAYMENT_STATE.PAID : PAYMENT_STATE.PARTIAL,
+          },
+        },
         { session: tx.session },
       );
       item.status = "confirmed";
       item.journalId = je._id as mongoose.Types.ObjectId;
     }
 
-    run.status = "settled";
-    run.settledAt = new Date();
+    if (!run.items.some((i) => i.status === "pending")) {
+      run.status = "settled";
+      run.settledAt = new Date();
+    }
     await run.save({ session: tx.session });
-    return run.toObject();
+    return sanitizeRunForCaller(run.toObject());
   });
 }
 

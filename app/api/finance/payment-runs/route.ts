@@ -15,7 +15,11 @@ export const GET = withApiRoute(
   { roles: ["admin", "master-admin", "finance", "accountant", "auditor", "owner"] },
   async (_req, ctx) => {
     await connectDB();
-    const runs = await PaymentRun.find({ tenantId: ctx.tenantId }).sort({ createdAt: -1 }).limit(50).lean();
+    const runs = await PaymentRun.find({ tenantId: ctx.tenantId })
+      .select("-items.beneficiaryAccountEncrypted")
+      .sort({ createdAt: -1 })
+      .limit(50)
+      .lean();
     return NextResponse.json({ runs });
   },
 );
@@ -26,7 +30,9 @@ export const POST = withApiRoute({ roles: FINANCE_ROLES }, async (req, ctx) => {
   const action = String(body?.action ?? "create");
   try {
     if (action === "approve") {
-      const run = await approvePaymentRun(ctx.tenantId, String(body?.runId ?? ""), ctx.userId);
+      const run = await approvePaymentRun(ctx.tenantId, String(body?.runId ?? ""), ctx.userId, {
+        confirmBankOverrides: body?.confirmBankOverrides === true,
+      });
       return NextResponse.json({ run });
     }
     if (action === "feedback") {
