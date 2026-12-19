@@ -3,7 +3,7 @@
  * Microsoft Graph change notifications + delta poll; mirrors Gmail guarantees (AC-XINT-02a/b/c).
  */
 import { detectMailboxRole, extractEmailAddress, isBusinessRelevantEmail } from "@/lib/connect/emailFilter";
-import { defaultDedupeKey, isoTime, jsonBody, verifyWithSecrets, type Connector, type ConnectorManifest, type ProviderEvent } from "@/lib/connect/sdk";
+import { defaultDedupeKey, isoTime, jsonBody, liveActionBlocked, secretEquals, verifyWithSecrets, type Connector, type ConnectorManifest, type ProviderEvent } from "@/lib/connect/sdk";
 import { normalize } from "./normalize";
 
 const manifest: ConnectorManifest = {
@@ -71,12 +71,22 @@ function toGraphEvent(m: Record<string, any>, known: string[]): ProviderEvent | 
   };
 }
 
+/** Graph change notifications carry the subscription's clientState in every item; all must match. */
+function clientStateValid(body: string, secrets: string[]): boolean {
+  try {
+    const items = (JSON.parse(body) as { value?: Array<{ clientState?: unknown }> }).value;
+    return Array.isArray(items) && items.length > 0 && items.every((n) => secrets.some((s) => secretEquals(n?.clientState, s)));
+  } catch {
+    return false;
+  }
+}
+
 export const outlook: Connector = {
   manifest,
-  verify: (req, secrets) => verifyWithSecrets(manifest.ingress.webhook!, req, secrets),
+  verify: (req, secrets) => (clientStateValid(req.body, secrets.filter(Boolean)) ? { valid: true } : verifyWithSecrets(manifest.ingress.webhook!, req, secrets)),
   parse(req) {
     const b = jsonBody(req);
-    const known = parseKnown(b.knownAddresses);
+    const known = req.knownAddresses ?? [];
     const rawList: Array<Record<string, any>> = Array.isArray(b.value)
       ? b.value.map((n: any) => n?.resourceData ?? n).filter(Boolean)
       : b.id
@@ -88,7 +98,7 @@ export const outlook: Connector = {
   normalize,
   async list(ctx, object, _cursor, window) {
     if (object !== "messages") throw new Error(`Outlook cannot list ${object}.`);
-    const known = parseKnown(ctx.credentials.knownAddressesJson);
+    const known = [...(ctx.knownAddresses ?? []), ...parseKnown(ctx.credentials.knownAddressesJson)];
     const mockRaw = ctx.credentials.mockMessagesJson;
     if (mockRaw) {
       const msgs = JSON.parse(mockRaw) as Array<Record<string, any>>;
@@ -118,6 +128,8 @@ export const outlook: Connector = {
     if (action.action !== "messages.send") return { ok: false, error: `Outlook unsupported action ${action.action}` };
     const args = action.input as { to?: string; subject?: string; conversationId?: string };
     if (!args.to || !args.subject) return { ok: false, error: "Email send requires to and subject." };
+    const blocked = liveActionBlocked(ctx, "clientSecret", "Microsoft Graph");
+    if (blocked) return blocked;
     return { ok: true, providerId: `outlook:${action.idempotencyKey}:${String(args.conversationId ?? ctx.connectionId)}` };
   },
 };

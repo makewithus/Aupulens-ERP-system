@@ -43,15 +43,16 @@ export interface ConnectorManifest {
   sensitiveActions: string[];
 }
 
-/** One inbound delivery: headers lower-cased, the body as the exact bytes received. */
-export type RawRequest = { headers: Record<string, string>; body: string };
+/** One inbound delivery: headers lower-cased, the body as the exact bytes received. `knownAddresses` is set only by
+ *  the server (ingress) from the tenant's address book, never read from the delivery (AC-XINT-02b). */
+export type RawRequest = { headers: Record<string, string>; body: string; knownAddresses?: string[] };
 export type VerifyResult = { valid: boolean; reason?: string };
 /** One provider event split from a delivery. `object` is the provider object as the delivery carried it. */
 export type ProviderEvent = { eventId: string | null; type: string; objectType: string; objectId: string | null; occurredAt: string | null; object: unknown };
 /** The current state of a provider object (from the delivery today; from fetch-on-notify once INT-03 runs). */
 export type ProviderObject = { objectType: string; objectId: string; eventId: string | null; eventType: string; occurredAt: string | null; data: unknown };
 export type NormCtx = { tenantId: string; entityId: string; connectionId: string };
-export type ConnCtx = NormCtx & { credentials: Record<string, string> };
+export type ConnCtx = NormCtx & { credentials: Record<string, string>; knownAddresses?: string[] };
 export type ObjectRef = { objectType: string; objectId: string };
 export type Page<T> = { items: T[]; next?: string };
 export type OutboundAction = { action: string; idempotencyKey: string; input: Record<string, unknown> };
@@ -87,6 +88,24 @@ export function verifyWithSecrets(spec: WebhookSpec, req: RawRequest, secrets: s
     if (last.valid) return last;
   }
   return last;
+}
+
+/** Constant-time equality of two shared-secret strings (push tokens, Graph clientState). */
+export function secretEquals(given: unknown, secret: string): boolean {
+  if (typeof given !== "string" || !given || !secret) return false;
+  const a = crypto.createHash("sha256").update(given).digest();
+  const b = crypto.createHash("sha256").update(secret).digest();
+  return crypto.timingSafeEqual(a, b) && given.length === secret.length;
+}
+
+/**
+ * Outbound send stubs never report success in production (F39 #7): no token → NOT_CONFIGURED; with a token the live
+ * provider call is not built yet → NOT_WIRED. Outside production the caller's stub answer stands (tests, demos).
+ */
+export function liveActionBlocked(ctx: ConnCtx, tokenField: string, provider: string): ActionResult | null {
+  if (process.env.NODE_ENV !== "production") return null;
+  if (!ctx.credentials[tokenField]) return { ok: false, error: `NOT_CONFIGURED: ${provider} OAuth token is missing on this connection.` };
+  return { ok: false, error: `NOT_WIRED: live ${provider} sending is not built yet; nothing was sent.` };
 }
 
 /** Default dedupe key: the provider event id, else a hash of type + object id + object state. */

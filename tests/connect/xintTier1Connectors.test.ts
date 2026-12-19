@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import crypto from "node:crypto";
+import { describe, expect, it, vi } from "vitest";
 import { signForScheme } from "@/lib/integrations/webhookVerify";
 import { getConnectConnector } from "@/lib/connect/connectors";
 import { FIXTURE_CTX, loadFixtures, runDelivery } from "@/lib/connect/harness";
@@ -14,6 +15,15 @@ describe("XINT Tier-1 Connect v2 connectors (Gmail, Outlook, IndiaMART, Slack/Te
     expect(isBusinessRelevantEmail({ from: "friend@gmail.com", to: "personal@company.com" }, ["vendor@acme.in"])).toBe(false);
     expect(isBusinessRelevantEmail({ from: "vendor@acme.in", to: "user@company.com" }, ["vendor@acme.in"])).toBe(true);
     expect(isBusinessRelevantEmail({ from: "unknown@gmail.com", to: "bills+acme@company.in" }, ["vendor@acme.in"])).toBe(true);
+    // F39 #4: no address book → only shared mailboxes; payload matchedPartyId is not trusted; HR/legal mail is blocked.
+    expect(isBusinessRelevantEmail({ from: "vendor@acme.in", to: "user@company.com" }, [])).toBe(false);
+    expect(isBusinessRelevantEmail({ from: "x@gmail.com", to: "user@company.com", matchedPartyId: "p1" } as never, [])).toBe(false);
+    expect(isBusinessRelevantEmail({ from: "vendor@acme.in", to: "hr@company.com" }, ["vendor@acme.in"])).toBe(false);
+    expect(isBusinessRelevantEmail({ from: "vendor@acme.in", to: "bills@company.com", subject: "Legal notice" }, ["vendor@acme.in"])).toBe(false);
+    // The delivery's own knownAddresses list is ignored; only the server-set req.knownAddresses counts.
+    const vouched = JSON.stringify({ id: "gv", from: "x@gmail.com", to: "me@co.in", knownAddresses: ["x@gmail.com"] });
+    expect(gmail.parse({ headers: {}, body: vouched })).toEqual([]);
+    expect(gmail.parse({ headers: {}, body: vouched, knownAddresses: ["x@gmail.com"] })).toHaveLength(1);
 
     const gFixtures = loadFixtures("gmail");
     expect(gFixtures.map((f) => f.file)).toContain("unrelated-personal-ignored.json");
@@ -148,5 +158,40 @@ describe("XINT Tier-1 Connect v2 connectors (Gmail, Outlook, IndiaMART, Slack/Te
     expect(ev.fields.requiresWebAuth).toBe(true);
     expect(ev.fields.surface).toBe("teams");
   });
-});
 
+  it("F39 #7: Slack v0 signing, push tokens, payload cannot vouch for a session, no stub success in production", async () => {
+    const st = getConnectConnector("slack_teams")!;
+    const body = JSON.stringify({ type: "approval_action", actionId: "a9", workItemId: "wi_9", decision: "approve", sensitivity: "sensitive", aupulensSessionVerified: true });
+    const ts = String(Math.floor(Date.now() / 1000));
+    const v0 = "v0=" + crypto.createHmac("sha256", "slack_sec").update(`v0:${ts}:${body}`).digest("hex");
+    expect(st.verify({ headers: { "x-slack-signature": v0, "x-slack-request-timestamp": ts }, body }, ["slack_sec"]).valid).toBe(true);
+    expect(st.verify({ headers: { "x-slack-signature": v0, "x-slack-request-timestamp": String(Number(ts) - 600) }, body }, ["slack_sec"]).valid).toBe(false);
+    expect(st.verify({ headers: { "x-slack-signature": v0 }, body }, ["slack_sec"]).valid).toBe(false);
+    expect(st.verify({ headers: { "x-slack-signature": v0, "x-slack-request-timestamp": ts }, body: body + " " }, ["slack_sec"]).valid).toBe(false);
+
+    const [ev] = runDelivery(st, { headers: {}, body }, FIXTURE_CTX);
+    expect(ev.fields.requiresWebAuth).toBe(true);
+    const ctx = { tenantId: "t1", entityId: "t1", connectionId: "c1", credentials: {} };
+    const sens = await st.act!(ctx, { action: "approvals.write", idempotencyKey: "k", input: { workItemId: "wi_9", sensitivity: "sensitive", aupulensSessionVerified: true } });
+    expect(sens.error).toMatch(/WEB_AUTH_REQUIRED/);
+
+    const gmail = getConnectConnector("gmail")!;
+    const outlook = getConnectConnector("outlook")!;
+    expect(gmail.verify({ headers: { "x-goog-channel-token": "push_tok" }, body: "{}" }, ["push_tok"]).valid).toBe(true);
+    expect(gmail.verify({ headers: { "x-goog-channel-token": "wrong" }, body: "{}" }, ["push_tok"]).valid).toBe(false);
+    const graph = (cs: string) => JSON.stringify({ value: [{ clientState: cs, resourceData: { id: "m1" } }] });
+    expect(outlook.verify({ headers: {}, body: graph("cs_secret") }, ["cs_secret"]).valid).toBe(true);
+    expect(outlook.verify({ headers: {}, body: graph("nope") }, ["cs_secret"]).valid).toBe(false);
+
+    vi.stubEnv("NODE_ENV", "production");
+    try {
+      const send = { action: "messages.send", idempotencyKey: "k2", input: { to: "a@b.in", subject: "Hi" } };
+      expect(await gmail.act!(ctx, send)).toMatchObject({ ok: false, error: expect.stringMatching(/NOT_CONFIGURED/) });
+      expect(await outlook.act!(ctx, send)).toMatchObject({ ok: false });
+      expect(await st.act!(ctx, { action: "approvals.write", idempotencyKey: "k3", input: { workItemId: "wi_1", sensitivity: "routine" } })).toMatchObject({ ok: false });
+      expect(await st.act!({ ...ctx, credentials: { botToken: "xoxb" } }, { action: "messages.send", idempotencyKey: "k4", input: {} })).toMatchObject({ ok: false, error: expect.stringMatching(/NOT_WIRED/) });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+});

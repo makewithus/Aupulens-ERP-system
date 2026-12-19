@@ -3,7 +3,7 @@
  * Two-way email sync + bills@ intake with push webhook + gap-fill poll; ignores unrelated personal mail (AC-XINT-02b).
  */
 import { detectMailboxRole, extractEmailAddress, isBusinessRelevantEmail } from "@/lib/connect/emailFilter";
-import { defaultDedupeKey, isoTime, jsonBody, verifyWithSecrets, type Connector, type ConnectorManifest, type ProviderEvent } from "@/lib/connect/sdk";
+import { defaultDedupeKey, isoTime, jsonBody, liveActionBlocked, secretEquals, verifyWithSecrets, type Connector, type ConnectorManifest, type ProviderEvent } from "@/lib/connect/sdk";
 import { normalize } from "./normalize";
 
 const manifest: ConnectorManifest = {
@@ -74,10 +74,11 @@ function toMessageEvent(m: Record<string, any>, known: string[]): ProviderEvent 
 
 export const gmail: Connector = {
   manifest,
-  verify: (req, secrets) => verifyWithSecrets(manifest.ingress.webhook!, req, secrets),
+  // Pub/Sub push carries the shared channel token (x-goog-channel-token); our relay may sign with HMAC instead.
+  verify: (req, secrets) => (secrets.some((s) => secretEquals(req.headers["x-goog-channel-token"], s)) ? { valid: true } : verifyWithSecrets(manifest.ingress.webhook!, req, secrets)),
   parse(req) {
     const b = jsonBody(req);
-    const known = parseKnownAddresses(b.knownAddresses);
+    const known = req.knownAddresses ?? [];
     const list: Array<Record<string, any>> = Array.isArray(b.messages) ? b.messages : b.id ? [b] : [];
     return list.map((m) => toMessageEvent(m, known)).filter((x): x is ProviderEvent => x !== null);
   },
@@ -85,7 +86,7 @@ export const gmail: Connector = {
   normalize,
   async list(ctx, object, _cursor, window) {
     if (object !== "messages") throw new Error(`Gmail cannot list ${object}.`);
-    const known = parseKnownAddresses(ctx.credentials.knownAddressesJson);
+    const known = [...(ctx.knownAddresses ?? []), ...parseKnownAddresses(ctx.credentials.knownAddressesJson)];
     const mockRaw = ctx.credentials.mockMessagesJson;
     if (mockRaw) {
       const msgs = JSON.parse(mockRaw) as Array<Record<string, any>>;
@@ -116,6 +117,8 @@ export const gmail: Connector = {
     if (action.action !== "messages.send") return { ok: false, error: `Gmail unsupported action ${action.action}` };
     const args = action.input as { to?: string; subject?: string; threadId?: string };
     if (!args.to || !args.subject) return { ok: false, error: "Email send requires to and subject." };
+    const blocked = liveActionBlocked(ctx, "refreshToken", "Gmail");
+    if (blocked) return blocked;
     return { ok: true, providerId: `gmail:${action.idempotencyKey}:${String(args.threadId ?? ctx.connectionId)}` };
   },
 };

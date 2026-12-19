@@ -18,7 +18,8 @@ export function normalize(obj: ProviderObject, ctx: NormCtx): CanonicalEvent[] {
           workItemId: d.workItemId ? String(d.workItemId) : null,
           decision: d.decision === "reject" ? "reject" : "approve",
           sensitivity: d.sensitivity === "sensitive" ? "sensitive" : "routine",
-          requiresWebAuth: d.sensitivity === "sensitive" && d.aupulensSessionVerified !== true,
+          // A payload cannot vouch for an Aupulens session (F39 #7): sensitive always needs the web.
+          requiresWebAuth: d.sensitivity === "sensitive",
           actorUserId: d.actorUserId ? String(d.actorUserId) : null,
         },
       },

@@ -14,13 +14,15 @@ import SyncCursor from "@/models/shared/SyncCursor";
 import { resolveCredentials } from "@/lib/integrations/connectionService";
 import { getConnectConnector } from "./connectors";
 import { bodyStore } from "./bodyStore";
+import { knownEmailAddresses } from "./knownEmails";
 
 export async function pullObjects(tenantId: string, connectionId: string, object: string, cursor?: string, window?: { from?: Date; to?: Date }) {
   const conn = await Connection.findOne({ _id: connectionId, tenantId });
   if (!conn) throw new Error("Connection not found.");
   const connector = getConnectConnector(conn.connectorId);
   if (!connector?.list || !connector.manifest.ingress.poll?.objects.includes(object)) throw new Error(`${conn.connectorId} cannot list ${object}.`);
-  const page = await connector.list({ tenantId, entityId: conn.entityId, connectionId, credentials: await resolveCredentials(conn) }, object, cursor, window);
+  const knownAddresses = connector.manifest.category === "email" ? await knownEmailAddresses(tenantId) : undefined;
+  const page = await connector.list({ tenantId, entityId: conn.entityId, connectionId, credentials: await resolveCredentials(conn), knownAddresses }, object, cursor, window);
 
   let stored = 0;
   const now = new Date();

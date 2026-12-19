@@ -4,6 +4,8 @@
  *  - A verified delivery is split by the connector's parse; each event is one raw_events row keyed by its
  *    dedupe key, so 50 redeliveries leave one row (AC-INT-02a). A body parse cannot read is still kept
  *    (status failed) so nothing is lost.
+ *  - Email connectors get the tenant's address book from the server (`knownEmailAddresses`), and a delivery that
+ *    parses to no events (personal mail, AC-XINT-02b) is acknowledged with zero writes: no body, no row.
  *  - The encrypted body is stored before the rows; any storage or database error propagates and the route
  *    answers 503 so the provider retries (AC-INT-02c).
  * Normalizing and posting are the INT-03 worker's job, never this path's. Server only.
@@ -17,6 +19,7 @@ import { INTEGRATION_EVENT_DIRECTION, INTEGRATION_EVENT_STATUS } from "@/models/
 import { logEvent, resolveWebhookSecret } from "@/lib/integrations/connectionService";
 import { getConnectConnector } from "./connectors";
 import { bodyStore } from "./bodyStore";
+import { candidateAddresses, knownEmailAddresses } from "./knownEmails";
 import type { ProviderEvent, RawRequest } from "./sdk";
 
 export type IngressResult = { status: number; body: Record<string, unknown> };
@@ -47,6 +50,7 @@ export async function receiveWebhook(input: { connectionId: string; token: strin
   const req: RawRequest = { headers: Object.fromEntries([...input.headers.entries()].map(([k, v]) => [k.toLowerCase(), v])), body: input.body };
   const verdict = connector.verify(req, [(await resolveWebhookSecret(job)) ?? ""]);
   if (!verdict.valid) return { status: 401, body: { error: verdict.reason ?? "Invalid signature" } };
+  if (connector.manifest.category === "email") req.knownAddresses = await knownEmailAddresses(job.tenantId, candidateAddresses(input.body));
 
   let events: ProviderEvent[] = [];
   let parseError: string | null = null;
@@ -55,6 +59,8 @@ export async function receiveWebhook(input: { connectionId: string; token: strin
   } catch (e) {
     parseError = `Unreadable body: ${(e as Error).message}`.slice(0, 500);
   }
+  // Nothing relevant in a readable delivery (e.g. filtered personal mail): acknowledge without storing anything.
+  if (!events.length && !parseError) return { status: 200, body: { received: true, stored: 0, ignored: true } };
 
   const tenantId = job.tenantId;
   const connectionId = String(job._id);
@@ -68,7 +74,7 @@ export async function receiveWebhook(input: { connectionId: string; token: strin
   };
   const docs = events.length
     ? events.map((e) => ({ ...base, dedupeKey: connector.dedupeKey(e), providerEventId: e.eventId, eventType: e.type.slice(0, 200), objectType: e.objectType, objectId: e.objectId, status: "received", lastError: null }))
-    : [{ ...base, dedupeKey: `body:${digest}`, providerEventId: null, eventType: "unparsed", objectType: null, objectId: null, status: parseError ? "failed" : "ignored", lastError: parseError ?? "The delivery carried no events." }];
+    : [{ ...base, dedupeKey: `body:${digest}`, providerEventId: null, eventType: "unparsed", objectType: null, objectId: null, status: "failed", lastError: parseError }];
   const stored = await insertNew(docs);
 
   if (stored) {

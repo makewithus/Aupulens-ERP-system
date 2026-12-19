@@ -18,6 +18,7 @@ import RawEventBody from "@/models/shared/RawEventBody";
 import { newWebhookToken, storeCredentials } from "@/lib/integrations/connectionService";
 import { signForScheme } from "@/lib/integrations/webhookVerify";
 import { bodyStore } from "@/lib/connect/bodyStore";
+import Party from "@/models/shared/Party";
 
 const run = process.env.QA_RUN_DB_TESTS === "1";
 const T = "t-int02";
@@ -26,7 +27,7 @@ type Route = typeof import("@/app/api/public/connect/webhooks/[connectionId]/[to
 let route: Route;
 let oldRoute: typeof import("@/app/api/public/integrations/webhooks/[connectionId]/[token]/route");
 
-async function connection(connectorId: "razorpay" | "stripe" | "generic_webhook", secretField: string) {
+async function connection(connectorId: "razorpay" | "stripe" | "generic_webhook" | "gmail", secretField: string) {
   const token = newWebhookToken();
   const job = new Connection({ tenantId: T, entityId: T, connectorId, connectorVersion: "1.0.0", externalAccountId: token, name: connectorId, webhookToken: token, createdBy: new mongoose.Types.ObjectId() });
   await storeCredentials(job, { [secretField]: SECRET });
@@ -132,5 +133,25 @@ describe.skipIf(!run)("ingress v2 (INT-02)", () => {
     expect(await RawEvent.countDocuments({ tenantId: T, providerEventId: "evt_PAUSED", status: "received" })).toBe(1);
     conn.mode = "test";
     await conn.save();
+  });
+
+  it("F39 #4 (AC-XINT-02b): personal mail is acknowledged with zero writes; only server-known parties pass", async () => {
+    const gm = await connection("gmail", "pubsubSecret");
+    const signed = (b: string) => ({ "x-aupulens-gmail-signature": signForScheme("hmac_sha256_hex", b, SECRET) });
+    const before = { rows: await RawEvent.countDocuments({ tenantId: T }), bodies: await RawEventBody.countDocuments({}) };
+    // The payload vouches for itself (knownAddresses, matchedPartyId): ignored, nothing stored.
+    const personal = JSON.stringify({ id: "g_pers", from: "friend@gmail.com", to: "me@co.in", subject: "Dinner", matchedPartyId: "p1", knownAddresses: ["friend@gmail.com"] });
+    const res = await send(route, gm, personal, signed(personal));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ received: true, stored: 0, ignored: true });
+    expect(await RawEvent.countDocuments({ tenantId: T })).toBe(before.rows);
+    expect(await RawEventBody.countDocuments({})).toBe(before.bodies);
+    // HR mail from a known party is still blocked.
+    await Party.create({ tenantId: T, legalName: "Acme Traders", displayName: "Acme Traders", nameNorm: "acme traders", emailPrimary: "procurement@acmetraders.in" });
+    const hr = JSON.stringify({ id: "g_hr", from: "procurement@acmetraders.in", to: "me@co.in", subject: "Your payslip" });
+    expect(await (await send(route, gm, hr, signed(hr))).json()).toMatchObject({ stored: 0, ignored: true });
+    // A tenant party's address (resolved by the server) passes.
+    const party = JSON.stringify({ id: "g_party", from: "procurement@acmetraders.in", to: "me@co.in", subject: "PO 44" });
+    expect(await (await send(route, gm, party, signed(party))).json()).toMatchObject({ stored: 1 });
   });
 });

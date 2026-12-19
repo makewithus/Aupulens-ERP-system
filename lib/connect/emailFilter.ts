@@ -17,20 +17,24 @@ export function extractEmailAddress(raw: unknown): string {
   return bare?.[1] ?? "";
 }
 
+/** Personal, HR and legal mail never enters Aupulens, even when a known party sent it (AC-XINT-02b). */
+const BLOCKED_LOCAL_PARTS = /^(?:hr|people|payroll|careers|jobs|recruit(?:ment|ing)?|legal|counsel|compliance-legal|personal|private|medical)(?:\+[^@]*)?@/i;
+const BLOCKED_SUBJECT = /\b(?:pay ?slip|salary slip|offer letter|appointment letter|resignation|termination|appraisal|legal notice|lawsuit|litigation|medical|personal and confidential|strictly confidential)\b/i;
+
+export function isBlockedEmail(msg: { from?: unknown; to?: unknown; subject?: unknown }): boolean {
+  return BLOCKED_LOCAL_PARTS.test(extractEmailAddress(msg.to)) || BLOCKED_LOCAL_PARTS.test(extractEmailAddress(msg.from)) || BLOCKED_SUBJECT.test(String(msg.subject ?? ""));
+}
+
 /**
- * AC-XINT-02b: Only ingest messages matching known CRM/vendor contact addresses OR addressed to a workspace
- * shared mailbox (`bills@`, `sales@`, `support@`, `ap@`). Unrelated personal email is ignored before storage.
+ * AC-XINT-02b: ingest only mail addressed to a workspace shared mailbox (`bills@`, `sales@`, `support@`, `ap@`)
+ * or exchanged with an address the server resolved from the tenant's parties, leads and employees. Payload fields
+ * (`knownAddresses`, `matchedPartyId`) are never trusted; with no known addresses only shared mailboxes pass.
  */
-export function isBusinessRelevantEmail(
-  msg: { from?: unknown; to?: unknown; unrelatedPersonal?: unknown; matchedPartyId?: unknown },
-  knownAddresses: string[] = [],
-): boolean {
-  if (msg.unrelatedPersonal === true) return false;
-  if (msg.matchedPartyId) return true;
+export function isBusinessRelevantEmail(msg: { from?: unknown; to?: unknown; subject?: unknown; unrelatedPersonal?: unknown }, knownAddresses: string[] = []): boolean {
+  if (msg.unrelatedPersonal === true || isBlockedEmail(msg)) return false;
   const toAddr = extractEmailAddress(msg.to);
   if (detectMailboxRole(toAddr) !== "other") return true;
-  if (knownAddresses.length === 0) return Boolean(toAddr || extractEmailAddress(msg.from));
+  if (knownAddresses.length === 0) return false;
   const set = new Set(knownAddresses.map((x) => x.trim().toLowerCase()).filter(Boolean));
-  const fromAddr = extractEmailAddress(msg.from);
-  return set.has(fromAddr) || set.has(toAddr);
+  return set.has(extractEmailAddress(msg.from)) || set.has(toAddr);
 }

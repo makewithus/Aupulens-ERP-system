@@ -21,6 +21,8 @@ import { getConnectConnector } from "./connectors";
 import { bodyStore } from "./bodyStore";
 import { toProviderObject, type ProviderObject } from "./sdk";
 import { postCanonicalEvents, type PostingConnection } from "./postEvents";
+import { executeChatApproval } from "./chatApprovals";
+import { candidateAddresses, knownEmailAddresses } from "./knownEmails";
 
 export const MAX_ATTEMPTS = 10;
 export const DEFAULT_LEASE_MS = 5 * 60_000;
@@ -61,7 +63,9 @@ export const normalizeRawEvent: Processor = async (ev, ctx) => {
   let obj: ProviderObject | null;
   if (ev.origin === "poll" || ev.origin === "file") obj = JSON.parse(body) as ProviderObject;
   else {
-    const event = connector.parse({ headers: ev.headers ?? {}, body }).find((e) => connector.dedupeKey(e) === ev.dedupeKey);
+    // Email bodies re-parse with the same server-side address book ingress used (AC-XINT-02b).
+    const knownAddresses = connector.manifest.category === "email" ? await knownEmailAddresses(ev.tenantId, candidateAddresses(body)) : undefined;
+    const event = connector.parse({ headers: ev.headers ?? {}, body, knownAddresses }).find((e) => connector.dedupeKey(e) === ev.dedupeKey);
     if (!event) throw new Error("The stored body has no event with this dedupe key.");
     obj = toProviderObject(event);
   }
@@ -69,6 +73,11 @@ export const normalizeRawEvent: Processor = async (ev, ctx) => {
   const problems = canonical.flatMap(canonicalEventProblems);
   if (problems.length) throw new Error(`Invalid canonical event: ${problems.join("; ")}`);
   if (!canonical.length) return { status: "ignored" };
+  for (const c of canonical) {
+    if (c.type !== "approval.decided") continue;
+    const out = await executeChatApproval({ tenantId: ev.tenantId, connectionId: ev.connectionId, eventId: c.source.eventId, fields: c.fields });
+    c.fields.execution = `${out.state}: ${out.note}`.slice(0, 500);
+  }
   return postCanonicalEvents({ rawEventId: ev._id, owner: ctx?.owner, conn, events: canonical });
 };
 
