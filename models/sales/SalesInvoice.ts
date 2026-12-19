@@ -57,6 +57,7 @@ export interface ISalesInvoice extends Document {
   lutNumber?: string;
   lutValidTo?: Date;
   isCreditNote?: boolean;
+  isHistoryOnly?: boolean;
   creditNoteReason?: string;
   agreedBeforeSupply?: boolean;
   originalInvoiceId?: mongoose.Types.ObjectId;
@@ -149,6 +150,7 @@ const SalesInvoiceSchema = new Schema<ISalesInvoice>(
     lutNumber: { type: String },
     lutValidTo: { type: Date },
     isCreditNote: { type: Boolean, default: false },
+    isHistoryOnly: { type: Boolean, default: false, index: true },
     creditNoteReason: { type: String },
     agreedBeforeSupply: { type: Boolean, default: false },
     originalInvoiceId: { type: Schema.Types.ObjectId, ref: "SalesInvoice" },

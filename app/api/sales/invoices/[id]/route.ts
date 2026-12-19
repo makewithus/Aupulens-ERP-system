@@ -84,6 +84,12 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
     if (!invoice) {
       return NextResponse.json({ success: false, message: "Invoice not found" }, { status: 404 });
     }
+    if (invoice.isHistoryOnly) {
+      return NextResponse.json(
+        { success: false, code: "READ_ONLY_HISTORY", error: "Imported prior-period history invoices are read-only." },
+        { status: 409 },
+      );
+    }
     const existing = invoice.toObject();
 
     const merged = { ...existing, ...body };
@@ -248,6 +254,12 @@ export async function DELETE(request: NextRequest, { params }: { params: Promise
 
     if (!invoice) {
       return NextResponse.json({ success: false, message: "Invoice not found" }, { status: 404 });
+    }
+    if (invoice.isHistoryOnly) {
+      return NextResponse.json(
+        { success: false, code: "READ_ONLY_HISTORY", error: "Imported prior-period history invoices are read-only." },
+        { status: 409 },
+      );
     }
 
     const paidSum = (invoice.payments || []).reduce((s: number, p: any) => s + (Number(p.amount) || 0), 0);

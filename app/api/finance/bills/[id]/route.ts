@@ -222,6 +222,12 @@ export async function PATCH(
     if (!currentBill) {
       return NextResponse.json({ error: "Bill not found" }, { status: 404 });
     }
+    if (currentBill.isHistoryOnly) {
+      return NextResponse.json(
+        { error: "Imported prior-period history bills are read-only.", code: "READ_ONLY_HISTORY" },
+        { status: 409 },
+      );
+    }
 
     try {
       await assertTransactionNotLocked(tenantId, "purchases", currentBill.invoiceDate);
@@ -525,6 +531,12 @@ export async function DELETE(
     await dbConnect();
 
     const existingBill = await Invoice.findOne({ _id: id, tenantId });
+    if (existingBill?.isHistoryOnly) {
+      return NextResponse.json(
+        { error: "Imported prior-period history bills are read-only.", code: "READ_ONLY_HISTORY" },
+        { status: 409 },
+      );
+    }
     if (existingBill?.state === DOCUMENT_STATUS.POSTED) return NextResponse.json({ error: "Posted bills cannot be deleted. Reverse their accounting entries first." }, { status: 400 });
     if (existingBill) {
       try {

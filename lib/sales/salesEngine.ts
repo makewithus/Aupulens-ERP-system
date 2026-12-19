@@ -200,6 +200,7 @@ export async function checkCustomerCredit(
     SalesInvoice.find({
       tenantId,
       isCreditNote: { $ne: true },
+      isHistoryOnly: { $ne: true },
       status: { $in: [SALES_INVOICE_STATUS.SAVED, SALES_INVOICE_STATUS.PARTIALLY_PAID, SALES_INVOICE_STATUS.OVERDUE] },
       $or: [{ partyId: { $in: idCandidates } }, { customerId: { $in: idCandidates } }],
     })
@@ -209,6 +210,7 @@ export async function checkCustomerCredit(
     Invoice.find({
       tenantId,
       moveType: "out_invoice",
+      isHistoryOnly: { $ne: true },
       status: DOCUMENT_STATUS.POSTED,
       partnerId: { $in: idCandidates },
       amountResidual: { $gt: 0 },

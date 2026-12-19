@@ -38,7 +38,7 @@ export async function ageOpenItems(tenantId: string, side: AgeingSide, today = t
   type Row = { _id: string | null; net: number };
   const [legacy, sales] = await Promise.all([
     Invoice.aggregate<Row>([
-      { $match: { tenantId, state: DOCUMENT_STATUS.POSTED, moveType: { $in: MOVES[side] }, amountResidual: { $ne: 0 } } },
+      { $match: { tenantId, state: DOCUMENT_STATUS.POSTED, moveType: { $in: MOVES[side] }, amountResidual: { $ne: 0 }, isHistoryOnly: { $ne: true } } },
       {
         $group: {
           _id: dayOf("$dueDate"),
@@ -48,7 +48,7 @@ export async function ageOpenItems(tenantId: string, side: AgeingSide, today = t
     ]),
     side === "ar"
       ? SalesInvoice.aggregate<Row>([
-          { $match: { tenantId, ...OPEN_SALES_INVOICE } },
+          { $match: { tenantId, ...OPEN_SALES_INVOICE, isHistoryOnly: { $ne: true } } },
           { $project: { d: dayOf("$dueDate"), r: { $subtract: [paise("$totalAmount"), paise({ $sum: "$payments.amount" })] } } },
           { $match: { r: { $gt: 0 } } },
           { $group: { _id: "$d", net: { $sum: "$r" } } },

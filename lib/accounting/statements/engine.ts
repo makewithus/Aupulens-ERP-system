@@ -15,6 +15,7 @@
  */
 import mongoose from "mongoose";
 import Budget from "@/models/finance/Budget";
+import MigrationHistoryEntry from "@/models/admin/MigrationHistoryEntry";
 import { StatementLayout, type IStatementLayout } from "@/models/finance/StatementLayout";
 import JournalEntry from "@/models/finance/JournalEntry";
 import LedgerBalance from "@/models/finance/LedgerBalance";
@@ -967,6 +968,38 @@ export async function loadColumnData(tenantId: string, range: DayRange, dims: Re
       if (!Number.isSafeInteger(v)) throw new Error(`Statement amount for account ${r.id} is not an integer number of paise.`);
     }
     out.set(r.id, { openingMinor: r.openingMinor, periodMinor: r.periodNetMinor, closingMinor: r.closingMinor });
+  }
+  // Merge immutable prior-period Migration v2 history for columns strictly before cutover (zero impact on live opening balances).
+  if (mongoose.models?.MigrationHistoryEntry && Object.values(dims).every((v) => !v)) {
+    const histRows = await MigrationHistoryEntry.aggregate<{ _id: mongoose.Types.ObjectId; opening: number; period: number }>([
+      { $match: { tenantId, cutoverDate: { $gt: range.to }, date: { $lte: range.to } } },
+      {
+        $group: {
+          _id: "$accountId",
+          opening: {
+            $sum: {
+              $cond: [{ $lt: ["$date", range.from] }, { $subtract: ["$debitMinor", "$creditMinor"] }, 0],
+            },
+          },
+          period: {
+            $sum: {
+              $cond: [
+                { $and: [{ $gte: ["$date", range.from] }, { $lte: ["$date", range.to] }] },
+                { $subtract: ["$debitMinor", "$creditMinor"] },
+                0,
+              ],
+            },
+          },
+        },
+      },
+    ]);
+    for (const h of histRows) {
+      const id = String(h._id);
+      const prev = out.get(id) ?? ZERO;
+      const openingMinor = prev.openingMinor + Math.round(h.opening);
+      const periodMinor = prev.periodMinor + Math.round(h.period);
+      out.set(id, { openingMinor, periodMinor, closingMinor: openingMinor + periodMinor });
+    }
   }
   return out;
 }

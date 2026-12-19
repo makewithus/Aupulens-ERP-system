@@ -86,6 +86,7 @@ export interface IInvoice extends Document {
   placeOfSupply?: string;
   amountTotal: number;
   amountResidual: number; // Amount due
+  isHistoryOnly?: boolean;
 
   paymentState: PaymentState;
   poReference?: string;
@@ -188,6 +189,7 @@ const InvoiceSchema: Schema<IInvoice> = new Schema(
     placeOfSupply: String,
     amountTotal: { type: Number, default: 0 },
     amountResidual: { type: Number, default: 0 },
+    isHistoryOnly: { type: Boolean, default: false, index: true },
 
     paymentState: {
       type: String,

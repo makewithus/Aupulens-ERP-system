@@ -353,7 +353,7 @@ export async function checkExtendedInvariants(tenantId: string): Promise<Extende
   const [arGlMap, apGlMap, openInvoices] = await Promise.all([
     sumPostedGlByAccounts(tenantId, arAccts.map((a) => a._id)),
     sumPostedGlByAccounts(tenantId, apAccts.map((a) => a._id)),
-    Invoice.find({ tenantId, state: DOCUMENT_STATUS.POSTED, moveType: { $in: ["out_invoice", "in_invoice"] }, paymentState: { $ne: "paid" } })
+    Invoice.find({ tenantId, state: DOCUMENT_STATUS.POSTED, moveType: { $in: ["out_invoice", "in_invoice"] }, paymentState: { $ne: "paid" }, isHistoryOnly: { $ne: true } })
       .select("moveType amountResidual amountTotal")
       .lean<Array<{ moveType: string; amountResidual?: number; amountTotal?: number }>>(),
   ]);
@@ -395,11 +395,11 @@ export async function checkExtendedInvariants(tenantId: string): Promise<Extende
   if (taxAccts.length > 0) {
     const [taxGlMap, taxInvoices, taxSalesInvoices] = await Promise.all([
       sumPostedGlByAccounts(tenantId, taxAccts.map((a) => a._id)),
-      Invoice.find({ tenantId, state: DOCUMENT_STATUS.POSTED, moveType: { $in: ["out_invoice", "in_invoice"] }, amountTax: { $gt: 0 } })
+      Invoice.find({ tenantId, state: DOCUMENT_STATUS.POSTED, moveType: { $in: ["out_invoice", "in_invoice"] }, amountTax: { $gt: 0 }, isHistoryOnly: { $ne: true } })
         .select("moveType amountTax")
         .lean<Array<{ moveType: string; amountTax?: number }>>(),
       mongoose.models?.SalesInvoice
-        ? SalesInvoice.find({ tenantId, status: { $nin: ["draft", "cancelled", "void"] } })
+        ? SalesInvoice.find({ tenantId, status: { $nin: ["draft", "cancelled", "void"] }, isHistoryOnly: { $ne: true } })
             .select("postedSnapshot.totalTax taxes.gstBreakup")
             .lean<Array<{ postedSnapshot?: { totalTax?: number }; taxes?: { gstBreakup?: Array<{ amount?: number }> } }>>()
         : Promise.resolve([]),

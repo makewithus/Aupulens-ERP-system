@@ -15,6 +15,7 @@
  */
 import mongoose from "mongoose";
 import { MigrationProject, MigrationRecon, MigrationRun, type IMigrationRun } from "@/models/admin/MigrationV2";
+import MigrationHistoryEntry from "@/models/admin/MigrationHistoryEntry";
 import ExternalId from "@/models/shared/ExternalId";
 import JournalEntry from "@/models/finance/JournalEntry";
 import Account from "@/models/finance/Account";
@@ -40,7 +41,7 @@ export const REVERSE_STEPS = ["reverse_journals", "archive_masters"] as const;
 const LEASE_EXTRA_MS = 60_000;
 
 const MODELS: Record<string, mongoose.Model<never>> = {
-  Account, Customer, Vendor, JournalEntry, SalesInvoice, Invoice, Product, Warehouse, Stock, StockMove, Asset,
+  Account, Customer, Vendor, JournalEntry, SalesInvoice, Invoice, Product, Warehouse, Stock, StockMove, Asset, MigrationHistoryEntry,
 } as unknown as Record<string, mongoose.Model<never>>;
 
 async function loadProject(tenantId: string, projectId: string) {
@@ -171,6 +172,7 @@ async function migratedRecords(tenantId: string, projectId: mongoose.Types.Objec
 const MODEL_OF: Record<string, string> = {
   account: "Account", customer: "Customer", vendor: "Vendor", vendor_partner: "Customer", journal: "JournalEntry", invoice: "SalesInvoice",
   bill: "Invoice", product: "Product", warehouse: "Warehouse", stock: "Stock", stock_move: "StockMove", asset: "Asset",
+  history_invoice: "SalesInvoice", history_bill: "Invoice", history_entry: "MigrationHistoryEntry",
 };
 
 /** GET /rollback: which form applies, why, the later documents that depend on the data, and the steps left. */

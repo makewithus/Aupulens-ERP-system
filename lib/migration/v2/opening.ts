@@ -25,6 +25,7 @@
  */
 import mongoose from "mongoose";
 import { MigrationMap, MigrationProject, MigrationStaging } from "@/models/admin/MigrationV2";
+import MigrationHistoryEntry from "@/models/admin/MigrationHistoryEntry";
 import Account from "@/models/finance/Account";
 import Asset from "@/models/finance/Asset";
 import Invoice from "@/models/finance/Invoice";
@@ -138,6 +139,8 @@ export interface OpeningPlan {
   items: Array<{ code: string; name: string; unit: string | null; hsn: string | null; gstRate: number | null }>;
   stock: Array<{ item: string; warehouse: string; qty: number; valueMinor: number }>;
   assets: Array<{ code: string; name: string; costMinor: number; accDepMinor: number; putToUse: string; method: string; lifeYears: number; assetAccount: string; accDepAccount: string }>;
+  historyOpenItems: OpenItem[];
+  historyJournalLines: Array<{ key: string; voucherNo: string; date: string; account: string; party: string | null; debitMinor: number; creditMinor: number; narration: string }>;
   skipped: Record<string, { count: number; reason: string }>;
 }
 
@@ -282,13 +285,15 @@ export async function buildOpeningPlan(tenantId: string, projectId: string, mode
     parties.push({ key: str(f.code), name: str(f.name), kind, gstin: str(f.gstin) || null, details });
     addSource({ key: str(f.code), name: str(f.name), netMinor: num(f.openingMinor), classHint: kind === "customer" ? "trade_receivable" : "trade_payable", party: { kind, gstin: str(f.gstin) || null } });
   }
+  const historyOpenItems: OpenItem[] = [];
   for await (const o of rows("open_item")) {
     const f = o.fields;
+    const item: OpenItem = { kind: f.kind === "bill" ? "bill" : "invoice", party: str(f.party), number: str(f.number), date: str(f.date) || null, dueDate: str(f.dueDate) || null, totalMinor: num(f.totalMinor), residualMinor: f.history === true ? 0 : num(f.residualMinor), taxMinor: num(f.taxMinor) };
     if (f.history === true) {
-      skip("open_item", "marked history");
+      historyOpenItems.push(item);
       continue;
     }
-    openItems.push({ kind: f.kind === "bill" ? "bill" : "invoice", party: str(f.party), number: str(f.number), date: str(f.date) || null, dueDate: str(f.dueDate) || null, totalMinor: num(f.totalMinor), residualMinor: num(f.residualMinor), taxMinor: num(f.taxMinor) });
+    openItems.push(item);
   }
   for await (const i of rows("item")) items.push({ code: str(i.fields.code), name: str(i.fields.name), unit: str(i.fields.unit) || null, hsn: str(i.fields.hsn) || null, gstRate: typeof i.fields.gstRate === "number" ? i.fields.gstRate : null });
   for await (const s of rows("stock")) stock.push({ item: str(s.fields.item), warehouse: str(s.fields.warehouse), qty: num(s.fields.qty), valueMinor: num(s.fields.valueMinor) });
@@ -297,10 +302,30 @@ export async function buildOpeningPlan(tenantId: string, projectId: string, mode
     const f = a.fields;
     assets.push({ code: str(f.code), name: str(f.name), costMinor: num(f.costMinor), accDepMinor: Math.abs(num(f.accDepMinor)), putToUse: str(f.putToUse), method: str(f.method) || "linear", lifeYears: num(f.lifeYears), assetAccount: str(f.assetAccount), accDepAccount: str(f.accDepAccount) });
   }
-  const journalLines = await models.Staging.countDocuments({ tenantId, projectId: pid, entityType: "journal_line" });
-  if (journalLines) skip("journal_line", "history journals load with the history layer", journalLines);
+  const historyJournalLines: OpeningPlan["historyJournalLines"] = [];
+  let histSeq = 0;
+  for await (const j of rows("journal_line")) {
+    const f = j.fields;
+    const dStr = str(f.date);
+    const isHist = project.strategy === "history" || f.history === true || (Boolean(dStr) && dStr < goLiveDate);
+    if (!isHist) {
+      skip("journal_line", "dated on or after the cutover without history=Yes");
+      continue;
+    }
+    histSeq += 1;
+    historyJournalLines.push({
+      key: `${str(f.voucherNo)}:${dStr}:${histSeq}:${str(f.account)}`,
+      voucherNo: str(f.voucherNo),
+      date: dStr,
+      account: str(f.account),
+      party: str(f.party) || null,
+      debitMinor: Math.max(0, num(f.debitMinor)),
+      creditMinor: Math.max(0, num(f.creditMinor)),
+      narration: str(f.narration),
+    });
+  }
 
-  return { tenantId, projectId: String(pid), projectName: project.name, goLiveDate, newAccounts, suspenseCode, sources, openItems, parties, items, stock, assets, skipped };
+  return { tenantId, projectId: String(pid), projectName: project.name, goLiveDate, newAccounts, suspenseCode, sources, openItems, parties, items, stock, assets, historyOpenItems, historyJournalLines, skipped };
 }
 
 /** Source TB by the account the map names (before engine rules): the "source" side of the MIG-09 TB check. */
@@ -335,7 +360,7 @@ export interface ApplyBudget {
 }
 
 /** Order of the keyed records, also the reverse order a full rollback deletes in (§65.6). */
-export const MIGRATION_OBJECT_ORDER = ["account", "customer", "vendor", "vendor_partner", "journal", "invoice", "bill", "product", "warehouse", "stock", "stock_move", "asset"] as const;
+export const MIGRATION_OBJECT_ORDER = ["account", "customer", "vendor", "vendor_partner", "journal", "invoice", "bill", "product", "warehouse", "stock", "stock_move", "asset", "history_invoice", "history_bill", "history_entry"] as const;
 
 /**
  * Writes the plan on the default connection's database: accounts, masters, the opening journal, the layers.
@@ -499,6 +524,45 @@ export async function applyOpeningPlan(plan: OpeningPlan, userId: string, budget
       tenantId, name: a.name, purchaseDate: new Date(`${a.putToUse}T00:00:00+05:30`), originalValue: rupees(a.costMinor), durationYears: a.lifeYears,
       method: a.method === "degressive" ? "degressive" : "linear", openingAccumulatedDepreciation: rupees(a.accDepMinor),
       accounts: { assetAccountId, depreciationAccountId }, status: DOCUMENT_STATUS.POSTED, migrationSourceKey: `${tag}:${a.code}`,
+    }, s));
+  }
+
+  // Read-only prior-period history layer: never alters opening_balance, ledger_balances, or open AR/AP.
+  for (const o of plan.historyOpenItems ?? []) {
+    const date = o.date ? new Date(`${o.date}T00:00:00+05:30`) : new Date(`${plan.goLiveDate}T00:00:00+05:30`);
+    const dueDate = o.dueDate ? new Date(`${o.dueDate}T00:00:00+05:30`) : date;
+    const total = rupees(o.totalMinor);
+    if (o.kind === "invoice") {
+      const customerId = partyIds[`customer:${o.party}`];
+      if (!customerId) continue;
+      await once("history_invoice", `${o.party}:${o.number}`, "SalesInvoice", (s) => mk(SalesInvoice, {
+        tenantId, number: o.number, customerId, invoiceDate: date, dueDate, isHistoryOnly: true,
+        items: [{ name: `Historical invoice ${o.number}`, qty: 1, unitPrice: total, lineTotal: total }],
+        taxableAmount: rupees(o.totalMinor - o.taxMinor), totalAmount: total,
+        ...(o.taxMinor ? { taxes: { gstBreakup: [{ label: "GST", amount: rupees(o.taxMinor) }] } } : {}),
+        payments: [{ amount: total, mode: "history", notes: "Prior-period history (read-only)", date }],
+        status: SALES_INVOICE_STATUS.PAID,
+      }, s));
+    } else {
+      const partnerId = billPartner[o.party];
+      if (!partnerId) continue;
+      await once("history_bill", `${o.party}:${o.number}`, "Invoice", (s) => mk(Invoice, {
+        tenantId, name: o.number, migrationOriginalBillNumber: o.number, moveType: "in_invoice", state: DOCUMENT_STATUS.POSTED, isHistoryOnly: true,
+        partnerId, vendorId: partyIds[`vendor:${o.party}`], invoiceDate: date, dueDate,
+        amountTotal: total, amountResidual: 0, paymentState: PAYMENT_STATE.PAID,
+      }, s));
+    }
+  }
+  const codeOfAny = (k: string) => plan.sources.find((x) => x.key === k)?.postedCode ?? k;
+  for (const h of plan.historyJournalLines ?? []) {
+    const accId = accountId.get(codeOfAny(h.account)) ?? accountId.get(h.account);
+    if (!accId || (!h.debitMinor && !h.creditMinor)) continue;
+    const partyId = h.party ? (partyIds[`customer:${h.party}`] ?? billPartner[h.party] ?? null) : null;
+    await once("history_entry", h.key, "MigrationHistoryEntry", (s) => mk(MigrationHistoryEntry, {
+      tenantId, projectId: pid, cutoverDate: plan.goLiveDate, voucherNo: h.voucherNo, date: h.date,
+      accountId: new mongoose.Types.ObjectId(accId),
+      ...(partyId && mongoose.isValidObjectId(String(partyId)) ? { partyId: new mongoose.Types.ObjectId(String(partyId)) } : {}),
+      debitMinor: h.debitMinor, creditMinor: h.creditMinor, narration: h.narration,
     }, s));
   }
 
