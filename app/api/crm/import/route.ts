@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { uploadRejection } from "@/lib/security/tenantSecurity";
 import { auth } from "@/auth";
 import dbConnect from "@/lib/db";
 import { validateImportPayload } from "@/lib/crm/import/importEngine";
@@ -114,9 +115,12 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const buffer = Buffer.from(await file.arrayBuffer());
+    const rejected = uploadRejection({ fileName: file.name, bytes: buffer });
+    if (rejected) return NextResponse.json(rejected.body, { status: rejected.status });
     let workbook;
     try {
-      workbook = xlsx.read(Buffer.from(await file.arrayBuffer()), { type: "buffer" });
+      workbook = xlsx.read(buffer, { type: "buffer" });
     } catch {
       return NextResponse.json(
         { success: false, message: "Could not parse file — is it a valid CSV/TSV/XLS(X) file?" },

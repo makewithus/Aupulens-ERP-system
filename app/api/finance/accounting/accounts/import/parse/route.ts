@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { uploadRejection } from "@/lib/security/tenantSecurity";
 import { auth } from "@/auth";
 import * as xlsx from "xlsx";
 import { validateSpreadsheetFile } from "@/lib/utils/fileValidation";
@@ -15,8 +16,9 @@ export async function POST(request: Request) {
     const fileError = validateSpreadsheetFile(file);
     if (fileError) return NextResponse.json({ error: fileError }, { status: 400 });
 
-    const bytes = await file.arrayBuffer();
-    const buffer = Buffer.from(bytes);
+    const buffer = Buffer.from(await file.arrayBuffer());
+    const rejected = uploadRejection({ fileName: file.name, bytes: buffer });
+    if (rejected) return NextResponse.json(rejected.body, { status: rejected.status });
 
     const workbook = xlsx.read(buffer, { type: "buffer" });
     const firstSheetName = workbook.SheetNames[0];

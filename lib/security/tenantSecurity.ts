@@ -44,6 +44,8 @@ const ALLOWED_UPLOAD_EXTENSIONS = new Set([
   ".jpeg",
   ".webp",
   ".csv",
+  ".tsv",
+  ".docx",
   ".xlsx",
   ".xls",
   ".xml",
@@ -101,6 +103,20 @@ export function sanitizeUploadFile(input: {
     }
   }
   return { safeName, ext, sizeBytes: size };
+}
+
+/** CMP-18 route helper: the sanitizer's refusal as a JSON body (both `error` and `message` shapes), or null. */
+export function uploadRejection(input: Parameters<typeof sanitizeUploadFile>[0]): {
+  status: number;
+  body: { success: false; error: string; message: string; code: string };
+} | null {
+  try {
+    sanitizeUploadFile(input);
+    return null;
+  } catch (err) {
+    if (!(err instanceof SecurityControlError)) throw err;
+    return { status: err.status, body: { success: false, error: err.message, message: err.message, code: err.code } };
+  }
 }
 
 export async function getOrDefaultTenantSecuritySettings(

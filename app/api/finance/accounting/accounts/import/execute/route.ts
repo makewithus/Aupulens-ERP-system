@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { uploadRejection } from "@/lib/security/tenantSecurity";
 import { requireTenantId } from "@/lib/auth/requireTenantId";
 import { auth } from "@/auth";
 import connectDB from "@/lib/db";
@@ -24,8 +25,11 @@ export async function POST(request: Request) {
     const fileError = validateSpreadsheetFile(file);
     if (fileError) return NextResponse.json({ error: fileError }, { status: 400 });
 
+    const buffer = Buffer.from(await file.arrayBuffer());
+    const rejected = uploadRejection({ fileName: file.name, bytes: buffer });
+    if (rejected) return NextResponse.json(rejected.body, { status: rejected.status });
     const mapping = JSON.parse(mappingStr);
-    const workbook = xlsx.read(Buffer.from(await file.arrayBuffer()), { type: "buffer" });
+    const workbook = xlsx.read(buffer, { type: "buffer" });
     const [header = [], ...rows] = xlsx.utils.sheet_to_json<unknown[]>(workbook.Sheets[workbook.SheetNames[0]], { header: 1, raw: false, defval: "" });
     return coaImport(tenantId, String(session.user.id), mapping, header, rows);
   } catch (error) {

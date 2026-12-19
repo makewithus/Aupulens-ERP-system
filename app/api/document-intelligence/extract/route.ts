@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { uploadRejection } from "@/lib/security/tenantSecurity";
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import dbConnect from "@/lib/db";
@@ -39,6 +40,8 @@ export async function POST(req: NextRequest) {
   let fileHash: string;
   try {
     const buffer = Buffer.from(await file.arrayBuffer());
+    const rejected = uploadRejection({ fileName: file.name, bytes: buffer });
+    if (rejected) return NextResponse.json(rejected.body, { status: rejected.status });
     // Hashed here — the only point the raw bytes exist; ExtractedDocument never stores
     // them (see its own doc comment), and extractContent() converts buffer into text or
     // a base64 data URL, discarding the original reference (docs/ai/BRIEF-02-BATCH-A.md AI-01 step 1).

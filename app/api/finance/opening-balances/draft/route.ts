@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { uploadRejection } from "@/lib/security/tenantSecurity";
 import { draftFromUpload, evaluateOpening } from "@/lib/accounting/openingBalances";
 import { parseTrialBalance } from "@/lib/accounting/openingMatcher";
 import { yearEndError, yearEndSession } from "@/lib/accounting/yearEndHttp";
@@ -18,7 +19,10 @@ export async function POST(req: Request) {
       const file = form.get("file");
       if (!(file instanceof File)) return NextResponse.json({ error: "Attach the trial balance file.", code: "FILE_REQUIRED" }, { status: 400 });
       if (file.size > MAX_UPLOAD) return NextResponse.json({ error: "The file is larger than 5 MB.", code: "FILE_TOO_LARGE" }, { status: 413 });
-      const rows = await parseTrialBalance(Buffer.from(await file.arrayBuffer()), file.name);
+      const bytes = Buffer.from(await file.arrayBuffer());
+      const rejected = uploadRejection({ fileName: file.name, bytes, maxBytes: MAX_UPLOAD });
+      if (rejected) return NextResponse.json(rejected.body, { status: rejected.status });
+      const rows = await parseTrialBalance(bytes, file.name);
       return NextResponse.json(await draftFromUpload(s.tenantId, rows, String(form.get("goLiveDate") ?? "")));
     }
     const body = await req.json().catch(() => ({}));

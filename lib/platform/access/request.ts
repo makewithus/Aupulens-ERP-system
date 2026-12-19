@@ -20,6 +20,7 @@ import {
 import { AdminActor } from "@/lib/platform/auth/types";
 import { hasCapability, requireCapability } from "@/lib/platform/auth/adminRbac";
 import { emitPlatformAuditEvent } from "@/lib/platform/audit/emit";
+import { assertSupportAccessConsent, SecurityControlError } from "@/lib/security/tenantSecurity";
 
 export class AccessRequestError extends Error {
   constructor(
@@ -61,6 +62,17 @@ export async function requestOrgAccess(
   }
 
   await connectDB();
+  // §69 CMP-16: support access to a tenant needs that tenant's active consent (403 and an audit row otherwise).
+  try {
+    await assertSupportAccessConsent(
+      trimmedTenantId,
+      { kind: "user", id: actor.id, name: actor.name },
+      { requestId: actor.sessionId, ip: actor.ip, userAgent: actor.userAgent },
+    );
+  } catch (err) {
+    if (err instanceof SecurityControlError) throw new AccessRequestError(err.message, err.status);
+    throw err;
+  }
   const request = await AdminAccessRequest.create({
     adminUserId: actor.id,
     tenantId: trimmedTenantId,

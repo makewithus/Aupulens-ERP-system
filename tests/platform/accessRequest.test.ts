@@ -1,4 +1,4 @@
-import { describe, expect, it, beforeAll, afterAll, afterEach } from "vitest";
+import { describe, expect, it, beforeAll, afterAll, afterEach, beforeEach } from "vitest";
 import mongoose from "mongoose";
 
 process.env.MONGODB_URI = "mongodb://localhost:27017/aupulens_test_platform_accessrequest";
@@ -6,6 +6,7 @@ process.env.MONGODB_URI = "mongodb://localhost:27017/aupulens_test_platform_acce
 import AdminAccessRequest from "@/models/platform/AdminAccessRequest";
 import AdminRole from "@/models/platform/AdminRole";
 import PlatformAuditLog from "@/models/platform/PlatformAuditLog";
+import TenantSecuritySettings from "@/models/security/TenantSecuritySettings";
 import {
   ADMIN_ACCESS_SCOPE,
   ADMIN_CAPABILITY,
@@ -48,7 +49,17 @@ afterAll(async () => {
   await mongoose.connection.close();
 });
 
+// §69 CMP-16: happy paths run with the tenant's support consent granted.
+beforeEach(async () => {
+  await TenantSecuritySettings.create({
+    tenantId: "acme",
+    supportAccessConsent: { granted: true, until: new Date(Date.now() + 3_600_000), reason: "test" },
+  });
+});
+
 afterEach(async () => {
+  await TenantSecuritySettings.deleteMany({});
+  await mongoose.connection.collection("doc_audits").deleteMany({});
   await AdminAccessRequest.deleteMany({});
   await AdminRole.deleteMany({});
   await PlatformAuditLog.deleteMany({}).setOptions({ allowRetentionDelete: true });
@@ -69,6 +80,26 @@ async function seedSecurityAdminRole() {
     description: "",
   });
 }
+
+describe("requestOrgAccess — tenant support consent (CMP-16)", () => {
+  it("returns 403 and writes an audit row when the tenant has not granted consent", async () => {
+    await seedSupportAdminRole();
+    await TenantSecuritySettings.deleteMany({});
+    const err = await requestOrgAccess(makeActor(ADMIN_ROLE.SUPPORT_ADMIN), "acme", "support ticket", ADMIN_ACCESS_SCOPE.READ).catch((e) => e);
+    expect(err).toBeInstanceOf(AccessRequestError);
+    expect(err.status).toBe(403);
+    expect(await AdminAccessRequest.countDocuments({})).toBe(0);
+    const denied = await mongoose.connection.collection("doc_audits").findOne({ tenantId: "acme", objectType: "support_access", action: "denied" });
+    expect(denied).toBeTruthy();
+  });
+
+  it("returns 403 once the consent window has expired", async () => {
+    await seedSupportAdminRole();
+    await TenantSecuritySettings.updateOne({ tenantId: "acme" }, { $set: { "supportAccessConsent.until": new Date(Date.now() - 1000) } });
+    const err = await requestOrgAccess(makeActor(ADMIN_ROLE.SUPPORT_ADMIN), "acme", "support ticket", ADMIN_ACCESS_SCOPE.READ).catch((e) => e);
+    expect(err.status).toBe(403);
+  });
+});
 
 describe("requestOrgAccess — reason required, write scope gated", () => {
   it("creates a pending request and audits it", async () => {
