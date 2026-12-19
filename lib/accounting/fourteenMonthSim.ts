@@ -1,11 +1,18 @@
 import mongoose from "mongoose";
 import Account from "@/models/finance/Account";
 import Budget from "@/models/finance/Budget";
+import Customer from "@/models/sales/Customer";
+import Invoice from "@/models/finance/Invoice";
 import Organization from "@/models/admin/Organization";
 import Dimension from "@/models/finance/Dimension";
 import { applyStartingChart, inStartingChart } from "@/lib/accounting/startingChart";
 import { setRoleAccount } from "@/lib/accounting/accountRoles";
 import { createPostedJournalEntry } from "@/lib/accounting/posting";
+import { createAllocationSchedule, executeDriverAllocation } from "@/lib/accounting/allocations";
+import { approvePaymentRun, createPaymentRun, settlePaymentRunFeedback } from "@/lib/accounting/paymentRuns";
+import { assessTaxCase, createTaxCase, postTaxDemandPayment, resolveTaxCaseOutcome } from "@/lib/accounting/taxCases";
+import { FiscalYearClosedError } from "@/lib/accounting/fiscalYearLock";
+import { TransactionLockError } from "@/lib/accounting/transactionLock";
 import type { JournalOrigin } from "@/lib/accounting/postingGuard";
 import { closeFiscalYear, YearEndError } from "@/lib/accounting/yearEndClose";
 import { buildStatement } from "@/lib/accounting/statements/engine";
@@ -15,7 +22,7 @@ import { buildAuditorStatutoryPack, renderAuditorPackXlsx } from "@/lib/accounti
 import { checkLedgerInvariants, checkExtendedInvariants } from "@/lib/accounting/invariants";
 import { verifyAuditChain } from "@/lib/audit/chain";
 import { orchestrateCloseRun, advanceCloseRunState, decideCloseRunLock } from "@/lib/agents/proactive/closeOrchestrator";
-import { BUDGET_PERIOD, BUDGET_SEGMENT, BUDGET_STATUS } from "@/lib/constants/statuses";
+import { BUDGET_PERIOD, BUDGET_SEGMENT, BUDGET_STATUS, DOCUMENT_STATUS } from "@/lib/constants/statuses";
 
 /**
  * §67.15 (PRD §67 pp. 52-53) + GT-FIN-E07 / GT-FIN-E09:
@@ -33,6 +40,9 @@ export interface FourteenMonthSimReport {
   closingBsEqualsNextOpening: boolean;
   nextFyOpeningPlNetMinor: number;
   backdatedPostRefused: boolean;
+  backdatedRefusalCode: string;
+  finE01RunSettled: boolean;
+  gtTax01Verified: boolean;
   gtFinE07PlantShareMinor: number;
   gtFinE07OfficeShareMinor: number;
   gtFinE09NovBudgetVarianceMinor: number;
@@ -48,6 +58,9 @@ export interface FourteenMonthSimReport {
 type SimAcctKey =
   | "bank"
   | "ar"
+  | "ap"
+  | "deposit"
+  | "taxRefund"
   | "ppe"
   | "accumDepr"
   | "borrowing"
@@ -63,6 +76,9 @@ type SimAcctKey =
 const SIM_ACCOUNTS: Record<SimAcctKey, { accountClass: string; name?: RegExp }> = {
   bank: { accountClass: "bank" },
   ar: { accountClass: "trade_receivable" },
+  ap: { accountClass: "trade_payable" },
+  deposit: { accountClass: "deposit" },
+  taxRefund: { accountClass: "tax_input" },
   ppe: { accountClass: "ppe", name: /^Computers$/i },
   accumDepr: { accountClass: "accumulated_depreciation", name: /computers/i },
   borrowing: { accountClass: "borrowing", name: /Term loans/i },
@@ -108,6 +124,7 @@ export async function runFourteenMonthSimulation(tenantId: string): Promise<Four
   }
   await setRoleAccount(tenantId, "retained_earnings", ids.retainedEarnings, { userId: adminId });
   await setRoleAccount(tenantId, "oci_reserve", ids.ociReserve, { userId: adminId });
+  await setRoleAccount(tenantId, "ap_control", ids.ap, { userId: adminId });
 
   const [plantDim, officeDim] = await Dimension.create([
     { tenantId, kind: "department", code: "PLANT", name: "Manufacturing Plant", active: true },
@@ -115,7 +132,13 @@ export async function runFourteenMonthSimulation(tenantId: string): Promise<Four
   ]);
 
   const customerOid = new mongoose.Types.ObjectId();
-  const vendorOid = new mongoose.Types.ObjectId();
+  const vendorDoc = await Customer.create({
+    tenantId,
+    header: { name: "State Power Utility MSME" },
+    contact_details: { email: "power@utility.in", phone: "9888877770" },
+    createdBy: adminId,
+  });
+  const vendorOid = vendorDoc._id as mongoose.Types.ObjectId;
 
   const post = async (
     dateStr: string,
@@ -178,6 +201,7 @@ export async function runFourteenMonthSimulation(tenantId: string): Promise<Four
 
   let gtFinE07PlantShareMinor = 0;
   let gtFinE07OfficeShareMinor = 0;
+  let finE01RunSettled = false;
 
   for (const [y, m] of fyMonths) {
     const ym = `${y}-${String(m).padStart(2, "0")}`;
@@ -197,26 +221,78 @@ export async function runFourteenMonthSimulation(tenantId: string): Promise<Four
       { acct: "bank", credit: 200_000, label: `Salary payout ${ym}` },
     ], `Payroll ${ym}`);
 
-    // GT-FIN-E07 (in Oct 2025): ₹3,00,000 rent allocated 60:40 between Plant & Office
+    // GT-FIN-E07 (in Oct 2025): ₹3,00,000 rent via real AllocationSchedule + executeDriverAllocation, read back from ledger statement
     if (ym === "2025-10") {
-      const totalRent = 300_000;
-      const plantShare = Math.round(totalRent * 0.6); // 1,80,000
-      const officeShare = totalRent - plantShare; // 1,20,000
-      gtFinE07PlantShareMinor = plantShare * 100;
-      gtFinE07OfficeShareMinor = officeShare * 100;
-      await post(`${ym}-25`, [
-        { acct: "rent", debit: plantShare, label: "Rent Plant 60%", dimensions: { departmentId: String(plantDim._id) } },
-        { acct: "rent", debit: officeShare, label: "Rent Office 40%", dimensions: { departmentId: String(officeDim._id) } },
-        { acct: "bank", credit: totalRent, label: "Landlord payment" },
-      ], "GT-FIN-E07 Rent 60:40");
+      const sched = await createAllocationSchedule(tenantId, {
+        name: "Facility Rent Allocation",
+        targetAccountId: ids.rent,
+        offsetAccountId: ids.bank,
+        driverType: "area",
+        frequency: "monthly",
+        targets: [
+          { label: "Plant", weight: 60, dimensions: { departmentId: String(plantDim._id) } },
+          { label: "Office", weight: 40, dimensions: { departmentId: String(officeDim._id) } },
+        ],
+        createdBy: adminId,
+      });
+      await executeDriverAllocation(tenantId, String(sched._id), {
+        poolMinor: 30_000_000,
+        date: new Date("2025-10-25T06:30:00.000Z"),
+        userId: adminId,
+      });
+      const deptPl = await buildStatement({
+        tenantId,
+        type: "pl",
+        from: "2025-10-01",
+        to: "2025-10-31",
+        columns: "total",
+        breakdown: ["department"],
+        view: "statutory",
+      });
+      const rentRow = deptPl.rows.find((r) => r.accountId === ids.rent);
+      const plantIdx = deptPl.columns.findIndex((c) => c.dims?.departmentId === String(plantDim._id));
+      const officeIdx = deptPl.columns.findIndex((c) => c.dims?.departmentId === String(officeDim._id));
+      gtFinE07PlantShareMinor = plantIdx >= 0 ? (rentRow?.cells?.[plantIdx]?.amountMinor ?? 0) : 0;
+      gtFinE07OfficeShareMinor = officeIdx >= 0 ? (rentRow?.cells?.[officeIdx]?.amountMinor ?? 0) : 0;
     }
 
-    // GT-FIN-E09 (in Nov 2025): Power actual ₹7,00,000 against ₹6,50,000 budget
+    // GT-FIN-E09 + FIN-E01 (in Nov 2025): Power actual ₹7,00,000 booked to AP, then paid via SoD payment run
     if (ym === "2025-11") {
       await post(`${ym}-26`, [
         { acct: "power", debit: 700_000, label: "Nov Power Utility Bill", partnerId: vendorOid },
-        { acct: "bank", credit: 700_000, label: "Power utility payment" },
+        { acct: "ap", credit: 700_000, label: "Nov Power AP", partnerId: vendorOid },
       ], "GT-FIN-E09 Power Actual");
+      const bill = await Invoice.create({
+        tenantId,
+        name: "PWR-2025-11",
+        moveType: "in_invoice",
+        partnerId: vendorOid,
+        payableAccountId: new mongoose.Types.ObjectId(ids.ap),
+        invoiceDate: new Date("2025-11-26T00:00:00.000Z"),
+        dueDate: new Date("2025-11-30T00:00:00.000Z"),
+        amountTotal: 700_000,
+        amountResidual: 700_000,
+        state: DOCUMENT_STATUS.POSTED,
+        paymentState: "not_paid",
+        createdBy: adminId,
+      });
+      const payRun = await createPaymentRun(tenantId, {
+        billIds: [String(bill._id)],
+        bankAccountId: ids.bank,
+        createdBy: adminId,
+        bankDetailsByParty: [
+          { partyId: String(vendorOid), isMsme: true, accountNumber: "445566778899", ifsc: "HDFC0001234" },
+        ],
+      });
+      await approvePaymentRun(tenantId, String(payRun._id), cfoId, { confirmBankOverrides: true });
+      const settled = await settlePaymentRunFeedback(
+        tenantId,
+        String(payRun._id),
+        [{ billId: String(bill._id), status: "confirmed" }],
+        cfoId,
+        new Date("2025-11-29T06:30:00.000Z"),
+      );
+      finE01RunSettled = settled.status === "settled";
     }
 
     // Quarter-end depreciation (Jun, Sep, Dec, Mar) ₹30,000/qtr
@@ -227,6 +303,35 @@ export async function runFourteenMonthSimulation(tenantId: string): Promise<Four
       ], `Depreciation ${ym}`);
     }
   }
+
+  // GT-TAX-01 (in Dec 2025): 100% contingent notice + appeal pre-deposit (BS only) + appeal win -> zero FY P&L impact
+  const simTaxCase = await createTaxCase(tenantId, {
+    caseNumber: "SIM-GST-SCN-01",
+    authority: "GST",
+    periodLabel: "FY 2025-26",
+    noticeType: "scn",
+    taxMinor: 100_000_00,
+    interestMinor: 0,
+    penaltyMinor: 0,
+    userId: adminId,
+  });
+  await assessTaxCase(tenantId, String(simTaxCase._id), { probableTaxMinor: 0 });
+  await postTaxDemandPayment(tenantId, {
+    taxCaseId: String(simTaxCase._id),
+    targetAccountId: ids.deposit,
+    bankAccountId: ids.bank,
+    amountMinor: 6_000_00,
+    kind: "pre_deposit",
+    date: new Date("2025-12-10T06:30:00.000Z"),
+    userId: adminId,
+  });
+  const wonCase = await resolveTaxCaseOutcome(tenantId, String(simTaxCase._id), "won", {
+    targetAccountId: ids.taxRefund,
+    depositAccountId: ids.deposit,
+    date: new Date("2026-01-20T06:30:00.000Z"),
+    userId: adminId,
+  });
+  const gtTax01Verified = wonCase.taxCase.stage === "won" && wonCase.taxCase.refundReceivableMinor === 6_000_00;
 
   // GT-FIN-E09 verification via buildStatement PL compare: "budget"
   const novBudgetPl = await buildStatement({
@@ -308,15 +413,21 @@ export async function runFourteenMonthSimulation(tenantId: string): Promise<Four
     if (!(err instanceof YearEndError && err.code === "ALREADY_CLOSED")) throw err;
   }
 
-  // AT-29 check: back-dated posting into closed FY 2025-26 must be refused
+  // AT-29 check: back-dated posting into closed FY 2025-26 must be refused specifically as closed/locked
   let backdatedPostRefused = false;
+  let backdatedRefusalCode = "";
   try {
     await post("2026-02-15", [
       { acct: "power", debit: 1000, label: "Backdated attempt" },
       { acct: "bank", credit: 1000, label: "Backdated cash" },
     ], "Illegal backdated post");
-  } catch {
-    backdatedPostRefused = true;
+  } catch (err) {
+    if (err instanceof FiscalYearClosedError || err instanceof YearEndError || err instanceof TransactionLockError) {
+      backdatedPostRefused = true;
+      backdatedRefusalCode = String((err as { code?: string }).code ?? err.name);
+    } else {
+      throw err;
+    }
   }
 
   // Continuity check on Month 13 boundary (2026-03-31 closing BS === 2026-04-01 opening BS; FY26-27 P&L starts at 0)
@@ -365,6 +476,9 @@ export async function runFourteenMonthSimulation(tenantId: string): Promise<Four
     closingBsEqualsNextOpening,
     nextFyOpeningPlNetMinor,
     backdatedPostRefused,
+    backdatedRefusalCode,
+    finE01RunSettled,
+    gtTax01Verified,
     gtFinE07PlantShareMinor,
     gtFinE07OfficeShareMinor,
     gtFinE09NovBudgetVarianceMinor,

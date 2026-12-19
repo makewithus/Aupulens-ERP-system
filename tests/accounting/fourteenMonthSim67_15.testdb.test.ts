@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import crypto from "node:crypto";
 import mongoose from "mongoose";
 
 vi.mock("@/auth", () => ({ auth: vi.fn() }));
@@ -25,6 +26,7 @@ describe.skipIf(!runDb)("§67.15 14-Month Simulation & §62.1.11 Auditor-Ready S
   const newOid = () => new mongoose.Types.ObjectId();
 
   beforeAll(async () => {
+    process.env.ENCRYPTION_KEY = process.env.ENCRYPTION_KEY || crypto.randomBytes(32).toString("hex");
     await connectDB();
   });
 
@@ -37,10 +39,14 @@ describe.skipIf(!runDb)("§67.15 14-Month Simulation & §62.1.11 Auditor-Ready S
     const sim = await runFourteenMonthSimulation(T);
 
     expect(sim.monthsSimulated).toBe(14);
-    expect(sim.fy2526ProfitMinor).toBeGreaterThan(0);
+    // Exact FY 2025-26 profit: 120L revenue - 24L salary - 3L rent - 7L power - 1.2L depr = ₹84,80,000 (848_000_000p)
+    expect(sim.fy2526ProfitMinor).toBe(848_000_000);
     expect(sim.closingBsEqualsNextOpening).toBe(true);
     expect(sim.nextFyOpeningPlNetMinor).toBe(0);
     expect(sim.backdatedPostRefused).toBe(true);
+    expect(sim.backdatedRefusalCode).toMatch(/FISCAL_YEAR_CLOSED|PERIOD_LOCKED|TransactionLockError/i);
+    expect(sim.finE01RunSettled).toBe(true);
+    expect(sim.gtTax01Verified).toBe(true);
     expect(sim.gtFinE07PlantShareMinor).toBe(18_000_000); // ₹1.80L
     expect(sim.gtFinE07OfficeShareMinor).toBe(12_000_000); // ₹1.20L
     expect(sim.gtFinE09NovBudgetVarianceMinor).toBe(5_000_000); // ₹0.50L (7.7%)

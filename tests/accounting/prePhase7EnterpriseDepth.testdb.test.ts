@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import crypto from "node:crypto";
 import mongoose from "mongoose";
 
 vi.mock("@/auth", () => ({ auth: vi.fn() }));
@@ -44,10 +45,11 @@ import { setRoleAccount } from "@/lib/accounting/accountRoles";
 const runDb = process.env.QA_RUN_DB_TESTS === "1";
 
 describe("§62.1.9 & §67.17–18 pure logic checks", () => {
-  it("FIN-E07: splitPoolByWeights distributes indivisible paise with zero rounding loss", () => {
+  it("FIN-E07: splitPoolByWeights distributes indivisible paise with zero rounding loss and rejects non-positive weights", () => {
     const shares = splitPoolByWeights(100, [{ weight: 1 }, { weight: 1 }, { weight: 1 }]);
     expect(shares).toEqual([34, 33, 33]);
     expect(shares.reduce((s, v) => s + v, 0)).toBe(100);
+    expect(() => splitPoolByWeights(100, [{ weight: -1 }, { weight: 2 }])).toThrowError(/positive finite/);
   });
 });
 
@@ -55,6 +57,7 @@ describe.skipIf(!runDb)("Pre-Stage-7 Enterprise Finance Depth & Bug Fixes F18/F2
   const newOid = () => new mongoose.Types.ObjectId();
 
   beforeAll(async () => {
+    process.env.ENCRYPTION_KEY = process.env.ENCRYPTION_KEY || crypto.randomBytes(32).toString("hex");
     await connectDB();
   });
 
@@ -156,8 +159,8 @@ describe.skipIf(!runDb)("Pre-Stage-7 Enterprise Finance Depth & Bug Fixes F18/F2
       createdBy: creatorId,
     });
 
-    // F18 + FIN-E08: Required dimension on rent blocks posting without departmentId, succeeds with department alias
-    await Account.updateOne({ _id: expRent._id, tenantId: T }, { $set: { dimensionPolicy: { required: ["departmentId"] } } });
+    // F18 + FIN-E08: Required dimension alias ("department" -> "departmentId") blocks posting without departmentId
+    await Account.updateOne({ _id: expRent._id, tenantId: T }, { $set: { dimensionPolicy: { required: ["department"] } } });
     await expect(
       createPostedJournalEntry({
         tenantId: T,
@@ -172,7 +175,7 @@ describe.skipIf(!runDb)("Pre-Stage-7 Enterprise Finance Depth & Bug Fixes F18/F2
       }),
     ).rejects.toBeInstanceOf(PostingRuleError);
 
-    // FIN-E07 / GT-FIN-E07: Shared rent ₹3,00,000 allocated 60:40 across Plant & Office -> feeds department breakdown
+    // FIN-E07 / GT-FIN-E07: Shared rent ₹3,00,000 allocated 60:40 across Plant & Office -> feeds department breakdown; duplicate period blocked
     const allocSched = await createAllocationSchedule(T, {
       name: "Monthly Facility Rent",
       targetAccountId: String(expRent._id),
@@ -190,6 +193,13 @@ describe.skipIf(!runDb)("Pre-Stage-7 Enterprise Finance Depth & Bug Fixes F18/F2
       userId: creatorId,
     });
     expect(allocOut.sharesMinor.map((s) => s.amountMinor)).toEqual([18_000_000, 12_000_000]);
+    await expect(
+      executeDriverAllocation(T, String(allocSched._id), {
+        poolMinor: 30_000_000,
+        date: new Date("2025-10-20T06:30:00Z"),
+        userId: creatorId,
+      }),
+    ).rejects.toMatchObject({ code: "ALLOCATION_ALREADY_RUN", status: 409 });
 
     const deptPl = await buildStatement({
       tenantId: T,
@@ -245,12 +255,20 @@ describe.skipIf(!runDb)("Pre-Stage-7 Enterprise Finance Depth & Bug Fixes F18/F2
 
     const layoutEdited = await applyNaturalLayoutEdit(T, "Add EBITDA margin", creatorId);
     expect(layoutEdited.lines.some((l) => l.label === "EBITDA margin (%)" && l.locked)).toBe(true);
+    await applyNaturalLayoutEdit(T, "Rename Rent to Facility Rent Expense", creatorId);
     const layoutRefreshed = await buildAdaptiveManagementLayout(T, {
       from: "2025-04-01",
       to: "2026-03-31",
       userId: creatorId,
     });
     expect(layoutRefreshed.lines.some((l) => l.label === "EBITDA margin (%)" && l.locked)).toBe(true);
+    expect(layoutRefreshed.lines.some((l) => l.label === "Facility Rent Expense" && l.locked)).toBe(true);
+    expect(layoutRefreshed.mgmtProfitMinor).toBe(layoutRefreshed.statProfitMinor);
+
+    // §62.1.8: live Management P&L rendering applies custom layout rename and formula rows
+    const liveMgmtPl = await buildStatement({ tenantId: T, type: "pl", from: "2025-04-01", to: "2026-03-31", view: "management" });
+    expect(liveMgmtPl.rows.some((r) => r.id === "mgmt.formula.ebitda_margin" && r.cells[0].amount !== null)).toBe(true);
+    expect(liveMgmtPl.rows.some((r) => r.label === "Facility Rent Expense")).toBe(true);
 
     const layoutUndone = await undoLayoutVersion(T, creatorId);
     expect(layoutUndone.lines.some((l) => l.id.startsWith("mgmt."))).toBe(true);
@@ -297,6 +315,28 @@ describe.skipIf(!runDb)("Pre-Stage-7 Enterprise Finance Depth & Bug Fixes F18/F2
       },
     ]);
 
+    // Rejects customer invoice (out_invoice) in vendor payment run
+    const fakeCustomerInv = await Invoice.create({
+      tenantId: T,
+      name: "CUST-INV-9",
+      moveType: "out_invoice",
+      partnerId: regularVendor._id,
+      invoiceDate: new Date("2025-11-01"),
+      dueDate: new Date("2025-11-10"),
+      amountTotal: 10_000,
+      amountResidual: 10_000,
+      state: DOCUMENT_STATUS.POSTED,
+      paymentState: "not_paid",
+      createdBy: creatorId,
+    });
+    await expect(
+      createPaymentRun(T, {
+        billIds: [String(fakeCustomerInv._id)],
+        bankAccountId: String(bank._id),
+        createdBy: creatorId,
+      }),
+    ).rejects.toMatchObject({ code: "BILL_NOT_FOUND" });
+
     // Missing/bad IFSC rejected by I-13
     await expect(
       createPaymentRun(T, {
@@ -318,27 +358,46 @@ describe.skipIf(!runDb)("Pre-Stage-7 Enterprise Finance Depth & Bug Fixes F18/F2
     });
     expect(payRun.items[0].isMsme).toBe(true);
     expect(payRun.items[0].billNumber).toBe("BILL-MSME-2");
+    expect(payRun.items[0].bankDetailsOverridden).toBe(true);
+    // Duplicate bill in second open run rejected
+    await expect(
+      createPaymentRun(T, {
+        billIds: [String(billMsme._id)],
+        bankAccountId: String(bank._id),
+        createdBy: creatorId,
+      }),
+    ).rejects.toMatchObject({ code: "BILL_ALREADY_IN_RUN", status: 409 });
 
     await expect(approvePaymentRun(T, String(payRun._id), creatorId)).rejects.toMatchObject({ code: "SOD_VIOLATION" });
-    const exportedRun = await approvePaymentRun(T, String(payRun._id), approverId);
-    expect(exportedRun.bankFileCsv).toContain("BILL-MSME-2,Micro Precision MSME,YES,ICIC0004321");
+    await expect(approvePaymentRun(T, String(payRun._id), approverId)).rejects.toMatchObject({ code: "BANK_DETAILS_APPROVAL_REQUIRED" });
+    const exportedRun = await approvePaymentRun(T, String(payRun._id), approverId, { confirmBankOverrides: true });
+    expect(exportedRun.bankFileCsv).toContain("BILL-MSME-2,Micro Precision MSME,YES,ICIC0004321,1122334455,50000.00");
+
+    // Partial feedback leaves run exported (not prematurely settled) until remaining item receives feedback
+    const partialRun = await settlePaymentRunFeedback(
+      T,
+      String(payRun._id),
+      [{ billId: String(billMsme._id), status: "confirmed" }],
+      approverId,
+      new Date("2025-11-26T06:30:00Z"),
+    );
+    expect(partialRun.status).toBe("exported");
 
     const settledRun = await settlePaymentRunFeedback(
       T,
       String(payRun._id),
-      [
-        { billId: String(billMsme._id), status: "confirmed" },
-        { billId: String(billReg._id), status: "rejected", reason: "Wrong IFSC" },
-      ],
+      [{ billId: String(billReg._id), status: "rejected", reason: "Wrong IFSC" }],
       approverId,
       new Date("2025-11-26T06:30:00Z"),
     );
+    expect(settledRun.status).toBe("settled");
     expect(settledRun.items.find((i) => i.billNumber === "BILL-MSME-2")?.status).toBe("confirmed");
     expect(settledRun.items.find((i) => i.billNumber === "BILL-REG-1")?.status).toBe("rejected");
     const unpaidReg = await Invoice.findById(billReg._id).lean<any>();
     expect(unpaidReg.amountResidual).toBe(100_000);
     const paidMsme = await Invoice.findById(billMsme._id).lean<any>();
     expect(paidMsme.amountResidual).toBe(0);
+    expect(paidMsme.paymentState).toBe("paid");
 
     // §67.18.1 / GT-TAX-01 + Guard I-24
     const taxCase = await createTaxCase(T, {
@@ -377,6 +436,31 @@ describe.skipIf(!runDb)("Pre-Stage-7 Enterprise Finance Depth & Bug Fixes F18/F2
         userId: creatorId,
       }),
     ).rejects.toMatchObject({ code: "I_24_NO_EXPENSE_POSTING" });
+    await expect(
+      postTaxDemandPayment(T, {
+        taxCaseId: String(taxCase._id),
+        targetAccountId: String(rev._id),
+        bankAccountId: String(bank._id),
+        amountMinor: 6_000_00,
+        kind: "drc03",
+        date: new Date("2025-12-10T06:30:00Z"),
+        userId: creatorId,
+      }),
+    ).rejects.toMatchObject({ code: "I_24_NO_INCOME_POSTING" });
+    // Guard I-24 also blocks direct origin="tax" journal posting to expense/income
+    await expect(
+      createPostedJournalEntry({
+        tenantId: T,
+        origin: "tax",
+        voucherType: VOUCHER_TYPE.PAYMENT,
+        header: { journalType: "bank", date: new Date("2025-12-10T06:30:00Z"), ref: "DIRECT-TAX-EXP" },
+        lineIds: [
+          { accountId: expPower._id, debit: 1000, credit: 0, label: "Illegal tax expense" },
+          { accountId: bank._id, debit: 0, credit: 1000, label: "Bank" },
+        ],
+        createdBy: creatorId,
+      }),
+    ).rejects.toBeInstanceOf(PostingRuleError);
 
     // Valid 10% appeal pre-deposit (₹0.60L) + DRC-03 settlement (₹5.28L) + appeal win
     await postTaxDemandPayment(T, {
