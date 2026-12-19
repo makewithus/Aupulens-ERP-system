@@ -753,11 +753,20 @@ function buildManagementCF(placements: Placement[], data: ColumnData[], columnId
 
   const inflowRev = take(isCls(CF_MGMT_INFLOW_REV));
   const inflowAr = take(isCls(CF_MGMT_INFLOW_AR));
-  const opInflows: RowDraft[] = [
-    ...stream("cf.mgmt.inflow.revenue", "Revenue and operating income", inflowRev),
-    ...stream("cf.mgmt.inflow.receivables", "Customer receivables and advances", inflowAr),
-  ];
-  const opInTotal = sum(opInflows.map((r) => r.values), n);
+  const splitSigned = (id: string, posLabel: string, negLabel: string, list: Placement[]): { pos: RowDraft[]; neg: RowDraft[] } => {
+    const v = cashEffect(list);
+    const posVals = v.map((x) => (x > 0 ? x : 0));
+    const negVals = v.map((x) => (x < 0 ? x : 0));
+    return {
+      pos: nonZero(posVals) ? [{ id, label: posLabel, level: 2, kind: "line", values: posVals }] : [],
+      neg: nonZero(negVals) ? [{ id: `${id}.outflow`, label: negLabel, level: 2, kind: "line", values: negVals }] : [],
+    };
+  };
+  // Inflows are never negative: credit reversals or uncollected AR build-ups move to outflows while keeping operating net identical.
+  const revSplit = splitSigned("cf.mgmt.inflow.revenue", "Revenue and operating income", "Revenue reversals and credit notes", inflowRev);
+  const arSplit = splitSigned("cf.mgmt.inflow.receivables", "Customer receivables and advances collected", "Uncollected sales / receivable build-up", inflowAr);
+  const opInflows: RowDraft[] = [...revSplit.pos, ...arSplit.pos];
+  const opInTotal = opInflows.length > 0 ? sum(opInflows.map((r) => r.values), n) : Array(n).fill(0);
 
   const supList = take(isCls(CF_MGMT_SUPPLIER_CLASSES));
   const payList = take(isCls(CF_MGMT_PAYROLL_CLASSES));
@@ -768,12 +777,14 @@ function buildManagementCF(placements: Placement[], data: ColumnData[], columnId
   const opexList = operatingPool.filter((p) => !categorizedIds.has(p.accountId));
 
   const opOutflows: RowDraft[] = [
+    ...revSplit.neg,
+    ...arSplit.neg,
     ...stream("cf.mgmt.outflow.suppliers", "Suppliers, materials and inventory", supList),
     ...stream("cf.mgmt.outflow.payroll", "Payroll and employee dues", payList),
     ...stream("cf.mgmt.outflow.opex", "Operating expenses and accruals", opexList),
     ...stream("cf.mgmt.outflow.tax", "GST, TDS and income taxes", taxList),
   ];
-  const opOutTotal = sum(opOutflows.map((r) => r.values), n);
+  const opOutTotal = opOutflows.length > 0 ? sum(opOutflows.map((r) => r.values), n) : Array(n).fill(0);
 
   const nonCashOp = [
     ...stream("cf.mgmt.other.da", "Depreciation, amortisation and exceptional", daList, 1),
