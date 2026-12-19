@@ -89,7 +89,7 @@ describe("requestOrgAccess — tenant support consent (CMP-16)", () => {
     expect(err).toBeInstanceOf(AccessRequestError);
     expect(err.status).toBe(403);
     expect(await AdminAccessRequest.countDocuments({})).toBe(0);
-    const denied = await mongoose.connection.collection("doc_audits").findOne({ tenantId: "acme", objectType: "support_access", action: "denied" });
+    const denied = await mongoose.connection.collection("doc_audits").findOne({ tenantId: "acme", docType: "support_access", action: "denied" });
     expect(denied).toBeTruthy();
   });
 
