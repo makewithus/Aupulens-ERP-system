@@ -154,7 +154,7 @@ export function warmupWorkspace({
   role,
   router,
   callbackUrl,
-  maxWaitMs = 15000,
+  maxWaitMs = 3000,
   onProgress,
   enabledModules,
 }: {
@@ -243,10 +243,13 @@ export function warmupWorkspace({
   const primaryUrls = Array.from(criticalApiSet);
   const secondaryUrls = Array.from(secondaryApiSet);
 
-  const allModulesWarm = (async () => {
+  const landingWarm = (async () => {
     await runWaveWarmup(primaryUrls, primaryUrls.length || 1, handleStep);
-    await runWaveWarmup(secondaryUrls, 4, handleStep);
     onProgress?.(100);
+    // Warm secondary modules silently in the background so sign-in never blocks for 10-30s.
+    if (secondaryUrls.length > 0) {
+      void runWaveWarmup(secondaryUrls, 4, () => undefined).catch(() => undefined);
+    }
   })();
 
   const timeoutPromise = new Promise<void>((resolve) => {
@@ -256,5 +259,5 @@ export function warmupWorkspace({
     }, maxWaitMs);
   });
 
-  return Promise.race([allModulesWarm, timeoutPromise]);
+  return Promise.race([landingWarm, timeoutPromise]);
 }

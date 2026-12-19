@@ -430,7 +430,7 @@ describe("Client fix #11: Borderless UserNav trigger click state & real module w
     const warmupSrc = readSource("lib/boot/warmupWorkspace.ts");
     expect(warmupSrc).toContain("resolveLandingModuleKey");
     expect(warmupSrc).toContain("runWaveWarmup");
-    expect(warmupSrc).toContain("maxWaitMs = 15000");
+    expect(warmupSrc).toContain("maxWaitMs = 3000");
     expect(warmupSrc).toContain('"/finance/summary"');
     expect(warmupSrc).not.toContain('"/finance/dashboard"');
     expect(warmupSrc).toContain('"/api/crm/health"');
