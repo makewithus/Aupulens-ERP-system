@@ -793,13 +793,64 @@ export async function understandCommand(input: {
 /** Where a frame came from: phrase grammar, the model, or keyword rules when the model call failed. */
 export type FrameSource = "grammar" | "model" | "rules";
 
-/** Ranks commands for a "which action?" question by word overlap with the command id and examples (0..1, best first). */
+const COMMAND_PLAIN_LABELS: Record<string, string> = {
+  "fin.payment.make": "Make a payment",
+  "fin.receipt.record": "Record a customer receipt",
+  "fin.transfer.bank": "Transfer between bank accounts",
+  "fin.accrual.create": "Record an expense accrual",
+  "fin.journal.reclass": "Record a journal adjustment / write-off",
+  "admin.access.grant": "Grant user access",
+  "ask.statement": "Ask about financial statements",
+  "ask.kpi": "Check a financial KPI",
+  "ask.search": "Search transactions",
+  "sales.quote.create": "Create a sales quote",
+  "proc.requisition.create": "Create a purchase requisition",
+  "inv.stock.transfer": "Transfer or write off stock",
+  "mfg.order.create": "Create a production order",
+  "hr.leave.decide": "Approve or reject leave",
+  "crm.case.create": "Create a support case",
+  "log.shipment.create": "Create a shipment",
+  "proj.timesheet.log": "Log timesheet hours",
+};
+
+const COMMAND_SYNONYMS: Record<string, string[]> = {
+  "fin.payment.make": ["pay", "paid", "payment", "vendor", "supplier", "bill", "rent", "settle", "payout"],
+  "fin.receipt.record": ["receive", "received", "receipt", "customer", "client", "collect", "collection"],
+  "fin.transfer.bank": ["transfer", "contra", "move", "bank", "cash", "deposit", "withdraw"],
+  "fin.accrual.create": ["accrue", "accrual", "provision", "pending", "expense"],
+  "fin.journal.reclass": ["reclass", "reclassify", "journal", "adjust", "adjustment", "write", "off", "writeoff", "inventory", "stock", "scrap", "damage", "loss"],
+  "admin.access.grant": ["grant", "permission", "access", "role", "allow"],
+  "ask.statement": ["statement", "profit", "loss", "balance", "sheet", "cashflow", "expense", "revenue", "why", "increase", "decrease"],
+  "ask.kpi": ["kpi", "balance", "overdue", "receivable", "payable", "cash", "today", "summary"],
+  "ask.search": ["search", "find", "lookup", "transaction", "history", "show"],
+  "inv.stock.transfer": ["stock", "inventory", "transfer", "write", "off", "writeoff", "scrap", "damage", "warehouse", "adjust"],
+  "sales.quote.create": ["quote", "quotation", "proposal", "estimate", "sales"],
+  "proc.requisition.create": ["requisition", "purchase", "buy", "order", "indent", "procure"],
+  "mfg.order.create": ["manufacture", "produce", "production", "build", "work", "order", "batch"],
+  "hr.leave.decide": ["leave", "approve", "reject", "pto", "time", "off", "hr"],
+  "crm.case.create": ["case", "ticket", "complaint", "support", "issue", "crm"],
+  "log.shipment.create": ["ship", "shipment", "dispatch", "deliver", "delivery", "courier", "logistics"],
+  "proj.timesheet.log": ["timesheet", "hours", "log", "project", "work"],
+};
+
+export function commandPlainLabel(def: Pick<CommandDefinition, "id">): string {
+  const mapped = COMMAND_PLAIN_LABELS[def.id];
+  if (mapped) return mapped;
+  return def.id
+    .split(".")
+    .map((p) => p.charAt(0).toUpperCase() + p.slice(1))
+    .join(" ");
+}
+
+/** Ranks commands for a "which action?" question using synonyms, plain label, id, and examples (0..1, best first). */
 export function rankCommandsForText(text: string, defs: CommandDefinition[]): Array<{ def: CommandDefinition; score: number }> {
   const words = (t: string) => new Set(t.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 2));
   const asked = words(text);
   return defs
     .map((def) => {
-      const known = words([def.id.replace(/\./g, " "), ...def.examples].join(" "));
+      const known = words(
+        [commandPlainLabel(def), def.id.replace(/\./g, " "), ...(COMMAND_SYNONYMS[def.id] ?? []), ...def.examples].join(" "),
+      );
       let hits = 0;
       for (const w of asked) if (known.has(w)) hits++;
       return { def, score: asked.size ? Number((hits / asked.size).toFixed(4)) : 0 };

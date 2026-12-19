@@ -13,7 +13,7 @@ import {
 } from "./questions";
 import { assertCanUseRun, commandsForActor, getCommand } from "./registry";
 import { withEnabledModules } from "./tenantModules";
-import { extractFallbackSlotsForCommand, rankCommandsForText, scoreCommand, understandCommand } from "./understand";
+import { commandPlainLabel, extractFallbackSlotsForCommand, rankCommandsForText, scoreCommand, understandCommand } from "./understand";
 import { resolveCommandSlots } from "@/lib/resolvers/entityResolvers";
 import type { Resolution } from "./types";
 
@@ -70,10 +70,12 @@ export async function createCommandRun(input: {
         { contractBreaches: understood.contractBreaches },
       );
     }
-    // F39 #14: best match first, with its real score (was the first four commands, all scored 1).
-    const choices = rankCommandsForText(understood.textMasked, commandsForActor(input.actor)).slice(0, 4).map(({ def: c, score }) => ({
+    // F39 #14 + client UX: rank with synonyms, show plain-English labels (no raw dotted ids), and keep only matching options when any match.
+    const ranked = rankCommandsForText(understood.textMasked, commandsForActor(input.actor));
+    const matched = ranked.filter((r) => r.score > 0);
+    const choices = (matched.length > 0 ? matched : ranked).slice(0, 4).map(({ def: c, score }) => ({
       id: c.id,
-      label: c.examples[0] ? `${c.id} — e.g. "${c.examples[0]}"` : c.id,
+      label: c.examples[0] ? `${commandPlainLabel(c)} — e.g. "${c.examples[0]}"` : commandPlainLabel(c),
       score,
     }));
     const run = await CommandRun.create({

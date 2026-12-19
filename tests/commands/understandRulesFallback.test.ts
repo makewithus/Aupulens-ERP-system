@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("@/lib/llm", () => ({ run: vi.fn().mockRejectedValue(new Error("provider down")) }));
 vi.mock("@/lib/db", () => ({ default: vi.fn() }));
 
-import { rankCommandsForText, understandCommand } from "@/lib/commands/understand";
+import { commandPlainLabel, rankCommandsForText, understandCommand } from "@/lib/commands/understand";
 import { ensureLaunchCommandsRegistered } from "@/lib/commands/commands";
 import type { CommandDefinition } from "@/lib/commands/types";
 
@@ -24,5 +24,22 @@ describe("understand keyword fallback (F39 #14)", () => {
     const ranked = rankCommandsForText("record the customer receipt", [def("fin.payment.make", ["Paid rent"]), def("fin.receipt.record", ["Received from customer"])]);
     expect(ranked.map((r) => r.def.id)).toEqual(["fin.receipt.record", "fin.payment.make"]);
     expect(ranked[0].score).toBeGreaterThan(ranked[1].score);
+  });
+
+  it("shows plain-English labels and matches 'Write off inventory' without suggesting payments", () => {
+    const def = (id: string, examples: string[]) => ({ id, examples }) as unknown as CommandDefinition;
+    expect(commandPlainLabel(def("fin.payment.make", []))).toBe("Make a payment");
+    expect(commandPlainLabel(def("fin.journal.reclass", []))).toContain("write-off");
+    const ranked = rankCommandsForText("Write off inventory worth 10 lakh", [
+      def("fin.payment.make", ["Paid rent to Sharma"]),
+      def("fin.receipt.record", ["Received from Acme"]),
+      def("fin.journal.reclass", ["Reclassify office supplies"]),
+      def("inv.stock.transfer", ["Stock transfer 25 Steel Rods"]),
+    ]);
+    const matched = ranked.filter((r) => r.score > 0).map((r) => r.def.id);
+    expect(matched).toContain("inv.stock.transfer");
+    expect(matched).toContain("fin.journal.reclass");
+    expect(matched).not.toContain("fin.payment.make");
+    expect(matched).not.toContain("fin.receipt.record");
   });
 });
