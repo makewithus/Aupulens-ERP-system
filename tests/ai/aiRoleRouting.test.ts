@@ -7,11 +7,19 @@ import { readFileSync } from "fs";
 import { SALES_LOOKUP_ROLES, tryAiMemoryFlow } from "@/lib/ai/memoryFlow";
 import { INVENTORY_LOOKUP_ROLES, tryAiInventoryMemoryFlow } from "@/lib/ai/inventoryMemoryFlow";
 import { assistantEndpoint } from "@/lib/ai/erpAssistantClient";
+import { financeRouteAccess } from "@/lib/middleware/financeAccess";
 
 const middleware = readFileSync("middleware.ts", "utf8");
 
 /** Roles the middleware gate for an API prefix admits, read from its source. */
 function gateRoles(prefix: string): string[] {
+  // The finance gate lives in lib/middleware/financeAccess.ts (accountant/auditor added, auditor read-only).
+  if (prefix === "/api/finance" || prefix === "/finance") {
+    expect(middleware).toContain("financeRouteAccess(");
+    return ["finance", "accountant", "auditor", "admin", "master-admin", "sales", "hr", "inventory", "crm", "user"].filter(
+      (r) => financeRouteAccess(r, "POST") === "allow",
+    );
+  }
   const start = middleware.indexOf(`pathname.startsWith("${prefix}")`);
   expect(start, prefix).toBeGreaterThan(-1);
   const block = middleware.slice(start, middleware.indexOf("handleForbidden", start));
