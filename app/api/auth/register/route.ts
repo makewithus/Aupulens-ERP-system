@@ -47,7 +47,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const { resolveInStartingChart, StartingChartError, applyStartingChart } = await import("@/lib/accounting/startingChart");
+    const { resolveInStartingChart, StartingChartError, applyStartingChartWithRetry } = await import("@/lib/accounting/startingChart");
     let startingRows: ReturnType<typeof resolveInStartingChart>["rows"];
     try {
       startingRows = resolveInStartingChart(coaAdditions).rows;
@@ -168,12 +168,17 @@ export async function POST(req: NextRequest) {
       console.error("Failed to record the signup subscription event:", eventError);
     }
 
-    // COA-05b: seed the §67.8 starting chart + account roles (base + selected additions) for this tenant.
+    // COA-05b: retry once; if chart seeding still fails, roll back the org and user so no account-less org exists.
     try {
-      await applyStartingChart({ tenantId, createdBy: String(user._id), rows: startingRows });
+      await applyStartingChartWithRetry({ tenantId, createdBy: String(user._id), rows: startingRows });
     } catch (coaError) {
       console.error("Failed to seed Chart of Accounts on registration:", coaError);
-      // We do not fail the registration if COA seeding fails, but log it
+      await User.deleteOne({ _id: user._id }).catch(() => undefined);
+      await Organization.deleteOne({ _id: organization._id }).catch(() => undefined);
+      return NextResponse.json(
+        { error: "Could not initialize the chart of accounts. Please try again." },
+        { status: 500 },
+      );
     }
 
     return NextResponse.json(

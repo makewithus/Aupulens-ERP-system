@@ -231,3 +231,20 @@ export async function applyStartingChart(opts: {
   await seedPackAccountRoles(opts.tenantId, { userId: opts.createdBy, session: opts.session });
   return { created, skipped };
 }
+
+/** Retries idempotent starting-chart seeding on transient failures so org setup never finishes with zero accounts. */
+export async function applyStartingChartWithRetry(
+  opts: Parameters<typeof applyStartingChart>[0],
+  attempts = 2,
+): Promise<{ created: number; skipped: number }> {
+  let lastErr: unknown;
+  for (let i = 0; i < attempts; i++) {
+    try {
+      return await applyStartingChart(opts);
+    } catch (err) {
+      lastErr = err;
+      if (i + 1 < attempts) await new Promise((r) => setTimeout(r, 200));
+    }
+  }
+  throw lastErr;
+}

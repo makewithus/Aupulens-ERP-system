@@ -51,7 +51,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const { applyStartingChart, resolveInStartingChart, StartingChartError } = await import("@/lib/accounting/startingChart");
+    const { applyStartingChartWithRetry, resolveInStartingChart, StartingChartError } = await import("@/lib/accounting/startingChart");
     let startingRows: ReturnType<typeof resolveInStartingChart>["rows"];
     try {
       startingRows = resolveInStartingChart(coaAdditions).rows;
@@ -92,24 +92,31 @@ export async function POST(req: NextRequest) {
       },
     });
 
-    const ownerUser = await User.create({
-      name: callerUser.name,
-      email: callerUser.email,
-      phone: callerUser.phone || "0000000000",
-      password: callerUser.password, // already hashed — same credentials for the new workspace
-      role: "admin",
-      status: ENTITY_STATUS.ACTIVE,
-      tenantId: normalizedSubdomain,
-    });
-
-    organization.ownerUserId = ownerUser._id as any;
-    await organization.save();
-
-    // COA-05b: seed the §67.8 starting chart + account roles (best-effort matches registration precedent).
+    let ownerUser;
     try {
-      await applyStartingChart({ tenantId: normalizedSubdomain, createdBy: String(ownerUser._id), rows: startingRows });
-    } catch (coaError) {
-      console.error("Failed to seed Chart of Accounts on org creation:", coaError);
+      ownerUser = await User.create({
+        name: callerUser.name,
+        email: callerUser.email,
+        phone: callerUser.phone || "0000000000",
+        password: callerUser.password, // already hashed — same credentials for the new workspace
+        role: "admin",
+        status: ENTITY_STATUS.ACTIVE,
+        tenantId: normalizedSubdomain,
+      });
+
+      organization.ownerUserId = ownerUser._id as any;
+      await organization.save();
+
+      // COA-05b: retry once; if chart seeding still fails, roll back org and owner user so no account-less org exists.
+      await applyStartingChartWithRetry({ tenantId: normalizedSubdomain, createdBy: String(ownerUser._id), rows: startingRows });
+    } catch (setupError) {
+      console.error("Failed to finish org setup / Chart of Accounts seeding:", setupError);
+      if (ownerUser) await User.deleteOne({ _id: ownerUser._id }).catch(() => undefined);
+      await Organization.deleteOne({ _id: organization._id }).catch(() => undefined);
+      return NextResponse.json(
+        { error: "Could not initialize the organization chart of accounts. Please try again." },
+        { status: 500 },
+      );
     }
 
     await appendSubscriptionEvent({
