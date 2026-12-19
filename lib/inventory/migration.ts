@@ -211,13 +211,13 @@ export async function runInventoryMigration(input: {
 
   // IM2 + IM4: Idempotent opening adjustment transfer against opening-balance clearing account
   if (!existingOpening && previewLines.length > 0) {
-    if (!clearingAccId) {
-      throw new Error("Cannot run IM2 opening stock posting without openingOffsetAccountId or suspense clearing account.");
-    }
     if (existingInvGlMinor !== 0) {
       throw new Error(
         `Cannot post IM2 opening stock while Inventory GL has a non-zero legacy balance (${existingInvGlMinor}p). Clear or reconcile the legacy balance first.`,
       );
+    }
+    if (!clearingAccId) {
+      throw new Error("Cannot run IM2 opening stock posting without openingOffsetAccountId or suspense clearing account.");
     }
     const groupedByWh = new Map<string, typeof previewLines>();
     for (const pl of previewLines) {

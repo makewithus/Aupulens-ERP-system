@@ -1,6 +1,7 @@
 import mongoose from "mongoose";
 import Organization from "@/models/admin/Organization";
 import CrmQuote from "@/models/crm/Quote";
+import InventoryTransfer from "@/models/inventory/InventoryTransfer";
 import Product from "@/models/inventory/Product";
 import Customer from "@/models/sales/Customer";
 import DeliveryChallan from "@/models/sales/DeliveryChallan";
@@ -68,7 +69,7 @@ export async function runSalesMigration(input: {
   apply: boolean;
 }): Promise<SalesMigrationReport> {
   const { tenantId, actor, apply } = input;
-  const stats = {
+  const stats: SalesMigrationReport["steps"] = {
     sm1CustomersLinked: 0,
     sm1DocsBackfilled: 0,
     sm2CrmQuotesCopied: 0,
