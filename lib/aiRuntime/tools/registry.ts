@@ -275,7 +275,7 @@ export async function callTool<TResult = unknown>(
       args,
       recordAuditOnBlock: true,
     });
-    if (!check.allowed) throw new ToolPermissionDeniedError(tool.name, `${check.code}: ${check.reason}`);
+    if (check.allowed === false) throw new ToolPermissionDeniedError(tool.name, `${check.code}: ${check.reason}`);
   }
 
   if (autonomyRank(ctx.requestedAutonomy) > autonomyRank(tool.maxAutonomyLevel)) {
