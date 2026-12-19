@@ -7,6 +7,7 @@ import { withApiRoute } from "@/lib/platform/access/routeGuard";
 import { generateBackupCodes, generateTotpSecret, totpOtpauthUrl, verifyTotpCodeDetailed } from "@/lib/platform/auth/totp";
 import { decrypt, encryptVersioned } from "@/lib/crypto";
 import { appendAudit } from "@/lib/audit/chain";
+import { consumeUserMfaCode } from "@/lib/security/tenantSecurity";
 
 /**
  * §69.2 CMP-03: Tenant user authenticator MFA enrollment, verification (replay-safe), and disable.
@@ -39,6 +40,13 @@ export const POST = withApiRoute({}, async (req, ctx) => {
   if (!user) return NextResponse.json({ error: "User not found" }, { status: 404 });
 
   if (action === "setup") {
+    // CMP-06: re-enrolling replaces the secret, so an enabled user proves the current factor first.
+    if (user.mfaEnabled && !(await consumeUserMfaCode({ ...user, tenantId: ctx.tenantId }, String(body?.code ?? "")))) {
+      return NextResponse.json(
+        { error: "Current authenticator or backup code required to reset MFA.", code: "INVALID_MFA_CODE" },
+        { status: 401 },
+      );
+    }
     const secret = generateTotpSecret();
     const secretEnc = encryptVersioned(secret);
     await User.updateOne(

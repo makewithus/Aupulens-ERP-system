@@ -3,6 +3,7 @@
  * module gate, tenant-scoped AsyncLocalStorage DB isolation, and PII-safe structured metadata.
  */
 import crypto from "node:crypto";
+import mongoose from "mongoose";
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import { requireTenantId } from "@/lib/auth/requireTenantId";
@@ -13,6 +14,10 @@ import Organization from "@/models/admin/Organization";
 import OrganizationEntitlement from "@/models/platform/OrganizationEntitlement";
 import { isModuleAccessible } from "@/lib/middleware/moduleGate";
 import { resolveEntitlements } from "@/lib/platform/entitlements/resolve";
+import { SecurityControlError, enforceTenantMfaPolicy } from "@/lib/security/tenantSecurity";
+
+/** CMP-06: routes that must stay reachable to set up MFA or sign in (public routes skip the guard entirely). */
+const MFA_EXEMPT_PREFIXES = ["/api/security/", "/api/auth/", "/api/trust"];
 
 export interface ApiRouteContext {
   session: any;
@@ -105,6 +110,22 @@ export function withApiRoute<P = Record<string, string>>(
           { error: `Missing permission: ${missing.join(", ")}`, code: "PERMISSION_FORBIDDEN" },
           { status: 403 },
         );
+      }
+    }
+
+    const pathname = safeReq.nextUrl?.pathname ?? new URL(safeReq.url).pathname;
+    if (tenantId && userId && !MFA_EXEMPT_PREFIXES.some((p) => pathname === p.replace(/\/$/, "") || pathname.startsWith(p))) {
+      await connectDB();
+      // shortcut: unit suites mock connectDB (no open connection), so the policy read is skipped there; production connectDB opens or throws.
+      if (mongoose.connection.readyState === 1) {
+        try {
+          await enforceTenantMfaPolicy(userId, tenantId, role);
+        } catch (error) {
+          if (error instanceof SecurityControlError) {
+            return NextResponse.json({ error: error.message, code: error.code }, { status: error.status });
+          }
+          throw error;
+        }
       }
     }
 

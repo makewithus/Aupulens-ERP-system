@@ -1,4 +1,4 @@
-import NextAuth, { DefaultSession } from "next-auth";
+import NextAuth, { CredentialsSignin, DefaultSession } from "next-auth";
 import CredentialsProvider from "next-auth/providers/credentials";
 import GoogleProvider from "next-auth/providers/google";
 import MicrosoftEntraID from "next-auth/providers/microsoft-entra-id";
@@ -11,8 +11,13 @@ import { ORGANIZATION_STATUS } from "@/lib/constants/statuses";
 import { authConfig } from "./auth.config";
 import { resolveOAuthSignIn } from "@/lib/auth/oauthSignIn";
 import { checkFailedLoginSpike } from "@/lib/platform/alerts/conditions";
-import { verifyUserPasswordWithLockout } from "@/lib/security/tenantSecurity";
+import { SecurityControlError, consumeUserMfaCode, verifyUserPasswordWithLockout } from "@/lib/security/tenantSecurity";
 import { consumeSignupToken } from "@/lib/auth/signupToken";
+
+/** CMP-06: the sign-in form reads `result.code` to ask for the authenticator code. */
+class MfaRequiredSignin extends CredentialsSignin {
+  code = "mfa_required";
+}
 
 declare module "next-auth" {
   interface Session {
@@ -89,6 +94,7 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
         password: { label: "Password", type: "password" },
         tenantId: { label: "Tenant ID", type: "text" },
         portal: { label: "Portal", type: "text" },
+        totpCode: { label: "Authenticator code", type: "text" },
       },
       async authorize(credentials) {
         try {
@@ -156,12 +162,23 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
           }
 
           const inputPassword = credentials.password as string;
-          const isPasswordValid = await verifyUserPasswordWithLockout(
-            user as any,
-            inputPassword,
-            () => consumeSignupToken(user._id, user.tenantId, inputPassword),
-            checkFailedLoginSpike,
-          );
+          const totpCode = String(credentials.totpCode ?? "").trim();
+          let isPasswordValid: boolean;
+          try {
+            isPasswordValid = await verifyUserPasswordWithLockout(
+              user as any,
+              inputPassword,
+              () => consumeSignupToken(user._id, user.tenantId, inputPassword),
+              checkFailedLoginSpike,
+              // CMP-06: a wrong code counts toward the lockout like a wrong password.
+              user.mfaEnabled
+                ? async () => (totpCode ? consumeUserMfaCode(user as any, totpCode) : "missing")
+                : undefined,
+            );
+          } catch (error) {
+            if (error instanceof SecurityControlError && error.code === "MFA_REQUIRED") throw new MfaRequiredSignin();
+            throw error;
+          }
           if (!isPasswordValid) {
             return null;
           }

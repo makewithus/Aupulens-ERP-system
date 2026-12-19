@@ -69,6 +69,9 @@ function SignInFormContent() {
   const bootTargetRef = useRef<string | null>(null);
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
+  // CMP-06: shown once the server answers mfa_required.
+  const [mfaStep, setMfaStep] = useState(false);
+  const [totpCode, setTotpCode] = useState("");
   const handledAuthErrorRef = useRef<string | null>(null);
 
   const [formData, setFormData] = useState({
@@ -195,12 +198,16 @@ function SignInFormContent() {
             tenantId || "default",
           portal:
             window.location.pathname,
+          ...(mfaStep && totpCode.trim() ? { totpCode: totpCode.trim() } : {}),
           callbackUrl: targetCallbackUrl,
           redirect: false,
         }
       );
 
-      if (result?.error && (!result?.ok || result.error !== "SessionRequired")) {
+      if (result?.code === "mfa_required") {
+        setMfaStep(true);
+        setError("Enter the code from your authenticator app.");
+      } else if (result?.error && (!result?.ok || result.error !== "SessionRequired")) {
         const errorMessage =
           result.error === "CredentialsSignin" || result.error === "Configuration"
             ? AUTH_ERROR_MESSAGES.Default
@@ -383,6 +390,25 @@ function SignInFormContent() {
           </button>
         </div>
       </div>
+
+      {mfaStep && (
+        <div className="space-y-1">
+          <Label htmlFor="totpCode" className="font-mono text-[11px] text-muted-foreground/60">
+            Authenticator or backup code
+          </Label>
+          <Input
+            id="totpCode"
+            name="totpCode"
+            inputMode="numeric"
+            autoComplete="one-time-code"
+            value={totpCode}
+            onChange={(e) => setTotpCode(e.target.value)}
+            required
+            disabled={isLoading}
+            className="h-10 pl-0 bg-transparent rounded-none border-0 border-b border-border focus-visible:ring-0 focus-visible:border-foreground transition-colors w-full shadow-none"
+          />
+        </div>
+      )}
 
       <div className="flex items-center justify-between pt-6">
         <Link

@@ -6,6 +6,8 @@ import TenantSecuritySettings, {
 import PrivacyRequest, { type IPrivacyRequest } from "@/models/security/PrivacyRequest";
 import User from "@/models/auth/User";
 import { appendAudit, type AuditActor } from "@/lib/audit/chain";
+import { decrypt } from "@/lib/crypto";
+import { verifyTotpCodeDetailed } from "@/lib/platform/auth/totp";
 
 export class SecurityControlError extends Error {
   constructor(
@@ -269,15 +271,23 @@ export async function checkAndTrackCredentialAttempt(input: {
       "Too many failed login attempts. Try again in 15 minutes.",
     );
   }
-  const hasDbUpdate = typeof User.updateOne === "function" && user._id;
+  const hasDbUpdate = typeof User.findOneAndUpdate === "function" && user._id;
   if (!isPasswordValid) {
     if (hasDbUpdate) {
-      const nextFailed = Number(user.failedLoginCount ?? 0) + 1;
-      const lockExpiry = nextFailed >= 10 ? new Date(Date.now() + 15 * 60_000) : null;
-      await User.updateOne(
+      // Atomic count (parallel guesses can't share one number); an expired lock starts a fresh window of 10.
+      const now = Date.now();
+      const expiredLock = Boolean(lockedUntil && lockedUntil.getTime() <= now);
+      const updated = await User.findOneAndUpdate(
         { _id: user._id },
-        { $set: { failedLoginCount: nextFailed, ...(lockExpiry ? { lockedUntil: lockExpiry } : {}) } },
-      ).catch(() => undefined);
+        expiredLock
+          ? { $set: { failedLoginCount: 1, lockedUntil: null } }
+          : { $inc: { failedLoginCount: 1 } },
+        { new: true, projection: { failedLoginCount: 1, lockedUntil: 1 } },
+      ).lean<{ failedLoginCount?: number; lockedUntil?: Date | null } | null>().catch(() => null);
+      const nextFailed = Number(updated?.failedLoginCount ?? Number(user.failedLoginCount ?? 0) + 1);
+      if (nextFailed >= 10 && !(updated?.lockedUntil && new Date(updated.lockedUntil).getTime() > now)) {
+        await User.updateOne({ _id: user._id }, { $set: { lockedUntil: new Date(now + 15 * 60_000) } }).catch(() => undefined);
+      }
       if (nextFailed >= 10 && onSpike && user.email) {
         await onSpike(String(user.email), nextFailed).catch(() => undefined);
       }
@@ -293,11 +303,41 @@ export async function checkAndTrackCredentialAttempt(input: {
   return true;
 }
 
+/**
+ * CMP-06: checks a TOTP (replay-safe: the step is claimed atomically) or a one-time backup code (pulled atomically).
+ * Returns true only when this call consumed the code.
+ */
+export async function consumeUserMfaCode(
+  user: { _id: unknown; tenantId?: string; mfaSecretEncrypted?: string; mfaBackupCodeHashes?: string[] },
+  rawCode: string,
+): Promise<boolean> {
+  const code = String(rawCode ?? "").trim();
+  if (!code || !user.mfaSecretEncrypted) return false;
+  const scope = { _id: user._id, ...(user.tenantId ? { tenantId: user.tenantId } : {}) };
+  const check = verifyTotpCodeDetailed(decrypt(user.mfaSecretEncrypted), code);
+  if (check.valid && check.matchedStep !== undefined) {
+    const res = await User.updateOne(
+      { ...scope, $or: [{ lastMfaStep: { $exists: false } }, { lastMfaStep: null }, { lastMfaStep: { $lt: check.matchedStep } }] },
+      { $set: { lastMfaStep: check.matchedStep } },
+    );
+    if (res.modifiedCount === 1) return true;
+  }
+  for (const hash of user.mfaBackupCodeHashes ?? []) {
+    if (await bcrypt.compare(code.toLowerCase(), hash)) {
+      const res = await User.updateOne({ ...scope, mfaBackupCodeHashes: hash }, { $pull: { mfaBackupCodeHashes: hash } });
+      return res.modifiedCount === 1;
+    }
+  }
+  return false;
+}
+
 export async function verifyUserPasswordWithLockout(
   user: Record<string, any>,
   plainPassword: string,
   consumeTempToken?: () => Promise<boolean>,
   onSpike?: (email: string, count: number) => Promise<unknown>,
+  /** CMP-06: runs only after a correct password; "missing" asks for the code without counting a failure. */
+  secondFactor?: () => Promise<boolean | "missing">,
 ): Promise<boolean> {
   const lockedUntil = user.lockedUntil ? new Date(user.lockedUntil) : null;
   if (lockedUntil && lockedUntil.getTime() > Date.now()) {
@@ -311,6 +351,13 @@ export async function verifyUserPasswordWithLockout(
     user.tempToken && consumeTempToken && (await consumeTempToken())
       ? true
       : await bcrypt.compare(plainPassword, String(user.password ?? ""));
+  if (valid && secondFactor) {
+    const factor = await secondFactor();
+    if (factor === "missing") {
+      throw new SecurityControlError(401, "MFA_REQUIRED", "Enter the code from your authenticator app.");
+    }
+    return checkAndTrackCredentialAttempt({ user, isPasswordValid: factor, onSpike });
+  }
   return checkAndTrackCredentialAttempt({ user, isPasswordValid: valid, onSpike });
 }
 
