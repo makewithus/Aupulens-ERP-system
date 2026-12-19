@@ -12,6 +12,7 @@ import {
   type AnswerSlotInput,
 } from "./questions";
 import { assertCanUseRun, commandsForActor, getCommand } from "./registry";
+import { withEnabledModules } from "./tenantModules";
 import { extractFallbackSlotsForCommand, scoreCommand, understandCommand } from "./understand";
 import { resolveCommandSlots } from "@/lib/resolvers/entityResolvers";
 import type { Resolution } from "./types";
@@ -261,7 +262,7 @@ export async function answerCommandRunAndPreview(input: {
     input = { ...input, answers: restAnswers };
   }
 
-  const def = assertCanUseRun(input.actor, run);
+  const def = assertCanUseRun(await withEnabledModules(input.tenantId, input.actor), run);
 
   const answered = await applyCommandAnswers({ run, answers: input.answers, actorId: input.actor.id });
   if (answered.blockingErrors.length > 0) {
@@ -351,7 +352,7 @@ export async function executeApprovedCommandRun(input: {
   if (!mongoose.isValidObjectId(input.runId)) throw new CommandError("INVALID_RUN_ID", 400, "Invalid command run ID.");
   const run = await CommandRun.findOne({ _id: input.runId, tenantId: input.tenantId });
   if (!run) throw new CommandError("COMMAND_RUN_NOT_FOUND", 404, "Command run not found.");
-  const def = assertCanUseRun(input.approver, run);
+  const def = assertCanUseRun(await withEnabledModules(input.tenantId, input.approver), run);
   if (run.state !== "proposed") {
     throw new CommandError("INVALID_STATE", 409, `Command run is in state "${run.state}" and cannot be edited.`);
   }

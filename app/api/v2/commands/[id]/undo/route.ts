@@ -3,6 +3,7 @@ import connectDB from "@/lib/db";
 import { withApiRoute } from "@/lib/platform/access/routeGuard";
 import { undoCommandRun } from "@/lib/commands/execute";
 import { commandErrorResponse } from "@/lib/commands/http";
+import { resolveEnabledCommandModules } from "@/lib/commands/tenantModules";
 
 export const POST = withApiRoute<{ id: string }>({}, async (req, ctx, { params }) => {
   try {
@@ -17,6 +18,7 @@ export const POST = withApiRoute<{ id: string }>({}, async (req, ctx, { params }
         name: ctx.userName,
         role: ctx.role,
         permissions: Array.isArray(ctx.permissions) ? ctx.permissions.map(String) : [],
+        enabledModules: await resolveEnabledCommandModules(ctx.tenantId),
       },
       reason: String(body?.reason ?? "User requested undo"),
     });

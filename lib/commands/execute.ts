@@ -14,6 +14,7 @@ import { ensureLaunchCommandsRegistered, loadMasterSnapshot } from "./commands";
 import { buildCommandPreview, previewFields } from "./preview";
 import { assertRunNotExpired } from "./questions";
 import { assertCanUseRun } from "./registry";
+import { withEnabledModules } from "./tenantModules";
 import type { AllocationDelta, Resolution } from "./types";
 
 /**
@@ -39,7 +40,7 @@ function resolutionsToRecord(list: Array<Record<string, unknown>>): Record<strin
 export async function approveAndExecuteCommandRun(input: {
   runId: string;
   tenantId: string;
-  approver: { id: string; name?: string; role: string; permissions?: string[] };
+  approver: { id: string; name?: string; role: string; permissions?: string[]; enabledModules?: string[] };
   comment?: string;
   /** For shadow testing without writing ledger entries */
   shadowOnly?: boolean;
@@ -56,7 +57,7 @@ export async function approveAndExecuteCommandRun(input: {
   assertRunNotExpired(run);
 
   // Permission enforcement under approving user
-  const def = assertCanUseRun(input.approver, run);
+  const def = assertCanUseRun(await withEnabledModules(input.tenantId, input.approver), run);
 
   if (run.state === "executed") {
     return {
@@ -298,7 +299,7 @@ export async function approveAndExecuteCommandRun(input: {
 export async function rejectCommandRun(input: {
   runId: string;
   tenantId: string;
-  actor: { id: string; role: string; permissions?: string[] };
+  actor: { id: string; role: string; permissions?: string[]; enabledModules?: string[] };
   reason?: string;
 }): Promise<ICommandRun> {
   ensureLaunchCommandsRegistered();
@@ -307,7 +308,7 @@ export async function rejectCommandRun(input: {
   }
   const run = await CommandRun.findOne({ _id: input.runId, tenantId: input.tenantId });
   if (!run) throw new CommandError("COMMAND_RUN_NOT_FOUND", 404, "Command run not found.");
-  assertCanUseRun(input.actor, run);
+  assertCanUseRun(await withEnabledModules(input.tenantId, input.actor), run);
   if (run.state !== "asking" && run.state !== "proposed") {
     throw new CommandError("INVALID_STATE", 409, `Cannot reject command run in state "${run.state}".`);
   }
@@ -342,7 +343,7 @@ async function restoreAllocations(tenantId: string, allocations: AllocationDelta
 export async function undoCommandRun(input: {
   runId: string;
   tenantId: string;
-  actor: { id: string; name?: string; role: string; permissions?: string[] };
+  actor: { id: string; name?: string; role: string; permissions?: string[]; enabledModules?: string[] };
   reason: string;
 }): Promise<{ run: ICommandRun; reversalEntryIds: string[] }> {
   ensureLaunchCommandsRegistered();
@@ -355,7 +356,7 @@ export async function undoCommandRun(input: {
 
   const run = await CommandRun.findOne({ _id: input.runId, tenantId: input.tenantId });
   if (!run) throw new CommandError("COMMAND_RUN_NOT_FOUND", 404, "Command run not found.");
-  const def = assertCanUseRun(input.actor, run);
+  const def = assertCanUseRun(await withEnabledModules(input.tenantId, input.actor), run);
   if (run.state === "undone") {
     return { run, reversalEntryIds: (run.undo?.reversalEntryIds ?? []).map(String) };
   }

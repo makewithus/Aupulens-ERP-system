@@ -25,6 +25,9 @@ import { ensureDefaultPostingRules } from "@/lib/accounting/seedPostingRules";
 import { GET as cmdListGet, POST as cmdCreatePost } from "@/app/api/v2/commands/route";
 import { POST as cmdApprovePost } from "@/app/api/v2/commands/[id]/approve/route";
 import { POST as cmdUndoPost } from "@/app/api/v2/commands/[id]/undo/route";
+import { POST as cmdRejectPost } from "@/app/api/v2/commands/[id]/reject/route";
+import { GET as cmdGet } from "@/app/api/v2/commands/[id]/route";
+import LeaveBalance from "@/models/hr/LeaveBalance";
 
 const runDb = process.env.QA_RUN_DB_TESTS === "1";
 const T = "t-agt13-16";
@@ -263,5 +266,50 @@ describe.skipIf(!runDb)("AGT-13..16 Cross-Module Describe & Approve End-to-End (
     const lv = await LeaveRequest.findOne({ tenantId: T }).lean<any>();
     expect(lv?.status).toBe("approved");
   });
-});
 
+  it("F39 #6: switching a module off closes its existing runs (get, approve, reject) for everyone", async () => {
+    vi.mocked(auth).mockResolvedValue({ user: SALES_USER } as any);
+    const cr = await (await cmdCreatePost(req("/api/v2/commands", "POST", { text: "Create quote of ₹50,000 for Acme Traders for Cloud Implementation" }))).json();
+    expect(cr.outcome).toBe("proposed");
+    await Organization.updateOne({ subdomain: T }, { $set: { "settings.kernel.sales.enabled": false } });
+    const p = { params: Promise.resolve({ id: cr.run._id }) };
+    vi.mocked(auth).mockResolvedValue({ user: ADMIN_1 } as any);
+    for (const res of [
+      await cmdGet(req(`/api/v2/commands/${cr.run._id}`), { params: Promise.resolve({ id: cr.run._id }) }),
+      await cmdApprovePost(req(`/api/v2/commands/${cr.run._id}/approve`, "POST"), p),
+      await cmdRejectPost(req(`/api/v2/commands/${cr.run._id}/reject`, "POST", { reason: "x" }), { params: Promise.resolve({ id: cr.run._id }) }),
+    ]) {
+      expect(res.status).toBe(403);
+      expect((await res.json()).code).toBe("MODULE_DISABLED");
+    }
+    expect(await SalesQuotation.countDocuments({ tenantId: T })).toBe(0);
+  });
+
+  it("F39 #5: sales quote, logistics shipment and HR leave decision write inside the command transaction", async () => {
+    const sessions: unknown[] = [];
+    const grab = (opts: any) => sessions.push(opts?.session ?? null);
+    const spies = [SalesQuotation, LogisticsShipment].map((M: any) => {
+      const orig = M.create.bind(M);
+      return vi.spyOn(M, "create").mockImplementation(((docs: any, opts: any) => { grab(opts); return orig(docs, opts); }) as any);
+    });
+    const balOrig = LeaveBalance.findOneAndUpdate.bind(LeaveBalance);
+    spies.push(vi.spyOn(LeaveBalance, "findOneAndUpdate").mockImplementation(((f: any, u: any, o: any) => { grab(o); return balOrig(f, u, o); }) as any) as any);
+    try {
+      const approve = async (user: any, approver: any, text: string) => {
+        vi.mocked(auth).mockResolvedValue({ user } as any);
+        const cr = await (await cmdCreatePost(req("/api/v2/commands", "POST", { text }))).json();
+        expect(cr.outcome, text).toBe("proposed");
+        vi.mocked(auth).mockResolvedValue({ user: approver } as any);
+        const res = await cmdApprovePost(req(`/api/v2/commands/${cr.run._id}/approve`, "POST"), { params: Promise.resolve({ id: cr.run._id }) });
+        expect(res.status, text).toBe(200);
+      };
+      await approve(SALES_USER, SALES_USER, "Create quote of ₹50,000 for Acme Traders for Cloud Implementation");
+      await approve(ADMIN_1, ADMIN_1, "Book shipment from Mumbai to Delhi via road for ₹1,50,000");
+      await approve(HR_MGR_1, HR_MGR_2, "Approve leave for Rohan Verma");
+      expect(sessions.length).toBeGreaterThanOrEqual(3);
+      expect(sessions.every((s) => s instanceof mongoose.mongo.ClientSession)).toBe(true);
+    } finally {
+      spies.forEach((s) => s.mockRestore());
+    }
+  });
+});

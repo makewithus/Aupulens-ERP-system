@@ -3,6 +3,7 @@ import connectDB from "@/lib/db";
 import { withApiRoute } from "@/lib/platform/access/routeGuard";
 import { rejectCommandRun } from "@/lib/commands/execute";
 import { commandErrorResponse } from "@/lib/commands/http";
+import { resolveEnabledCommandModules } from "@/lib/commands/tenantModules";
 
 export const POST = withApiRoute<{ id: string }>({}, async (req, ctx, { params }) => {
   try {
@@ -16,6 +17,7 @@ export const POST = withApiRoute<{ id: string }>({}, async (req, ctx, { params }
         id: ctx.userId,
         role: ctx.role,
         permissions: Array.isArray(ctx.permissions) ? ctx.permissions.map(String) : [],
+        enabledModules: await resolveEnabledCommandModules(ctx.tenantId),
       },
       reason: typeof body?.reason === "string" ? body.reason : undefined,
     });

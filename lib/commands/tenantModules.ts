@@ -31,3 +31,8 @@ export async function resolveEnabledCommandModules(tenantId: string): Promise<st
   return ["finance", "admin", ...new Set(stage7)];
 }
 
+
+/** The actor with the tenant's enabled modules attached (resolved here when the caller did not pass them). */
+export async function withEnabledModules<T extends { enabledModules?: string[] }>(tenantId: string, actor: T): Promise<T> {
+  return actor.enabledModules ? actor : { ...actor, enabledModules: await resolveEnabledCommandModules(tenantId) };
+}

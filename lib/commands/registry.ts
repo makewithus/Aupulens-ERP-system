@@ -124,6 +124,14 @@ export function assertCanUseRun(
   const commandId = run.frame?.commands?.[0]?.commandId;
   const def = commandId ? getCommand(commandId) : undefined;
   if (!def) throw new CommandError("COMMAND_UNKNOWN", 404, `Unknown command "${commandId ?? "none"}".`);
+  // F39 #6: a Stage 7 module switched off for the tenant (kernel.<module>.enabled) closes its runs too, for everyone.
+  if (!isModuleLaunchEnabled(def.module)) {
+    const enabled = actor.enabledModules ?? [];
+    const modKey = def.module === "projects" ? "project" : def.module;
+    if (!enabled.includes(def.module) && !enabled.includes(modKey)) {
+      throw new CommandError("MODULE_DISABLED", 403, `The ${def.module} module is not enabled for this workspace.`);
+    }
+  }
   if (!hasCommandPermission(actor, def.permission)) {
     throw new CommandError("PERMISSION_FORBIDDEN", 403, `Missing permission "${def.permission}".`);
   }

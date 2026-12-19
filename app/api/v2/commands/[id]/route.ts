@@ -6,6 +6,7 @@ import { withApiRoute } from "@/lib/platform/access/routeGuard";
 import { assertCanUseRun } from "@/lib/commands/registry";
 import { ensureLaunchCommandsRegistered } from "@/lib/commands/commands";
 import { commandErrorResponse } from "@/lib/commands/http";
+import { resolveEnabledCommandModules } from "@/lib/commands/tenantModules";
 
 export const GET = withApiRoute<{ id: string }>({}, async (_req, ctx, { params }) => {
   try {
@@ -19,7 +20,7 @@ export const GET = withApiRoute<{ id: string }>({}, async (_req, ctx, { params }
       return NextResponse.json({ success: false, error: "Command run not found", code: "NOT_FOUND" }, { status: 404 });
     }
     ensureLaunchCommandsRegistered();
-    assertCanUseRun(ctx, run);
+    assertCanUseRun({ ...ctx, enabledModules: await resolveEnabledCommandModules(ctx.tenantId) }, run);
     return NextResponse.json({ success: true, run });
   } catch (err) {
     return commandErrorResponse(err);
