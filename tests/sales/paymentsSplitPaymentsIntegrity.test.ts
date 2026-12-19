@@ -94,6 +94,10 @@ vi.mock("@/models/finance/JournalEntry", () => ({
   default: {
     deleteMany: mockJournalEntryDeleteMany,
     findOne: mockJournalEntryFindOne,
+    find: vi.fn(() => ({
+      session: () => ({ lean: async () => [] }),
+      lean: async () => [],
+    })),
   },
 }));
 
@@ -482,6 +486,7 @@ describe("Module 5: Payments and Split-Payment Integrity (Scenarios A through K;
 
     // Simulate journal posting failure
     mockPostCustomerPaymentJournal.mockRejectedValueOnce(new Error("Database connection lost during GL posting"));
+    mockJournalEntryFindOne.mockReturnValueOnce({ lean: async () => null });
 
     const req = new NextRequest("http://localhost:3000/api/sales/payments", {
       method: "POST",
@@ -500,11 +505,8 @@ describe("Module 5: Payments and Split-Payment Integrity (Scenarios A through K;
     const body = await res.json();
     expect(body.message).toMatch(/Database connection lost during GL posting/);
 
-    // Verify rollback triggered
-    expect(mockJournalEntryDeleteMany).toHaveBeenCalledWith({
-      _id: { $in: ["j-failed-1"] },
-      tenantId,
-    });
+    // H-12: rollback uses journal reversal rather than hard deletion, and removes the uncommitted payment row.
+    expect(mockJournalEntryDeleteMany).not.toHaveBeenCalled();
     expect(mockPaymentDeleteOne).toHaveBeenCalledWith({
       _id: "pay-rollback-test",
       tenantId,

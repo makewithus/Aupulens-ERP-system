@@ -173,6 +173,12 @@ vi.mock("@/lib/accounting/transactionLock", () => ({
   lockModuleForMoveType: vi.fn().mockReturnValue("purchases"),
 }));
 
+vi.mock("@/lib/events/outbox", () => ({
+  enqueueBusinessEvent: vi.fn().mockResolvedValue(undefined),
+  enqueueModuleEvent: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock("@/lib/aiRuntime/runtime/safeEmit", () => ({ safeEmitEvent: vi.fn() }));
+
 import { makeRequest } from "../accounting/_helpers/routeTestUtils";
 import { effectiveQuantity } from "@/lib/inventory/stockQuantity";
 import { getOnHandQuantity, checkNegativeStockGuard } from "@/lib/inventory/stockGuard";
@@ -185,6 +191,7 @@ const mockChain = (data: any) => {
     sort: vi.fn().mockImplementation(() => query),
     skip: vi.fn().mockImplementation(() => query),
     limit: vi.fn().mockImplementation(() => query),
+    session: vi.fn().mockImplementation(() => query),
     lean: vi.fn().mockResolvedValue(data),
     then: (resolve: any, reject: any) => Promise.resolve(data).then(resolve, reject),
   };
@@ -218,6 +225,7 @@ describe("Module 8 — Inventory & Stock Transfers API & Verification Suite", ()
       return Promise.resolve({ _id: "acc_default", name: "Default Account" });
     });
     mockCreatePostedJournalEntry.mockResolvedValue({ _id: "je_stock_001" });
+    mockJournalEntryFindOne.mockReturnValue(mockChain(null));
   });
 
   // =========================================================================
@@ -482,7 +490,7 @@ describe("Module 8 — Inventory & Stock Transfers API & Verification Suite", ()
         valuation: { totalValue: 25000 },
       };
 
-      mockJournalEntryFindOne.mockResolvedValueOnce(null); // No existing entry
+      mockJournalEntryFindOne.mockReturnValueOnce(mockChain(null)); // No existing entry
 
       const result = await postStockMoveAccounting({
         move: incomingMove,
@@ -520,7 +528,7 @@ describe("Module 8 — Inventory & Stock Transfers API & Verification Suite", ()
         valuation: { totalValue: 12000 },
       };
 
-      mockJournalEntryFindOne.mockResolvedValueOnce(null);
+      mockJournalEntryFindOne.mockReturnValueOnce(mockChain(null));
 
       const result = await postStockMoveAccounting({
         move: outgoingMove,
