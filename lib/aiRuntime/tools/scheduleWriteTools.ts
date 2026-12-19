@@ -11,6 +11,7 @@ import { createJournalEntry, isAwaitingReview, type JournalPostingInput } from "
 import { journalLinesAreBalanced } from "@/lib/accounting/journal-validation";
 import { applySemanticRulesAndClassify } from "@/lib/accounting/smart-rules";
 import { assertTransactionNotLocked, TransactionLockError } from "@/lib/accounting/transactionLock";
+import { isKilled } from "@/lib/agents/proactive/killSwitches";
 
 /**
  * Batch B Draft + Execute tools (docs/ai/BRIEF-03-BATCH-B.md B.3, A.4). `post_journal` is the
@@ -23,6 +24,13 @@ export class ScheduleNotApprovedError extends Error {
   constructor(scheduleId: string) {
     super(`AiSchedule ${scheduleId} is not approved — post_journal refuses any other origin`);
     this.name = "ScheduleNotApprovedError";
+  }
+}
+
+export class PostingKilledError extends Error {
+  constructor(where: string) {
+    super(`post_journal refused: posting is stopped by kill switch ${where}`);
+    this.name = "PostingKilledError";
   }
 }
 
@@ -256,6 +264,10 @@ async function postJournalHandler(args: PostJournalArgs) {
   if (!schedule || schedule.status !== AI_SCHEDULE_STATUS.APPROVED) {
     throw new ScheduleNotApprovedError(args.scheduleId);
   }
+
+  // F39 / §70.8.5: an active posting kill switch stops schedule postings before anything is claimed.
+  const kill = await isKilled(args.tenantId, { isPosting: true, actionClass: "journal.post" });
+  if (kill.killed) throw new PostingKilledError(`${kill.scope}:${kill.targetKey}`);
 
   // Real period-lock check, before anything else (A.4). "accountant" is the module for
   // general-ledger journal postings not tied to sales/purchases/banking specifically —
