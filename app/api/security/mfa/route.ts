@@ -128,9 +128,8 @@ export const POST = withApiRoute({}, async (req, ctx) => {
     if (!user.mfaEnabled || !user.mfaSecretEncrypted) {
       return NextResponse.json({ mfaEnabled: false });
     }
-    const secret = decrypt(user.mfaSecretEncrypted);
-    const check = verifyTotpCodeDetailed(secret, code);
-    if (!check.valid) {
+    const ok = await consumeUserMfaCode({ ...user, tenantId: ctx.tenantId }, code);
+    if (!ok) {
       return NextResponse.json({ error: "Current authenticator code required to disable MFA.", code: "INVALID_MFA_CODE" }, { status: 401 });
     }
     await User.updateOne(

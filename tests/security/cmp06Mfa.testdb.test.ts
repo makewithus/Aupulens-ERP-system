@@ -48,7 +48,7 @@ describe.skipIf(!runDb)("CMP-06 MFA and lockout (27183)", () => {
     return { user, secret, backup };
   }
 
-  it("setup on an MFA-enabled account needs the current code (no silent secret swap)", async () => {
+  it("setup and disable on an MFA-enabled account reject missing or replayed codes", async () => {
     const { user, secret } = await mfaUser();
     vi.mocked(auth).mockResolvedValue({ user: { id: String(user._id), tenantId: T, role: "admin", name: "A" } } as any);
     const post = (body: unknown) =>
@@ -56,7 +56,14 @@ describe.skipIf(!runDb)("CMP-06 MFA and lockout (27183)", () => {
 
     expect((await post({ action: "setup" })).status).toBe(401);
     expect((await User.findById(user._id).lean())?.mfaEnabled).toBe(true);
-    expect((await post({ action: "setup", code: generateTotpCode(secret) })).status).toBe(200);
+    const currentCode = generateTotpCode(secret);
+    expect((await post({ action: "setup", code: currentCode })).status).toBe(200);
+    // Re-enable briefly via next step, then confirm replayed code cannot disable MFA.
+    const nextCode = generateTotpCode(secret, Date.now() + STEP_MS);
+    await User.updateOne({ _id: user._id }, { $set: { mfaEnabled: true, mfaSecretEncrypted: encryptVersioned(secret) } });
+    expect((await post({ action: "disable", code: currentCode })).status).toBe(401);
+    expect((await User.findById(user._id).lean())?.mfaEnabled).toBe(true);
+    expect((await post({ action: "disable", code: nextCode })).status).toBe(200);
   });
 
   it("a TOTP step and a backup code each work once", async () => {
