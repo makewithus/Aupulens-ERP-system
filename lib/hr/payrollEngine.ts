@@ -327,8 +327,9 @@ export function computePayslip(
     if (comp.kind !== "earning") continue;
     const fullAmountMinor = evaluateSalaryFormula(comp.formula, baseEnv);
     const amountMinor = comp.prorate ? Math.round(fullAmountMinor * ratio) : fullAmountMinor;
-    baseEnv[comp.code.toLowerCase()] = amountMinor;
-    baseEnv[comp.code.toUpperCase()] = amountMinor;
+    // Keep unprorated value in formula env so dependent components (e.g. HRA = basic * 0.4) are prorated once.
+    baseEnv[comp.code.toLowerCase()] = fullAmountMinor;
+    baseEnv[comp.code.toUpperCase()] = fullAmountMinor;
 
     fullGrossMinor += fullAmountMinor;
     grossMinor += amountMinor;
@@ -584,8 +585,19 @@ export function computePayslip(
     | undefined;
   const spec = tdsParams ? (regime === "old" ? tdsParams.oldRegime : tdsParams.newRegime) : undefined;
   const remainingMonths = period.month >= 4 ? 16 - period.month : 4 - period.month;
+  // Count FY months already elapsed before this period for an active employee when caller omits YTD figures.
+  const fyStartYear = period.month >= 4 ? period.year : period.year - 1;
+  const fyStartMonthIdx = fyStartYear * 12 + 3; // April (0-based month 3)
+  const curMonthIdx = period.year * 12 + (period.month - 1);
+  const joinDt = employee.dateOfJoining ? new Date(employee.dateOfJoining) : new Date(Date.UTC(1970, 0, 1));
+  const joinMonthIdx = joinDt.getUTCFullYear() * 12 + joinDt.getUTCMonth();
+  const elapsedActiveMonths = Math.max(0, curMonthIdx - Math.max(fyStartMonthIdx, joinMonthIdx));
+  const ytdOmitted = inputs.ytdTaxableIncomeMinor === undefined;
   const ytdTaxable = inputs.ytdTaxableIncomeMinor ?? 0;
-  const projectedAnnualGross = ytdTaxable + taxableMonthlyEarningsMinor * Math.max(1, remainingMonths);
+  const projMonths = ytdOmitted
+    ? Math.max(1, elapsedActiveMonths + remainingMonths)
+    : Math.max(1, remainingMonths);
+  const projectedAnnualGross = ytdTaxable + taxableMonthlyEarningsMinor * projMonths;
   const oldExemptions =
     regime === "old"
       ? (employee.declarations?.hraRentYearlyMinor ?? 0) +
@@ -602,7 +614,8 @@ export function computePayslip(
     annualTaxMinor = Math.round(baseTax * (1 + spec.cessPercent / 100));
   }
   const ytdTdsMinor = inputs.ytdTdsMinor ?? 0;
-  const projectedMonthlyTds = Math.max(0, Math.round((annualTaxMinor - ytdTdsMinor) / Math.max(1, remainingMonths)));
+  const tdsDivisor = ytdOmitted && inputs.ytdTdsMinor === undefined ? projMonths : Math.max(1, remainingMonths);
+  const projectedMonthlyTds = Math.max(0, Math.round((annualTaxMinor - ytdTdsMinor) / tdsDivisor));
   const tdsThisMonthMinor = takeDeduction(inputs.tdsOverrideMinor !== undefined ? inputs.tdsOverrideMinor : projectedMonthlyTds);
   deductionsMinor += tdsThisMonthMinor;
   if (tdsThisMonthMinor > 0) {
@@ -727,7 +740,9 @@ export async function computePayrollRunEffects(ctx: {
   const employees = await Employee.find(empQuery).session(ctx.session ?? null).lean<any[]>();
   const empIds = employees.map((e) => e._id);
   const structureIds = employees.map((e) => e.structureId).filter(Boolean);
-  const [structures, allAttendance, allLeaves, allDepts] = await Promise.all([
+  const fyStartYear = period.month >= 4 ? period.year : period.year - 1;
+  const fyStartDate = new Date(Date.UTC(fyStartYear, 3, 1));
+  const [structures, allAttendance, allLeaves, allDepts, priorFyRuns] = await Promise.all([
     structureIds.length
       ? SalaryStructure.find({ tenantId: ctx.tenantId, _id: { $in: structureIds } }).session(ctx.session ?? null).lean<any[]>()
       : Promise.resolve([]),
@@ -748,7 +763,35 @@ export async function computePayrollRunEffects(ctx: {
       .session(ctx.session ?? null)
       .lean<any[]>(),
     Department.find({ tenantId: ctx.tenantId }).session(ctx.session ?? null).lean<any[]>(),
+    Payroll.find({
+      tenantId: ctx.tenantId,
+      _id: { $ne: ctx.doc._id },
+      status: { $in: [PAYROLL_KERNEL_STATE.FINALISED, PAYROLL_KERNEL_STATE.PAID, "disbursed", "posted_to_gl"] },
+      "payrollPeriod.endDate": { $gte: fyStartDate, $lt: period.from },
+    })
+      .select("_id")
+      .session(ctx.session ?? null)
+      .lean<Array<{ _id: unknown }>>(),
   ]);
+
+  const ytdByEmp = new Map<string, { taxableMinor: number; tdsMinor: number }>();
+  if (priorFyRuns.length && empIds.length) {
+    const priorSlips = await Payslip.find({
+      tenantId: ctx.tenantId,
+      runId: { $in: priorFyRuns.map((r) => r._id) },
+      employeeId: { $in: empIds },
+    })
+      .select("employeeId grossMinor tax.tdsThisMonthMinor")
+      .session(ctx.session ?? null)
+      .lean<Array<{ employeeId: unknown; grossMinor?: number; tax?: { tdsThisMonthMinor?: number } }>>();
+    for (const ps of priorSlips) {
+      const k = String(ps.employeeId);
+      const cur = ytdByEmp.get(k) ?? { taxableMinor: 0, tdsMinor: 0 };
+      cur.taxableMinor += Math.round(ps.grossMinor ?? 0);
+      cur.tdsMinor += Math.round(ps.tax?.tdsThisMonthMinor ?? 0);
+      ytdByEmp.set(k, cur);
+    }
+  }
 
   const structById = new Map(structures.map((s) => [String(s._id), s]));
   const deptById = new Map(allDepts.map((d) => [String(d._id), d]));
@@ -785,12 +828,19 @@ export async function computePayrollRunEffects(ctx: {
     }
 
     const empOverride = overrides[String(emp._id)] ?? overrides[emp.employeeCode] ?? {};
+    const priorYtd = ytdByEmp.get(String(emp._id));
     const computed = computePayslip(
       emp,
       emp.structureId ? structById.get(String(emp.structureId)) ?? null : null,
       period,
       attByEmp.get(String(emp._id)) ?? [],
-      { ...empOverride, leaves: [...(lvByEmp.get(String(emp._id)) ?? []), ...(empOverride.leaves ?? [])] },
+      {
+        ...(priorYtd
+          ? { ytdTaxableIncomeMinor: priorYtd.taxableMinor, ytdTdsMinor: priorYtd.tdsMinor }
+          : {}),
+        ...empOverride,
+        leaves: [...(lvByEmp.get(String(emp._id)) ?? []), ...(empOverride.leaves ?? [])],
+      },
       schemes,
       { assumePresent },
     );

@@ -6,8 +6,12 @@ import Payroll from "@/models/hr/Payroll";
 import Payslip, { type IPayslip } from "@/models/hr/Payslip";
 import AiActionProposal from "@/models/ai/AiActionProposal";
 import { dateInTimeZone, BUSINESS_TIMEZONE } from "@/lib/accounting/reportDate";
-import { agentAutonomy, decideProposal, propose, raiseAttention } from "@/lib/agents/proposals";
-import { availableFromBalanceDoc } from "@/lib/hr/attendanceAndLeave";
+import { agentAutonomy, propose, raiseAttention } from "@/lib/agents/proposals";
+import { loadPolicies } from "@/lib/agents/autonomy";
+import { isKilled } from "@/lib/agents/proactive/killSwitches";
+import { appendAudit } from "@/lib/audit/chain";
+import User from "@/models/auth/User";
+import { applyLeaveDecision, availableFromBalanceDoc } from "@/lib/hr/attendanceAndLeave";
 import LeaveBalance from "@/models/hr/LeaveBalance";
 
 /**
@@ -264,8 +268,48 @@ export async function runHrOpsSweepForTenant(tenantId: string) {
     });
     if (existingProp) continue;
 
+    // Auto-approve only when tenant opts hr-ops into execute, kill switches are clear,
+    // and a real HR/admin accountable owner is configured; never fabricate a user or swallow errors.
+    if (autonomy === "execute") {
+      const { agentRow, actionRow, linkedRows } = await loadPolicies(tenantId, "hr-ops", "hr.leave_approve", "schedule");
+      const paused = Boolean(agentRow?.paused) || linkedRows.some((w) => Boolean(w.paused) || w.enabled === false);
+      const ownerId = actionRow?.accountableOwnerId;
+      const { killed } = await isKilled(tenantId, { agentId: "hr-ops", actionClass: "hr.leave_approve:schedule" });
+      const owner =
+        !paused && !killed && ownerId && mongoose.isValidObjectId(ownerId)
+          ? await User.findOne({ _id: ownerId, tenantId, role: { $in: ["hr", "admin", "master-admin"] } })
+              .select("_id name role")
+              .lean<{ _id: unknown; name?: string; role?: string } | null>()
+          : null;
+      if (owner) {
+        try {
+          await applyLeaveDecision({
+            tenantId,
+            leaveRequestId: String(lr._id),
+            decision: "approve",
+            actorId: String(owner._id),
+            reason: "Autonomous hr-ops policy-clean approval",
+          });
+          await appendAudit({
+            tenantId,
+            objectType: "hr.leave",
+            objectId: lr._id,
+            action: "approve",
+            fromState: "pending",
+            toState: "approved",
+            actor: { kind: "agent", id: String(owner._id), name: "hr-ops" },
+            after: { agentId: "hr-ops", accountableOwnerId: String(owner._id), autonomous: true },
+          });
+          leaveAutoApproved += 1;
+          continue;
+        } catch {
+          // Fall through to Inbox proposal so a human reviews instead of counting a failed auto-approval.
+        }
+      }
+    }
+
     const empName = `${emp.firstName} ${emp.lastName}`.trim();
-    const prop = await propose({
+    await propose({
       tenantId,
       agentId: "hr-ops",
       kind: "schedule",
@@ -287,18 +331,6 @@ export async function runHrOpsSweepForTenant(tenantId: string) {
       severity: "info",
     });
     leaveProposalsCreated += 1;
-
-    // Auto-approve only when tenant explicitly opts HR Ops into autonomous mode
-    if (autonomy === "execute") {
-      await decideProposal({
-        tenantId,
-        proposalId: String((prop as any).proposal._id),
-        decision: "approve",
-        actor: { kind: "user", id: new mongoose.Types.ObjectId().toString(), name: "hr-ops auto", role: "hr" },
-        applyKey: `hr-ops:leave:${lr._id}`,
-      }).catch(() => undefined);
-      leaveAutoApproved += 1;
-    }
   }
 
   // Detect recent attendance days missing check-out

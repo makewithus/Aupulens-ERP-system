@@ -11,8 +11,9 @@ export const GET = withApiRoute(
     const { id } = await (routeCtx as { params: Promise<{ id: string }> }).params;
     try {
       const explanation = await explainPayslip(ctx.tenantId, id);
-      if (ctx.role === "employee") {
-        // Employees may only view their own payslip explanation
+      const canReadAllPayroll = ["master-admin", "admin", "hr", "finance"].includes(ctx.role);
+      if (!canReadAllPayroll) {
+        // Non-payroll roles (employee, manager, accountant, auditor) may only view their own payslip explanation.
         const Employee = (await import("@/models/hr/Employee")).default;
         const ownEmp = await Employee.findOne({ tenantId: ctx.tenantId, userId: ctx.userId }, "_id").lean<any>();
         if (!ownEmp || String(ownEmp._id) !== String(explanation.employee?._id ?? explanation.employee)) {

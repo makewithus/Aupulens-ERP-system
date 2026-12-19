@@ -5,7 +5,7 @@ import { getPayrollReviewConsole, PayrollEngineError } from "@/lib/hr/payrollEng
 
 /** HR-05: GET /api/v2/hr/payroll-runs/[id]/payslips?varianceOver=0.1 — review console comparison vs prior run. */
 export const GET = withApiRoute(
-  { roles: ["admin", "accountant", "auditor", "hr", "finance", "manager"] },
+  { roles: ["master-admin", "admin", "hr", "finance"] },
   async (req: NextRequest, ctx, routeCtx) => {
     await connectDB();
     const { id } = await (routeCtx as { params: Promise<{ id: string }> }).params;
