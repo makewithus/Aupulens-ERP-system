@@ -1,16 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
 import connectDB from "@/lib/db";
 import { withApiRoute } from "@/lib/platform/access/routeGuard";
-import { approveAndPostTimesheet, ProjectsKernelError } from "@/lib/projects/projectsKernel";
+import { approveAndPostTimesheet, assertProjectsEnabled, ProjectsKernelError } from "@/lib/projects/projectsKernel";
 
 /** PRJ-02/03: POST /api/v2/projects/timesheets/[id]/approve — Approve & post PRJ labour journal. */
 export const POST = withApiRoute(
-  { roles: ["admin", "project", "manager", "accountant"] },
+  { roles: ["master-admin", "admin", "manager", "accountant"] },
   async (req: NextRequest, ctx, routeCtx) => {
     await connectDB();
     const { id } = await routeCtx.params;
     const body = await req.json().catch(() => ({}));
     try {
+      await assertProjectsEnabled(ctx.tenantId);
       const res = await approveAndPostTimesheet({
         tenantId: ctx.tenantId,
         timesheetId: id,

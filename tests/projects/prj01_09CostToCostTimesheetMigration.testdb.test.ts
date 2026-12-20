@@ -173,7 +173,7 @@ describe.skipIf(!run)("Stage 7 PRJ-01..09: GT-PRJ-1 Cost-to-Cost POC, GT-PRJ-2 O
       dateOfJoining: new Date("2026-01-01"),
       lifecycleStatus: "active",
       status: "active",
-      compensation: { monthlyGross: 176000 }, // 176,000 / (22 * 8) = ₹1,000/hr exact
+      salary: { basic: 176000 }, // 176,000 / (22 * 8) = ₹1,000/hr exact
     } as any);
 
     const { doc: prj } = await createDocument({
@@ -201,6 +201,12 @@ describe.skipIf(!run)("Stage 7 PRJ-01..09: GT-PRJ-1 Cost-to-Cost POC, GT-PRJ-2 O
       data: { projectId: prj._id, title: "Core rollout", plannedHours: 100, percentDone: 40 },
       actor,
     });
+
+    // Enable projects flag before exercising PRJ-01..06 routes (flag-off 403 is pinned in f45Wave3Blockers).
+    await Organization.updateOne(
+      { subdomain: T },
+      { $set: { "settings.kernel.projects.enabled": true } },
+    );
 
     // Step 1: 100 approved hours @ ₹1,000/hr = ₹1,00,000 (10,000,000 minor)
     const tsRes = await postTimesheet(

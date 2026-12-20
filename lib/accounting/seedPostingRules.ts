@@ -1159,6 +1159,30 @@ export const DEFAULT_POSTING_RULES: readonly SeedRuleInput[] = [
       },
     ],
   },
+  {
+    tenantId: "*",
+    eventType: "projects.loss.reversed",
+    version: 1,
+    active: true,
+    journal: "PRJ",
+    amountUnit: "minor",
+    lines: [
+      {
+        side: "D",
+        account: { fromPayload: "provisionAccountId" },
+        amount: "lossMinor",
+        dims: "dims",
+        label: "Unwind onerous contract provision {{docNumber}}",
+      },
+      {
+        side: "C",
+        account: { fromPayload: "lossExpenseAccountId" },
+        amount: "lossMinor",
+        dims: "dims",
+        label: "Reverse onerous contract expected loss {{docNumber}}",
+      },
+    ],
+  },
 ];
 
 export async function ensureDefaultPostingRules(session: ClientSession | null = null): Promise<void> {

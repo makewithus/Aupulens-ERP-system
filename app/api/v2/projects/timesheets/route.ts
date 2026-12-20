@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import connectDB from "@/lib/db";
 import Timesheet from "@/models/projects/Timesheet";
 import { withApiRoute } from "@/lib/platform/access/routeGuard";
-import { resolveEmployeeHourlyRateMinor } from "@/lib/projects/projectsKernel";
+import { assertProjectsEnabled, ProjectsKernelError, resolveEmployeeHourlyRateMinor } from "@/lib/projects/projectsKernel";
 import { getNextSequenceAtLeast } from "@/lib/sales/invoiceNumbering";
 
 /** PRJ-02: GET /api/v2/projects/timesheets */
@@ -10,6 +10,12 @@ export const GET = withApiRoute(
   { roles: ["admin", "project", "hr", "manager", "accountant"] },
   async (req: NextRequest, ctx) => {
     await connectDB();
+    try {
+      await assertProjectsEnabled(ctx.tenantId);
+    } catch (err) {
+      if (err instanceof ProjectsKernelError) return NextResponse.json({ success: false, error: err.code, message: err.message }, { status: err.status });
+      throw err;
+    }
     const sp = (req.nextUrl ?? new URL(req.url)).searchParams;
     const query: Record<string, unknown> = { tenantId: ctx.tenantId };
     if (sp.get("projectId")) query.projectId = sp.get("projectId");
@@ -23,6 +29,12 @@ export const POST = withApiRoute(
   { roles: ["admin", "project", "hr", "manager"] },
   async (req: NextRequest, ctx) => {
     await connectDB();
+    try {
+      await assertProjectsEnabled(ctx.tenantId);
+    } catch (err) {
+      if (err instanceof ProjectsKernelError) return NextResponse.json({ success: false, error: err.code, message: err.message }, { status: err.status });
+      throw err;
+    }
     const body = await req.json().catch(() => ({}));
     if (!body?.employeeId || !body?.projectId || !body?.weekStart || !Array.isArray(body?.entries)) {
       return NextResponse.json(
@@ -30,11 +42,14 @@ export const POST = withApiRoute(
         { status: 400 },
       );
     }
-    const costRateMinor = await resolveEmployeeHourlyRateMinor(
-      ctx.tenantId,
-      String(body.employeeId),
-      body.hourlyRateMinor ? Number(body.hourlyRateMinor) : undefined,
-    );
+    let costRateMinor: number;
+    try {
+      // Never accept client-supplied hourlyRateMinor; derive strictly from payroll/compensation.
+      costRateMinor = await resolveEmployeeHourlyRateMinor(ctx.tenantId, String(body.employeeId));
+    } catch (err) {
+      if (err instanceof ProjectsKernelError) return NextResponse.json({ success: false, error: err.code, message: err.message }, { status: err.status });
+      throw err;
+    }
     let totalHours = 0;
     let billableHours = 0;
     let totalCostMinor = 0;

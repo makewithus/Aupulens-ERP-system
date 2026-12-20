@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import connectDB from "@/lib/db";
 import { withApiRoute } from "@/lib/platform/access/routeGuard";
-import { closeProjectAccounting, ProjectsKernelError, runProjectRevenueRecognition } from "@/lib/projects/projectsKernel";
+import { assertProjectsEnabled, closeProjectAccounting, ProjectsKernelError, runProjectRevenueRecognition } from "@/lib/projects/projectsKernel";
 
 /** PRJ-05/09: POST /api/v2/projects/recognise — Cost-to-cost POC revenue recognition or project close. */
 export const POST = withApiRoute(
@@ -14,6 +14,7 @@ export const POST = withApiRoute(
     }
     const actor = { kind: "user" as const, id: ctx.userId, name: ctx.userName ?? undefined, role: ctx.role };
     try {
+      await assertProjectsEnabled(ctx.tenantId);
       const res =
         body?.action === "close"
           ? await closeProjectAccounting({ tenantId: ctx.tenantId, projectId: String(body.projectId), asOf: body.asOf, actor })

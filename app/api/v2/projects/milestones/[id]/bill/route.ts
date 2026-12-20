@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import connectDB from "@/lib/db";
 import { withApiRoute } from "@/lib/platform/access/routeGuard";
-import { billProjectMilestone, ProjectsKernelError } from "@/lib/projects/projectsKernel";
+import { assertProjectsEnabled, billProjectMilestone, ProjectsKernelError } from "@/lib/projects/projectsKernel";
 
 /** PRJ-04: POST /api/v2/projects/milestones/[id]/bill — Raise SalesInvoice + SAL journal with project dim. */
 export const POST = withApiRoute(
@@ -11,6 +11,7 @@ export const POST = withApiRoute(
     const { id } = await routeCtx.params;
     const body = await req.json().catch(() => ({}));
     try {
+      await assertProjectsEnabled(ctx.tenantId);
       const res = await billProjectMilestone({
         tenantId: ctx.tenantId,
         milestoneId: id,

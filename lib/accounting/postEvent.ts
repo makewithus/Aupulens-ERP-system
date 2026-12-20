@@ -516,6 +516,7 @@ registerLedgerPayloadSchema("projects.cost.material_issued", 1, projectsMaterial
 registerLedgerPayloadSchema("projects.revenue.recognised", 1, projectsRevenueRecognisedPayload);
 registerLedgerPayloadSchema("projects.project.closed", 1, projectsClosedPayload);
 registerLedgerPayloadSchema("projects.loss.provided", 1, projectsLossProvidedPayload);
+registerLedgerPayloadSchema("projects.loss.reversed", 1, projectsLossProvidedPayload);
 
 // ─── Canonical JSON hashing for idempotency ───────────────────────
 

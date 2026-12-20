@@ -16,7 +16,14 @@ import { postEvent, type Actor } from "@/lib/accounting/postEvent";
 import { resolveRoleAccounts } from "@/lib/accounting/accountRoles";
 import { enqueueBusinessEvent } from "@/lib/events/outbox";
 import { getNextSequenceAtLeast } from "@/lib/sales/invoiceNumbering";
+import { isKernelModuleEnabled } from "@/lib/platform/featureFlags";
 import { SALES_INVOICE_STATUS } from "@/lib/constants/statuses";
+
+export async function assertProjectsEnabled(tenantId: string, session?: ClientSession | null): Promise<void> {
+  if (!(await isKernelModuleEnabled(tenantId, "projects", session))) {
+    throw new ProjectsKernelError("MODULE_DISABLED", 403, "Projects kernel module is not enabled for this workspace.");
+  }
+}
 
 /**
  * PRJ-01..06 & PRJ-09 (Cross-module 12):
@@ -96,11 +103,7 @@ export async function ensureProjectSpecialAccounts(tenantId: string, session: Cl
 export async function resolveEmployeeHourlyRateMinor(
   tenantId: string,
   employeeId: string,
-  overrideHourlyRateMinor?: number,
 ): Promise<number> {
-  if (overrideHourlyRateMinor !== undefined && overrideHourlyRateMinor > 0) {
-    return Math.round(overrideHourlyRateMinor);
-  }
   const latestSlip = await Payslip.findOne({ tenantId, employeeId })
     .sort({ createdAt: -1 })
     .select("grossMinor days")
@@ -114,7 +117,11 @@ export async function resolveEmployeeHourlyRateMinor(
   if (monthlySalary > 0) {
     return Math.max(1, Math.round((monthlySalary * 100) / (22 * 8)));
   }
-  return 100_000; // ₹1,000/hr default when no prior payroll rate exists
+  throw new ProjectsKernelError(
+    "EMPLOYEE_COST_RATE_MISSING",
+    422,
+    "No payslip or salary compensation found to calculate the employee hourly cost rate.",
+  );
 }
 
 export async function approveAndPostTimesheet(input: {
@@ -131,6 +138,17 @@ export async function approveAndPostTimesheet(input: {
   const preTs = await Timesheet.findOne({ _id: input.timesheetId, tenantId: input.tenantId }).lean<any>();
   if (!preTs) throw new ProjectsKernelError("NOT_FOUND", 404, "Timesheet not found.");
   if (preTs.journalEntryId) return { timesheet: preTs, journalEntryId: preTs.journalEntryId, deduped: true };
+  if (!["submitted", "approved"].includes(String(preTs.state))) {
+    throw new ProjectsKernelError(
+      "INVALID_STATE",
+      409,
+      `Timesheet must be submitted or approved before posting (current state: "${preTs.state}").`,
+    );
+  }
+  const tsEmp = await Employee.findOne({ _id: preTs.employeeId, tenantId: input.tenantId }).select("userId").lean<any>();
+  if (tsEmp?.userId && String(tsEmp.userId) === String(input.actor.id)) {
+    throw new ProjectsKernelError("SOD_VIOLATION", 403, "You cannot approve your own timesheet.");
+  }
 
   const preProject = await Project.findOne({ _id: preTs.projectId, tenantId: input.tenantId }).lean<any>();
   if (!preProject) throw new ProjectsKernelError("PROJECT_NOT_FOUND", 404, "Project not found.");
@@ -519,24 +537,24 @@ export async function runProjectRevenueRecognition(input: {
     const contractLiabilityMinor = Math.max(0, billedToDateMinor - earnedRevenueMinor);
     const marginToDateMinor = earnedRevenueMinor - costToDateMinor;
 
-    // PRJ-09 / GT-PRJ-2: Onerous expected loss provision when EAC > contract value
+    // PRJ-09 / GT-PRJ-2: Onerous expected loss provision — both accrues AND unwinds as remaining cost is incurred or EAC improves.
     const onerousLossTotalMinor = eacCostMinor > contractValueMinor ? eacCostMinor - contractValueMinor : 0;
     const lossAlreadyInPnl = Math.max(0, costToDateMinor - earnedRevenueMinor);
     const targetProvisionMinor = Math.max(0, onerousLossTotalMinor - lossAlreadyInPnl);
     const prevProvisionMinor = Math.round(Number(project.onerousProvisionMinor || 0));
-    const onerousLossDeltaMinor = Math.max(0, targetProvisionMinor - prevProvisionMinor);
+    const onerousLossDeltaMinor = targetProvisionMinor - prevProvisionMinor;
 
     let lossJournalEntryId: mongoose.Types.ObjectId | undefined;
-    if (onerousLossDeltaMinor > 0) {
+    if (onerousLossDeltaMinor !== 0) {
       const lossRes = await postEvent(
         { tenantId: input.tenantId, actor: input.actor, session },
         {
-          type: "projects.loss.provided",
+          type: onerousLossDeltaMinor > 0 ? "projects.loss.provided" : "projects.loss.reversed",
           docId: `${String(project._id)}:loss:${input.periodKey}`,
           occurredAt: asOf,
           payload: {
             docNumber: `${dimensionCode}/LOSS/${input.periodKey}`,
-            lossMinor: onerousLossDeltaMinor,
+            lossMinor: Math.abs(onerousLossDeltaMinor),
             lossExpenseAccountId: String(lossExpenseAcc._id),
             provisionAccountId: String(provisionAcc._id),
             dims: { project: dimensionCode, projectId: dimensionCode },
@@ -553,7 +571,7 @@ export async function runProjectRevenueRecognition(input: {
     project.recognisedRevenueMinor = earnedRevenueMinor;
     project.unbilledRevenueMinor = nextUnbilledBalanceMinor;
     project.deferredRevenueMinor = contractLiabilityMinor;
-    project.onerousProvisionMinor = prevProvisionMinor + onerousLossDeltaMinor;
+    project.onerousProvisionMinor = targetProvisionMinor;
     await project.save({ session: session ?? undefined });
 
     const [snapshot] = await ProjectSnapshot.create(
@@ -618,7 +636,31 @@ export async function closeProjectAccounting(input: {
     const session = tx?.session ?? null;
     const project = await Project.findOne({ _id: input.projectId, tenantId: input.tenantId }).session(session);
     if (!project) throw new ProjectsKernelError("NOT_FOUND", 404, "Project not found.");
-    const { unbilledAcc } = await ensureProjectSpecialAccounts(input.tenantId, session);
+    const { unbilledAcc, lossExpenseAcc, provisionAcc } = await ensureProjectSpecialAccounts(input.tenantId, session);
+
+    // Release any remaining onerous contract provision when closing the project so losses are never double-counted.
+    const residualProvisionMinor = Math.round(Number(project.onerousProvisionMinor || 0));
+    if (residualProvisionMinor > 0) {
+      const revRes = await postEvent(
+        { tenantId: input.tenantId, actor: input.actor, session },
+        {
+          type: "projects.loss.reversed",
+          docId: `${String(project._id)}:loss:close`,
+          occurredAt: asOf,
+          payload: {
+            docNumber: `${dimensionCode}/LOSS/CLOSE`,
+            lossMinor: residualProvisionMinor,
+            lossExpenseAccountId: String(lossExpenseAcc._id),
+            provisionAccountId: String(provisionAcc._id),
+            dims: { project: dimensionCode, projectId: dimensionCode },
+          },
+        },
+      );
+      if (!revRes.ok) {
+        const err = revRes as { code?: string; detail?: string };
+        throw new ProjectsKernelError(err.code ?? "POST_FAILED", 422, err.detail ?? "Onerous provision release failed.");
+      }
+    }
 
     const netUnbilled = Math.round(Number(project.unbilledRevenueMinor || 0));
     let journalEntryId: mongoose.Types.ObjectId | undefined;
@@ -649,6 +691,7 @@ export async function closeProjectAccounting(input: {
 
     project.unbilledRevenueMinor = 0;
     project.deferredRevenueMinor = 0;
+    project.onerousProvisionMinor = 0;
     project.status = "completed";
     project.progress = 100;
     await project.save({ session: session ?? undefined });
