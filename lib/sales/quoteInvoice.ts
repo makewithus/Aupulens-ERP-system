@@ -7,8 +7,11 @@ import { generateInvoiceNumber } from "@/lib/sales/invoiceNumbering";
 import { QUOTE_STATUS, SALES_INVOICE_STATUS } from "@/lib/constants/statuses";
 import { computeInvoiceTotals } from "@/lib/sales/invoiceMath";
 import { postSalesInvoiceJournal } from "@/lib/accounting/salesInvoicePosting";
-import type { PostingTx } from "@/lib/accounting/posting";
 import { ensureLedgerStoreReady } from "@/lib/accounting/ledgerStore";
+import { runFinancialTransaction } from "@/lib/accounting/financialTransaction";
+
+const isTransientTxError = (err: any) =>
+  Boolean(err?.hasErrorLabel?.("TransientTransactionError") || err?.errorLabels?.includes?.("TransientTransactionError"));
 
 export class QuoteInvoiceError extends Error {
   constructor(
@@ -16,17 +19,6 @@ export class QuoteInvoiceError extends Error {
     public status = 400,
   ) {
     super(message);
-  }
-}
-
-function supportsMongoTransactions(): boolean {
-  try {
-    const conn = mongoose.connection as any;
-    const client = conn?.client || (conn?.getClient ? conn.getClient() : null);
-    const topologyType = client?.topology?.description?.type;
-    return topologyType === "ReplicaSetWithPrimary" || topologyType === "Sharded";
-  } catch {
-    return false;
   }
 }
 
@@ -38,8 +30,8 @@ function supportsMongoTransactions(): boolean {
  * Caller must have already called connectDB(). Does NOT touch the pipeline
  * board — callers run their own sync afterwards.
  *
- * Implements a multi-document transaction boundary where supported, paired
- * with idempotent compensation cleanup to guarantee atomicity.
+ * Uses `runFinancialTransaction` so transient write conflicts or catalog
+ * changes retry cleanly without returning a false 400.
  */
 export async function convertQuoteToInvoice(params: {
   tenantId: string;
@@ -65,155 +57,150 @@ export async function convertQuoteToInvoice(params: {
     throw new QuoteInvoiceError("This quote is already being invoiced or has been invoiced.", 409);
   }
 
-  let dbSession: mongoose.ClientSession | null = null;
-  let isTransactionActive = false;
-  let newlyCreatedInvoiceId: mongoose.Types.ObjectId | null = null;
-  let invoice: any = null;
-  const afterCommit: PostingTx["afterCommit"] = [];
-
   try {
     await ensureLedgerStoreReady();
-    if (supportsMongoTransactions()) {
-      try {
-        dbSession = await mongoose.startSession();
-        dbSession.startTransaction();
-        isTransactionActive = true;
-      } catch {
-        dbSession = null;
-        isTransactionActive = false;
+    // Pre-generate outside the transaction so Counter upserts don't conflict with retries.
+    const existingDraft = await SalesInvoice.findOne({ tenantId, sourceQuoteId: quote._id }).select("number").lean<{ number?: string }>();
+    const preNumber = existingDraft?.number || (await generateInvoiceNumber(tenantId)).number;
+
+    const { invoice, updatedQuote } = await runFinancialTransaction(async (tx) => {
+      const session = tx?.session || undefined;
+      let newlyCreatedInvoiceId: mongoose.Types.ObjectId | null = null;
+      let inv: any = null;
+      // Reload per attempt so a transient retry never sees mutations from an aborted attempt.
+      const freshQuote = await SalesQuotation.findOne({ _id: quote._id, tenantId }).session(tx?.session || null);
+      if (!freshQuote) throw new QuoteInvoiceError("Quote not found.", 404);
+      if (freshQuote.convertedInvoiceId) {
+        const existing = await SalesInvoice.findOne({ _id: freshQuote.convertedInvoiceId, tenantId }).session(tx?.session || null);
+        if (existing) return { invoice: existing, updatedQuote: freshQuote };
+        throw new QuoteInvoiceError("This quote has already been invoiced.", 409);
       }
-    }
 
-    // C-40: one transaction session can't run operations in parallel ("transaction number ... does not match").
-    const org = await Organization.findOne({ subdomain: tenantId }).session(dbSession || null).lean();
-    const customer = await Customer.findOne({ _id: quote.customerId, tenantId }).session(dbSession || null).lean();
-    const sellerState = org?.settings?.state;
-    const placeOfSupply = (quote as any).placeOfSupply || (customer as any)?.address_tab?.state_name;
-    invoice = await SalesInvoice.findOne({ tenantId, sourceQuoteId: quote._id }).session(dbSession || null);
-    const number = invoice?.number || (await generateInvoiceNumber(tenantId)).number;
+      try {
+        // C-40: one transaction session can't run operations in parallel ("transaction number ... does not match").
+        const org = await Organization.findOne({ subdomain: tenantId }).session(tx?.session || null).lean();
+        const customer = await Customer.findOne({ _id: freshQuote.customerId, tenantId }).session(tx?.session || null).lean();
+        const sellerState = org?.settings?.state;
+        const placeOfSupply = (freshQuote as any).placeOfSupply || (customer as any)?.address_tab?.state_name;
+        inv = await SalesInvoice.findOne({ tenantId, sourceQuoteId: freshQuote._id }).session(tx?.session || null);
+        const number = inv?.number || preNumber;
 
-    const tdsRate = quote.taxes?.mode === "tds" ? quote.taxes.rate : 0;
-    const tcsRate = quote.taxes?.mode === "tcs" ? quote.taxes.rate : 0;
-    const adjustment = Number(quote.adjustment) || 0;
-    // The quote's manual adjustment is part of its total but the invoice model
-    // has no adjustment field — carry it as a non-taxable additional charge so
-    // the invoice total matches the quote instead of silently drifting.
-    const additionalCharges = adjustment ? [{ name: "Adjustment", amount: adjustment, isTaxable: false }] : [];
+        const tdsRate = freshQuote.taxes?.mode === "tds" ? freshQuote.taxes.rate : 0;
+        const tcsRate = freshQuote.taxes?.mode === "tcs" ? freshQuote.taxes.rate : 0;
+        const adjustment = Number(freshQuote.adjustment) || 0;
+        // The quote's manual adjustment is part of its total but the invoice model
+        // has no adjustment field — carry it as a non-taxable additional charge so
+        // the invoice total matches the quote instead of silently drifting.
+        const additionalCharges = adjustment ? [{ name: "Adjustment", amount: adjustment, isTaxable: false }] : [];
 
-    const totals = computeInvoiceTotals({
-      sellerState, placeOfSupply,
-      lineItems: quote.lineItems as any,
-      itemLevelDiscountPercent: quote.itemLevelDiscountPercent,
-      extraDiscount: quote.extraDiscount,
-      extraDiscountMode: quote.extraDiscountMode,
-      additionalCharges,
-      tdsRate,
-      tcsRate,
+        const totals = computeInvoiceTotals({
+          sellerState, placeOfSupply,
+          lineItems: freshQuote.lineItems as any,
+          itemLevelDiscountPercent: freshQuote.itemLevelDiscountPercent,
+          extraDiscount: freshQuote.extraDiscount,
+          extraDiscountMode: freshQuote.extraDiscountMode,
+          additionalCharges,
+          tdsRate,
+          tcsRate,
+        });
+
+        // Quote line totals default to 0 and are never computed on the quote itself;
+        // recompute so the invoice lines carry real totals.
+        const lineItemsWithTotals = (freshQuote.lineItems as any[]).map((li, i) => ({
+          ...(li.toObject ? li.toObject() : li),
+          lineTotal: totals.computedLines[i]?.lineTotal ?? 0,
+        }));
+
+        if (!inv) {
+          inv = new SalesInvoice({
+            sourceQuoteId: freshQuote._id,
+            placeOfSupply,
+            tenantId,
+            number,
+            customerId: freshQuote.customerId,
+            reference: freshQuote.reference,
+            lineItems: lineItemsWithTotals,
+            itemLevelDiscountPercent: freshQuote.itemLevelDiscountPercent,
+            additionalCharges,
+            extraDiscount: freshQuote.extraDiscount,
+            extraDiscountMode: freshQuote.extraDiscountMode,
+            taxableAmount: totals.taxableAmount,
+            totalDiscount: totals.totalDiscount,
+            totalAmount: totals.totalAmount,
+            taxes: { tds: tdsRate, tcs: tcsRate, gstBreakup: totals.gstBreakup },
+            status: SALES_INVOICE_STATUS.DRAFT,
+            notes: freshQuote.customerNotes,
+            terms: freshQuote.terms,
+            createdBy: userId,
+          });
+          newlyCreatedInvoiceId = inv._id as mongoose.Types.ObjectId;
+        } else {
+          inv.placeOfSupply = placeOfSupply;
+          inv.lineItems = lineItemsWithTotals;
+          inv.additionalCharges = additionalCharges;
+          inv.taxableAmount = totals.taxableAmount;
+          inv.totalDiscount = totals.totalDiscount;
+          inv.totalAmount = totals.totalAmount;
+          inv.taxes = { tds: tdsRate, tcs: tcsRate, gstBreakup: totals.gstBreakup };
+        }
+
+        await inv.save({ session });
+
+        try {
+          await postSalesInvoiceJournal({
+            invoice: inv,
+            tenantId,
+            createdBy: userId,
+            idempotencyKey: `Q2C/${freshQuote._id}`,
+            // C-40: the journal commits or rolls back with the invoice and quote; its event waits for the commit.
+            tx,
+            current: {
+              taxableAmount: totals.taxableAmount,
+              totalTax: totals.totalTax,
+              tcsAmount: totals.tcsAmount,
+              tdsAmount: totals.tdsAmount,
+              cgst: totals.cgst, sgst: totals.sgst, igst: totals.igst,
+            },
+          });
+        } catch (postingError: any) {
+          // Let transient Mongo errors reach session.withTransaction so they retry instead of becoming a 400.
+          if (tx && isTransientTxError(postingError)) throw postingError;
+          throw new QuoteInvoiceError(postingError.message, 400);
+        }
+
+        inv.status = SALES_INVOICE_STATUS.SAVED;
+        await inv.save({ session });
+
+        freshQuote.status = QUOTE_STATUS.INVOICED;
+        freshQuote.convertedInvoiceId = inv._id as any;
+        freshQuote.isConverting = false;
+        await freshQuote.save({ session });
+
+        return { invoice: inv, updatedQuote: freshQuote };
+      } catch (innerErr) {
+        if (!tx && newlyCreatedInvoiceId) {
+          // Compensating action when transactions are unavailable (non-prod standalone mongod).
+          try {
+            await SalesInvoice.deleteOne({ _id: newlyCreatedInvoiceId, tenantId, status: SALES_INVOICE_STATUS.DRAFT });
+          } catch {
+            // Best-effort compensation log
+          }
+        }
+        throw innerErr;
+      } finally {
+        // Documents saved with the session keep a reference to it; callers save them again later (pipeline sync).
+        inv?.$session(null);
+        freshQuote.$session?.(null);
+      }
     });
 
-    // Quote line totals default to 0 and are never computed on the quote itself;
-    // recompute so the invoice lines carry real totals.
-    const lineItemsWithTotals = (quote.lineItems as any[]).map((li, i) => ({
-      ...(li.toObject ? li.toObject() : li),
-      lineTotal: totals.computedLines[i]?.lineTotal ?? 0,
-    }));
-
-    if (!invoice) {
-      invoice = new SalesInvoice({
-        sourceQuoteId: quote._id,
-        placeOfSupply,
-        tenantId,
-        number,
-        customerId: quote.customerId,
-        reference: quote.reference,
-        lineItems: lineItemsWithTotals,
-        itemLevelDiscountPercent: quote.itemLevelDiscountPercent,
-        additionalCharges,
-        extraDiscount: quote.extraDiscount,
-        extraDiscountMode: quote.extraDiscountMode,
-        taxableAmount: totals.taxableAmount,
-        totalDiscount: totals.totalDiscount,
-        totalAmount: totals.totalAmount,
-        taxes: { tds: tdsRate, tcs: tcsRate, gstBreakup: totals.gstBreakup },
-        status: SALES_INVOICE_STATUS.DRAFT,
-        notes: quote.customerNotes,
-        terms: quote.terms,
-        createdBy: userId,
-      });
-      newlyCreatedInvoiceId = invoice._id as mongoose.Types.ObjectId;
-    } else {
-      invoice.placeOfSupply = placeOfSupply;
-      invoice.lineItems = lineItemsWithTotals;
-      invoice.additionalCharges = additionalCharges;
-      invoice.taxableAmount = totals.taxableAmount;
-      invoice.totalDiscount = totals.totalDiscount;
-      invoice.totalAmount = totals.totalAmount;
-      invoice.taxes = { tds: tdsRate, tcs: tcsRate, gstBreakup: totals.gstBreakup };
-    }
-
-    await invoice.save({ session: dbSession || undefined });
-
-    try {
-      await postSalesInvoiceJournal({
-        invoice,
-        tenantId,
-        createdBy: userId,
-        idempotencyKey: `Q2C/${quote._id}`,
-        // C-40: the journal commits or rolls back with the invoice and quote; its event waits for the commit.
-        tx: isTransactionActive && dbSession ? { session: dbSession, afterCommit } : null,
-        current: {
-          taxableAmount: totals.taxableAmount,
-          totalTax: totals.totalTax,
-          tcsAmount: totals.tcsAmount,
-          tdsAmount: totals.tdsAmount,
-          cgst: totals.cgst, sgst: totals.sgst, igst: totals.igst,
-        },
-      });
-    } catch (postingError: any) {
-      throw new QuoteInvoiceError(postingError.message, 400);
-    }
-
-    invoice.status = SALES_INVOICE_STATUS.SAVED;
-    await invoice.save({ session: dbSession || undefined });
-
-    quote.status = QUOTE_STATUS.INVOICED;
-    quote.convertedInvoiceId = invoice._id as any;
+    quote.status = updatedQuote.status;
+    quote.convertedInvoiceId = updatedQuote.convertedInvoiceId;
     quote.isConverting = false;
-    await quote.save({ session: dbSession || undefined });
-
-    if (isTransactionActive && dbSession) {
-      await dbSession.commitTransaction();
-      isTransactionActive = false;
-      for (const effect of afterCommit) await effect();
-    }
-
     return invoice;
   } catch (err: any) {
-    if (isTransactionActive && dbSession) {
-      try {
-        await dbSession.abortTransaction();
-      } catch {
-        // Transaction may already be aborted
-      }
-    } else if (newlyCreatedInvoiceId) {
-      // Compensating action when transactions are unavailable:
-      // Remove the orphaned draft invoice so no dangling financial document exists
-      try {
-        await SalesInvoice.deleteOne({ _id: newlyCreatedInvoiceId, tenantId, status: SALES_INVOICE_STATUS.DRAFT });
-      } catch {
-        // Best-effort compensation log
-      }
-    }
-
     await SalesQuotation.updateOne({ _id: quote._id, tenantId }, { $set: { isConverting: false } });
     throw err;
-  } finally {
-    if (dbSession) {
-      // Documents saved with the session keep a reference to it; callers save them again later (pipeline sync).
-      invoice?.$session(null);
-      quote.$session?.(null);
-      await dbSession.endSession();
-    }
   }
 }
 
