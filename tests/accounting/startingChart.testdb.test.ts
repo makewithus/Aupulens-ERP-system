@@ -39,6 +39,7 @@ const rows: ChartRow[] = composeChart(
 describe.skipIf(!run)("Starting chart loader (COA-05a)", () => {
   beforeAll(async () => {
     await connectDB();
+    await Account.init(); // ensure unique { tenantId, code } index exists before concurrency test
   });
   afterAll(async () => {
     await mongoose.connection.dropDatabase();

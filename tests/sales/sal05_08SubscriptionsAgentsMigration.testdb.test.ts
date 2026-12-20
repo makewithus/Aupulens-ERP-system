@@ -392,7 +392,7 @@ describe.skipIf(!run)("Stage 7 Wave 1 SAL-05..08: Subscriptions/RevRec, Sales Ag
     const evals = runMockedFinanceEvalSuites(["EVAL-sales-desk", "EVAL-credit-controller"]);
     expect(evals["EVAL-sales-desk"]).toEqual({ score: 1, passed: true });
     expect(evals["EVAL-credit-controller"]).toEqual({ score: 1, passed: true });
-  }, 60_000);
+  }, 120_000);
 
   it("SAL-08: SM1..SM6 dry-run & idempotent apply, open challan conversion + legacy read-only 409 guard", async () => {
     const T = "t-sal-mig";

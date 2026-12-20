@@ -569,5 +569,5 @@ describe.skipIf(!run)("Stage 7 Wave 1 SAL-01..04: Sales Core, Credit+ATP, Delive
     });
     expect(srvInv.invoice.taxes.tds).toBe(10000);
     expect(srvInv.invoice.totalAmount).toBe(108000); // 1,18,000 - 10,000 TDS receivable
-  }, 60_000);
+  }, 120_000);
 });

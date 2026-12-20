@@ -18,6 +18,7 @@ jobs:
     timeout-minutes: 15
     env:
       NODE_ENV: test
+      MONGODB_URI: mongodb://127.0.0.1:27262/aupulens_test_ci
       AUP_BUILD_CPUS: '2'
     steps:
       - uses: actions/checkout@v4

@@ -32,7 +32,8 @@ describe.skipIf(!run)("disposable database harness", () => {
   });
 
   it("the process's database URI is the disposable local one", () => {
-    expect(process.env.MONGODB_URI).toMatch(/^mongodb:\/\/127\.0\.0\.1:27183\/aupulens_test_/);
+    const port = process.env.QA_DISPOSABLE_MONGO_PORT || "27183";
+    expect(process.env.MONGODB_URI).toMatch(new RegExp(`^mongodb://127\\.0\\.0\\.1:${port}/aupulens_test_`));
   });
 
   it("the real guard is installed: wrapped functions, not mocks", () => {

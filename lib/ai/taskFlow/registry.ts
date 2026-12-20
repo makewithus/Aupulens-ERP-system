@@ -128,7 +128,10 @@ export const TASK_TARGETS: Record<string, TaskTarget> = { invoice: SALES_INVOICE
  */
 export function validatePayload(t: TaskTarget, payload: Record<string, any>): string[] {
   const bad: string[] = [];
-  for (const path of t.validation.modelRequired) {
+  // Enforce route-required scalars (e.g. customerId) even when the Mongoose schema allows legacy drafts without them.
+  const dottedHeads = new Set(t.validation.modelRequired.map((p) => p.split(".")[0]));
+  const required = [...t.validation.routeRequired.filter((p) => !dottedHeads.has(p)), ...t.validation.modelRequired];
+  for (const path of required) {
     const [head, sub] = path.split(".");
     if (!sub) {
       const v = payload[head];

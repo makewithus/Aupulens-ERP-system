@@ -7,7 +7,7 @@ import { mergeRecentEntities, extractEntitiesFromReadResult } from "./brain/conv
 import Organization from "@/models/admin/Organization";
 import { SalesInvoice } from "@/models/sales/SalesInvoice";
 import User from "@/models/auth/User";
-import { brainHandlesExclusion, isMultiOperation, parseErpIntent, normalizeErpText, excludedOperationMessage, type ErpIntentContext } from "./erpIntent";
+import { brainHandlesExclusion, parseErpIntent, normalizeErpText, excludedOperationMessage, type ErpIntentContext } from "./erpIntent";
 import { executeErpQuery, ErpToolError, currency, customerName, requireSalesAccess, type ErpQuery } from "./erpQuery";
 import { prepareQuoteDraft, confirmQuoteDraft, updateQuoteDraft } from "./quoteDraft";
 import { prepareCustomerDraft, updateCustomerDraft, confirmCustomerDraft, cancelCustomerDraft } from "./customerDraft";
@@ -144,8 +144,7 @@ export async function tryErpAssistant(input: { text: string; tenantId: string; u
   if (!brainActive && (intent === "plan_confirm" || intent === "plan_cancel")) intent = null;
   if (input.brainOnly && intent !== "plan_confirm" && intent !== "plan_cancel" && !isExcluded) intent = null;
   // Brain on: customer and quote drafting use the Brain planner and executor; non-Brain tenants use legacy handlers.
-  // Brain on: only multi-operation requests bypass the single-operation deterministic draft flows (5f61b78e).
-  if ((intent === "quote_draft" || intent === "customer_draft") && brainActive && isMultiOperation(input.text)) intent = "brain";
+  if ((intent === "quote_draft" || intent === "customer_draft") && brainActive) intent = "brain";
   if (!intent && brainActive) intent = "brain";
   if (!intent) {
     // The conversation moved to a topic this engine doesn't answer; a later "how many in total?" must not reuse the old subject.

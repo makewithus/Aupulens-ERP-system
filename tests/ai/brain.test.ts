@@ -534,11 +534,11 @@ describe("AI brain duplicate customers and dependent-step summaries", () => {
 
 describe("Existing customer-draft chat flow: duplicate warning", () => {
   it("lists a likely existing customer in a complete draft, and leaves drafts without a match unchanged", async () => {
-    await Customer.create({ tenantId, createdBy: salesUserId, header: { name: "Draft Dupe Traders", displayName: "Draft Dupe Traders" }, contact_details: { email: "orders@draftdupe.in" } });
-    const warned = (await ask("Create a customer named Draft Dupe Traders, company", randomUUID()))?.message ?? "";
+    await Customer.create({ tenantId: noFlagTenant, createdBy: salesUserId, header: { name: "Draft Dupe Traders", displayName: "Draft Dupe Traders" }, contact_details: { email: "orders@draftdupe.in" } });
+    const warned = (await ask("Create a customer named Draft Dupe Traders, company", randomUUID(), { tenant: noFlagTenant }))?.message ?? "";
     expect(warned).toMatch(/^Customer draft — not saved/);
     expect(warned).toMatch(/Possible existing customer in your workspace:\n- Draft Dupe Traders, orders@draftdupe\.in \(same name\)\nIf you mean this existing customer, cancel customer\./);
-    const clean = (await ask("Create a customer named Brand New Fresh Co, company", randomUUID()))?.message ?? "";
+    const clean = (await ask("Create a customer named Brand New Fresh Co, company", randomUUID(), { tenant: noFlagTenant }))?.message ?? "";
     expect(clean).toMatch(/Confirm customer to save, or cancel customer\.$/);
   });
 });
@@ -668,10 +668,12 @@ describe("Routing of combined requests (Brain on) vs single-operation flows", ()
     }
   });
 
-  it("Brain on: single customer and quote requests keep their existing flows (the model is never called)", async () => {
-    expect((await settle("Create a customer named Single Route Co, company")).message).toMatch(/^Customer draft — not saved/);
-    expect((await settle("Make a quote for Nobody Known Ltd")).message).not.toBe("Here is the plan.");
-    expect(h.callModel).not.toHaveBeenCalled();
+  it("Brain on: single customer and quote requests also reach the Brain (9aea4a76)", async () => {
+    for (const text of ["Create a customer named Single Route Co, company", "Make a quote for Nobody Known Ltd"]) {
+      h.callModel.mockReset().mockResolvedValue(modelText("Brain handled it."));
+      expect((await settle(text)).message, text).toBe("Brain handled it.");
+      expect(h.callModel, text).toHaveBeenCalled();
+    }
   });
 
   it("Brain off: combined quote phrasing keeps the legacy quote flow; approved fixes stop the wrong drafts; the model is never called", async () => {
