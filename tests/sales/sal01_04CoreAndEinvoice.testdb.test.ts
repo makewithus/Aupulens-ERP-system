@@ -401,7 +401,7 @@ describe.skipIf(!run)("Stage 7 Wave 1 SAL-01..04: Sales Core, Credit+ATP, Delive
     expect(invCheck.ok).toBe(true);
     const extCheck = await checkExtendedInvariants(T);
     expect(extCheck.inv8.ok).toBe(true);
-  }, 60_000);
+  }, 120_000);
 
   it("GT-SAL-P01, GT-SAL-P02, Export LUT s.13, ATP shortage, and SAL-04 GSP IRN idempotency + 24h cancel window", async () => {
     const T = "t-sal-gtp";

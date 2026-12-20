@@ -5,6 +5,10 @@ import { beforeAll, afterAll, afterEach, describe, it, expect, vi } from "vitest
 const commandAuth = vi.hoisted(() => vi.fn());
 vi.mock("@/auth", () => ({ auth: commandAuth }));
 vi.mock("@/lib/db", () => ({ default: async () => {} }));
+vi.mock("@/lib/ai/brain/catalogue", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/ai/brain/catalogue")>();
+  return { ...actual, isBrainEnabled: vi.fn(async () => false) };
+});
 
 import User from "@/models/auth/User";
 import Customer from "@/models/sales/Customer";

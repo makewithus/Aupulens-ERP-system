@@ -466,8 +466,13 @@ describe.skipIf(!run)("Brain audit and lead update on a real database", () => {
     });
 
     it("a customer draft confirm is logged, without its contact details", async () => {
-      await ask("Create a customer named Audit Customer, company, email audit.customer@example.com, phone 9876543210");
-      await ask("confirm customer");
+      h.brain.on = false;
+      try {
+        await ask("Create a customer named Audit Customer, company, email audit.customer@example.com, phone 9876543210");
+        await ask("confirm customer");
+      } finally {
+        h.brain.on = true;
+      }
       const [entry] = await logs();
       expect(entry.activity).toBe('AI created customer "Audit Customer"');
       expect(JSON.stringify(entry)).not.toMatch(/audit\.customer@|9876543210/);

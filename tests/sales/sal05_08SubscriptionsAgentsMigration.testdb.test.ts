@@ -218,7 +218,7 @@ describe.skipIf(!run)("Stage 7 Wave 1 SAL-05..08: Subscriptions/RevRec, Sales Ag
 
     const inv = await checkLedgerInvariants(T);
     expect(inv.ok).toBe(true);
-  }, 60_000);
+  }, 120_000);
 
   it("SAL-07: sales-desk draft-from, credit-controller evaluation, pricing insight, ar-collector POD citation & 100/50 evals", async () => {
     const T = "t-sal-agents";

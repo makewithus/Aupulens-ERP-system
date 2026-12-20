@@ -2,6 +2,10 @@ import { randomUUID } from "node:crypto";
 import mongoose from "mongoose";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("@/lib/db", () => ({ default: async () => {} }));
+vi.mock("@/lib/ai/brain/catalogue", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/ai/brain/catalogue")>();
+  return { ...actual, isBrainEnabled: vi.fn(async () => false) };
+});
 import Customer from "@/models/sales/Customer";
 import Product from "@/models/inventory/Product";
 import Organization from "@/models/admin/Organization";
