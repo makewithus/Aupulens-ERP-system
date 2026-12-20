@@ -99,7 +99,7 @@ export const outlook: Connector = {
   async list(ctx, object, _cursor, window) {
     if (object !== "messages") throw new Error(`Outlook cannot list ${object}.`);
     const known = [...(ctx.knownAddresses ?? []), ...parseKnown(ctx.credentials.knownAddressesJson)];
-    const mockRaw = ctx.credentials.mockMessagesJson;
+    const mockRaw = process.env.NODE_ENV !== "production" ? ctx.credentials.mockMessagesJson : undefined;
     if (mockRaw) {
       const msgs = JSON.parse(mockRaw) as Array<Record<string, any>>;
       const items = msgs
@@ -122,7 +122,7 @@ export const outlook: Connector = {
       return { items };
     }
     if (!ctx.credentials.clientSecret) throw new Error("Microsoft Graph OAuth credentials are not configured on this connection.");
-    return { items: [] };
+    throw new Error("NOT_WIRED: Microsoft Graph live message polling is not yet implemented.");
   },
   async act(ctx, action) {
     if (action.action !== "messages.send") return { ok: false, error: `Outlook unsupported action ${action.action}` };

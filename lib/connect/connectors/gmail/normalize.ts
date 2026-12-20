@@ -22,7 +22,8 @@ export function normalize(obj: ProviderObject, ctx: NormCtx): CanonicalEvent[] {
         hasAttachment: attachments.length > 0,
         attachmentCount: attachments.length,
         hasPdfBill,
-        matchedPartyId: d.matchedPartyId ? String(d.matchedPartyId) : null,
+        // Never trust client-supplied matchedPartyId; match server-side during intake (F39/F45).
+        matchedPartyId: null,
       },
     },
   ];

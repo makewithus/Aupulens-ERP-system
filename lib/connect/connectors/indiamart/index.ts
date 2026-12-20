@@ -65,7 +65,7 @@ export const indiamart: Connector = {
   normalize,
   async list(ctx, object, _cursor, window) {
     if (object !== "leads") throw new Error(`IndiaMART cannot list ${object}.`);
-    const mockRaw = ctx.credentials.mockPullLeadsJson;
+    const mockRaw = process.env.NODE_ENV !== "production" ? ctx.credentials.mockPullLeadsJson : undefined;
     if (mockRaw) {
       const parsed = JSON.parse(mockRaw);
       const rows: Array<Record<string, any>> = Array.isArray(parsed) ? parsed : (parsed?.RESPONSE ?? []);
@@ -89,7 +89,7 @@ export const indiamart: Connector = {
       return { items };
     }
     if (!ctx.credentials.crmKey) throw new Error("IndiaMART CRM key is not configured on this connection.");
-    return { items: [] };
+    throw new Error("NOT_WIRED: IndiaMART live pull API sync is not yet implemented.");
   },
 };
 

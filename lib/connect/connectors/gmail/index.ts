@@ -87,7 +87,7 @@ export const gmail: Connector = {
   async list(ctx, object, _cursor, window) {
     if (object !== "messages") throw new Error(`Gmail cannot list ${object}.`);
     const known = [...(ctx.knownAddresses ?? []), ...parseKnownAddresses(ctx.credentials.knownAddressesJson)];
-    const mockRaw = ctx.credentials.mockMessagesJson;
+    const mockRaw = process.env.NODE_ENV !== "production" ? ctx.credentials.mockMessagesJson : undefined;
     if (mockRaw) {
       const msgs = JSON.parse(mockRaw) as Array<Record<string, any>>;
       const items = msgs
@@ -111,7 +111,7 @@ export const gmail: Connector = {
     }
     const token = ctx.credentials.refreshToken;
     if (!token) throw new Error("Gmail OAuth credentials are not configured on this connection.");
-    return { items: [] };
+    throw new Error("NOT_WIRED: Gmail live message polling is not yet implemented.");
   },
   async act(ctx, action) {
     if (action.action !== "messages.send") return { ok: false, error: `Gmail unsupported action ${action.action}` };

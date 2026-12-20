@@ -23,6 +23,9 @@ export function normalize(obj: ProviderObject, ctx: NormCtx): CanonicalEvent[] {
         queryType: d.QUERY_TYPE ? String(d.QUERY_TYPE) : null,
         hasContactEmail: Boolean(d.SENDER_EMAIL),
         hasPhone: Boolean(d.SENDER_MOBILE),
+        senderName: d.SENDER_NAME ? String(d.SENDER_NAME) : null,
+        senderEmail: d.SENDER_EMAIL ? String(d.SENDER_EMAIL).trim().toLowerCase() : null,
+        senderPhone: d.SENDER_MOBILE ? String(d.SENDER_MOBILE).trim() : null,
       },
     },
   ];
