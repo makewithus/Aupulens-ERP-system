@@ -423,7 +423,7 @@ const DEFS: Record<AccountClassId, Def> = {
   other_expense: {
     ...base, ...nominal("DEBIT"), label: "Other expenses", element: "EXPENSE", defaultTerm: "NA", plLayer: "OPEX", codeBlocks: ["61"],
     statementLines: div2("P&L › Other expenses (by subtype in the note)"), cashFlow: "OPERATING",
-    postedBy: ["purchase", "expenses", "payroll", "banking", "manufacturing", "logistics", "projects", "manual"], yearEnd: "CLOSE_TO_RETAINED_EARNINGS",
+    postedBy: ["purchase", "expenses", "payroll", "banking", "manufacturing", "logistics", "projects", "period_close", "manual"], yearEnd: "CLOSE_TO_RETAINED_EARNINGS",
   },
   tax_expense: {
     ...base, ...nominal("DEBIT"), label: "Tax expense (current, deferred)", element: "EXPENSE", defaultTerm: "NA",

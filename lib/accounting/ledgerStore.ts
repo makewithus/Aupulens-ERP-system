@@ -3,6 +3,7 @@ import Account from "@/models/finance/Account";
 import JournalEntry from "@/models/finance/JournalEntry";
 import JournalLine, { type IJournalLine } from "@/models/finance/JournalLine";
 import LedgerBalance from "@/models/finance/LedgerBalance";
+import AiEvent from "@/models/ai/AiEvent";
 import { runFinancialTransaction, supportsTransactions } from "@/lib/accounting/financialTransaction";
 import { toMinor } from "@/lib/accounting/postingGuard";
 import { BUSINESS_TIMEZONE, dateInTimeZone } from "@/lib/accounting/reportDate";
@@ -284,6 +285,8 @@ export async function ensureLedgerStoreReady(): Promise<void> {
   if (mongoose.connection.readyState !== 1) return;
   if (typeof JournalLine.init === "function") await JournalLine.init();
   if (typeof LedgerBalance.init === "function") await LedgerBalance.init();
+  // Ensure the business_events outbox (aievents) exists before a posting transaction writes to it.
+  if (typeof AiEvent.init === "function") await AiEvent.init();
 }
 
 /**

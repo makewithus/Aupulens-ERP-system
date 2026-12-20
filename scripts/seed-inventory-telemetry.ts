@@ -2,6 +2,7 @@ import dns from "dns";
 dns.setServers(["8.8.8.8", "1.1.1.1"]);
 import "dotenv/config";
 import mongoose from "mongoose";
+import { assertScriptTarget } from "./safety";
 import connectDB from "../lib/db";
 import Warehouse from "../models/inventory/Warehouse";
 import InventoryItem from "../models/inventory/InventoryItem";
@@ -37,6 +38,7 @@ const ITEMS_TEMPLATE = [
 async function seed() {
   const tenantId = process.argv.find((a) => a.startsWith("--tenant="))?.split("=")[1] || "default-tenant";
   console.log(`Connecting to DB for tenant ${tenantId}...`);
+  assertScriptTarget({ devOnly: true });
   await connectDB();
 
   const admin = await User.findOne({ tenantId, role: "admin" }).select("_id").lean();

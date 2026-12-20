@@ -8,6 +8,7 @@ try {
 process.env.AI_BRAIN_ENABLED = "true";
 
 import mongoose from "mongoose";
+import { assertScriptTarget } from "./safety";
 import connectDB from "@/lib/db";
 import Customer from "@/models/sales/Customer";
 import SalesQuotation from "@/models/sales/SalesQuotation";
@@ -36,6 +37,7 @@ interface ScenarioResult {
 const results: ScenarioResult[] = [];
 
 async function main() {
+  assertScriptTarget({ devOnly: true });
   await connectDB();
   const db = mongoose.connection.db!;
   const targetDbName = db.databaseName;

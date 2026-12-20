@@ -314,7 +314,13 @@ async function postJournalHandler(args: PostJournalArgs) {
     voucherStatus: "posted",
     voucherType: classified.body.voucherType,
     createdBy: args.createdBy,
-    origin: /revenue/i.test(String(claimed.scheduleType)) ? "revenue_recognition" : "manual",
+    origin: /revenue/i.test(String(claimed.scheduleType))
+      ? "revenue_recognition"
+      : /depreciation/i.test(String(claimed.scheduleType))
+        ? "depreciation"
+        : /prepaid|accrual/i.test(String(claimed.scheduleType))
+          ? "period_close"
+          : "manual",
   } as JournalPostingInput, null, { emitEvent: false, strictDraft: true, reviewSoftFlags: true, isAgent: true });
 
   const period = claimed.periods.find((p) => p.periodKey === args.periodKey)!;

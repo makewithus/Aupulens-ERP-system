@@ -77,7 +77,7 @@ export const SALES_INVOICE_TARGET: TaskTarget = {
   validation: {
     routeSource: "app/api/sales/invoices/route.ts",
     routeRequired: ["customerId", "lineItems"],
-    modelRequired: ["customerId", "lineItems.name", "lineItems.qty", "lineItems.unitPrice"],
+    modelRequired: ["lineItems.name", "lineItems.qty", "lineItems.unitPrice"],
     modelServerDerived: ["tenantId", "number", "lineItems.lineTotal", "taxableAmount", "totalAmount"],
     modelOptionalArrays: ["additionalCharges", "payments", "attachments", "taxes.gstBreakup"],
     modelMin: { "lineItems.qty": 1, "lineItems.unitPrice": 0 },

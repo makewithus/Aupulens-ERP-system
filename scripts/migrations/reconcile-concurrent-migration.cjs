@@ -8,6 +8,8 @@
 const { loadEnvConfig } = require('@next/env');
 const { MongoClient, ObjectId } = require('mongodb');
 const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 
 async function main() {
   loadEnvConfig(process.cwd());
@@ -67,7 +69,7 @@ async function main() {
     console.log(JSON.stringify({ batchId, failed: records.length, safelyReconciled: repairs.length, unresolved: unresolved.length, details: unresolved.slice(0, 5) }));
     if (!process.argv.includes('--apply')) return;
     if (!repairs.length || unresolved.length) throw new Error('Refusing a partial or unverified recovery');
-    const backupPath = `/tmp/migration-recovery-${batchId}-${Date.now()}.json`;
+    const backupPath = path.join(os.tmpdir(), `migration-recovery-${batchId}-${Date.now()}.json`);
     fs.writeFileSync(backupPath, JSON.stringify({ batch, records }, null, 2), { mode: 0o600 });
     await db.collection('migrationrecords').bulkWrite(repairs.map(({ record, targetId }) => ({ updateOne: {
       filter: { ...filter, _id: record._id, status: 'failed' },
