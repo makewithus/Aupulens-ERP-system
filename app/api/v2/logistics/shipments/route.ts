@@ -2,13 +2,19 @@ import { NextRequest, NextResponse } from "next/server";
 import connectDB from "@/lib/db";
 import LogisticsShipment from "@/models/logistics/LogisticsShipment";
 import { withApiRoute } from "@/lib/platform/access/routeGuard";
-import { createLogisticsShipment, LogisticsKernelError } from "@/lib/logistics/logisticsKernel";
+import { assertLogisticsEnabled, createLogisticsShipment, LogisticsKernelError } from "@/lib/logistics/logisticsKernel";
 
 /** LOG-02: GET /api/v2/logistics/shipments */
 export const GET = withApiRoute(
   { roles: ["admin", "inventory", "manufacturing", "manager", "accountant", "auditor"] },
   async (req: NextRequest, ctx) => {
     await connectDB();
+    try {
+      await assertLogisticsEnabled(ctx.tenantId);
+    } catch (err) {
+      if (err instanceof LogisticsKernelError) return NextResponse.json({ success: false, error: err.code, message: err.message }, { status: err.status });
+      throw err;
+    }
     const sp = (req.nextUrl ?? new URL(req.url)).searchParams;
     const state = sp.get("state");
     const query: Record<string, unknown> = { tenantId: ctx.tenantId };
@@ -23,6 +29,12 @@ export const POST = withApiRoute(
   { roles: ["admin", "inventory", "manufacturing", "manager"] },
   async (req: NextRequest, ctx) => {
     await connectDB();
+    try {
+      await assertLogisticsEnabled(ctx.tenantId);
+    } catch (err) {
+      if (err instanceof LogisticsKernelError) return NextResponse.json({ success: false, error: err.code, message: err.message }, { status: err.status });
+      throw err;
+    }
     const body = await req.json().catch(() => ({}));
     if (!body?.origin || !body?.destination) {
       return NextResponse.json(

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import connectDB from "@/lib/db";
 import { withApiRoute } from "@/lib/platform/access/routeGuard";
-import { LogisticsKernelError, recordShipmentTrackingEvent } from "@/lib/logistics/logisticsKernel";
+import { assertLogisticsEnabled, LogisticsKernelError, recordShipmentTrackingEvent } from "@/lib/logistics/logisticsKernel";
 
 /** LOG-03: POST /api/v2/logistics/shipments/[id]/tracking — Idempotent tracking webhook + transit calculation. */
 export const POST = withApiRoute(
@@ -14,6 +14,7 @@ export const POST = withApiRoute(
       return NextResponse.json({ success: false, error: "MISSING_STATUS", message: "status is required." }, { status: 400 });
     }
     try {
+      await assertLogisticsEnabled(ctx.tenantId);
       const res = await recordShipmentTrackingEvent({
         tenantId: ctx.tenantId,
         shipmentId: id,

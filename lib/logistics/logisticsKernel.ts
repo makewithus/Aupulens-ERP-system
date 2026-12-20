@@ -13,6 +13,16 @@ import { splitMinorExact } from "@/lib/inventory/landedCost";
 import { syncQuantSlice } from "@/lib/inventory/valuation";
 import { enqueueBusinessEvent } from "@/lib/events/outbox";
 import { getNextSequenceAtLeast } from "@/lib/sales/invoiceNumbering";
+import { isKernelModuleEnabled, isOptionalModuleEnabled } from "@/lib/platform/featureFlags";
+
+export async function assertLogisticsEnabled(tenantId: string, session?: ClientSession | null): Promise<void> {
+  const ok =
+    (await isOptionalModuleEnabled(tenantId, "logistics", session)) ||
+    (await isKernelModuleEnabled(tenantId, "logistics", session));
+  if (!ok) {
+    throw new LogisticsKernelError("MODULE_DISABLED", 403, "Logistics module is not enabled for this workspace.");
+  }
+}
 
 /**
  * LOG-01..05 (Cross-module 13, PRD §67.16):
@@ -370,8 +380,15 @@ export async function assessCustomsEntry(input: {
         ? (await LogisticsShipment.findOne({ _id: entry.shipmentId, tenantId: input.tenantId }).select("transferId").session(session).lean<any>())?.transferId
         : undefined);
 
-    if (bcdPlusSwsMinor > 0 && linkedTransferId) {
-      await applyLandedMinorToTransfer({
+    if (bcdPlusSwsMinor > 0) {
+      if (!linkedTransferId) {
+        throw new LogisticsKernelError(
+          "NO_OPEN_STOCK_LAYERS",
+          422,
+          "Cannot capitalise customs duty into inventory without a linked receipt transfer.",
+        );
+      }
+      const appliedMinor = await applyLandedMinorToTransfer({
         tenantId: input.tenantId,
         transferId: linkedTransferId,
         amountMinor: bcdPlusSwsMinor,
@@ -379,6 +396,13 @@ export async function assessCustomsEntry(input: {
         at: occurredAt,
         session,
       });
+      if (appliedMinor !== bcdPlusSwsMinor) {
+        throw new LogisticsKernelError(
+          "NO_OPEN_STOCK_LAYERS",
+          422,
+          "Linked receipt transfer has no open stock layers to absorb customs duty; INV-GL would diverge.",
+        );
+      }
     }
 
     const dims = entry.dims instanceof Map ? Object.fromEntries(entry.dims.entries()) : (entry.dims ?? undefined);
@@ -545,11 +569,17 @@ export async function recordLogisticsFreightBill(input: {
     const carrierPartyId = shipment.carrierPartyId ?? preCarrierPartyId;
     shipment.carrierPartyId = carrierPartyId;
 
-    const expenseScope =
-      input.expenseScope ?? (shipment.direction === "inbound" && shipment.transferId ? "inventory_landed" : "operating_expense");
-
-    if (expenseScope === "inventory_landed" && shipment.transferId) {
-      await applyLandedMinorToTransfer({
+    const defaultScope = shipment.direction === "inbound" && shipment.transferId ? "inventory_landed" : "operating_expense";
+    const expenseScope = input.expenseScope ?? defaultScope;
+    if (expenseScope === "inventory_landed") {
+      if (shipment.direction !== "inbound" || !shipment.transferId) {
+        throw new LogisticsKernelError(
+          "INVALID_EXPENSE_SCOPE",
+          422,
+          "Only inbound shipments linked to a receipt transfer can capitalise freight to inventory.",
+        );
+      }
+      const appliedMinor = await applyLandedMinorToTransfer({
         tenantId: input.tenantId,
         transferId: shipment.transferId,
         amountMinor: freightMinor,
@@ -557,6 +587,13 @@ export async function recordLogisticsFreightBill(input: {
         at: occurredAt,
         session,
       });
+      if (appliedMinor !== freightMinor) {
+        throw new LogisticsKernelError(
+          "NO_OPEN_STOCK_LAYERS",
+          422,
+          "Linked receipt transfer has no open stock layers to absorb inbound freight; INV-GL would diverge.",
+        );
+      }
     }
 
     const totalMinor = freightMinor + gstMinor;

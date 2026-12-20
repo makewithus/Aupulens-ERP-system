@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import connectDB from "@/lib/db";
 import { withApiRoute } from "@/lib/platform/access/routeGuard";
-import { LogisticsKernelError, recordLogisticsFreightBill } from "@/lib/logistics/logisticsKernel";
+import { assertLogisticsEnabled, LogisticsKernelError, recordLogisticsFreightBill } from "@/lib/logistics/logisticsKernel";
 
 /** LOG-05: POST /api/v2/logistics/freight-bill — Post carrier freight bill via LOG rule + optional inventory landed cost tie. */
 export const POST = withApiRoute(
@@ -16,6 +16,7 @@ export const POST = withApiRoute(
       );
     }
     try {
+      await assertLogisticsEnabled(ctx.tenantId);
       const res = await recordLogisticsFreightBill({
         tenantId: ctx.tenantId,
         shipmentId: String(body.shipmentId),

@@ -233,6 +233,12 @@ describe.skipIf(!run)("Stage 7 LOG-01..07: Logistics Carveout, Carrier Role, Rea
       idempotencyKey: "log-rec-1",
     });
 
+    // Enable logistics flags before exercising enabled LOG-01..05 routes (flag-off 403 is pinned in f45Wave3Blockers).
+    await Organization.updateOne(
+      { subdomain: T },
+      { $set: { "settings.modules.logistics.enabled": true, "settings.kernel.logistics.enabled": true } },
+    );
+
     // LOG-01..03: Create LogisticsShipment linked to receipt transfer & carrier role; computedTransitHours starts null
     const shpRes = await postShipment(
       new NextRequest("http://localhost/api/v2/logistics/shipments", {
@@ -452,6 +458,12 @@ describe.skipIf(!run)("Stage 7 LOG-01..07: Logistics Carveout, Carrier Role, Rea
       declarationType: "export",
       totalValue: 12000,
     });
+
+    // Reset flags to false before testing LM1..LM4 dry-run -> apply cutover.
+    await Organization.updateOne(
+      { subdomain: T },
+      { $set: { "settings.modules.logistics.enabled": false, "settings.kernel.logistics.enabled": false } },
+    );
 
     const dry = await (await getLogMigration(new NextRequest("http://localhost/api/v2/logistics/migration"))).json();
     expect(dry.report.dryRun).toBe(true);

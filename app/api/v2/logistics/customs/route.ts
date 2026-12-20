@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import connectDB from "@/lib/db";
 import CustomsEntry from "@/models/logistics/CustomsEntry";
 import { withApiRoute } from "@/lib/platform/access/routeGuard";
+import { assertLogisticsEnabled, LogisticsKernelError } from "@/lib/logistics/logisticsKernel";
 import { getNextSequenceAtLeast } from "@/lib/sales/invoiceNumbering";
 
 /** LOG-05: GET /api/v2/logistics/customs */
@@ -9,6 +10,12 @@ export const GET = withApiRoute(
   { roles: ["admin", "inventory", "manufacturing", "manager", "accountant", "auditor"] },
   async (req: NextRequest, ctx) => {
     await connectDB();
+    try {
+      await assertLogisticsEnabled(ctx.tenantId);
+    } catch (err) {
+      if (err instanceof LogisticsKernelError) return NextResponse.json({ success: false, error: err.code, message: err.message }, { status: err.status });
+      throw err;
+    }
     const sp = (req.nextUrl ?? new URL(req.url)).searchParams;
     const state = sp.get("state");
     const query: Record<string, unknown> = { tenantId: ctx.tenantId };
@@ -23,6 +30,12 @@ export const POST = withApiRoute(
   { roles: ["admin", "inventory", "manufacturing", "manager", "accountant"] },
   async (req: NextRequest, ctx) => {
     await connectDB();
+    try {
+      await assertLogisticsEnabled(ctx.tenantId);
+    } catch (err) {
+      if (err instanceof LogisticsKernelError) return NextResponse.json({ success: false, error: err.code, message: err.message }, { status: err.status });
+      throw err;
+    }
     const body = await req.json().catch(() => ({}));
     if (!body?.customsOffice) {
       return NextResponse.json({ success: false, error: "MISSING_FIELDS", message: "customsOffice is required." }, { status: 400 });
