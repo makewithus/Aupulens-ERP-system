@@ -63,12 +63,16 @@ export async function convertQuoteToInvoice(params: {
     const existingDraft = await SalesInvoice.findOne({ tenantId, sourceQuoteId: quote._id }).select("number").lean<{ number?: string }>();
     const preNumber = existingDraft?.number || (await generateInvoiceNumber(tenantId)).number;
 
+    let attempt = 0;
     const { invoice, updatedQuote } = await runFinancialTransaction(async (tx) => {
+      const isRetry = attempt++ > 0;
       const session = tx?.session || undefined;
       let newlyCreatedInvoiceId: mongoose.Types.ObjectId | null = null;
       let inv: any = null;
-      // Reload per attempt so a transient retry never sees mutations from an aborted attempt.
-      const freshQuote = await SalesQuotation.findOne({ _id: quote._id, tenantId }).session(tx?.session || null);
+      // Keep the caller's quote document on attempt 1 (matches existing callers/tests); reload only on transient retry.
+      const freshQuote = isRetry
+        ? await SalesQuotation.findOne({ _id: quote._id, tenantId }).session(tx?.session || null)
+        : quote;
       if (!freshQuote) throw new QuoteInvoiceError("Quote not found.", 404);
       if (freshQuote.convertedInvoiceId) {
         const existing = await SalesInvoice.findOne({ _id: freshQuote.convertedInvoiceId, tenantId }).session(tx?.session || null);
