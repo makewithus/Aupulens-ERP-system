@@ -31,6 +31,7 @@ const {
 
 vi.mock("@/auth", () => ({ auth: mockAuth }));
 vi.mock("@/lib/db", () => ({ default: mockConnectDB }));
+vi.mock("@/lib/ai/brain/catalogue", () => ({ isBrainEnabled: vi.fn(async () => false) }));
 
 vi.mock("@/lib/ai/adminDataFetcher", () => ({
   fetchAdminFinanceData: vi.fn().mockResolvedValue({ summary: { totalRevenue: 0 } }),

@@ -14,6 +14,7 @@ vi.mock("@/lib/db", () => ({ default: async () => {} }));
 vi.mock("@/models/admin/Organization", () => ({ default: { findOne: () => h.nothing(), exists: async () => null, create: h.create } }));
 vi.mock("@/models/auth/User", () => ({ default: { findOne: () => h.nothing(), exists: async () => null, findById: () => ({ lean: async () => ({ _id: "u", name: "Caller", email: "c@x.test", password: "hash", role: "admin" }) }), countDocuments: async () => 0, create: vi.fn(async (d: any) => ({ _id: "u1", ...d })) } }));
 vi.mock("@/lib/platform/auth/adminRbac", async (actual) => ({ ...(await actual<any>()), requireCapability: h.capability }));
+vi.mock("@/lib/accounting/startingChart", async (actual) => ({ ...(await actual<any>()), applyStartingChartWithRetry: vi.fn(async () => ({ created: 0 })) }));
 
 import { isReservedSubdomain } from "@/lib/tenant/reservedSubdomains";
 import { POST as orgCreate } from "@/app/api/auth/org/create/route";

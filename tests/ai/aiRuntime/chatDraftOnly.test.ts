@@ -28,8 +28,16 @@ let workflows: Record<string, any>;
 
 const makeUser = async () =>
   String((await User.create({ tenantId: TENANT, name: "Finance User", email: `f-${Date.now()}-${Math.random()}@example.com`, phone: "9999999999", password: "hashed", role: "finance", status: "active" }))._id);
-const makeAccount = async (account_type: string) =>
-  String((await Account.create({ tenantId: TENANT, name: `Account ${account_type} ${Math.random()}`, code: `ACC-${Math.random().toString(36).slice(2, 8)}`, account_type, isActive: true, isLocked: false, status: "active" }))._id);
+const ACCOUNT_CLASS_BY_TYPE: Record<string, string> = {
+  liability_current: "accrued_expense",
+  expense: "other_expense",
+  asset_prepayments: "prepaid",
+  asset_fixed: "ppe",
+  accumulated_depreciation: "accumulated_depreciation",
+  expense_depreciation: "depreciation_expense",
+};
+const makeAccount = async (account_type: string, accountClass?: string) =>
+  String((await Account.create({ tenantId: TENANT, name: `Account ${account_type} ${Math.random()}`, code: `ACC-${Math.random().toString(36).slice(2, 8)}`, account_type, accountClass: accountClass ?? ACCOUNT_CLASS_BY_TYPE[account_type] ?? "other_expense", isActive: true, isLocked: false, status: "active" }))._id);
 
 /** One approved schedule with a single pending period, shaped like each workflow's own tests. */
 async function makeSchedule(workflowId: "AI-07" | "AI-08" | "AI-10") {
@@ -38,19 +46,37 @@ async function makeSchedule(workflowId: "AI-07" | "AI-08" | "AI-10") {
     basis: "stated", periods: [{ periodKey: "2026-01", dueDate: new Date("2026-01-31"), amount: 1000, status: "pending" }], recognisedToDate: 0, remaining: 12000,
     nextRunDate: new Date("2026-01-31"), createdByWorkflow: workflowId,
   };
+  const seedOpening = async (drId: string, crId: string) => {
+    await JournalEntry.collection.insertOne({
+      tenantId: TENANT, status: "posted", voucherStatus: "posted",
+      header: { name: `OPEN-${Math.random().toString(36).slice(2, 8)}`, ref: "test-opening", journalType: "general", date: new Date("2026-01-01") },
+      lineIds: [
+        { accountId: new mongoose.Types.ObjectId(drId), debit: 12000, credit: 0 },
+        { accountId: new mongoose.Types.ObjectId(crId), debit: 0, credit: 12000 },
+      ],
+      totals: { totalDebit: 12000, totalCredit: 12000, amountTotal: 12000 },
+    });
+  };
   if (workflowId === "AI-07") {
     // An accrual reversal debits the accrued liability and credits the expense it accrued.
+    const liabId = await makeAccount("liability_current");
+    const expId = await makeAccount("expense");
+    await seedOpening(expId, liabId);
     return AiSchedule.create({ ...common, scheduleType: "accrual_reversal", sourceRef: { model: "PurchaseOrder", id: new mongoose.Types.ObjectId().toString() },
-      debitAccountId: await makeAccount("liability_current"), creditAccountId: await makeAccount("expense") });
+      debitAccountId: liabId, creditAccountId: expId });
   }
   if (workflowId === "AI-08") {
+    const expId = await makeAccount("expense");
+    const prepaidId = await makeAccount("asset_prepayments");
+    await seedOpening(prepaidId, expId);
     return AiSchedule.create({ ...common, scheduleType: "prepaid", sourceRef: { model: "Invoice", id: new mongoose.Types.ObjectId().toString() },
-      debitAccountId: await makeAccount("expense"), creditAccountId: await makeAccount("asset_prepayments") });
+      debitAccountId: expId, creditAccountId: prepaidId });
   }
   const assetAccountId = await makeAccount("asset_fixed");
+  const accumDepAccountId = await makeAccount("asset_fixed", "accumulated_depreciation");
   const depAccountId = await makeAccount("expense_depreciation");
   const asset = await Asset.create({ tenantId: TENANT, name: `Printer ${Math.random()}`, purchaseDate: new Date("2026-01-01"), originalValue: 12000, salvageValue: 0, method: "linear", durationYears: 1, accounts: { assetAccountId, depreciationAccountId: depAccountId }, status: "posted" });
-  return AiSchedule.create({ ...common, scheduleType: "depreciation", sourceRef: { model: "Asset", id: String(asset._id) }, debitAccountId: depAccountId, creditAccountId: assetAccountId });
+  return AiSchedule.create({ ...common, scheduleType: "depreciation", sourceRef: { model: "Asset", id: String(asset._id) }, debitAccountId: depAccountId, creditAccountId: accumDepAccountId });
 }
 
 const journalsFor = async (scheduleId: unknown) => {
@@ -101,7 +127,7 @@ describe("Chat-started schedule workflows are draft-only (owner decision B16)", 
     expect(normal.periodStatus).toBe("posted");
     expect(normal.journal).toMatchObject({ status: "posted", voucherStatus: "posted" });
 
-    // Exactly one posted journal in total: the non-chat one.
-    expect(await JournalEntry.countDocuments({ tenantId: TENANT, voucherStatus: "posted" })).toBe(1);
-  });
+    // Exactly one posted journal from the workflows themselves: the non-chat one (test-opening seeds balances for S-01).
+    expect(await JournalEntry.countDocuments({ tenantId: TENANT, voucherStatus: "posted", "header.ref": { $ne: "test-opening" } })).toBe(1);
+  }, 30_000);
 });

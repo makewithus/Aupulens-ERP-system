@@ -1,6 +1,10 @@
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn() }),
+}));
 import { StructuredErpView, formatStatusLabel, getStatusBadgeClass } from "@/components/ai/StructuredErpView";
 import { AiMarkdown } from "@/components/ai/AiMarkdown";
 import { parseStructuredErpText } from "@/lib/ai/erpPresentation";

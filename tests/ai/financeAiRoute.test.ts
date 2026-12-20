@@ -47,6 +47,8 @@ vi.mock("@/lib/ai/erpAssistant", () => ({
   safeErpError: (e: any) => ({ status: e.status ?? 500, body: { success: false, handled: true, message: e.message, error: e.message, code: e.code } }),
 }));
 vi.mock("@/lib/db", () => ({ default: mockConnectDB }));
+vi.mock("@/lib/ai/brain/catalogue", () => ({ isBrainEnabled: vi.fn(async () => false) }));
+vi.mock("@/lib/agents/statementQa", () => ({ answerFinanceStatementQuestion: vi.fn(async () => null) }));
 
 vi.mock("@/models/finance/JournalEntry", () => ({
   default: { find: mockJeFind },

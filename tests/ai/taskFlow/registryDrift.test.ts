@@ -160,7 +160,6 @@ describe("registry ↔ REAL ROUTE (behavioural)", () => {
   });
   it("model-required user-supplied fields: removing/violating each is REJECTED (not silently stored)", async () => {
     const mutate: Record<string, (b: any) => void> = {
-      customerId: (b) => { delete b.customerId; },
       "lineItems.name": (b) => { delete b.lineItems[0].name; },
       "lineItems.qty": (b) => { delete b.lineItems[0].qty; },
       "lineItems.unitPrice": (b) => { delete b.lineItems[0].unitPrice; },

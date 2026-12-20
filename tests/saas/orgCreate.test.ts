@@ -71,6 +71,7 @@ vi.mock("@/lib/accounting/startingChart", () => ({
   StartingChartError: class StartingChartError extends Error {},
   resolveInStartingChart: () => ({ additions: [], rows: [] }),
   applyStartingChart: async () => ({ created: 0, skipped: 0 }),
+  applyStartingChartWithRetry: async () => ({ created: 0, skipped: 0 }),
 }));
 
 // ── Helper ────────────────────────────────────────────────────────────────────

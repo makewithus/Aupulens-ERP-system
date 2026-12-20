@@ -21,20 +21,28 @@ vi.mock("@/auth", () => ({ auth: h.auth }));
 vi.mock("@/lib/db", () => ({ default: async () => {} }));
 vi.mock("@/models/sales/Customer", () => ({ default: { exists: h.exists, findOne: async () => null, create: vi.fn() } }));
 vi.mock("@/models/finance/Invoice", () => ({ default: { create: h.invoiceCreate, findOne: async () => null, countDocuments: async () => 0, find: () => ({}) } }));
-vi.mock("@/models/finance/PurchaseOrder", () => ({
-  default: {
-    create: h.invoiceCreate,
-    findOne: async () => ({ status: "draft" }),
-    findOneAndUpdate: (_f: any, u: any) => { h.orderSet(u.$set); const c: any = { populate: () => c, then: (r: any) => r({ _id: "o1" }) }; return c; },
-  },
-}));
-vi.mock("@/models/sales/SaleOrder", () => ({
-  default: {
-    create: h.invoiceCreate,
-    findOne: async () => ({ status: "draft" }),
-    findOneAndUpdate: async (_f: any, u: any) => { h.orderSet(u.$set); return { _id: "s1", toObject: () => ({}) }; },
-  },
-}));
+vi.mock("@/models/finance/PurchaseOrder", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/models/finance/PurchaseOrder")>();
+  return {
+    ...actual,
+    default: {
+      create: h.invoiceCreate,
+      findOne: async () => ({ status: "draft" }),
+      findOneAndUpdate: (_f: any, u: any) => { h.orderSet(u.$set); const c: any = { populate: () => c, then: (r: any) => r({ _id: "o1" }) }; return c; },
+    },
+  };
+});
+vi.mock("@/models/sales/SaleOrder", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/models/sales/SaleOrder")>();
+  return {
+    ...actual,
+    default: {
+      create: h.invoiceCreate,
+      findOne: async () => ({ status: "draft" }),
+      findOneAndUpdate: async (_f: any, u: any) => { h.orderSet(u.$set); return { _id: "s1", toObject: () => ({}) }; },
+    },
+  };
+});
 
 import { isForeignCustomer } from "@/lib/tenant/foreignCustomer";
 import { POST as createInvoice } from "@/app/api/finance/invoices/route";

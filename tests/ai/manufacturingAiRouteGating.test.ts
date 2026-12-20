@@ -29,6 +29,7 @@ const {
 
 vi.mock("@/auth", () => ({ auth: mockAuth }));
 vi.mock("@/lib/db", () => ({ default: mockConnectDB }));
+vi.mock("@/lib/ai/brain/catalogue", () => ({ isBrainEnabled: vi.fn(async () => false) }));
 vi.mock("@/models/manufacturing/Shipment", () => ({ default: { find: () => ({ sort: () => ({ limit: () => ({ lean: () => Promise.resolve([]) }) }) }) } }));
 vi.mock("@/models/manufacturing/AirFreight", () => ({ default: {} }));
 vi.mock("@/models/manufacturing/HSCode", () => ({ default: {} }));

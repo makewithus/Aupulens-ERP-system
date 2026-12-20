@@ -31,16 +31,20 @@ vi.mock("@/lib/sales/invoiceNumbering", async (importOriginal) => ({
   },
 }));
 
-vi.mock("@/models/finance/PurchaseOrder", () => ({
-  default: {
-    findOne: vi.fn(),
-    find: vi.fn(),
-    countDocuments: vi.fn(),
-    create: vi.fn(),
-    exists: vi.fn(),
-    findOneAndUpdate: vi.fn(),
-  },
-}));
+vi.mock("@/models/finance/PurchaseOrder", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/models/finance/PurchaseOrder")>();
+  return {
+    ...actual,
+    default: {
+      findOne: vi.fn(),
+      find: vi.fn(),
+      countDocuments: vi.fn(),
+      create: vi.fn(),
+      exists: vi.fn(),
+      findOneAndUpdate: vi.fn(),
+    },
+  };
+});
 
 vi.mock("@/models/sales/Customer", () => ({
   default: {

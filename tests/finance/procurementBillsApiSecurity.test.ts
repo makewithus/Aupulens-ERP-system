@@ -68,18 +68,22 @@ vi.mock("@/lib/sales/invoiceNumbering", () => ({
   getNextSequenceAtLeast: async (_tenantId: string, _key: string, floor: number) => floor + 1,
 }));
 
-vi.mock("@/models/finance/PurchaseOrder", () => ({
-  default: {
-    create: mockPOCreate,
-    findOne: mockPOFindOne,
-    find: mockPOFind,
-    countDocuments: mockPOCountDocuments,
-    exists: mockPOExists,
-    findOneAndUpdate: mockPOFindOneAndUpdate,
-    findOneAndDelete: mockPOFindOneAndDelete,
-    updateOne: mockPOUpdateOne,
-  },
-}));
+vi.mock("@/models/finance/PurchaseOrder", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/models/finance/PurchaseOrder")>();
+  return {
+    ...actual,
+    default: {
+      create: mockPOCreate,
+      findOne: mockPOFindOne,
+      find: mockPOFind,
+      countDocuments: mockPOCountDocuments,
+      exists: mockPOExists,
+      findOneAndUpdate: mockPOFindOneAndUpdate,
+      findOneAndDelete: mockPOFindOneAndDelete,
+      updateOne: mockPOUpdateOne,
+    },
+  };
+});
 
 vi.mock("@/models/finance/Invoice", () => ({
   default: {

@@ -21,6 +21,8 @@ const {
 
 vi.mock("@/auth", () => ({ auth: mockAuth }));
 vi.mock("@/lib/db", () => ({ default: mockConnectDB }));
+vi.mock("@/lib/ai/brain/catalogue", () => ({ isBrainEnabled: vi.fn(async () => false) }));
+vi.mock("@/lib/agents/statementQa", () => ({ answerFinanceStatementQuestion: vi.fn(async () => null) }));
 vi.mock("@/models/finance/JournalEntry", () => ({ default: { find: mockJeFind } }));
 vi.mock("@/models/finance/Invoice", () => ({ default: { find: mockInvoiceFind } }));
 vi.mock("@/lib/accounting/reports", () => ({

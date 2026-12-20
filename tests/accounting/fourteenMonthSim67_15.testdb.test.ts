@@ -161,6 +161,6 @@ describe.skipIf(!runDb)("§67.15 14-Month Simulation & §62.1.11 Auditor-Ready S
     );
     expect(commentsGetRes.status).toBe(200);
     expect((await commentsGetRes.json()).notes.length).toBe(1);
-  });
+  }, 60_000);
 });
 

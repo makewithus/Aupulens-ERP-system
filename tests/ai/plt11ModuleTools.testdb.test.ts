@@ -33,7 +33,7 @@ const runDb = process.env.QA_RUN_DB_TESTS === "1";
 const T = "t-plt11";
 const USER = new mongoose.Types.ObjectId();
 const scope = (role: string) => ({ tenantId: T, userId: String(USER), role });
-const MODELS: mongoose.Model<any>[] = [AiEmbedding, AgentRun, SaleOrder, PurchaseOrder, Invoice, SalesInvoice as any, Customer, Party, PartyRole, Product, Employee, Project, AdminTask];
+const MODELS: mongoose.Model<any>[] = [AiEmbedding, SaleOrder, PurchaseOrder, Invoice, SalesInvoice as any, Customer, Party, PartyRole, Product, Employee, Project, AdminTask];
 
 const embedCalls: string[] = [];
 const fake: LlmProvider = {
@@ -48,8 +48,8 @@ const fake: LlmProvider = {
   },
 };
 
-// CrmAuditLog is append-only through the model, so the disposable DB is cleaned through its raw collection.
-const clean = () => Promise.all([...MODELS.map((m) => m.deleteMany({ tenantId: T })), CrmAuditLog.collection.deleteMany({ tenantId: T }), Organization.deleteMany({ subdomain: T })]);
+// CrmAuditLog and AgentRun are append-only through their models, so the disposable DB is cleaned through raw collections.
+const clean = () => Promise.all([...MODELS.map((m) => m.deleteMany({ tenantId: T })), AgentRun.collection.deleteMany({ tenantId: T }), CrmAuditLog.collection.deleteMany({ tenantId: T }), Organization.deleteMany({ subdomain: T })]);
 const event = (eventKey: string, payload: Record<string, unknown>) => ({ id: "e", tenantId: T, eventKey, idempotencyKey: "k", payload, createdAt: new Date() });
 async function deliver(eventKey: string, payload: Record<string, unknown>) {
   const session = await mongoose.startSession();

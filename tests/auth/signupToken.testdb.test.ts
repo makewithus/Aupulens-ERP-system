@@ -14,6 +14,7 @@ import { createSignupToken, hashSignupToken } from "@/lib/auth/signupToken";
 
 const captured = vi.hoisted(() => ({ cfg: null as any }));
 vi.mock("next-auth", () => ({
+  CredentialsSignin: class CredentialsSignin extends Error { code = "credentials"; },
   default: (cfg: any) => {
     captured.cfg = cfg;
     return { handlers: {}, signIn: vi.fn(), signOut: vi.fn(), auth: vi.fn() };

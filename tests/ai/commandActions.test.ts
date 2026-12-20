@@ -45,6 +45,7 @@ vi.mock("@/models/sales/Customer", () => ({ default: { find: h.customerFind, fin
 vi.mock("@/models/hr/Employee", () => ({ default: { create: h.employeeCreate, countDocuments: h.employeeCount } }));
 vi.mock("@/models/finance/Account", () => ({ default: { find: h.accountFind, findOne: h.accountFindOne, create: h.accountCreate, countDocuments: h.accountCount, deleteOne: h.accountDelete } }));
 vi.mock("@/models/finance/JournalEntry", () => ({ default: { create: h.jeCreate, exists: h.jeExists } }));
+vi.mock("@/lib/accounting/posting", () => ({ createJournalEntry: h.jeCreate }));
 vi.mock("@/lib/sales/invoiceNumbering", () => ({ generateInvoiceNumber: h.genInvoiceNumber }));
 vi.mock("@/models/sales/SalesInvoice", () => ({
   SalesInvoice: class {
@@ -240,11 +241,15 @@ describe("create_journal_entry", () => {
     expect(h.jeCreate).not.toHaveBeenCalled();
 
     await COMMAND_ACTIONS.create_journal_entry.execute({ narration: "Rent paid", lines: twoLines }, T, U);
-    expect(h.jeCreate).toHaveBeenCalledWith(expect.objectContaining({
-      tenantId: T,
-      status: "draft",
-      totals: expect.objectContaining({ amountTotal: 5000 }),
-    }));
+    expect(h.jeCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tenantId: T,
+        status: "draft",
+        totals: expect.objectContaining({ amountTotal: 5000 }),
+      }),
+      null,
+      { strictDraft: true },
+    );
   });
 });
 

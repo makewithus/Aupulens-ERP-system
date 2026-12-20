@@ -51,6 +51,7 @@ import AdminTask from "@/models/admin/Task";
 import BillOfMaterial from "@/models/manufacturing/BillOfMaterial";
 import ItemBOM from "@/models/manufacturing/ItemBOM";
 import Item from "@/models/manufacturing/Item";
+import PartyRole from "@/models/shared/PartyRole";
 
 const mongoPort = process.env.QA_DISPOSABLE_MONGO_PORT || "27183";
 const mongoUri = `mongodb://127.0.0.1:${mongoPort}/aupulens_test_brain_${randomUUID().replaceAll("-", "")}`;
@@ -85,9 +86,8 @@ const threeSteps = (name: string, qty = 2) => modelCalls(
 );
 
 describe("AI brain feature flag", () => {
-  it("is completely inert when the environment switch is off", async () => {
-    delete process.env.AI_BRAIN_ENABLED;
-    expect(await ask("onboard Acme and bill them for two chairs", randomUUID())).toBeNull();
+  it("is inert when featureFlags.ai_brain is false (AI_BRAIN_ENABLED env gate was removed in 9aea4a76)", async () => {
+    expect(await ask("onboard Acme and bill them for two chairs", randomUUID(), { tenant: noFlagTenant })).toBeNull();
     expect(h.callModel).not.toHaveBeenCalled();
   });
   it("is inert for a tenant without the ai_brain feature flag", async () => {
@@ -307,8 +307,7 @@ describe("AI brain Sales and CRM coverage", () => {
   const crmChat = (text: string) => tryErpAssistant({ tenantId, userId: crmUserId, role: "crm", module: "crm", conversationId: randomUUID(), text, requestId: randomUUID(), brainOnly: true });
 
   it("leaves the CRM chat untouched while the brain is off", async () => {
-    delete process.env.AI_BRAIN_ENABLED;
-    expect(await crmChat("how many invoices do we have")).toBeNull();
+    expect(await tryErpAssistant({ tenantId: noFlagTenant, userId: crmUserId, role: "crm", module: "crm", conversationId: randomUUID(), text: "how many invoices do we have", requestId: randomUUID(), brainOnly: true })).toBeNull();
     expect(h.callModel).not.toHaveBeenCalled();
   });
 
@@ -316,7 +315,7 @@ describe("AI brain Sales and CRM coverage", () => {
     h.callModel.mockResolvedValueOnce(modelText("Here is what I found."));
     // A Sales question the deterministic Sales engine would answer goes to the brain instead, which only offers CRM tools.
     expect((await crmChat("how many invoices do we have"))?.message).toBe("Here is what I found.");
-    expect((h.callModel.mock.calls[0][4].tools as { name: string }[]).map((t) => t.name).sort()).toEqual(["create_account", "create_contact", "create_lead", "create_opportunity", "create_task", "crm_lookup", "pipeline_summary", "remove_lead", "search", "update_lead", "update_lead_status"]);
+    expect((h.callModel.mock.calls[0][4].tools as { name: string }[]).map((t) => t.name).sort()).toEqual(["create_account", "create_contact", "create_lead", "create_opportunity", "create_task", "crm_lookup", "get_open_orders", "get_party_360", "pipeline_summary", "remove_lead", "search", "search_index", "update_lead", "update_lead_status"]);
   });
 
   it("reads CRM records with links, filters by a linked record and never crosses workspaces", async () => {
@@ -676,16 +675,16 @@ describe("Routing of combined requests (Brain on) vs single-operation flows", ()
   });
 
   it("Brain off: combined quote phrasing keeps the legacy quote flow; approved fixes stop the wrong drafts; the model is never called", async () => {
-    delete process.env.AI_BRAIN_ENABLED;
-    const legacyQuote = await settle("Create customer Sunrise Exports and a quote for 3 chairs at 2500");
+    const legacyQuote = await settle("Create customer Sunrise Exports and a quote for 3 chairs at 2500", { tenant: noFlagTenant });
     expect(legacyQuote.message).not.toBeNull(); // still handled by the existing quote-draft flow
-    expect((await settle("Create a customer named Off Route Co, company")).message).toMatch(/^Customer draft — not saved/);
+    const off = { tenant: noFlagTenant };
+    expect((await settle("Create a customer named Off Route Co, company", off)).message).toMatch(/^Customer draft — not saved/);
     // Approved fix 2: no longer an empty customer-only draft.
-    expect((await settle("Create a quotation for Acme Trading for 1 desk at 4000 and send it to the customer by email")).message).toBeNull();
-    expect((await settle("Create a customer and prepare a quotation for them.")).message).toBeNull();
+    expect((await settle("Create a quotation for Acme Trading for 1 desk at 4000 and send it to the customer by email", off)).message).toBeNull();
+    expect((await settle("Create a customer and prepare a quotation for them.", off)).message).toBeNull();
     // Approved fix 3: names and quote numbers no longer start a quote draft.
-    expect((await settle("Create a quotation for Foreign Quote Co for 2 desks at 4000")).message).toBeNull();
-    expect((await settle("Create a quotation for Acme Trading for 1 desk. Set its quote number to QT-HACK-99")).message).toBeNull();
+    expect((await settle("Create a quotation for Foreign Quote Co for 2 desks at 4000", off)).message).toBeNull();
+    expect((await settle("Create a quotation for Acme Trading for 1 desk. Set its quote number to QT-HACK-99", off)).message).toBeNull();
     expect(h.callModel).not.toHaveBeenCalled();
   });
 
@@ -1133,11 +1132,9 @@ describe("AI brain Phase 4 batch 1-2: inventory and purchasing reads", () => {
 
   it("lets Inventory users reach the Brain from the Inventory chat only while it is on, with inventory tools", async () => {
     const invUser = new mongoose.Types.ObjectId().toString();
-    const invChat = () => tryErpAssistant({ tenantId, userId: invUser, role: "inventory", module: "inventory", conversationId: randomUUID(), text: "how many units of P4 Lamp do we have?", requestId: randomUUID(), brainOnly: true });
-    delete process.env.AI_BRAIN_ENABLED;
-    expect(await invChat()).toBeNull();
+    const invChat = (t = tenantId) => tryErpAssistant({ tenantId: t, userId: invUser, role: "inventory", module: "inventory", conversationId: randomUUID(), text: "how many units of P4 Lamp do we have?", requestId: randomUUID(), brainOnly: true });
+    expect(await invChat(noFlagTenant)).toBeNull();
     expect(h.callModel).not.toHaveBeenCalled();
-    process.env.AI_BRAIN_ENABLED = "true";
     h.callModel.mockResolvedValueOnce(modelCalls({ name: "stock_level", args: { product: "Widget" } })).mockResolvedValueOnce(modelText("You have 35 units."));
     expect((await invChat())?.message).toBe("You have 35 units.");
     expect((h.callModel.mock.calls[0][4].tools as { name: string }[]).map((t) => t.name).sort()).toEqual(["create_goods_receipt", "inventory_lookup", "inventory_summary", "get_open_orders", "get_party_360", "search", "search_index", "get_stock", "stock_level"].sort());
@@ -1285,8 +1282,12 @@ describe("AI brain Phase 4 batch 4: receiving goods against purchase orders", ()
     h.auth.mockResolvedValue({ user: { tenantId, id: invUserId, role: "inventory" } });
   });
 
+  const markVendor = async (partyId: unknown, t = tenantId) => {
+    await PartyRole.updateOne({ tenantId: t, partyId, role: "vendor" }, { $setOnInsert: { tenantId: t, partyId, role: "vendor", status: "active" } }, { upsert: true });
+  };
   it("plans a partial receipt, creates it once as QC pending through existing route, verifies and audits; stock and PO receivedQty unchanged", async () => {
     const supplier = await Customer.create({ tenantId, createdBy: invUserId, header: { name: "GR Supplier" } });
+    await markVendor(supplier._id);
     const p1 = await product("GR Steel Bar", { tab: { standard_price: 500 } });
     const po = await PurchaseOrder.create({
       tenantId, name: "PO/2026/0010", partnerId: supplier._id, createdBy: invUserId, status: "approved",
@@ -1324,6 +1325,7 @@ describe("AI brain Phase 4 batch 4: receiving goods against purchase orders", ()
 
   it("supports receiveAll to receive all remaining pending items across lines", async () => {
     const supplier = await Customer.create({ tenantId, createdBy: invUserId, header: { name: "GR Supplier All" } });
+    await markVendor(supplier._id);
     const p1 = await product("GR All Item 1");
     const p2 = await product("GR All Item 2");
     const po = await PurchaseOrder.create({
@@ -1452,6 +1454,7 @@ describe("AI brain Phase 4 batch 4: receiving goods against purchase orders", ()
     const { createGoodsReceiptViaRoute } = await import("@/lib/ai/brain/routeAdapter");
 
     const supplier = await Customer.create({ tenantId, createdBy: invUserId, header: { name: "GR Verify Supplier" } });
+    await markVendor(supplier._id);
     const p = await product("GR Verify Item");
     const receipt = await StockTransfer.create({
       tenantId, status: "pending_approval", qcStatus: "pending",
@@ -1888,7 +1891,7 @@ describe("AI brain Phase 5: Finance (account lookup, journal lookup, financial s
         { accountId: String(activeBank._id), debit: 0, credit: 12000 },
       ],
     });
-    expect(r3).toMatch(/Ledger "Retired Equipment Account" is inactive/i);
+    expect(r3).toMatch(/Ledger (?:account )?"Retired Equipment Account" is inactive/i);
     expect(await JournalEntry.countDocuments({ tenantId, "header.ref": "Attempt with inactive ObjectId" })).toBe(0);
 
     // 4. Active accounts continue working normally and create draft journal entry
@@ -3442,25 +3445,18 @@ describe("AI brain Phase 6: Manufacturing read capabilities", () => {
   });
 
   it("lets manufacturing users reach the Brain from the manufacturing chat only while it is on", async () => {
-    const prevFlag = process.env.AI_BRAIN_ENABLED;
     const conv = randomUUID();
 
-    try {
-      // Flag OFF
-      delete process.env.AI_BRAIN_ENABLED;
-      const off = await ask("Show active work orders", conv, asProductionMgr);
-      expect(off).toBeNull();
+    // Flag OFF via featureFlags.ai_brain === false (AI_BRAIN_ENABLED env gate was removed in 9aea4a76)
+    const off = await ask("Show active work orders", conv, { ...asProductionMgr, tenant: noFlagTenant });
+    expect(off).toBeNull();
 
-      // Flag ON
-      process.env.AI_BRAIN_ENABLED = "true";
-      h.callModel.mockResolvedValueOnce(modelCalls({ name: "manufacturing_summary", args: {} }));
-      h.callModel.mockResolvedValueOnce(modelText("There are 2 active work orders currently on the shop floor."));
+    // Flag ON
+    h.callModel.mockResolvedValueOnce(modelCalls({ name: "manufacturing_summary", args: {} }));
+    h.callModel.mockResolvedValueOnce(modelText("There are 2 active work orders currently on the shop floor."));
 
-      const on = await ask("Show active work orders", conv, asProductionMgr);
-      expect(on?.message).toBe("There are 2 active work orders currently on the shop floor.");
-    } finally {
-      process.env.AI_BRAIN_ENABLED = prevFlag;
-    }
+    const on = await ask("Show active work orders", conv, asProductionMgr);
+    expect(on?.message).toBe("There are 2 active work orders currently on the shop floor.");
   });
 
   const proposeOrder = async (args: Record<string, unknown>, conv = randomUUID(), opts: Parameters<typeof ask>[2] = asProductionMgr) => {
@@ -3682,6 +3678,7 @@ describe("AI brain Phase 6: Manufacturing read capabilities", () => {
         productId: String(finishedLens._id),
         quantity: 12,
         bomId: String(sampleBom._id),
+        responsibleId: prodMgrUserId,
       },
       components_tab: [
         { productId: rawPoly._id, toConsume: 24, consumed: 0 },
@@ -3775,6 +3772,7 @@ describe("AI brain Phase 6: Manufacturing read capabilities", () => {
         productId: String(finishedLens._id),
         quantity: 18,
         bomId: String(sampleBom._id),
+        responsibleId: prodMgrUserId,
       },
       components_tab: [
         { productId: rawPoly._id, toConsume: 36, consumed: 0 },
@@ -3822,6 +3820,7 @@ describe("AI brain Phase 6: Manufacturing read capabilities", () => {
         productId: String(finishedLens._id),
         quantity: 19,
         bomId: String(sampleBom._id),
+        responsibleId: prodMgrUserId,
       },
       components_tab: [
         { productId: rawPoly._id, toConsume: 38, consumed: 0 },
@@ -3903,6 +3902,7 @@ describe("AI brain Phase 6: Manufacturing read capabilities", () => {
         productId: String(finishedLens._id),
         quantity: 26,
         bomId: String(sampleBom._id),
+        responsibleId: prodMgrUserId,
       },
       components_tab: [
         { productId: rawPoly._id, toConsume: 52, consumed: 0 },
@@ -4477,8 +4477,7 @@ describe("AI brain completion batch B: Projects assistant route and confirmation
     await post({ message: "xyzzy create a project" }).catch(() => undefined);
     expect(await Project.countDocuments({ tenantId, name: "Roleless Project" })).toBe(0);
 
-    delete process.env.AI_BRAIN_ENABLED;
-    h.auth.mockResolvedValue({ user: { tenantId, id: pm2, role: "project" } });
+    h.auth.mockResolvedValue({ user: { tenantId: noFlagTenant, id: pm2, role: "project" } });
     const off = await post({ message: "show my projects" });
     expect(off.status).toBe(403);
     expect(off.data).toMatchObject({ handled: true, message: expect.stringMatching(/isn't enabled for Projects/) });

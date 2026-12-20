@@ -64,6 +64,7 @@ describe("Inventory Orders route (Issue #5)", () => {
   });
 
   it("creates an order successfully when all required fields (price, totals, expectedDeliveryDate) are present", async () => {
+    await Organization.create({ name: "Orders T1", subdomain: "route-t1", ownerUserId: new mongoose.Types.ObjectId(), tier: "enterprise", subscriptionStatus: "active" });
     vi.mocked(auth).mockResolvedValue(inventorySession("route-t1") as any);
     const res = await POST(makeRequest(URL, { method: "POST", body: JSON.stringify(validBody()) }));
     expect(res.status).toBe(201);
@@ -74,6 +75,7 @@ describe("Inventory Orders route (Issue #5)", () => {
   });
 
   it("auto-generates an order number when none is provided", async () => {
+    await Organization.create({ name: "Orders T2", subdomain: "route-t2", ownerUserId: new mongoose.Types.ObjectId(), tier: "enterprise", subscriptionStatus: "active" });
     vi.mocked(auth).mockResolvedValue(inventorySession("route-t2") as any);
     const res = await POST(makeRequest(URL, { method: "POST", body: JSON.stringify(validBody()) }));
     const body = await res.json();
@@ -92,6 +94,7 @@ describe("Inventory Orders route (Issue #5)", () => {
   // atomically consume the counter, so consecutive creates (even when each
   // one's body carries the same stale preview value) get distinct numbers.
   it("ignores a client-supplied orderNumber and atomically assigns distinct numbers to consecutive orders", async () => {
+    await Organization.create({ name: "Orders T2b", subdomain: "route-t2b", ownerUserId: new mongoose.Types.ObjectId(), tier: "enterprise", subscriptionStatus: "active" });
     vi.mocked(auth).mockResolvedValue(inventorySession("route-t2b") as any);
     const staleBody = { ...validBody(), orderNumber: "ORD-0001" };
     const res1 = await POST(makeRequest(URL, { method: "POST", body: JSON.stringify(staleBody) }));
@@ -109,6 +112,7 @@ describe("Inventory Orders route (Issue #5)", () => {
   // — a fresh counter starting at 1 must skip past any number that's
   // already in use rather than colliding with it.
   it("skips past an order number that already exists from before the counter existed", async () => {
+    await Organization.create({ name: "Orders T2c", subdomain: "route-t2c", ownerUserId: new mongoose.Types.ObjectId(), tier: "enterprise", subscriptionStatus: "active" });
     vi.mocked(auth).mockResolvedValue(inventorySession("route-t2c") as any);
     await InventoryOrder.create({
       ...validBody(),
@@ -123,6 +127,7 @@ describe("Inventory Orders route (Issue #5)", () => {
   });
 
   it("returns a clear 400 (not a bare 500) with the real validation message when required fields are missing", async () => {
+    await Organization.create({ name: "Orders T3", subdomain: "route-t3", ownerUserId: new mongoose.Types.ObjectId(), tier: "enterprise", subscriptionStatus: "active" });
     vi.mocked(auth).mockResolvedValue(inventorySession("route-t3") as any);
     const { expectedDeliveryDate, totalAmount, ...incomplete } = validBody();
     const res = await POST(

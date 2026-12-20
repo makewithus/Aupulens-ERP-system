@@ -38,6 +38,7 @@ import { AI_ACTION_STATUS as A } from "@/lib/constants/statuses";
 import User from "@/models/auth/User";
 import Organization from "@/models/admin/Organization";
 import CrmAuditLog from "@/models/crm/CrmAuditLog";
+import PartyRole from "@/models/shared/PartyRole";
 
 import { confirmPlan } from "@/lib/ai/brain/executor";
 import { WRITE_TOOLS } from "@/lib/ai/brain/catalogue";
@@ -371,6 +372,11 @@ describe.skipIf(!run)("Batch 7: AI Brain Cross-Module Database Integration Regre
         header: { name: "Approved Supplier Corp", displayName: "Approved Supplier Corp", is_company: true },
         createdBy: new mongoose.Types.ObjectId(USER_ID),
       });
+      await PartyRole.updateOne(
+        { tenantId: T_MAIN, partyId: supplier._id, role: "vendor" },
+        { $setOnInsert: { tenantId: T_MAIN, partyId: supplier._id, role: "vendor", status: "active" } },
+        { upsert: true },
+      );
       const product = await Product.create({
         tenantId: T_MAIN,
         header: { name: "Industrial Copper Wire" },

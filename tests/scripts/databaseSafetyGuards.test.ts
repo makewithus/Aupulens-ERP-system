@@ -21,7 +21,7 @@ describe("test database guard (tests/setup/mongoSafety.ts)", () => {
   ])("refuses %s", (_label, uri) => expect(() => assertSafeTestMongoUri(uri)).toThrow(/Refusing database connection/));
 
   it("is active on mongoose.connect for every test file, before any connection is attempted", () => {
-    expect(() => mongoose.connect("mongodb+srv://user:pw@cluster0.example.mongodb.net/production")).toThrow(/Refusing database connection/);
+    expect(() => mongoose.connect("mongodb+srv://user:pw@cluster0.example.mongodb.net/production")).toThrow(/QA harness refuses a non-local or non-test database|Refusing database connection/);
     expect(mongoose.connection.readyState).toBe(0);
   });
 });

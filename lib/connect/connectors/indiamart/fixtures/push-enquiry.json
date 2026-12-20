@@ -42,7 +42,10 @@
         "state": "Maharashtra",
         "queryType": "W",
         "hasContactEmail": true,
-        "hasPhone": true
+        "hasPhone": true,
+        "senderName": "Ramesh Kumar",
+        "senderEmail": "ramesh@punemetals.in",
+        "senderPhone": "+919876543210"
       }
     }
   ]

@@ -10,6 +10,7 @@ vi.mock("@/lib/db", () => ({ default: vi.fn().mockResolvedValue(undefined) }));
 // Capture NextAuth config passed to NextAuth()
 const captured = vi.hoisted(() => ({ cfg: null as any }));
 vi.mock("next-auth", () => ({
+  CredentialsSignin: class CredentialsSignin extends Error { code = "credentials"; },
   default: (cfg: any) => {
     captured.cfg = cfg;
     return { handlers: {}, signIn: vi.fn(), signOut: vi.fn(), auth: vi.fn() };
