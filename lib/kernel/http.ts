@@ -4,7 +4,23 @@ import { auth } from "@/auth";
 import connectDB from "@/lib/db";
 import "@/lib/dbModels";
 import { requireTenantId } from "@/lib/auth/requireTenantId";
+import { isKernelModuleEnabled, isOptionalModuleEnabled } from "@/lib/platform/featureFlags";
 import { KernelError, type KernelActor } from "./types";
+
+/** Returns a 403 MODULE_DISABLED response when a Stage 7 module docType's tenant flag is off. */
+export async function checkDocTypeModuleEnabled(tenantId: string, docType: string): Promise<NextResponse | null> {
+  if (docType === "inventory.transfer" && !(await isKernelModuleEnabled(tenantId, "inventory"))) {
+    return NextResponse.json({ error: "Module inventory is not enabled for this tenant", code: "MODULE_DISABLED" }, { status: 403 });
+  }
+  if (docType.startsWith("logistics.")) {
+    const ok = (await isOptionalModuleEnabled(tenantId, "logistics")) || (await isKernelModuleEnabled(tenantId, "logistics"));
+    if (!ok) return NextResponse.json({ error: "Module logistics is not enabled for this tenant", code: "MODULE_DISABLED" }, { status: 403 });
+  }
+  if (docType.startsWith("projects.") && !(await isKernelModuleEnabled(tenantId, "projects"))) {
+    return NextResponse.json({ error: "Module projects is not enabled for this tenant", code: "MODULE_DISABLED" }, { status: 403 });
+  }
+  return null;
+}
 
 /**
  * PLT-06 (CM03 pp. 8, 34): Shared HTTP helpers for `/api/v2/docs/**` and kernelized legacy routes.

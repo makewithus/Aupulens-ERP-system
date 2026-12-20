@@ -233,7 +233,6 @@ export function registerCoreDocTypes(): void {
       "dimensionId",
       "contractValueMinor",
       "budgetCostMinor",
-      "eacCostMinor",
       "recognitionMethod",
     ],
     immutableStates: [PROJECT_STATUS.COMPLETED, PROJECT_STATUS.CANCELLED],
@@ -1147,25 +1146,27 @@ export function registerCoreDocTypes(): void {
     immutableStates: ["delivered", "cancelled"],
     getDocNumber: (d) => (d.shipmentNumber ? String(d.shipmentNumber) : undefined),
     transitions: {
-      book: { name: "book", label: "Book Carrier", from: ["draft"], to: "booked" },
+      book: { name: "book", label: "Book Carrier", from: ["draft"], to: "booked", roles: ["master-admin", "admin", "manager", "inventory", "warehouse"] },
       dispatch: {
         name: "dispatch",
         label: "Dispatch Shipment",
         from: ["draft", "booked"],
         to: "in_transit",
+        roles: ["master-admin", "admin", "manager", "inventory", "warehouse"],
         effects: async (ctx) => ({ dispatchedAt: ctx.payload?.at ? new Date(String(ctx.payload.at)) : new Date() }),
       },
-      hold_customs: { name: "hold_customs", label: "Hold at Customs", from: ["in_transit"], to: "customs_hold" },
-      clear_customs: { name: "clear_customs", label: "Clear Customs", from: ["customs_hold", "in_transit"], to: "cleared" },
-      out_for_delivery: { name: "out_for_delivery", label: "Out for Delivery", from: ["in_transit", "cleared"], to: "out_for_delivery" },
+      hold_customs: { name: "hold_customs", label: "Hold at Customs", from: ["in_transit"], to: "customs_hold", roles: ["master-admin", "admin", "manager", "inventory", "warehouse"] },
+      clear_customs: { name: "clear_customs", label: "Clear Customs", from: ["customs_hold", "in_transit"], to: "cleared", roles: ["master-admin", "admin", "manager", "inventory", "warehouse"] },
+      out_for_delivery: { name: "out_for_delivery", label: "Out for Delivery", from: ["in_transit", "cleared"], to: "out_for_delivery", roles: ["master-admin", "admin", "manager", "inventory", "warehouse"] },
       deliver: {
         name: "deliver",
         label: "Mark Delivered",
         from: ["in_transit", "cleared", "out_for_delivery"],
         to: "delivered",
+        roles: ["master-admin", "admin", "manager", "inventory", "warehouse"],
         effects: async (ctx) => ({ deliveredAt: ctx.payload?.at ? new Date(String(ctx.payload.at)) : new Date() }),
       },
-      cancel: { name: "cancel", label: "Cancel Shipment", from: ["draft", "booked"], to: "cancelled" },
+      cancel: { name: "cancel", label: "Cancel Shipment", from: ["draft", "booked"], to: "cancelled", roles: ["master-admin", "admin", "manager", "inventory"] },
     },
   });
 
@@ -1180,10 +1181,30 @@ export function registerCoreDocTypes(): void {
     immutableStates: ["cleared", "rejected"],
     getDocNumber: (d) => (d.entryNumber ? String(d.entryNumber) : undefined),
     transitions: {
-      assess: { name: "assess", label: "Assess Customs Duty", from: ["draft"], to: "assessed", effects: async () => ({ assessedAt: new Date() }) },
-      pay: { name: "pay", label: "Pay Duty Challan", from: ["assessed"], to: "paid", effects: async () => ({ paidAt: new Date() }) },
-      clear: { name: "clear", label: "Out of Charge / Clear", from: ["paid"], to: "cleared", effects: async () => ({ clearedAt: new Date() }) },
-      reject: { name: "reject", label: "Reject Declaration", from: ["draft", "assessed"], to: "rejected", requireReason: true },
+      assess: {
+        name: "assess",
+        label: "Assess Customs Duty",
+        from: ["draft"],
+        to: "assessed",
+        roles: ["master-admin", "admin", "manager", "finance", "accountant", "inventory"],
+        guard: () => {
+          throw new KernelError("GUARD_FAILED", "Use POST /api/v2/logistics/customs/:id/assess so duty posts to the ledger atomically.", { subCode: "USE_POSTING_API" });
+        },
+        effects: async () => ({ assessedAt: new Date() }),
+      },
+      pay: {
+        name: "pay",
+        label: "Pay Duty Challan",
+        from: ["assessed"],
+        to: "paid",
+        roles: ["master-admin", "admin", "manager", "finance", "accountant"],
+        guard: () => {
+          throw new KernelError("GUARD_FAILED", "Use POST /api/v2/logistics/customs/:id/assess with action \"pay\" so the payment posts atomically.", { subCode: "USE_POSTING_API" });
+        },
+        effects: async () => ({ paidAt: new Date() }),
+      },
+      clear: { name: "clear", label: "Out of Charge / Clear", from: ["paid"], to: "cleared", roles: ["master-admin", "admin", "manager", "inventory", "accountant"], effects: async () => ({ clearedAt: new Date() }) },
+      reject: { name: "reject", label: "Reject Declaration", from: ["draft", "assessed"], to: "rejected", roles: ["master-admin", "admin", "manager", "accountant"], requireReason: true },
     },
   });
 
@@ -1198,11 +1219,11 @@ export function registerCoreDocTypes(): void {
     immutableStates: ["done", "cancelled"],
     getDocNumber: (d) => (d.title ? String(d.title) : undefined),
     transitions: {
-      start: { name: "start", label: "Start Task", from: ["todo", "blocked"], to: "in_progress" },
-      submit_review: { name: "submit_review", label: "Send to Review", from: ["in_progress"], to: "review" },
-      block: { name: "block", label: "Mark Blocked", from: ["todo", "in_progress"], to: "blocked" },
-      complete: { name: "complete", label: "Complete Task", from: ["todo", "in_progress", "review"], to: "done", effects: async () => ({ percentDone: 100, actualEnd: new Date() }) },
-      cancel: { name: "cancel", label: "Cancel Task", from: ["todo", "in_progress", "blocked"], to: "cancelled" },
+      start: { name: "start", label: "Start Task", from: ["todo", "blocked"], to: "in_progress", roles: ["master-admin", "admin", "manager", "project", "employee"] },
+      submit_review: { name: "submit_review", label: "Send to Review", from: ["in_progress"], to: "review", roles: ["master-admin", "admin", "manager", "project", "employee"] },
+      block: { name: "block", label: "Mark Blocked", from: ["todo", "in_progress"], to: "blocked", roles: ["master-admin", "admin", "manager", "project", "employee"] },
+      complete: { name: "complete", label: "Complete Task", from: ["todo", "in_progress", "review"], to: "done", roles: ["master-admin", "admin", "manager", "project"], effects: async () => ({ percentDone: 100, actualEnd: new Date() }) },
+      cancel: { name: "cancel", label: "Cancel Task", from: ["todo", "in_progress", "blocked"], to: "cancelled", roles: ["master-admin", "admin", "manager", "project"] },
     },
   });
 
@@ -1213,14 +1234,23 @@ export function registerCoreDocTypes(): void {
     statusField: "state",
     initialState: "planned",
     states: PROJECT_MILESTONE_STATES,
-    editableFields: ["title", "sequence", "percentWeight", "amountMinor", "taxRate", "dueDate", "salesInvoiceId"],
+    editableFields: ["title", "sequence", "percentWeight", "amountMinor", "taxRate", "dueDate"],
     immutableStates: ["paid"],
     getDocNumber: (d) => (d.title ? String(d.title) : undefined),
     transitions: {
-      mark_due: { name: "mark_due", label: "Mark Due", from: ["planned"], to: "due" },
-      accept: { name: "accept", label: "Accept Milestone", from: ["planned", "due"], to: "accepted", effects: async (ctx) => ({ acceptedAt: new Date(), acceptedBy: ctx.actor.id }) },
-      bill: { name: "bill", label: "Bill Milestone", from: ["accepted"], to: "billed" },
-      mark_paid: { name: "mark_paid", label: "Mark Paid", from: ["billed"], to: "paid" },
+      mark_due: { name: "mark_due", label: "Mark Due", from: ["planned"], to: "due", roles: ["master-admin", "admin", "manager", "finance", "accountant", "project"] },
+      accept: { name: "accept", label: "Accept Milestone", from: ["planned", "due"], to: "accepted", roles: ["master-admin", "admin", "manager", "finance", "accountant"], effects: async (ctx) => ({ acceptedAt: new Date(), acceptedBy: ctx.actor.id }) },
+      bill: {
+        name: "bill",
+        label: "Bill Milestone",
+        from: ["accepted"],
+        to: "billed",
+        roles: ["master-admin", "admin", "manager", "finance", "accountant"],
+        guard: () => {
+          throw new KernelError("GUARD_FAILED", "Use POST /api/v2/projects/milestones/:id/bill so the invoice and ledger post atomically.", { subCode: "USE_POSTING_API" });
+        },
+      },
+      mark_paid: { name: "mark_paid", label: "Mark Paid", from: ["billed"], to: "paid", roles: ["master-admin", "admin", "manager", "finance", "accountant"] },
     },
   });
 
@@ -1231,14 +1261,33 @@ export function registerCoreDocTypes(): void {
     statusField: "state",
     initialState: "draft",
     states: TIMESHEET_STATES,
-    editableFields: ["taskId", "entries", "totalHours", "billableHours", "costRateMinor", "totalCostMinor"],
+    editableFields: ["taskId", "entries", "totalHours", "billableHours"],
     immutableStates: ["posted"],
     getDocNumber: (d) => (d.timesheetNumber ? String(d.timesheetNumber) : undefined),
     transitions: {
-      submit: { name: "submit", label: "Submit Timesheet", from: ["draft"], to: "submitted" },
-      approve: { name: "approve", label: "Approve Timesheet", from: ["draft", "submitted"], to: "approved", effects: async (ctx) => ({ approvedAt: new Date(), approvedBy: ctx.actor.id }) },
-      post: { name: "post", label: "Post Cost to Project", from: ["approved"], to: "posted" },
-      reject: { name: "reject", label: "Reject Timesheet", from: ["submitted"], to: "rejected", requireReason: true },
+      submit: { name: "submit", label: "Submit Timesheet", from: ["draft"], to: "submitted", roles: ["master-admin", "admin", "manager", "project", "employee"] },
+      approve: {
+        name: "approve",
+        label: "Approve Timesheet",
+        from: ["submitted"],
+        to: "approved",
+        roles: ["master-admin", "admin", "manager", "accountant"],
+        guard: () => {
+          throw new KernelError("GUARD_FAILED", "Use POST /api/v2/projects/timesheets/:id/approve so approval, SoD, and ledger posting run atomically.", { subCode: "USE_POSTING_API" });
+        },
+        effects: async (ctx) => ({ approvedAt: new Date(), approvedBy: ctx.actor.id }),
+      },
+      post: {
+        name: "post",
+        label: "Post Cost to Project",
+        from: ["approved"],
+        to: "posted",
+        roles: ["master-admin", "admin", "manager", "accountant"],
+        guard: () => {
+          throw new KernelError("GUARD_FAILED", "Use POST /api/v2/projects/timesheets/:id/approve so labour cost posts atomically.", { subCode: "USE_POSTING_API" });
+        },
+      },
+      reject: { name: "reject", label: "Reject Timesheet", from: ["submitted"], to: "rejected", roles: ["master-admin", "admin", "manager", "accountant"], requireReason: true },
     },
   });
 }

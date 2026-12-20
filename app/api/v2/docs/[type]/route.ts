@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createDocument, getDocType } from "@/lib/kernel";
-import { kernelErrorResponse, readIdempotencyKey, requireKernelSession } from "@/lib/kernel/http";
-import { isKernelModuleEnabled } from "@/lib/platform/featureFlags";
+import { checkDocTypeModuleEnabled, kernelErrorResponse, readIdempotencyKey, requireKernelSession } from "@/lib/kernel/http";
 
 /**
  * PLT-06: GET /api/v2/docs/:type (tenant-scoped list) & POST /api/v2/docs/:type (kernel create).
@@ -51,12 +50,8 @@ export async function POST(
     const ctx = await requireKernelSession();
     if (ctx.error) return ctx.error;
 
-    if (type === "inventory.transfer" && !(await isKernelModuleEnabled(ctx.tenantId, "inventory"))) {
-      return NextResponse.json(
-        { error: "Module inventory is not enabled for this tenant", code: "MODULE_DISABLED" },
-        { status: 403 },
-      );
-    }
+    const modErr = await checkDocTypeModuleEnabled(ctx.tenantId, type);
+    if (modErr) return modErr;
 
     const body = await req.json();
     if (!body || typeof body !== "object" || Array.isArray(body)) {
