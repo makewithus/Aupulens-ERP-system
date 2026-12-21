@@ -49,6 +49,16 @@ import { StatCard as FinanceStatCard } from "@/components/finance/StatCard";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { Logo } from "@/components/Logo";
 import { cn } from "@/lib/utils";
+// ERP patterns (added): workflow, transactions and extra primitives
+import { Check, Copy, Download, Paperclip, Printer, Trash2 } from "lucide-react";
+import { TableFooter } from "@/components/ui/table";
+import { Tooltip as UiTooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
+import { Progress } from "@/components/ui/progress";
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
+import { voucherTotals } from "@/lib/voucher";
+import { DitherScene } from "@/components/preloader/DitherScene";
+import { SeasonsLoader } from "@/components/preloader/SeasonsLoader";
+import { SCENES, type SceneId } from "@/components/preloader/scenes";
 
 // Chart builds its dataset from the local clock/timezone, so render it client-only to avoid hydration mismatches.
 const AnalyticsExplorerChart = dynamic(
@@ -65,6 +75,9 @@ const TOC = [
   ["forms", "Forms"],
   ["overlays", "Overlays & feedback"],
   ["data", "Data display"],
+  ["workflow", "Workflow & approvals"],
+  ["transactions", "Transactions"],
+  ["primitives", "More primitives"],
   ["charts", "Charts & analytics"],
   ["pie", "Pie chart"],
   ["motion", "Motion · entrance"],
@@ -426,6 +439,21 @@ export default function UiKitPage() {
             </Demo>
           </Section>
 
+          {/* ───────────────────────── Workflow ───────────────────────── */}
+          <Section id="workflow" title="Workflow & approvals" note="Every ERP document moves through states. Show where it is, who touched it, and what the current user can do next.">
+            <WorkflowDemos />
+          </Section>
+
+          {/* ───────────────────────── Transactions ───────────────────────── */}
+          <Section id="transactions" title="Transactions" note="Line-item entry and bulk actions on lists. Amounts are right-aligned Roboto Mono with tabular-nums.">
+            <TransactionDemos />
+          </Section>
+
+          {/* ───────────────────────── More primitives ───────────────────────── */}
+          <Section id="primitives" title="More primitives">
+            <PrimitiveDemos />
+          </Section>
+
           {/* ───────────────────────── Charts ───────────────────────── */}
           <Section id="charts" title="Charts & analytics" note="Stock-chart style explorer with dummy data (3 years of inter-module transactions). Scroll to zoom, drag to pan, use the navigator strip to jump through history.">
             <div>
@@ -457,7 +485,7 @@ export default function UiKitPage() {
           </Section>
 
           {/* ───────────────────────── Preloader ───────────────────────── */}
-          <Section id="preloader" title="Preloader" note="App start splash, shown once while the workspace boots. Fixed dark brand surface (like the brandbook plates): a blurred field of black/grey/white/blue pixels (with sparse purple) sweeps in left to right, the status line names the current step and a 1px bar tracks progress. With reduced motion it renders complete.">
+          <Section id="preloader" title="Preloader" note="App start splash, shown once while the workspace boots. Fixed dark brand surface (like the brandbook plates). Default scene Seasons: the loader footage (tree, swing and lake through winter, summer and autumn) rebuilt in code, every frame of its 133×146 LED dot grid stored as palette-indexed deltas (components/preloader/seasonsData.ts, ~650 KB, loaded with the loader) and drawn at 30 fps through the dot mask measured from the footage; after autumn it dissolves back into winter in soft blobs, so the 16.5s loop has no seam. Also four slow, looping scenes, painted procedurally on canvas (components/preloader/scenes.ts, no video or image files): Hills, Dock yard, Harbour and Factory. Pick one per product area or rotate them. Each frame is drawn at one pixel per 2px cell and every channel is quantised to 4 levels against an 8×8 Bayer pattern (lib/dither.ts), which turns the soft painted gradients into the dithered texture. Runs at 30 fps and pauses with the tab. The status line names the current step and a 1px bar tracks progress. With reduced motion each scene shows a still frame and progress shows complete.">
             <Demo label="Start-up splash" path="pattern (inline) · brand palette, not theme tokens">
               <Preloader />
             </Demo>
@@ -881,46 +909,31 @@ function MotionInteraction() {
 
 // ───────────────────────── Preloader ─────────────────────────
 const BOOT_STEPS = ["Initializing workspace…", "Reading preferences…", "Loading modules: Finance, Sales, CRM…", "Syncing ledgers…", "Connecting bank feeds…", "Ready"];
-const PX_COLS = 30, PX_ROWS = 20; // in the 360×420 portrait box each pixel is a tall ~12×21px rectangle
-const PX_RAMP = ["#0A0A0A", "#161616", "#272727", "#525252", "#757575", "#6CADF5", "#F2F2F2"]; // dark → light
-const SCAN_SPAN = 85; // the scan crosses the box over 0–85% progress; jitter fills the remaining 15%
-// Integer hash (murmur3 fmix) so server and client render identical pixels — Math.random would break hydration.
-const hash = (n: number) => {
-  n = Math.imul(n ^ (n >>> 16), 0x85ebca6b); n = Math.imul(n ^ (n >>> 13), 0xc2b2ae35);
-  return ((n ^ (n >>> 16)) >>> 0) / 2 ** 32;
-};
-const PIXELS = Array.from({ length: PX_COLS * PX_ROWS }, (_, i) => {
-  const x = i % PX_COLS, y = Math.floor(i / PX_COLS), r = hash(i + 1);
-  // A bright diagonal streak (white/blue core fading to grey/black) plus per-pixel noise, with sparse purple.
-  const light = 1 - Math.abs(x / PX_COLS - (y / PX_ROWS) * 0.4 - 0.4) * 2.2 + (r - 0.5) * 0.4;
-  const color = r < 0.06 ? "#A77DFF" : PX_RAMP[Math.min(PX_RAMP.length - 1, Math.max(0, Math.round(light * (PX_RAMP.length - 1))))];
-  return { color, at: scanAt(x, hash(i + 50_000)) };
-});
-const PX_GRID = "absolute inset-0 grid gap-px grid-cols-[repeat(30,minmax(0,1fr))] grid-rows-[repeat(20,minmax(0,1fr))]";
-function scanAt(x: number, jitter: number) { return (x / PX_COLS) * SCAN_SPAN + jitter * (100 - SCAN_SPAN); }
-
 function Preloader() {
   const [p, setP] = useState(0);
+  const [scene, setScene] = useState<SceneId | "seasons">("seasons");
   const reduce = useReducedMotion();
   const shown = reduce ? 100 : p;
   useEffect(() => {
     if (reduce || p >= 100) return;
-    const t = setTimeout(() => setP((v) => Math.min(100, v + 1)), 35);
+    const t = setTimeout(() => setP((v) => Math.min(100, v + 1)), 90); // ~9s boot
     return () => clearTimeout(t);
   }, [p, reduce]);
   const step = BOOT_STEPS[Math.floor((shown / 100) * (BOOT_STEPS.length - 1))];
   return (
     <div className="space-y-3">
-      <Button variant="outline" size="sm" onClick={() => setP(0)}><RotateCcw className="mr-1.5 h-4 w-4" />Replay</Button>
+      <div className="flex flex-wrap items-center gap-2">
+        <Tabs value={scene} onValueChange={(v) => { setScene(v as SceneId | "seasons"); setP(0); }}>
+          <TabsList aria-label="Preloader scene">
+            <TabsTrigger value="seasons" className="font-mono text-[12px]">Seasons</TabsTrigger>
+            {Object.entries(SCENES).map(([id, s]) => <TabsTrigger key={id} value={id} className="font-mono text-[12px]">{s.label}</TabsTrigger>)}
+          </TabsList>
+        </Tabs>
+        <Button variant="outline" size="sm" onClick={() => setP(0)}><RotateCcw className="mr-1.5 h-4 w-4" />Replay</Button>
+      </div>
       <div className="mx-auto max-w-[360px] border border-[#272727] bg-[#0A0A0A]">
         <div className="relative h-[420px] overflow-hidden border-b border-[#272727]" aria-hidden>
-          {/* Pixels reveal left → right, flash white, then settle; scale-110 pushes the blur's soft edges outside the clip */}
-          <div className={cn(PX_GRID, "scale-110")} style={{ filter: "blur(6px)" }}>
-            {PIXELS.map((px, i) => (
-              <div key={i} className="transition-colors duration-300"
-                style={{ background: shown <= px.at ? "#0A0A0A" : shown - px.at < 3 ? "#F2F2F2" : px.color }} />
-            ))}
-          </div>
+          {scene === "seasons" ? <SeasonsLoader /> : <DitherScene scene={scene} />}
         </div>
         <div className="space-y-6 p-6">
           <div className="flex items-end justify-between gap-4">
@@ -940,5 +953,308 @@ function Preloader() {
         </div>
       </div>
     </div>
+  );
+}
+
+// ───────────────────────── Workflow & approvals ─────────────────────────
+const DOC_STEPS = ["Draft", "Submitted", "Approved", "Posted"];
+const ACTIVITY = [
+  { at: "21 Nov · 14:32", who: "Meera P.", what: "approved the invoice", tone: "var(--positive)" },
+  { at: "21 Nov · 11:05", who: "Rahul K.", what: "submitted for approval", tone: "var(--info)" },
+  { at: "20 Nov · 17:48", who: "Aupulens AI", what: "flagged GSTIN mismatch, then auto-corrected", tone: "var(--ai)" },
+  { at: "20 Nov · 17:40", who: "Rahul K.", what: "created the draft", tone: "var(--tertiary-foreground)" },
+];
+
+function WorkflowDemos() {
+  const [step, setStep] = useState(2);
+  return (
+    <>
+      <Demo label="Document status stepper" path="pattern (inline)" note="Click a step to preview states. Completed steps get a check; the current step is marked with aria-current.">
+        <ol className="grid grid-cols-2 border border-border font-mono text-[13px] sm:grid-cols-4">
+          {DOC_STEPS.map((s, i) => (
+            <li key={s} aria-current={i === step ? "step" : undefined} className="border-b border-r border-border last:border-r-0 sm:border-b-0">
+              <button type="button" onClick={() => setStep(i)}
+                className={cn("flex w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-muted", i === step && "bg-muted")}>
+                <span className={cn("flex h-6 w-6 shrink-0 items-center justify-center border text-[11px]",
+                  i < step ? "border-(--positive)/40 text-(--positive)" : i === step ? "border-foreground text-foreground" : "border-border text-muted-foreground")}>
+                  {i < step ? <Check className="h-3.5 w-3.5" /> : i + 1}
+                </span>
+                <span className={i <= step ? "text-foreground" : "text-muted-foreground"}>{s}</span>
+              </button>
+            </li>
+          ))}
+        </ol>
+      </Demo>
+      <div className="grid gap-8 lg:grid-cols-2">
+        <Demo label="Activity / audit timeline" path="pattern (inline)">
+          <ol className="border border-border bg-card px-4 py-2 font-mono text-[13px]">
+            {ACTIVITY.map((a) => (
+              <li key={a.at} className="relative border-l border-border py-3 pl-5">
+                <span className="absolute -left-[4px] top-[18px] h-[7px] w-[7px]" style={{ background: a.tone }} />
+                <p><span className="text-foreground">{a.who}</span> <span className="text-muted-foreground">{a.what}</span></p>
+                <p className="mt-0.5 text-[11px] text-muted-foreground">{a.at}</p>
+              </li>
+            ))}
+          </ol>
+        </Demo>
+        <Demo label="Approval action bar" path="pattern (inline) · sticky to the bottom of record pages">
+          <div className="flex flex-col gap-3 border border-border bg-card px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="font-mono text-[13px]">
+              <p className="text-[11px] uppercase text-(--warning)">Pending your approval</p>
+              <p className="mt-0.5">INV-2026-0142 · <span className="tabular-nums">{inr.format(248500)}</span></p>
+            </div>
+            <div className="flex gap-2">
+              <Button variant="outline" size="sm" onClick={() => toast.error("Invoice rejected", { description: "Sent back to Rahul K. with comments." })}>Reject</Button>
+              <Button size="sm" onClick={() => toast.success("Invoice approved", { description: "Ready to post to the ledger." })}>Approve</Button>
+            </div>
+          </div>
+        </Demo>
+      </div>
+    </>
+  );
+}
+
+// ───────────────────────── Transactions ─────────────────────────
+const ACCOUNTS = ["Cash in hand", "HDFC Current ••4021", "Sales — Domestic", "Output CGST 9%", "Output SGST 9%", "Sundry Debtors"];
+type JvLine = { id: number; account: string; debit: string; credit: string };
+const JV_START: JvLine[] = [
+  { id: 1, account: "Sundry Debtors", debit: "11800", credit: "" },
+  { id: 2, account: "Sales — Domestic", debit: "", credit: "10000" },
+  { id: 3, account: "Output CGST 9%", debit: "", credit: "900" },
+  { id: 4, account: "Output SGST 9%", debit: "", credit: "" },
+];
+const inr2 = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", minimumFractionDigits: 2 });
+
+function JournalVoucher() {
+  const [lines, setLines] = useState(JV_START);
+  const t = voucherTotals(lines);
+  // A line carries either a debit or a credit, never both: typing one clears the other.
+  const set = (id: number, patch: Partial<JvLine>) => setLines((ls) => ls.map((l) => (l.id === id ? { ...l, ...patch } : l)));
+  const add = () => setLines((ls) => [...ls, { id: Math.max(0, ...ls.map((l) => l.id)) + 1, account: ACCOUNTS[0], debit: "", credit: "" }]);
+  return (
+    <div className="border border-border">
+      <div className="overflow-x-auto">
+        <Table className="min-w-[640px]">
+          <TableHeader>
+            <TableRow><TableHead className="w-10">#</TableHead><TableHead>Account</TableHead><TableHead className="w-40 text-right">Debit</TableHead><TableHead className="w-40 text-right">Credit</TableHead><TableHead className="w-10" /></TableRow>
+          </TableHeader>
+          <TableBody className="font-mono text-[13px]">
+            {lines.map((l, i) => (
+              <TableRow key={l.id}>
+                <TableCell className="text-muted-foreground">{i + 1}</TableCell>
+                <TableCell>
+                  <Select value={l.account} onValueChange={(account) => set(l.id, { account })}>
+                    <SelectTrigger aria-label={`Account, line ${i + 1}`}><SelectValue /></SelectTrigger>
+                    <SelectContent>{ACCOUNTS.map((a) => <SelectItem key={a} value={a}>{a}</SelectItem>)}</SelectContent>
+                  </Select>
+                </TableCell>
+                {(["debit", "credit"] as const).map((side) => (
+                  <TableCell key={side}>
+                    <Input type="number" step="0.01" inputMode="decimal" aria-label={`${side}, line ${i + 1}`} value={l[side]} placeholder="0.00"
+                      className="text-right tabular-nums"
+                      onChange={(e) => set(l.id, side === "debit" ? { debit: e.target.value, credit: e.target.value ? "" : l.credit } : { credit: e.target.value, debit: e.target.value ? "" : l.debit })} />
+                  </TableCell>
+                ))}
+                <TableCell>
+                  <Button variant="ghost" size="icon" aria-label={`Remove line ${i + 1}`} disabled={lines.length <= 2}
+                    onClick={() => setLines((ls) => ls.filter((x) => x.id !== l.id))}><Trash2 className="h-4 w-4" /></Button>
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+          <TableFooter className="font-mono text-[13px]">
+            <TableRow>
+              <TableCell colSpan={2} className="text-muted-foreground">Total</TableCell>
+              <TableCell className="text-right font-medium tabular-nums">{inr2.format(t.debit)}</TableCell>
+              <TableCell className="text-right font-medium tabular-nums">{inr2.format(t.credit)}</TableCell>
+              <TableCell />
+            </TableRow>
+          </TableFooter>
+        </Table>
+      </div>
+      <div className="flex flex-col gap-3 border-t border-border px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+        <Button variant="ghost" size="sm" onClick={add}><Plus className="mr-1.5 h-4 w-4" />Add line</Button>
+        <div className="flex items-center gap-4">
+          <p role="status" className={cn("font-mono text-[13px] tabular-nums", t.balanced ? "text-(--positive)" : "text-(--negative-text)")}>
+            {t.balanced ? "Balanced" : t.debit === 0 && t.credit === 0 ? "Enter amounts" : `Difference ${inr2.format(Math.abs(t.difference))} ${t.difference > 0 ? "Dr" : "Cr"}`}
+          </p>
+          <Button size="sm" disabled={!t.balanced} onClick={() => toast.success("Voucher posted", { description: `JV-2026-0318 · ${inr2.format(t.debit)}` })}>Post voucher</Button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+const STATUSES = ["Paid", "Overdue", "Draft"];
+
+function InvoiceList() {
+  const [q, setQ] = useState("");
+  const [status, setStatus] = useState<string[]>([]);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const rows = INVOICES.filter((r) => (status.length === 0 || status.includes(r.status)) && (r.no + r.party).toLowerCase().includes(q.toLowerCase()));
+  // Bulk actions only apply to rows the user can currently see.
+  const picked = rows.filter((r) => selected.has(r.no));
+  const all = rows.length > 0 && picked.length === rows.length;
+  const toggle = (no: string) => setSelected((s) => { const n = new Set(s); if (n.has(no)) n.delete(no); else n.add(no); return n; });
+  return (
+    <div className="border border-border">
+      <div className="flex flex-col gap-3 border-b border-border p-3 lg:flex-row lg:items-center">
+        <SearchInput value={q} onChange={setQ} placeholder="Search invoice or customer..." className="lg:max-w-xs" />
+        <div role="group" aria-label="Filter by status" className="flex flex-wrap items-center gap-2 font-mono text-[12px]">
+          {STATUSES.map((s) => {
+            const on = status.includes(s);
+            return (
+              <button key={s} type="button" aria-pressed={on} onClick={() => setStatus((v) => (on ? v.filter((x) => x !== s) : [...v, s]))}
+                className={cn("flex h-7 items-center gap-1.5 border px-2.5 transition-colors", on ? "border-foreground text-foreground" : "border-border text-muted-foreground hover:text-foreground")}>
+                {s}{on && <X className="h-3 w-3" />}
+              </button>
+            );
+          })}
+          {(status.length > 0 || q) && <Button variant="link" size="sm" className="h-7 px-1" onClick={() => { setStatus([]); setQ(""); }}>Clear filters</Button>}
+        </div>
+      </div>
+      {picked.length > 0 && (
+        <div role="region" aria-label="Bulk actions" className="flex flex-wrap items-center gap-3 border-b border-border bg-muted px-4 py-2 font-mono text-[13px]">
+          <span>{picked.length} selected</span>
+          <Separator orientation="vertical" className="h-4" />
+          <Button variant="ghost" size="sm" onClick={() => toast.success(`Reminder sent for ${picked.length} invoice(s)`)}>Send reminder</Button>
+          <Button variant="ghost" size="sm" onClick={() => toast.success(`Exported ${picked.length} invoice(s)`)}>Export</Button>
+          <Button variant="ghost" size="sm" className="ml-auto" onClick={() => setSelected(new Set())}>Clear</Button>
+        </div>
+      )}
+      <div className="overflow-x-auto">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead className="w-10">
+                <Checkbox aria-label="Select all visible invoices" checked={all ? true : picked.length > 0 ? "indeterminate" : false}
+                  onCheckedChange={() => setSelected((s) => { const n = new Set(s); rows.forEach((r) => (all ? n.delete(r.no) : n.add(r.no))); return n; })} />
+              </TableHead>
+              <TableHead>Invoice</TableHead><TableHead>Customer</TableHead><TableHead className="text-right">Amount</TableHead><TableHead>Status</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody className="font-mono text-[13px]">
+            {rows.map((r) => (
+              <TableRow key={r.no} data-state={selected.has(r.no) ? "selected" : undefined}>
+                <TableCell><Checkbox aria-label={`Select ${r.no}`} checked={selected.has(r.no)} onCheckedChange={() => toggle(r.no)} /></TableCell>
+                <TableCell>{r.no}</TableCell><TableCell>{r.party}</TableCell>
+                <TableCell className="text-right tabular-nums">{inr.format(r.amount)}</TableCell>
+                <TableCell><Badge variant="outline" className={STATUS_TONE[r.status]}>{r.status}</Badge></TableCell>
+              </TableRow>
+            ))}
+            {rows.length === 0 && (
+              <TableRow><TableCell colSpan={5} className="py-8 text-center text-muted-foreground">No invoices match these filters.</TableCell></TableRow>
+            )}
+          </TableBody>
+        </Table>
+      </div>
+    </div>
+  );
+}
+
+function TransactionDemos() {
+  return (
+    <>
+      <Demo label="Journal voucher entry" path="pattern (inline) · totals: @/lib/voucher" note="Post stays disabled until debits equal credits. Totals are summed in paise to avoid float drift.">
+        <JournalVoucher />
+      </Demo>
+      <Demo label="Filterable list with bulk actions" path="pattern (inline) · SearchInput + Checkbox + Table">
+        <InvoiceList />
+      </Demo>
+    </>
+  );
+}
+
+// ───────────────────────── More primitives ─────────────────────────
+const BUDGET = [
+  { head: "Payroll", spent: 1840000, budget: 2000000 },
+  { head: "Marketing", spent: 310000, budget: 430000 },
+  { head: "Travel", spent: 162000, budget: 150000 },
+];
+const fmtSize = (b: number) => (b < 1024 * 1024 ? `${Math.max(1, Math.round(b / 1024))} KB` : `${(b / 1024 / 1024).toFixed(1)} MB`);
+
+function Kbd({ children }: { children: ReactNode }) {
+  return <kbd className="border border-border px-1.5 font-mono text-[11px] text-muted-foreground">{children}</kbd>;
+}
+
+function Attachments() {
+  const [files, setFiles] = useState<File[]>([]);
+  const [over, setOver] = useState(false);
+  const addFiles = (list: FileList | null) => list && setFiles((f) => [...f, ...Array.from(list)]);
+  return (
+    <div className="space-y-2">
+      <label onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)}
+        onDrop={(e) => { e.preventDefault(); setOver(false); addFiles(e.dataTransfer.files); }}
+        className={cn("flex cursor-pointer flex-col items-center border border-dashed px-6 py-8 text-center font-mono text-[13px] transition-colors focus-within:ring-1 focus-within:ring-ring",
+          over ? "border-foreground bg-muted" : "border-border hover:bg-muted")}>
+        <Paperclip className="h-5 w-5 text-muted-foreground" />
+        <span className="mt-2">Drop bills or receipts, or <span className="underline underline-offset-4">browse</span></span>
+        <span className="mt-1 text-[11px] text-muted-foreground">PDF, PNG or JPG</span>
+        <input type="file" multiple accept="application/pdf,image/png,image/jpeg" className="sr-only" onChange={(e) => { addFiles(e.target.files); e.target.value = ""; }} />
+      </label>
+      {files.length > 0 && (
+        <ul className="border border-border font-mono text-[13px]">
+          {files.map((f, i) => (
+            <li key={`${f.name}-${i}`} className="flex items-center justify-between gap-3 border-b border-border px-3 py-2 last:border-b-0">
+              <span className="truncate">{f.name}</span>
+              <span className="flex shrink-0 items-center gap-3 text-muted-foreground">
+                {fmtSize(f.size)}
+                <button type="button" aria-label={`Remove ${f.name}`} onClick={() => setFiles((fs) => fs.filter((_, j) => j !== i))} className="hover:text-foreground"><X className="h-4 w-4" /></button>
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function PrimitiveDemos() {
+  return (
+    <>
+      <div className="grid gap-8 lg:grid-cols-2">
+        <Demo label="Tooltips & keyboard shortcuts" path="@/components/ui/tooltip" note="Icon-only buttons always get an aria-label and a tooltip.">
+          <TooltipProvider delayDuration={200}>
+            <div className="flex items-center gap-2">
+              {([[Printer, "Print", "⌘P"], [Download, "Download PDF", "⌘S"], [Copy, "Duplicate", "⌘D"]] as const).map(([Icon, label, key]) => (
+                <UiTooltip key={label}>
+                  <TooltipTrigger asChild><Button variant="outline" size="icon" aria-label={label}><Icon className="h-4 w-4" /></Button></TooltipTrigger>
+                  <TooltipContent className="flex items-center gap-2">{label} <Kbd>{key}</Kbd></TooltipContent>
+                </UiTooltip>
+              ))}
+            </div>
+          </TooltipProvider>
+          <p className="font-mono text-[12px] text-muted-foreground">Inline: press <Kbd>/</Kbd> to search, <Kbd>N</Kbd> for a new invoice.</p>
+        </Demo>
+        <Demo label="Budget vs actual" path="@/components/ui/progress" note="Bar turns red once spend passes the budget.">
+          <div className="space-y-4 border border-border bg-card p-4 font-mono text-[13px]">
+            {BUDGET.map((b) => {
+              const pct = Math.round((b.spent / b.budget) * 100);
+              return (
+                <div key={b.head} className="space-y-1.5">
+                  <div className="flex justify-between gap-4">
+                    <span>{b.head}</span>
+                    <span className={cn("tabular-nums", pct > 100 ? "text-(--negative-text)" : "text-muted-foreground")}>{inr.format(b.spent)} / {inr.format(b.budget)} · {pct}%</span>
+                  </div>
+                  <Progress value={pct} aria-label={`${b.head} budget used`} indicatorClassName={pct > 100 ? "bg-(--negative)" : undefined} />
+                </div>
+              );
+            })}
+          </div>
+        </Demo>
+      </div>
+      <div className="grid gap-8 lg:grid-cols-2">
+        <Demo label="Accordion" path="@/components/ui/accordion" note="Group long settings forms; one section open at a time.">
+          <Accordion type="single" collapsible defaultValue="numbering" className="border border-border bg-card">
+            <AccordionItem value="numbering"><AccordionTrigger>Numbering series</AccordionTrigger><AccordionContent>INV-{"{YYYY}"}-{"{####}"} · resets every financial year (April).</AccordionContent></AccordionItem>
+            <AccordionItem value="tax"><AccordionTrigger>Tax defaults</AccordionTrigger><AccordionContent>GST 18% on services, place of supply from the billing address.</AccordionContent></AccordionItem>
+            <AccordionItem value="approval"><AccordionTrigger>Approval rules</AccordionTrigger><AccordionContent>Invoices above ₹1,00,000 need a finance manager’s approval.</AccordionContent></AccordionItem>
+          </Accordion>
+        </Demo>
+        <Demo label="Attachments" path="pattern (inline) · native file input + drag & drop">
+          <Attachments />
+        </Demo>
+      </div>
+    </>
   );
 }

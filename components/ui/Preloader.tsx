@@ -5,6 +5,9 @@ import Image from "next/image";
 import { useReducedMotion } from "framer-motion";
 import { RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { DitherScene } from "@/components/preloader/DitherScene";
+import { SeasonsLoader } from "@/components/preloader/SeasonsLoader";
+import type { SceneId } from "@/components/preloader/scenes";
 import { cn } from "@/lib/utils";
 
 const DEFAULT_BOOT_STEPS = [
@@ -16,33 +19,6 @@ const DEFAULT_BOOT_STEPS = [
   "Ready",
 ];
 
-const PX_COLS = 60;
-const PX_ROWS = 36;
-const PX_RAMP = ["#0A0A0A", "#161616", "#272727", "#525252", "#757575", "#6CADF5", "#F2F2F2"];
-const SCAN_SPAN = 85;
-
-// Integer hash (murmur3 fmix) to guarantee deterministic server and client hydration
-const hash = (n: number) => {
-  n = Math.imul(n ^ (n >>> 16), 0x85ebca6b);
-  n = Math.imul(n ^ (n >>> 13), 0xc2b2ae35);
-  return ((n ^ (n >>> 16)) >>> 0) / 2 ** 32;
-};
-
-function scanAt(x: number, jitter: number) {
-  return (x / PX_COLS) * SCAN_SPAN + jitter * (100 - SCAN_SPAN);
-}
-
-const PIXELS = Array.from({ length: PX_COLS * PX_ROWS }, (_, i) => {
-  const x = i % PX_COLS;
-  const y = Math.floor(i / PX_COLS);
-  const r = hash(i + 1);
-  const light = 1 - Math.abs(x / PX_COLS - (y / PX_ROWS) * 0.4 - 0.4) * 2.2 + (r - 0.5) * 0.4;
-  const color = r < 0.06 ? "#A77DFF" : PX_RAMP[Math.min(PX_RAMP.length - 1, Math.max(0, Math.round(light * (PX_RAMP.length - 1))))];
-  return { color, at: scanAt(x, hash(i + 50_000)) };
-});
-
-const PX_GRID = "absolute inset-0 grid gap-px grid-cols-[repeat(60,minmax(0,1fr))] grid-rows-[repeat(36,minmax(0,1fr))]";
-
 export interface PreloaderProps {
   onComplete?: () => void;
   showReplay?: boolean;
@@ -50,6 +26,8 @@ export interface PreloaderProps {
   className?: string;
   speedMs?: number;
   fullScreen?: boolean;
+  /** Scene background: default "seasons" LED canvas loader, or a procedural Bayer-dithered scene. */
+  scene?: "seasons" | SceneId;
   /** Optional real-time completion percentage (0-100) from boot warmup. */
   progress?: number | null;
   /** Optional promise to await before completing to 100%, keeping modules warming behind the loader. */
@@ -65,6 +43,7 @@ export function Preloader({
   className,
   speedMs = 40,
   fullScreen = true,
+  scene = "seasons",
   progress = null,
   waitForReady = null,
 }: PreloaderProps) {
@@ -155,27 +134,9 @@ export function Preloader({
           className
         )}
       >
-        {/* Full-screen background pixel sweep covering 100vw x 100vh */}
+        {/* Full-screen canvas loader covering 100vw x 100vh */}
         <div className="absolute inset-0 overflow-hidden pointer-events-none" aria-hidden>
-          <div
-            className={cn(PX_GRID, "scale-110")}
-            style={{ filter: "blur(14px)" }}
-          >
-            {PIXELS.map((px, i) => (
-              <div
-                key={i}
-                className="transition-colors duration-300"
-                style={{
-                  background:
-                    shown <= px.at
-                      ? "#0A0A0A"
-                      : shown - px.at < 3
-                      ? "#F2F2F2"
-                      : px.color,
-                }}
-              />
-            ))}
-          </div>
+          {scene === "seasons" ? <SeasonsLoader /> : <DitherScene scene={scene} />}
           {/* Subtle gradient overlay to guarantee top & bottom typography contrast */}
           <div className="absolute inset-0 bg-gradient-to-t from-[#0A0A0A]/85 via-transparent to-[#0A0A0A]/75 pointer-events-none" />
         </div>
@@ -254,17 +215,7 @@ export function Preloader({
       )}
       <div className="mx-auto w-full max-w-[360px] border border-[#272727] bg-[#0A0A0A] shadow-2xl">
         <div className="relative h-[420px] overflow-hidden border-b border-[#272727]" aria-hidden>
-          <div className={cn(PX_GRID, "scale-110")} style={{ filter: "blur(6px)" }}>
-            {PIXELS.map((px, i) => (
-              <div
-                key={i}
-                className="transition-colors duration-300"
-                style={{
-                  background: shown <= px.at ? "#0A0A0A" : shown - px.at < 3 ? "#F2F2F2" : px.color,
-                }}
-              />
-            ))}
-          </div>
+          {scene === "seasons" ? <SeasonsLoader /> : <DitherScene scene={scene} />}
         </div>
 
         <div className="space-y-6 p-6">
