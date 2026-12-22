@@ -400,6 +400,45 @@ export default function BillPopupContent({
                       </SelectContent>
                     </Select>
                   </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="space-y-2">
+                      <Label className="text-[10px] font-black uppercase tracking-widest text-muted-foreground/60">
+                        Currency
+                      </Label>
+                      <Select
+                        value={formData.currencyId || "INR"}
+                        onValueChange={(v) => {
+                          updateField("currencyId", v);
+                          if (v === "INR") updateField("exchangeRate", 1);
+                        }}
+                      >
+                        <SelectTrigger className="none-xl border-2 h-12 uppercase font-black text-[10px]">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {["INR", "USD", "EUR", "GBP", "AED"].map((c) => (
+                            <SelectItem key={c} value={c}>{c}</SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    {formData.currencyId && formData.currencyId !== "INR" && (
+                      <div className="space-y-2">
+                        <Label className="text-[10px] font-black uppercase tracking-widest text-muted-foreground/60">
+                          Rate (to INR)
+                        </Label>
+                        <Input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          value={formData.exchangeRate ?? ""}
+                          onChange={(e) => updateField("exchangeRate", Number(e.target.value) || "")}
+                          placeholder="e.g. 84"
+                          className="none-xl border-2 h-12 font-mono"
+                        />
+                      </div>
+                    )}
+                  </div>
                 </div>
               </div>
             )}

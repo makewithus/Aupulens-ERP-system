@@ -70,6 +70,7 @@ export interface IInvoice extends Document {
 
   // Accounting / payments
   currencyId: string; // e.g. "INR"
+  exchangeRate?: number; // base currency units per 1 unit of currencyId (1 for INR)
   journalId?: mongoose.Types.ObjectId; // Optional for now
   receivableAccountId?: mongoose.Types.ObjectId; // For Customer Invoice
   payableAccountId?: mongoose.Types.ObjectId; // For Vendor Bill
@@ -175,6 +176,7 @@ const InvoiceSchema: Schema<IInvoice> = new Schema(
       },
     ],
     currencyId: { type: String, default: "INR" },
+    exchangeRate: { type: Number, default: 1, min: 0 },
     journalId: { type: Schema.Types.ObjectId, ref: "Journal" },
     receivableAccountId: { type: Schema.Types.ObjectId, ref: "Account" },
     payableAccountId: { type: Schema.Types.ObjectId, ref: "Account" },

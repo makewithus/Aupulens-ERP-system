@@ -209,13 +209,22 @@ export async function postInvoicePayment({
     ? `Customer receipt for ${invoice.name}`
     : `Vendor payment for ${invoice.name}`;
 
+  const fxRate =
+    invoice.currencyId && invoice.currencyId !== "INR"
+      ? Number(invoice.exchangeRate) || 0
+      : 1;
+  if (fxRate <= 0) {
+    throw new PaymentValidationError(`A positive exchange rate is required to pay a ${invoice.currencyId} document.`);
+  }
+  const baseAmountApplied = roundCurrency(amountApplied * fxRate);
+
   const journalLines = isCustomerReceipt
     ? [
         {
           accountId: paymentAccount._id,
           partnerId: invoice.partnerId,
           label,
-          debit: amountApplied,
+          debit: baseAmountApplied,
           credit: 0,
           sourceDocument: invoice.name,
           sourceId: invoice._id,
@@ -225,7 +234,7 @@ export async function postInvoicePayment({
           partnerId: invoice.partnerId,
           label,
           debit: 0,
-          credit: amountApplied,
+          credit: baseAmountApplied,
           sourceDocument: invoice.name,
           sourceId: invoice._id,
         },
@@ -235,7 +244,7 @@ export async function postInvoicePayment({
           accountId: openItemAccountId,
           partnerId: invoice.partnerId,
           label,
-          debit: amountApplied,
+          debit: baseAmountApplied,
           credit: 0,
           sourceDocument: invoice.name,
           sourceId: invoice._id,
@@ -245,7 +254,7 @@ export async function postInvoicePayment({
           partnerId: invoice.partnerId,
           label,
           debit: 0,
-          credit: amountApplied,
+          credit: baseAmountApplied,
           sourceDocument: invoice.name,
           sourceId: invoice._id,
         },

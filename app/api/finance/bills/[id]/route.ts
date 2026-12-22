@@ -55,14 +55,26 @@ async function ensureBillPostingJournal(
     line.accountId = (await getRoleAccount(tenantId, "default_expense", { session: tx?.session }))._id as any;
   }
 
+  const fxRate =
+    currentBill.currencyId && currentBill.currencyId !== "INR"
+      ? Number(currentBill.exchangeRate) || 0
+      : 1;
+  if (fxRate <= 0) {
+    throw new PaymentValidationError(`A positive exchange rate is required to post a ${currentBill.currencyId} bill.`);
+  }
+
   const subtotal = currentBill.invoiceLines.reduce(
     (sum: number, line: any) => sum + (Number(line.priceSubtotal) || 0),
     0,
   );
-  const total = roundCurrency(Number(currentBill.amountTotal) || 0);
-  const inputTax = currentBill.gstInputEligible ? roundCurrency(Number(currentBill.amountTax) || 0) : 0;
-  if (inputTax < 0 || inputTax > total) throw new Error("Input GST must be between zero and the bill total.");
+  const rawTotal = roundCurrency(Number(currentBill.amountTotal) || 0);
+  const rawInputTax = currentBill.gstInputEligible ? roundCurrency(Number(currentBill.amountTax) || 0) : 0;
+  if (rawInputTax < 0 || rawInputTax > rawTotal) throw new Error("Input GST must be between zero and the bill total.");
+  const total = roundCurrency(rawTotal * fxRate);
+  const inputTax = roundCurrency(rawInputTax * fxRate);
   const expenseTotal = roundCurrency(total - inputTax);
+  const baseUntaxed = roundCurrency((Number(currentBill.amountUntaxed) || 0) * fxRate);
+  const baseTax = roundCurrency((Number(currentBill.amountTax) || 0) * fxRate);
   const inputLines: any[] = [];
   if (inputTax > 0) {
     const parts = splitGst(inputTax, currentBill.supplierState, currentBill.placeOfSupply);
@@ -132,9 +144,9 @@ async function ensureBillPostingJournal(
       {
         lineIds,
         totals: {
-          amountUntaxed: currentBill.amountUntaxed,
-          amountTax: currentBill.amountTax,
-          amountTotal: currentBill.amountTotal,
+          amountUntaxed: baseUntaxed,
+          amountTax: baseTax,
+          amountTotal: total,
         },
         voucherType: VOUCHER_TYPE.PURCHASE,
         voucherStatus: VOUCHER_STATUS.POSTED,
@@ -159,9 +171,9 @@ async function ensureBillPostingJournal(
     voucherType: VOUCHER_TYPE.PURCHASE,
     lineIds,
     totals: {
-      amountUntaxed: currentBill.amountUntaxed,
-      amountTax: currentBill.amountTax,
-      amountTotal: currentBill.amountTotal,
+      amountUntaxed: baseUntaxed,
+      amountTax: baseTax,
+      amountTotal: total,
     },
     createdBy: createdByUserId,
   }, tx);
@@ -254,7 +266,7 @@ export async function PATCH(
 
     // MA-2: the residual and the move type are server-owned (the form echoes them back; never trusted).
     for (const key of ["_id", "tenantId", "createdBy", "journalId", "createdAt", "amountResidual", "moveType"]) delete body[key];
-    const financialFields = ["invoiceLines", "amountUntaxed", "amountTax", "amountTotal", "gstInputEligible", "supplierState", "placeOfSupply", "partnerId"];
+    const financialFields = ["invoiceLines", "amountUntaxed", "amountTax", "amountTotal", "gstInputEligible", "supplierState", "placeOfSupply", "partnerId", "currencyId", "exchangeRate"];
     if (currentBill.state === DOCUMENT_STATUS.POSTED && financialFields.some((key) => key in body && JSON.stringify(body[key]) !== JSON.stringify((currentBill as any)[key]))) {
       return NextResponse.json({ error: "Posted bill amounts and GST cannot be edited. Use a reversal or adjustment journal." }, { status: 400 });
     }
