@@ -35,7 +35,13 @@ export class FiscalYearOutOfRangeError extends FiscalYearClosedError {
 
 const fyStartYear = (d: Date) => (d.getUTCMonth() >= 3 ? d.getUTCFullYear() : d.getUTCFullYear() - 1);
 
-export async function assertFiscalYearsOpen(tenantId: string, dates: Array<Date | string | null | undefined>, session: ClientSession | null = null) {
+/** `origin` "year_end_close" (the close and its reversal) may date an old year, which must still be closable; a closed year refuses it too. */
+export async function assertFiscalYearsOpen(
+  tenantId: string,
+  dates: Array<Date | string | null | undefined>,
+  session: ClientSession | null = null,
+  origin?: string,
+) {
   const validDates = dates
     .filter((d): d is Date | string => Boolean(d))
     .map((d) => new Date(d))
@@ -46,7 +52,7 @@ export async function assertFiscalYearsOpen(tenantId: string, dates: Array<Date 
   const now = new Date();
   const minFyStart = fyStartYear(now) - 3;
   const maxFutureMs = now.getTime() + 365 * 24 * 60 * 60 * 1000;
-  for (const d of validDates) {
+  for (const d of origin === "year_end_close" ? [] : validDates) {
     if (fyStartYear(d) < minFyStart || d.getTime() > maxFutureMs) {
       throw new FiscalYearOutOfRangeError(fiscalYearLabel(d));
     }

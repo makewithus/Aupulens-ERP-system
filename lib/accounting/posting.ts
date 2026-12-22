@@ -514,7 +514,7 @@ export async function createJournalEntry(
 
     const willPost = payload.status === DOCUMENT_STATUS.POSTED;
     if (willPost) {
-      await assertFiscalYearsOpen(input.tenantId, [payload.header.date], session); // ACC-15 AT-29
+      await assertFiscalYearsOpen(input.tenantId, [payload.header.date], session, origin); // ACC-15 AT-29
       assertAdjustmentApproved(payload);
       if (!hasExplicitName) {
         payload.header.name = await nextJournalEntryName({
@@ -592,7 +592,7 @@ export async function updateJournalEntry(
     if (wasPosted && mutableKeys.length > 0) {
       // ACC-15 AT-29: closed fiscal-year protection takes precedence over H-12 immutability.
       const newDate = patch.header?.date ?? patch["header.date"] ?? existing.header?.date;
-      await assertFiscalYearsOpen(tenantId, [existing.header?.date, newDate], session);
+      await assertFiscalYearsOpen(tenantId, [existing.header?.date, newDate], session, existing.origin);
       // LED-03 / H-12: posted journals are append-only; corrections must go through reverseJournal / reverseEntry.
       throw new PostingRuleError({
         violations: [{ rule: "H-12", line: null, message: "This journal is posted and cannot be changed.", fix: "Post a reversal, then a corrected journal." }],
@@ -655,7 +655,7 @@ export async function updateJournalEntry(
     // ACC-15 AT-29: neither the year a posted journal leaves nor the year it lands in may be closed.
     const newDate = patch.header?.date ?? patch["header.date"] ?? existing.header?.date;
     if (transitioningToPosted) {
-      await assertFiscalYearsOpen(tenantId, [newDate], session);
+      await assertFiscalYearsOpen(tenantId, [newDate], session, existing.origin);
       assertAdjustmentApproved({
         header: { ref: patch.header?.ref ?? patch["header.ref"] ?? existing.header?.ref },
         approvalRequired: existing.approvalRequired,
@@ -663,7 +663,7 @@ export async function updateJournalEntry(
       });
     }
     else if (wasPosted && (patch.lineIds !== undefined || patch.header !== undefined || patch["header.date"] !== undefined || (patch.status && patch.status !== DOCUMENT_STATUS.POSTED))) {
-      await assertFiscalYearsOpen(tenantId, [existing.header?.date, newDate], session);
+      await assertFiscalYearsOpen(tenantId, [existing.header?.date, newDate], session, existing.origin);
     }
     if (transitioningToPosted) {
       const explicitName = explicitJournalName(patch.header?.name, patch["header.name"]);
