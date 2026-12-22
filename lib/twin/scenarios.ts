@@ -6,6 +6,7 @@
  * the posting rules, and the previewed lines are applied to a COPY of the balances, so the simulated cash
  * curve uses the same rules as reality. Nothing is written except what `preview` itself ensures (rules).
  */
+import { inrMinor } from "@/lib/accounting/fxRate";
 import Invoice from "@/models/finance/Invoice";
 import PurchaseOrder from "@/models/finance/PurchaseOrder";
 import SaleOrder from "@/models/sales/SaleOrder";
@@ -44,8 +45,8 @@ const toMinor = (rupees: unknown) => Math.round(Number(rupees || 0) * 100);
 export async function loadOpenFlows(tenantId: string): Promise<TwinFlow[]> {
   const [sales, legacyAr, bills, orders, pos] = await Promise.all([
     SalesInvoice.find({ tenantId, ...OPEN_SALES_INVOICE, isCreditNote: { $ne: true } }).select("customerId dueDate totalAmount payments.amount").lean<any[]>(),
-    Invoice.find({ tenantId, state: DOCUMENT_STATUS.POSTED, moveType: "out_invoice", amountResidual: { $gt: 0 } }).select("partnerId dueDate invoiceDate amountResidual").lean<any[]>(),
-    Invoice.find({ tenantId, state: DOCUMENT_STATUS.POSTED, moveType: "in_invoice", amountResidual: { $gt: 0 } }).select("partnerId dueDate invoiceDate amountResidual").lean<any[]>(),
+    Invoice.find({ tenantId, state: DOCUMENT_STATUS.POSTED, moveType: "out_invoice", amountResidual: { $gt: 0 } }).select("partnerId dueDate invoiceDate amountResidual currencyId exchangeRate").lean<any[]>(),
+    Invoice.find({ tenantId, state: DOCUMENT_STATUS.POSTED, moveType: "in_invoice", amountResidual: { $gt: 0 } }).select("partnerId dueDate invoiceDate amountResidual currencyId exchangeRate").lean<any[]>(),
     SaleOrder.find({ tenantId, status: OPEN_ORDER, $or: [{ invoiceIds: { $exists: false } }, { invoiceIds: { $size: 0 } }] }).select("header.partnerId header.dateOrder totals.amountTotal").lean<any[]>(),
     PurchaseOrder.find({ tenantId, status: OPEN_ORDER, $or: [{ invoiceIds: { $exists: false } }, { invoiceIds: { $size: 0 } }] }).select("partnerId dateOrder totals.amountTotal").lean<any[]>(),
   ]);
@@ -55,7 +56,7 @@ export async function loadOpenFlows(tenantId: string): Promise<TwinFlow[]> {
     if (amountMinor > 0) flows.push({ source: "ar", docId: String(s._id), partyId: String(s.customerId), day: istDay(s.dueDate ?? new Date()), amountMinor });
   }
   for (const [list, source] of [[legacyAr, "ar"], [bills, "ap"]] as const) {
-    for (const b of list) flows.push({ source, docId: String(b._id), partyId: String(b.partnerId), day: istDay(b.dueDate ?? b.invoiceDate ?? new Date()), amountMinor: toMinor(b.amountResidual) });
+    for (const b of list) flows.push({ source, docId: String(b._id), partyId: String(b.partnerId), day: istDay(b.dueDate ?? b.invoiceDate ?? new Date()), amountMinor: inrMinor(b, b.amountResidual) });
   }
   for (const o of orders) {
     const amountMinor = toMinor(o.totals?.amountTotal);

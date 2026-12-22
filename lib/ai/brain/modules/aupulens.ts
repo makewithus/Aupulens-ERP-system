@@ -1,3 +1,4 @@
+import { inrMinorExpr } from "@/lib/accounting/fxRate";
 import mongoose from "mongoose";
 import Party from "@/models/shared/Party";
 import PartyRole from "@/models/shared/PartyRole";
@@ -131,7 +132,7 @@ export const aupulens: BrainModule = {
           const [bills, orders] = await Promise.all([
             Invoice.aggregate<{ n: number; due: number }>([
               { $match: { tenantId, partnerId: { $in: partnerIds }, moveType: "in_invoice", state: DOCUMENT_STATUS.POSTED, amountResidual: { $gt: 0 } } },
-              { $group: { _id: null, n: { $sum: 1 }, due: { $sum: "$amountResidual" } } },
+              { $group: { _id: null, n: { $sum: 1 }, due: { $sum: { $divide: [inrMinorExpr("$amountResidual"), 100] } } } },
             ]),
             openOrders(scope, "purchase", partnerIds),
           ]);

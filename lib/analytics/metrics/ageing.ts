@@ -7,6 +7,7 @@
  * Drafts never count: a SalesInvoice posts once it leaves draft, an Invoice only in state `posted`.
  * Buckets are by days past the due date in IST business days.
  */
+import { inrMinorExpr } from "@/lib/accounting/fxRate";
 import Invoice from "@/models/finance/Invoice";
 import { SalesInvoice } from "@/models/sales/SalesInvoice";
 import { BUSINESS_TIMEZONE, businessDate, businessDayRange } from "@/lib/accounting/reportDate";
@@ -42,7 +43,7 @@ export async function ageOpenItems(tenantId: string, side: AgeingSide, today = t
       {
         $group: {
           _id: dayOf("$dueDate"),
-          net: { $sum: { $multiply: [paise("$amountResidual"), { $cond: [{ $in: ["$moveType", ["out_refund", "in_refund"]] }, -1, 1] }] } },
+          net: { $sum: { $multiply: [inrMinorExpr("$amountResidual"), { $cond: [{ $in: ["$moveType", ["out_refund", "in_refund"]] }, -1, 1] }] } },
         },
       },
     ]),

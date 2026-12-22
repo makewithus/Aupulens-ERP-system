@@ -1,3 +1,4 @@
+import { inrMinorExpr } from "@/lib/accounting/fxRate";
 import mongoose from "mongoose";
 import PurchaseOrder from "@/models/finance/PurchaseOrder";
 import Customer from "@/models/sales/Customer";
@@ -21,7 +22,7 @@ const openBills = () => ({
   state: { $nin: [DOCUMENT_STATUS.DRAFT, DOCUMENT_STATUS.CANCELLED, DOCUMENT_STATUS.REJECTED] },
   paymentState: { $in: [PAYMENT_STATE.NOT_PAID, PAYMENT_STATE.PARTIAL, PAYMENT_STATE.OVERDUE] },
 });
-const billBalance = { $ifNull: ["$amountResidual", 0] };
+const billBalance = { $divide: [inrMinorExpr("$amountResidual"), 100] };
 
 /** What was really spent. The tool applies this itself: on Preview the model totalled rejected and draft claims despite being told not to. */
 const spentExpenses = {
@@ -338,7 +339,7 @@ export const finance: BrainModule = {
         const live = { state: { $nin: [DOCUMENT_STATUS.DRAFT, DOCUMENT_STATUS.CANCELLED, DOCUMENT_STATUS.REJECTED] } };
         const open = (moveType: string) => Invoice.aggregate([
           { $match: { tenantId, moveType, ...live, paymentState: { $in: [PAYMENT_STATE.NOT_PAID, PAYMENT_STATE.PARTIAL, PAYMENT_STATE.OVERDUE] } } },
-          { $group: { _id: null, total: { $sum: { $ifNull: ["$amountResidual", 0] } }, count: { $sum: 1 } } },
+          { $group: { _id: null, total: { $sum: billBalance }, count: { $sum: 1 } } },
         ]).option({ maxTimeMS: 5000 });
         const [cash, unpaid, overdue, issuedCount, financeOpen, bills, billCount, ledgerIn, ledgerOut] = await Promise.all([
           buildPostedCashFlowTotals({ tenantId }),

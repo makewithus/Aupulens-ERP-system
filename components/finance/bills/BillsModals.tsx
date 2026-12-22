@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ModularModal } from "@/components/dashboard/ModularModal";
 import BillPopupContent from "@/components/accounting/BillPopupContent";
@@ -48,6 +49,8 @@ export function BillsModals({
 }: BillsModalsProps) {
   const [bankAccounts, setBankAccounts] = useState<any[]>([]);
   const [paymentAccountId, setPaymentAccountId] = useState("");
+  const [paymentRate, setPaymentRate] = useState("");
+  const billCurrency = String(formData?.currencyId || "INR").toUpperCase();
   const showPayAccount =
     isModalOpen &&
     formData?.state === DOCUMENT_STATUS.APPROVED &&
@@ -76,6 +79,9 @@ export function BillsModals({
     return () => { active = false; };
   }, [showPayAccount, paymentAccountId]);
 
+  // A bank rate typed for one bill must not carry over to the next.
+  useEffect(() => setPaymentRate(""), [formData?._id]);
+
   const patchBill = async (body: any, successMessage: string) => {
     setIsSubmitting(true);
     try {
@@ -87,6 +93,8 @@ export function BillsModals({
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || "Operation failed");
       toast.success(successMessage);
+      if (json.notice) toast.warning(json.notice);
+      setPaymentRate("");
       setIsModalOpen(false);
       load();
     } catch (error: any) {
@@ -180,14 +188,27 @@ export function BillsModals({
                         ))}
                       </SelectContent>
                     </Select>
+                    {billCurrency !== "INR" && (
+                      <Input
+                        type="number"
+                        min="0"
+                        step="any"
+                        value={paymentRate}
+                        onChange={(e) => setPaymentRate(e.target.value)}
+                        placeholder={`Bank rate (bill: ${formData.exchangeRate ?? "none"})`}
+                        aria-label={`Rupees per ${billCurrency} charged by the bank`}
+                        className="h-9 w-44 rounded-none border-border/40 text-xs font-mono"
+                      />
+                    )}
                     <Button
                       variant="outline"
                       className="rounded-none text-xs text-[#8AE06C] hover:bg-white/5 border border-border/40"
-                      disabled={isSubmitting || !paymentAccountId}
+                      disabled={isSubmitting || !paymentAccountId || (billCurrency !== "INR" && !(Number(paymentRate) > 0))}
                       onClick={() => patchBill({
                         paymentState: PAYMENT_STATE.PAID,
                         paidDate: new Date(),
                         paymentAccountId,
+                        ...(billCurrency !== "INR" ? { paymentRate: Number(paymentRate) } : {}),
                       }, "Payment executed")}
                     >
                       Execute Payment

@@ -3,6 +3,8 @@
  * rate: a missing one, or the 1 that used to be the stored default, is refused instead of booking USD 100 as ₹100.
  */
 import type { ClientSession } from "mongoose";
+import Account from "@/models/finance/Account";
+import { findRoleAccount } from "@/lib/accounting/accountRoles";
 import AccountingSettings from "@/models/finance/AccountingSettings";
 
 /** A 400 the bill, invoice and payment routes return as is (re-exported by payments.ts). */
@@ -32,6 +34,45 @@ export function documentFxRate(doc: { currencyId?: string | null; exchangeRate?:
   const rate = usableRate(currency, doc.exchangeRate);
   if (rate === null) throw rateRequired(currency);
   return rate;
+}
+
+type FxDoc = { currencyId?: string | null; exchangeRate?: number | null };
+
+/** For reading only: the rate the document's journal was booked at. An old foreign document with no rate was booked at 1. Posting uses `documentFxRate`. */
+export const bookedRate = (doc: FxDoc) => (normalizeCurrency(doc.currencyId) === "INR" ? 1 : Number(doc.exchangeRate) > 0 ? Number(doc.exchangeRate) : 1);
+
+/** A document-currency amount as the ledger holds it, in paise. */
+export const inrMinor = (doc: FxDoc, amount: unknown) => Math.round(Number(((Number(amount) || 0) * bookedRate(doc) * 100).toFixed(4)));
+
+/** `inrMinor` inside an aggregation over the Invoice model. */
+export const inrMinorExpr = (amount: unknown) => ({
+  $round: [{ $multiply: [
+    { $ifNull: [amount, 0] },
+    { $cond: [
+      { $or: [{ $in: [{ $toUpper: { $ifNull: ["$currencyId", "INR"] } }, ["INR", ""]] }, { $lte: [{ $ifNull: ["$exchangeRate", 0] }, 0] }] },
+      1, "$exchangeRate",
+    ] },
+    100,
+  ] }, 0],
+});
+
+/** The rate a payment is made at: the one given, else the document's own rate (no gain or loss). */
+export function paymentFxRate(doc: FxDoc, given: unknown): number {
+  const documentRate = documentFxRate(doc);
+  const currency = normalizeCurrency(doc.currencyId);
+  if (currency === "INR" || given === undefined || given === null || given === "") return documentRate;
+  const rate = usableRate(currency, given);
+  if (rate === null) throw new PaymentValidationError(`Enter a valid ${currency} exchange rate for this payment.`);
+  return rate;
+}
+
+/** Where an exchange gain (other income) or loss (the default expense account) goes. */
+export async function fxResultAccount(tenantId: string, isGain: boolean, session: ClientSession | null = null) {
+  const account = isGain
+    ? await Account.findOne({ tenantId, accountClass: "other_income", isPosting: { $ne: false }, isActive: { $ne: false } }).select("_id").session(session).lean<{ _id: unknown }>()
+    : await findRoleAccount(tenantId, "default_expense", { session });
+  if (!account) throw new PaymentValidationError(isGain ? "No other income account was found for the exchange gain." : "No default expense account was found for the exchange loss.");
+  return account;
 }
 
 /** The currency and rate to store on create or edit: the given rate, else the company's rate in Currency settings, else 400. */

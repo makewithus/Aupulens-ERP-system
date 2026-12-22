@@ -3,6 +3,7 @@
  * open AR/AP documents, parties, items, stock positions, fixed assets and posted journal lines. All money is integer
  * paise; all reads are scoped by tenantId. Server only.
  */
+import { inrMinor } from "@/lib/accounting/fxRate";
 import Account from "@/models/finance/Account";
 import Asset from "@/models/finance/Asset";
 import Invoice from "@/models/finance/Invoice";
@@ -87,7 +88,7 @@ export async function openItems(tenantId: string): Promise<OpenItemRow[]> {
     const x = i as unknown as Record<string, any>;
     const bill = x.moveType === "in_invoice";
     const key = bill ? (x.vendorId ? sid(x.vendorId) : projVendor.get(sid(x.partnerId)) ?? sid(x.partnerId)) : sid(x.partnerId);
-    rows.push({ kind: bill ? "bill" : "invoice", partyKey: key, partyName: nameOf.get(`${bill ? "vendor" : "customer"}:${key}`) ?? key, number: sid(x.migrationOriginalBillNumber || x.name), date: day(x.invoiceDate), dueDate: day(x.dueDate), totalMinor: toMinor(x.amountTotal), taxMinor: toMinor(x.amountTax), residualMinor: toMinor(x.amountResidual) });
+    rows.push({ kind: bill ? "bill" : "invoice", partyKey: key, partyName: nameOf.get(`${bill ? "vendor" : "customer"}:${key}`) ?? key, number: sid(x.migrationOriginalBillNumber || x.name), date: day(x.invoiceDate), dueDate: day(x.dueDate), totalMinor: inrMinor(x, x.amountTotal), taxMinor: inrMinor(x, x.amountTax), residualMinor: inrMinor(x, x.amountResidual) });
   }
   return rows.sort((a, b) => `${a.kind}${a.partyName}${a.number}`.localeCompare(`${b.kind}${b.partyName}${b.number}`));
 }

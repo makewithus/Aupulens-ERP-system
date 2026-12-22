@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import connectDB from "@/lib/db";
 import PaymentRun from "@/models/finance/PaymentRun";
 import { withApiRoute } from "@/lib/platform/access/routeGuard";
+import { lockResponse } from "@/lib/accounting/lockResponse";
+import { PaymentValidationError } from "@/lib/accounting/fxRate";
 import {
   approvePaymentRun,
   createPaymentRun,
@@ -49,6 +51,7 @@ export const POST = withApiRoute({ roles: FINANCE_ROLES }, async (req, ctx) => {
       billIds: Array.isArray(body?.billIds) ? body.billIds : [],
       bankAccountId: String(body?.bankAccountId ?? ""),
       createdBy: ctx.userId,
+      fxRates: body?.fxRates && typeof body.fxRates === "object" ? body.fxRates : undefined,
       bankDetailsByParty: Array.isArray(body?.bankDetailsByParty) ? body.bankDetailsByParty : undefined,
     });
     return NextResponse.json({ run }, { status: 201 });
@@ -56,6 +59,9 @@ export const POST = withApiRoute({ roles: FINANCE_ROLES }, async (req, ctx) => {
     if (err instanceof PaymentRunError) {
       return NextResponse.json({ error: err.message, code: err.code }, { status: err.status });
     }
+    const refused = lockResponse(err);
+    if (refused) return refused;
+    if (err instanceof PaymentValidationError) return NextResponse.json({ error: err.message }, { status: err.status });
     throw err;
   }
 });

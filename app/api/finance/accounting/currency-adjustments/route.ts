@@ -3,7 +3,6 @@ import { auth } from "@/auth";
 import connectDB from "@/lib/db";
 import CurrencyAdjustment from "@/models/finance/CurrencyAdjustment";
 import BankAccount from "@/models/finance/BankAccount";
-import Account from "@/models/finance/Account";
 import AccountingSettings from "@/models/finance/AccountingSettings";
 import { createPostedJournalEntry, PostingRuleError } from "@/lib/accounting/posting";
 import { FinancialTransactionError, runFinancialTransaction } from "@/lib/accounting/financialTransaction";
@@ -11,7 +10,7 @@ import { FiscalYearClosedError } from "@/lib/accounting/fiscalYearLock";
 import { assertTransactionNotLocked, TransactionLockError } from "@/lib/accounting/transactionLock";
 import { foreignBankPositions, FxRevaluationError } from "@/lib/accounting/fxRevaluation";
 import { BUSINESS_TIMEZONE, toDateEndInTimeZone } from "@/lib/accounting/reportDate";
-import { findRoleAccount } from "@/lib/accounting/accountRoles";
+import { fxResultAccount } from "@/lib/accounting/fxRate";
 import { CURRENCY_ADJUSTMENT_FILTER, VOUCHER_TYPE } from "@/lib/constants/statuses";
 
 function dateRangeForFilter(filter: string | null): { $gte?: Date; $lte?: Date } | undefined {
@@ -144,12 +143,7 @@ export async function POST(req: NextRequest) {
 
         const isGain = change > 0;
         const amount = Math.abs(change);
-        const offset = isGain
-          ? await Account.findOne({ tenantId, accountClass: "other_income", isActive: { $ne: false } }).select("_id").session(dbSession).lean<any>()
-          : await findRoleAccount(tenantId, "default_expense", { session: dbSession });
-        if (!offset) {
-          throw new Error(isGain ? "No other_income account found for unrealized FX gain." : "No default_expense account found for unrealized FX loss.");
-        }
+        const offset = await fxResultAccount(tenantId, isGain, dbSession);
         const label = `${position.name}: ${currency} ${position.units} at ${exchangeRate}`;
         const bankLine = { accountId: position.glAccountId, label: `FX revaluation — ${label}`, debit: isGain ? amount : 0, credit: isGain ? 0 : amount, currencyId: currency, amountCurrency: 0 };
         const offsetLine = { accountId: offset._id, label: `Unrealized FX ${isGain ? "gain" : "loss"} — ${label}`, debit: isGain ? 0 : amount, credit: isGain ? amount : 0 };

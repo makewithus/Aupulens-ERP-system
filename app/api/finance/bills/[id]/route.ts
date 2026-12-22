@@ -20,7 +20,7 @@ import {
 } from "@/lib/constants/statuses";
 import { validateJournalLinesForPosting } from "@/lib/accounting/journal-validation";
 import { PaymentValidationError, postInvoicePayment } from "@/lib/accounting/payments";
-import { documentFxRate, normalizeCurrency, resolveFxRate } from "@/lib/accounting/fxRate";
+import { documentFxRate, inrMinor, normalizeCurrency, resolveFxRate } from "@/lib/accounting/fxRate";
 import { createPostedJournalEntry, PostingRuleError, updateJournalEntry, type PostingTx } from "@/lib/accounting/posting";
 import { FiscalYearClosedError } from "@/lib/accounting/fiscalYearLock";
 import { FinancialTransactionError, reloadUnchanged, runFinancialTransaction } from "@/lib/accounting/financialTransaction";
@@ -436,7 +436,7 @@ export async function PATCH(
     // EVT-03 (D32): the bill's posting event, in the same transaction as its journal.
     const emitBillPosted = (bill: any, tx: PostingTx | null) =>
       enqueueModuleEvent(tenantId, "purchase.bill.posted", bill._id, {
-        documentId: bill._id, documentNumber: bill.name, status: DOCUMENT_STATUS.POSTED, journalEntryId: bill.journalId, amountMinor: toMinor(bill.amountTotal),
+        documentId: bill._id, documentNumber: bill.name, status: DOCUMENT_STATUS.POSTED, journalEntryId: bill.journalId, amountMinor: inrMinor(bill, bill.amountTotal),
       }, tx?.session);
 
     // C-21 (D-14): posting, payment and the bill update run as one transaction (see lib/accounting/financialTransaction.ts).
@@ -500,7 +500,8 @@ export async function PATCH(
         // EVT-03 (D32): one event per payment journal (a no-op payment posts none).
         if (paid.journalEntryId) {
           await enqueueModuleEvent(tenantId, "purchase.bill.payment_posted", paid.journalEntryId, {
-            documentId: currentBill._id, documentNumber: currentBill.name, status: paid.paymentState, journalEntryId: paid.journalEntryId, amountMinor: toMinor(paid.amountApplied),
+          paymentRate: body.paymentRate,
+            documentId: currentBill._id, documentNumber: currentBill.name, status: paid.paymentState, journalEntryId: paid.journalEntryId, amountMinor: inrMinor(currentBill, paid.amountApplied),
           }, tx?.session);
         }
         body.state = currentBill.state;

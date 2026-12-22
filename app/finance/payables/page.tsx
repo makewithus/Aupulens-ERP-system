@@ -30,6 +30,7 @@ interface Bill {
   vendorEmail: string;
   total: number;
   currency: string;
+  exchangeRate?: number;
   status: string;
   issueDate: string;
   dueDate: string;
@@ -54,6 +55,7 @@ export default function PayablesPage() {
   const [payingBillId, setPayingBillId] = useState<string | null>(null);
   const [bankAccounts, setBankAccounts] = useState<any[]>([]);
   const [paymentAccountId, setPaymentAccountId] = useState('');
+  const [paymentRate, setPaymentRate] = useState('');
 
   // CH-07: ?ageing=<bucket> (from an ageing bar) narrows the list to that bucket's open posted bills.
   const [ageing, setAgeing] = useState<string | null>(null);
@@ -194,6 +196,7 @@ export default function PayablesPage() {
 
   const openPayDialog = async (billId: string) => {
     setPayingBillId(billId);
+    setPaymentRate('');
     setError('');
     if (bankAccounts.length > 0) return;
     try {
@@ -213,6 +216,9 @@ export default function PayablesPage() {
     }
   };
 
+  const payingBill = bills.find((b) => b._id === payingBillId);
+  const payingForeign = Boolean(payingBill && payingBill.currency !== 'INR');
+
   const handleMarkPaid = async () => {
     if (!payingBillId || !paymentAccountId) return;
     try {
@@ -223,6 +229,7 @@ export default function PayablesPage() {
           status: 'paid',
           paidDate: new Date().toISOString(),
           paymentAccountId,
+          ...(payingForeign ? { paymentRate: Number(paymentRate) } : {}),
         }),
       });
 
@@ -239,8 +246,8 @@ export default function PayablesPage() {
     }
   };
 
-  const formatCurrency = (amount: number) => {
-    return `₹${amount.toLocaleString('en-IN')}`;
+  const formatCurrency = (amount: number, currency = 'INR') => {
+    return `${currency === 'INR' ? '₹' : `${currency} `}${amount.toLocaleString('en-IN')}`;
   };
 
   const formatDate = (dateString: string) => {
@@ -596,7 +603,7 @@ export default function PayablesPage() {
                         <TableCell className="text-sm">{formatDate(bill.issueDate)}</TableCell>
                         <TableCell className="text-sm">{formatDate(bill.dueDate)}</TableCell>
                         <TableCell className="text-right font-semibold font-sans tabular-nums">
-                          {formatCurrency(bill.total)}
+                          {formatCurrency(bill.total, bill.currency)}
                         </TableCell>
                         <TableCell>{getStatusBadge(bill.status)}</TableCell>
                         <TableCell>
@@ -660,9 +667,25 @@ export default function PayablesPage() {
                 </SelectContent>
               </Select>
             </div>
+            {payingForeign && (
+              <div className="space-y-2">
+                <Label htmlFor="payables-payment-rate">Bank exchange rate (₹ per {payingBill?.currency})</Label>
+                <Input
+                  id="payables-payment-rate"
+                  type="number"
+                  min="0"
+                  step="any"
+                  value={paymentRate}
+                  onChange={(e) => setPaymentRate(e.target.value)}
+                />
+                <p className="text-xs text-muted-foreground">
+                  The bill was booked at {payingBill?.exchangeRate ?? 'no rate'}. The difference is posted as an exchange gain or loss.
+                </p>
+              </div>
+            )}
             <div className="flex justify-end gap-2">
               <Button variant="outline" onClick={() => setPayingBillId(null)}>Cancel</Button>
-              <Button disabled={!paymentAccountId} onClick={handleMarkPaid}>Confirm Payment</Button>
+              <Button disabled={!paymentAccountId || (payingForeign && !(Number(paymentRate) > 0))} onClick={handleMarkPaid}>Confirm Payment</Button>
             </div>
           </div>
         </DialogContent>

@@ -2,6 +2,7 @@
  * Books-health invariants (Finance guide INV-1, INV-2, INV-3), read-only, for the QA-02/03 tests
  * and nightly reconciliation monitor (ACC-11, QA-06). Amounts are compared in integer paise.
  */
+import { inrMinor } from "@/lib/accounting/fxRate";
 import mongoose from "mongoose";
 import JournalEntry from "@/models/finance/JournalEntry";
 import JournalLine from "@/models/finance/JournalLine";
@@ -354,8 +355,8 @@ export async function checkExtendedInvariants(tenantId: string): Promise<Extende
     sumPostedGlByAccounts(tenantId, arAccts.map((a) => a._id)),
     sumPostedGlByAccounts(tenantId, apAccts.map((a) => a._id)),
     Invoice.find({ tenantId, state: DOCUMENT_STATUS.POSTED, moveType: { $in: ["out_invoice", "in_invoice"] }, paymentState: { $ne: "paid" }, isHistoryOnly: { $ne: true } })
-      .select("moveType amountResidual amountTotal")
-      .lean<Array<{ moveType: string; amountResidual?: number; amountTotal?: number }>>(),
+      .select("moveType amountResidual amountTotal currencyId exchangeRate")
+      .lean<Array<{ moveType: string; amountResidual?: number; amountTotal?: number; currencyId?: string; exchangeRate?: number }>>(),
   ]);
   let arGlMinor = 0;
   for (const v of arGlMap.values()) arGlMinor += v.debitMinor - v.creditMinor;
@@ -364,7 +365,7 @@ export async function checkExtendedInvariants(tenantId: string): Promise<Extende
   let arSubMinor = 0;
   let apSubMinor = 0;
   for (const inv of openInvoices) {
-    const resMinor = Math.round((inv.amountResidual ?? inv.amountTotal ?? 0) * 100);
+    const resMinor = inrMinor(inv, inv.amountResidual ?? inv.amountTotal);
     if (inv.moveType === "out_invoice") arSubMinor += resMinor;
     else if (inv.moveType === "in_invoice") apSubMinor += resMinor;
   }
@@ -396,8 +397,8 @@ export async function checkExtendedInvariants(tenantId: string): Promise<Extende
     const [taxGlMap, taxInvoices, taxSalesInvoices] = await Promise.all([
       sumPostedGlByAccounts(tenantId, taxAccts.map((a) => a._id)),
       Invoice.find({ tenantId, state: DOCUMENT_STATUS.POSTED, moveType: { $in: ["out_invoice", "in_invoice"] }, amountTax: { $gt: 0 }, isHistoryOnly: { $ne: true } })
-        .select("moveType amountTax")
-        .lean<Array<{ moveType: string; amountTax?: number }>>(),
+        .select("moveType amountTax currencyId exchangeRate")
+        .lean<Array<{ moveType: string; amountTax?: number; currencyId?: string; exchangeRate?: number }>>(),
       mongoose.models?.SalesInvoice
         ? SalesInvoice.find({ tenantId, status: { $nin: ["draft", "cancelled", "void"] }, isHistoryOnly: { $ne: true } })
             .select("isCreditNote postedSnapshot.totalTax taxes.gstBreakup")
@@ -406,7 +407,7 @@ export async function checkExtendedInvariants(tenantId: string): Promise<Extende
     ]);
     for (const v of taxGlMap.values()) taxGlMinor += v.creditMinor - v.debitMinor;
     for (const inv of taxInvoices) {
-      const t = Math.round((inv.amountTax ?? 0) * 100);
+      const t = inrMinor(inv, inv.amountTax);
       invoiceTaxMinor += inv.moveType === "out_invoice" ? t : -t;
     }
     for (const sinv of taxSalesInvoices) {

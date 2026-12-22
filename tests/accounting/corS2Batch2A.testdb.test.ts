@@ -34,6 +34,12 @@ import Payroll from "@/models/hr/Payroll";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { GET as gstReport } from "@/app/api/finance/reports/gst/route";
+import { POST as createBill } from "@/app/api/finance/bills/route";
+import { PATCH as patchBillRoute } from "@/app/api/finance/bills/[id]/route";
+import { checkExtendedInvariants } from "@/lib/accounting/invariants";
+import { postInvoicePayment } from "@/lib/accounting/payments";
+import { approvePaymentRun, createPaymentRun, settlePaymentRunFeedback } from "@/lib/accounting/paymentRuns";
+import Invoice from "@/models/finance/Invoice";
 
 const run = process.env.QA_RUN_DB_TESTS === "1";
 const MAKER = new mongoose.Types.ObjectId().toString();
@@ -64,7 +70,7 @@ async function balance(T: string, accountId: unknown) {
     { $match: { tenantId: T, status: "posted" } }, { $unwind: "$lineIds" }, { $match: { "lineIds.accountId": accountId } },
     { $group: { _id: null, n: { $sum: { $subtract: ["$lineIds.debit", "$lineIds.credit"] } } } },
   ]);
-  return Number((rows[0]?.n ?? 0).toFixed(2));
+  return Number((rows[0]?.n ?? 0).toFixed(2)) + 0; // no -0
 }
 const roleBalance = async (T: string, role: Parameters<typeof getRoleAccount>[1]) => balance(T, (await getRoleAccount(T, role))._id);
 
@@ -176,6 +182,91 @@ describe.skipIf(!run)("§61.14 Batch 2A (DB)", () => {
   }, 60_000);
 
   describe("#10, #11, COR-14: depreciation", () => {
+  const bill = async (id: unknown, body: object) => read(await patchBillRoute(req(body), params(id)));
+  async function draftBill(T: string, over: Record<string, unknown> = {}) {
+    as(T);
+    const amount = Number(over.amountTotal ?? 100);
+    const made = await read(await createBill(req({
+      partnerId: (await partyOf(T))._id, poMatchStatus: "matched", dueDate: new Date(), amountUntaxed: amount, amountTax: 0, amountTotal: amount,
+      invoiceLines: [{ name: "Licence", quantity: 1, priceUnit: amount, priceSubtotal: amount, accountId: (await getRoleAccount(T, "default_expense"))._id }], ...over,
+    }, "POST")));
+    expect(made.status, JSON.stringify(made.json)).toBe(200);
+    expect(await bill(made.json.item._id, { state: "pending_approval" })).toMatchObject({ status: 200 });
+    return made.json.item._id as string;
+  }
+  async function postedBill(T: string, over: Record<string, unknown> = {}) {
+    const id = await draftBill(T, over);
+    as(T, CHECKER);
+    expect(await bill(id, { state: "approved" })).toMatchObject({ status: 200 });
+    expect(await bill(id, { state: "posted" })).toMatchObject({ status: 200 });
+    return id;
+  }
+
+  describe("#6, #7, COR-18: foreign documents settle in rupees", () => {
+    const usd = { currencyId: "USD", exchangeRate: 83.337 };
+
+    it("INV-4, ageing and exports read rupees, and part payments leave no paisa behind", async () => {
+      const T = await freshTenant("fxp");
+      const bank = String((await getRoleAccount(T, "bank"))._id);
+      const id = await postedBill(T, usd);
+      expect(await roleBalance(T, "ap_control")).toBe(-8333.7);
+      expect((await ageOpenItems(T, "ap")).totalMinor).toBe(833_370);
+      expect((await openItems(T)).map((r) => r.residualMinor)).toEqual([833_370]);
+      expect(await checkExtendedInvariants(T)).toMatchObject({ inv4: { ok: true } });
+
+      for (const paymentAmount of [33.33, 33.33, 33.34]) expect(await bill(id, { paymentAmount, paymentAccountId: bank })).toMatchObject({ status: 200 });
+      expect(await Invoice.findById(id).lean()).toMatchObject({ paymentState: "paid", amountResidual: 0 });
+      expect(await roleBalance(T, "ap_control")).toBe(0);
+    }, 60_000);
+
+    it("a payment at the bank's rate books the realised gain or loss", async () => {
+      const T = await freshTenant("fxg");
+      const bank = await getRoleAccount(T, "bank");
+      const cost = await roleBalance(T, "default_expense");
+      const id = await postedBill(T, { currencyId: "USD", exchangeRate: 80 });
+      const paid = await bill(id, { paymentState: "paid", paymentAccountId: String(bank._id), paymentRate: 84 });
+      expect(paid.status, JSON.stringify(paid.json)).toBe(200);
+      expect(await balance(T, bank._id)).toBe(-8_400);
+      expect(await roleBalance(T, "ap_control")).toBe(0);
+      expect(await roleBalance(T, "default_expense")).toBe(cost + 8_000 + 400);
+
+      const income = (await Account.findOne({ tenantId: T, accountClass: "other_income", isPosting: { $ne: false } }).lean<any>())!;
+      const ar = await getRoleAccount(T, "ar_control");
+      const inv: any = await Invoice.create({
+        tenantId: T, name: "INV-USD", partnerId: (await partyOf(T))._id, moveType: "out_invoice", state: "posted", invoiceDate: new Date(), dueDate: new Date(),
+        currencyId: "USD", exchangeRate: 80, invoiceLines: [{ name: "Work", quantity: 1, priceUnit: 100, priceSubtotal: 100 }],
+        amountUntaxed: 100, amountTax: 0, amountTotal: 100, amountResidual: 100, createdBy: MAKER,
+      } as any);
+      await postInvoicePayment({ invoice: inv, tenantId: T, createdBy: MAKER, paymentAccountId: String(bank._id), paymentRate: 84 });
+      expect(await balance(T, bank._id)).toBe(0);
+      expect(await balance(T, ar._id)).toBe(-8_000);
+      expect(await balance(T, income._id)).toBe(-400);
+
+      const bad = await postedBill(T, { currencyId: "USD", exchangeRate: 80 });
+      expect((await bill(bad, { paymentState: "paid", paymentAccountId: String(bank._id), paymentRate: -1 })).status).toBe(400);
+      expect(await Invoice.findById(bad).lean()).toMatchObject({ paymentState: "not_paid", amountResidual: 100 });
+    }, 60_000);
+
+    it("a payment run sends rupees to the bank and clears the bill", async () => {
+      vi.stubEnv("ENCRYPTION_KEY", Buffer.alloc(32, 7).toString("base64"));
+      const T = await freshTenant("fxr");
+      const bank = await getRoleAccount(T, "bank");
+      const id = await postedBill(T, { currencyId: "USD", exchangeRate: 80 });
+      const partyId = String((await Invoice.findById(id).lean<any>()).partnerId);
+      const made = await createPaymentRun(T, {
+        billIds: [id], bankAccountId: String(bank._id), createdBy: MAKER, fxRates: { USD: 82 },
+        bankDetailsByParty: [{ partyId, accountNumber: "9988776655", ifsc: "HDFC0001234" }],
+      } as any);
+      expect(made.items[0]).toMatchObject({ amountMinor: 820_000, foreignAmountMinor: 10_000, currencyId: "USD" });
+      const approved = await approvePaymentRun(T, String(made._id), CHECKER, { confirmBankOverrides: true });
+      expect(approved.bankFileCsv).toContain(",8200.00");
+      await settlePaymentRunFeedback(T, String(made._id), [{ billId: id, status: "confirmed" }] as any, CHECKER);
+      expect(await Invoice.findById(id).lean()).toMatchObject({ paymentState: "paid", amountResidual: 0 });
+      expect(await balance(T, bank._id)).toBe(-8_200);
+      expect(await roleBalance(T, "ap_control")).toBe(0);
+    }, 60_000);
+  });
+
     const month = (n: number) => new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth() - n, 10, 6)).toISOString();
     const compute = async (assetId: unknown, date?: string) => read(await computeDepreciation(req({ assetId, date }, "POST")));
     async function machine(T: string, over: Record<string, unknown> = {}) {

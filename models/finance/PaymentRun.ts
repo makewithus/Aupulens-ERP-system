@@ -11,7 +11,12 @@ export interface IPaymentRunItem {
   partyName: string;
   isMsme: boolean;
   dueDate?: Date;
+  /** Rupees leaving the bank. */
   amountMinor: number;
+  /** Foreign bills only: the bill's currency, its amount in that currency and the bank's rate. */
+  currencyId?: string;
+  foreignAmountMinor?: number;
+  paymentRate?: number;
   beneficiaryAccountMasked: string;
   beneficiaryAccountEncrypted?: string;
   beneficiaryIfsc: string;
@@ -47,6 +52,9 @@ const PaymentRunItemSchema = new Schema<IPaymentRunItem>(
     isMsme: { type: Boolean, default: false },
     dueDate: { type: Date },
     amountMinor: { type: Number, required: true, min: 1 },
+    currencyId: { type: String },
+    foreignAmountMinor: { type: Number },
+    paymentRate: { type: Number },
     beneficiaryAccountMasked: { type: String, required: true },
     beneficiaryAccountEncrypted: { type: String },
     beneficiaryIfsc: { type: String, required: true },

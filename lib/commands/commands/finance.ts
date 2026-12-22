@@ -1,3 +1,4 @@
+import { documentFxRate, inrMinor, normalizeCurrency } from "@/lib/accounting/fxRate";
 import mongoose from "mongoose";
 import Account from "@/models/finance/Account";
 import Invoice from "@/models/finance/Invoice";
@@ -130,7 +131,7 @@ export async function loadMasterSnapshot(
       amountResidual: { $gt: 0 },
       moveType: { $in: ["in_invoice", "out_invoice"] },
     })
-      .select("_id name partnerId vendorId moveType invoiceDate dueDate amountUntaxed amountTotal amountResidual journalId")
+      .select("_id name partnerId vendorId moveType invoiceDate dueDate amountUntaxed amountTotal amountResidual currencyId exchangeRate journalId")
       .sort({ dueDate: 1, invoiceDate: 1 })
       .lean<Array<Record<string, any>>>(),
   ]);
@@ -161,7 +162,18 @@ async function resolveRoleFallback(tenantId: string, roleId: Parameters<typeof r
   }
 }
 
-const dueMinor = (doc: Record<string, any>) => Math.round(Number(doc.amountResidual ?? 0) * 100);
+/** What is due on a document, in rupees as the ledger holds it (COR-18: a foreign document converts at its own rate). */
+const dueMinor = (doc: Record<string, any>) => inrMinor(doc, doc.amountResidual);
+const isForeign = (doc: Record<string, any>) => normalizeCurrency(doc.currencyId) !== "INR";
+
+/** A command carries rupees only, so a foreign document settles here in full at its own rate; the payment form takes the bank's rate and part payments. */
+function assertSettlesHere(doc: Record<string, any>, settleMinor: number) {
+  if (!isForeign(doc)) return;
+  documentFxRate(doc);
+  if (settleMinor !== dueMinor(doc)) {
+    throw new CommandError("FX_PART_PAYMENT", 422, `${doc.name} is in ${doc.currencyId}. Record a part payment, or a payment at another exchange rate, on the document itself.`);
+  }
+}
 const inr = (minor: number) => `₹${moneyFmt(minor).toLocaleString("en-IN")}`;
 
 const SETTLE_OLDEST = "settle:oldest";
@@ -189,6 +201,7 @@ function settleOpenDocuments(
     for (const doc of targets) {
       const settleMinor = Math.min(left, dueMinor(doc));
       if (settleMinor <= 0) break;
+      assertSettlesHere(doc, settleMinor);
       allocations.push({ doc, settleMinor });
       left -= settleMinor;
     }
@@ -243,8 +256,12 @@ async function applyAllocations(
     if (!row || before !== dueMinor(doc)) {
       throw new CommandError("PREVIEW_STALE", 409, `${doc.name} changed since this preview was prepared. Please review it again.`);
     }
-    deltas.push({ invoiceId: String(row._id), settleMinor, residualBeforeMinor: before, paymentStateBefore: row.paymentState });
-    row.amountResidual = moneyFmt(before - settleMinor);
+    assertSettlesHere(row, settleMinor);
+    // The undo restores the document's own currency, so its deltas are kept in it.
+    const ownBefore = Math.round(Number(row.amountResidual ?? 0) * 100);
+    const ownSettled = isForeign(row) ? ownBefore : settleMinor;
+    deltas.push({ invoiceId: String(row._id), settleMinor: ownSettled, residualBeforeMinor: ownBefore, paymentStateBefore: row.paymentState });
+    row.amountResidual = moneyFmt(ownBefore - ownSettled);
     row.paymentState = before === settleMinor ? PAYMENT_STATE.PAID : PAYMENT_STATE.PARTIAL;
     await row.save({ session: session ?? undefined });
   }
@@ -266,9 +283,9 @@ async function billsWithTdsWithheld(
   const out = new Set<string>();
   for (const bill of bills) {
     const id = String(bill._id);
-    const totalMinor = Math.round(Number(bill.amountTotal ?? 0) * 100);
+    const totalMinor = inrMinor(bill, bill.amountTotal);
     const gap = totalMinor - dueMinor(bill);
-    const bases = [totalMinor, Math.round(Number(bill.amountUntaxed ?? 0) * 100)];
+    const bases = [totalMinor, inrMinor(bill, bill.amountUntaxed)];
     if (gap > 0 && bases.some((base) => tdsFor(base).tdsMinor === gap)) {
       out.add(id);
       continue;

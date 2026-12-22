@@ -4,11 +4,11 @@ import Account from "@/models/finance/Account";
 import Invoice from "@/models/finance/Invoice";
 import Customer from "@/models/sales/Customer";
 import { decrypt, encryptVersioned } from "@/lib/crypto";
-import { getRoleAccount } from "@/lib/accounting/accountRoles";
-import { createPostedJournalEntry } from "@/lib/accounting/posting";
+import { normalizeCurrency, paymentFxRate } from "@/lib/accounting/fxRate";
+import { postInvoicePayment } from "@/lib/accounting/payments";
 import { runFinancialTransaction } from "@/lib/accounting/financialTransaction";
 import { appendAudit } from "@/lib/audit/chain";
-import { DOCUMENT_STATUS, PAYMENT_STATE, VOUCHER_TYPE } from "@/lib/constants/statuses";
+import { DOCUMENT_STATUS } from "@/lib/constants/statuses";
 
 /**
  * §67.17 FIN-E01 / GT-FIN-E01 / Guard I-13:
@@ -57,6 +57,8 @@ export async function createPaymentRun(
     bankAccountId: string;
     createdBy: string;
     bankDetailsByParty?: VendorBankOverride[];
+    /** COR-18: the bank's rate per currency for foreign bills; without one a bill pays at its own rate. */
+    fxRates?: Record<string, unknown>;
   },
 ): Promise<IPaymentRun> {
   if (!input.billIds.length) throw new PaymentRunError(400, "NO_BILLS", "Pick at least one due vendor bill.");
@@ -142,7 +144,9 @@ export async function createPaymentRun(
       );
     }
     const residual = Number(b.amountResidual ?? b.amountTotal ?? 0);
-    const amountMinor = Math.round(residual * 100);
+    const currencyId = normalizeCurrency(b.currencyId);
+    const paymentRate = paymentFxRate(b, input.fxRates?.[currencyId]);
+    const amountMinor = Math.round(Number((residual * paymentRate * 100).toFixed(4)));
     if (amountMinor <= 0) {
       throw new PaymentRunError(422, "BILL_ALREADY_PAID", `Bill ${billNo} has no balance due.`);
     }
@@ -155,6 +159,7 @@ export async function createPaymentRun(
       isMsme,
       dueDate: b.dueDate ? new Date(b.dueDate) : undefined,
       amountMinor,
+      ...(currencyId === "INR" ? {} : { currencyId, foreignAmountMinor: Math.round(residual * 100), paymentRate }),
       beneficiaryAccountMasked: maskAccount(accountNum),
       beneficiaryAccountEncrypted: encryptVersioned(accountNum),
       beneficiaryIfsc: ifsc,
@@ -278,7 +283,6 @@ export async function settlePaymentRunFeedback(
       throw new PaymentRunError(409, "RUN_NOT_APPROVED", "Payment run must be approved/exported before settlement.");
     }
 
-    let fallbackApId: mongoose.Types.ObjectId | undefined;
     const feedbackMap = new Map(feedback.map((f) => [f.billId, f]));
 
     for (const item of run.items) {
@@ -295,64 +299,31 @@ export async function settlePaymentRunFeedback(
         throw new PaymentRunError(404, "BILL_NOT_FOUND", `Vendor bill ${item.billNumber} not found.`);
       }
       const residualMinor = Math.round(Number(bill.amountResidual ?? bill.amountTotal ?? 0) * 100);
-      if (item.amountMinor > residualMinor) {
+      // The bill's own currency: older foreign items stored it in amountMinor.
+      const payMinor = item.foreignAmountMinor ?? item.amountMinor;
+      if (payMinor > residualMinor) {
         throw new PaymentRunError(
           409,
           "BILL_OVERPAYMENT",
-          `Cannot settle ${(item.amountMinor / 100).toFixed(2)} for ${item.billNumber}; only ${(residualMinor / 100).toFixed(2)} remains due.`,
+          `Cannot settle ${(payMinor / 100).toFixed(2)} for ${item.billNumber}; only ${(residualMinor / 100).toFixed(2)} remains due.`,
         );
       }
 
-      let debitAccountId = bill.payableAccountId as mongoose.Types.ObjectId | undefined;
-      if (!debitAccountId) {
-        if (!fallbackApId) {
-          const apRole = await getRoleAccount(tenantId, "ap_control", { session: tx.session });
-          fallbackApId = apRole._id as mongoose.Types.ObjectId;
-        }
-        debitAccountId = fallbackApId;
-      }
-
-      const amountRupees = item.amountMinor / 100;
-      const je = await createPostedJournalEntry(
-        {
-          tenantId,
-          origin: "purchase",
-          voucherType: VOUCHER_TYPE.PAYMENT,
-          header: { journalType: "bank", date, ref: `${run.runNumber}:${item.billNumber}` },
-          lineIds: [
-            {
-              accountId: debitAccountId,
-              partnerId: item.partyId,
-              debit: amountRupees,
-              credit: 0,
-              label: `Bill payment ${item.billNumber}`,
-            },
-            {
-              accountId: run.bankAccountId,
-              debit: 0,
-              credit: amountRupees,
-              label: `NEFT/RTGS ${run.runNumber}`,
-            },
-          ],
-          createdBy: actorId,
-        },
+      // The bill screen's payment service: period lock, part-payment rounding, realised exchange gain or loss, paid date.
+      const paid = await postInvoicePayment({
+        invoice: bill,
+        tenantId,
+        createdBy: actorId,
+        amount: payMinor / 100,
+        paymentDate: date,
+        paymentAccountId: String(run.bankAccountId),
+        reference: `${run.runNumber}:${item.billNumber}`,
+        paymentRate: item.paymentRate,
         tx,
-        { emitEvent: false },
-      );
-
-      const nextResidualMinor = residualMinor - item.amountMinor;
-      await Invoice.updateOne(
-        { _id: item.billId, tenantId },
-        {
-          $set: {
-            amountResidual: nextResidualMinor / 100,
-            paymentState: nextResidualMinor === 0 ? PAYMENT_STATE.PAID : PAYMENT_STATE.PARTIAL,
-          },
-        },
-        { session: tx.session },
-      );
+      });
+      await bill.save({ session: tx.session });
       item.status = "confirmed";
-      item.journalId = je._id as mongoose.Types.ObjectId;
+      item.journalId = paid.journalEntryId;
     }
 
     if (!run.items.some((i) => i.status === "pending")) {

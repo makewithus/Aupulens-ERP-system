@@ -389,7 +389,7 @@ const DEFS: Record<AccountClassId, Def> = {
     ...base, ...nominal("CREDIT"), label: "Other income", element: "INCOME", defaultTerm: "NA", plLayer: "OTHER_INCOME", codeBlocks: ["42"],
     // Interest and dividends are shown under Investing in the cash flow; the rest under Operating.
     statementLines: div2("P&L › Other income"), cashFlow: "OPERATING",
-    postedBy: ["banking", "fixed_assets", "manual"], yearEnd: "CLOSE_TO_RETAINED_EARNINGS",
+    postedBy: ["purchase", "sales", "banking", "fixed_assets", "manual"], yearEnd: "CLOSE_TO_RETAINED_EARNINGS", // purchase/sales: realised exchange gains
   },
 
   // ── Expenses (§67.2 splits §66.1's expense class into the Schedule III lines) ──
@@ -423,7 +423,7 @@ const DEFS: Record<AccountClassId, Def> = {
   other_expense: {
     ...base, ...nominal("DEBIT"), label: "Other expenses", element: "EXPENSE", defaultTerm: "NA", plLayer: "OPEX", codeBlocks: ["61"],
     statementLines: div2("P&L › Other expenses (by subtype in the note)"), cashFlow: "OPERATING",
-    postedBy: ["purchase", "expenses", "payroll", "banking", "manufacturing", "logistics", "projects", "period_close", "manual"], yearEnd: "CLOSE_TO_RETAINED_EARNINGS",
+    postedBy: ["purchase", "sales", "expenses", "payroll", "banking", "manufacturing", "logistics", "projects", "period_close", "manual"], yearEnd: "CLOSE_TO_RETAINED_EARNINGS",
   },
   tax_expense: {
     ...base, ...nominal("DEBIT"), label: "Tax expense (current, deferred)", element: "EXPENSE", defaultTerm: "NA",

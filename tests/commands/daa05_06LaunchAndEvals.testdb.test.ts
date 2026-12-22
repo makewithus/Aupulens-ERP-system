@@ -485,6 +485,18 @@ describe.skipIf(!runDb)("§70 DAA-05..06 Launch Commands End-to-End DB Suite (27
     expect(await Invoice.findById(inv._id).lean()).toMatchObject({ amountResidual: 40000, paymentState: "partial" });
   });
 
+  it("COR-18: a foreign bill settles in rupees at its own rate, only in full, and undo restores its own currency", async () => {
+    const bill = await openDoc("B-USD", alphaVendorId, 100, 100, { currencyId: "USD", exchangeRate: 85.5 });
+    const part = await say(FIN_CREATOR, "Pay ₹5,000 to Alpha Metals from HDFC on 2026-10-15");
+    expect((await act(cmdAnswerPost, FIN_CREATOR, part.body.run._id, { answers: { settlement: { targetId: "settle:oldest" } } })).body).toMatchObject({ code: "FX_PART_PAYMENT" });
+    const pay = await say(FIN_CREATOR, "Pay ₹8,550 to Alpha Metals from HDFC on 2026-10-15");
+    expect(pay.body.outcome, JSON.stringify(pay.body)).toBe("proposed");
+    expect((await act(cmdApprovePost, FIN_APPROVER, pay.body.run._id)).status).toBe(200);
+    expect(await Invoice.findById(bill._id).lean()).toMatchObject({ amountResidual: 0, paymentState: "paid" });
+    expect((await act(cmdUndoPost, FIN_APPROVER, pay.body.run._id, { reason: "wrong vendor" })).status).toBe(200);
+    expect(await Invoice.findById(bill._id).lean()).toMatchObject({ amountResidual: 100, paymentState: "not_paid" });
+  });
+
   it("F32: an undo that cannot restore the document rolls the reversal back too", async () => {
     const bill = await openDoc("B-2", alphaVendorId, 30000, 30000);
     const pay = await say(FIN_CREATOR, "Pay ₹30,000 to Alpha Metals from HDFC on 2026-10-15");

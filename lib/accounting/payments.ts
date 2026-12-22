@@ -14,7 +14,7 @@ import { enqueueModuleEvent, toMinor } from "@/lib/events/outbox";
 import { validateJournalLinesForPosting } from "@/lib/accounting/journal-validation";
 import { assertTransactionNotLocked, lockModuleForMoveType } from "@/lib/accounting/transactionLock";
 import { getRoleAccount } from "@/lib/accounting/accountRoles";
-import { documentFxRate, normalizeCurrency, PaymentValidationError } from "@/lib/accounting/fxRate";
+import { documentFxRate, fxResultAccount, normalizeCurrency, paymentFxRate, PaymentValidationError } from "@/lib/accounting/fxRate";
 
 type InvoiceDocument = InstanceType<typeof Invoice>;
 
@@ -130,6 +130,7 @@ export async function postInvoicePayment({
   paymentAccountId,
   reference,
   chequeNumber,
+  paymentRate,
   tx = null,
 }: {
   invoice: InvoiceDocument;
@@ -140,6 +141,8 @@ export async function postInvoicePayment({
   paymentAccountId?: string;
   reference?: string;
   chequeNumber?: string;
+  /** COR-18: the rate the bank used for a foreign document; the difference from the document's rate is a realised gain or loss. */
+  paymentRate?: unknown;
   /** C-21: when given, the payment journal joins this transaction (the caller saves `invoice` in it too). */
   tx?: PostingTx | null;
 }): Promise<PaymentPostingResult> {
@@ -170,6 +173,8 @@ export async function postInvoicePayment({
   // before anything changes. The finance routes also check this up front, before posting the document itself.
   await assertTransactionNotLocked(tenantId, lockModuleForMoveType(invoice.moveType), paymentDate);
 
+  const currency = normalizeCurrency(invoice.currencyId);
+  const symbol = currency === "INR" ? "₹" : `${currency} `;
   const requestedAmount =
     amount === undefined ? currentResidual : roundCurrency(Number(amount) || 0);
   if (requestedAmount <= 0) {
@@ -177,11 +182,12 @@ export async function postInvoicePayment({
   }
   if (requestedAmount - currentResidual > 0.01) {
     throw new PaymentValidationError(
-      `Payment amount ₹${requestedAmount.toFixed(2)} exceeds the outstanding balance of ₹${currentResidual.toFixed(2)}.`,
+      `Payment amount ${symbol}${requestedAmount.toFixed(2)} exceeds the outstanding balance of ${symbol}${currentResidual.toFixed(2)}.`,
     );
   }
 
   const fxRate = documentFxRate(invoice);
+  const settlementRate = paymentFxRate(invoice, paymentRate);
   const amountApplied = requestedAmount >= currentResidual - 0.01 ? currentResidual : requestedAmount;
   const residual = roundCurrency(currentResidual - amountApplied);
   const paymentState = derivePaymentState({
@@ -205,10 +211,12 @@ export async function postInvoicePayment({
     ? `Customer receipt for ${invoice.name}`
     : `Vendor payment for ${invoice.name}`;
 
-  const baseAmountApplied = roundCurrency(amountApplied * fxRate);
+  // Relief is the fall in the balance's rupee value, so part payments always add up to what the document booked.
+  const baseAmountApplied = roundCurrency(roundCurrency(currentResidual * fxRate) - roundCurrency(residual * fxRate));
+  const bankAmount = settlementRate === fxRate ? baseAmountApplied : roundCurrency(amountApplied * settlementRate);
+  const fxGain = roundCurrency(isCustomerReceipt ? bankAmount - baseAmountApplied : baseAmountApplied - bankAmount);
 
   // COR-18: the bank line keeps the foreign amount, so a revaluation knows what the account holds.
-  const currency = normalizeCurrency(invoice.currencyId);
   const foreign = currency === "INR" ? {} : { currencyId: currency, amountCurrency: isCustomerReceipt ? amountApplied : -amountApplied };
 
   const journalLines = isCustomerReceipt
@@ -218,7 +226,7 @@ export async function postInvoicePayment({
           ...foreign,
           partnerId: invoice.partnerId,
           label,
-          debit: baseAmountApplied,
+          debit: bankAmount,
           credit: 0,
           sourceDocument: invoice.name,
           sourceId: invoice._id,
@@ -249,11 +257,24 @@ export async function postInvoicePayment({
           partnerId: invoice.partnerId,
           label,
           debit: 0,
-          credit: baseAmountApplied,
+          credit: bankAmount,
           sourceDocument: invoice.name,
           sourceId: invoice._id,
         },
       ];
+  if (fxGain !== 0) {
+    const account = await fxResultAccount(tenantId, fxGain > 0, session);
+    journalLines.push({
+      accountId: account._id as mongoose.Types.ObjectId,
+      partnerId: invoice.partnerId,
+      label: `Realised exchange ${fxGain > 0 ? "gain" : "loss"} on ${invoice.name}`,
+      debit: fxGain < 0 ? -fxGain : 0,
+      credit: fxGain > 0 ? fxGain : 0,
+      sourceDocument: invoice.name,
+      sourceId: invoice._id,
+    });
+  }
+  const journalTotal = Math.max(bankAmount, baseAmountApplied);
 
   const journalEntry = await createPostedJournalEntry({
     tenantId,
@@ -267,9 +288,9 @@ export async function postInvoicePayment({
     voucherType,
     lineIds: journalLines,
     totals: {
-      amountUntaxed: baseAmountApplied,
+      amountUntaxed: journalTotal,
       amountTax: 0,
-      amountTotal: baseAmountApplied,
+      amountTotal: journalTotal,
     },
     createdBy,
   }, tx);

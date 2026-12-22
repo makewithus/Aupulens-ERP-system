@@ -1,3 +1,4 @@
+import { inrMinor } from "@/lib/accounting/fxRate";
 import mongoose from "mongoose";
 import connectDB from "@/lib/db";
 import BankStatement from "@/models/finance/BankStatement";
@@ -121,9 +122,9 @@ function apArDefinition(id: "ap_control" | "ar_control_finance", moveType: "in_i
         paymentState: { $nin: [PAYMENT_STATE.PAID] },
         state: { $ne: DOCUMENT_STATUS.CANCELLED },
       })
-        .select("amountResidual name invoiceDate")
+        .select("amountResidual name invoiceDate currencyId exchangeRate")
         .lean();
-      const leftTotal = round2(openInvoices.reduce((s, i) => s + ((i as { amountResidual?: number }).amountResidual ?? 0), 0));
+      const leftTotal = round2(openInvoices.reduce((s, i) => s + inrMinor(i, (i as { amountResidual?: number }).amountResidual), 0) / 100);
 
       const controlAccount = await Account.findOne({ tenantId, account_type: controlAccountType, isActive: { $ne: false } }).lean();
       if (!controlAccount) {
