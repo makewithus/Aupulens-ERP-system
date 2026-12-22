@@ -69,11 +69,11 @@ async function buildLegacyStockMovePayload(opts: {
   if (ops.length === 0) return null;
 
   const productIds = ops.map((op) => op.productId).filter(Boolean);
-  const products = await Product.find({ tenantId, _id: { $in: productIds } })
+  const products: Array<Record<string, any>> = await Product.find({ tenantId, _id: { $in: productIds } })
     .select("_id header.name tab_general_information.standard_price tab_general_information.uom")
     .lean<Array<Record<string, any>>>()
     .catch(() => []);
-  const prodMap = new Map(products.map((p) => [String(p._id), p]));
+  const prodMap = new Map<string, Record<string, any>>(products.map((p) => [String(p._id), p]));
 
   const lines: Array<Record<string, unknown>> = [];
   let totalValue = 0;
