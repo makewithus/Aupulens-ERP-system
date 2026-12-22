@@ -175,8 +175,7 @@ export function PaymentForm() {
     if (touchedManually || !invoices.length) return;
     if (prefillInvoiceId && !prefillHandled) return;
 
-    const received = Number(amountReceived) || 0;
-    let remaining = received;
+    let remaining = (Number(amountReceived) || 0) + (Number(bankCharges) || 0) + (taxDeducted ? Number(tdsAmount) || 0 : 0);
     const next: Record<string, string> = {};
 
     if (prefillInvoiceId) {
@@ -197,7 +196,7 @@ export function PaymentForm() {
       remaining -= take;
     }
     setApplied(next);
-  }, [amountReceived, invoices, touchedManually, prefillInvoiceId, prefillHandled]);
+  }, [amountReceived, bankCharges, taxDeducted, tdsAmount, invoices, touchedManually, prefillInvoiceId, prefillHandled]);
 
   const totalApplied = useMemo(
     () => Object.values(applied).reduce((acc, v) => acc + (Number(v) || 0), 0),
@@ -210,8 +209,10 @@ export function PaymentForm() {
   const receivedNum = Number(amountReceived) || 0;
   const bankChargesNum = Number(bankCharges) || 0;
   const tdsNum = taxDeducted ? Number(tdsAmount) || 0 : 0;
-  const excess = Math.max(0, receivedNum - bankChargesNum + tdsNum - totalApplied);
-  const overApplied = totalApplied > receivedNum - bankChargesNum + tdsNum + 0.005;
+  // COR-01: bank + TDS + bank charges clears the invoice (validateAllocations checks the same sum).
+  const settles = receivedNum + tdsNum + bankChargesNum;
+  const excess = Math.max(0, settles - totalApplied);
+  const overApplied = totalApplied > settles + 0.005;
 
   const handleSaveNumberSettings = async () => {
     if (numberMode === "manual") {
@@ -261,7 +262,7 @@ export function PaymentForm() {
     for (const def of customFieldDefs) {
       if (def.required && !customFieldValues[def.label]) return `${def.label} is required`;
     }
-    if (overApplied) return "Total applied payment cannot exceed the amount received";
+    if (overApplied) return "Total applied payment cannot exceed the amount received plus TDS and bank charges";
     for (const [invId, amtStr] of Object.entries(applied)) {
       const amt = Number(amtStr) || 0;
       if (amt <= 0) continue;

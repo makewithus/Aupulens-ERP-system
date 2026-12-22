@@ -3,7 +3,7 @@
  *
  * AR = open SalesInvoices (the canonical customer-invoice store; residual = totalAmount − payments, the
  * amount `postSalesInvoiceJournal` debits to AR less receipts) plus posted legacy finance `out_invoice`
- * residuals (credit notes negative). AP = posted vendor bills' `amountResidual` (refunds negative).
+ * residuals. Credit notes of both kinds are negative. AP = posted vendor bills' `amountResidual` (refunds negative).
  * Drafts never count: a SalesInvoice posts once it leaves draft, an Invoice only in state `posted`.
  * Buckets are by days past the due date in IST business days.
  */
@@ -49,9 +49,9 @@ export async function ageOpenItems(tenantId: string, side: AgeingSide, today = t
     side === "ar"
       ? SalesInvoice.aggregate<Row>([
           { $match: { tenantId, ...OPEN_SALES_INVOICE, isHistoryOnly: { $ne: true } } },
-          { $project: { d: dayOf("$dueDate"), r: { $subtract: [paise("$totalAmount"), paise({ $sum: "$payments.amount" })] } } },
+          { $project: { d: dayOf("$dueDate"), cn: { $eq: ["$isCreditNote", true] }, r: { $subtract: [paise("$totalAmount"), paise({ $sum: "$payments.amount" })] } } },
           { $match: { r: { $gt: 0 } } },
-          { $group: { _id: "$d", net: { $sum: "$r" } } },
+          { $group: { _id: "$d", net: { $sum: { $multiply: ["$r", { $cond: ["$cn", -1, 1] }] } } } },
         ])
       : Promise.resolve([] as Row[]),
   ]);

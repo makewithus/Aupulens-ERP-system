@@ -33,6 +33,7 @@ import { SelectSearchAdd } from "@/components/dashboard/SelectSearchAdd";
 import { Chatter } from "@/components/dashboard/Chatter";
 import { toast } from "sonner";
 import { DOCUMENT_STATUS } from "@/lib/constants/statuses";
+import { INDIAN_STATES } from "@/lib/constants/indianStates";
 
 interface ExpensePopupContentProps {
   formData: any;
@@ -333,6 +334,16 @@ export function ExpensePopupContent({
                           className="text-right font-black none-xl border-2 h-11"
                         />
                       </div>
+                    </div>
+                  )}
+
+                  {(formData.isTaxIncluded || Number(formData.taxAmount) > 0) && (
+                    <div className="col-span-2 grid grid-cols-1 md:grid-cols-3 gap-4 border p-4">
+                      <datalist id="expense-gst-states">{INDIAN_STATES.map((state) => <option key={state} value={state} />)}</datalist>
+                      <label className="text-sm"><input type="checkbox" checked={formData.gstInputEligible !== false} disabled={isViewOnly} onChange={(e) => updateField("gstInputEligible", e.target.checked)} /> Eligible for GST input credit</label>
+                      <label className="text-sm">Supplier state<Input list="expense-gst-states" value={formData.supplierState || ""} disabled={isViewOnly} onChange={(e) => updateField("supplierState", e.target.value)} /></label>
+                      <label className="text-sm">Place of supply<Input list="expense-gst-states" value={formData.placeOfSupply || ""} disabled={isViewOnly} onChange={(e) => updateField("placeOfSupply", e.target.value)} /></label>
+                      <p className="text-xs text-muted-foreground md:col-span-3">Both states are needed to post eligible GST. GST that is not eligible stays in the expense cost.</p>
                     </div>
                   )}
                 </div>

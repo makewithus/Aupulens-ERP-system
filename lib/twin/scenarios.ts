@@ -43,7 +43,7 @@ const toMinor = (rupees: unknown) => Math.round(Number(rupees || 0) * 100);
 /** Open documents as expected cash events (minor units, IST days). */
 export async function loadOpenFlows(tenantId: string): Promise<TwinFlow[]> {
   const [sales, legacyAr, bills, orders, pos] = await Promise.all([
-    SalesInvoice.find({ tenantId, ...OPEN_SALES_INVOICE }).select("customerId dueDate totalAmount payments.amount").lean<any[]>(),
+    SalesInvoice.find({ tenantId, ...OPEN_SALES_INVOICE, isCreditNote: { $ne: true } }).select("customerId dueDate totalAmount payments.amount").lean<any[]>(),
     Invoice.find({ tenantId, state: DOCUMENT_STATUS.POSTED, moveType: "out_invoice", amountResidual: { $gt: 0 } }).select("partnerId dueDate invoiceDate amountResidual").lean<any[]>(),
     Invoice.find({ tenantId, state: DOCUMENT_STATUS.POSTED, moveType: "in_invoice", amountResidual: { $gt: 0 } }).select("partnerId dueDate invoiceDate amountResidual").lean<any[]>(),
     SaleOrder.find({ tenantId, status: OPEN_ORDER, $or: [{ invoiceIds: { $exists: false } }, { invoiceIds: { $size: 0 } }] }).select("header.partnerId header.dateOrder totals.amountTotal").lean<any[]>(),

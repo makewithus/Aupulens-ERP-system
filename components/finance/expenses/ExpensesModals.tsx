@@ -90,7 +90,7 @@ export function ExpensesModals({
                 : "Discard"}
             </Button>
 
-            {(formData?.status === "draft" || !formData?.status) && (
+            {(formData?.status === "draft" || formData?.status === "approved" || !formData?.status) && (
               <Button
                 onClick={() => handleSubmit()}
                 disabled={isSubmitting}
@@ -98,9 +98,11 @@ export function ExpensesModals({
               >
                 {isSubmitting
                   ? "Processing..."
-                  : formData?._id
-                    ? "Update Draft"
-                    : "Save Record"}
+                  : formData?.status === "approved"
+                    ? "Save Changes"
+                    : formData?._id
+                      ? "Update Draft"
+                      : "Save Record"}
               </Button>
             )}
           </div>

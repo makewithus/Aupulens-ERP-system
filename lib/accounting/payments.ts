@@ -365,11 +365,11 @@ async function resolveDepositAccountForPosting(
  *
  * Derivation: given the identity (already enforced by
  * lib/sales/paymentAllocation.ts's validateAllocations) that
- *   amountReceived = allocatedTotal + unusedAmount + bankCharges + tdsAmount
+ *   amountReceived + tdsAmount + bankCharges = allocatedTotal + unusedAmount
  * the only way to give bankCharges and tdsAmount their own real debit lines
  * while keeping `Cr AR === allocatedTotal` exactly (required so the GL
  * control account matches the invoice subledger) and the entry balanced, is
- * Dr-Bank = (allocatedTotal + unusedAmount) − bankCharges − tdsAmount. Applying
+ * Dr-Bank = (allocatedTotal + unusedAmount) − bankCharges − tdsAmount, i.e. amountReceived. Applying
  * this to *deltas* rather than absolute values is what makes every scenario
  * above fall out of one formula. Verified against the required conventions:
  * Dr Bank Charges/Cr nothing extra reduces the bank Dr line (rule 2); Dr TDS

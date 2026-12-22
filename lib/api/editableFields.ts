@@ -6,7 +6,7 @@
 export const pickFields = (source: Record<string, any>, fields: readonly string[]): Record<string, any> =>
   Object.fromEntries(fields.filter((field) => source?.[field] !== undefined).map((field) => [field, source[field]]));
 
-export const EXPENSE_FIELDS = ["description", "category", "total", "taxAmount", "isTaxIncluded", "employeeId", "paidBy", "expenseDate", "managerId", "accountId", "paymentAccountId", "notes", "status", "chatter"] as const;
+export const EXPENSE_FIELDS = ["description", "category", "total", "taxAmount", "isTaxIncluded", "gstInputEligible", "supplierState", "placeOfSupply", "employeeId", "paidBy", "expenseDate", "managerId", "accountId", "paymentAccountId", "notes", "status", "chatter"] as const;
 /** A posted expense has a journal entry behind it, so only these can still change. */
 export const POSTED_EXPENSE_FIELDS = ["notes", "chatter"] as const;
 /** The workflow the Expenses screen drives. Same-status saves are allowed; posting needs approval first. */

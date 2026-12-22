@@ -101,7 +101,7 @@ export async function matchPayment(c: Pick<CanonicalEvent, "amountMinor" | "fiel
   if (!payers?.length) return none;
   if (payers.length > 1) return { ...none, exception: "The payer's email, phone or GSTIN matches more than one customer; the receipt went to customer advances." };
   const payerId = payers[0]._id;
-  const open = await SalesInvoice.find({ tenantId, customerId: payerId, ...OPEN_SALES_INVOICE }, INVOICE_FIELDS).sort({ dueDate: 1, _id: 1 }).limit(KEY3_MAX_INVOICES).session(session).lean<OpenInvoice[]>();
+  const open = await SalesInvoice.find({ tenantId, customerId: payerId, ...OPEN_SALES_INVOICE, isCreditNote: { $ne: true } }, INVOICE_FIELDS).sort({ dueDate: 1, _id: 1 }).limit(KEY3_MAX_INVOICES).session(session).lean<OpenInvoice[]>();
   const dues = open.map((inv) => ({ inv, dueMinor: dueMinor(inv) })).filter((d) => d.dueMinor > 0);
   const hit = exactSubset(dues, amount);
   if (Array.isArray(hit)) return { key: 3, allocations: hit.map((d) => ({ invoice: d.inv, amountMinor: d.dueMinor })), payerId, exception: null };

@@ -400,8 +400,8 @@ export async function checkExtendedInvariants(tenantId: string): Promise<Extende
         .lean<Array<{ moveType: string; amountTax?: number }>>(),
       mongoose.models?.SalesInvoice
         ? SalesInvoice.find({ tenantId, status: { $nin: ["draft", "cancelled", "void"] }, isHistoryOnly: { $ne: true } })
-            .select("postedSnapshot.totalTax taxes.gstBreakup")
-            .lean<Array<{ postedSnapshot?: { totalTax?: number }; taxes?: { gstBreakup?: Array<{ amount?: number }> } }>>()
+            .select("isCreditNote postedSnapshot.totalTax taxes.gstBreakup")
+            .lean<Array<{ isCreditNote?: boolean; postedSnapshot?: { totalTax?: number }; taxes?: { gstBreakup?: Array<{ amount?: number }> } }>>()
         : Promise.resolve([]),
     ]);
     for (const v of taxGlMap.values()) taxGlMinor += v.creditMinor - v.debitMinor;
@@ -415,7 +415,7 @@ export async function checkExtendedInvariants(tenantId: string): Promise<Extende
         typeof snap === "number"
           ? snap
           : (sinv.taxes?.gstBreakup ?? []).reduce((s, g) => s + Number(g.amount ?? 0), 0);
-      invoiceTaxMinor += Math.round(gst * 100);
+      invoiceTaxMinor += (sinv.isCreditNote ? -1 : 1) * Math.round(gst * 100);
     }
     if ((taxInvoices.length > 0 || taxSalesInvoices.length > 0) && Math.abs(taxGlMinor - invoiceTaxMinor) > 100) {
       inv7Ok = false;

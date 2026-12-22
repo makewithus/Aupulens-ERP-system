@@ -118,7 +118,9 @@ export async function POST(request: Request) {
         }
 
         if (invoice) {
-          const allocations = [{ invoiceId: String(invoice._id), amount: paymentAmount }];
+          // COR-01: the file's amount is what reached the bank; the charges were also paid by the customer.
+          const settled = Number((paymentAmount + bankCharges).toFixed(2));
+          const allocations = [{ invoiceId: String(invoice._id), amount: settled }];
           let unusedAmount: number;
           try {
             unusedAmount = validateAllocations(allocations, paymentAmount, bankCharges, 0);
@@ -167,7 +169,7 @@ export async function POST(request: Request) {
                 payment,
                 tenantId,
                 createdBy: session.user.id,
-                current: { allocatedTotal: paymentAmount, unusedAmount, bankCharges, tdsAmount: 0 },
+                current: { allocatedTotal: settled, unusedAmount, bankCharges, tdsAmount: 0 },
                 invoiceNumbers: [invoice.number],
                 tx,
               });
@@ -205,7 +207,7 @@ export async function POST(request: Request) {
             taxDeducted: false,
             tdsAmount: 0,
             allocations: [],
-            unusedAmount: paymentAmount,
+            unusedAmount: Number((paymentAmount + bankCharges).toFixed(2)),
             status: PAYMENT_STATUS.PAID,
             paymentType: PAYMENT_TYPE.INVOICE_PAYMENT,
             notes,
@@ -222,7 +224,7 @@ export async function POST(request: Request) {
                 payment,
                 tenantId,
                 createdBy: session.user.id,
-                current: { allocatedTotal: 0, unusedAmount: paymentAmount, bankCharges, tdsAmount: 0 },
+                current: { allocatedTotal: 0, unusedAmount: unallocatedFields.unusedAmount, bankCharges, tdsAmount: 0 },
                 tx,
               });
               await payment.save(tx ? { session: txSession } : {});

@@ -124,7 +124,7 @@ describe.skipIf(!run)("§61.14 Round-2 adversarial audit", () => {
     }
   });
 
-  it("#4 expense posting splits taxAmount even when isTaxIncluded=false, ignores tampered total, and blocks concurrent double-post (409)", async () => {
+  it("#4 expense posting splits taxAmount even when isTaxIncluded=false, refuses a changed total, and blocks concurrent double-post (409)", async () => {
     process.env.POSTING_GUARD_MODE = "enforce";
     const T = await freshPackTenant("exp");
     const expAcc = await getRoleAccount(T, "default_expense");
@@ -147,6 +147,8 @@ describe.skipIf(!run)("§61.14 Round-2 adversarial audit", () => {
       total: 1180,
       taxAmount: 180,
       isTaxIncluded: false,
+      supplierState: "Karnataka",
+      placeOfSupply: "Karnataka",
       paidBy: "employee",
       employeeId: expUser._id,
       accountId: expAcc._id,
@@ -155,22 +157,13 @@ describe.skipIf(!run)("§61.14 Round-2 adversarial audit", () => {
     } as any);
 
     const { PATCH } = await import("@/app/api/finance/expenses/[id]/route");
-    const [r1, r2] = await Promise.all([
-      PATCH(
-        makeRequest(`http://localhost/api/finance/expenses/${exp._id}`, {
-          method: "PATCH",
-          body: JSON.stringify({ status: "posted", total: 9999 }),
-        }),
-        { params: Promise.resolve({ id: String(exp._id) }) },
-      ),
-      PATCH(
-        makeRequest(`http://localhost/api/finance/expenses/${exp._id}`, {
-          method: "PATCH",
-          body: JSON.stringify({ status: "posted", total: 9999 }),
-        }),
-        { params: Promise.resolve({ id: String(exp._id) }) },
-      ),
-    ]);
+    const send = (body: object) =>
+      PATCH(makeRequest(`http://localhost/api/finance/expenses/${exp._id}`, { method: "PATCH", body: JSON.stringify(body) }), {
+        params: Promise.resolve({ id: String(exp._id) }),
+      });
+    expect((await send({ status: "posted", total: 9999 })).status).toBe(409);
+    expect(await JournalEntry.countDocuments({ tenantId: T })).toBe(0);
+    const [r1, r2] = await Promise.all([send({ status: "posted", total: 1180 }), send({ status: "posted" })]);
 
     expect([r1.status, r2.status].sort()).toEqual([200, 409]);
     const saved = await Expense.findById(exp._id).lean<any>();

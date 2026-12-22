@@ -129,7 +129,7 @@ export async function GET(request: Request) {
             status: { $in: [SALES_INVOICE_STATUS.SAVED, SALES_INVOICE_STATUS.PARTIALLY_PAID, SALES_INVOICE_STATUS.OVERDUE] },
             markedFullyPaid: { $ne: true },
           })
-          .select("customerId totalAmount payments")
+          .select("customerId totalAmount payments isCreditNote")
           .lean()
       : [];
 
@@ -138,7 +138,7 @@ export async function GET(request: Request) {
       const cId = String(inv.customerId);
       const paid = (inv.payments || []).reduce((acc: number, p: any) => acc + (Number(p.amount) || 0), 0);
       const outstanding = Math.max(0, (Number(inv.totalAmount) || 0) - paid);
-      receivablesByCust.set(cId, (receivablesByCust.get(cId) || 0) + outstanding);
+      receivablesByCust.set(cId, (receivablesByCust.get(cId) || 0) + (inv.isCreditNote ? -outstanding : outstanding));
     }
 
     const enrichedCustomers = customers.map((c: any) => {

@@ -21,6 +21,10 @@ export interface IExpense extends Document {
   total: number;
   taxAmount: number;
   isTaxIncluded: boolean;
+  /** COR-06: only eligible GST becomes input credit; `false` keeps it in the cost. */
+  gstInputEligible?: boolean;
+  supplierState?: string;
+  placeOfSupply?: string;
   employeeId: mongoose.Types.ObjectId;
   paidBy: "employee" | "company";
   expenseDate: Date;
@@ -54,6 +58,9 @@ const ExpenseSchema = new Schema<IExpense>(
     total: { type: Number, required: true },
     taxAmount: { type: Number, default: 0 },
     isTaxIncluded: { type: Boolean, default: false },
+    gstInputEligible: { type: Boolean },
+    supplierState: { type: String },
+    placeOfSupply: { type: String },
     employeeId: { type: Schema.Types.ObjectId, ref: "User", required: true },
     paidBy: {
       type: String,

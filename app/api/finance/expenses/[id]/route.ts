@@ -9,10 +9,23 @@ import Expense from "@/models/finance/Expense";
 import Account from "@/models/finance/Account";
 import { DOCUMENT_STATUS, VOUCHER_TYPE, TRANSACTION_LOCK_MODULE } from "@/lib/constants/statuses";
 import { assertTransactionNotLocked, TransactionLockError } from "@/lib/accounting/transactionLock";
-import { AccountRoleError, findRoleAccount, getRoleAccount } from "@/lib/accounting/accountRoles";
+import { AccountRoleError, getRoleAccount } from "@/lib/accounting/accountRoles";
+import { GST_INPUT_ROLES, splitGst } from "@/lib/accounting/gst";
 import { createPostedJournalEntry, PostingRuleError } from "@/lib/accounting/posting";
 import { FinancialTransactionError, runFinancialTransaction } from "@/lib/accounting/financialTransaction";
 import { FiscalYearClosedError } from "@/lib/accounting/fiscalYearLock";
+
+/** The screen sends every field back, so only a value that differs from the stored one is an edit. */
+function changedFields(expense: any, body: Record<string, any>): string[] {
+  const form = (field: string, value: any) => {
+    if (["total", "taxAmount"].includes(field)) return Number(value) || 0;
+    if (field === "isTaxIncluded") return Boolean(value);
+    if (field === "gstInputEligible") return value !== false;
+    if (field === "expenseDate") return value ? new Date(value).getTime() : 0;
+    return String(value?._id ?? value ?? "").trim();
+  };
+  return Object.keys(body).filter((f) => f !== "status" && !POSTED_EXPENSE_FIELDS.includes(f as any) && form(f, body[f]) !== form(f, expense[f]));
+}
 
 export async function GET(
   req: NextRequest,
@@ -109,7 +122,14 @@ export async function PATCH(
 
     // If status is being updated to "posted", handle Journal Entry creation atomically
     if (body.status === DOCUMENT_STATUS.POSTED && expense.status !== DOCUMENT_STATUS.POSTED) {
-      const expenseDate = body.expenseDate ? new Date(body.expenseDate) : expense.expenseDate || new Date();
+      const changed = changedFields(expense, body);
+      if (changed.length) {
+        return NextResponse.json(
+          { error: `Save your changes before posting this expense (${changed.join(", ")}).`, code: "UNSAVED_CHANGES", fields: changed },
+          { status: 409 },
+        );
+      }
+      const expenseDate = expense.expenseDate || new Date();
       // C-20: Purchases locks "expenses dated on/before the lock date".
       try {
         await assertTransactionNotLocked(tenantId, TRANSACTION_LOCK_MODULE.PURCHASES, expenseDate);
@@ -125,7 +145,16 @@ export async function PATCH(
       if (rawTax < 0 || rawTax > total) {
         return NextResponse.json({ error: "Expense tax amount must be between zero and total." }, { status: 400 });
       }
-      const taxAmount = Number(rawTax.toFixed(2));
+      // COR-06: ineligible GST stays in the cost; eligible GST goes to IGST or CGST + SGST by place of supply.
+      const taxAmount = expense.gstInputEligible === false ? 0 : Number(rawTax.toFixed(2));
+      let gstParts = { cgst: 0, sgst: 0, igst: 0 };
+      if (taxAmount > 0) {
+        try {
+          gstParts = splitGst(taxAmount, expense.supplierState ?? "", expense.placeOfSupply ?? "");
+        } catch (gstError: any) {
+          return NextResponse.json({ error: `${gstError.message} If this GST can't be claimed, mark it as not eligible.`, code: "GST_STATE_REQUIRED" }, { status: 400 });
+        }
+      }
       const netExpense = Number((total - taxAmount).toFixed(2));
       const entryName = `EXP/${expense._id.toString().slice(-6).toUpperCase()}`;
 
@@ -133,15 +162,15 @@ export async function PATCH(
         const sessionObj = tx?.session ?? null;
         // Atomic claim prevents concurrent double-posting of the same expense.
         const claimed = await Expense.findOneAndUpdate(
-          { _id: id, tenantId, status: { $ne: DOCUMENT_STATUS.POSTED } },
+          { _id: id, tenantId, status: DOCUMENT_STATUS.APPROVED, updatedAt: expense.updatedAt },
           { $set: { status: DOCUMENT_STATUS.POSTED } },
           { new: true, session: sessionObj ?? undefined },
         );
         if (!claimed) {
-          throw new FinancialTransactionError("Expense is already posted.", 409);
+          throw new FinancialTransactionError("This expense was already posted or changed. Reload it and try again.", 409);
         }
 
-        let creditAccountId = body.paymentAccountId || expense.paymentAccountId;
+        let creditAccountId = expense.paymentAccountId;
         if (!creditAccountId) {
           creditAccountId = (
             await getRoleAccount(tenantId, expense.paidBy === "company" ? "cash" : "salary_payable", { session: sessionObj })
@@ -157,18 +186,10 @@ export async function PATCH(
           },
         ];
 
-        if (taxAmount > 0) {
-          const cgstAcc = await findRoleAccount(tenantId, "gst_input_cgst", { session: sessionObj });
-          const sgstAcc = await findRoleAccount(tenantId, "gst_input_sgst", { session: sessionObj });
-          if (cgstAcc && sgstAcc) {
-            const half = Number((taxAmount / 2).toFixed(2));
-            const rest = Number((taxAmount - half).toFixed(2));
-            lineIds.push({ accountId: cgstAcc._id, label: `CGST input — ${expense.description}`, debit: half, credit: 0 });
-            lineIds.push({ accountId: sgstAcc._id, label: `SGST input — ${expense.description}`, debit: rest, credit: 0 });
-          } else {
-            const igstAcc = await getRoleAccount(tenantId, "gst_input_igst", { session: sessionObj });
-            lineIds.push({ accountId: igstAcc._id, label: `GST input — ${expense.description}`, debit: taxAmount, credit: 0 });
-          }
+        for (const head of ["cgst", "sgst", "igst"] as const) {
+          if (!gstParts[head]) continue;
+          const account = await getRoleAccount(tenantId, GST_INPUT_ROLES[head], { session: sessionObj });
+          lineIds.push({ accountId: account._id, label: `${head.toUpperCase()} input — ${expense.description}`, debit: gstParts[head], credit: 0 });
         }
 
         lineIds.push({
@@ -230,7 +251,7 @@ export async function PATCH(
     }
 
     expense = await Expense.findOneAndUpdate(
-      { _id: id, tenantId },
+      { _id: id, tenantId, status: expense.status, updatedAt: expense.updatedAt }, // a stale save can't undo a posting
       { $set: body },
       { new: true },
     ).populate({
@@ -238,6 +259,9 @@ export async function PATCH(
       select: "name image",
       strictPopulate: false,
     });
+    if (!expense) {
+      return NextResponse.json({ error: "This expense was changed by another request. Reload it and try again." }, { status: 409 });
+    }
 
     return NextResponse.json({ success: true, expense });
   } catch (error: any) {

@@ -1,6 +1,6 @@
 /**
  * Regression suite for §61.14 Phase B accounting bugs:
- *  - #3  TDS receipt: validateAllocations lets invoice settle with amountReceived + tdsAmount - bankCharges
+ *  - #3  TDS receipt: validateAllocations lets invoice settle with amountReceived + tdsAmount + bankCharges
  *  - #4  Expense GST input split (net expense + input GST credit, never full gross to expense)
  *  - #5  Sales credit note reverses revenue, GST output, and AR signs in salesInvoicePosting.ts
  *  - #7  Depreciation blocks duplicate same-month entry (409) & supports degressive (WDV) method
@@ -132,7 +132,7 @@ describe("§61.14 Phase B regressions", () => {
   it("#3 validateAllocations treats TDS as settling the invoice alongside cash received", () => {
     // Invoice ₹1,00,000: customer pays ₹90,000 cash + ₹10,000 TDS withheld -> fully settled, ₹0 unused.
     expect(validateAllocations([{ invoiceId: "inv-1", amount: 100_000 }], 90_000, 0, 10_000)).toBe(0);
-    // Still rejects applying more than amountReceived - bankCharges + tdsAmount.
+    // Still rejects applying more than amountReceived + tdsAmount + bankCharges.
     expect(() => validateAllocations([{ invoiceId: "inv-1", amount: 100_001 }], 90_000, 0, 10_000)).toThrow();
   });
 
@@ -149,6 +149,8 @@ describe("§61.14 Phase B regressions", () => {
       total: 1180,
       taxAmount: 180,
       isTaxIncluded: true,
+      supplierState: "Karnataka",
+      placeOfSupply: "Karnataka",
       employeeId: emp._id,
       paidBy: "employee",
       expenseDate: expDate,

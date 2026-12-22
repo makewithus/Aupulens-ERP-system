@@ -60,12 +60,12 @@ export interface OpenItemRow { kind: "invoice" | "bill"; partyKey: string; party
 
 /**
  * Open customer invoices (SalesInvoices and posted legacy `out_invoice`) and vendor bills (posted `in_invoice`) with
- * money still owed, as the ageing reads them (`ageOpenItems`). shortcut: open credit notes (`*_refund`) are not
+ * money still owed, as the ageing reads them (`ageOpenItems`). shortcut: open credit notes (`*_refund`, `isCreditNote`) are not
  * listed; their residual stays in the party's opening as "On account" in a round trip.
  */
 export async function openItems(tenantId: string): Promise<OpenItemRow[]> {
   const [sales, legacy, partyList] = await Promise.all([
-    SalesInvoice.find({ tenantId, ...OPEN_SALES_INVOICE }).lean(),
+    SalesInvoice.find({ tenantId, ...OPEN_SALES_INVOICE, isCreditNote: { $ne: true } }).lean(),
     Invoice.find({ tenantId, state: DOCUMENT_STATUS.POSTED, moveType: { $in: ["out_invoice", "in_invoice"] }, amountResidual: { $ne: 0 } }).lean(),
     parties(tenantId),
   ]);
