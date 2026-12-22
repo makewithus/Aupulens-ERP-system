@@ -34,6 +34,7 @@ export function DitherScene({ scene, cell = 2, levels = 4, className }: { scene:
     };
     const resize = () => {
       const w = el.clientWidth, h = el.clientHeight, dpr = window.devicePixelRatio || 1;
+      if (!w || !h) return;
       small.width = Math.ceil(w / cell); small.height = Math.ceil(h / cell);
       el.width = Math.round(w * dpr); el.height = Math.round(h * dpr);
       render(reduce ? still : (performance.now() - start) / 1000);
