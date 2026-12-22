@@ -11,7 +11,7 @@ import { DOCUMENT_STATUS, VOUCHER_TYPE, TRANSACTION_LOCK_MODULE } from "@/lib/co
 import { assertTransactionNotLocked, TransactionLockError } from "@/lib/accounting/transactionLock";
 import { AccountRoleError, findRoleAccount, getRoleAccount } from "@/lib/accounting/accountRoles";
 import { createPostedJournalEntry, PostingRuleError } from "@/lib/accounting/posting";
-import { runFinancialTransaction } from "@/lib/accounting/financialTransaction";
+import { FinancialTransactionError, runFinancialTransaction } from "@/lib/accounting/financialTransaction";
 import { FiscalYearClosedError } from "@/lib/accounting/fiscalYearLock";
 
 export async function GET(
@@ -43,6 +43,9 @@ export async function GET(
 
     return NextResponse.json(expense);
   } catch (error: any) {
+    if (error instanceof FinancialTransactionError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
     if (error instanceof AccountRoleError) {
       return NextResponse.json({ error: error.message, code: error.code, role: error.role }, { status: error.status });
     }
@@ -118,7 +121,7 @@ export async function PATCH(
       }
 
       const total = Number(expense.total) || 0;
-      const rawTax = expense.isTaxIncluded ? Number(expense.taxAmount) || 0 : 0;
+      const rawTax = Number(expense.taxAmount) || 0;
       if (rawTax < 0 || rawTax > total) {
         return NextResponse.json({ error: "Expense tax amount must be between zero and total." }, { status: 400 });
       }
@@ -128,6 +131,16 @@ export async function PATCH(
 
       expense = await runFinancialTransaction(async (tx) => {
         const sessionObj = tx?.session ?? null;
+        // Atomic claim prevents concurrent double-posting of the same expense.
+        const claimed = await Expense.findOneAndUpdate(
+          { _id: id, tenantId, status: { $ne: DOCUMENT_STATUS.POSTED } },
+          { $set: { status: DOCUMENT_STATUS.POSTED } },
+          { new: true, session: sessionObj ?? undefined },
+        );
+        if (!claimed) {
+          throw new FinancialTransactionError("Expense is already posted.", 409);
+        }
+
         let creditAccountId = body.paymentAccountId || expense.paymentAccountId;
         if (!creditAccountId) {
           creditAccountId = (
@@ -186,11 +199,14 @@ export async function PATCH(
           createdBy: session.user.id,
         }, tx);
 
+        // Keep posted financial fields matched to the journal; allow only notes/chatter alongside status.
+        const postSafeBody = pickFields(body, POSTED_EXPENSE_FIELDS);
         const updateSet = {
-          ...body,
+          ...postSafeBody,
+          status: DOCUMENT_STATUS.POSTED,
           journalEntryId: journalEntry._id,
           chatter: [
-            ...(expense.chatter || []),
+            ...(postSafeBody.chatter || expense.chatter || []),
             {
               body: `Journal Entry ${entryName} generated and posted.`,
               type: "notification",
@@ -225,6 +241,9 @@ export async function PATCH(
 
     return NextResponse.json({ success: true, expense });
   } catch (error: any) {
+    if (error instanceof FinancialTransactionError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
     if (error instanceof AccountRoleError) {
       return NextResponse.json({ error: error.message, code: error.code, role: error.role }, { status: error.status });
     }
@@ -264,6 +283,9 @@ export async function DELETE(
 
     return NextResponse.json({ success: true });
   } catch (error: any) {
+    if (error instanceof FinancialTransactionError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
     if (error instanceof AccountRoleError) {
       return NextResponse.json({ error: error.message, code: error.code, role: error.role }, { status: error.status });
     }

@@ -16,6 +16,7 @@ import JournalEntry from "@/models/finance/JournalEntry";
 import Customer from "@/models/sales/Customer";
 import Vendor from "@/models/admin/Vendor";
 import Employee from "@/models/hr/Employee";
+import User from "@/models/auth/User";
 import Payroll from "@/models/hr/Payroll";
 import Organization from "@/models/admin/Organization";
 import PartyRole from "@/models/shared/PartyRole";
@@ -489,6 +490,11 @@ export async function loadGuardFacts(draft: JournalDraft, ctx: GuardContext): Pr
   const customers = await findParties(Customer);
   const vendors = await findParties(Vendor);
   const employees = await findParties(Employee);
+  // shortcut: Expense.employeeId references User._id (not Employee._id), so an active tenant User counts as an employee for origin=expenses.
+  const expenseUsers =
+    draft.origin === "expenses" && partyIds.length && mongoose.models?.User && typeof User?.find === "function"
+      ? await User.find({ _id: { $in: partyIds }, tenantId }, "_id", { session }).lean<Array<{ _id: unknown }>>()
+      : [];
   const partyRoles = partyIds.length
     ? await PartyRole.find({ partyId: { $in: partyIds }, tenantId, status: { $ne: "blocked" } }, "partyId role", { session }).lean<
         Array<{ partyId: unknown; role: string }>
@@ -545,6 +551,7 @@ export async function loadGuardFacts(draft: JournalDraft, ctx: GuardContext): Pr
   add(customers, ["customer", "vendor"]);
   add(vendors, ["vendor"]);
   add(employees, ["employee"]);
+  add(expenseUsers, ["employee"]);
   for (const pr of partyRoles) {
     if (pr.role === "customer" || pr.role === "vendor" || pr.role === "employee") {
       (parties.get(String(pr.partyId)) ?? parties.set(String(pr.partyId), new Set()).get(String(pr.partyId))!).add(pr.role);

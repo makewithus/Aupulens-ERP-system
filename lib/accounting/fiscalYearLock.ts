@@ -10,10 +10,13 @@ import { TransactionLockError } from "@/lib/accounting/transactionLock";
 
 /** A TransactionLockError, so the routes that already map period locks to a refusal handle it too. */
 export class FiscalYearClosedError extends TransactionLockError {
-  readonly status = 422;
-  readonly code = "FISCAL_YEAR_CLOSED";
-  constructor(readonly fiscalYear: string) {
-    super(`Fiscal year ${fiscalYear} is closed. An administrator must reopen it before anything dated in it can be posted or changed.`);
+  readonly status: number = 422;
+  readonly code: string = "FISCAL_YEAR_CLOSED";
+  constructor(
+    readonly fiscalYear: string,
+    message = `Fiscal year ${fiscalYear} is closed. An administrator must reopen it before anything dated in it can be posted or changed.`,
+  ) {
+    super(message);
     this.name = "FiscalYearClosedError";
   }
   get body() {
@@ -21,15 +24,12 @@ export class FiscalYearClosedError extends TransactionLockError {
   }
 }
 
-export class FiscalYearOutOfRangeError extends TransactionLockError {
-  readonly status = 422;
-  readonly code = "DATE_OUT_OF_OPEN_YEARS";
-  constructor(readonly fiscalYear: string) {
-    super(`Date in fiscal year ${fiscalYear} is outside the allowed open accounting years.`);
+export class FiscalYearOutOfRangeError extends FiscalYearClosedError {
+  override readonly status = 422;
+  override readonly code = "DATE_OUT_OF_OPEN_YEARS";
+  constructor(fiscalYear: string) {
+    super(fiscalYear, `Date in fiscal year ${fiscalYear} is outside the allowed open accounting years.`);
     this.name = "FiscalYearOutOfRangeError";
-  }
-  get body() {
-    return { error: this.message, code: this.code, fiscalYear: this.fiscalYear };
   }
 }
 

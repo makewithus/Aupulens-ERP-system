@@ -51,6 +51,9 @@ export default function PayablesPage() {
   const [totalPages, setTotalPages] = useState(1);
   const LIMIT = 10;
   const [isAddDialogOpen, setIsAddDialogOpen] = useState(false);
+  const [payingBillId, setPayingBillId] = useState<string | null>(null);
+  const [bankAccounts, setBankAccounts] = useState<any[]>([]);
+  const [paymentAccountId, setPaymentAccountId] = useState('');
 
   // CH-07: ?ageing=<bucket> (from an ageing bar) narrows the list to that bucket's open posted bills.
   const [ageing, setAgeing] = useState<string | null>(null);
@@ -189,23 +192,50 @@ export default function PayablesPage() {
     }
   };
 
-  const handleMarkPaid = async (billId: string) => {
+  const openPayDialog = async (billId: string) => {
+    setPayingBillId(billId);
+    setError('');
+    if (bankAccounts.length > 0) return;
     try {
-      const res = await cachedFetch(`/api/finance/bills/${billId}`, {
+      const isCashOrBank = (a: any) =>
+        a.accountClass === 'bank' || a.accountClass === 'cash' || a.account_type === 'asset_cash';
+      const d = await (await fetch('/api/accounting/accounts?type=bank')).json();
+      let list = (d.items || []).filter(isCashOrBank);
+      // New orgs may only have seeded/locked bank or cash accounts, which ?type=bank excludes.
+      if (list.length === 0) {
+        const allData = await (await fetch('/api/accounting/accounts')).json();
+        list = (allData.items || []).filter(isCashOrBank);
+      }
+      setBankAccounts(list);
+      if (list.length > 0) setPaymentAccountId((prev) => prev || String(list[0]._id));
+    } catch {
+      setError('Failed to load bank or cash accounts');
+    }
+  };
+
+  const handleMarkPaid = async () => {
+    if (!payingBillId || !paymentAccountId) return;
+    try {
+      const res = await cachedFetch(`/api/finance/bills/${payingBillId}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           status: 'paid',
           paidDate: new Date().toISOString(),
+          paymentAccountId,
         }),
       });
 
-      if (!res.ok) throw new Error('Failed to update bill');
+      if (!res.ok) {
+        const errData = await res.json().catch(() => null);
+        throw new Error(errData?.error || 'Failed to update bill');
+      }
 
+      setPayingBillId(null);
       fetchBills(page, debouncedQuery, statusFilter, dateFrom, dateTo, ageing ?? '');
-    } catch (err) {
+    } catch (err: any) {
       console.error('Error updating bill:', err);
-      setError('Failed to mark bill as paid');
+      setError(err?.message || 'Failed to mark bill as paid');
     }
   };
 
@@ -574,7 +604,7 @@ export default function PayablesPage() {
                             <Button
                               size="sm"
                               variant="outline"
-                              onClick={() => handleMarkPaid(bill._id)}
+                              onClick={() => openPayDialog(bill._id)}
                               className="h-8"
                             >
                               <CheckCircle className="mr-1 h-3 w-3" />
@@ -607,6 +637,36 @@ export default function PayablesPage() {
           </CardContent>
         </Card>
       </div>
+
+      <Dialog open={Boolean(payingBillId)} onOpenChange={(open) => { if (!open) setPayingBillId(null); }}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Mark Bill as Paid</DialogTitle>
+            <DialogDescription>Select the bank or cash account used for this payment.</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4">
+            <div className="space-y-2">
+              <Label htmlFor="payables-payment-account">Bank or Cash Account</Label>
+              <Select value={paymentAccountId} onValueChange={setPaymentAccountId}>
+                <SelectTrigger id="payables-payment-account" aria-label="Payment bank or cash account">
+                  <SelectValue placeholder="Select bank/cash account" />
+                </SelectTrigger>
+                <SelectContent>
+                  {bankAccounts.map((acc) => (
+                    <SelectItem key={acc._id} value={String(acc._id)}>
+                      {acc.name || acc.accountName}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" onClick={() => setPayingBillId(null)}>Cancel</Button>
+              <Button disabled={!paymentAccountId} onClick={handleMarkPaid}>Confirm Payment</Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
 
     </DashboardLayout>
   );
