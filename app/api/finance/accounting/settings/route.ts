@@ -39,6 +39,18 @@ export async function PATCH(req: NextRequest) {
       }
     }
 
+    // COR-13: the people the limit binds can't raise it themselves.
+    const billLimit = update["journals.billApprovalMinor"];
+    if (billLimit !== undefined) {
+      if (!Number.isSafeInteger(billLimit) || (billLimit as number) < 0) {
+        return NextResponse.json({ success: false, message: "Enter a bill approval limit of 0 or more." }, { status: 400 });
+      }
+      const saved = await AccountingSettings.findOne({ tenantId: session.user.tenantId }).select("journals.billApprovalMinor").lean<any>();
+      if (billLimit !== (saved?.journals?.billApprovalMinor ?? 0) && !["admin", "master-admin"].includes(String(session.user.role))) {
+        return NextResponse.json({ success: false, message: "Only an administrator can change the bill approval limit." }, { status: 403 });
+      }
+    }
+
     if (Object.keys(update).length === 0) {
       return NextResponse.json({ success: false, message: "No valid settings provided" }, { status: 400 });
     }

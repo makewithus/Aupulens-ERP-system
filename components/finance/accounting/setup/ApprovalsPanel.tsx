@@ -19,12 +19,14 @@ export function ApprovalsPanel() {
   const [enabled, setEnabled] = useState(false);
   const [threshold, setThreshold] = useState(0);
   const [approverRole, setApproverRole] = useState("finance");
+  const [billLimit, setBillLimit] = useState(0);
 
   useEffect(() => {
     if (settings?.journals) {
       setEnabled(settings.journals.approvalsEnabled);
       setThreshold(settings.journals.approvalThresholdAmount);
       setApproverRole(settings.journals.approverRole);
+      setBillLimit((settings.journals.billApprovalMinor ?? 0) / 100);
     }
   }, [settings]);
 
@@ -58,9 +60,16 @@ export function ApprovalsPanel() {
           </SelectContent>
         </Select>
       </div>
+      <div className="space-y-2">
+        <label htmlFor="billApprovalLimit" className="text-sm font-medium">Bill approval limit (₹)</label>
+        <Input id="billApprovalLimit" type="number" min={0} value={billLimit} onChange={(e) => setBillLimit(Number(e.target.value) || 0)} className="w-40" />
+        <p className="text-xs text-muted-foreground">
+          A vendor bill above this amount must be approved by someone other than the person who created it. Set to 0 to require this for every bill. Only an administrator can change it.
+        </p>
+      </div>
       <Button
         disabled={saving}
-        onClick={() => save("journals", { approvalsEnabled: enabled, approvalThresholdAmount: threshold, approverRole })}
+        onClick={() => save("journals", { approvalsEnabled: enabled, approvalThresholdAmount: threshold, approverRole, billApprovalMinor: Math.round(billLimit * 100) })}
       >
         {saving ? "Saving..." : "Save"}
       </Button>

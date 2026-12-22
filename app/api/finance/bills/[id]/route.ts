@@ -28,7 +28,9 @@ import { assertTransactionNotLocked, TransactionLockError } from "@/lib/accounti
 import { allocateGrniToBill } from "@/lib/accounting/grniClearing";
 import { businessDate } from "@/lib/accounting/reportDate";
 import { comparePurchaseLineTax } from "@/lib/tax/purchaseTaxCompare";
-import { enqueueModuleEvent, toMinor } from "@/lib/events/outbox";
+import { enqueueModuleEvent } from "@/lib/events/outbox";
+import { appendAudit } from "@/lib/audit/chain";
+import { billApprovalRule, SOLE_USER_NOTICE } from "@/lib/accounting/billApproval";
 
 import { splitGst, GST_INPUT_ROLES } from "@/lib/accounting/gst";
 import { AccountRoleError, getRoleAccount } from "@/lib/accounting/accountRoles";
@@ -294,6 +296,7 @@ export async function PATCH(
       return NextResponse.json({ error: "Posted bill amounts and GST cannot be edited. Use a reversal or adjustment journal." }, { status: 400 });
     }
     const signedOff = approvedContent(currentBill);
+    const storedState = currentBill.state;
     if (currentBill.state !== DOCUMENT_STATUS.POSTED) {
       for (const key of financialFields) if (key in body) (currentBill as any)[key] = body[key];
     }
@@ -392,18 +395,21 @@ export async function PATCH(
     }
 
     const wantsPayment = body.paymentState === PAYMENT_STATE.PAID || body.paymentAmount !== undefined;
-    // §61.14 #14: maker-checker SoD — the user who created a bill cannot approve or post it. Paying an approved bill posts it.
-    if (
+    // §61.14 #14: maker-checker SoD — above the set limit, the user who created a bill cannot approve or post it.
+    // Paying an approved bill posts it. A one-person company may, with a notice and an audit row.
+    const approvesOwnBill =
       (body.state === DOCUMENT_STATUS.APPROVED || body.state === DOCUMENT_STATUS.POSTED ||
         (wantsPayment && currentBill.state === DOCUMENT_STATUS.APPROVED)) &&
       currentBill.createdBy &&
-      String(currentBill.createdBy) === String(session.user.id)
-    ) {
+      String(currentBill.createdBy) === String(session.user.id);
+    const ownBillRule = approvesOwnBill ? await billApprovalRule(tenantId, inrMinor(currentBill, currentBill.amountTotal)) : null;
+    if (ownBillRule === "second_person") {
       return NextResponse.json(
         { error: "The user who created this bill cannot approve or post it.", code: "SOD_VIOLATION" },
         { status: 403 },
       );
     }
+    const soleUser = ownBillRule === "sole_user";
     if (body.state === DOCUMENT_STATUS.APPROVED && currentBill.state !== DOCUMENT_STATUS.APPROVED) {
       body.approvedBy = session.user.id;
       body.approvedAt = new Date();
@@ -494,13 +500,13 @@ export async function PATCH(
           paymentAccountId: body.paymentAccountId,
           reference: body.reference,
           chequeNumber: body.chequeNumber,
+          paymentRate: body.paymentRate,
           tx,
         });
 
         // EVT-03 (D32): one event per payment journal (a no-op payment posts none).
         if (paid.journalEntryId) {
           await enqueueModuleEvent(tenantId, "purchase.bill.payment_posted", paid.journalEntryId, {
-          paymentRate: body.paymentRate,
             documentId: currentBill._id, documentNumber: currentBill.name, status: paid.paymentState, journalEntryId: paid.journalEntryId, amountMinor: inrMinor(currentBill, paid.amountApplied),
           }, tx?.session);
         }
@@ -529,10 +535,23 @@ export async function PATCH(
     const matchOnApproval = Boolean(poReference) && currentBill.state !== DOCUMENT_STATUS.POSTED &&
       (body.state === DOCUMENT_STATUS.PENDING_APPROVAL || body.state === DOCUMENT_STATUS.APPROVED || body.state === DOCUMENT_STATUS.POSTED);
     let matchedInTransaction = false;
-    const outcome = wantsPosting || wantsPayment || matchOnApproval
+    const auditSoleUser = async (result: { bill?: any }, tx: PostingTx | null) => {
+      if (!soleUser || !result.bill) return;
+      await appendAudit({
+        tenantId, objectType: "purchase.bill", objectId: id, action: "self_approval",
+        actor: { kind: "user", id: String(session.user.id), name: session.user.name ?? undefined },
+        fromState: storedState, toState: result.bill.state, docNumber: result.bill.name,
+        reason: SOLE_USER_NOTICE, reasonCode: "SOLE_USER", session: tx?.session,
+      });
+    };
+    const outcome = wantsPosting || wantsPayment || matchOnApproval || soleUser
       ? await runFinancialTransaction(async (tx) => {
           matchedInTransaction = false;
-          if (!tx) return postPayAndUpdate(currentBill, body, null);
+          if (!tx) {
+            const result = await postPayAndUpdate(currentBill, body, null);
+            await auditSoleUser(result, null);
+            return result;
+          }
           const { evaluatePOMatch, runPOMatching } = await import("@/lib/accounting/matching");
           if (matchOnApproval) await PurchaseOrder.updateOne({ name: poReference, tenantId }, { $set: { updatedAt: new Date() } }, { session: tx.session });
           // Fresh copies per attempt: a retried attempt must not see the aborted attempt's in-memory changes.
@@ -554,6 +573,7 @@ export async function PATCH(
             await runPOMatching(id, tenantId, tx.session);
             matchedInTransaction = true;
           }
+          await auditSoleUser(result, tx);
           return result;
         })
       : await postPayAndUpdate(currentBill, body, null, { updatedAt: currentBill.updatedAt }); // an edit and an approval can't cross
@@ -574,7 +594,7 @@ export async function PATCH(
       "header.name contact_details.email",
     );
 
-    return NextResponse.json({ success: true, item: finalBill || bill });
+    return NextResponse.json({ success: true, item: finalBill || bill, ...(soleUser ? { notice: SOLE_USER_NOTICE } : {}) });
   } catch (error: any) {
     if (error instanceof AccountRoleError) {
       return NextResponse.json({ error: error.message, code: error.code, role: error.role }, { status: error.status });

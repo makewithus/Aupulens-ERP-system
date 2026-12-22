@@ -36,6 +36,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { GET as gstReport } from "@/app/api/finance/reports/gst/route";
 import { POST as createBill } from "@/app/api/finance/bills/route";
 import { PATCH as patchBillRoute } from "@/app/api/finance/bills/[id]/route";
+import { PATCH as patchSettings } from "@/app/api/finance/accounting/settings/route";
 import { checkExtendedInvariants } from "@/lib/accounting/invariants";
 import { postInvoicePayment } from "@/lib/accounting/payments";
 import { approvePaymentRun, createPaymentRun, settlePaymentRunFeedback } from "@/lib/accounting/paymentRuns";
@@ -181,7 +182,6 @@ describe.skipIf(!run)("§61.14 Batch 2A (DB)", () => {
     expect(await openItems(T)).toHaveLength(1);
   }, 60_000);
 
-  describe("#10, #11, COR-14: depreciation", () => {
   const bill = async (id: unknown, body: object) => read(await patchBillRoute(req(body), params(id)));
   async function draftBill(T: string, over: Record<string, unknown> = {}) {
     as(T);
@@ -267,6 +267,54 @@ describe.skipIf(!run)("§61.14 Batch 2A (DB)", () => {
     }, 60_000);
   });
 
+  describe("COR-13: who may approve a bill", () => {
+    const addUser = async (T: string, id: string, role = "finance", status = "active") => {
+      await User.collection.deleteOne({ _id: new mongoose.Types.ObjectId(id) }); // MAKER and CHECKER are reused across tenants
+      return User.create({ _id: id, tenantId: T, name: "U", email: `u-${new mongoose.Types.ObjectId()}@example.test`, password: "Password123!", phone: "9876543210", role, status } as any);
+    };
+    const audits = (T: string) => mongoose.connection.collection("doc_audits").find({ tenantId: T, action: "self_approval" }).toArray();
+
+    it("a one-person company approves and posts its own bill with a notice and an audit row; a second active user ends that", async () => {
+      const T = await freshTenant("one");
+      await addUser(T, MAKER);
+      await addUser(T, new mongoose.Types.ObjectId().toString(), "finance", "inactive");
+      const id = await draftBill(T);
+      const approved = await bill(id, { state: "approved" });
+      expect(approved).toMatchObject({ status: 200, json: { item: { state: "approved" }, notice: expect.stringMatching(/only active user/) } });
+      expect(await audits(T)).toMatchObject([{ reasonCode: "SOLE_USER", fromState: "pending_approval", toState: "approved", actor: { id: MAKER } }]);
+
+      await addUser(T, CHECKER);
+      expect(await bill(id, { state: "posted" })).toMatchObject({ status: 403, json: { code: "SOD_VIOLATION" } });
+      expect(await audits(T)).toHaveLength(1);
+    }, 60_000);
+
+    it("with several users only a bill above the limit needs a second person, in rupees, and only an admin sets the limit", async () => {
+      const T = await freshTenant("lim");
+      await addUser(T, MAKER);
+      await addUser(T, CHECKER, "admin");
+      const setLimit = async (billApprovalMinor: unknown) => read(await patchSettings(req({ journals: { billApprovalMinor } })));
+      const small = await draftBill(T, { amountTotal: 5_000 });
+      expect((await bill(small, { state: "approved" })).status).toBe(403); // default 0: every bill
+
+      as(T);
+      expect((await setLimit(500_000)).status).toBe(403);
+      as(T, CHECKER, "admin");
+      expect((await setLimit(-1)).status).toBe(400);
+      expect((await setLimit(500_000)).status).toBe(200);
+
+      as(T);
+      const ok = await bill(small, { state: "approved" });
+      expect(ok.status).toBe(200);
+      expect(ok.json.notice).toBeUndefined();
+      expect((await bill(small, { state: "posted" })).status).toBe(200);
+      const large = await draftBill(T, { amountTotal: 5_000.01 });
+      expect((await bill(large, { state: "approved" })).status).toBe(403);
+      const foreign = await draftBill(T, { currencyId: "USD", exchangeRate: 80 }); // USD 100 = ₹8,000
+      expect((await bill(foreign, { state: "approved" })).status).toBe(403);
+    }, 60_000);
+  });
+
+  describe("#10, #11, COR-14: depreciation", () => {
     const month = (n: number) => new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth() - n, 10, 6)).toISOString();
     const compute = async (assetId: unknown, date?: string) => read(await computeDepreciation(req({ assetId, date }, "POST")));
     async function machine(T: string, over: Record<string, unknown> = {}) {
