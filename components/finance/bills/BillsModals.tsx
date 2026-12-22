@@ -1,4 +1,6 @@
+import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ModularModal } from "@/components/dashboard/ModularModal";
 import BillPopupContent from "@/components/accounting/BillPopupContent";
 import { InvoicePopupContent } from "@/components/accounting/InvoicePopupContent";
@@ -44,6 +46,36 @@ export function BillsModals({
   isSubmittingInvoice,
   handleSaveInvoice,
 }: BillsModalsProps) {
+  const [bankAccounts, setBankAccounts] = useState<any[]>([]);
+  const [paymentAccountId, setPaymentAccountId] = useState("");
+  const showPayAccount =
+    isModalOpen &&
+    formData?.state === DOCUMENT_STATUS.APPROVED &&
+    formData?.paymentState === PAYMENT_STATE.IN_PAYMENT;
+
+  useEffect(() => {
+    if (!showPayAccount) return;
+    let active = true;
+    const isCashOrBank = (a: any) =>
+      a.accountClass === "bank" || a.accountClass === "cash" || a.account_type === "asset_cash";
+    fetch("/api/accounting/accounts?type=bank")
+      .then((r) => r.json())
+      .then(async (d) => {
+        let list = (d.items || []).filter(isCashOrBank);
+        // New orgs may only have seeded/locked bank or cash accounts, which ?type=bank excludes.
+        if (list.length === 0) {
+          const allRes = await fetch("/api/accounting/accounts");
+          const allData = await allRes.json();
+          list = (allData.items || []).filter(isCashOrBank);
+        }
+        if (!active) return;
+        setBankAccounts(list);
+        if (list.length > 0 && !paymentAccountId) setPaymentAccountId(String(list[0]._id));
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [showPayAccount, paymentAccountId]);
+
   const patchBill = async (body: any, successMessage: string) => {
     setIsSubmitting(true);
     try {
@@ -135,17 +167,32 @@ export function BillsModals({
 
               {formData?.state === DOCUMENT_STATUS.APPROVED &&
                 formData?.paymentState === PAYMENT_STATE.IN_PAYMENT && (
-                  <Button
-                    variant="outline"
-                    className="rounded-none text-xs text-[#8AE06C] hover:bg-white/5 border border-border/40"
-                    disabled={isSubmitting}
-                    onClick={() => patchBill({
-                      paymentState: PAYMENT_STATE.PAID,
-                      paidDate: new Date(),
-                    }, "Payment executed")}
-                  >
-                    Execute Payment
-                  </Button>
+                  <div className="flex items-center gap-2">
+                    <Select value={paymentAccountId} onValueChange={setPaymentAccountId}>
+                      <SelectTrigger className="h-9 w-48 rounded-none border-border/40 text-xs font-mono" aria-label="Payment bank or cash account">
+                        <SelectValue placeholder="Select bank/cash" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {bankAccounts.map((acc) => (
+                          <SelectItem key={acc._id} value={String(acc._id)}>
+                            {acc.name || acc.accountName}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <Button
+                      variant="outline"
+                      className="rounded-none text-xs text-[#8AE06C] hover:bg-white/5 border border-border/40"
+                      disabled={isSubmitting || !paymentAccountId}
+                      onClick={() => patchBill({
+                        paymentState: PAYMENT_STATE.PAID,
+                        paidDate: new Date(),
+                        paymentAccountId,
+                      }, "Payment executed")}
+                    >
+                      Execute Payment
+                    </Button>
+                  </div>
                 )}
 
               {formData?.state === DOCUMENT_STATUS.APPROVED &&

@@ -29,8 +29,9 @@ export function sumAllocations(allocations: AllocationInput[]): number {
 
 /**
  * Validates that allocations are well-formed and don't exceed the amount
- * actually available to apply (amount received minus bank charges/TDS
- * withheld at source). Throws with a user-facing message on violation.
+ * actually available to apply (amount received minus bank charges, plus TDS
+ * withheld at source which settles AR alongside the cash deposit). Throws
+ * with a user-facing message on violation.
  */
 export function validateAllocations(
   allocations: AllocationInput[],
@@ -38,7 +39,7 @@ export function validateAllocations(
   bankCharges: number,
   tdsAmount: number,
 ): number {
-  const netAvailable = Math.max(0, amountReceived - bankCharges - tdsAmount);
+  const netAvailable = Math.max(0, amountReceived - bankCharges + tdsAmount);
   const totalApplied = sumAllocations(allocations);
   if (totalApplied - netAvailable > 0.005) {
     throw new Error("Total applied payment cannot exceed the amount received.");

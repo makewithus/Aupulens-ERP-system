@@ -210,8 +210,8 @@ export function PaymentForm() {
   const receivedNum = Number(amountReceived) || 0;
   const bankChargesNum = Number(bankCharges) || 0;
   const tdsNum = taxDeducted ? Number(tdsAmount) || 0 : 0;
-  const excess = Math.max(0, receivedNum - bankChargesNum - tdsNum - totalApplied);
-  const overApplied = totalApplied + bankChargesNum + tdsNum > receivedNum + 0.005;
+  const excess = Math.max(0, receivedNum - bankChargesNum + tdsNum - totalApplied);
+  const overApplied = totalApplied > receivedNum - bankChargesNum + tdsNum + 0.005;
 
   const handleSaveNumberSettings = async () => {
     if (numberMode === "manual") {

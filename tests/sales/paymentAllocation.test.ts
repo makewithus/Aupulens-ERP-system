@@ -17,9 +17,9 @@ describe("sumAllocations / validateAllocations (pure)", () => {
     expect(sumAllocations([])).toBe(0);
   });
 
-  it("returns unusedAmount as the leftover after allocations, bank charges, and TDS", () => {
+  it("returns unusedAmount as the leftover after allocations, bank charges, and TDS settlement", () => {
     const unused = validateAllocations([{ invoiceId: "a", amount: 60 }], 100, 10, 5);
-    expect(unused).toBe(25); // 100 - 10 - 5 - 60
+    expect(unused).toBe(35); // 100 - 10 + 5 - 60
   });
 
   it("throws when total applied exceeds the net available amount", () => {
@@ -28,8 +28,9 @@ describe("sumAllocations / validateAllocations (pure)", () => {
     );
   });
 
-  it("accounts for bank charges and TDS reducing the net available amount", () => {
-    expect(() => validateAllocations([{ invoiceId: "a", amount: 90 }], 100, 5, 10)).toThrow();
+  it("lets TDS settle alongside cash received while deducting bank charges", () => {
+    expect(validateAllocations([{ invoiceId: "a", amount: 105 }], 100, 5, 10)).toBe(0);
+    expect(() => validateAllocations([{ invoiceId: "a", amount: 106 }], 100, 5, 10)).toThrow();
   });
 
   it("throws on a negative allocation amount", () => {

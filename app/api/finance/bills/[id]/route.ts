@@ -20,7 +20,7 @@ import {
 } from "@/lib/constants/statuses";
 import { validateJournalLinesForPosting } from "@/lib/accounting/journal-validation";
 import { PaymentValidationError, postInvoicePayment } from "@/lib/accounting/payments";
-import { createPostedJournalEntry, PostingRuleError, type PostingTx } from "@/lib/accounting/posting";
+import { createPostedJournalEntry, PostingRuleError, updateJournalEntry, type PostingTx } from "@/lib/accounting/posting";
 import { FiscalYearClosedError } from "@/lib/accounting/fiscalYearLock";
 import { FinancialTransactionError, reloadUnchanged, runFinancialTransaction } from "@/lib/accounting/financialTransaction";
 import { assertTransactionNotLocked, TransactionLockError } from "@/lib/accounting/transactionLock";
@@ -126,19 +126,25 @@ async function ensureBillPostingJournal(
       return existingEntry;
     }
 
-    existingEntry.lineIds = lineIds;
-    existingEntry.totals = {
-      amountUntaxed: currentBill.amountUntaxed,
-      amountTax: currentBill.amountTax,
-      amountTotal: currentBill.amountTotal,
-    };
-    existingEntry.voucherType = VOUCHER_TYPE.PURCHASE;
-    existingEntry.voucherStatus = VOUCHER_STATUS.POSTED;
-    existingEntry.status = DOCUMENT_STATUS.POSTED;
-    existingEntry.ledgerUpdatedAt = new Date();
-    await existingEntry.save();
-    currentBill.journalId = existingEntry._id;
-    return existingEntry;
+    const updated = await updateJournalEntry(
+      tenantId,
+      existingEntry._id,
+      {
+        lineIds,
+        totals: {
+          amountUntaxed: currentBill.amountUntaxed,
+          amountTax: currentBill.amountTax,
+          amountTotal: currentBill.amountTotal,
+        },
+        voucherType: VOUCHER_TYPE.PURCHASE,
+        voucherStatus: VOUCHER_STATUS.POSTED,
+        status: DOCUMENT_STATUS.POSTED,
+        ledgerUpdatedAt: new Date(),
+      },
+      { tx },
+    );
+    currentBill.journalId = updated?._id ?? existingEntry._id;
+    return updated ?? existingEntry;
   }
 
   const journalEntry = await createPostedJournalEntry({
@@ -347,6 +353,22 @@ export async function PATCH(
         },
         { status: 400 },
       );
+    }
+
+    // §61.14 #14: maker-checker SoD — the user who created a bill cannot approve or post it.
+    if (
+      (body.state === DOCUMENT_STATUS.APPROVED || body.state === DOCUMENT_STATUS.POSTED) &&
+      currentBill.createdBy &&
+      String(currentBill.createdBy) === String(session.user.id)
+    ) {
+      return NextResponse.json(
+        { error: "The user who created this bill cannot approve or post it.", code: "SOD_VIOLATION" },
+        { status: 403 },
+      );
+    }
+    if (body.state === DOCUMENT_STATUS.APPROVED && currentBill.state !== DOCUMENT_STATUS.APPROVED) {
+      body.approvedBy = session.user.id;
+      body.approvedAt = new Date();
     }
 
     if (

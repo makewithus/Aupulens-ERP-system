@@ -7,7 +7,26 @@ import type { IAsset } from "@/models/finance/Asset";
  * calls this function too, so both paths are guaranteed to agree — this is a pure refactor, the
  * route's own behaviour/response is unchanged (same input, same output).
  */
-export function computeMonthlyDepreciation(asset: Pick<IAsset, "originalValue" | "salvageValue" | "durationYears">): number {
-  const annualDepreciation = (asset.originalValue - asset.salvageValue) / asset.durationYears;
-  return annualDepreciation / 12;
+export function computeMonthlyDepreciation(
+  asset: Pick<IAsset, "originalValue" | "salvageValue" | "durationYears"> & { method?: IAsset["method"] },
+  priorAccumulated = 0,
+): number {
+  const original = Number(asset.originalValue) || 0;
+  const salvage = Number(asset.salvageValue) || 0;
+  const years = Number(asset.durationYears) || 0;
+  if (years <= 0 || original <= salvage) return 0;
+
+  const remaining = Math.max(0, original - salvage - Math.max(0, priorAccumulated));
+  if (remaining <= 0) return 0;
+
+  if (asset.method === "degressive") {
+    // Double-declining WDV rate on written-down value, capped so book value never falls below salvage.
+    const bookValue = Math.max(0, original - Math.max(0, priorAccumulated));
+    const annualRate = Math.min(1, 2 / years);
+    const monthly = (bookValue * annualRate) / 12;
+    return Number(Math.min(remaining, monthly).toFixed(2));
+  }
+
+  const annualDepreciation = (original - salvage) / years;
+  return Number(Math.min(remaining, annualDepreciation / 12).toFixed(2));
 }

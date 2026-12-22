@@ -9,8 +9,9 @@ import Expense from "@/models/finance/Expense";
 import Account from "@/models/finance/Account";
 import { DOCUMENT_STATUS, VOUCHER_TYPE, TRANSACTION_LOCK_MODULE } from "@/lib/constants/statuses";
 import { assertTransactionNotLocked, TransactionLockError } from "@/lib/accounting/transactionLock";
-import { AccountRoleError, getRoleAccount } from "@/lib/accounting/accountRoles";
+import { AccountRoleError, findRoleAccount, getRoleAccount } from "@/lib/accounting/accountRoles";
 import { createPostedJournalEntry, PostingRuleError } from "@/lib/accounting/posting";
+import { runFinancialTransaction } from "@/lib/accounting/financialTransaction";
 import { FiscalYearClosedError } from "@/lib/accounting/fiscalYearLock";
 
 export async function GET(
@@ -103,13 +104,12 @@ export async function PATCH(
     const foreignRef = await rejectForeignRecords([[Account, [body.accountId, body.paymentAccountId]], [User, [body.employeeId, body.managerId]]], tenantId);
     if (foreignRef) return foreignRef;
 
-    // If status is being updated to "posted", handle Journal Entry creation
+    // If status is being updated to "posted", handle Journal Entry creation atomically
     if (body.status === DOCUMENT_STATUS.POSTED && expense.status !== DOCUMENT_STATUS.POSTED) {
-      // C-20: Purchases locks "expenses dated on/before the lock date": check the expense's own date (as edited in this
-      // request) and the posting date its journal entry gets below, before anything is written.
+      const expenseDate = body.expenseDate ? new Date(body.expenseDate) : expense.expenseDate || new Date();
+      // C-20: Purchases locks "expenses dated on/before the lock date".
       try {
-        await assertTransactionNotLocked(tenantId, TRANSACTION_LOCK_MODULE.PURCHASES, body.expenseDate || expense.expenseDate);
-        await assertTransactionNotLocked(tenantId, TRANSACTION_LOCK_MODULE.PURCHASES, new Date());
+        await assertTransactionNotLocked(tenantId, TRANSACTION_LOCK_MODULE.PURCHASES, expenseDate);
       } catch (lockError) {
         if (lockError instanceof TransactionLockError) {
           return NextResponse.json({ error: lockError.message }, { status: 403 });
@@ -117,62 +117,100 @@ export async function PATCH(
         throw lockError;
       }
 
-      // 1. Find suitable credit account
-      let creditAccountId = body.paymentAccountId || expense.paymentAccountId;
-
-      if (!creditAccountId) {
-        // ACC-08 roles. An employee-paid expense still credits AP (F12: employee_payable waits for the Expenses/HR rebuild).
-        creditAccountId = (await getRoleAccount(tenantId, expense.paidBy === "company" ? "cash" : "ap_control"))._id;
+      const total = Number(expense.total) || 0;
+      const rawTax = expense.isTaxIncluded ? Number(expense.taxAmount) || 0 : 0;
+      if (rawTax < 0 || rawTax > total) {
+        return NextResponse.json({ error: "Expense tax amount must be between zero and total." }, { status: 400 });
       }
-
-      // 2. Create Journal Entry
+      const taxAmount = Number(rawTax.toFixed(2));
+      const netExpense = Number((total - taxAmount).toFixed(2));
       const entryName = `EXP/${expense._id.toString().slice(-6).toUpperCase()}`;
 
-      const journalEntry = await createPostedJournalEntry({
-        tenantId,
-        origin: "expenses",
-        header: {
-          name: entryName,
-          date: new Date(),
-          ref: expense.description,
-          journalType: expense.paidBy === "company" ? "cash" : "purchase",
-        },
-        voucherType:
-          expense.paidBy === "company" ? VOUCHER_TYPE.PAYMENT : VOUCHER_TYPE.PURCHASE,
-        lineIds: [
+      expense = await runFinancialTransaction(async (tx) => {
+        const sessionObj = tx?.session ?? null;
+        let creditAccountId = body.paymentAccountId || expense.paymentAccountId;
+        if (!creditAccountId) {
+          creditAccountId = (
+            await getRoleAccount(tenantId, expense.paidBy === "company" ? "cash" : "salary_payable", { session: sessionObj })
+          )._id;
+        }
+
+        const lineIds: any[] = [
           {
-            accountId: expense.accountId, // Debit Expense
+            accountId: expense.accountId, // Debit net expense (excl. recoverable GST input)
             label: expense.description,
-            debit: expense.total,
+            debit: netExpense,
             credit: 0,
           },
-          {
-            accountId: creditAccountId, // Credit Cash/Payable
-            label: `Payment for: ${expense.description}`,
-            debit: 0,
-            credit: expense.total,
+        ];
+
+        if (taxAmount > 0) {
+          const cgstAcc = await findRoleAccount(tenantId, "gst_input_cgst", { session: sessionObj });
+          const sgstAcc = await findRoleAccount(tenantId, "gst_input_sgst", { session: sessionObj });
+          if (cgstAcc && sgstAcc) {
+            const half = Number((taxAmount / 2).toFixed(2));
+            const rest = Number((taxAmount - half).toFixed(2));
+            lineIds.push({ accountId: cgstAcc._id, label: `CGST input — ${expense.description}`, debit: half, credit: 0 });
+            lineIds.push({ accountId: sgstAcc._id, label: `SGST input — ${expense.description}`, debit: rest, credit: 0 });
+          } else {
+            const igstAcc = await getRoleAccount(tenantId, "gst_input_igst", { session: sessionObj });
+            lineIds.push({ accountId: igstAcc._id, label: `GST input — ${expense.description}`, debit: taxAmount, credit: 0 });
+          }
+        }
+
+        lineIds.push({
+          accountId: creditAccountId,
+          ...(expense.paidBy === "employee" && expense.employeeId ? { partnerId: expense.employeeId } : {}),
+          label: `Payment for: ${expense.description}`,
+          debit: 0,
+          credit: total,
+        });
+
+        const journalEntry = await createPostedJournalEntry({
+          tenantId,
+          origin: "expenses",
+          header: {
+            name: entryName,
+            date: expenseDate,
+            ref: expense.description,
+            journalType: expense.paidBy === "company" ? "cash" : "general",
           },
-        ],
-        totals: {
-          amountUntaxed: expense.total - (expense.taxAmount || 0),
-          amountTax: expense.taxAmount || 0,
-          amountTotal: expense.total,
-        },
-        createdBy: session.user.id,
+          voucherType:
+            expense.paidBy === "company" ? VOUCHER_TYPE.PAYMENT : VOUCHER_TYPE.JOURNAL,
+          lineIds,
+          totals: {
+            amountUntaxed: netExpense,
+            amountTax: taxAmount,
+            amountTotal: total,
+          },
+          createdBy: session.user.id,
+        }, tx);
+
+        const updateSet = {
+          ...body,
+          journalEntryId: journalEntry._id,
+          chatter: [
+            ...(expense.chatter || []),
+            {
+              body: `Journal Entry ${entryName} generated and posted.`,
+              type: "notification",
+              authorId: session.user.id,
+              createdAt: new Date(),
+            },
+          ],
+        };
+
+        return Expense.findOneAndUpdate(
+          { _id: id, tenantId },
+          { $set: updateSet },
+          { new: true, session: sessionObj ?? undefined },
+        );
       });
 
-      body.journalEntryId = journalEntry._id;
-
-      // Add notification to chatter
-      body.chatter = [
-        ...(expense.chatter || []),
-        {
-          body: `Journal Entry ${entryName} generated and posted.`,
-          type: "notification",
-          authorId: session.user.id,
-          createdAt: new Date(),
-        },
-      ];
+      if (expense) {
+        await expense.populate({ path: "chatter.authorId", select: "name image", strictPopulate: false });
+      }
+      return NextResponse.json({ success: true, expense });
     }
 
     expense = await Expense.findOneAndUpdate(
@@ -212,13 +250,17 @@ export async function DELETE(
     const { id } = await params;
     await dbConnect();
 
-    const expense = await Expense.findOneAndDelete({
-      _id: id,
-      tenantId,
-    });
-
-    if (!expense)
+    const existing = await Expense.findOne({ _id: id, tenantId });
+    if (!existing)
       return NextResponse.json({ error: "Expense not found" }, { status: 404 });
+    if (existing.status === DOCUMENT_STATUS.POSTED) {
+      return NextResponse.json(
+        { error: "Posted expenses cannot be deleted. Reverse the journal entry instead." },
+        { status: 400 },
+      );
+    }
+
+    await Expense.deleteOne({ _id: id, tenantId });
 
     return NextResponse.json({ success: true });
   } catch (error: any) {

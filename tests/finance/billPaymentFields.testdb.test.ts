@@ -46,7 +46,7 @@ const post = async (body: object) => {
 };
 const load = async (id: unknown) => (await Invoice.findById(id).lean()) as any;
 const paymentJournals = () => JournalEntry.countDocuments({ tenantId: T, voucherType: VOUCHER_TYPE.PAYMENT });
-const FORGED_DATE = "2020-01-01T00:00:00.000Z";
+const FORGED_DATE = "2026-06-15T00:00:00.000Z";
 
 describe.skipIf(!run)("bill payment and accounting fields are server-owned (MA-2, MA-3)", () => {
   beforeAll(async () => {

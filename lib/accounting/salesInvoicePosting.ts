@@ -119,7 +119,8 @@ export async function postSalesInvoiceJournal({
   await assertTransactionNotLocked(tenantId, TRANSACTION_LOCK_MODULE.SALES, invoice.invoiceDate || new Date());
   if (previousInvoiceDate) await assertTransactionNotLocked(tenantId, TRANSACTION_LOCK_MODULE.SALES, previousInvoiceDate);
 
-  const narration = `Invoice ${invoice.number}`;
+  const sign = invoice.isCreditNote ? -1 : 1;
+  const narration = invoice.isCreditNote ? `Credit Note ${invoice.number}` : `Invoice ${invoice.number}`;
   const lines: any[] = [];
   const pushLine = (accountId: any, amount: number, label: string) => {
     if (Math.abs(amount) < POSTING_EPSILON) return;
@@ -142,26 +143,26 @@ export async function postSalesInvoiceJournal({
   const hasRoundOff = Math.abs(dRound) >= POSTING_EPSILON;
   const roundingAccount = hasRoundOff ? await findRoleAccount(tenantId, "rounding", { session: tx?.session, persist: false }) : null;
 
-  const arDelta = roundCurrency(dTaxable + dTax + dTcs - dTds + dRound);
+  const arDelta = roundCurrency(sign * (dTaxable + dTax + dTcs - dTds + dRound));
   pushLine(accounts.ar_control._id, arDelta, narration);
 
-  pushLine(accounts.default_revenue._id, -dTaxable, narration);
+  pushLine(accounts.default_revenue._id, -sign * dTaxable, narration);
   if (hasRoundOff) {
     if (roundingAccount) {
-      pushLine(roundingAccount._id, -dRound, `Rounding off — ${narration}`);
+      pushLine(roundingAccount._id, -sign * dRound, `Rounding off — ${narration}`);
     } else {
       console.warn(`[salesInvoicePosting] rounding role not set for tenant ${tenantId}; posting rounding to default_revenue (fallback until COA-05b)`);
-      pushLine(accounts.default_revenue._id, -dRound, `Rounding — ${narration}`);
+      pushLine(accounts.default_revenue._id, -sign * dRound, `Rounding — ${narration}`);
     }
   }
 
   for (const d of taxDeltas) {
     if (Math.abs(d.amount) < POSTING_EPSILON) continue;
-    pushLine(accounts[d.role]._id, -d.amount, `${GST_LABELS[d.role]} — ${narration}`);
+    pushLine(accounts[d.role]._id, -sign * d.amount, `${GST_LABELS[d.role]} — ${narration}`);
   }
 
-  if (Math.abs(dTcs) >= POSTING_EPSILON) pushLine(accounts.tcs_payable._id, -dTcs, `TCS collected — ${narration}`);
-  if (Math.abs(dTds) >= POSTING_EPSILON) pushLine(accounts.tds_receivable._id, dTds, `TDS deducted — ${narration}`);
+  if (Math.abs(dTcs) >= POSTING_EPSILON) pushLine(accounts.tcs_payable._id, -sign * dTcs, `TCS collected — ${narration}`);
+  if (Math.abs(dTds) >= POSTING_EPSILON) pushLine(accounts.tds_receivable._id, sign * dTds, `TDS deducted — ${narration}`);
 
   const validationError = validateJournalLinesForPosting(lines);
   if (validationError) {

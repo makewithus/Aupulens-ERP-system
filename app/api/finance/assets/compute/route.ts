@@ -20,7 +20,7 @@ export async function POST(req: NextRequest) {
     const tenantIdGuard = requireTenantId(session);
     if (tenantIdGuard) return tenantIdGuard;
     const tenantId = (session.user as any).tenantId;
-    const { assetId } = await req.json();
+    const { assetId, date: requestedDate } = await req.json();
 
     await dbConnect();
 
@@ -34,14 +34,14 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Basic Linear Depreciation Logic — extracted to lib/accounting/depreciation.ts so
-    // AI-10 (docs/ai/BRIEF-03-BATCH-B.md) can reuse the identical formula instead of
-    // reimplementing it. Behaviour here is unchanged.
-    const monthlyDepreciation = computeMonthlyDepreciation(asset);
+    const depDate = requestedDate ? new Date(requestedDate) : new Date();
+    if (Number.isNaN(depDate.getTime())) {
+      return NextResponse.json({ error: "Invalid depreciation date" }, { status: 400 });
+    }
 
-    // C-20 / D-10: the depreciation journal below is dated today and follows the Accountant lock; refused before writing.
+    // C-20 / D-10: depreciation follows the Accountant lock; refused before checking/writing.
     try {
-      await assertTransactionNotLocked(tenantId, "accountant", new Date());
+      await assertTransactionNotLocked(tenantId, "accountant", depDate);
     } catch (lockError) {
       if (lockError instanceof TransactionLockError) {
         return NextResponse.json({ error: lockError.message }, { status: 403 });
@@ -49,19 +49,20 @@ export async function POST(req: NextRequest) {
       throw lockError;
     }
 
-    // Create a Journal Entry for this month's depreciation
-    const baseName = `DEP/${asset.name}/${new Date().toISOString().slice(0, 7)}`;
-    let entryName = baseName;
-
-    // Check for existing entries and add sequence if needed to avoid duplicate key error
-    // This allows multiple test computations for the same month during demo/testing
-    const count = await JournalEntry.countDocuments({
+    // Prevent duplicate depreciation journals for the same asset and month.
+    const period = depDate.toISOString().slice(0, 7);
+    const entryName = `DEP/${asset.name}/${period}`;
+    const existing = await JournalEntry.exists({
       tenantId,
-      "header.name": { $regex: new RegExp(`^${escapeRegex(baseName)}`) },
+      origin: "depreciation",
+      "header.name": { $regex: new RegExp(`^${escapeRegex(entryName)}(?:/|$)`) },
+      status: DOCUMENT_STATUS.POSTED,
     });
-
-    if (count > 0) {
-      entryName = `${baseName}/${String(count + 1).padStart(2, "0")}`;
+    if (existing) {
+      return NextResponse.json(
+        { error: `Depreciation for ${period} has already been posted for ${asset.name}.`, code: "DEPRECIATION_DUPLICATE" },
+        { status: 409 },
+      );
     }
 
     // Resolve the §67 accumulated_depreciation contra account after lock checks succeed
@@ -72,13 +73,29 @@ export async function POST(req: NextRequest) {
       asset.accounts.accumulatedDepreciationAccountId,
     );
 
+    let priorAccumulated = Number(asset.openingAccumulatedDepreciation) || 0;
+    if (asset.method === "degressive") {
+      const [agg] = await JournalEntry.aggregate([
+        { $match: { tenantId, origin: "depreciation", status: DOCUMENT_STATUS.POSTED, "header.ref": asset.name } },
+        { $unwind: "$lineIds" },
+        { $match: { "lineIds.accountId": accumulatedAccountId } },
+        { $group: { _id: null, credited: { $sum: "$lineIds.credit" } } },
+      ]);
+      priorAccumulated += Number(agg?.credited) || 0;
+    }
+
+    const monthlyDepreciation = computeMonthlyDepreciation(asset, priorAccumulated);
+    if (monthlyDepreciation <= 0) {
+      return NextResponse.json({ error: "Asset is already fully depreciated." }, { status: 400 });
+    }
+
     const journalEntry = await createPostedJournalEntry({
       tenantId,
       origin: "depreciation",
       createdBy: (session.user as any).id,
       header: {
         name: entryName,
-        date: new Date(),
+        date: depDate,
         ref: asset.name,
         journalType: "general",
       },

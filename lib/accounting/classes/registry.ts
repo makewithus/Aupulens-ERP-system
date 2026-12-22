@@ -213,7 +213,7 @@ const DEFS: Record<AccountClassId, Def> = {
   tax_input: {
     ...base, ...personal("DEBIT"), label: "Tax receivable (GST input, TDS receivable, advance tax)", element: "ASSET", defaultTerm: "SPLIT_BY_MATURITY",
     codeBlocks: ["11"], controlRole: "TAX", statementLines: div2("BS › Current assets › Other current assets"),
-    cashFlow: "OPERATING_WC", postedBy: ["purchase", "sales", "banking", "payroll", "logistics", "tax", "manual"], manualPosting: "ADJUSTMENT_ONLY", yearEnd: "CARRY_FORWARD",
+    cashFlow: "OPERATING_WC", postedBy: ["purchase", "sales", "banking", "payroll", "expenses", "logistics", "tax", "manual"], manualPosting: "ADJUSTMENT_ONLY", yearEnd: "CARRY_FORWARD",
   },
   inventory: {
     ...base, ...real("DEBIT"), label: "Inventories", element: "ASSET", defaultTerm: "CURRENT", codeBlocks: ["11"],
@@ -315,7 +315,7 @@ const DEFS: Record<AccountClassId, Def> = {
   employee_payable: {
     ...base, ...personal("CREDIT"), label: "Employee dues payable", element: "LIABILITY", defaultTerm: "CURRENT",
     codeBlocks: ["21"], partyType: "employee", statementLines: div2("BS › Current liabilities › Other current liabilities"),
-    cashFlow: "OPERATING_WC", postedBy: ["payroll"], manualPosting: "BLOCKED", yearEnd: "CARRY_FORWARD",
+    cashFlow: "OPERATING_WC", postedBy: ["payroll", "expenses"], manualPosting: "BLOCKED", yearEnd: "CARRY_FORWARD",
   },
   accrued_expense: {
     ...base, ...personal("CREDIT"), label: "Accrued expenses", element: "LIABILITY", defaultTerm: "CURRENT", codeBlocks: ["21"],
