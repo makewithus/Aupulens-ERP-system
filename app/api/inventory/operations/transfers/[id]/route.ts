@@ -22,7 +22,7 @@ import { KernelError } from "@/lib/kernel/types";
 import { postStockMoveAccounting } from "@/lib/accounting/inventory";
 import { runFinancialTransaction } from "@/lib/accounting/financialTransaction";
 import { AccountRoleError } from "@/lib/accounting/accountRoles";
-import { TransactionLockError } from "@/lib/accounting/transactionLock";
+import { lockResponse } from "@/lib/accounting/lockResponse";
 
 /* ------------------------------------------------------------------ */
 /*  helpers                                                           */
@@ -699,9 +699,8 @@ export async function PATCH(
     if (error instanceof KernelError) {
       return NextResponse.json(error.toBody(), { status: error.status });
     }
-    if (error instanceof TransactionLockError) {
-      return NextResponse.json({ error: error.message }, { status: 403 });
-    }
+    const refused = lockResponse(error);
+    if (refused) return refused;
     if (error instanceof AccountRoleError) {
       return NextResponse.json({ error: error.message, code: error.code, role: error.role }, { status: error.status });
     }

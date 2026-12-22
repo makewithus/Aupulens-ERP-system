@@ -1,3 +1,4 @@
+import { closedYearResponse } from "@/lib/accounting/lockResponse";
 import Product from "@/models/inventory/Product";
 import BankAccount from "@/models/finance/BankAccount";
 import Customer from "@/models/sales/Customer";
@@ -226,6 +227,8 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
         }),
       );
     } catch (postingError: any) {
+      const closed = closedYearResponse(postingError);
+      if (closed) return closed;
       const status = postingError instanceof FinancialTransactionError ? postingError.status : 400;
       return NextResponse.json({ success: false, message: postingError.message }, { status });
     }

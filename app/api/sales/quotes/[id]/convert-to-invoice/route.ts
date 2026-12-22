@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import connectDB from "@/lib/db";
+import { closedYearResponse } from "@/lib/accounting/lockResponse";
 import SalesQuotation from "@/models/sales/SalesQuotation";
 import { convertQuoteToInvoice, QuoteInvoiceError } from "@/lib/sales/quoteInvoice";
 import { syncSaleOrderOnQuoteConverted } from "@/lib/sales/q2cSync";
@@ -42,6 +43,8 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
 
     return NextResponse.json({ success: true, data: { quote, invoice } }, { status: 201 });
   } catch (error: any) {
+    const closed = closedYearResponse(error);
+    if (closed) return closed;
     if (error instanceof QuoteInvoiceError) {
       return NextResponse.json({ success: false, message: error.message }, { status: error.status });
     }

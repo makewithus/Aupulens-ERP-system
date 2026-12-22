@@ -1,3 +1,4 @@
+import { lockResponse } from '@/lib/accounting/lockResponse';
 import { NextResponse } from 'next/server';
 import { requireTenantId } from "@/lib/auth/requireTenantId";
 import { auth } from '@/auth';
@@ -133,6 +134,8 @@ export async function PATCH(
 
     return NextResponse.json({ invoice });
   } catch (error: any) {
+    const refused = lockResponse(error);
+    if (refused) return refused;
     if (error instanceof PaymentValidationError) return NextResponse.json({ error: error.message }, { status: error.status });
     if (error instanceof FinancialTransactionError) return NextResponse.json({ error: error.message }, { status: error.status });
     console.error('Error updating invoice:', error);

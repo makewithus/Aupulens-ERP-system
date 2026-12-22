@@ -13,7 +13,7 @@ import { checkNegativeStockGuardBatch } from "@/lib/inventory/stockGuard";
 import { runFinancialTransaction, FinancialTransactionError } from "@/lib/accounting/financialTransaction";
 import { createPostedJournalEntry, PostingRuleError } from "@/lib/accounting/posting";
 import { AccountRoleError, getRoleAccount } from "@/lib/accounting/accountRoles";
-import { TransactionLockError } from "@/lib/accounting/transactionLock";
+import { lockResponse } from "@/lib/accounting/lockResponse";
 import { enqueueModuleEvent } from "@/lib/events/outbox";
 import {
   DOCUMENT_STATUS,
@@ -397,7 +397,8 @@ export async function PATCH(
       });
     } catch (error: any) {
       if (error instanceof FinancialTransactionError) return NextResponse.json({ error: error.message }, { status: error.status });
-      if (error instanceof TransactionLockError) return NextResponse.json({ error: error.message }, { status: 403 });
+      const refused = lockResponse(error);
+      if (refused) return refused;
       if (error instanceof AccountRoleError) return NextResponse.json({ error: error.message, code: error.code, role: error.role }, { status: error.status });
       if (error instanceof PostingRuleError) return NextResponse.json(error.body, { status: error.status });
       throw error;

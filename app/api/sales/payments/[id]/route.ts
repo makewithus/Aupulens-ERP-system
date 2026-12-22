@@ -1,3 +1,4 @@
+import { closedYearResponse } from "@/lib/accounting/lockResponse";
 import Account from "@/models/finance/Account";
 import Customer from "@/models/sales/Customer";
 import { rejectForeignRecords } from "@/lib/tenant/foreignCustomer";
@@ -107,7 +108,7 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
       return NextResponse.json({ success: true, data: result });
     };
     const failure = (error: any) =>
-      NextResponse.json({ success: false, message: error.message }, { status: error instanceof FinancialTransactionError ? error.status : 400 });
+      closedYearResponse(error) ?? NextResponse.json({ success: false, message: error.message }, { status: error instanceof FinancialTransactionError ? error.status : 400 });
 
     if (body.action === "void") {
       if (payment.status === PAYMENT_STATUS.PAID) {

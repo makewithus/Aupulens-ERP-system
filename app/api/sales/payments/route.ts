@@ -1,3 +1,4 @@
+import { closedYearResponse } from "@/lib/accounting/lockResponse";
 import Account from "@/models/finance/Account";
 import Customer from "@/models/sales/Customer";
 import { rejectForeignRecords } from "@/lib/tenant/foreignCustomer";
@@ -269,6 +270,8 @@ export async function POST(request: NextRequest) {
         await Payment.deleteOne({ _id: created._id, tenantId });
       }
       if (postingError?.code === 11000 && postingError?.keyPattern?.paymentNumber) throw postingError;
+      const closed = closedYearResponse(postingError);
+      if (closed) return closed;
       const httpStatus = postingError instanceof FinancialTransactionError ? postingError.status : 400;
       return NextResponse.json({ success: false, message: postingError.message }, { status: httpStatus });
     }
