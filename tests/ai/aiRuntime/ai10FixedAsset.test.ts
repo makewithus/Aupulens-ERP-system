@@ -55,6 +55,14 @@ async function makeBill(description: string, amount: number, accountId?: string,
   return String(inv._id);
 }
 
+/** COR-14: depreciation runs only on an asset whose cost is booked. */
+async function bookCost(assetAccountId: string, amount: number) {
+  await JournalEntry.create({
+    tenantId: TENANT, status: "posted", voucherStatus: "posted", header: { name: `CAP-${Date.now()}`, date: new Date("2026-01-01"), journalType: "general" },
+    lineIds: [{ accountId: assetAccountId, label: "Cost", debit: amount, credit: 0 }, { accountId: await makeAccount("liability_current"), label: "Cost", debit: 0, credit: amount }],
+  } as any);
+}
+
 describe("AI-10 — Fixed asset intelligence", () => {
   beforeAll(async () => {
     await mongoose.connect(process.env.MONGODB_URI!);
@@ -203,6 +211,7 @@ describe("AI-10 — Fixed asset intelligence", () => {
     const assetAccountId = await makeAccount("asset_fixed");
     const depAccountId = await makeAccount("expense_depreciation");
     const userId = await makeUser();
+    await bookCost(assetAccountId, 12000);
     const asset = await Asset.create({
       tenantId: TENANT,
       name: "Printer",
@@ -240,7 +249,7 @@ describe("AI-10 — Fixed asset intelligence", () => {
     const updated = await AiSchedule.findById(schedule._id).lean();
     expect(updated!.periods[0].status).toBe("drafted");
     const journalCount = await JournalEntry.countDocuments({ tenantId: TENANT });
-    expect(journalCount).toBe(1);
+    expect(journalCount).toBe(2); // the purchase and the drafted depreciation
     expect(envelope.metrics.policy_overrides).toBe(1); // docs/ai/BRIEF-04-BATCH-C.md Part 0.3
   });
 

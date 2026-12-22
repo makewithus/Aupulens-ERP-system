@@ -29,6 +29,15 @@ const runDb = process.env.QA_RUN_DB_TESTS === "1";
 const T = "t-g8-asset-dep";
 const ADMIN_ID = new mongoose.Types.ObjectId().toString();
 
+/** COR-14: depreciation needs the asset's cost in the books. */
+async function bookCost(accountId: unknown, amount: number) {
+  await JournalEntry.create({
+    tenantId: T, status: "posted", voucherStatus: "posted", header: { name: "CAP-G8", date: new Date("2026-04-01"), journalType: "general" },
+    lineIds: [{ accountId, label: "Cost", debit: amount, credit: 0 }, { accountId: new mongoose.Types.ObjectId(), label: "Cost", debit: 0, credit: amount }],
+    totals: { amountUntaxed: amount, amountTax: 0, amountTotal: amount },
+  } as any);
+}
+
 describe.skipIf(!runDb)("QA-02 G8 (B4): fixed asset depreciation on running assets & contra account (27183)", () => {
   beforeAll(async () => {
     await connectDB();
@@ -83,6 +92,7 @@ describe.skipIf(!runDb)("QA-02 G8 (B4): fixed asset depreciation on running asse
       expect(depExpAccount).toBeTruthy();
       expect(expectedContra).toBeTruthy();
 
+      await bookCost(ppeAccount._id, 1_200_000);
       const asset = await Asset.create({
         tenantId: T,
         name: "CNC Machining Center",
@@ -151,6 +161,7 @@ describe.skipIf(!runDb)("QA-02 G8 (B4): fixed asset depreciation on running asse
       status: "active",
     });
 
+    await bookCost(ppe._id, 600_000);
     const asset = await Asset.create({
       tenantId: T,
       name: "Custom Jig",

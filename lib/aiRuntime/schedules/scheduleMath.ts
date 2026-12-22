@@ -1,5 +1,7 @@
 import type { AiScheduleFrequency } from "@/models/ai/AiSchedule";
 import type { IAiSchedulePeriod } from "@/models/ai/AiSchedule";
+import type { IAsset } from "@/models/finance/Asset";
+import { computeMonthlyDepreciation } from "@/lib/accounting/depreciation";
 import { AI_SCHEDULE_FREQUENCY, AI_SCHEDULE_PERIOD_STATUS } from "@/models/ai/AiSchedule";
 
 /**
@@ -106,28 +108,33 @@ export function sumPeriodAmounts(periods: IAiSchedulePeriod[]): number {
 }
 
 /**
- * Straight-line depreciation periods at a FIXED monthly rate — unlike `buildPeriods` (which
- * divides a known total evenly across a span), depreciation is rate-driven: the per-period
- * amount is `lib/accounting/depreciation.ts::computeMonthlyDepreciation()`'s figure, held
- * constant, not derived from dividing totalDepreciable by a period count. The first period is
- * day-count pro-rated from `purchaseDate` to that month's end (AiSchedule invariant 2 — mid-month
- * acquisitions produce a genuinely partial first period); every full month after that posts the
- * flat monthly rate; the final period absorbs whatever's left so accumulated depreciation never
- * overshoots `totalDepreciable` (invariant 1).
+ * Depreciation periods from `startDate`. Unlike `buildPeriods`, the amount is rate-driven: each month asks
+ * `computeMonthlyDepreciation` with what is accumulated by then, so straight line stays flat and WDV falls month by
+ * month. The first period is pro-rated by days; WDV ends with the asset's useful life, its final period taking what is
+ * left. The amounts always sum to cost less salvage less `priorAccumulated`.
  */
-export function buildDepreciationPeriods(purchaseDate: Date, monthlyRate: number, totalDepreciable: number): IAiSchedulePeriod[] {
-  if (monthlyRate <= 0 || totalDepreciable <= 0) return [];
+export function buildDepreciationPeriods(
+  asset: Pick<IAsset, "purchaseDate" | "originalValue" | "salvageValue" | "durationYears" | "method">,
+  priorAccumulated = 0,
+  startDate: Date = asset.purchaseDate,
+): IAiSchedulePeriod[] {
+  const totalDepreciable = round2(asset.originalValue - (asset.salvageValue || 0) - priorAccumulated);
+  if (totalDepreciable <= 0 || computeMonthlyDepreciation(asset, priorAccumulated) <= 0) return [];
+  const lifeEnd = new Date(asset.purchaseDate);
+  lifeEnd.setUTCMonth(lifeEnd.getUTCMonth() + Math.round(asset.durationYears * 12));
+  lifeEnd.setUTCDate(lifeEnd.getUTCDate() - 1);
   const periods: IAiSchedulePeriod[] = [];
   let remaining = totalDepreciable;
-  let cursor = new Date(purchaseDate);
+  let cursor = new Date(startDate);
 
   while (remaining > 0.005) {
     const monthEnd = calendarBucketEnd(cursor, 1);
     const daysInMonth = daysBetweenInclusive(new Date(Date.UTC(cursor.getUTCFullYear(), cursor.getUTCMonth(), 1)), monthEnd);
     const daysActive = daysBetweenInclusive(cursor, monthEnd);
-    const isFirstPeriod = periods.length === 0;
-    const rawAmount = isFirstPeriod ? monthlyRate * (daysActive / daysInMonth) : monthlyRate;
-    const amount = round2(Math.min(rawAmount, remaining));
+    const monthlyRate = computeMonthlyDepreciation(asset, round2(priorAccumulated + totalDepreciable - remaining));
+    const rawAmount = periods.length === 0 ? monthlyRate * (daysActive / daysInMonth) : monthlyRate;
+    const lastWdvPeriod = asset.method === "degressive" && monthEnd.getTime() >= lifeEnd.getTime();
+    const amount = lastWdvPeriod || rawAmount < 0.005 ? remaining : round2(Math.min(rawAmount, remaining));
     periods.push({
       periodKey: periodKeyFor(cursor, AI_SCHEDULE_FREQUENCY.MONTHLY),
       dueDate: monthEnd,

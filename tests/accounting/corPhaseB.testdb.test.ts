@@ -227,6 +227,13 @@ describe("§61.14 Phase B regressions", () => {
       accounts: { assetAccountId: ppe._id, depreciationAccountId: depExp._id },
       status: "running",
     });
+    // COR-14: depreciation needs the cost in the books.
+    const payable = await Account.findOne({ tenantId: T, accountClass: "trade_payable" }).lean<any>();
+    await JournalEntry.create({
+      tenantId: T, status: "posted", voucherStatus: "posted", header: { name: "CAP-LASER", date: new Date("2026-04-01"), journalType: "general" },
+      lineIds: [{ accountId: ppe._id, label: "Cost", debit: 120_000, credit: 0 }, { accountId: payable._id, label: "Cost", debit: 0, credit: 120_000 }],
+      totals: { amountUntaxed: 120_000, amountTax: 0, amountTotal: 120_000 },
+    } as any);
 
     const r1 = await computeAssetPost(reqJson("http://localhost/api/finance/assets/compute", "POST", { assetId: String(asset._id) }));
     expect(r1.status).toBe(200);

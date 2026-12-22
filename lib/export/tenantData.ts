@@ -148,8 +148,8 @@ export async function fixedAssets(tenantId: string): Promise<AssetRow[]> {
   const [assets, accounts] = await Promise.all([Asset.find({ tenantId }).lean(), Account.find({ tenantId }).select("code").lean()]);
   const code = new Map(accounts.map((a) => [sid(a._id), sid((a as any).code)]));
   const dep = await JournalEntry.aggregate<{ _id: string; minor: number }>([
-    { $match: { tenantId, status: DOCUMENT_STATUS.POSTED, origin: "depreciation" } },
-    { $project: { ref: "$header.ref", d: { $sum: "$lineIds.debit" } } },
+    { $match: { tenantId, status: DOCUMENT_STATUS.POSTED, origin: "depreciation", isReversed: { $ne: true }, reversedEntryId: null } },
+    { $project: { ref: { $ifNull: ["$source.docId", "$header.ref"] }, d: { $sum: "$lineIds.debit" } } },
     { $group: { _id: "$ref", minor: { $sum: { $round: [{ $multiply: ["$d", 100] }, 0] } } } },
   ]);
   const depBy = new Map(dep.map((d) => [d._id, d.minor]));
@@ -157,7 +157,7 @@ export async function fixedAssets(tenantId: string): Promise<AssetRow[]> {
     const x = a as unknown as Record<string, any>;
     return {
       code: sid(x.migrationSourceKey).split(":").pop() || sid(a._id), name: sid(x.name), costMinor: toMinor(x.originalValue),
-      accDepMinor: toMinor(x.openingAccumulatedDepreciation) + (depBy.get(x.name) ?? 0), putToUse: day(x.purchaseDate), method: x.method ?? "linear", lifeYears: Number(x.durationYears) || 0,
+      accDepMinor: toMinor(x.openingAccumulatedDepreciation) + (depBy.get(sid(a._id)) ?? 0) + (depBy.get(x.name) ?? 0), putToUse: day(x.purchaseDate), method: x.method ?? "linear", lifeYears: Number(x.durationYears) || 0,
       assetAccount: code.get(sid(x.accounts?.assetAccountId)) ?? "", accDepAccount: code.get(sid(x.accounts?.depreciationAccountId)) ?? "", status: sid(x.status),
     };
   });

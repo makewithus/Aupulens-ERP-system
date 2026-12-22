@@ -1,12 +1,14 @@
 import connectDB from "@/lib/db";
 import mongoose from "mongoose";
 import AiSchedule, { AI_SCHEDULE_STATUS, AI_SCHEDULE_PERIOD_STATUS, type AiScheduleType, type AiScheduleFrequency } from "@/models/ai/AiSchedule";
-import Asset from "@/models/finance/Asset";
+import Asset, { type IAsset } from "@/models/finance/Asset";
 import JournalEntry from "@/models/finance/JournalEntry";
 import { AI_AUTONOMY_LEVEL, AI_TOOL_SIDE_EFFECT, DOCUMENT_STATUS } from "@/lib/constants/statuses";
 import { registerTool } from "@/lib/aiRuntime/tools/registry";
 import { buildPeriods, sumPeriodAmounts, buildDepreciationPeriods } from "@/lib/aiRuntime/schedules/scheduleMath";
-import { computeMonthlyDepreciation } from "@/lib/accounting/depreciation";
+import { assetDepreciationHistory, depreciationRefusal, depreciationSource } from "@/lib/accounting/assetDepreciation";
+import { resolveAccumulatedDepreciationAccount } from "@/lib/accounting/accumulatedDepreciation";
+import { businessDate } from "@/lib/accounting/reportDate";
 import { createJournalEntry, isAwaitingReview, type JournalPostingInput } from "@/lib/accounting/posting";
 import { journalLinesAreBalanced } from "@/lib/accounting/journal-validation";
 import { applySemanticRulesAndClassify } from "@/lib/accounting/smart-rules";
@@ -172,14 +174,28 @@ export interface DraftDepreciationScheduleArgs {
   assetId: string;
 }
 
+/** The month after the last entry; else the go-live day for an asset that came with opening depreciation; else its purchase date. */
+async function scheduleStart(tenantId: string, asset: Pick<IAsset, "purchaseDate" | "openingAccumulatedDepreciation" | "createdAt">, lastMonth?: string): Promise<Date> {
+  if (lastMonth) {
+    const [year, month] = lastMonth.split("-").map(Number);
+    return new Date(Date.UTC(year, month, 1));
+  }
+  if (!asset.openingAccumulatedDepreciation) return asset.purchaseDate;
+  const opening = await JournalEntry.findOne({ tenantId, origin: "opening_balance", status: DOCUMENT_STATUS.POSTED, isReversed: { $ne: true }, reversedEntryId: null })
+    .sort({ "header.date": -1 }).select("header.date").lean();
+  return new Date(`${businessDate(opening?.header?.date ?? asset.createdAt)}T00:00:00.000Z`);
+}
+
 async function draftDepreciationScheduleHandler(args: DraftDepreciationScheduleArgs) {
   await connectDB();
   const asset = await Asset.findOne({ _id: args.assetId, tenantId: args.tenantId }).lean();
   if (!asset) throw new Error(`Asset ${args.assetId} not found`);
 
-  const monthlyRate = computeMonthlyDepreciation(asset);
-  const totalDepreciable = asset.originalValue - asset.salvageValue;
-  const periods = buildDepreciationPeriods(asset.purchaseDate, monthlyRate, totalDepreciable);
+  // Depreciation already in the books (posted by hand or brought in at go-live) is not scheduled again.
+  const { accumulated, months } = await assetDepreciationHistory(args.tenantId, asset);
+  const startDate = await scheduleStart(args.tenantId, asset, [...months].sort().pop());
+  const periods = buildDepreciationPeriods(asset, accumulated, startDate);
+  const totalDepreciable = sumPeriodAmounts(periods);
   if (periods.length === 0) {
     throw new Error(`Asset ${args.assetId} has nothing left to depreciate`);
   }
@@ -189,13 +205,13 @@ async function draftDepreciationScheduleHandler(args: DraftDepreciationScheduleA
     scheduleType: "depreciation",
     sourceRef: { model: "Asset", id: args.assetId },
     status: AI_SCHEDULE_STATUS.APPROVED,
-    startDate: asset.purchaseDate,
+    startDate,
     endDate: periods[periods.length - 1].dueDate,
     frequency: "monthly",
     totalAmount: totalDepreciable,
     currency: "INR",
     debitAccountId: asset.accounts.depreciationAccountId,
-    creditAccountId: asset.accounts.assetAccountId,
+    creditAccountId: await resolveAccumulatedDepreciationAccount(args.tenantId, asset.accounts.assetAccountId, asset.accounts.accumulatedDepreciationAccountId),
     basis: "stated",
     periods,
     recognisedToDate: 0,
@@ -279,6 +295,15 @@ async function postJournalHandler(args: PostJournalArgs) {
     throw err;
   }
 
+  // COR-09 / COR-14: the same refusals as the Fixed assets screen, before the period is claimed.
+  const asset = schedule.scheduleType === "depreciation" && schedule.sourceRef?.model === "Asset"
+    ? await Asset.findOne({ _id: schedule.sourceRef.id, tenantId: args.tenantId }).lean()
+    : null;
+  if (asset) {
+    const refusal = await depreciationRefusal(args.tenantId, asset, new Date(args.header.date as Date));
+    if (refusal) throw new Error(refusal.body.error);
+  }
+
   // Atomic compare-and-swap: only succeeds if the period is not already posted. This is the
   // real "exactly once" guarantee at the schedule level, on top of AiToolCall's own
   // {tenantId, toolName, idempotencyKey} unique index at the callTool() layer.
@@ -314,6 +339,7 @@ async function postJournalHandler(args: PostJournalArgs) {
     voucherStatus: "posted",
     voucherType: classified.body.voucherType,
     createdBy: args.createdBy,
+    ...(asset ? { source: depreciationSource(asset) } : {}),
     origin: /revenue/i.test(String(claimed.scheduleType))
       ? "revenue_recognition"
       : /depreciation/i.test(String(claimed.scheduleType))
@@ -390,7 +416,7 @@ export function registerScheduleWriteTools(): void {
 
   registerTool<DraftDepreciationScheduleArgs>({
     name: "draft_depreciation_schedule",
-    description: "Creates an APPROVED AiSchedule (scheduleType: depreciation) for a POSTED asset, at computeMonthlyDepreciation's fixed monthly rate.",
+    description: "Creates an APPROVED AiSchedule (scheduleType: depreciation) for a POSTED asset, with computeMonthlyDepreciation's amount for each month (flat for straight line, falling for WDV).",
     sideEffect: AI_TOOL_SIDE_EFFECT.EXECUTE,
     reversible: true,
     maxAutonomyLevel: AI_AUTONOMY_LEVEL.CONTROLLED_AUTONOMOUS,

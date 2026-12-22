@@ -5,13 +5,17 @@ import dbConnect from "@/lib/db";
 import Asset from "@/models/finance/Asset";
 import JournalEntry from "@/models/finance/JournalEntry";
 import { DOCUMENT_STATUS, VOUCHER_TYPE } from "@/lib/constants/statuses";
-import { createPostedJournalEntry } from "@/lib/accounting/posting";
+import { createPostedJournalEntry, PostingRuleError } from "@/lib/accounting/posting";
 import { escapeRegex } from "@/lib/utils/regex";
 import { computeMonthlyDepreciation } from "@/lib/accounting/depreciation";
+import { assetDepreciationHistory, depreciationRefusal, depreciationSource } from "@/lib/accounting/assetDepreciation";
+import { lockResponse } from "@/lib/accounting/lockResponse";
+import { businessDate } from "@/lib/accounting/reportDate";
 import { resolveAccumulatedDepreciationAccount } from "@/lib/accounting/accumulatedDepreciation";
 import { assertTransactionNotLocked, TransactionLockError } from "@/lib/accounting/transactionLock";
 
 export async function POST(req: NextRequest) {
+  let entryName = "";
   try {
     const session = await auth();
     if (!session)
@@ -49,21 +53,15 @@ export async function POST(req: NextRequest) {
       throw lockError;
     }
 
-    // Prevent duplicate depreciation journals for the same asset and month.
-    const period = depDate.toISOString().slice(0, 7);
-    const entryName = `DEP/${asset.name}/${period}`;
-    const existing = await JournalEntry.exists({
-      tenantId,
-      origin: "depreciation",
-      "header.name": { $regex: new RegExp(`^${escapeRegex(entryName)}(?:/|$)`) },
-      status: DOCUMENT_STATUS.POSTED,
-    });
-    if (existing) {
-      return NextResponse.json(
-        { error: `Depreciation for ${period} has already been posted for ${asset.name}.`, code: "DEPRECIATION_DUPLICATE" },
-        { status: 409 },
-      );
-    }
+    // COR-09 / COR-14: one entry per asset per month, and only on a booked cost.
+    const history = await assetDepreciationHistory(tenantId, asset);
+    const refusal = await depreciationRefusal(tenantId, asset, depDate, history);
+    if (refusal) return NextResponse.json(refusal.body, { status: refusal.status });
+
+    // Unique per asset, month and attempt: two requests at once build the same name, so the second hits the unique index.
+    const baseName = `DEP/${asset.name}/${businessDate(depDate).slice(0, 7)}/${String(asset._id).slice(-6)}`;
+    const attempts = await JournalEntry.countDocuments({ tenantId, "header.name": { $regex: new RegExp(`^${escapeRegex(baseName)}(?:/|$)`) } });
+    entryName = attempts ? `${baseName}/${attempts + 1}` : baseName;
 
     // Resolve the §67 accumulated_depreciation contra account after lock checks succeed
     // so the asset's gross PPE cost account stays intact (B4/G8).
@@ -73,18 +71,7 @@ export async function POST(req: NextRequest) {
       asset.accounts.accumulatedDepreciationAccountId,
     );
 
-    let priorAccumulated = Number(asset.openingAccumulatedDepreciation) || 0;
-    if (asset.method === "degressive") {
-      const [agg] = await JournalEntry.aggregate([
-        { $match: { tenantId, origin: "depreciation", status: DOCUMENT_STATUS.POSTED, "header.ref": asset.name } },
-        { $unwind: "$lineIds" },
-        { $match: { "lineIds.accountId": accumulatedAccountId } },
-        { $group: { _id: null, credited: { $sum: "$lineIds.credit" } } },
-      ]);
-      priorAccumulated += Number(agg?.credited) || 0;
-    }
-
-    const monthlyDepreciation = computeMonthlyDepreciation(asset, priorAccumulated);
+    const monthlyDepreciation = computeMonthlyDepreciation(asset, history.accumulated);
     if (monthlyDepreciation <= 0) {
       return NextResponse.json({ error: "Asset is already fully depreciated." }, { status: 400 });
     }
@@ -93,6 +80,7 @@ export async function POST(req: NextRequest) {
       tenantId,
       origin: "depreciation",
       createdBy: (session.user as any).id,
+      source: depreciationSource(asset),
       header: {
         name: entryName,
         date: depDate,
@@ -123,6 +111,12 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ success: true, journalEntry });
   } catch (error: any) {
+    const refused = lockResponse(error);
+    if (refused) return refused;
+    if (error instanceof PostingRuleError) return NextResponse.json(error.body, { status: error.status });
+    if (error?.code === 11000 && entryName && (error.keyValue?.["header.name"] === entryName || String(error.message).includes(entryName))) {
+      return NextResponse.json({ error: "Depreciation for this asset and month is already being posted.", code: "DEPRECIATION_DUPLICATE" }, { status: 409 });
+    }
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
 }

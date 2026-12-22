@@ -9,6 +9,7 @@ import AiSchedule from "@/models/ai/AiSchedule";
 import { AI_AUTONOMY_LEVEL, AI_TOOL_SIDE_EFFECT, STOCK_MOVE_STATUS } from "@/lib/constants/statuses";
 import { registerTool } from "@/lib/aiRuntime/tools/registry";
 import { computeMonthlyDepreciation } from "@/lib/accounting/depreciation";
+import { assetDepreciationHistory } from "@/lib/accounting/assetDepreciation";
 
 /**
  * Batch B Read + Analyse tools (docs/ai/BRIEF-03-BATCH-B.md B.3). `get_sale_order` and
@@ -76,7 +77,7 @@ export async function runDepreciationComputeHandler(args: { tenantId: string; as
   await connectDB();
   const asset = await Asset.findOne({ _id: args.assetId, tenantId: args.tenantId }).lean();
   if (!asset) throw new Error(`Asset ${args.assetId} not found`);
-  return { assetId: args.assetId, monthlyDepreciation: computeMonthlyDepreciation(asset) };
+  return { assetId: args.assetId, monthlyDepreciation: computeMonthlyDepreciation(asset, (await assetDepreciationHistory(args.tenantId, asset)).accumulated) };
 }
 
 export function registerScheduleReadTools(): void {

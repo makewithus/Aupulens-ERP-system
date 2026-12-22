@@ -5,6 +5,7 @@ import Asset from "@/models/finance/Asset";
 import AiSchedule, { AI_SCHEDULE_TYPE, AI_SCHEDULE_PERIOD_STATUS, AI_SCHEDULE_STATUS } from "@/models/ai/AiSchedule";
 import AiMaterialityPolicy, { findThreshold } from "@/models/ai/AiMaterialityPolicy";
 import { computeAssetRegisterToGl, type AssetAccountTieOut } from "@/lib/accounting/registerToGl";
+import { assetDepreciationHistory, depreciationRefusal } from "@/lib/accounting/assetDepreciation";
 import { scheduleBelongsTo } from "@/lib/aiRuntime/schedules/ownership";
 import { AI_AUTONOMY_LEVEL, AI_FINDING_TYPE, AI_FINDING_SEVERITY, DOCUMENT_STATUS } from "@/lib/constants/statuses";
 import type {
@@ -154,12 +155,18 @@ export const ai10FixedAsset: WorkflowDefinition<Ai10Raw, Ai10Extracted, Ai10Prop
       const asset = owned ? await Asset.findOne({ _id: schedule.sourceRef.id, tenantId: ctx.tenantId }).lean() : null;
 
       const today = new Date();
-      const duePeriods = owned
+      const due = owned
         ? (schedule.periods ?? [])
             .filter((p) => p.status === AI_SCHEDULE_PERIOD_STATUS.PENDING && p.dueDate.getTime() <= today.getTime())
             .sort((a, b) => a.dueDate.getTime() - b.dueDate.getTime())
             .map((p) => ({ periodKey: p.periodKey, dueDate: p.dueDate, amount: p.amount }))
         : [];
+      // A month already posted, or an asset with no booked cost, is not drafted or posted (COR-09, COR-14).
+      const history = asset && due.length ? await assetDepreciationHistory(ctx.tenantId, asset) : null;
+      const duePeriods: typeof due = [];
+      for (const p of due) {
+        if (asset && history && !(await depreciationRefusal(ctx.tenantId, asset, p.dueDate, history))) duePeriods.push(p);
+      }
 
       const fullyDepreciatedButActive = owned && schedule.status === AI_SCHEDULE_STATUS.COMPLETED && asset?.status === DOCUMENT_STATUS.POSTED;
 
@@ -171,7 +178,7 @@ export const ai10FixedAsset: WorkflowDefinition<Ai10Raw, Ai10Extracted, Ai10Prop
         assetActive: asset?.status === DOCUMENT_STATUS.POSTED,
         duePeriods,
         schedule: { debitAccountId: String(schedule.debitAccountId), creditAccountId: String(schedule.creditAccountId) },
-        assetAccountId: String(schedule.creditAccountId),
+        assetAccountId: String(asset?.accounts?.assetAccountId ?? schedule.creditAccountId),
         fullyDepreciatedButActive,
       };
     }

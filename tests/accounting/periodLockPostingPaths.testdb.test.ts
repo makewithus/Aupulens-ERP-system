@@ -356,9 +356,15 @@ describe.skipIf(!run)("period locks on posting paths (C-20)", () => {
 
     it("still posts in an open period", async () => {
       await lock("accountant", new Date("2026-03-31"));
-      const res = await compute((await asset())._id);
+      const laptop = await asset();
+      // COR-14: depreciation needs the asset's cost in the books.
+      await JournalEntry.create({
+        tenantId: T, status: "posted", voucherStatus: "posted", header: { name: "CAP-LAPTOP", date: new Date("2026-01-01"), journalType: "general" },
+        lineIds: [{ accountId: laptop.accounts.assetAccountId, label: "Cost", debit: 120000, credit: 0 }, { accountId: new mongoose.Types.ObjectId(), label: "Cost", debit: 0, credit: 120000 }],
+      } as any);
+      const res = await compute(laptop._id);
       expect(res.status).toBe(200);
-      expect(await jeCount()).toBe(1);
+      expect(await jeCount()).toBe(2);
     });
   });
 });
