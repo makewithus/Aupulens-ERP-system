@@ -259,6 +259,7 @@ function VendorBillsPageInner() {
       })),
       state: "draft",
       currencyId: bill.currencyId || "INR",
+      exchangeRate: bill.exchangeRate,
       amountUntaxed: bill.amountUntaxed,
       amountTax: bill.amountTax,
       amountTotal: bill.amountTotal,

@@ -20,6 +20,7 @@ import {
 } from "@/lib/constants/statuses";
 import { validateJournalLinesForPosting } from "@/lib/accounting/journal-validation";
 import { PaymentValidationError, postInvoicePayment } from "@/lib/accounting/payments";
+import { documentFxRate, normalizeCurrency, resolveFxRate } from "@/lib/accounting/fxRate";
 import { createPostedJournalEntry, PostingRuleError, updateJournalEntry, type PostingTx } from "@/lib/accounting/posting";
 import { FiscalYearClosedError } from "@/lib/accounting/fiscalYearLock";
 import { FinancialTransactionError, reloadUnchanged, runFinancialTransaction } from "@/lib/accounting/financialTransaction";
@@ -55,13 +56,7 @@ async function ensureBillPostingJournal(
     line.accountId = (await getRoleAccount(tenantId, "default_expense", { session: tx?.session }))._id as any;
   }
 
-  const fxRate =
-    currentBill.currencyId && currentBill.currencyId !== "INR"
-      ? Number(currentBill.exchangeRate) || 0
-      : 1;
-  if (fxRate <= 0) {
-    throw new PaymentValidationError(`A positive exchange rate is required to post a ${currentBill.currencyId} bill.`);
-  }
+  const fxRate = documentFxRate(currentBill);
 
   const subtotal = currentBill.invoiceLines.reduce(
     (sum: number, line: any) => sum + (Number(line.priceSubtotal) || 0),
@@ -267,6 +262,14 @@ export async function PATCH(
     // MA-2: the residual and the move type are server-owned (the form echoes them back; never trusted).
     for (const key of ["_id", "tenantId", "createdBy", "journalId", "createdAt", "amountResidual", "moveType"]) delete body[key];
     const financialFields = ["invoiceLines", "amountUntaxed", "amountTax", "amountTotal", "gstInputEligible", "supplierState", "placeOfSupply", "partnerId", "currencyId", "exchangeRate"];
+    // Older bills store no rate and the form may echo 1; an INR rate is never an edit.
+    if (currentBill.state === DOCUMENT_STATUS.POSTED && normalizeCurrency(currentBill.currencyId) === "INR") delete body.exchangeRate;
+    // §61.14 #6: the stored rate belongs to the stored currency, so a new currency needs its own.
+    if (currentBill.state !== DOCUMENT_STATUS.POSTED && body.state !== DOCUMENT_STATUS.CANCELLED && body.state !== DOCUMENT_STATUS.REJECTED) {
+      const currency = normalizeCurrency(body.currencyId ?? currentBill.currencyId);
+      const stored = currency === normalizeCurrency(currentBill.currencyId) ? currentBill.exchangeRate : undefined;
+      Object.assign(body, await resolveFxRate(tenantId, currency, body.exchangeRate ?? stored));
+    }
     if (currentBill.state === DOCUMENT_STATUS.POSTED && financialFields.some((key) => key in body && JSON.stringify(body[key]) !== JSON.stringify((currentBill as any)[key]))) {
       return NextResponse.json({ error: "Posted bill amounts and GST cannot be edited. Use a reversal or adjustment journal." }, { status: 400 });
     }

@@ -6,6 +6,7 @@ import "@/models/finance/Invoice";
 import "@/models/sales/Customer";
 import { coerceVendorBill, DOC_INTEL_STATUS } from "@/lib/docIntel/extractionSchemas";
 import { createDraftBill } from "@/lib/docIntel/billCreate";
+import { PaymentValidationError } from "@/lib/accounting/fxRate";
 import { isDocKind } from "@/lib/docIntel/docKinds";
 
 // POST /api/document-intelligence/[id]/confirm — create a DRAFT vendor bill from
@@ -48,6 +49,7 @@ export async function POST(_req: NextRequest, props: { params: Promise<{ id: str
     result = await createDraftBill(extraction, { tenantId: session.user.tenantId, userId: session.user.id });
   } catch (error) {
     await ExtractedDocument.updateOne({ _id: doc._id, tenantId: session.user.tenantId }, { $set: { status: doc.status } });
+    if (error instanceof PaymentValidationError) return NextResponse.json({ success: false, message: error.message }, { status: 422 });
     throw error;
   }
 

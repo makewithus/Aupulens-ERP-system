@@ -409,7 +409,7 @@ export default function BillPopupContent({
                         value={formData.currencyId || "INR"}
                         onValueChange={(v) => {
                           updateField("currencyId", v);
-                          if (v === "INR") updateField("exchangeRate", 1);
+                          updateField("exchangeRate", v === "INR" ? 1 : "");
                         }}
                       >
                         <SelectTrigger className="none-xl border-2 h-12 uppercase font-black text-[10px]">

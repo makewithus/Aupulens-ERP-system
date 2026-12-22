@@ -18,6 +18,7 @@ import PartyRole from "@/models/shared/PartyRole";
 import { trackMetric } from "@/lib/platform/telemetry";
 import { moduleRoles } from "@/lib/ai/commandAccess";
 import { getAgent, type ProposalKind } from "./registry";
+import { documentFxRate, normalizeCurrency, PaymentValidationError } from "@/lib/accounting/fxRate";
 import { disabledAgentScope } from "@/lib/aiRuntime/runtime/killSwitch";
 import { effectsOf, recordOutcome, sameEffects, type Effects } from "./checkpoint";
 
@@ -257,6 +258,11 @@ async function execute(p: IAiActionProposal, actor: KernelActor, tx?: KernelTx, 
             }
             return line;
           });
+          const fxRate = documentFxRate(bData);
+          const journalTotal = patchedJournalLines.reduce((sum: number, l: any) => sum + (Number(l.debit) || 0), 0);
+          if (fxRate !== 1 && Math.abs(journalTotal - Number(bData.amountTotal ?? 0) * fxRate) > 0.01) {
+            throw new PaymentValidationError(`The journal must be in INR: bill total × ${fxRate}.`);
+          }
           const billDoc = await Invoice.create(
             [
               {
@@ -269,7 +275,8 @@ async function execute(p: IAiActionProposal, actor: KernelActor, tx?: KernelTx, 
                 state: "posted",
                 moveType: "in_invoice",
                 invoiceLines: patchedInvoiceLines,
-                currencyId: bData.currencyId ?? "INR",
+                currencyId: normalizeCurrency(bData.currencyId),
+                exchangeRate: fxRate,
                 payableAccountId: bData.payableAccountId && mongoose.isValidObjectId(bData.payableAccountId) ? new mongoose.Types.ObjectId(bData.payableAccountId) : undefined,
                 amountUntaxed: Number(bData.amountUntaxed ?? 0),
                 amountTax: Number(bData.amountTax ?? 0),

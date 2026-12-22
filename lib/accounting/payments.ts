@@ -14,6 +14,7 @@ import { enqueueModuleEvent, toMinor } from "@/lib/events/outbox";
 import { validateJournalLinesForPosting } from "@/lib/accounting/journal-validation";
 import { assertTransactionNotLocked, lockModuleForMoveType } from "@/lib/accounting/transactionLock";
 import { getRoleAccount } from "@/lib/accounting/accountRoles";
+import { documentFxRate, PaymentValidationError } from "@/lib/accounting/fxRate";
 
 type InvoiceDocument = InstanceType<typeof Invoice>;
 
@@ -118,13 +119,7 @@ async function resolveOpenItemAccount(
   throw new Error("Payments are only supported for invoices and vendor bills.");
 }
 
-export class PaymentValidationError extends Error {
-  readonly status = 400;
-  constructor(message: string) {
-    super(message);
-    this.name = "PaymentValidationError";
-  }
-}
+export { PaymentValidationError };
 
 export async function postInvoicePayment({
   invoice,
@@ -186,6 +181,7 @@ export async function postInvoicePayment({
     );
   }
 
+  const fxRate = documentFxRate(invoice);
   const amountApplied = requestedAmount >= currentResidual - 0.01 ? currentResidual : requestedAmount;
   const residual = roundCurrency(currentResidual - amountApplied);
   const paymentState = derivePaymentState({
@@ -209,13 +205,6 @@ export async function postInvoicePayment({
     ? `Customer receipt for ${invoice.name}`
     : `Vendor payment for ${invoice.name}`;
 
-  const fxRate =
-    invoice.currencyId && invoice.currencyId !== "INR"
-      ? Number(invoice.exchangeRate) || 0
-      : 1;
-  if (fxRate <= 0) {
-    throw new PaymentValidationError(`A positive exchange rate is required to pay a ${invoice.currencyId} document.`);
-  }
   const baseAmountApplied = roundCurrency(amountApplied * fxRate);
 
   const journalLines = isCustomerReceipt
@@ -272,9 +261,9 @@ export async function postInvoicePayment({
     voucherType,
     lineIds: journalLines,
     totals: {
-      amountUntaxed: amountApplied,
+      amountUntaxed: baseAmountApplied,
       amountTax: 0,
-      amountTotal: amountApplied,
+      amountTotal: baseAmountApplied,
     },
     createdBy,
   }, tx);

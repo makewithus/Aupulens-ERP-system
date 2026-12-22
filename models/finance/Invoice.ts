@@ -176,7 +176,7 @@ const InvoiceSchema: Schema<IInvoice> = new Schema(
       },
     ],
     currencyId: { type: String, default: "INR" },
-    exchangeRate: { type: Number, default: 1, min: 0 },
+    exchangeRate: { type: Number, min: 0 }, // no default: lib/accounting/fxRate.ts decides, so a missing rate is never read as 1
     journalId: { type: Schema.Types.ObjectId, ref: "Journal" },
     receivableAccountId: { type: Schema.Types.ObjectId, ref: "Account" },
     payableAccountId: { type: Schema.Types.ObjectId, ref: "Account" },

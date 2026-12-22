@@ -9,6 +9,7 @@ import Account from "@/models/finance/Account";
 import Product from "@/models/inventory/Product";
 import { DOCUMENT_STATUS, PAYMENT_STATE } from "@/lib/constants/statuses";
 import { ownTenantIds, rejectForeignCustomer, rejectForeignRecords } from "@/lib/tenant/foreignCustomer";
+import { PaymentValidationError, resolveFxRate } from "@/lib/accounting/fxRate";
 import { assertTransactionNotLocked, TransactionLockError } from "@/lib/accounting/transactionLock";
 
 // D-03b: no middleware role gate covers /api/accounting, so the handlers restrict themselves to finance.
@@ -104,6 +105,7 @@ export async function POST(req: NextRequest) {
     }
 
     const amountTotal = Number(body.amountTotal) || 0;
+    const fx = await resolveFxRate(tenantId, body.currencyId, body.exchangeRate);
     // C-25: {tenantId, name} is unique, so a draft is named after its own id; client names and numbers are ignored.
     const _id = new Types.ObjectId();
     const newInvoice = new Invoice({
@@ -112,7 +114,7 @@ export async function POST(req: NextRequest) {
       invoiceDate,
       dueDate: body.dueDate,
       invoiceLines,
-      currencyId: body.currencyId,
+      ...fx,
       amountUntaxed: body.amountUntaxed,
       amountTax: body.amountTax,
       amountTotal,
@@ -131,6 +133,7 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json(newInvoice, { status: 201 });
   } catch (error: any) {
+    if (error instanceof PaymentValidationError) return NextResponse.json({ error: error.message }, { status: error.status });
     console.error("Error creating invoice:", error);
     return NextResponse.json(
       { error: error.message || "Internal Server Error" },

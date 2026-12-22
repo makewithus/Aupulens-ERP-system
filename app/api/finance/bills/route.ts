@@ -3,6 +3,7 @@ import { rejectForeignRecords } from "@/lib/tenant/foreignCustomer";
 import { rejectForeignCustomer } from "@/lib/tenant/foreignCustomer";
 import { computeBillTotals } from "@/lib/accounting/billMath";
 import { NextRequest, NextResponse } from "next/server";
+import { PaymentValidationError, resolveFxRate } from "@/lib/accounting/fxRate";
 import { requireTenantId } from "@/lib/auth/requireTenantId";
 import { auth } from "@/auth";
 import dbConnect from "@/lib/db";
@@ -351,20 +352,7 @@ export async function POST(req: NextRequest) {
     if (body.state && body.state !== DOCUMENT_STATUS.DRAFT) {
       return NextResponse.json({ error: "New bills are created as drafts. Send the draft for approval, then approve and post it." }, { status: 400 });
     }
-    const currencyId = String(body.currencyId || body.currency || "INR").toUpperCase();
-    let exchangeRate = 1;
-    if (currencyId !== "INR") {
-      let rawRate = body.exchangeRate !== undefined ? Number(body.exchangeRate) : NaN;
-      if (!Number.isFinite(rawRate) || rawRate <= 0) {
-        const AccountingSettings = (await import("@/models/finance/AccountingSettings")).default;
-        const settings = await AccountingSettings.findOne({ tenantId }).select("currency.enabledCurrencies").lean<any>();
-        rawRate = Number(settings?.currency?.enabledCurrencies?.find((c: any) => c.code === currencyId)?.exchangeRate);
-      }
-      if (!Number.isFinite(rawRate) || rawRate <= 0) {
-        return NextResponse.json({ error: `A positive exchange rate is required for ${currencyId} bills.` }, { status: 400 });
-      }
-      exchangeRate = rawRate;
-    }
+    const { currencyId, exchangeRate } = await resolveFxRate(tenantId, body.currencyId || body.currency, body.exchangeRate);
     const bill = await Invoice.create({
       ...body,
       name,
@@ -406,6 +394,7 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ success: true, item: finalBill || bill });
   } catch (error: any) {
+    if (error instanceof PaymentValidationError) return NextResponse.json({ error: error.message }, { status: error.status });
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
 }

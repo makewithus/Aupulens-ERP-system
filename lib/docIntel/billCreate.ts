@@ -23,6 +23,7 @@ import Invoice from "@/models/finance/Invoice";
 import Customer from "@/models/sales/Customer";
 import { DOCUMENT_STATUS } from "@/lib/constants/statuses";
 import type { VendorBillExtraction } from "@/lib/docIntel/extractionSchemas";
+import { resolveFxRate } from "@/lib/accounting/fxRate";
 import { safeEmitEvent } from "@/lib/aiRuntime/runtime/safeEmit";
 import { escapeRegex } from "@/lib/utils/regex";
 
@@ -66,6 +67,7 @@ export interface BillCreateResult {
 }
 
 export async function createDraftBill(ext: VendorBillExtraction, ctx: Ctx): Promise<BillCreateResult> {
+  const fx = await resolveFxRate(ctx.tenantId, ext.currency, undefined); // before the vendor is created: a refusal writes nothing
   const partnerId = await resolvePartnerId(ext, ctx);
 
   const invoiceLines = (ext.lineItems.length
@@ -91,7 +93,7 @@ export async function createDraftBill(ext: VendorBillExtraction, ctx: Ctx): Prom
     state: DOCUMENT_STATUS.DRAFT,
     invoiceDate: parseDate(ext.billDate),
     dueDate: ext.dueDate ? parseDate(ext.dueDate) : parseDate(ext.billDate),
-    currencyId: ext.currency || "INR",
+    ...fx,
     invoiceLines,
     amountUntaxed: ext.subtotal || 0,
     amountTax: ext.taxAmount || 0,

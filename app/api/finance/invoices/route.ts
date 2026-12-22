@@ -16,6 +16,7 @@ import {
   PAYMENT_STATE,
   PAYMENT_STATE_VALUES,
 } from "@/lib/constants/statuses";
+import { PaymentValidationError, resolveFxRate } from "@/lib/accounting/fxRate";
 import { assertTransactionNotLocked, TransactionLockError } from "@/lib/accounting/transactionLock";
 import { safeEmitEvent } from "@/lib/aiRuntime/runtime/safeEmit";
 
@@ -209,6 +210,7 @@ export async function POST(req: Request) {
       throw lockError;
     }
 
+    const fx = await resolveFxRate(tenantId, body.currencyId, body.exchangeRate);
     // C-25: {tenantId, name} is unique, so a draft is named after its own id; client names and numbers are ignored.
     const _id = new Types.ObjectId();
     const invoice = await Invoice.create({
@@ -221,7 +223,7 @@ export async function POST(req: Request) {
       state: DOCUMENT_STATUS.DRAFT,
       moveType: "out_invoice",
       invoiceLines,
-      currencyId: body.currencyId || "INR",
+      ...fx,
       receivableAccountId: body.receivableAccountId,
       sourceDocument: body.sourceDocument,
       sourceId: body.sourceId,
@@ -249,6 +251,7 @@ export async function POST(req: Request) {
 
     return NextResponse.json({ invoice }, { status: 201 });
   } catch (error) {
+    if (error instanceof PaymentValidationError) return NextResponse.json({ error: error.message }, { status: error.status });
     console.error("Error creating invoice:", error);
     return NextResponse.json(
       { error: "Internal server error" },
