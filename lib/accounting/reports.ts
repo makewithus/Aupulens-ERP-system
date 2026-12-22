@@ -49,6 +49,16 @@ function getSignedAmount(group: ReportGroup, debit: number, credit: number) {
   return credit - debit;
 }
 
+const isCashOrBankAccount = (account: any): boolean =>
+  account?.accountClass === "cash" ||
+  account?.accountClass === "bank" ||
+  account?.account_type === "asset_cash";
+
+const isAgedAccount = (account: any, type: AgedReportType): boolean =>
+  type === "receivable"
+    ? account?.accountClass === "trade_receivable" || account?.account_type === "asset_receivable"
+    : account?.accountClass === "trade_payable" || account?.account_type === "liability_payable";
+
 export async function buildPostedJournalReport({
   tenantId,
   startDate,
@@ -116,7 +126,7 @@ export async function buildPostedJournalReport({
           id,
           code: code || "N/A",
           name: account.name || account.accountName || "Unknown Account",
-          accountType: account.account_type || "unknown",
+          accountType: account.account_type || account.accountClass || "unknown",
           internalGroup,
           normalBalance: account.normal_balance === "debit" || account.normal_balance === "credit"
             ? account.normal_balance
@@ -405,7 +415,7 @@ export async function buildPostedCashFlowTotals({
   for (const entry of entries) {
     for (const line of entry.lineIds || []) {
       const account = line.accountId as any;
-      if (account?.account_type !== "asset_cash") continue;
+      if (!isCashOrBankAccount(account)) continue;
 
       totals.inflow += Number(line.debit) || 0;
       totals.outflow += Number(line.credit) || 0;
@@ -450,7 +460,7 @@ export async function buildPostedCashFlowSeries({
     const target = byDate.get(key)!;
     for (const line of entry.lineIds || []) {
       const account = line.accountId as any;
-      if (account?.account_type !== "asset_cash") continue;
+      if (!isCashOrBankAccount(account)) continue;
 
       target.inflow += Number(line.debit) || 0;
       target.outflow += Number(line.credit) || 0;
@@ -620,7 +630,7 @@ export async function buildAgedPartnerReport({
   for (const entry of entries) {
     for (const line of entry.lineIds || []) {
       const account = line.accountId as any;
-      if (!account || account.account_type !== accountType) continue;
+      if (!account || !isAgedAccount(account, type)) continue;
 
       const debit = Number(line.debit) || 0;
       const credit = Number(line.credit) || 0;

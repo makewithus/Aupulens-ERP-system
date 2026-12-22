@@ -26,7 +26,7 @@ export async function POST(req: NextRequest) {
     const result = await checkJournal({
       tenantId,
       origin: "manual", // this route serves the manual journal screen; origin is never taken from the client
-      header: { date: body.header?.date },
+      header: { date: body.header?.date, ref: body.header?.ref },
       lineIds: body.lineIds,
       voucherType: body.voucherType,
       createdBy: session.user.id,

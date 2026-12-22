@@ -5,6 +5,9 @@ import {
   type DocumentStatus,
 } from "@/lib/constants/statuses";
 
+export const EXPENSE_STATUS_VALUES = [...DOCUMENT_STATUS_VALUES, "submitted", "refused"] as const;
+export type ExpenseStatus = DocumentStatus | "submitted" | "refused";
+
 export interface IChatterMessage {
   authorId: mongoose.Types.ObjectId;
   body: string;
@@ -25,7 +28,7 @@ export interface IExpense extends Document {
   accountId: mongoose.Types.ObjectId;
   paymentAccountId?: mongoose.Types.ObjectId;
   notes?: string;
-  status: DocumentStatus;
+  status: ExpenseStatus;
   journalEntryId?: mongoose.Types.ObjectId;
   chatter: IChatterMessage[];
   tenantId: string;
@@ -64,7 +67,7 @@ const ExpenseSchema = new Schema<IExpense>(
     notes: { type: String },
     status: {
       type: String,
-      enum: DOCUMENT_STATUS_VALUES,
+      enum: EXPENSE_STATUS_VALUES,
       default: DOCUMENT_STATUS.DRAFT,
     },
     journalEntryId: { type: Schema.Types.ObjectId, ref: "JournalEntry" },

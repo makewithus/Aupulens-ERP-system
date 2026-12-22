@@ -4,7 +4,7 @@ import { auth } from '@/auth';
 import connectDB from '@/lib/db';
 import Invoice from '@/models/finance/Invoice';
 import { logActivity } from '@/lib/logger';
-import { postInvoicePayment } from '@/lib/accounting/payments';
+import { PaymentValidationError, postInvoicePayment } from '@/lib/accounting/payments';
 import {
   DOCUMENT_STATUS,
   PAYMENT_STATE,
@@ -133,6 +133,7 @@ export async function PATCH(
 
     return NextResponse.json({ invoice });
   } catch (error: any) {
+    if (error instanceof PaymentValidationError) return NextResponse.json({ error: error.message }, { status: error.status });
     if (error instanceof FinancialTransactionError) return NextResponse.json({ error: error.message }, { status: error.status });
     console.error('Error updating invoice:', error);
     return NextResponse.json(

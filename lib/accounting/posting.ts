@@ -384,7 +384,7 @@ export async function buildJournalEntryPayload(
 export async function checkJournal(input: {
   tenantId: string;
   origin: JournalOrigin;
-  header?: { date?: Date | string };
+  header?: { date?: Date | string; ref?: string };
   lineIds?: any[];
   voucherType?: string;
   createdBy?: string;
@@ -397,7 +397,10 @@ export async function checkJournal(input: {
   const keptIndexes = sent.filter((s) => sanitizeLineIds([s.line]).length).map((s) => s.index);
   const draft = toGuardDraft(
     {
-      header: { date: input.header?.date ? new Date(input.header.date) : new Date() },
+      header: {
+        date: input.header?.date ? new Date(input.header.date) : new Date(),
+        ...(input.header?.ref ? { ref: String(input.header.ref) } : {}),
+      },
       lineIds: sanitizeLineIds(input.lineIds ?? []).map(normalizeLine),
       voucherType: input.voucherType,
       createdBy: existing?.createdBy ?? input.createdBy,

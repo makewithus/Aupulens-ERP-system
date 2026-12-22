@@ -3,6 +3,7 @@ import { auth } from "@/auth";
 import connectDB from "@/lib/db";
 import { buildGstReport } from "@/lib/tax/gstReport";
 import { SalesInvoice } from "@/models/sales/SalesInvoice";
+import { SALES_INVOICE_STATUS } from "@/lib/constants/statuses";
 
 export async function GET(request: NextRequest) {
   try {
@@ -13,7 +14,10 @@ export async function GET(request: NextRequest) {
 
     await connectDB();
     const { searchParams } = new URL(request.url);
-    const query: any = { tenantId: session.user.tenantId };
+    const query: any = {
+      tenantId: session.user.tenantId,
+      status: { $nin: [SALES_INVOICE_STATUS.DRAFT, SALES_INVOICE_STATUS.CANCELLED] },
+    };
     const dateFrom = searchParams.get("dateFrom");
     const dateTo = searchParams.get("dateTo");
     if (dateFrom || dateTo) {

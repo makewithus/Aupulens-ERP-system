@@ -118,6 +118,14 @@ async function resolveOpenItemAccount(
   throw new Error("Payments are only supported for invoices and vendor bills.");
 }
 
+export class PaymentValidationError extends Error {
+  readonly status = 400;
+  constructor(message: string) {
+    super(message);
+    this.name = "PaymentValidationError";
+  }
+}
+
 export async function postInvoicePayment({
   invoice,
   tenantId,
@@ -170,10 +178,15 @@ export async function postInvoicePayment({
   const requestedAmount =
     amount === undefined ? currentResidual : roundCurrency(Number(amount) || 0);
   if (requestedAmount <= 0) {
-    throw new Error("Payment amount must be greater than zero.");
+    throw new PaymentValidationError("Payment amount must be greater than zero.");
+  }
+  if (requestedAmount - currentResidual > 0.01) {
+    throw new PaymentValidationError(
+      `Payment amount ₹${requestedAmount.toFixed(2)} exceeds the outstanding balance of ₹${currentResidual.toFixed(2)}.`,
+    );
   }
 
-  const amountApplied = roundCurrency(Math.min(requestedAmount, currentResidual));
+  const amountApplied = requestedAmount >= currentResidual - 0.01 ? currentResidual : requestedAmount;
   const residual = roundCurrency(currentResidual - amountApplied);
   const paymentState = derivePaymentState({
     residual,

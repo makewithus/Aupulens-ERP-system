@@ -14,6 +14,7 @@ const round2 = (value: number) => Math.round((value + Number.EPSILON) * 100) / 1
 export function buildGstReport(invoices: any[]): GstReportLine[] {
   const rows = new Map<string, GstReportLine>();
   for (const invoice of invoices) {
+    if (invoice?.status === "draft" || invoice?.status === "cancelled") continue;
     for (const line of invoice.lineItems || []) {
       const hsn = String(line.hsn || "").trim() || "-";
       const gstRate = Number(line.taxRate) || 0;

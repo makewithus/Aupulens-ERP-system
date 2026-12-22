@@ -94,7 +94,7 @@ export function JournalEntryPopupContent({
   // ACC-06: dry-run the posting guard while the user edits, so rule results show before submit.
   type RuleFinding = { rule: string; line: number | null; message: string; fix?: string };
   const [ruleCheck, setRuleCheck] = React.useState<{ violations: RuleFinding[]; flags: RuleFinding[] } | null>(null);
-  const checkKey = JSON.stringify([formData._id, formData.header?.date, formData.voucherType, (formData.lineIds || []).map((l: any) => [idOf(l.accountId), idOf(l.partnerId), l.debit, l.credit])]);
+  const checkKey = JSON.stringify([formData._id, formData.header?.date, formData.header?.ref, formData.voucherType, (formData.lineIds || []).map((l: any) => [idOf(l.accountId), idOf(l.partnerId), l.debit, l.credit])]);
   React.useEffect(() => {
     const lines = formData.lineIds || [];
     if (isViewOnly || !lines.some((l: any) => idOf(l.accountId))) {
@@ -110,7 +110,7 @@ export function JournalEntryPopupContent({
           signal: controller.signal,
           body: JSON.stringify({
             id: formData._id || undefined,
-            header: { date: formData.header?.date },
+            header: { date: formData.header?.date, ref: formData.header?.ref },
             voucherType: formData.voucherType,
             lineIds: lines.map((l: any) => ({ ...l, accountId: idOf(l.accountId), partnerId: idOf(l.partnerId) })),
           }),
@@ -159,9 +159,31 @@ export function JournalEntryPopupContent({
 
   const fetchPartners = async () => {
     try {
+      const types: Array<{ type: "customer" | "vendor" | "employee"; label: string }> = [
+        { type: "customer", label: "Customer" },
+        { type: "vendor", label: "Vendor" },
+        { type: "employee", label: "Employee" },
+      ];
+      const results = await Promise.allSettled(
+        types.map(async ({ type, label }) => {
+          const res = await fetch(`/api/finance/opening-balances/parties?type=${type}`);
+          if (!res.ok) return [];
+          const data = await res.json();
+          return (data.parties || []).map((p: { id: string; name: string }) => ({
+            _id: p.id,
+            name: p.name,
+            partyType: label,
+          }));
+        }),
+      );
+      const merged = results.flatMap((r) => (r.status === "fulfilled" ? r.value : []));
+      if (merged.length > 0) {
+        setPartners(merged);
+        return;
+      }
       const res = await fetch("/api/sales/customers");
       const data = await res.json();
-      setPartners(data.items || []);
+      setPartners((data.items || []).map((c: any) => ({ _id: c._id, name: c.header?.name || c.name || "", partyType: "Customer" })));
     } catch (error) {
       console.error("Error fetching partners:", error);
     }
@@ -389,7 +411,8 @@ export function JournalEntryPopupContent({
                       placeholder="Select Partner"
                       className="border-none bg-transparent hover:bg-muted/50 focus:bg-muted"
                       keyField="_id"
-                      labelField="header.name"
+                      labelField="name"
+                      secondaryField="partyType"
                       onAddClick={() => {
                         setPartnerFormData({
                           header: { name: "", is_company: true, parent_id: "" },

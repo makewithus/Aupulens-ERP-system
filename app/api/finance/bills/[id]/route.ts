@@ -19,7 +19,7 @@ import {
   type DocumentStatus,
 } from "@/lib/constants/statuses";
 import { validateJournalLinesForPosting } from "@/lib/accounting/journal-validation";
-import { postInvoicePayment } from "@/lib/accounting/payments";
+import { PaymentValidationError, postInvoicePayment } from "@/lib/accounting/payments";
 import { createPostedJournalEntry, PostingRuleError, type PostingTx } from "@/lib/accounting/posting";
 import { FiscalYearClosedError } from "@/lib/accounting/fiscalYearLock";
 import { FinancialTransactionError, reloadUnchanged, runFinancialTransaction } from "@/lib/accounting/financialTransaction";
@@ -506,6 +506,7 @@ export async function PATCH(
     if (error instanceof AccountRoleError) {
       return NextResponse.json({ error: error.message, code: error.code, role: error.role }, { status: error.status });
     }
+    if (error instanceof PaymentValidationError) return NextResponse.json({ error: error.message }, { status: error.status });
     if (error instanceof FiscalYearClosedError) return NextResponse.json(error.body, { status: error.status });
     if (error instanceof PostingRuleError) return NextResponse.json(error.body, { status: error.status });
     if (error instanceof TransactionLockError) return NextResponse.json({ error: error.message }, { status: 403 });
