@@ -7,16 +7,22 @@ import Stock from "@/models/inventory/Stock";
 import { EFFECTIVE_QUANTITY, NOT_RESERVED, productObjectIds } from "@/lib/inventory/stockQuantity";
 import {
   DOCUMENT_STATUS,
+  STOCK_MOVE_STATUS,
   isValidTransition,
   type DocumentStatus,
 } from "@/lib/constants/statuses";
 import { dropFields, STOCK_TRANSFER_SERVER_FIELDS } from "@/lib/api/editableFields";
 import { nextDocumentName } from "@/lib/sales/invoiceNumbering";
 import Product from "@/models/inventory/Product";
+import StockMove from "@/models/inventory/StockMove";
 import InventoryTransfer from "@/models/inventory/InventoryTransfer";
 import { isKernelModuleEnabled } from "@/lib/platform/featureFlags";
 import { transition } from "@/lib/kernel";
 import { KernelError } from "@/lib/kernel/types";
+import { postStockMoveAccounting } from "@/lib/accounting/inventory";
+import { runFinancialTransaction } from "@/lib/accounting/financialTransaction";
+import { AccountRoleError } from "@/lib/accounting/accountRoles";
+import { TransactionLockError } from "@/lib/accounting/transactionLock";
 
 /* ------------------------------------------------------------------ */
 /*  helpers                                                           */
@@ -50,6 +56,62 @@ async function availableStockBatch(
   return map;
 }
 
+/** Builds a valued StockMove payload for legacy transfers; returns null when total value is 0 (no fake ₹0 JE). */
+async function buildLegacyStockMovePayload(opts: {
+  existing: any;
+  tenantId: string;
+  moveType: "incoming" | "outgoing";
+  effectiveDate: Date;
+  createdBy: string;
+}): Promise<Record<string, unknown> | null> {
+  const { existing, tenantId, moveType, effectiveDate, createdBy } = opts;
+  const ops: any[] = Array.isArray(existing.operations_tab) ? existing.operations_tab : [];
+  if (ops.length === 0) return null;
+
+  const productIds = ops.map((op) => op.productId).filter(Boolean);
+  const products = await Product.find({ tenantId, _id: { $in: productIds } })
+    .select("_id header.name tab_general_information.standard_price tab_general_information.uom")
+    .lean<Array<Record<string, any>>>()
+    .catch(() => []);
+  const prodMap = new Map(products.map((p) => [String(p._id), p]));
+
+  const lines: Array<Record<string, unknown>> = [];
+  let totalValue = 0;
+  for (const op of ops) {
+    const qty = Number(op.done > 0 ? op.done : op.demand || 0);
+    if (qty <= 0) continue;
+    const prod = prodMap.get(String(op.productId));
+    const unitCost = Number(op.unitCost ?? prod?.tab_general_information?.standard_price ?? 0);
+    const lineValue = Math.round(qty * unitCost * 100) / 100;
+    totalValue += lineValue;
+    lines.push({
+      productId: op.productId,
+      productName: prod?.header?.name || "Item",
+      demand: Number(op.demand || qty),
+      done: qty,
+      uom: prod?.tab_general_information?.uom || "Units",
+      unitCost,
+      totalValue: lineValue,
+    });
+  }
+
+  totalValue = Math.round(totalValue * 100) / 100;
+  if (totalValue <= 0) return null;
+
+  return {
+    tenantId,
+    reference: existing.header.name,
+    moveType,
+    scheduledDate: existing.header.scheduledDate || effectiveDate,
+    effectiveDate,
+    lines,
+    moveStatus: STOCK_MOVE_STATUS.VALUATION_UPDATED,
+    valuation: { method: "average", totalValue, updatedAt: new Date() },
+    sourceDocument: existing.header.sourceDocument || existing.header.name,
+    createdBy,
+  };
+}
+
 /* ------------------------------------------------------------------ */
 /*  GET  /api/inventory/operations/transfers/:id                      */
 /* ------------------------------------------------------------------ */
@@ -77,8 +139,13 @@ export async function GET(
       .populate("chatter.authorId", "name image")
       .lean();
 
-    if (!transfer)
+    if (!transfer) {
+      if (await isKernelModuleEnabled(tenantId, "inventory")) {
+        const kTransfer = await InventoryTransfer.findOne({ _id: id, tenantId }).lean();
+        if (kTransfer) return NextResponse.json({ transfer: kTransfer });
+      }
       return NextResponse.json({ error: "Not found" }, { status: 404 });
+    }
     return NextResponse.json({ transfer });
   } catch (error) {
     return NextResponse.json({ error: "Server Error" }, { status: 500 });
@@ -298,6 +365,10 @@ export async function PATCH(
       );
     }
 
+    let pendingStockInserts: any[] | null = null;
+    let pendingReservationDeleteFilter: Record<string, unknown> | null = null;
+    let pendingAccountingMovePayload: Record<string, unknown> | null = null;
+
     /* -------------------------------------------------------------- */
     /*  INCOMING  (Stock Inward: Procure → Stock)                     */
     /*  draft → pending_approval → approved → posted → closed         */
@@ -344,7 +415,7 @@ export async function PATCH(
         });
       }
 
-      /* ③ approved → posted  (Update stock — actual IN moves) */
+      /* ③ approved → posted  (Update stock — actual IN moves + accounting journal) */
       else if (
         newStatus === DOCUMENT_STATUS.POSTED &&
         existing.status === DOCUMENT_STATUS.APPROVED
@@ -358,7 +429,14 @@ export async function PATCH(
           tenantId,
           createdBy: session.user.id as any,
         }));
-        if (moves.length > 0) await Stock.insertMany(moves);
+        pendingStockInserts = moves;
+        pendingAccountingMovePayload = await buildLegacyStockMovePayload({
+          existing,
+          tenantId,
+          moveType: "incoming",
+          effectiveDate: existing.grnDate || new Date(),
+          createdBy: String(session.user.id),
+        });
 
         existing.status = DOCUMENT_STATUS.POSTED;
         existing.chatter.push({
@@ -516,17 +594,16 @@ export async function PATCH(
         });
       }
 
-      /* ④ posted → closed  (Remove reservations + actual stock OUT) */
+      /* ④ posted → closed  (Remove reservations + actual stock OUT + COGS journal) */
       else if (
         newStatus === DOCUMENT_STATUS.CLOSED &&
         existing.status === DOCUMENT_STATUS.POSTED
       ) {
-        // Remove reservations
-        await Stock.deleteMany({
+        pendingReservationDeleteFilter = {
           reference: `${existing.header.name} (Reserved)`,
           isReserved: true,
           tenantId,
-        });
+        };
 
         // Create actual stock out moves
         const moves = existing.operations_tab.map((op: any) => ({
@@ -538,7 +615,14 @@ export async function PATCH(
           tenantId,
           createdBy: session.user.id as any,
         }));
-        if (moves.length > 0) await Stock.insertMany(moves);
+        pendingStockInserts = moves;
+        pendingAccountingMovePayload = await buildLegacyStockMovePayload({
+          existing,
+          tenantId,
+          moveType: "outgoing",
+          effectiveDate: existing.dispatchDate || new Date(),
+          createdBy: String(session.user.id),
+        });
 
         existing.status = DOCUMENT_STATUS.CLOSED;
         existing.chatter.push({
@@ -560,7 +644,43 @@ export async function PATCH(
       existing.status = newStatus;
     }
 
-    await existing.save();
+    if (pendingStockInserts || pendingReservationDeleteFilter || pendingAccountingMovePayload) {
+      if (pendingAccountingMovePayload) {
+        await StockMove.createCollection().catch(() => undefined);
+      }
+      await runFinancialTransaction(async (tx) => {
+        const txSession = tx?.session ?? undefined;
+        if (pendingReservationDeleteFilter) {
+          if (txSession) await Stock.deleteMany(pendingReservationDeleteFilter, { session: txSession });
+          else await Stock.deleteMany(pendingReservationDeleteFilter);
+        }
+        if (pendingStockInserts && pendingStockInserts.length > 0) {
+          await Stock.insertMany(pendingStockInserts, txSession ? { session: txSession } : undefined);
+        }
+        if (pendingAccountingMovePayload) {
+          const [createdMove] = await StockMove.create(
+            [pendingAccountingMovePayload],
+            txSession ? { session: txSession } : undefined,
+          );
+          const acct = await postStockMoveAccounting({
+            move: createdMove,
+            tenantId,
+            createdBy: String(session.user.id),
+            tx,
+          });
+          createdMove.accounting = {
+            journalEntryId: acct.journalEntryId,
+            debitAccount: acct.debitAccount,
+            creditAccount: acct.creditAccount,
+          };
+          await createdMove.save({ session: txSession });
+        }
+        await existing.save({ session: txSession });
+      });
+      existing.$session?.(null);
+    } else {
+      await existing.save();
+    }
 
     if (existing.status === DOCUMENT_STATUS.POSTED && existing.header.operationType === "incoming") {
       try {
@@ -578,6 +698,15 @@ export async function PATCH(
   } catch (error: any) {
     if (error instanceof KernelError) {
       return NextResponse.json(error.toBody(), { status: error.status });
+    }
+    if (error instanceof TransactionLockError) {
+      return NextResponse.json({ error: error.message }, { status: 403 });
+    }
+    if (error instanceof AccountRoleError) {
+      return NextResponse.json({ error: error.message, code: error.code, role: error.role }, { status: error.status });
+    }
+    if (error?.name === "PostingRuleError" && error?.body && typeof error?.status === "number") {
+      return NextResponse.json(error.body, { status: error.status });
     }
     console.error("Update Transfer Error:", error);
     return NextResponse.json({ error: error.message }, { status: 500 });

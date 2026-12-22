@@ -16,10 +16,10 @@ import { AccountRoleError, getRoleAccounts } from "@/lib/accounting/accountRoles
 
 const PAYROLL_EVENT = { approved: "hr.payroll.approved", disbursed: "hr.payroll.disbursed", posted_to_gl: "hr.payroll.posted" } as const;
 
-/** 403 when today's journal date is in a locked Accountant (or all) period; null when posting may proceed. */
-async function payrollLockRefusal(tenantId: string) {
+/** 403 when the journal date is in a locked Accountant (or all) period; null when posting may proceed. */
+async function payrollLockRefusal(tenantId: string, journalDate: Date = new Date()) {
   try {
-    await assertTransactionNotLocked(tenantId, "accountant", new Date());
+    await assertTransactionNotLocked(tenantId, "accountant", journalDate);
     return null;
   } catch (lockError) {
     if (lockError instanceof TransactionLockError) return NextResponse.json({ error: lockError.message }, { status: 403 });
@@ -309,17 +309,86 @@ export async function PATCH(
 
       // ── APPROVED ──
       if (body.status === "approved") {
-        // C-20 / D-10: the salary accrual journal below is dated today and follows the Accountant lock. Checked before
-        // any account or journal is written; on refusal the payroll keeps its current status.
-        const refused = await payrollLockRefusal(tenantId);
+        // C-20 / D-10 / §61.14 #1: date accrual on the pay period end date so cost lands in the right month,
+        // and check the Accountant lock against that same date.
+        const accrualDate = payroll.payrollPeriod?.endDate ? new Date(payroll.payrollPeriod.endDate) : new Date();
+        const refused = await payrollLockRefusal(tenantId, accrualDate);
         if (refused) return refused;
         payroll.approvedAt = new Date();
         payroll.approvedBy = session.user.id as any;
 
-        // ── ACCOUNTING: Dr Salary Expense, Cr Salary Payable ──
+        const round2 = (n: number) => Math.round(n * 100) / 100;
+        const lines = Array.isArray(payroll.lineItems) ? payroll.lineItems : [];
+        const statutoryTotal = round2(
+          lines.reduce(
+            (sum: number, li: any) =>
+              sum +
+              Number(li?.deductions?.pf || 0) +
+              Number(li?.deductions?.esi || 0) +
+              Number(li?.deductions?.professionalTax || 0),
+            0,
+          ),
+        );
+        const tdsTotal = round2(lines.reduce((sum: number, li: any) => sum + Number(li?.deductions?.tds || 0), 0));
+        const totalGross = round2(Number(payroll.totals?.totalGross || 0));
+        const hasSplitDeductions = statutoryTotal > 0 || tdsTotal > 0;
+
+        // ── ACCOUNTING: Dr Salary Expense, Cr Salary Payable (+ Statutory / TDS Payable when present) ──
         posting = async (tx) => {
-          const { salary_expense: salaryExpenseAccount, salary_payable: salaryPayableAccount } =
-            await getRoleAccounts(tenantId, ["salary_expense", "salary_payable"], { session: tx?.session });
+          const rolesToLoad: Array<"salary_expense" | "salary_payable" | "statutory_payable" | "tds_payable"> = [
+            "salary_expense",
+            "salary_payable",
+          ];
+          if (statutoryTotal > 0) rolesToLoad.push("statutory_payable");
+          if (tdsTotal > 0) rolesToLoad.push("tds_payable");
+          const accounts = await getRoleAccounts(tenantId, rolesToLoad, { session: tx?.session });
+
+          const lineIds: Array<{ accountId: any; label: string; debit: number; credit: number }> = [
+            {
+              accountId: accounts.salary_expense._id,
+              label: `Salary Expense - ${payroll.payrollCode}`,
+              debit: totalGross,
+              credit: 0,
+            },
+          ];
+
+          if (!hasSplitDeductions) {
+            lineIds.push({
+              accountId: accounts.salary_payable._id,
+              label: `Salary Payable - ${payroll.payrollCode}`,
+              debit: 0,
+              credit: totalGross,
+            });
+          } else {
+            const netPayable = round2(totalGross - statutoryTotal - tdsTotal);
+            if (netPayable < 0) {
+              throw new Error("Statutory and TDS deductions exceed gross payroll total.");
+            }
+            if (statutoryTotal > 0) {
+              lineIds.push({
+                accountId: accounts.statutory_payable._id,
+                label: `Statutory Dues Payable (PF/ESI/PT) - ${payroll.payrollCode}`,
+                debit: 0,
+                credit: statutoryTotal,
+              });
+            }
+            if (tdsTotal > 0) {
+              lineIds.push({
+                accountId: accounts.tds_payable._id,
+                label: `TDS Payable - ${payroll.payrollCode}`,
+                debit: 0,
+                credit: tdsTotal,
+              });
+            }
+            if (netPayable > 0) {
+              lineIds.push({
+                accountId: accounts.salary_payable._id,
+                label: `Salary Payable - ${payroll.payrollCode}`,
+                debit: 0,
+                credit: netPayable,
+              });
+            }
+          }
 
           const journalEntry = await createPostedJournalEntry({
             tenantId,
@@ -327,35 +396,22 @@ export async function PATCH(
             payrollRunId: payroll._id, // §67.10 D2: the run stands in for the employee on Salaries payable
             header: {
               name: `JE-PAYROLL-${payroll.payrollCode}`,
-              date: new Date(),
+              date: accrualDate,
               ref: payroll.payrollCode,
               journalType: "general",
             },
             voucherType: VOUCHER_TYPE.JOURNAL,
-            lineIds: [
-              {
-                accountId: salaryExpenseAccount._id,
-                label: `Salary Expense - ${payroll.payrollCode}`,
-                debit: payroll.totals.totalGross,
-                credit: 0,
-              },
-              {
-                accountId: salaryPayableAccount._id,
-                label: `Salary Payable - ${payroll.payrollCode}`,
-                debit: 0,
-                credit: payroll.totals.totalGross,
-              },
-            ],
+            lineIds,
             totals: {
-              amountUntaxed: payroll.totals.totalGross,
+              amountUntaxed: totalGross,
               amountTax: 0,
-              amountTotal: payroll.totals.totalGross,
+              amountTotal: totalGross,
             },
             createdBy: session.user.id,
           }, tx);
 
           payroll.salaryExpenseJournalId = journalEntry._id as any;
-          return { journalEntryId: journalEntry._id, amountMinor: toMinor(payroll.totals.totalGross) };
+          return { journalEntryId: journalEntry._id, amountMinor: toMinor(totalGross) };
         };
         postingError = (err) => {
           console.error("Payroll JE creation error:", err);
@@ -374,10 +430,14 @@ export async function PATCH(
 
       // ── DISBURSED ──
       if (body.status === "disbursed") {
-        // C-20 / D-10: the disbursement journal below is dated today and follows the Accountant lock.
-        const refused = await payrollLockRefusal(tenantId);
+        // C-20 / D-10: the disbursement journal uses body.disbursementDate when supplied, else today.
+        const disbDate =
+          body.disbursementDate && !Number.isNaN(Date.parse(String(body.disbursementDate)))
+            ? new Date(String(body.disbursementDate))
+            : new Date();
+        const refused = await payrollLockRefusal(tenantId, disbDate);
         if (refused) return refused;
-        payroll.disbursedAt = new Date();
+        payroll.disbursedAt = disbDate;
         payroll.disbursedBy = session.user.id as any;
         payroll.disbursementRef = body.disbursementRef || "";
 
@@ -392,7 +452,7 @@ export async function PATCH(
             payrollRunId: payroll._id, // §67.10 D2: the run stands in for the employee on Salaries payable
             header: {
               name: `JE-DISB-${payroll.payrollCode}`,
-              date: new Date(),
+              date: disbDate,
               ref: payroll.payrollCode,
               journalType: "bank",
             },

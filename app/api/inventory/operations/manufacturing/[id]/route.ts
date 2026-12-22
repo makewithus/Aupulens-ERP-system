@@ -8,13 +8,18 @@ import ManufacturingOrder from "@/models/manufacturing/ManufacturingOrder";
 import Stock from "@/models/inventory/Stock";
 import Product from "@/models/inventory/Product";
 import StockMove from "@/models/inventory/StockMove";
+import JournalEntry from "@/models/finance/JournalEntry";
 import { checkNegativeStockGuardBatch } from "@/lib/inventory/stockGuard";
 import { runFinancialTransaction, FinancialTransactionError } from "@/lib/accounting/financialTransaction";
+import { createPostedJournalEntry, PostingRuleError } from "@/lib/accounting/posting";
+import { AccountRoleError, getRoleAccount } from "@/lib/accounting/accountRoles";
+import { TransactionLockError } from "@/lib/accounting/transactionLock";
 import { enqueueModuleEvent } from "@/lib/events/outbox";
 import {
   DOCUMENT_STATUS,
   PRODUCTION_STATUS,
   STOCK_MOVE_STATUS,
+  VOUCHER_TYPE,
   isValidProductionTransition,
   type ProductionStatus,
 } from "@/lib/constants/statuses";
@@ -265,6 +270,7 @@ export async function PATCH(
       (body.status === DOCUMENT_STATUS.CLOSED && existing.status !== DOCUMENT_STATUS.CLOSED && !body.productionStatus);
 
     let fgStockMovePayload: Record<string, unknown> | null = null;
+    let fgTotalActualCost = 0;
     if (willFinishProduction) {
       await StockMove.createCollection().catch(() => undefined);
       const compLines = Array.isArray(existing.components_tab) ? existing.components_tab : [];
@@ -285,9 +291,10 @@ export async function PATCH(
         const unitCost = Number(compProd?.tab_general_information?.standard_price ?? 0);
         totalActualCost += q * unitCost;
       }
+      fgTotalActualCost = Math.round(totalActualCost * 100) / 100;
       const fgProd = prodMap.get(String(existing.header.productId));
       const fgQty = Math.max(1, Number(existing.header.quantity || 1));
-      const fgUnitCost = Math.round((totalActualCost / fgQty) * 100) / 100;
+      const fgUnitCost = Math.round((fgTotalActualCost / fgQty) * 100) / 100;
       fgStockMovePayload = {
         tenantId,
         reference: existing.header.name,
@@ -302,16 +309,17 @@ export async function PATCH(
             done: fgQty,
             uom: "Units",
             unitCost: fgUnitCost,
-            totalValue: Math.round(totalActualCost * 100) / 100,
+            totalValue: fgTotalActualCost,
           },
         ],
         moveStatus: STOCK_MOVE_STATUS.VALUATION_UPDATED,
-        valuation: { method: "average", totalValue: Math.round(totalActualCost * 100) / 100, updatedAt: new Date() },
+        valuation: { method: "average", totalValue: fgTotalActualCost, updatedAt: new Date() },
         sourceDocument: existing.header.name,
         createdBy: session.user.id,
       };
     }
 
+    const actorUserId = String(session.user.id);
     let updated: any;
     let transactional = false;
     try {
@@ -321,7 +329,64 @@ export async function PATCH(
         const order = await ManufacturingOrder.findOneAndUpdate({ _id: id, tenantId, ...stageFilter }, { $set: body }, { new: true, session });
         if (!order && Object.keys(stageFilter).length) throw new FinancialTransactionError("The order's stage has changed since it was checked.", 409);
         if (order && stockRows.length) await Stock.insertMany(stockRows, { session });
-        if (order && fgStockMovePayload) await StockMove.create([fgStockMovePayload], session ? { session } : undefined);
+        if (order && fgStockMovePayload) {
+          const [createdMove] = await StockMove.create([fgStockMovePayload], session ? { session } : undefined);
+          // §61.14 #2: post finished-goods transformation journal (Dr finished_goods / Cr raw-material inventory)
+          if (fgTotalActualCost > 0) {
+            const existingJe = await JournalEntry.findOne({
+              tenantId,
+              "header.ref": existing.header.name,
+              origin: "manufacturing",
+            })
+              .session(session)
+              .lean<any>();
+            if (!existingJe) {
+              const rawMatAcc = await getRoleAccount(tenantId, "inventory", { session });
+              const fgAcc = await getRoleAccount(tenantId, "finished_goods", { session }).catch(() => rawMatAcc);
+              const je = await createPostedJournalEntry({
+                tenantId,
+                origin: "manufacturing",
+                header: {
+                  name: `MFG/${existing.header.name}`,
+                  date: new Date(),
+                  ref: existing.header.name,
+                  journalType: "general",
+                },
+                voucherType: VOUCHER_TYPE.JOURNAL,
+                lineIds: [
+                  {
+                    accountId: fgAcc._id,
+                    label: `Finished goods produced - ${existing.header.name}`,
+                    debit: fgTotalActualCost,
+                    credit: 0,
+                    sourceDocument: existing.header.name,
+                    sourceId: createdMove._id,
+                  },
+                  {
+                    accountId: rawMatAcc._id,
+                    label: `Raw materials consumed - ${existing.header.name}`,
+                    debit: 0,
+                    credit: fgTotalActualCost,
+                    sourceDocument: existing.header.name,
+                    sourceId: createdMove._id,
+                  },
+                ],
+                totals: {
+                  amountUntaxed: fgTotalActualCost,
+                  amountTax: 0,
+                  amountTotal: fgTotalActualCost,
+                },
+                createdBy: actorUserId,
+              }, tx);
+              createdMove.accounting = {
+                journalEntryId: je._id as any,
+                debitAccount: fgAcc.name,
+                creditAccount: rawMatAcc.name,
+              };
+              await createdMove.save({ session: session ?? undefined });
+            }
+          }
+        }
         // EVT-05 (D32): each stage change is one event in the stage's transaction; updatedAt makes a revisited stage new.
         if (order && isTransition) {
           await enqueueModuleEvent(tenantId, "mfg.order.stage_changed", `${order._id}:${order.productionStatus}:${+order.updatedAt}`, {
@@ -332,6 +397,9 @@ export async function PATCH(
       });
     } catch (error: any) {
       if (error instanceof FinancialTransactionError) return NextResponse.json({ error: error.message }, { status: error.status });
+      if (error instanceof TransactionLockError) return NextResponse.json({ error: error.message }, { status: 403 });
+      if (error instanceof AccountRoleError) return NextResponse.json({ error: error.message, code: error.code, role: error.role }, { status: error.status });
+      if (error instanceof PostingRuleError) return NextResponse.json(error.body, { status: error.status });
       throw error;
     }
     if (updated) {

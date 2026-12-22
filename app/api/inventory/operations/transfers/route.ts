@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import mongoose from "mongoose";
 import { requireTenantId } from "@/lib/auth/requireTenantId";
 import { auth } from "@/auth";
 import connectDB from "@/lib/db";
@@ -119,18 +120,22 @@ export async function POST(req: NextRequest) {
     if (await isKernelModuleEnabled(tenantId, "inventory")) {
       const opType = String(body?.header?.operationType || "incoming");
       const kernelOp = opType === "incoming" ? "receipt" : opType === "outgoing" ? "delivery" : "internal";
+      const rawPartnerId = body?.header?.partnerId ? String(body.header.partnerId).trim() : "";
+      const rawWarehouseId = body?.header?.warehouseId ? String(body.header.warehouseId).trim() : "";
+      const rawScheduled = body?.header?.scheduledDate ? String(body.header.scheduledDate).trim() : "";
+      const parsedScheduled = rawScheduled && !Number.isNaN(Date.parse(rawScheduled)) ? rawScheduled : undefined;
       const created = await createDocument({
         tenantId,
         docType: "inventory.transfer",
         data: {
           operation: kernelOp,
-          partyId: body?.header?.partnerId,
-          warehouseId: body?.header?.warehouseId,
-          scheduledAt: body?.header?.scheduledDate,
+          ...(rawPartnerId && mongoose.isValidObjectId(rawPartnerId) ? { partyId: rawPartnerId } : {}),
+          ...(rawWarehouseId && mongoose.isValidObjectId(rawWarehouseId) ? { warehouseId: rawWarehouseId } : {}),
+          ...(parsedScheduled ? { scheduledAt: parsedScheduled } : {}),
           ...(body?.header?.name ? { number: body.header.name } : {}),
           ...(body?.header?.sourceDocument ? { source: { number: body.header.sourceDocument } } : {}),
           lines: (body?.operations_tab ?? []).map((l: any) => ({
-            itemId: l.productId,
+            itemId: l.productId && typeof l.productId === "object" ? l.productId._id : l.productId,
             qtyDemand: Number(l.demand ?? 0),
             qtyDone: Number(l.done ?? 0),
             ...(l.unitCostMinor !== undefined ? { unitCostMinor: l.unitCostMinor } : {}),

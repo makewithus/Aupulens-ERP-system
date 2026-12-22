@@ -36,19 +36,25 @@ export const POST = withApiRoute(
     await connectDB();
     const body = await req.json().catch(() => ({}));
     const apply = Boolean(body?.apply);
-    const report = await runInventoryMigration({
-      tenantId: ctx.tenantId,
-      actor: {
-        kind: "user",
-        id: ctx.userId,
-        name: ctx.userName ?? undefined,
-        role: ctx.role,
-      },
-      apply,
-      cutOverDate: body?.cutOverDate,
-      openingOffsetAccountId: body?.openingOffsetAccountId,
-    });
-    return NextResponse.json({ success: true, report });
+    try {
+      const report = await runInventoryMigration({
+        tenantId: ctx.tenantId,
+        actor: {
+          kind: "user",
+          id: ctx.userId,
+          name: ctx.userName ?? undefined,
+          role: ctx.role,
+        },
+        apply,
+        cutOverDate: body?.cutOverDate,
+        openingOffsetAccountId: body?.openingOffsetAccountId,
+      });
+      return NextResponse.json({ success: true, report });
+    } catch (err: any) {
+      const msg = String(err?.message || "Inventory migration failed.");
+      const isValidation = /cannot post im2|cannot run im2|invalid cutoverdate|openingoffsetaccountid/i.test(msg);
+      return NextResponse.json({ success: false, error: msg }, { status: isValidation ? 422 : 500 });
+    }
   },
 );
 

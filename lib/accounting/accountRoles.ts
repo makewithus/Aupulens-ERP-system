@@ -50,7 +50,7 @@ export const ACCOUNT_ROLES = {
   gst_input_sgst: { label: "SGST Input Tax Credit", accountClass: "tax_input", legacy: [{ code: "1222" }] },
   gst_input_igst: { label: "IGST Input Tax Credit", accountClass: "tax_input", legacy: [{ code: "1223" }] },
   tds_receivable: { label: "TDS Receivable", accountClass: "tax_input", legacy: [{ code: "1210" }] },
-  tds_payable: { label: "TDS Payable", accountClass: "tax_output", legacy: [] },
+  tds_payable: { label: "TDS Payable", accountClass: "tax_output", legacy: [{ name: /^tds payable$/i, unique: true }] },
   tcs_payable: { label: "TCS Payable", accountClass: "tax_output", legacy: [{ code: "2170" }] },
   // §64.6: gateway-fee GST waits here until it appears in GSTR-2B; never filled from the class (falls back by rule).
   gst_input_pending_2b: { label: "Input GST pending GSTR-2B", accountClass: "tax_input", legacy: [{ name: /pending.*2b|2b.*pending/i, unique: true }], noClassFallback: true },
@@ -58,13 +58,13 @@ export const ACCOUNT_ROLES = {
   bank_charges: { label: "Bank Charges", accountClass: "other_expense", legacy: [{ code: "5150" }] },
   inventory: {
     label: "Inventory", accountClass: "inventory",
-    legacy: [{ code: "1300" }, { account_type: "asset_current" }, { account_type: "asset_non_current" }],
+    legacy: [{ code: "1300" }, { name: /^inventory asset$/i, unique: true }, { account_type: "asset_current" }, { account_type: "asset_non_current" }],
   },
   // GRNI: no §67.8 row; accrued_expense is what inferFromLegacy gives it. Its registry postedBy lacks "inventory" (client question).
-  grni: { label: "Goods Received Not Invoiced", accountClass: "accrued_expense", legacy: [{ code: "2200" }, { name: /\bgrni\b|goods received not invoiced/i }] },
+  grni: { label: "Goods Received Not Invoiced", accountClass: "accrued_expense", legacy: [{ code: "2200" }, { name: /\bgrni\b|goods received not invoiced/i }, { name: /^accrued purchases$/i, unique: true }] },
   cogs: {
     label: "Cost of Goods Sold", accountClass: "material_cost",
-    legacy: [{ code: "5100" }, { account_type: "expense_direct_cost" }, { account_type: "expense" }],
+    legacy: [{ code: "5100" }, { name: /^cost of goods sold$/i, unique: true }, { account_type: "expense_direct_cost" }, { account_type: "expense" }],
   },
   // F11 (owner 2026-12-06): stock found in a count is credited here, not to equity. No legacy chart has one.
   inventory_change: { label: "Changes in Inventories", accountClass: "inventory_change", legacy: [] },
@@ -75,7 +75,7 @@ export const ACCOUNT_ROLES = {
     excludeCodes: ["5100"],
   },
   salary_payable: { label: "Salary Payable", accountClass: "employee_payable", legacy: [{ code: "Payroll-005" }, { name: /salary.*payable/i }] },
-  statutory_payable: { label: "Statutory Deductions Payable", accountClass: "tax_output", legacy: [] },
+  statutory_payable: { label: "Statutory Deductions Payable", accountClass: "tax_output", legacy: [{ code: "Payroll-003" }, { name: /statutory deductions payable/i, unique: true }] },
   cash: { label: "Cash", accountClass: "cash", legacy: [{ account_type: "asset_cash" }] },
   bank: { label: "Bank", accountClass: "bank", legacy: [{ account_type: "asset_cash" }] },
   rounding: { label: "Rounding Off", accountClass: "other_expense", legacy: [] },
