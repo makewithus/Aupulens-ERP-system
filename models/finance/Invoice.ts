@@ -168,6 +168,7 @@ const InvoiceSchema: Schema<IInvoice> = new Schema(
         poLineId: { type: Schema.Types.ObjectId },
         receiptMoveIds: [{ type: Schema.Types.ObjectId }],
         grniClearedMinor: { type: Number },
+        grniClearedQty: { type: Number }, // unset on bills from the v2 purchase flow: the whole line quantity
         priceVarianceMinor: { type: Number },
         tdsSection: { type: String, trim: true },
         itcBlocked17_5: { type: Boolean, default: false },

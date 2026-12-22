@@ -20,11 +20,16 @@ import CurrencyAdjustment from "@/models/finance/CurrencyAdjustment";
 import TransactionLock from "@/models/finance/TransactionLock";
 import Invoice from "@/models/finance/Invoice";
 import Customer from "@/models/sales/Customer";
+import PurchaseOrder from "@/models/finance/PurchaseOrder";
+import Product from "@/models/inventory/Product";
+import StockMove from "@/models/inventory/StockMove";
 import { applyStartingChart, inStartingChart } from "@/lib/accounting/startingChart";
 import { getRoleAccount } from "@/lib/accounting/accountRoles";
 import { createPostedJournalEntry, reverseJournal } from "@/lib/accounting/posting";
 import { closeFiscalYear, reopenFiscalYear } from "@/lib/accounting/yearEndClose";
 import { POST as postFx } from "@/app/api/finance/accounting/currency-adjustments/route";
+import { POST as createTransfer } from "@/app/api/inventory/operations/transfers/route";
+import { PATCH as patchTransferRoute } from "@/app/api/inventory/operations/transfers/[id]/route";
 import { createDraftBill } from "@/lib/docIntel/billCreate";
 import { POST as createBill } from "@/app/api/finance/bills/route";
 import { PATCH as patchBillRoute } from "@/app/api/finance/bills/[id]/route";
@@ -42,10 +47,10 @@ const as = (tenantId: string, id = MAKER, role = "finance") => {
 };
 
 /** A new company on the India starting chart, with its own tenant id. */
-async function freshTenant(tag: string) {
+async function freshTenant(tag: string, packs: Parameters<typeof inStartingChart>[0] = ["ind-as"]) {
   const T = `t-s1-${tag}-${RUN}`;
   await Organization.create({ name: T, subdomain: T, ownerUserId: MAKER, settings: {} });
-  await applyStartingChart({ tenantId: T, createdBy: MAKER, rows: inStartingChart(["ind-as"]) });
+  await applyStartingChart({ tenantId: T, createdBy: MAKER, rows: inStartingChart(packs) });
   as(T);
   return T;
 }
@@ -304,4 +309,89 @@ describe.skipIf(!run)("§61.14 S1 blockers (DB)", () => {
     spy.mockRestore();
     expect(await stored(made.json.item._id)).toMatchObject({ state: "pending_approval", amountTotal: 9_000 });
   }, 60_000);
+
+  it("S1-5: a bill for received goods clears GRNI, so receipt + bill + delivery book the cost once", async () => {
+    const T = await freshTenant("grni", ["trading"]);
+    const account = Object.fromEntries(await Promise.all((["inventory", "grni", "cogs", "ap_control", "default_expense"] as const).map(async (r) => [r, await getRoleAccount(T, r)])));
+    const partnerId = (await vendorOf(T))._id;
+    const balance = async (role: string) => {
+      const id = String(account[role]._id);
+      const rows = await JournalEntry.find({ tenantId: T, status: "posted" }).lean<any[]>();
+      return Math.round(rows.flatMap((j) => j.lineIds).filter((l) => String(l.accountId) === id).reduce((n, l) => n + l.debit - l.credit, 0) * 100) / 100;
+    };
+    const product = (name: string, cost: number) =>
+      Product.create({ tenantId: T, header: { name }, tab_general_information: { type: "consu", default_code: name, standard_price: cost }, createdBy: MAKER } as any);
+    const order = (name: string, item: any, qty: number, price: number) => PurchaseOrder.create({
+      tenantId: T, name, partnerId, createdBy: MAKER, state: "approved",
+      orderLines: [{ productId: item._id, name: item.header.name, productQty: qty, priceUnit: price, priceSubtotal: qty * price }],
+      amountUntaxed: qty * price, amountTax: 0, amountTotal: qty * price,
+    } as any);
+    const move = async (operationType: "incoming" | "outgoing", item: any, qty: number, sourceDocument?: string) => {
+      as(T, MAKER, "admin");
+      const made = await read(await createTransfer(req({
+        header: { name: `WH/${new mongoose.Types.ObjectId()}`, operationType, scheduledDate: new Date().toISOString(), sourceDocument },
+        operations_tab: [{ productId: String(item._id), demand: qty, done: qty }],
+      }, "POST")));
+      expect(made.status, JSON.stringify(made.json)).toBe(201);
+      const steps = operationType === "incoming"
+        ? [{ status: "pending_approval" }, { qcStatus: "passed" }, { status: "approved" }, { status: "posted" }]
+        : [{ status: "pending_approval" }, { pickStatus: "picked" }, { packStatus: "packed" }, { status: "approved" }, { status: "posted" }, { status: "closed" }];
+      for (const step of steps) {
+        const res = await read(await patchTransferRoute(req(step), { params: Promise.resolve({ id: made.json.transfer._id }) }));
+        expect(res.status, JSON.stringify(res.json)).toBe(200);
+      }
+    };
+    const bill = (item: any, qty: number, price: number, poReference: string, extra = {}) => approvedBill(T, partnerId, {
+      poReference, invoiceLines: [{ productId: String(item._id), name: item.header.name, quantity: qty, priceUnit: price, priceSubtotal: qty * price, accountId: String(account.default_expense._id) }],
+      amountUntaxed: qty * price, amountTax: 0, amountTotal: qty * price, ...extra,
+    });
+    const post = async (id: string) => {
+      const res = await patchBill(id, { state: "posted" });
+      expect(res.status, JSON.stringify(res.json)).toBe(200);
+      return Invoice.findById(id).lean<any>();
+    };
+
+    // Received at ₹100, billed in two parts at ₹99 and ₹100: GRNI ends at zero, only the price difference stays in expense.
+    const steel = await product("Steel", 100);
+    await order("PO-S1-1", steel, 10, 100);
+    await move("incoming", steel, 10, "PO-S1-1");
+    expect([await balance("inventory"), await balance("grni")]).toEqual([1_000, -1_000]);
+    const one = await post(await bill(steel, 4, 99, "PO-S1-1"));
+    expect(one.invoiceLines[0]).toMatchObject({ grniClearedMinor: 40_000, grniClearedQty: 4 });
+    expect([await balance("grni"), await balance("default_expense")]).toEqual([-600, -4]);
+    // The screen sends the whole bill back when posting: what was cleared must survive that.
+    const second = await bill(steel, 6, 100, "PO-S1-1");
+    const { json: echo } = await patchBill(second, {});
+    expect((await patchBill(second, { ...echo.item, state: "posted" })).status).toBe(200);
+    expect((await Invoice.findById(second).lean<any>()).invoiceLines[0].grniClearedMinor).toBe(60_000);
+    expect([await balance("grni"), await balance("ap_control")]).toEqual([0, -996]);
+    await move("outgoing", steel, 10);
+    expect([await balance("inventory"), await balance("cogs"), await balance("default_expense")]).toEqual([0, 1_000, -4]);
+
+    // More billed than received so far: only the received part clears. USD bills clear the rupee value.
+    const copper = await product("Copper", 84);
+    await order("PO-S1-2", copper, 10, 1);
+    await move("incoming", copper, 6, "PO-S1-2");
+    await post(await bill(copper, 10, 1, "PO-S1-2", { currencyId: "USD", exchangeRate: 85 }));
+    expect([await balance("grni"), await balance("default_expense")]).toEqual([0, 850 - 504 - 4]);
+
+    // Two bills posting at once on one order clear it once.
+    const tin = await product("Tin", 50);
+    await order("PO-S1-3", tin, 20, 50);
+    await move("incoming", tin, 10, "PO-S1-3");
+    const pair = [await bill(tin, 10, 50, "PO-S1-3"), await bill(tin, 10, 50, "PO-S1-3")];
+    await Promise.all(pair.map(post));
+    expect(await balance("grni")).toBe(0);
+
+    // A receipt without a cost books nothing (old behaviour), so its bill stays on the line's account.
+    const free = await product("No cost", 0);
+    await order("PO-S1-4", free, 5, 20);
+    const moves = await StockMove.countDocuments({ tenantId: T });
+    await move("incoming", free, 5, "PO-S1-4");
+    expect(await StockMove.countDocuments({ tenantId: T })).toBe(moves);
+    const before = await balance("default_expense");
+    const plain = await post(await bill(free, 5, 20, "PO-S1-4"));
+    expect(plain.invoiceLines[0].grniClearedMinor).toBeUndefined();
+    expect([await balance("grni"), (await balance("default_expense")) - before]).toEqual([0, 100]);
+  }, 120_000);
 });

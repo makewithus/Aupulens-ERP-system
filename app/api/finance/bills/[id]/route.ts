@@ -25,6 +25,7 @@ import { createPostedJournalEntry, PostingRuleError, updateJournalEntry, type Po
 import { FiscalYearClosedError } from "@/lib/accounting/fiscalYearLock";
 import { FinancialTransactionError, reloadUnchanged, runFinancialTransaction } from "@/lib/accounting/financialTransaction";
 import { assertTransactionNotLocked, TransactionLockError } from "@/lib/accounting/transactionLock";
+import { allocateGrniToBill } from "@/lib/accounting/grniClearing";
 import { businessDate } from "@/lib/accounting/reportDate";
 import { comparePurchaseLineTax } from "@/lib/tax/purchaseTaxCompare";
 import { enqueueModuleEvent, toMinor } from "@/lib/events/outbox";
@@ -95,8 +96,9 @@ async function ensureBillPostingJournal(
       inputLines.push({ accountId: account._id, debit: parts[head], credit: 0, label: `${head.toUpperCase()} input credit — ${currentBill.name}`, sourceDocument: currentBill.name, sourceId: currentBill._id });
     }
   }
+  const grni = await allocateGrniToBill(currentBill, tenantId, tx?.session ?? null);
   let allocated = 0;
-  const expenseLines = currentBill.invoiceLines.map((line: any, index: number) => {
+  const expenseLines = currentBill.invoiceLines.flatMap((line: any, index: number) => {
     const amount =
       index === currentBill.invoiceLines.length - 1
         ? roundCurrency(expenseTotal - allocated)
@@ -107,14 +109,14 @@ async function ensureBillPostingJournal(
           );
     allocated = roundCurrency(allocated + amount);
 
-    return {
-      accountId: line.accountId,
-      label: line.name || currentBill.name,
-      debit: amount,
-      credit: 0,
-      sourceDocument: currentBill.name,
-      sourceId: currentBill._id,
-    };
+    // Received goods clear GRNI at the receipt's value; a price difference or tax without credit stays on the line's account.
+    const clears = grni ? (line.grniClearedMinor ?? 0) / 100 : 0;
+    const rest = roundCurrency(amount - clears);
+    const source = { sourceDocument: currentBill.name, sourceId: currentBill._id };
+    return [
+      ...(clears ? [{ accountId: grni!._id, label: `Goods received: ${line.name || currentBill.name}`, debit: clears, credit: 0, ...source }] : []),
+      ...(rest || !clears ? [{ accountId: line.accountId, label: line.name || currentBill.name, debit: Math.max(rest, 0), credit: Math.max(-rest, 0), ...source }] : []),
+    ];
   });
 
   const lineIds = [
@@ -145,6 +147,8 @@ async function ensureBillPostingJournal(
 
   if (existingEntry) {
     if (existingEntry.status === DOCUMENT_STATUS.POSTED) {
+      // Reused as posted, so nothing new was cleared from GRNI.
+      for (const line of currentBill.invoiceLines) Object.assign(line, { grniClearedMinor: undefined, grniClearedQty: undefined });
       currentBill.journalId = existingEntry._id;
       return existingEntry;
     }
@@ -507,6 +511,8 @@ export async function PATCH(
         await currentBill.save();
       }
 
+      // Posting saved the lines with what they cleared from GRNI; the request's copy doesn't have it.
+      if (currentBill.state === DOCUMENT_STATUS.POSTED) delete body.invoiceLines;
       const bill = await Invoice.findOneAndUpdate(
         { _id: id, tenantId, ...unchanged },
         { $set: body },
