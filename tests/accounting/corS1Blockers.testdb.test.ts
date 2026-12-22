@@ -244,4 +244,64 @@ describe.skipIf(!run)("§61.14 S1 blockers (DB)", () => {
     await BankAccount.create({ tenantId: T, accountName: "INR shared", currency: "INR", glAccountId: glA._id, createdBy: MAKER } as any);
     expect(await revalue(95, "2026-11-30")).toMatchObject({ status: 422, json: { code: "SHARED_LEDGER_ACCOUNT" } });
   }, 90_000);
+
+  it("S1-4: the creator can't post by paying; approval is server-owned and doesn't outlive a financial edit", async () => {
+    const T = await freshTenant("sod");
+    const bank = await getRoleAccount(T, "bank");
+    const expense = await getRoleAccount(T, "default_expense");
+    const partnerId = (await vendorOf(T))._id;
+    const line = { name: "Service", quantity: 1, priceUnit: 1_000, priceSubtotal: 1_000, accountId: String(expense._id) };
+    const body = { invoiceLines: [line], amountUntaxed: 1_000, amountTax: 0, amountTotal: 1_000 };
+    const pay = { paymentState: "paid", paymentAccountId: String(bank._id) };
+    const stored = (id: unknown) => Invoice.findById(id).lean<any>();
+
+    const id = await approvedBill(T, partnerId, body);
+    expect(String((await stored(id)).approvedBy)).toBe(CHECKER);
+    as(T, MAKER);
+    for (const attempt of [pay, { paymentAmount: 10, paymentAccountId: String(bank._id) }, { status: "paid", paymentAccountId: String(bank._id) }])
+      expect(await patchBill(id, attempt)).toMatchObject({ status: 403, json: { code: "SOD_VIOLATION" } });
+    expect(await JournalEntry.countDocuments({ tenantId: T })).toBe(0);
+
+    // Approval fields from the client are ignored.
+    expect((await patchBill(id, { approvedBy: MAKER, approvedAt: "2020-01-01" })).status).toBe(200);
+    expect(String((await stored(id)).approvedBy)).toBe(CHECKER);
+    expect((await stored(id)).approvedAt.getUTCFullYear()).toBeGreaterThan(2020);
+
+    // The form sends the whole bill back: an unchanged one stays approved.
+    as(T, CHECKER);
+    const { json: echo } = await patchBill(id, {});
+    expect((await patchBill(id, echo.item)).json.item.state).toBe("approved");
+
+    // A changed amount can't be posted or paid in the same request, and saving it needs a new approval.
+    const edit = { invoiceLines: [{ ...line, priceUnit: 9_000, priceSubtotal: 9_000 }], amountUntaxed: 9_000, amountTotal: 9_000 };
+    expect(await patchBill(id, { ...edit, state: "posted" })).toMatchObject({ status: 409, json: { code: "REAPPROVAL_REQUIRED" } });
+    expect(await patchBill(id, { ...edit, ...pay })).toMatchObject({ status: 409 });
+    expect(await stored(id)).toMatchObject({ state: "approved", amountTotal: 1_000 });
+    expect((await patchBill(id, edit)).status).toBe(200);
+    const reset = await stored(id);
+    expect(reset).toMatchObject({ state: "draft", amountTotal: 9_000 });
+    expect(reset.approvedBy ?? null).toBeNull();
+    expect(reset.approvedAt ?? null).toBeNull();
+
+    // Approved again, a second user pays; the creator may pay a bill that is already posted.
+    await patchBill(id, { state: "pending_approval" });
+    await patchBill(id, { state: "approved" });
+    expect((await patchBill(id, { paymentAmount: 4_000, paymentAccountId: String(bank._id) })).status).toBe(200);
+    as(T, MAKER);
+    expect((await patchBill(id, pay)).status).toBe(200);
+    expect(await stored(id)).toMatchObject({ state: "posted", paymentState: "paid", amountResidual: 0 });
+
+    // A creator's edit and an approval at the same moment can't both land.
+    as(T, MAKER);
+    const made = await read(await createBill(req({ partnerId, poMatchStatus: "matched", ...body }, "POST")));
+    await patchBill(made.json.item._id, { state: "pending_approval" });
+    as(T, CHECKER);
+    const write = Invoice.findOneAndUpdate.bind(Invoice);
+    const spy = vi.spyOn(Invoice, "findOneAndUpdate").mockImplementationOnce(((...args: Parameters<typeof write>) =>
+      Invoice.collection.updateOne({ _id: new mongoose.Types.ObjectId(String(made.json.item._id)) }, { $set: { amountTotal: 9_000, updatedAt: new Date() } })
+        .then(() => write(...args))) as any);
+    expect((await patchBill(made.json.item._id, { state: "approved" })).status).toBe(409);
+    spy.mockRestore();
+    expect(await stored(made.json.item._id)).toMatchObject({ state: "pending_approval", amountTotal: 9_000 });
+  }, 60_000);
 });

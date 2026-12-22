@@ -25,6 +25,7 @@ import { createPostedJournalEntry, PostingRuleError, updateJournalEntry, type Po
 import { FiscalYearClosedError } from "@/lib/accounting/fiscalYearLock";
 import { FinancialTransactionError, reloadUnchanged, runFinancialTransaction } from "@/lib/accounting/financialTransaction";
 import { assertTransactionNotLocked, TransactionLockError } from "@/lib/accounting/transactionLock";
+import { businessDate } from "@/lib/accounting/reportDate";
 import { comparePurchaseLineTax } from "@/lib/tax/purchaseTaxCompare";
 import { enqueueModuleEvent, toMinor } from "@/lib/events/outbox";
 
@@ -32,6 +33,21 @@ import { splitGst, GST_INPUT_ROLES } from "@/lib/accounting/gst";
 import { AccountRoleError, getRoleAccount } from "@/lib/accounting/accountRoles";
 
 const roundCurrency = (value: number) => Number(value.toFixed(2));
+
+/** What an approver signs off, in one comparable form: the screen sends every field back, so only a changed value is an edit. */
+function approvedContent(bill: any, body: any = {}) {
+  const id = (v: any) => String(v?._id ?? v ?? "");
+  const num = (v: any) => Number(v) || 0;
+  const text = (v: any) => String(v ?? "").trim();
+  const currency = normalizeCurrency(bill.currencyId);
+  return JSON.stringify([
+    id(bill.partnerId), currency, currency === "INR" ? 1 : num(bill.exchangeRate),
+    num(bill.amountUntaxed), num(bill.amountTax), num(bill.amountTotal),
+    Boolean(bill.gstInputEligible), text(bill.supplierState), text(bill.placeOfSupply),
+    text(body.poReference ?? bill.poReference), businessDate(body.invoiceDate ?? bill.invoiceDate),
+    (bill.invoiceLines ?? []).map((l: any) => [id(l.productId), text(l.name), num(l.quantity), num(l.priceUnit), num(l.priceSubtotal), num(l.discount), num(l.taxRate), id(l.accountId), text(l.hsnSacCode)]),
+  ]);
+}
 
 async function ensureBillPostingJournal(
   currentBill: any,
@@ -260,7 +276,7 @@ export async function PATCH(
     }
 
     // MA-2: the residual and the move type are server-owned (the form echoes them back; never trusted).
-    for (const key of ["_id", "tenantId", "createdBy", "journalId", "createdAt", "amountResidual", "moveType"]) delete body[key];
+    for (const key of ["_id", "tenantId", "createdBy", "journalId", "createdAt", "amountResidual", "moveType", "approvedBy", "approvedAt"]) delete body[key];
     const financialFields = ["invoiceLines", "amountUntaxed", "amountTax", "amountTotal", "gstInputEligible", "supplierState", "placeOfSupply", "partnerId", "currencyId", "exchangeRate"];
     // Older bills store no rate and the form may echo 1; an INR rate is never an edit.
     if (currentBill.state === DOCUMENT_STATUS.POSTED && normalizeCurrency(currentBill.currencyId) === "INR") delete body.exchangeRate;
@@ -273,6 +289,7 @@ export async function PATCH(
     if (currentBill.state === DOCUMENT_STATUS.POSTED && financialFields.some((key) => key in body && JSON.stringify(body[key]) !== JSON.stringify((currentBill as any)[key]))) {
       return NextResponse.json({ error: "Posted bill amounts and GST cannot be edited. Use a reversal or adjustment journal." }, { status: 400 });
     }
+    const signedOff = approvedContent(currentBill);
     if (currentBill.state !== DOCUMENT_STATUS.POSTED) {
       for (const key of financialFields) if (key in body) (currentBill as any)[key] = body[key];
     }
@@ -370,9 +387,11 @@ export async function PATCH(
       );
     }
 
-    // §61.14 #14: maker-checker SoD — the user who created a bill cannot approve or post it.
+    const wantsPayment = body.paymentState === PAYMENT_STATE.PAID || body.paymentAmount !== undefined;
+    // §61.14 #14: maker-checker SoD — the user who created a bill cannot approve or post it. Paying an approved bill posts it.
     if (
-      (body.state === DOCUMENT_STATUS.APPROVED || body.state === DOCUMENT_STATUS.POSTED) &&
+      (body.state === DOCUMENT_STATUS.APPROVED || body.state === DOCUMENT_STATUS.POSTED ||
+        (wantsPayment && currentBill.state === DOCUMENT_STATUS.APPROVED)) &&
       currentBill.createdBy &&
       String(currentBill.createdBy) === String(session.user.id)
     ) {
@@ -384,6 +403,16 @@ export async function PATCH(
     if (body.state === DOCUMENT_STATUS.APPROVED && currentBill.state !== DOCUMENT_STATUS.APPROVED) {
       body.approvedBy = session.user.id;
       body.approvedAt = new Date();
+    }
+    // An approval covers what the approver saw: changed amounts, vendor, accounts or date need a new one.
+    if (currentBill.state === DOCUMENT_STATUS.APPROVED && body.state !== DOCUMENT_STATUS.CANCELLED && approvedContent(currentBill, body) !== signedOff) {
+      if (body.state || wantsPayment) {
+        return NextResponse.json(
+          { error: "This bill was changed after it was approved. Save the change and have it approved again.", code: "REAPPROVAL_REQUIRED" },
+          { status: 409 },
+        );
+      }
+      Object.assign(body, { state: DOCUMENT_STATUS.DRAFT, approvedBy: null, approvedAt: null });
     }
 
     if (
@@ -407,7 +436,7 @@ export async function PATCH(
       }, tx?.session);
 
     // C-21 (D-14): posting, payment and the bill update run as one transaction (see lib/accounting/financialTransaction.ts).
-    const postPayAndUpdate = async (currentBill: any, body: any, tx: PostingTx | null): Promise<{ bill?: any; response?: NextResponse }> => {
+    const postPayAndUpdate = async (currentBill: any, body: any, tx: PostingTx | null, unchanged: object = {}): Promise<{ bill?: any; response?: NextResponse }> => {
       if (body.state === DOCUMENT_STATUS.POSTED && currentBill.state !== DOCUMENT_STATUS.POSTED) {
         if (currentBill.state !== DOCUMENT_STATUS.APPROVED) {
           return { response: NextResponse.json(
@@ -479,15 +508,15 @@ export async function PATCH(
       }
 
       const bill = await Invoice.findOneAndUpdate(
-        { _id: id, tenantId },
+        { _id: id, tenantId, ...unchanged },
         { $set: body },
         { new: true, session: tx?.session ?? null },
       );
+      if (!bill) throw new FinancialTransactionError("This document was changed by another request. Reload it and try again.", 409);
       return { bill };
     };
 
     const wantsPosting = body.state === DOCUMENT_STATUS.POSTED && currentBill.state !== DOCUMENT_STATUS.POSTED;
-    const wantsPayment = body.paymentState === PAYMENT_STATE.PAID || body.paymentAmount !== undefined;
     // C-39 (D-13): a PO bill entering approval is re-checked, saved and matched in one transaction that first writes
     // the PO, so concurrent approvals on one PO write-conflict and the retried one sees the other bill as matched.
     const matchOnApproval = Boolean(poReference) && currentBill.state !== DOCUMENT_STATUS.POSTED &&
@@ -520,7 +549,7 @@ export async function PATCH(
           }
           return result;
         })
-      : await postPayAndUpdate(currentBill, body, null);
+      : await postPayAndUpdate(currentBill, body, null, { updatedAt: currentBill.updatedAt }); // an edit and an approval can't cross
     if (outcome.response) return outcome.response;
     const bill = outcome.bill;
 
