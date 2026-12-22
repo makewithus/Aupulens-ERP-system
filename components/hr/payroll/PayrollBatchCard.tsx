@@ -77,7 +77,7 @@ export function PayrollBatchCard({
           <div>
 
             <h2 className="text-[24px] font-medium tracking-[-0.04em]">
-            {monthName(payroll.payrollPeriod.month)} {payroll.payrollPeriod.year}
+            {payroll.payrollPeriod?.month ? `${monthName(payroll.payrollPeriod.month)} ${payroll.payrollPeriod.year ?? ""}`.trim() : "Pay period not set"}
             </h2>
 
             <p className="mt-1 font-mono text-[11px] text-muted-foreground/45">

@@ -9,7 +9,7 @@ import { VOUCHER_TYPE } from "@/lib/constants/statuses";
 import { createPostedJournalEntry, markJournalsPosted, PostingRuleError, type PostingTx } from "@/lib/accounting/posting";
 import { FinancialTransactionError, runFinancialTransaction } from "@/lib/accounting/financialTransaction";
 import { enqueueModuleEvent, toMinor } from "@/lib/events/outbox";
-import { FiscalYearClosedError } from "@/lib/accounting/fiscalYearLock";
+import { lockResponse } from "@/lib/accounting/lockResponse";
 import { assertTransactionNotLocked, TransactionLockError } from "@/lib/accounting/transactionLock";
 // ACC-08: payroll asks for account roles and never creates accounts (Acc-5100 and C-36 rules live in accountRoles.ts).
 import { AccountRoleError, getRoleAccounts } from "@/lib/accounting/accountRoles";
@@ -115,6 +115,11 @@ export async function PATCH(
           },
           { status: 400 },
         );
+      }
+
+      // COR-16: a run saved without its pay period can't read attendance; say so instead of failing with a 500.
+      if (["attendance_locked", "computed"].includes(body.status) && !(payroll.payrollPeriod?.startDate && payroll.payrollPeriod?.endDate)) {
+        return NextResponse.json({ error: `Payroll run ${payroll.payrollCode} has no pay period. Create a new run for the month.`, code: "PAY_PERIOD_MISSING" }, { status: 400 });
       }
 
       // ── LOCK ATTENDANCE ──
@@ -330,7 +335,8 @@ export async function PATCH(
           ),
         );
         const tdsTotal = round2(lines.reduce((sum: number, li: any) => sum + Number(li?.deductions?.tds || 0), 0));
-        const totalGross = round2(Number(payroll.totals?.totalGross || 0));
+        // COR-23: overtime is paid with the salary, so it is part of the month's salary cost.
+        const totalEarnings = round2(Number(payroll.totals?.totalGross || 0) + Number(payroll.totals?.totalOvertime || 0));
         const hasSplitDeductions = statutoryTotal > 0 || tdsTotal > 0;
 
         // ── ACCOUNTING: Dr Salary Expense, Cr Salary Payable (+ Statutory / TDS Payable when present) ──
@@ -347,7 +353,7 @@ export async function PATCH(
             {
               accountId: accounts.salary_expense._id,
               label: `Salary Expense - ${payroll.payrollCode}`,
-              debit: totalGross,
+              debit: totalEarnings,
               credit: 0,
             },
           ];
@@ -357,10 +363,10 @@ export async function PATCH(
               accountId: accounts.salary_payable._id,
               label: `Salary Payable - ${payroll.payrollCode}`,
               debit: 0,
-              credit: totalGross,
+              credit: totalEarnings,
             });
           } else {
-            const netPayable = round2(totalGross - statutoryTotal - tdsTotal);
+            const netPayable = round2(totalEarnings - statutoryTotal - tdsTotal);
             if (netPayable < 0) {
               throw new Error("Statutory and TDS deductions exceed gross payroll total.");
             }
@@ -403,15 +409,15 @@ export async function PATCH(
             voucherType: VOUCHER_TYPE.JOURNAL,
             lineIds,
             totals: {
-              amountUntaxed: totalGross,
+              amountUntaxed: totalEarnings,
               amountTax: 0,
-              amountTotal: totalGross,
+              amountTotal: totalEarnings,
             },
             createdBy: session.user.id,
           }, tx);
 
           payroll.salaryExpenseJournalId = journalEntry._id as any;
-          return { journalEntryId: journalEntry._id, amountMinor: toMinor(totalGross) };
+          return { journalEntryId: journalEntry._id, amountMinor: toMinor(totalEarnings) };
         };
         postingError = (err) => {
           console.error("Payroll JE creation error:", err);
@@ -506,7 +512,6 @@ export async function PATCH(
         };
         postingError = (err) => {
           if (err instanceof PostingRuleError) return NextResponse.json(err.body, { status: err.status });
-          if (err instanceof FiscalYearClosedError) return NextResponse.json(err.body, { status: err.status });
           return null;
         };
       }
@@ -606,7 +611,7 @@ export async function PATCH(
       if (err instanceof FinancialTransactionError) {
         return NextResponse.json({ error: err.message }, { status: err.status });
       }
-      const refused = stage === "posting" ? postingError(err) : null;
+      const refused = stage === "posting" ? lockResponse(err) ?? postingError(err) : null;
       if (refused) return refused;
       throw err;
     }

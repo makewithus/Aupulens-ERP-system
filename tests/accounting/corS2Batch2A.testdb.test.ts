@@ -24,6 +24,15 @@ import { ageOpenItems } from "@/lib/analytics/metrics/ageing";
 import { openItems } from "@/lib/export/tenantData";
 import { POST as createPayment } from "@/app/api/sales/payments/route";
 import { PATCH as patchExpenseRoute } from "@/app/api/finance/expenses/[id]/route";
+import { POST as computeDepreciation } from "@/app/api/finance/assets/compute/route";
+import { PATCH as patchPayroll } from "@/app/api/hr/payroll/[id]/route";
+import { createPostedJournalEntry, reverseJournal } from "@/lib/accounting/posting";
+import { buildDepreciationPeriods, sumPeriodAmounts } from "@/lib/aiRuntime/schedules/scheduleMath";
+import { PayrollBatchCard } from "@/components/hr/payroll/PayrollBatchCard";
+import Asset from "@/models/finance/Asset";
+import Payroll from "@/models/hr/Payroll";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { GET as gstReport } from "@/app/api/finance/reports/gst/route";
 
 const run = process.env.QA_RUN_DB_TESTS === "1";
@@ -165,4 +174,140 @@ describe.skipIf(!run)("§61.14 Batch 2A (DB)", () => {
     expect(await roleBalance(T, "ar_control")).toBe(944);
     expect(await openItems(T)).toHaveLength(1);
   }, 60_000);
+
+  describe("#10, #11, COR-14: depreciation", () => {
+    const month = (n: number) => new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth() - n, 10, 6)).toISOString();
+    const compute = async (assetId: unknown, date?: string) => read(await computeDepreciation(req({ assetId, date }, "POST")));
+    async function machine(T: string, over: Record<string, unknown> = {}) {
+      const ppe = await Account.findOne({ tenantId: T, code: "120110" }).lean<any>();
+      const expense = await Account.findOne({ tenantId: T, accountClass: "depreciation_expense" }).lean<any>();
+      return Asset.create({
+        tenantId: T, name: "Machine", purchaseDate: new Date(month(10)), originalValue: 12_000, salvageValue: 0, method: "linear", durationYears: 1,
+        accounts: { assetAccountId: ppe._id, depreciationAccountId: expense._id }, status: "running", ...over,
+      } as any);
+    }
+    async function book(T: string, amount: number) {
+      const ppe = await Account.findOne({ tenantId: T, code: "120110" }).lean<any>();
+      await createPostedJournalEntry({
+        tenantId: T, origin: "purchase", voucherType: "journal", createdBy: MAKER, header: { date: new Date(month(11)), journalType: "general" },
+        lineIds: [{ accountId: ppe._id, label: "Cost", debit: amount, credit: 0 }, { accountId: (await getRoleAccount(T, "bank"))._id, label: "Cost", debit: 0, credit: amount }],
+      } as any);
+    }
+
+    it("refuses an asset whose cost is not booked, then posts once it is", async () => {
+      const T = await freshTenant("dep-cost");
+      const asset = await machine(T);
+      const refused = await compute(asset._id);
+      expect(refused.status, JSON.stringify(refused.json)).toBe(422);
+      expect(refused.json.code).toBe("ASSET_COST_NOT_BOOKED");
+      expect(await JournalEntry.countDocuments({ tenantId: T })).toBe(0);
+      await book(T, 12_000);
+      expect((await compute(asset._id)).status).toBe(200);
+    }, 60_000);
+
+    it("keeps two assets with one name apart, frees a reversed month, and refuses two requests at once", async () => {
+      const T = await freshTenant("dep-id");
+      await book(T, 24_000);
+      const [a, b] = [await machine(T), await machine(T)];
+      const first = await compute(a._id, month(1));
+      expect(first.status, JSON.stringify(first.json)).toBe(200);
+      expect((await compute(b._id, month(1))).status).toBe(200);
+      expect((await compute(a._id, month(1))).status).toBe(409);
+      await reverseJournal(T, first.json.journalEntry._id, { date: new Date(), ref: "wrong", createdBy: MAKER });
+      expect((await compute(a._id, month(1))).status).toBe(200);
+      const both = await Promise.all([compute(a._id, month(2)), compute(a._id, month(2))]);
+      expect(both.map((r) => r.status).sort(), JSON.stringify(both.map((r) => r.json))).toEqual([200, 409]);
+    }, 60_000);
+
+    it("never depreciates a straight-line asset past its cost", async () => {
+      const T = await freshTenant("dep-cap");
+      await book(T, 12_000);
+      const asset = await machine(T, { openingAccumulatedDepreciation: 10_500 });
+      expect((await compute(asset._id, month(3))).json.journalEntry.totals.amountTotal).toBe(1_000);
+      expect((await compute(asset._id, month(2))).json.journalEntry.totals.amountTotal).toBe(500);
+      const done = await compute(asset._id, month(1));
+      expect(done.status).toBe(400);
+      expect(done.json.error).toMatch(/fully depreciated/);
+    }, 60_000);
+
+    it("schedules WDV month by month to the end of the useful life", () => {
+      const periods = buildDepreciationPeriods({ purchaseDate: new Date("2026-04-01"), originalValue: 120_000, salvageValue: 0, durationYears: 5, method: "degressive" });
+      expect(periods).toHaveLength(60);
+      expect(periods.slice(0, 3).map((p) => p.amount)).toEqual([4_000, 3_866.67, 3_737.78]);
+      expect(sumPeriodAmounts(periods)).toBe(120_000);
+      const flat = buildDepreciationPeriods({ purchaseDate: new Date("2026-04-01"), originalValue: 12_000, salvageValue: 0, durationYears: 1, method: "linear" });
+      expect(flat.map((p) => p.amount)).toEqual(Array(12).fill(1_000));
+    });
+  });
+
+  describe("#16, COR-16, COR-23: payroll", () => {
+    const line = { employeeCode: "E1", employeeName: "Asha", basic: 50_000, grossSalary: 50_000, overtimeAmount: 3_000, netSalary: 48_000, daysWorked: 26,
+      deductions: { pf: 3_000, esi: 0, professionalTax: 0, tds: 2_000, otherDeductions: 0, totalDeductions: 5_000 } };
+    const payrun = (T: string, over: Record<string, unknown> = {}) => Payroll.create({
+      tenantId: T, payrollCode: `PR-${new mongoose.Types.ObjectId()}`, status: "reviewed",
+      payrollPeriod: { month: 11, year: 2026, startDate: new Date("2026-11-01"), endDate: new Date("2026-11-30") },
+      lineItems: [{ ...line, employeeId: new mongoose.Types.ObjectId() }],
+      totals: { totalGross: 50_000, totalDeductions: 5_000, totalNet: 48_000, totalOvertime: 3_000, totalLOP: 0, currency: "INR" }, ...over,
+    } as any);
+
+    it("books overtime in salary cost and leaves nothing payable after disbursement", async () => {
+      const T = await freshTenant("pay");
+      as(T, CHECKER, "admin");
+      const run = await payrun(T);
+      const approved = await read(await patchPayroll(req({ status: "approved" }), params(run._id)));
+      expect(approved.status, JSON.stringify(approved.json)).toBe(200);
+      expect(await roleBalance(T, "salary_expense")).toBe(53_000);
+      expect(await roleBalance(T, "salary_payable")).toBe(-48_000);
+      const paid = await read(await patchPayroll(req({ status: "disbursed" }), params(run._id)));
+      expect(paid.status, JSON.stringify(paid.json)).toBe(200);
+      expect(await roleBalance(T, "salary_payable")).toBe(0);
+    }, 60_000);
+
+    it("a run without a pay period is shown on the page and refused with a clear 400", async () => {
+      const T = await freshTenant("pay-np");
+      as(T, CHECKER, "admin");
+      const run = await payrun(T, { status: "draft" });
+      await Payroll.collection.updateOne({ _id: run._id }, { $unset: { payrollPeriod: "" } });
+      const locked = await read(await patchPayroll(req({ status: "attendance_locked" }), params(run._id)));
+      expect(locked.status, JSON.stringify(locked.json)).toBe(400);
+      expect(locked.json.code).toBe("PAY_PERIOD_MISSING");
+      const noop = () => {};
+      const html = renderToStaticMarkup(createElement(PayrollBatchCard, {
+        payroll: { _id: "1", payrollCode: "PR-1", status: "draft", lineItems: [], totals: { totalGross: 0, totalNet: 0, employeeCount: 0 } } as any,
+        currentStep: 0, totalSteps: 7, statusLabel: "Draft", canContinue: false, canDelete: false, onView: noop, onContinue: noop, onDelete: noop,
+      }));
+      expect(html).toContain("Pay period not set");
+    }, 60_000);
+  });
+
+  describe("#9: a date outside the open years is refused with 422", () => {
+    const expect422 = (res: { status: number; json: any }) => {
+      expect(res.status, JSON.stringify(res.json)).toBe(422);
+      expect(res.json.code).toBe("DATE_OUT_OF_OPEN_YEARS");
+    };
+    const old = "2019-06-15";
+
+    it("depreciation, payroll and sales receipts", async () => {
+      const T = await freshTenant("yr");
+      const asset = await Asset.create({
+        tenantId: T, name: "Old", purchaseDate: new Date("2019-04-01"), originalValue: 0.01, salvageValue: 0, method: "linear", durationYears: 0.01, status: "running",
+        accounts: { assetAccountId: (await Account.findOne({ tenantId: T, code: "120110" }))!._id, depreciationAccountId: (await Account.findOne({ tenantId: T, accountClass: "depreciation_expense" }))!._id },
+      } as any);
+      await JournalEntry.create({ tenantId: T, status: "posted", header: { name: "OLD-COST", date: new Date("2019-04-01"), journalType: "general" },
+        lineIds: [{ accountId: asset.accounts.assetAccountId, label: "Cost", debit: 100, credit: 0 }, { accountId: new mongoose.Types.ObjectId(), label: "Cost", debit: 0, credit: 100 }] } as any);
+      expect422(await read(await computeDepreciation(req({ assetId: asset._id, date: old }, "POST"))));
+
+      const customer = await partyOf(T);
+      const bank = await getRoleAccount(T, "bank");
+      expect422(await read(await createPayment(req({ customerId: customer._id, amountReceived: 100, paymentDate: old, depositToAccountId: bank._id, status: "paid", allocations: [] }, "POST"))));
+
+      as(T, CHECKER, "admin");
+      const run = await Payroll.create({
+        tenantId: T, payrollCode: "PR-OLD", status: "reviewed", payrollPeriod: { month: 6, year: 2019, startDate: new Date("2019-06-01"), endDate: new Date("2019-06-30") },
+        lineItems: [], totals: { totalGross: 100, totalDeductions: 0, totalNet: 100, totalOvertime: 0, totalLOP: 0, currency: "INR" },
+      } as any);
+      expect422(await read(await patchPayroll(req({ status: "approved" }), params(run._id))));
+      expect((await Payroll.findById(run._id).lean())!.status).toBe("reviewed");
+    }, 60_000);
+  });
 });

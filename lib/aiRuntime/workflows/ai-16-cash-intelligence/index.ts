@@ -230,6 +230,7 @@ export const ai16CashIntelligence: WorkflowDefinition<Ai16Raw, Ai16Extracted, Ai
 
     const payrollRuns = await Payroll.find({ tenantId, status: { $nin: [PAYROLL_STATUS.DISBURSED, PAYROLL_STATUS.REJECTED] } }).lean();
     for (const run of payrollRuns) {
+      if (!run.payrollPeriod?.endDate) continue; // COR-16: one run without a period must not stop the forecast
       const payDate = startOfDay(new Date(run.payrollPeriod.endDate));
       if (differenceInCalendarDays(payDate, today) >= 0 && differenceInCalendarDays(payDate, today) < HORIZON_DAYS) {
         outflows.push({ date: payDate, amount: run.totals.totalNet, kind: "payroll", ref: String(run._id) });
