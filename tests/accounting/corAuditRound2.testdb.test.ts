@@ -209,7 +209,7 @@ describe.skipIf(!run)("§61.14 Round-2 adversarial audit", () => {
       voucherType: "journal",
       header: { name: "OPEN-FX", date: new Date("2026-04-01"), ref: "OPEN-FX", journalType: "general" },
       lineIds: [
-        { accountId: bankAcc._id, debit: 8400, credit: 0, label: "USD 100 opening" },
+        { accountId: bankAcc._id, debit: 8400, credit: 0, label: "USD 100 opening", currencyId: "USD", amountCurrency: 100 },
         { accountId: shareCap._id, debit: 0, credit: 8400, label: "Capital" },
       ],
       totals: { amountUntaxed: 8400, amountTax: 0, amountTotal: 8400 },

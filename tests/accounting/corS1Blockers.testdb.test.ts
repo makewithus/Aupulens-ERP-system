@@ -15,12 +15,16 @@ import JournalEntry from "@/models/finance/JournalEntry";
 import FiscalYearClose from "@/models/finance/FiscalYearClose";
 import Organization from "@/models/admin/Organization";
 import AccountingSettings from "@/models/finance/AccountingSettings";
+import BankAccount from "@/models/finance/BankAccount";
+import CurrencyAdjustment from "@/models/finance/CurrencyAdjustment";
+import TransactionLock from "@/models/finance/TransactionLock";
 import Invoice from "@/models/finance/Invoice";
 import Customer from "@/models/sales/Customer";
 import { applyStartingChart, inStartingChart } from "@/lib/accounting/startingChart";
 import { getRoleAccount } from "@/lib/accounting/accountRoles";
-import { createPostedJournalEntry } from "@/lib/accounting/posting";
+import { createPostedJournalEntry, reverseJournal } from "@/lib/accounting/posting";
 import { closeFiscalYear, reopenFiscalYear } from "@/lib/accounting/yearEndClose";
+import { POST as postFx } from "@/app/api/finance/accounting/currency-adjustments/route";
 import { createDraftBill } from "@/lib/docIntel/billCreate";
 import { POST as createBill } from "@/app/api/finance/bills/route";
 import { PATCH as patchBillRoute } from "@/app/api/finance/bills/[id]/route";
@@ -160,4 +164,84 @@ describe.skipIf(!run)("§61.14 S1 blockers (DB)", () => {
     expect(refused.status).toBe(400);
     expect(refused.json.error).toMatch(/exchange rate/i);
   }, 60_000);
+
+  it("S1-3: revalues each foreign bank account from the units it held on the date, in one transaction", async () => {
+    const T = await freshTenant("reval");
+    const bank = await getRoleAccount(T, "bank");
+    const capital = await Account.findOne({ tenantId: T, accountClass: "share_capital" }).lean<any>();
+    const template = await Account.findById(bank._id).lean<any>();
+    const gl = async (code: string) => {
+      const { _id, createdAt, updatedAt, __v, ...copy } = template;
+      return Account.create({ ...copy, code, accountCode: code, name: `USD bank ${code}`, accountName: `USD bank ${code}` } as any);
+    };
+    const [glA, glB] = [await gl("110298"), await gl("110299")];
+    for (const [name, account] of [["USD A", glA], ["USD B", glB]] as const)
+      await BankAccount.create({ tenantId: T, accountName: name, currency: "USD", glAccountId: account._id, createdBy: MAKER } as any);
+    await AccountingSettings.create({ tenantId: T, currency: { baseCurrency: "INR", enabledCurrencies: [{ code: "USD", exchangeRate: 84 }] } } as any);
+    const deposit = (account: any, date: string, inr: number, usd?: number) => createPostedJournalEntry({
+      tenantId: T, origin: "manual", voucherType: "journal", createdBy: MAKER, header: { journalType: "general", date: new Date(date) },
+      lineIds: [
+        { accountId: account._id, debit: inr, credit: 0, ...(usd === undefined ? {} : { currencyId: "USD", amountCurrency: usd }) },
+        { accountId: capital._id, debit: 0, credit: inr },
+      ],
+    } as any, null, { emitEvent: false });
+    const revalue = async (exchangeRate: number, dateOfAdjustment: string, extra = {}) =>
+      read(await postFx(req({ currency: "USD", exchangeRate, dateOfAdjustment, notes: "reval", ...extra }, "POST")));
+    const balance = async (account: any) => {
+      const rows = await JournalEntry.find({ tenantId: T, status: "posted", "lineIds.accountId": account._id }).lean<any[]>();
+      return rows.flatMap((j) => j.lineIds).filter((l) => String(l.accountId) === String(account._id)).reduce((n, l) => n + l.debit - l.credit, 0);
+    };
+
+    // USD 100 bought at 90 is carried at ₹9,000: at 86 it is worth ₹8,600, a ₹400 loss, whatever the settings rate says.
+    await deposit(glA, "2026-05-10", 9_000, 100);
+    await deposit(glB, "2026-05-11", 16_800, 200);
+    await deposit(glA, "2026-07-05", 50_000, 500); // after the date: not part of it
+    const first = await revalue(86, "2026-06-30");
+    expect(first.status, JSON.stringify(first.json)).toBe(201);
+    expect(first.json.data.gainOrLoss).toBe(0); // -400 on A, +400 on B
+    expect(first.json.data.balances.map((b: any) => [b.units, b.gainOrLoss])).toEqual([[100, -400], [200, 400]]);
+    expect(first.json.data.journalEntryIds).toHaveLength(2);
+    expect(await balance(glB)).toBe(17_200);
+    expect(await balance(glA)).toBe(58_600);
+
+    // The same day again changes nothing; two at once post one set of journals.
+    expect((await revalue(86, "2026-06-30")).json.data.journalEntryIds).toHaveLength(0);
+    const both = await Promise.all([revalue(88, "2026-07-31"), revalue(88, "2026-07-31")]);
+    expect(both.map((r) => r.status)).toEqual([201, 201]);
+    expect(await balance(glA)).toBe(52_800); // 600 × 88
+    expect(await balance(glB)).toBe(17_600);
+
+    // A reversal takes its units back out.
+    const wrong = await deposit(glB, "2026-08-02", 880, 10);
+    await reverseJournal(T, wrong._id, { date: new Date("2026-08-03"), ref: "undo" });
+    // Money booked without a USD amount: refused, then valued from the bank statement balance, which is remembered.
+    await deposit(glB, "2026-08-05", 9_300);
+    const asked = await revalue(90, "2026-08-31");
+    expect(asked).toMatchObject({ status: 422, json: { code: "FOREIGN_BALANCE_REQUIRED", accounts: [{ glAccountId: String(glB._id) }] } });
+    expect((await revalue(90, "2026-08-31", { foreignBalances: { [String(glB._id)]: "300" } })).status).toBe(201);
+    expect(await balance(glB)).toBe(27_000);
+    expect((await revalue(91, "2026-09-30")).status).toBe(201);
+    expect(await balance(glB)).toBe(27_300);
+
+    // Paying a USD bill from the USD bank takes units out.
+    const expense = await getRoleAccount(T, "default_expense");
+    const id = await approvedBill(T, (await vendorOf(T))._id, {
+      invoiceLines: [{ name: "Tool", quantity: 1, priceUnit: 100, priceSubtotal: 100, accountId: expense._id }],
+      amountUntaxed: 100, amountTax: 0, amountTotal: 100, currencyId: "USD", exchangeRate: 92, invoiceDate: "2026-10-05",
+    });
+    expect((await patchBill(id, { paymentState: "paid", paidDate: "2026-10-10", paymentAccountId: String(glB._id) })).status).toBe(200);
+    expect((await revalue(93, "2026-10-31")).status).toBe(201);
+    expect(await balance(glB)).toBe(18_600); // 200 × 93
+
+    // Locks: banking period 403, dates outside the open years 422; neither leaves anything behind.
+    const count = await CurrencyAdjustment.countDocuments({ tenantId: T });
+    await TransactionLock.create({ tenantId: T, module: "banking", isLocked: true, lockedUpToDate: new Date("2026-11-15"), createdBy: MAKER } as any);
+    expect((await revalue(95, "2026-11-10")).status).toBe(403);
+    expect(await revalue(95, "2030-11-30", {})).toMatchObject({ status: 422, json: { code: "DATE_OUT_OF_OPEN_YEARS" } });
+    expect(await CurrencyAdjustment.countDocuments({ tenantId: T })).toBe(count);
+
+    // An INR account on the same ledger account can't be told apart from the dollars.
+    await BankAccount.create({ tenantId: T, accountName: "INR shared", currency: "INR", glAccountId: glA._id, createdBy: MAKER } as any);
+    expect(await revalue(95, "2026-11-30")).toMatchObject({ status: 422, json: { code: "SHARED_LEDGER_ACCOUNT" } });
+  }, 90_000);
 });

@@ -14,7 +14,7 @@ import { enqueueModuleEvent, toMinor } from "@/lib/events/outbox";
 import { validateJournalLinesForPosting } from "@/lib/accounting/journal-validation";
 import { assertTransactionNotLocked, lockModuleForMoveType } from "@/lib/accounting/transactionLock";
 import { getRoleAccount } from "@/lib/accounting/accountRoles";
-import { documentFxRate, PaymentValidationError } from "@/lib/accounting/fxRate";
+import { documentFxRate, normalizeCurrency, PaymentValidationError } from "@/lib/accounting/fxRate";
 
 type InvoiceDocument = InstanceType<typeof Invoice>;
 
@@ -207,10 +207,15 @@ export async function postInvoicePayment({
 
   const baseAmountApplied = roundCurrency(amountApplied * fxRate);
 
+  // COR-18: the bank line keeps the foreign amount, so a revaluation knows what the account holds.
+  const currency = normalizeCurrency(invoice.currencyId);
+  const foreign = currency === "INR" ? {} : { currencyId: currency, amountCurrency: isCustomerReceipt ? amountApplied : -amountApplied };
+
   const journalLines = isCustomerReceipt
     ? [
         {
           accountId: paymentAccount._id,
+          ...foreign,
           partnerId: invoice.partnerId,
           label,
           debit: baseAmountApplied,
@@ -240,6 +245,7 @@ export async function postInvoicePayment({
         },
         {
           accountId: paymentAccount._id,
+          ...foreign,
           partnerId: invoice.partnerId,
           label,
           debit: 0,

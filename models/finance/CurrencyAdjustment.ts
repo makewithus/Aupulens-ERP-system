@@ -10,6 +10,11 @@ export interface ICurrencyAdjustment extends Document {
   gainOrLoss: number;
   notes: string;
   journalEntryId?: mongoose.Types.ObjectId;
+  /** One journal per revalued account; `journalEntryId` is the first. */
+  journalEntryIds?: mongoose.Types.ObjectId[];
+  /** End of the adjustment day (IST): what the balances below were read at. */
+  asOf?: Date;
+  balances?: Array<{ glAccountId: mongoose.Types.ObjectId; units: number; unitsCorrection: number; stated: boolean; gainOrLoss: number }>;
   createdBy: mongoose.Types.ObjectId;
   createdAt: Date;
   updatedAt: Date;
@@ -26,6 +31,18 @@ const CurrencyAdjustmentSchema: Schema<ICurrencyAdjustment> = new Schema(
     gainOrLoss: { type: Number, default: 0 },
     notes: { type: String, required: true, maxlength: 500 },
     journalEntryId: { type: Schema.Types.ObjectId, ref: "JournalEntry" },
+    journalEntryIds: [{ type: Schema.Types.ObjectId, ref: "JournalEntry" }],
+    asOf: { type: Date },
+    balances: [
+      {
+        _id: false,
+        glAccountId: { type: Schema.Types.ObjectId, ref: "Account", required: true },
+        units: { type: Number, required: true },
+        unitsCorrection: { type: Number, default: 0 },
+        stated: { type: Boolean, default: false },
+        gainOrLoss: { type: Number, default: 0 },
+      },
+    ],
     createdBy: { type: Schema.Types.ObjectId, ref: "User", required: true },
   },
   { timestamps: true },

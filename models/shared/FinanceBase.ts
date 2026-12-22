@@ -9,6 +9,8 @@ export const JournalLineSchema = new Schema({
   label: String, // e.g., "Payment for SO001"
   debit: { type: Number, default: 0 },
   credit: { type: Number, default: 0 },
+  currencyId: { type: String }, // set with amountCurrency when the line moved foreign money
+  amountCurrency: { type: Number }, // foreign units, debit-positive (lib/accounting/fxRevaluation.ts)
   maturityDate: { type: Date }, // Due date for receivable/payable aging
   sourceDocument: { type: String },
   sourceId: { type: Schema.Types.ObjectId },

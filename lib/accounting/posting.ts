@@ -790,6 +790,7 @@ export async function reverseJournal(
       label: opts.chatterEntry ? `Reversal of [${orig!.header.name}]: ${obj.label || ""}` : `Reverse: ${obj.label ?? ""}`,
       debit: obj.credit || 0,
       credit: obj.debit || 0,
+      ...(obj.amountCurrency ? { amountCurrency: -obj.amountCurrency } : {}),
     };
   });
   const reversal = await createPostedJournalEntry({

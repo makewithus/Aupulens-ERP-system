@@ -45,6 +45,13 @@ export default function CurrencyAdjustmentsPage() {
   const [exchangeRate, setExchangeRate] = useState("");
   const [notes, setNotes] = useState("");
   const [saving, setSaving] = useState(false);
+  // Accounts the server can't value without the bank statement's own-currency balance.
+  const [balanceAccounts, setBalanceAccounts] = useState<{ glAccountId: string; name: string }[]>([]);
+  const [foreignBalances, setForeignBalances] = useState<Record<string, string>>({});
+  useEffect(() => {
+    setBalanceAccounts([]);
+    setForeignBalances({});
+  }, [currency, dateOfAdjustment, modalOpen]);
 
   const fetchAdjustments = async (f: string, from = "", to = "") => {
     setLoading(true);
@@ -87,9 +94,10 @@ export default function CurrencyAdjustmentsPage() {
       const res = await cachedFetch("/api/finance/accounting/currency-adjustments", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ currency, dateOfAdjustment, exchangeRate: Number(exchangeRate), notes }),
+        body: JSON.stringify({ currency, dateOfAdjustment, exchangeRate: Number(exchangeRate), notes, foreignBalances }),
       });
       const data = await res.json();
+      if (data.code === "FOREIGN_BALANCE_REQUIRED") setBalanceAccounts(data.accounts);
       if (!res.ok || !data.success) throw new Error(data.message || "Failed to save adjustment");
       toast.success("Currency adjustment recorded");
       setModalOpen(false);
@@ -239,6 +247,21 @@ export default function CurrencyAdjustmentsPage() {
                 <span className="text-sm text-muted-foreground shrink-0">{baseCurrency}</span>
               </div>
             </div>
+            {balanceAccounts.map((a) => (
+              <div key={a.glAccountId} className="space-y-2">
+                <label htmlFor={`fx-${a.glAccountId}`} className="text-sm font-medium text-red-500">
+                  {a.name}: {currency} balance on this date*
+                </label>
+                <input
+                  id={`fx-${a.glAccountId}`}
+                  type="number"
+                  step="0.01"
+                  value={foreignBalances[a.glAccountId] ?? ""}
+                  onChange={(e) => setForeignBalances((prev) => ({ ...prev, [a.glAccountId]: e.target.value }))}
+                  className="w-full h-9 rounded-md border border-input bg-transparent px-3 text-sm"
+                />
+              </div>
+            ))}
             <div className="space-y-2">
               <label className="text-sm font-medium text-red-500">Notes*</label>
               <Textarea value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Max. 500 characters" maxLength={500} />

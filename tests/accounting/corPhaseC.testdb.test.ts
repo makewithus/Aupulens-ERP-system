@@ -171,7 +171,7 @@ describe("§61.14 Phase C (#6 Foreign currency)", () => {
       voucherType: VOUCHER_TYPE.JOURNAL,
       header: { date: new Date("2026-10-01T00:00:00Z"), journalType: "bank", ref: "USD-DEP" },
       lineIds: [
-        { accountId: bankAcc._id, label: "USD 100 @ 84", debit: 8400, credit: 0 },
+        { accountId: bankAcc._id, label: "USD 100 @ 84", debit: 8400, credit: 0, currencyId: "USD", amountCurrency: 100 },
         { accountId: eqAcc._id, label: "Capital", debit: 0, credit: 8400 },
       ],
     });
