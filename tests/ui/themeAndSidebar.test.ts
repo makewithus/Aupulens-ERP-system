@@ -52,7 +52,7 @@ describe("ui-kit a3872e16 theme modes and 14-item Finance sidebar", () => {
   });
 
   it("keeps dark-mode tertiary and accent tokens at WCAG AA >= 4.5:1", () => {
-    const css = fs.readFileSync(path.resolve(process.cwd(), "app/globals.css"), "utf8");
+    const css = fs.readFileSync(path.resolve(process.cwd(), "app/globals.css"), "utf8").replace(/\r\n/g, "\n");
     const lum = (hex: string) => {
       const n = parseInt(hex.slice(1), 16);
       const c = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((v) => {
@@ -81,6 +81,20 @@ describe("ui-kit a3872e16 theme modes and 14-item Finance sidebar", () => {
       expect(ratio(varHex(b, "--foreground"), card)).toBeGreaterThanOrEqual(4.5);
       expect(ratio(varHex(b, "--muted-foreground"), card)).toBeGreaterThanOrEqual(4.5);
       expect(ratio(varHex(b, "--tertiary-foreground"), card)).toBeGreaterThanOrEqual(4.5);
+    }
+    // F51: text also sits on --accent fills (hover, active menu item, badges), including the picked colour theme.
+    const hue = (sel: string) => varHex(block(sel), "--brand-accent");
+    const own = (dark: string, accent: string) => {
+      const sel = `.dark[data-dark="${dark}"][data-accent="${accent}"]`;
+      return css.includes(sel) ? hue(sel) : hue(`.dark[data-accent="${accent}"]`);
+    };
+    const root = ":root {\n  --radius: 0rem;";
+    for (const [sel, dark] of [[root, ""], [".dark {", "midnight"], ['.dark[data-dark="long"] {', "long"], ['.dark[data-dark="dusk"] {', "dusk"]]) {
+      const b = block(sel);
+      const fill = varHex(b, "--accent");
+      const texts = [varHex(b, "--muted-foreground"), varHex(b, "--tertiary-foreground"),
+        ...["blue", "teal", "purple"].map((a) => (dark ? own(dark, a) : hue(`:root[data-accent="${a}"]`)))];
+      for (const text of texts) expect(ratio(text, fill), `${text} on ${fill} (${dark || "light"})`).toBeGreaterThanOrEqual(4.5);
     }
     for (const [sel, fg] of [
       [':root[data-accent="blue"]', "#f2f2f2"],

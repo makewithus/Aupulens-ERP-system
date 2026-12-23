@@ -55,14 +55,14 @@ export const financeNativeSidebarConfig: SidebarSection[] = [
   {
     title: "Insight",
     items: [
-      { title: "Reports", href: "/finance/accounting/statements/pl", icon: ChartColumn },
+      { title: "Reports", href: "/finance/accounting/statements/pl", match: "/finance/accounting/statements", icon: ChartColumn },
       { title: "Agents", href: "/inbox", icon: Bot },
     ],
   },
   {
     pinned: true,
     items: [
-      { title: "Setup", href: "/finance/accounting/setup/chart-of-accounts/general", icon: Settings },
+      { title: "Setup", href: "/finance/accounting/setup/chart-of-accounts/general", match: "/finance/accounting/setup", icon: Settings },
     ],
   },
 ];

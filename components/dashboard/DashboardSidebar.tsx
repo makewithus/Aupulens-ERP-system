@@ -12,6 +12,8 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/comp
 export interface SidebarItem {
   title: string;
   href: string;
+  /** Section this item stands for when its pages sit beside `href`, e.g. every page under "/finance/accounting/setup". */
+  match?: string;
   icon: LucideIcon;
   badge?: string | number;
   disabled?: boolean;
@@ -22,6 +24,19 @@ export interface SidebarSection {
   items: SidebarItem[];
   /** Pin this section (e.g. Setup) to the bottom of the sidebar rail. */
   pinned?: boolean;
+}
+
+/** The one item to highlight: its own page, else the item with the deepest section around this page. */
+export function activeSidebarHref(sections: SidebarSection[], pathname: string): string | undefined {
+  const items = sections.flatMap((s) => s.items);
+  if (items.some((i) => i.href === pathname)) return pathname;
+  let best: { href: string; depth: number } | undefined;
+  for (const { href, match } of items) {
+    // A module's own home ("/projects") is not the parent of every page in the module.
+    const root = match ?? (href.split("/").length > 2 ? href : undefined);
+    if (root && (pathname === root || pathname.startsWith(`${root}/`)) && root.length > (best?.depth ?? 0)) best = { href, depth: root.length };
+  }
+  return best?.href;
 }
 
 interface DashboardSidebarProps {
@@ -42,6 +57,7 @@ export function DashboardSidebar({
   onToggleCollapse,
 }: DashboardSidebarProps) {
   const pathname = usePathname();
+  const activeHref = activeSidebarHref(sections, pathname ?? "");
   const scrollContainerRef = useRef<HTMLDivElement>(null);
 
   // Restore scroll position on sections change (meaning a navigation completed and layout mounted)
@@ -82,14 +98,14 @@ export function DashboardSidebar({
         </div>
       )}
       {section.items.map((item) => {
-        const isActive = pathname === item.href;
+        const isActive = activeHref === item.href;
         const Icon = item.icon;
         const link = (
           <Link
             key={item.href}
             href={item.disabled ? "#" : item.href}
             prefetch={true}
-            aria-current={isActive ? "page" : undefined}
+            aria-current={isActive ? (pathname === item.href ? "page" : "true") : undefined}
             aria-label={isCollapsed ? item.title : undefined}
             className={cn(
               "relative group flex items-center transition-colors duration-150 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",

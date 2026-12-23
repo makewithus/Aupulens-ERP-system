@@ -276,7 +276,7 @@
   --secondary: #e8e8e8;
   --secondary-foreground: oklch(0.205 0 0);
   --muted: #e8e8e8;
-  --muted-foreground: #6b6b6b; /* AA (4.7:1) on #f2f2f2 */
+  --muted-foreground: #666666; /* AA (4.69:1) on --accent, the darkest fill it sits on */
   --accent: #e8e8e8;
   --accent-foreground: oklch(0.205 0 0);
   --destructive: oklch(0.577 0.245 27.325);
@@ -324,8 +324,8 @@
   --secondary: #757575;
   --secondary-foreground: #0a0a0a;
   --muted: #161616;
-  --muted-foreground: #858585; /* AA (4.9:1 on #161616, 5.4:1 on #0a0a0a) */
-  --tertiary-foreground: #828282; /* AA (5.14:1 on #0a0a0a, 4.66:1 on #161616) */
+  --muted-foreground: #959595; /* AA (4.99:1) on --accent, the lightest fill it sits on */
+  --tertiary-foreground: #8f8f8f; /* AA (4.62:1) on --accent */
   --accent: #272727;
   --accent-foreground: #f2f2f2;
   --destructive: #f56868;
@@ -359,7 +359,7 @@
 }
 
 /* Per-user dark modes (store/themeStore.ts → <html data-dark>). Midnight is the brand .dark above.
-   Long hours and Dusk are warmer, lower-glare surfaces for all-day use; accents stay ≥5.4:1 on both. */
+   Long hours and Dusk are warmer, lower-glare surfaces for all-day use; text stays ≥4.5:1 on --accent, the lightest fill. */
 .dark[data-dark="long"] {
   --background: #161614;
   --foreground: #deddd8;
@@ -368,8 +368,8 @@
   --popover: #1f1f1c;
   --popover-foreground: #deddd8;
   --muted: #1f1f1c;
-  --muted-foreground: #9a9890;
-  --tertiary-foreground: #898780; /* AA (5.04:1 on #161614, 4.60:1 on #1f1f1c) */
+  --muted-foreground: #a09e96;
+  --tertiary-foreground: #989690; /* AA (4.54:1) on --accent */
   --accent: #2f2f2b;
   --accent-foreground: #deddd8;
   --border: #2f2f2b;
@@ -388,8 +388,8 @@
   --popover: #2a2a27;
   --popover-foreground: #e3e2dd;
   --muted: #2a2a27;
-  --muted-foreground: #a3a199;
-  --tertiary-foreground: #94928b; /* AA (5.18:1 on #21211f, 4.62:1 on #2a2a27) */
+  --muted-foreground: #aba9a1;
+  --tertiary-foreground: #a6a49c; /* AA (4.58:1) on --accent */
   --accent: #3a3a36;
   --accent-foreground: #e3e2dd;
   --border: #3a3a36;
@@ -418,6 +418,10 @@
 .dark[data-accent="blue"] { --brand-accent: #6cadf5; --brand-accent-foreground: #0a0a0a; }
 .dark[data-accent="teal"] { --brand-accent: #36aea4; --brand-accent-foreground: #0a0a0a; }
 .dark[data-accent="purple"] { --brand-accent: #a77dff; --brand-accent-foreground: #0a0a0a; }
+/* The same hues, lifted to hold 4.5:1 on the lighter --accent fills. */
+.dark[data-dark="long"][data-accent="purple"] { --brand-accent: #ab84ff; }
+.dark[data-dark="dusk"][data-accent="teal"] { --brand-accent: #3ab8ad; }
+.dark[data-dark="dusk"][data-accent="purple"] { --brand-accent: #b794ff; }
 :root:is([data-accent="blue"], [data-accent="teal"], [data-accent="purple"]) {
   --primary: var(--brand-accent);
   --primary-foreground: var(--brand-accent-foreground);
