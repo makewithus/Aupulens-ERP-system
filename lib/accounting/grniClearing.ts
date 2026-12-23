@@ -15,9 +15,82 @@ import StockLedgerMove from "@/models/inventory/StockLedgerMove";
 import { DOCUMENT_STATUS, VOUCHER_TYPE } from "@/lib/constants/statuses";
 import { findRoleAccount, getRoleAccount } from "@/lib/accounting/accountRoles";
 import { documentFxRate } from "@/lib/accounting/fxRate";
-import { createPostedJournalEntry, type PostingTx } from "@/lib/accounting/posting";
+import { createPostedJournalEntry, reverseJournal, type PostingTx } from "@/lib/accounting/posting";
 
 const minor = (n: unknown) => Math.round((Number(n) || 0) * 100);
+
+const GRNI_CLEAR_PREFIX = "GRNI-CLEAR/";
+
+/**
+ * The bills whose own journal still stands. A bill stays "posted" after its journal is reversed, so its state is not
+ * enough. Older AP-agent bills carry no journal id: those are matched by bill number and vendor.
+ */
+async function billsWithLiveJournal<B extends { name: string; partnerId: unknown }>(tenantId: string, bills: B[], session: ClientSession | null): Promise<B[]> {
+  if (!bills.length) return bills;
+  const journalOf = (b: any) => b.journalId ?? b.journalEntryId;
+  const reversed = await JournalEntry.find(
+    {
+      tenantId,
+      isReversed: true,
+      $or: [{ _id: { $in: bills.map(journalOf).filter(Boolean) } }, { origin: "purchase", "header.ref": { $in: bills.filter((b) => !journalOf(b)).map((b) => b.name) } }],
+    },
+    "header.ref lineIds.partnerId",
+    { session },
+  ).lean<any[]>();
+  return bills.filter((b) => !reversed.some((j) => journalOf(b)
+    ? String(j._id) === String(journalOf(b))
+    : j.header?.ref === b.name && j.lineIds.some((l: any) => String(l.partnerId) === String(b.partnerId))));
+}
+
+/**
+ * Called by `reverseJournal`: a reversed vendor bill no longer covers the goods it was cleared against, so its
+ * `GRNI-CLEAR` journals are reversed too and the receipt is open for the corrected bill.
+ */
+export async function reverseGrniClearsOfBill(
+  tenantId: string,
+  billJournal: { _id: unknown; header?: { ref?: string }; lineIds?: any[] },
+  opts: { date: Date; ref: string; createdBy?: string },
+  tx: PostingTx | null,
+) {
+  const session = tx?.session ?? null;
+  const partnerIds = (billJournal.lineIds ?? []).map((l) => l.partnerId).filter(Boolean);
+  const bills = await Invoice.find(
+    {
+      tenantId,
+      moveType: "in_invoice",
+      $or: [
+        { journalId: billJournal._id },
+        { journalEntryId: billJournal._id },
+        { journalId: null, journalEntryId: null, name: billJournal.header?.ref, partnerId: { $in: partnerIds } },
+      ],
+    },
+    "poReference purchaseOrderId",
+    { session },
+  ).lean<any[]>();
+  for (const bill of bills) {
+    // Same lock as the receipt takes, so a receipt being validated now either sees this reversal or waits for it.
+    if (bill.poReference || bill.purchaseOrderId) {
+      await PurchaseOrder.updateOne(
+        { tenantId, ...(bill.poReference ? { name: bill.poReference } : { _id: bill.purchaseOrderId }) },
+        { $set: { updatedAt: new Date() } },
+        { session },
+      );
+    }
+    const clears = await JournalEntry.find(
+      {
+        tenantId,
+        status: DOCUMENT_STATUS.POSTED,
+        isReversed: { $ne: true },
+        reversedEntryId: null,
+        "header.ref": { $regex: `^${GRNI_CLEAR_PREFIX}` },
+        "lineIds.sourceId": bill._id,
+      },
+      "_id",
+      { session },
+    ).lean<any[]>();
+    for (const clear of clears) await reverseJournal(tenantId, clear._id, opts, tx);
+  }
+}
 
 /** Sets `grniClearedMinor` / `grniClearedQty` on each bill line and returns the GRNI account when anything is cleared. */
 export async function allocateGrniToBill(
@@ -115,11 +188,11 @@ export async function allocateGrniToBill(
     "invoiceLines.grniClearedMinor": { $gt: 0 },
   };
   if (bill._id) billedFilter._id = { $ne: bill._id };
-  const billed = await Invoice.find(
+  const billed = await billsWithLiveJournal(tenantId, await Invoice.find(
     billedFilter,
-    "invoiceLines.productId invoiceLines.quantity invoiceLines.grniClearedMinor invoiceLines.grniClearedQty",
+    "name partnerId journalId journalEntryId invoiceLines.productId invoiceLines.quantity invoiceLines.grniClearedMinor invoiceLines.grniClearedQty",
     { session },
-  ).lean<any[]>();
+  ).lean<any[]>(), session);
   for (const line of billed.flatMap((b) => b.invoiceLines)) {
     if (line.grniClearedMinor > 0) add(line.productId, -(line.grniClearedQty ?? line.quantity), -line.grniClearedMinor);
   }
@@ -142,6 +215,7 @@ export async function allocateGrniToBill(
  * §61.14 Batch 3B: when goods arrive AFTER a vendor bill for the same PO already posted Dr Expense / Cr AP,
  * clear the receipt's GRNI credit against that bill's expense account (origin "purchase") and stamp
  * `grniClearedMinor`/`grniClearedQty` on the bill line so neither bill nor receipt double-counts cost.
+ * Posts one journal per bill, so reversing a bill reverses only its own clearing (`reverseGrniClearsOfBill`).
  */
 export async function clearPreBilledPoOnReceipt(input: {
   tenantId: string;
@@ -152,7 +226,7 @@ export async function clearPreBilledPoOnReceipt(input: {
   occurredAt: Date;
   createdBy?: string;
   tx: PostingTx | null;
-}): Promise<{ clearedMinor: number; journalEntryId?: unknown }> {
+}): Promise<{ clearedMinor: number; journalEntryIds?: unknown[] }> {
   const poReference = String(input.poReference ?? "").trim();
   if (!poReference && !input.poId) return { clearedMinor: 0 };
   const session = input.tx?.session ?? null;
@@ -179,14 +253,14 @@ export async function clearPreBilledPoOnReceipt(input: {
   const poOr: Array<Record<string, unknown>> = [];
   if (poReference) poOr.push({ poReference });
   if (input.poId) poOr.push({ purchaseOrderId: input.poId });
-  const bills = await Invoice.find({
+  const bills = await billsWithLiveJournal(input.tenantId, await Invoice.find({
     tenantId: input.tenantId,
     moveType: "in_invoice",
     state: { $in: [DOCUMENT_STATUS.POSTED, DOCUMENT_STATUS.CLOSED] },
     $or: poOr,
   })
     .sort({ invoiceDate: 1, _id: 1 })
-    .session(session);
+    .session(session), session);
   if (!bills.length) return { clearedMinor: 0 };
 
   const openByProduct = new Map<string, { qty: number; valueMinor: number }>();
@@ -199,8 +273,9 @@ export async function clearPreBilledPoOnReceipt(input: {
   if (!openByProduct.size) return { clearedMinor: 0 };
 
   let defaultExpenseId: unknown;
-  const creditLines: Array<{ accountId: unknown; debit: number; credit: number; label: string; sourceDocument: string; sourceId: unknown }> = [];
   let totalClearedMinor = 0;
+  const journalEntryIds: unknown[] = [];
+  const ref = `${GRNI_CLEAR_PREFIX}${poReference || String(input.poId)}`;
 
   for (const bill of bills) {
     if (grniLeftMinor <= 0) break;
@@ -215,7 +290,8 @@ export async function clearPreBilledPoOnReceipt(input: {
     const rawInputTax = bill.gstInputEligible ? Number(bill.amountTax) || 0 : 0;
     const expenseTotalMinor = Math.round(Math.max(0, rawTotal - rawInputTax) * fxRate * 100);
     let allocated = 0;
-    let billChanged = false;
+    let billClearedMinor = 0;
+    const creditLines: Array<{ accountId: unknown; debit: number; credit: number; label: string; sourceDocument: string; sourceId: unknown }> = [];
 
     for (let i = 0; i < (bill.invoiceLines ?? []).length; i++) {
       const line: any = bill.invoiceLines[i];
@@ -229,8 +305,9 @@ export async function clearPreBilledPoOnReceipt(input: {
       const rec = prodKey ? openByProduct.get(prodKey) : undefined;
       if (!rec || rec.qty <= 0 || rec.valueMinor <= 0 || grniLeftMinor <= 0) continue;
 
-      const prevQty = Number(line.grniClearedQty) || 0;
       const prevMinor = Math.round(Number(line.grniClearedMinor) || 0);
+      // Unset on bills from the v2 purchase flow: the whole line was cleared.
+      const prevQty = Number(line.grniClearedQty ?? (prevMinor > 0 ? line.quantity : 0)) || 0;
       const remQty = (Number(line.quantity) || 0) - prevQty;
       const remBillMinor = lineNetMinor - prevMinor;
       if (remQty <= 0 || remBillMinor <= 0) continue;
@@ -251,8 +328,7 @@ export async function clearPreBilledPoOnReceipt(input: {
       rec.qty -= qtyToClear;
       rec.valueMinor -= recValForQty;
       grniLeftMinor -= clearMinor;
-      totalClearedMinor += clearMinor;
-      billChanged = true;
+      billClearedMinor += clearMinor;
 
       creditLines.push({
         accountId: creditAcctId,
@@ -264,43 +340,35 @@ export async function clearPreBilledPoOnReceipt(input: {
       });
     }
 
-    if (billChanged) {
-      bill.markModified("invoiceLines");
-      await bill.save({ session: session ?? undefined });
-    }
+    if (!creditLines.length) continue;
+    bill.markModified("invoiceLines");
+    await bill.save({ session: session ?? undefined });
+    totalClearedMinor += billClearedMinor;
+    const amount = billClearedMinor / 100;
+    const je = await createPostedJournalEntry(
+      {
+        tenantId: input.tenantId,
+        origin: "purchase",
+        voucherType: VOUCHER_TYPE.PURCHASE,
+        header: { date: input.occurredAt, journalType: "purchase", ref },
+        lineIds: [
+          {
+            accountId: grni._id,
+            debit: amount,
+            credit: 0,
+            label: `GRNI cleared by pre-billed PO ${poReference || String(input.poId)}`,
+            sourceDocument: bill.name,
+            sourceId: bill._id,
+          },
+          ...creditLines,
+        ],
+        totals: { amountUntaxed: amount, amountTax: 0, amountTotal: amount },
+        createdBy: input.createdBy,
+      },
+      input.tx,
+    );
+    journalEntryIds.push(je._id);
   }
 
-  if (totalClearedMinor <= 0 || !creditLines.length) return { clearedMinor: 0 };
-
-  const ref = `GRNI-CLEAR/${poReference || String(input.poId)}`;
-  const je = await createPostedJournalEntry(
-    {
-      tenantId: input.tenantId,
-      origin: "purchase",
-      voucherType: VOUCHER_TYPE.PURCHASE,
-      header: {
-        date: input.occurredAt,
-        journalType: "purchase",
-        ref,
-      },
-      lineIds: [
-        {
-          accountId: grni._id,
-          debit: totalClearedMinor / 100,
-          credit: 0,
-          label: `GRNI cleared by pre-billed PO ${poReference || String(input.poId)}`,
-          sourceDocument: ref,
-        },
-        ...creditLines,
-      ],
-      totals: {
-        amountUntaxed: totalClearedMinor / 100,
-        amountTax: 0,
-        amountTotal: totalClearedMinor / 100,
-      },
-      createdBy: input.createdBy,
-    },
-    input.tx,
-  );
-  return { clearedMinor: totalClearedMinor, journalEntryId: je._id };
+  return { clearedMinor: totalClearedMinor, journalEntryIds };
 }

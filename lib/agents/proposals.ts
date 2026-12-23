@@ -323,7 +323,7 @@ async function execute(p: IAiActionProposal, actor: KernelActor, tx?: KernelTx, 
             ptx?.session ? { session: ptx.session } : {},
           );
           const inv = billDoc[0];
-          await createPostedJournalEntry(
+          const billJe = await createPostedJournalEntry(
             {
               tenantId: p.tenantId,
               voucherType: "purchase",
@@ -345,6 +345,7 @@ async function execute(p: IAiActionProposal, actor: KernelActor, tx?: KernelTx, 
             ptx,
             { isAgent: true },
           );
+          await Invoice.updateOne({ _id: inv._id, tenantId: p.tenantId }, { $set: { journalId: billJe._id } }, { session: ptx?.session ?? undefined });
           const amountMinor = Math.round(Number(bData.amountTotal ?? 0) * 100) || undefined;
           const auditRow = await appendAudit({
             tenantId: p.tenantId,

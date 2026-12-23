@@ -536,6 +536,7 @@ export async function processIncomingBill(tenantId: string, input: IncomingBillI
         postingTx,
         { isAgent: true },
       );
+      await Invoice.updateOne({ _id: inv._id, tenantId }, { $set: { journalId: je._id } }, { session: postingTx?.session ?? undefined });
       const audit = await appendAudit({
         tenantId,
         objectType: "finance.journal",

@@ -9,6 +9,7 @@ import { assertFiscalYearsOpen } from "@/lib/accounting/fiscalYearLock";
 import {
   DOCUMENT_STATUS,
   VOUCHER_STATUS,
+  VOUCHER_TYPE,
   VOUCHER_TYPE_PREFIX,
   type VoucherStatus,
   type VoucherType,
@@ -819,6 +820,11 @@ export async function reverseJournal(
   const marked = await JournalEntry.updateOne({ _id: orig._id, tenantId, isReversed: { $ne: true } }, updateOp, { session });
   if (marked && typeof marked.modifiedCount === "number" && marked.modifiedCount !== 1) {
     throw new Error(`Journal ${orig.header.name} was reversed concurrently.`);
+  }
+  // Imported here because grniClearing posts through this module.
+  if (orig.voucherType === VOUCHER_TYPE.PURCHASE && journalOrigin(orig) === "purchase" && !orig.reversedEntryId) {
+    const { reverseGrniClearsOfBill } = await import("@/lib/accounting/grniClearing");
+    await reverseGrniClearsOfBill(tenantId, orig as any, { date: opts.date, ref: opts.ref, createdBy: opts.createdBy }, tx);
   }
   return reversal;
 }
