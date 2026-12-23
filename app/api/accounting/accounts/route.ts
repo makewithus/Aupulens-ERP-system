@@ -4,8 +4,7 @@ import { auth } from "@/auth";
 import connectDB from "@/lib/db";
 import Account from "@/models/finance/Account";
 import AccountType from "@/models/finance/AccountType";
-import AccountingSettings from "@/models/finance/AccountingSettings";
-import BankAccount from "@/models/finance/BankAccount";
+import { bankPickerFilter, pickDefaultBankAccountId } from "@/lib/accounting/bankAccounts";
 import { ownTenantIds } from "@/lib/tenant/foreignCustomer";
 import { accountErrorResponse, assertCodeInRange, assertCodeUniqueAcrossFields, assertParentValid } from "@/lib/accounting/accountLifecycle";
 import { getAccountClass, isAccountClassId, type AccountClassId } from "@/lib/accounting/classes/registry";
@@ -15,15 +14,6 @@ import { inferAccountClass } from "@/lib/accounting/classes/inferFromLegacy";
 // manufacturing) and add accounts inline (inventory too, from the delivery/receipt customer popup).
 const ROLES = ["finance", "sales", "inventory", "manufacturing", "admin", "master-admin"];
 const forbidden = () => NextResponse.json({ error: "Forbidden" }, { status: 403 });
-
-// Account-type names (new Chart-of-Accounts-feature catalog) that represent
-// a bank/cash ledger — used to filter "Deposit To" / bank-account pickers
-// across Payments and Journal Entries so they don't list every ledger account.
-const BANK_CASH_TYPE_NAMES = ["Bank", "Cash"];
-// Equivalent value on the older `account_type` string field (pre-dates the
-// AccountType catalog; this schema has no separate "asset_bank" value —
-// "asset_cash" is the bucket both cash and bank ledgers use).
-const BANK_CASH_ACCOUNT_TYPE = "asset_cash";
 
 const GROUP_MAPPING: Record<string, string> = {
   asset_receivable: "asset",
@@ -69,25 +59,7 @@ export async function GET(request: NextRequest) {
       ];
     }
     if (type === "bank") {
-      const bankCashTypeIds = await AccountType.find(
-        { tenantId, name: { $in: BANK_CASH_TYPE_NAMES } },
-        "_id"
-      ).lean();
-      query.$or = [
-        { accountClass: { $in: ["bank", "cash"] } },
-        { account_type: BANK_CASH_ACCOUNT_TYPE },
-        ...(bankCashTypeIds.length ? [{ accountType: { $in: bankCashTypeIds.map((t) => t._id) } }] : []),
-      ];
-      // Exclude boilerplate rows auto-created by the two Chart-of-Accounts
-      // seeders for every tenant — the legacy seeder's "Bank Current
-      // Account"/"Main Cash" (flagged isSystemSeeded) and the newer
-      // catalog's "Undeposited Funds"/"Petty Cash" (already flagged
-      // isLocked: true, same seeder-owned semantics reused here) — so they
-      // don't leak into "Deposit To" pickers for tenants that never added a
-      // real bank account. A tenant's own accounts (via the Banking page or
-      // the inline "add account" pickers) never carry either flag.
-      query.isSystemSeeded = { $ne: true };
-      query.isLocked = { $ne: true };
+      Object.assign(query, await bankPickerFilter(tenantId));
     }
 
     // ACC-03: no re-seed on GET; the chart is seeded once at workspace creation.
@@ -102,31 +74,9 @@ export async function GET(request: NextRequest) {
       accountCode: a.accountCode || a.code,
     }));
 
-    let defaultBankAccountId: string | null = null;
-    if (type === "bank" && accounts.length > 0) {
-      const idSet = new Set(accounts.map((a: any) => String(a._id)));
-      const settings = typeof AccountingSettings?.findOne === "function"
-        ? await AccountingSettings.findOne({ tenantId }).select("journals.defaultBankAccountId").lean<{ journals?: { defaultBankAccountId?: unknown } } | null>().catch(() => null)
-        : null;
-      const configured = settings?.journals?.defaultBankAccountId ? String(settings.journals.defaultBankAccountId) : "";
-      if (configured && idSet.has(configured)) {
-        defaultBankAccountId = configured;
-      } else {
-        const primary = typeof BankAccount?.findOne === "function"
-          ? await BankAccount.findOne({ tenantId, isPrimary: true, glAccountId: { $ne: null } }).select("glAccountId").lean<{ glAccountId?: unknown } | null>().catch(() => null)
-          : null;
-        const primaryId = primary?.glAccountId ? String(primary.glAccountId) : "";
-        if (primaryId && idSet.has(primaryId)) defaultBankAccountId = primaryId;
-        else {
-          const firstBank = accounts.find((a: any) => a.accountClass === "bank");
-          defaultBankAccountId = firstBank ? String(firstBank._id) : String(accounts[0]._id);
-        }
-      }
-    }
-
     return NextResponse.json({
       items: accounts,
-      ...(type === "bank" ? { defaultBankAccountId } : {}),
+      ...(type === "bank" ? { defaultBankAccountId: await pickDefaultBankAccountId(tenantId, accounts) } : {}),
     });
   } catch (error) {
     console.error("Error fetching accounts:", error);

@@ -197,11 +197,11 @@ export default function PayrollPage() {
         .then((d) => {
           if (d?.report?.steps?.kernelEnabled) {
             setKernelHrEnabled(true);
-            fetch("/api/finance/accounts?type=bank")
+            fetch("/api/v2/hr/bank-accounts")
               .then((br) => (br.ok ? br.json() : null))
               .then((bd) => {
-                const items = bd?.accounts || bd?.items || (Array.isArray(bd) ? bd : []);
-                setBankAccounts(items);
+                setBankAccounts(bd?.items || []);
+                setPayoutBankId((cur) => cur || bd?.defaultBankAccountId || "");
               })
               .catch(() => undefined);
           }
@@ -212,12 +212,7 @@ export default function PayrollPage() {
 
   const handleOpenCreate = () => {
     const now = new Date();
-    setCreateForm({
-      month: now.getMonth() + 1,
-      year: now.getFullYear(),
-      startDate: new Date(now.getFullYear(), now.getMonth(), 1).toISOString().split("T")[0],
-      endDate: new Date(now.getFullYear(), now.getMonth() + 1, 0).toISOString().split("T")[0],
-    });
+    setCreateForm({ month: now.getMonth() + 1, year: now.getFullYear() });
     setIsCreateOpen(true);
   };
 
@@ -228,12 +223,7 @@ export default function PayrollPage() {
     const now = new Date();
     const month = Number(d.month) >= 1 && Number(d.month) <= 12 ? Number(d.month) : now.getMonth() + 1;
     const year = Number(d.year) || now.getFullYear();
-    setCreateForm({
-      month,
-      year,
-      startDate: d.startDate || new Date(year, month - 1, 1).toISOString().split("T")[0],
-      endDate: d.endDate || new Date(year, month, 0).toISOString().split("T")[0],
-    });
+    setCreateForm({ month, year });
     setIsCreateOpen(true);
   });
 
@@ -254,12 +244,7 @@ export default function PayrollPage() {
               payrollCode: `PR-${year}-${String(month).padStart(2, "0")}-${Date.now().toString(36).toUpperCase()}`,
               kernelMode: true,
               assumePresent: Boolean(createForm.assumePresent),
-              payrollPeriod: {
-                month,
-                year,
-                startDate: createForm.startDate || new Date(Date.UTC(year, month - 1, 1)).toISOString(),
-                endDate: createForm.endDate || new Date(Date.UTC(year, month, 0, 23, 59, 59, 999)).toISOString(),
-              },
+              payrollPeriod: { month, year },
               ...(createForm.departmentId ? { departmentId: createForm.departmentId } : {}),
             }),
           })
@@ -307,8 +292,10 @@ export default function PayrollPage() {
         toast.error("No further action available");
         return;
       }
-      if (step.action === "mark_paid" && !payoutBankId && bankAccounts.length > 0) {
-        toast.error("Select the bank account used for payroll payout.");
+      if (step.action === "mark_paid" && !payoutBankId) {
+        toast.error(bankAccounts.length > 0
+          ? "Select the bank account used for payroll payout."
+          : "Add a bank account in Finance > Banking before marking payroll paid.");
         return;
       }
       const confirmMsg =
@@ -326,7 +313,7 @@ export default function PayrollPage() {
             headers: { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() },
             body: JSON.stringify(
               step.action === "mark_paid"
-                ? { payload: { ...(payoutBankId ? { bankAccountId: payoutBankId } : {}), disbursementRef: payoutRef.trim() } }
+                ? { payload: { bankAccountId: payoutBankId, disbursementRef: payoutRef.trim() } }
                 : {},
             ),
           });
@@ -573,7 +560,7 @@ export default function PayrollPage() {
       <ModularModal open={isCreateOpen} onOpenChange={setIsCreateOpen} title="New Payroll Run">
         <div className="space-y-4 p-1">
           <p className="text-sm text-muted-foreground">
-            Create a payroll run for a specific month. All active employees will be included.
+            Create a payroll run for a full calendar month. All active employees will be included.
           </p>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
@@ -589,14 +576,6 @@ export default function PayrollPage() {
             <div>
               <label htmlFor="payroll-create-year" className="text-xs font-semibold text-muted-foreground">Year *</label>
               <Input id="payroll-create-year" name="year" type="number" value={createForm.year || ""} onChange={(e) => setCreateForm({ ...createForm, year: +e.target.value })} />
-            </div>
-            <div>
-              <label htmlFor="payroll-create-start" className="text-xs font-semibold text-muted-foreground">Period Start</label>
-              <Input id="payroll-create-start" name="startDate" type="date" value={createForm.startDate || ""} onChange={(e) => setCreateForm({ ...createForm, startDate: e.target.value })} />
-            </div>
-            <div>
-              <label htmlFor="payroll-create-end" className="text-xs font-semibold text-muted-foreground">Period End</label>
-              <Input id="payroll-create-end" name="endDate" type="date" value={createForm.endDate || ""} onChange={(e) => setCreateForm({ ...createForm, endDate: e.target.value })} />
             </div>
           </div>
           {kernelHrEnabled && (

@@ -44,10 +44,12 @@ import { winCrmOpportunityEffects } from "@/lib/crm/crmKernel";
 import Payroll from "@/models/hr/Payroll";
 import {
   computePayrollRunEffects,
+  assertNoActivePayrollRun,
   finalisePayrollRunEffects,
   isKernelHrEnabled,
   lockInputsPayrollEffects,
   markPayrollPaidEffects,
+  payrollMonthPeriod,
 } from "@/lib/hr/payrollEngine";
 import {
   beforeCreateInventoryTransfer,
@@ -56,6 +58,7 @@ import {
   reserveTransferEffects,
   validateTransferEffects,
 } from "@/lib/inventory/transferEngine";
+import { HR_PAYROLL_ROLES, PAYROLL_PAYOUT_ROLES } from "./types";
 import {
   DOCUMENT_STATUS,
   DOCUMENT_STATUS_VALUES,
@@ -833,6 +836,7 @@ export function registerCoreDocTypes(): void {
     statusField: "status",
     initialState: PAYROLL_STATUS.DRAFT,
     states: PAYROLL_ALL_STATUS_VALUES,
+    roles: HR_PAYROLL_ROLES,
     editableFields: ["payrollCode", "payrollPeriod", "departmentId", "scope", "assumePresent", "kernelMode", "lineItems", "totals", "notes"],
     immutableStates: [
       PAYROLL_STATUS.APPROVED,
@@ -845,10 +849,19 @@ export function registerCoreDocTypes(): void {
     getDocNumber: (d) => (d.payrollCode ? String(d.payrollCode) : undefined),
     defaultPeriodCheck: { checkFiscalYear: true, getDate: (d) => d.payrollPeriod?.endDate },
     beforeCreate: async (input, ctx) => {
-      if (input.kernelMode === undefined && (await isKernelHrEnabled(ctx.tenantId, ctx.session))) {
-        return { ...input, kernelMode: true };
-      }
-      return input;
+      const next: Record<string, unknown> = { ...input, payrollPeriod: payrollMonthPeriod(input.payrollPeriod) };
+      if (next.kernelMode === undefined && (await isKernelHrEnabled(ctx.tenantId, ctx.session))) next.kernelMode = true;
+      await assertNoActivePayrollRun(ctx.tenantId, next, ctx.session);
+      return next;
+    },
+    beforePatch: async (patch, existing, ctx) => {
+      if (!("payrollPeriod" in patch) && !("departmentId" in patch)) return patch;
+      const next = {
+        ...patch,
+        ...("payrollPeriod" in patch ? { payrollPeriod: payrollMonthPeriod({ ...existing.payrollPeriod, ...(patch.payrollPeriod as object) }) } : {}),
+      };
+      await assertNoActivePayrollRun(ctx.tenantId, { ...existing, ...next }, ctx.session);
+      return next;
     },
     transitions: {
       lock_attendance: {
@@ -917,6 +930,7 @@ export function registerCoreDocTypes(): void {
         label: "Finalise & Post Payroll Journal",
         from: [PAYROLL_KERNEL_STATE.APPROVED],
         to: PAYROLL_KERNEL_STATE.FINALISED,
+        roles: PAYROLL_PAYOUT_ROLES,
         periodCheck: { module: "accountant", checkFiscalYear: true, getDate: (d) => d.payrollPeriod?.endDate },
         effects: async (ctx) => finalisePayrollRunEffects(ctx),
         outboxEvent: {
@@ -936,6 +950,7 @@ export function registerCoreDocTypes(): void {
         label: "Mark Paid (Bank Confirmation)",
         from: [PAYROLL_KERNEL_STATE.FINALISED],
         to: PAYROLL_KERNEL_STATE.PAID,
+        roles: PAYROLL_PAYOUT_ROLES,
         checkpoint: "always",
         effects: async (ctx) => markPayrollPaidEffects(ctx),
         outboxEvent: {
@@ -951,12 +966,19 @@ export function registerCoreDocTypes(): void {
         },
       },
       reject: { name: "reject", label: "Reject", from: [PAYROLL_STATUS.REVIEWED, PAYROLL_KERNEL_STATE.COMPUTED], to: PAYROLL_STATUS.REJECTED, requireReason: true },
-      reopen: { name: "reopen", label: "Reopen", from: [PAYROLL_STATUS.REJECTED], to: PAYROLL_STATUS.DRAFT },
+      reopen: {
+        name: "reopen",
+        label: "Reopen",
+        from: [PAYROLL_STATUS.REJECTED],
+        to: PAYROLL_STATUS.DRAFT,
+        guard: (ctx) => assertNoActivePayrollRun(ctx.tenantId, ctx.doc, ctx.session),
+      },
       disburse: {
         name: "disburse",
         label: "Disburse",
         from: [PAYROLL_STATUS.APPROVED],
         to: PAYROLL_STATUS.DISBURSED,
+        roles: PAYROLL_PAYOUT_ROLES,
         checkpoint: "always",
         effects: async (ctx) => {
           if (ctx.doc.kernelMode || (await isKernelHrEnabled(ctx.tenantId, ctx.session))) {
@@ -970,6 +992,7 @@ export function registerCoreDocTypes(): void {
         label: "Post to GL",
         from: [PAYROLL_STATUS.DISBURSED],
         to: PAYROLL_STATUS.POSTED_TO_GL,
+        roles: PAYROLL_PAYOUT_ROLES,
         effects: async (ctx) => {
           if (ctx.doc.kernelMode || (await isKernelHrEnabled(ctx.tenantId, ctx.session))) {
             throw new KernelError("INVALID_TRANSITION", "Use finalise then mark_paid on kernel payroll runs.", { subCode: "KERNEL_MODE_REQUIRED" });

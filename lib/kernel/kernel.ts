@@ -85,15 +85,24 @@ function parseObjectId(docId: string): mongoose.Types.ObjectId {
   return new mongoose.Types.ObjectId(docId);
 }
 
-function assertRoleAllowed(tDef: TransitionDef, actor: KernelActor): void {
-  if (actor.kind === "system" || !tDef.roles || tDef.roles.length === 0) return;
-  if (!actor.role || !tDef.roles.includes(actor.role)) {
+function assertRole(roles: readonly string[] | undefined, action: string, actor: KernelActor): void {
+  if (actor.kind === "system" || !roles || roles.length === 0) return;
+  if (!actor.role || !roles.includes(actor.role)) {
     throw new KernelError(
       "FORBIDDEN",
-      `Role "${actor.role ?? "none"}" is not permitted to perform "${tDef.name}".`,
-      { action: tDef.name, allowedRoles: tDef.roles },
+      `Role "${actor.role ?? "none"}" is not permitted to perform "${action}".`,
+      { action, allowedRoles: roles },
     );
   }
+}
+
+function assertRoleAllowed(def: DocTypeDef, tDef: TransitionDef, actor: KernelActor): void {
+  assertRole(tDef.roles ?? def.roles, tDef.name, actor);
+}
+
+/** Document-level access (`DocTypeDef.roles`): list, read, timeline, create and edit. */
+export function assertDocTypeAccess(docType: string, actor: KernelActor): void {
+  assertRole(getDocType(docType).roles, `access ${docType}`, actor);
 }
 
 async function runPeriodCheck(
@@ -179,6 +188,7 @@ export async function createDocument(input: CreateDocumentInput) {
   if (!tenantId) throw new KernelError("VALIDATION_ERROR", "tenantId is required.");
 
   const def = getDocType(docType);
+  assertDocTypeAccess(docType, actor);
   await ensureKernelReady();
 
   const prepared = def.beforeCreate
@@ -274,6 +284,7 @@ export async function patchDocument(input: PatchDocumentInput) {
   if (!tenantId) throw new KernelError("VALIDATION_ERROR", "tenantId is required.");
 
   const def = getDocType(docType);
+  assertDocTypeAccess(docType, actor);
   const oid = parseObjectId(docId);
 
   if (!patch || typeof patch !== "object" || Array.isArray(patch)) {
@@ -321,7 +332,7 @@ export async function patchDocument(input: PatchDocumentInput) {
     }
 
     const normalized = def.beforePatch
-      ? await def.beforePatch({ ...filteredPatch }, existing, { tenantId, actor })
+      ? await def.beforePatch({ ...filteredPatch }, existing, { tenantId, actor, session })
       : filteredPatch;
     for (const k of blockedStates) delete normalized[k];
 
@@ -440,7 +451,7 @@ export async function transition(input: TransitionDocumentInput) {
     }
 
     // 3. RBAC & SoD (PT-4).
-    assertRoleAllowed(tDef, actor);
+    assertRoleAllowed(def, tDef, actor);
     await checkSod(tenantId, def, tDef, existingDoc, actor, session);
 
     if (tDef.requireReason && (!reason || !reason.trim())) {
@@ -624,7 +635,7 @@ export async function availableActions(
     let blockedCode: KernelError["code"] | undefined;
 
     try {
-      assertRoleAllowed(tDef, actor);
+      assertRoleAllowed(def, tDef, actor);
       await checkSod(tenantId, def, tDef, doc, actor, null);
     } catch (err) {
       if (err instanceof KernelError) {

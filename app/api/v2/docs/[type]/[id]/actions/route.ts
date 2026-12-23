@@ -11,7 +11,7 @@ export async function GET(
 ) {
   try {
     const { type, id } = await params;
-    const ctx = await requireKernelSession();
+    const ctx = await requireKernelSession(type);
     if (ctx.error) return ctx.error;
 
     const res = await availableActions(ctx.tenantId, type, id, ctx.actor);

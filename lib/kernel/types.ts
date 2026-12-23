@@ -20,6 +20,11 @@ export const INVENTORY_TRANSFER_ROLES = [
   "master-admin",
 ];
 
+/** Payroll holds everyone's pay: only these roles see or prepare a run. */
+export const HR_PAYROLL_ROLES = ["master-admin", "admin", "hr", "finance"];
+/** Posting the payroll journal and paying it out. */
+export const PAYROLL_PAYOUT_ROLES = ["master-admin", "admin", "finance"];
+
 export interface KernelActor {
   kind: ActorKind;
   id: string;
@@ -37,6 +42,7 @@ export type KernelErrorCode =
   | "STATE_CHANGED"
   | "FORBIDDEN"
   | "SOD_VIOLATION"
+  | "CONFLICT"
   | "PERIOD_CLOSED"
   | "VALIDATION_ERROR"
   | "GUARD_FAILED";
@@ -51,6 +57,7 @@ const ERROR_STATUS: Record<KernelErrorCode, number> = {
   STATE_CHANGED: 409,
   FORBIDDEN: 403,
   SOD_VIOLATION: 403,
+  CONFLICT: 409,
   PERIOD_CLOSED: 422,
   VALIDATION_ERROR: 422,
   GUARD_FAILED: 422,
@@ -119,7 +126,7 @@ export interface TransitionDef {
   label?: string;
   from: readonly string[];
   to: string;
-  /** Empty / omitted allows any authenticated tenant user; otherwise actor.role must match (system actors excluded). */
+  /** Omitted: the document type's `roles`, else any authenticated tenant user (system actors excluded). */
   roles?: readonly string[];
   sod?: SodRule;
   requireReason?: boolean;
@@ -138,6 +145,8 @@ export interface DocTypeDef {
   statusField: string;
   initialState: string;
   states: readonly string[];
+  /** Who may list, read, create, edit and act on this type (a transition's own `roles` win). Omitted: any tenant user. */
+  roles?: readonly string[];
   editableFields: readonly string[];
   /** Extra fields to block in PATCH besides standard status/state keys. */
   stateFieldsToReject?: readonly string[];
@@ -152,7 +161,7 @@ export interface DocTypeDef {
   beforePatch?: (
     patch: Record<string, unknown>,
     existing: Record<string, any>,
-    ctx: { tenantId: string; actor: KernelActor },
+    ctx: { tenantId: string; actor: KernelActor; session: ClientSession | null },
   ) => Promise<Record<string, unknown>> | Record<string, unknown>;
   transitions: Record<string, TransitionDef>;
   /** Optional explicit map from target state -> action name for legacy PUT/PATCH {status} adapters. */

@@ -1,6 +1,7 @@
 import mongoose, { Schema, Document, Model } from "mongoose";
 import { JournalLineSchema, MonetarySummarySchema } from "../shared/FinanceBase";
 import {
+  PAYROLL_ACTIVE_STATUS_VALUES,
   PAYROLL_ALL_STATUS_VALUES,
   PAYROLL_STATUS,
   PAYROLL_STATUS_VALUES,
@@ -227,6 +228,11 @@ PayrollSchema.index({
   "payrollPeriod.year": 1,
 });
 PayrollSchema.index({ tenantId: 1, status: 1 });
+// One active run per month and department. Only kernel runs: older data may hold duplicates that would stop the index from building.
+PayrollSchema.index(
+  { tenantId: 1, "payrollPeriod.year": 1, "payrollPeriod.month": 1, departmentId: 1 },
+  { unique: true, name: "one_active_payroll_run", partialFilterExpression: { kernelMode: true, status: { $in: PAYROLL_ACTIVE_STATUS_VALUES } } },
+);
 
 const Payroll: Model<IPayroll> =
   (mongoose.models.Payroll as Model<IPayroll>) ||

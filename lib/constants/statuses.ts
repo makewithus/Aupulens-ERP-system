@@ -1133,6 +1133,10 @@ export type PayrollKernelState =
 export const PAYROLL_ALL_STATUS_VALUES = Array.from(
   new Set<string>([...PAYROLL_STATUS_VALUES, ...PAYROLL_KERNEL_STATE_VALUES]),
 );
+/** Runs that count for their month: everything but cancelled and rejected. */
+export const PAYROLL_ACTIVE_STATUS_VALUES = PAYROLL_ALL_STATUS_VALUES.filter(
+  (s) => s !== PAYROLL_STATUS.CANCELLED && s !== PAYROLL_STATUS.REJECTED,
+);
 
 export const PAYROLL_STATUS_TRANSITIONS: Record<
   PayrollStatus,

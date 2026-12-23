@@ -14,7 +14,7 @@ export async function GET(
 ) {
   try {
     const { type, id } = await params;
-    const ctx = await requireKernelSession();
+    const ctx = await requireKernelSession(type);
     if (ctx.error) return ctx.error;
 
     const def = getDocType(type);
@@ -39,7 +39,7 @@ export async function PATCH(
 ) {
   try {
     const { type, id } = await params;
-    const ctx = await requireKernelSession();
+    const ctx = await requireKernelSession(type);
     if (ctx.error) return ctx.error;
 
     const modErr = await checkDocTypeModuleEnabled(ctx.tenantId, type);

@@ -5,6 +5,7 @@ import connectDB from "@/lib/db";
 import "@/lib/dbModels";
 import { requireTenantId } from "@/lib/auth/requireTenantId";
 import { isKernelModuleEnabled, isOptionalModuleEnabled } from "@/lib/platform/featureFlags";
+import { assertDocTypeAccess } from "@/lib/kernel";
 import { KernelError, type KernelActor } from "./types";
 
 /** Returns a 403 MODULE_DISABLED response when a Stage 7 module docType's tenant flag is off. */
@@ -26,7 +27,8 @@ export async function checkDocTypeModuleEnabled(tenantId: string, docType: strin
  * PLT-06 (CM03 pp. 8, 34): Shared HTTP helpers for `/api/v2/docs/**` and kernelized legacy routes.
  */
 
-export async function requireKernelSession(): Promise<
+/** Pass `docType` to also enforce that type's `roles` (throws FORBIDDEN). */
+export async function requireKernelSession(docType?: string): Promise<
   { tenantId: string; actor: KernelActor; error?: undefined } | { error: NextResponse; tenantId?: undefined; actor?: undefined }
 > {
   const session = await auth();
@@ -43,17 +45,17 @@ export async function requireKernelSession(): Promise<
     return { error: NextResponse.json({ error: "Unauthorized: actor identity missing from session" }, { status: 401 }) };
   }
 
+  const actor: KernelActor = {
+    kind: "user",
+    id: actorId,
+    role: typeof user.role === "string" ? user.role : undefined,
+    name: typeof user.name === "string" ? user.name : typeof user.email === "string" ? user.email : undefined,
+  };
+  if (docType) assertDocTypeAccess(docType, actor);
+
   await connectDB();
 
-  return {
-    tenantId,
-    actor: {
-      kind: "user",
-      id: actorId,
-      role: typeof user.role === "string" ? user.role : undefined,
-      name: typeof user.name === "string" ? user.name : typeof user.email === "string" ? user.email : undefined,
-    },
-  };
+  return { tenantId, actor };
 }
 
 export function kernelErrorResponse(err: unknown): NextResponse {

@@ -10,6 +10,7 @@ export {
   createDocument,
   patchDocument,
   transition,
+  assertDocTypeAccess,
   availableActions,
   getDocumentTimeline,
   translateLegacyTransition,

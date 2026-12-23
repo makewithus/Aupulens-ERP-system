@@ -11,7 +11,7 @@ export async function GET(
 ) {
   try {
     const { type, id } = await params;
-    const ctx = await requireKernelSession();
+    const ctx = await requireKernelSession(type);
     if (ctx.error) return ctx.error;
 
     const timeline = await getDocumentTimeline(ctx.tenantId, type, id);

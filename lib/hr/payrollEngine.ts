@@ -7,10 +7,13 @@ import Organization from "@/models/admin/Organization";
 import Payroll from "@/models/hr/Payroll";
 import Payslip from "@/models/hr/Payslip";
 import SalaryStructure from "@/models/hr/SalaryStructure";
-import { PAYROLL_KERNEL_STATE } from "@/lib/constants/statuses";
+import { PAYROLL_ACTIVE_STATUS_VALUES, PAYROLL_KERNEL_STATE } from "@/lib/constants/statuses";
 import { dateInTimeZone, BUSINESS_TIMEZONE } from "@/lib/accounting/reportDate";
 import { postEvent } from "@/lib/accounting/postEvent";
 import { resolveDocumentDimensions } from "@/lib/org/dimensions";
+import { bankCashFilter } from "@/lib/accounting/bankAccounts";
+import { KernelError } from "@/lib/kernel/types";
+import Account from "@/models/finance/Account";
 import { evaluateSalaryFormula } from "./formulaEvaluator";
 import { resolveEffectiveSchemes, type EffectiveSchemeMap } from "./statutorySchemes";
 
@@ -1078,6 +1081,35 @@ export async function finalisePayrollRunEffects(ctx: {
   };
 }
 
+/** A run always covers the whole IST calendar month; dates sent by the client are ignored. */
+export function payrollMonthPeriod(raw: unknown) {
+  const { month: m, year: y } = (raw ?? {}) as { month?: unknown; year?: unknown };
+  const month = Number(m);
+  const year = Number(y);
+  if (!Number.isInteger(month) || month < 1 || month > 12 || !Number.isInteger(year) || year < 2000 || year > 2100) {
+    throw new KernelError("VALIDATION_ERROR", "Payroll period needs a valid month (1-12) and year.");
+  }
+  const ym = `${year}-${String(month).padStart(2, "0")}`;
+  const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  return { month, year, startDate: new Date(`${ym}-01T00:00:00+05:30`), endDate: new Date(`${ym}-${lastDay}T23:59:59.999+05:30`) };
+}
+
+/** One active run per month and department. The unique index on Payroll catches two at the same moment. */
+export async function assertNoActivePayrollRun(tenantId: string, run: Record<string, any>, session: ClientSession | null) {
+  const { month, year } = run.payrollPeriod;
+  const other = await Payroll.findOne({
+    tenantId,
+    "payrollPeriod.month": month,
+    "payrollPeriod.year": year,
+    departmentId: run.departmentId || null,
+    status: { $in: PAYROLL_ACTIVE_STATUS_VALUES },
+    ...(run._id ? { _id: { $ne: run._id } } : {}),
+  }, "payrollCode").session(session).lean<{ payrollCode: string } | null>();
+  if (other) {
+    throw new KernelError("CONFLICT", `Payroll ${other.payrollCode} already covers ${month}/${year} for this department. Cancel or reject it first.`);
+  }
+}
+
 /** Kernel action: mark payroll run paid after bank confirmation (`hr.payroll.paid`). */
 export async function markPayrollPaidEffects(ctx: {
   tenantId: string;
@@ -1090,6 +1122,18 @@ export async function markPayrollPaidEffects(ctx: {
   if (netMinor <= 0) {
     return { paidAt: new Date(), paidBy: ctx.actor.id, disbursedAt: new Date(), disbursedBy: ctx.actor.id };
   }
+
+  const bankAccountId = String(ctx.payload?.bankAccountId ?? "");
+  const bank = mongoose.isValidObjectId(bankAccountId)
+    ? await Account.exists({
+        ...(await bankCashFilter(ctx.tenantId)),
+        _id: bankAccountId,
+        tenantId: ctx.tenantId,
+        isActive: { $ne: false },
+        status: { $ne: "inactive" },
+      }).session(ctx.session)
+    : null;
+  if (!bank) throw new KernelError("VALIDATION_ERROR", "Select the bank account the salaries were paid from.", { field: "bankAccountId" });
 
   const paidOn = ctx.payload?.paidAt ? new Date(String(ctx.payload.paidAt)) : new Date();
   const posted = await postEvent(
@@ -1109,7 +1153,7 @@ export async function markPayrollPaidEffects(ctx: {
         docNumber: String(ctx.doc.payrollCode),
         payrollRunId: String(ctx.doc._id),
         net: netMinor / 100,
-        ...(ctx.payload?.bankAccountId ? { bankAccountId: String(ctx.payload.bankAccountId) } : {}),
+        bankAccountId,
         disbursementRef: String(ctx.payload?.disbursementRef ?? ""),
       },
     },
