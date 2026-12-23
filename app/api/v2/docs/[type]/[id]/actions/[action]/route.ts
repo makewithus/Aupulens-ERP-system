@@ -46,6 +46,7 @@ export async function POST(
       audit: result.audit,
       eventIds: result.eventIds,
       deduped: result.deduped,
+      ...(result.notice ? { notice: result.notice } : {}),
     });
   } catch (err) {
     return kernelErrorResponse(err);

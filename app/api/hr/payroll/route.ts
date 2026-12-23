@@ -5,6 +5,7 @@ import connectDB from "@/lib/db";
 import Payroll from "@/models/hr/Payroll";
 import Employee from "@/models/hr/Employee";
 import Attendance from "@/models/hr/Attendance";
+import { PAYROLL_ACTIVE_STATUS_VALUES } from "@/lib/constants/statuses";
 
 export async function GET(req: NextRequest) {
   try {
@@ -73,7 +74,10 @@ export async function POST(req: NextRequest) {
       tenantId,
       "payrollPeriod.month": month,
       "payrollPeriod.year": year,
-      ...(body.departmentId ? { departmentId: body.departmentId } : {}),
+      // An active whole-company run already pays this department.
+      ...(body.departmentId
+        ? { $or: [{ departmentId: body.departmentId }, { departmentId: null, status: { $in: PAYROLL_ACTIVE_STATUS_VALUES } }] }
+        : {}),
     });
 
     if (existing) {

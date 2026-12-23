@@ -4,11 +4,8 @@ import { PayrollBatchCard } from "./PayrollBatchCard";
 
 interface PayrollListProps {
   payrolls: any[];
-  workflowSteps: any[];
+  flowOf: (payroll: any) => { steps: Array<{ key: string }>; nextLabel?: string };
   statusConfig: any;
-  nextStatusMap: Record<string, string>;
-  nextActionLabels: Record<string, string>;
-  getStepIndex: (status: string) => number;
   onView: (payroll: any) => void;
   onContinue: (payroll: any) => void;
   onDelete: (id: string) => void;
@@ -16,11 +13,8 @@ interface PayrollListProps {
 
 export function PayrollList({
   payrolls,
-  workflowSteps,
+  flowOf,
   statusConfig,
-  nextStatusMap,
-  nextActionLabels,
-  getStepIndex,
   onView,
   onContinue,
   onDelete,
@@ -30,24 +24,20 @@ export function PayrollList({
 
       {payrolls.map((payroll) => {
 
-        const currentStep = getStepIndex(payroll.status);
+        const { steps, nextLabel } = flowOf(payroll);
 
         return (
           <PayrollBatchCard
             key={payroll._id}
             payroll={payroll}
-            currentStep={currentStep}
-            totalSteps={workflowSteps.length}
+            currentStep={steps.findIndex((step) => step.key === payroll.status)}
+            totalSteps={steps.length}
             statusLabel={
               statusConfig[payroll.status]?.label ??
               payroll.status
             }
-            nextAction={
-              nextActionLabels[payroll.status]
-            }
-            canContinue={Boolean(
-              nextStatusMap[payroll.status]
-            )}
+            nextAction={nextLabel}
+            canContinue={Boolean(nextLabel)}
             canDelete={payroll.status === "draft"}
             onView={() => onView(payroll)}
             onContinue={() => onContinue(payroll)}

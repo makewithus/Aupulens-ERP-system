@@ -1094,19 +1094,23 @@ export function payrollMonthPeriod(raw: unknown) {
   return { month, year, startDate: new Date(`${ym}-01T00:00:00+05:30`), endDate: new Date(`${ym}-${lastDay}T23:59:59.999+05:30`) };
 }
 
-/** One active run per month and department. The unique index on Payroll catches two at the same moment. */
+/**
+ * One active run per month and employee: a whole-company run and any department run overlap. The unique index on
+ * Payroll catches two equal runs created at the same moment; `lock_inputs` checks again for a whole-company and a
+ * department run created together.
+ */
 export async function assertNoActivePayrollRun(tenantId: string, run: Record<string, any>, session: ClientSession | null) {
   const { month, year } = run.payrollPeriod;
   const other = await Payroll.findOne({
     tenantId,
     "payrollPeriod.month": month,
     "payrollPeriod.year": year,
-    departmentId: run.departmentId || null,
+    ...(run.departmentId ? { departmentId: { $in: [run.departmentId, null] } } : {}),
     status: { $in: PAYROLL_ACTIVE_STATUS_VALUES },
     ...(run._id ? { _id: { $ne: run._id } } : {}),
   }, "payrollCode").session(session).lean<{ payrollCode: string } | null>();
   if (other) {
-    throw new KernelError("CONFLICT", `Payroll ${other.payrollCode} already covers ${month}/${year} for this department. Cancel or reject it first.`);
+    throw new KernelError("CONFLICT", `Payroll ${other.payrollCode} already covers ${month}/${year} for ${run.departmentId ? "this department" : "some or all departments"}. Cancel or reject it first.`);
   }
 }
 

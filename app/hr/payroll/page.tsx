@@ -45,6 +45,7 @@ import {
   Users,
 } from "lucide-react";
 import { PayrollList } from "@/components/hr/payroll/PayrollList";
+import { runsOnKernel } from "@/components/hr/payroll/payrollSteps";
 import { PAYROLL_KERNEL_STATE, PAYROLL_STATUS } from "@/lib/constants/statuses";
 
 interface PayrollRun {
@@ -97,9 +98,6 @@ const kernelNextActionMap: Record<string, { action: string; nextState: string; l
   [PAYROLL_KERNEL_STATE.FINALISED]: { action: "mark_paid", nextState: PAYROLL_KERNEL_STATE.PAID, label: "Mark Paid" },
 };
 
-const kernelNextStatusMap: Record<string, string> = Object.fromEntries(
-  Object.entries(kernelNextActionMap).map(([k, v]) => [k, v.nextState]),
-);
 const kernelNextActionLabels: Record<string, string> = Object.fromEntries(
   Object.entries(kernelNextActionMap).map(([k, v]) => [k, v.label]),
 );
@@ -156,9 +154,14 @@ export default function PayrollPage() {
     setConfirmModal({ open: true, message, onConfirm });
   const closeConfirm = () => setConfirmModal((prev) => ({ ...prev, open: false }));
 
-  const activeSteps = kernelHrEnabled ? kernelWorkflowSteps : workflowSteps;
-  const activeNextMap = kernelHrEnabled ? kernelNextStatusMap : nextStatusMap;
-  const activeNextLabels = kernelHrEnabled ? kernelNextActionLabels : nextActionLabels;
+  const flowOf = (run: PayrollRun) => runsOnKernel(run, kernelHrEnabled)
+    ? { steps: kernelWorkflowSteps, nextLabel: kernelNextActionLabels[run.status] }
+    : { steps: workflowSteps, nextLabel: nextActionLabels[run.status] };
+  // Half-finished legacy runs stay on the list after the switch, so their statuses stay in the filter.
+  const filterSteps = kernelHrEnabled
+    ? [...kernelWorkflowSteps, ...workflowSteps.filter((s) => !kernelWorkflowSteps.some((k) => k.key === s.key))]
+    : workflowSteps;
+  const selectedFlow = selectedPayroll && flowOf(selectedPayroll);
 
   const filtered = payrolls.filter((p) => {
     const codeMatch = p.payrollCode.toLowerCase().includes(searchQuery.toLowerCase());
@@ -285,8 +288,7 @@ export default function PayrollPage() {
 
   const handleAdvanceStatus = async () => {
     if (!selectedPayroll) return;
-    const useKernel = Boolean(selectedPayroll.kernelMode || kernelHrEnabled);
-    if (useKernel) {
+    if (runsOnKernel(selectedPayroll, kernelHrEnabled)) {
       const step = kernelNextActionMap[selectedPayroll.status];
       if (!step) {
         toast.error("No further action available");
@@ -320,6 +322,7 @@ export default function PayrollPage() {
           if (res.ok) {
             const json = await res.json();
             toast.success(`Status advanced to ${statusConfig[step.nextState]?.label || step.nextState}`);
+            if (json.notice) toast.info(json.notice);
             setSelectedPayroll(json.doc || selectedPayroll);
             load();
           } else {
@@ -393,8 +396,6 @@ export default function PayrollPage() {
       }
     });
   };
-
-  const getStepIndex = (s: string) => activeSteps.findIndex((ws) => ws.key === s);
 
   return (
     <>
@@ -501,7 +502,7 @@ export default function PayrollPage() {
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">All Status</SelectItem>
-                {activeSteps.map((s) => (
+                {filterSteps.map((s) => (
                   <SelectItem key={s.key} value={s.key}>{s.label}</SelectItem>
                 ))}
               </SelectContent>
@@ -541,11 +542,8 @@ export default function PayrollPage() {
         ) : (
           <PayrollList
             payrolls={filtered}
-            workflowSteps={activeSteps}
+            flowOf={flowOf}
             statusConfig={statusConfig}
-            nextStatusMap={activeNextMap}
-            nextActionLabels={activeNextLabels}
-            getStepIndex={getStepIndex}
             onView={handleOpenDetail}
             onContinue={(payroll) => {
               setSelectedPayroll(payroll);
@@ -604,13 +602,13 @@ export default function PayrollPage() {
         onOpenChange={setIsDetailOpen}
         title={selectedPayroll ? `Payroll: ${selectedPayroll.payrollCode}` : "Payroll Details"}
       >
-        {selectedPayroll && (
+        {selectedPayroll && selectedFlow && (
           <div className="space-y-6 p-1">
             {/* Workflow Progress */}
             <div>
               <h3 className="text-sm font-bold text-muted-foreground uppercase mb-3">Workflow Progress</h3>
               <div className="flex items-center gap-2 overflow-x-auto pb-2 w-full min-w-0">
-                {(selectedPayroll.kernelMode || kernelHrEnabled ? kernelWorkflowSteps : workflowSteps).map((step, idx, arr) => {
+                {selectedFlow.steps.map((step, idx, arr) => {
                   const StepIcon = step.icon;
                   const ci = arr.findIndex((ws) => ws.key === selectedPayroll.status);
                   const isComplete = idx <= ci;
@@ -732,9 +730,9 @@ export default function PayrollPage() {
             </div>
 
             {/* Action Button */}
-            {(selectedPayroll.kernelMode || kernelHrEnabled ? kernelNextActionMap[selectedPayroll.status] : nextStatusMap[selectedPayroll.status]) && (
+            {selectedFlow.nextLabel && (
               <div className="space-y-3 pt-4 border-t">
-                {(selectedPayroll.kernelMode || kernelHrEnabled) && selectedPayroll.status === PAYROLL_KERNEL_STATE.FINALISED && (
+                {selectedPayroll.status === PAYROLL_KERNEL_STATE.FINALISED && (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                       <label htmlFor="payroll-payout-bank" className="text-xs font-semibold text-muted-foreground">Bank Account</label>
@@ -761,9 +759,7 @@ export default function PayrollPage() {
                     {isSubmitting ? "Processing..." : (
                       <>
                         <Play className="h-4 w-4" />
-                        {selectedPayroll.kernelMode || kernelHrEnabled
-                          ? kernelNextActionMap[selectedPayroll.status]?.label
-                          : nextActionLabels[selectedPayroll.status]}
+                        {selectedFlow.nextLabel}
                       </>
                     )}
                   </Button>

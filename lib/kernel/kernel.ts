@@ -4,6 +4,7 @@ import AiEvent from "@/models/ai/AiEvent";
 import DocumentAudit, { type IDocumentAudit } from "@/models/shared/DocumentAudit";
 import DocTransitionRecord from "@/models/shared/DocTransitionRecord";
 import { runFinancialTransaction } from "@/lib/accounting/financialTransaction";
+import { isSoleActiveUser } from "@/lib/accounting/billApproval";
 import { assertFiscalYearsOpen } from "@/lib/accounting/fiscalYearLock";
 import { assertTransactionNotLocked, TransactionLockError } from "@/lib/accounting/transactionLock";
 import { enqueueBusinessEvent } from "@/lib/events/outbox";
@@ -137,7 +138,7 @@ async function checkSod(
   doc: Record<string, any>,
   actor: KernelActor,
   session: ClientSession | null,
-): Promise<void> {
+): Promise<string | undefined> {
   if (!tDef.sod || tDef.sod.notSameActorAs.length === 0) return;
   if (actor.kind === "system") return;
 
@@ -153,13 +154,15 @@ async function checkSod(
     .session(session)
     .lean<Array<Pick<IDocumentAudit, "action" | "actor" | "approvedBy">>>();
 
+  const { message, soleUserNotice } = tDef.sod;
+  const conflict = async (conflictingAction: string, fallback: string) => {
+    if (soleUserNotice && actor.kind === "user" && (await isSoleActiveUser(tenantId, actor.id, session))) return soleUserNotice;
+    throw new KernelError("SOD_VIOLATION", message ?? fallback, { conflictingAction, actorId: actor.id });
+  };
+
   for (const a of audits) {
     if (a.actor?.id === actor.id || a.approvedBy?.id === actor.id) {
-      throw new KernelError(
-        "SOD_VIOLATION",
-        tDef.sod.message ?? `Segregation of duties violation: actor who performed "${a.action}" cannot execute "${tDef.name}".`,
-        { conflictingAction: a.action, actorId: actor.id },
-      );
+      return conflict(a.action, `Segregation of duties violation: actor who performed "${a.action}" cannot execute "${tDef.name}".`);
     }
   }
 
@@ -167,11 +170,7 @@ async function checkSod(
   const hasCreateAudit = audits.some((a) => a.action === "create");
   if (!hasCreateAudit && tDef.sod.notSameActorAs.includes("create") && doc.createdBy) {
     if (String(doc.createdBy) === actor.id) {
-      throw new KernelError(
-        "SOD_VIOLATION",
-        tDef.sod.message ?? `Segregation of duties violation: creator cannot execute "${tDef.name}".`,
-        { conflictingAction: "create", actorId: actor.id },
-      );
+      return conflict("create", `Segregation of duties violation: creator cannot execute "${tDef.name}".`);
     }
   }
 }
@@ -411,6 +410,7 @@ export async function transition(input: TransitionDocumentInput) {
   let resultAudit: Record<string, any> | null = null;
   let resultEventIds: string[] = [];
   let deduped = false;
+  let notice = undefined as string | undefined;
 
   await withKernelSession(callerSession, callerAfterCommit, async (session, afterCommit) => {
 
@@ -452,7 +452,7 @@ export async function transition(input: TransitionDocumentInput) {
 
     // 3. RBAC & SoD (PT-4).
     assertRoleAllowed(def, tDef, actor);
-    await checkSod(tenantId, def, tDef, existingDoc, actor, session);
+    notice = await checkSod(tenantId, def, tDef, existingDoc, actor, session);
 
     if (tDef.requireReason && (!reason || !reason.trim())) {
       throw new KernelError("VALIDATION_ERROR", `Action "${action}" requires a reason.`);
@@ -576,6 +576,25 @@ export async function transition(input: TransitionDocumentInput) {
       { session: session ?? undefined },
     );
     const createdAudit = auditDocs[0];
+    if (notice) {
+      await DocumentAudit.create(
+        [
+          {
+            tenantId,
+            docType,
+            docId: oid,
+            ...(docNumber ? { docNumber } : {}),
+            action: "self_approval",
+            fromState,
+            toState: targetState,
+            actor: { kind: actor.kind, id: actor.id, ...(actor.name ? { name: actor.name } : {}) },
+            reason: notice,
+            reasonCode: "SOLE_USER",
+          },
+        ],
+        { session: session ?? undefined },
+      );
+    }
 
     await DocTransitionRecord.create(
       [
@@ -607,6 +626,7 @@ export async function transition(input: TransitionDocumentInput) {
     audit: resultAudit!,
     eventIds: resultEventIds,
     deduped,
+    ...(notice ? { notice } : {}),
   };
 }
 

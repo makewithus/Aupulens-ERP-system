@@ -89,6 +89,8 @@ export interface SodRule {
   /** Prior actions on this document (or legacy createdBy) whose actor cannot execute this transition. */
   notSameActorAs: string[];
   message?: string;
+  /** Set: the tenant's only active user may act alone. They see this notice and a `self_approval` audit row is written. */
+  soleUserNotice?: string;
 }
 
 export type KernelPeriodModule = "accountant" | "sales" | "purchases" | "banking";

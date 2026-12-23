@@ -423,10 +423,13 @@ export default auth(async (req) => {
     if (!user) {
       return handleUnauthorized(isApiRoute, "/auth");
     }
+    // Finance approves, posts and pays payroll (HR_PAYROLL_ROLES), but sees nothing else in HR.
+    const financePayroll = user.role === "finance" && /^\/(api\/)?hr\/payroll(\/|$)/.test(pathname);
     if (
       user.role !== "hr" &&
       user.role !== "admin" &&
-      user.role !== "master-admin"
+      user.role !== "master-admin" &&
+      !financePayroll
     ) {
       return handleForbidden(isApiRoute, user.role as string);
     }

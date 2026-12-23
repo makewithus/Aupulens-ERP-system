@@ -50,6 +50,7 @@ import {
   lockInputsPayrollEffects,
   markPayrollPaidEffects,
   payrollMonthPeriod,
+  PayrollEngineError,
 } from "@/lib/hr/payrollEngine";
 import {
   beforeCreateInventoryTransfer,
@@ -193,6 +194,17 @@ function computePurchaseOrderTotals(lines: any[]) {
   const amountTotal = Math.round((amountUntaxed + amountTax) * 100) / 100;
   return { normalized, totals: { amountUntaxed, amountTax, amountTotal } };
 }
+
+/** Payroll engine refusals reach the kernel's callers with their own status, not as a 500. */
+const payrollEffects = <C, R>(effects: (ctx: C) => Promise<R>) => async (ctx: C) => {
+  try {
+    return await effects(ctx);
+  } catch (error) {
+    if (!(error instanceof PayrollEngineError)) throw error;
+    const code = error.status === 403 ? "FORBIDDEN" : error.status === 404 ? "DOC_NOT_FOUND" : error.status === 409 ? "CONFLICT" : "GUARD_FAILED";
+    throw new KernelError(code, error.message, { ...error.details, code: error.code });
+  }
+};
 
 let registered = false;
 
@@ -881,19 +893,20 @@ export function registerCoreDocTypes(): void {
         label: "Lock attendance & inputs",
         from: [PAYROLL_KERNEL_STATE.DRAFT],
         to: PAYROLL_KERNEL_STATE.INPUTS_LOCKED,
-        effects: async (ctx) => lockInputsPayrollEffects(ctx),
+        guard: (ctx) => assertNoActivePayrollRun(ctx.tenantId, ctx.doc, ctx.session),
+        effects: payrollEffects(lockInputsPayrollEffects),
       },
       compute: {
         name: "compute",
         label: "Compute payroll",
         from: [PAYROLL_STATUS.ATTENDANCE_LOCKED, PAYROLL_KERNEL_STATE.INPUTS_LOCKED],
         to: PAYROLL_STATUS.COMPUTED,
-        effects: async (ctx) => {
+        effects: payrollEffects(async (ctx) => {
           if (!ctx.doc.kernelMode && !(await isKernelHrEnabled(ctx.tenantId, ctx.session))) {
             return {};
           }
           return computePayrollRunEffects(ctx);
-        },
+        }),
         outboxEvent: {
           eventKey: "hr.payroll.computed",
           buildPayload: (ctx) => ({
@@ -923,7 +936,10 @@ export function registerCoreDocTypes(): void {
         label: "Approve",
         from: [PAYROLL_STATUS.REVIEWED, PAYROLL_KERNEL_STATE.COMPUTED],
         to: PAYROLL_STATUS.APPROVED,
-        sod: { notSameActorAs: ["create", "compute", "review", "lock_inputs"] },
+        sod: {
+          notSameActorAs: ["create", "compute", "review", "lock_inputs"],
+          soleUserNotice: "You are the only active user, so you approved your own payroll run. This is recorded in the audit log.",
+        },
       },
       finalise: {
         name: "finalise",
@@ -932,7 +948,7 @@ export function registerCoreDocTypes(): void {
         to: PAYROLL_KERNEL_STATE.FINALISED,
         roles: PAYROLL_PAYOUT_ROLES,
         periodCheck: { module: "accountant", checkFiscalYear: true, getDate: (d) => d.payrollPeriod?.endDate },
-        effects: async (ctx) => finalisePayrollRunEffects(ctx),
+        effects: payrollEffects(finalisePayrollRunEffects),
         outboxEvent: {
           eventKey: "hr.payroll.posted",
           buildPayload: (ctx) => ({
@@ -952,7 +968,7 @@ export function registerCoreDocTypes(): void {
         to: PAYROLL_KERNEL_STATE.PAID,
         roles: PAYROLL_PAYOUT_ROLES,
         checkpoint: "always",
-        effects: async (ctx) => markPayrollPaidEffects(ctx),
+        effects: payrollEffects(markPayrollPaidEffects),
         outboxEvent: {
           eventKey: "hr.payroll.paid",
           buildPayload: (ctx) => ({
