@@ -1,59 +1,68 @@
 import {
-  FileCheck,
-  Inbox,
-  LayoutDashboard,
-  Landmark,
-  BookOpen,
-  Scale,
-  ArrowUpRight,
   ArrowDownLeft,
-  Receipt,
-  Wallet,
-  Percent,
+  ArrowUpRight,
+  BookOpen,
+  Bot,
+  Building2,
   CalendarCheck,
-  BarChart3,
-  ShieldCheck,
+  ChartColumn,
+  CreditCard,
+  FilePen,
+  Home,
+  Landmark,
+  Percent,
+  ReceiptText,
+  Settings,
 } from "lucide-react";
 import type { SidebarSection } from "@/components/dashboard/DashboardSidebar";
 
 /**
- * AC-UPG-001 (Stage 6 §61): 14-item AI-native Finance navigation hierarchy.
- * Enabled per-tenant ONLY when `Organization.settings.ai.nativeNav === true` (`AC-UPG-004`).
- * Leaves legacy `config/sidebar/finance.ts` untouched when the flag is off.
+ * §61.12.5 / ui-kit `a3872e16`: 14-item Finance sidebar hierarchy (uniform mono line icons, Setup pinned bottom).
+ * Enabled per-tenant when `Organization.settings.ai.nativeNav === true` (`AC-UPG-004`).
+ * Legacy `config/sidebar/finance.ts` stays untouched when the flag is off.
  */
 export const financeNativeSidebarConfig: SidebarSection[] = [
   {
-    title: "Work Queue",
     items: [
-      { title: "Today", href: "/finance/today", icon: FileCheck },
-      { title: "Inbox & Approvals", href: "/inbox", icon: Inbox },
-      { title: "Dashboard", href: "/finance/summary", icon: LayoutDashboard },
+      { title: "Home", href: "/finance/today", icon: Home },
     ],
   },
   {
-    title: "Ledger & Cash",
+    title: "Books",
     items: [
-      { title: "Accounts", href: "/finance/accounting/accounts", icon: Landmark },
-      { title: "Journal Entries", href: "/finance/accounting/journal-entries", icon: BookOpen },
-      { title: "Bank Reconciliation", href: "/finance/accounting/bank-reconciliation", icon: Scale },
-      { title: "Receivables", href: "/finance/receivables", icon: ArrowDownLeft },
+      { title: "Ledger", href: "/finance/accounting/ledger", icon: BookOpen },
+      { title: "Journals", href: "/finance/accounting/journal-entries", icon: FilePen },
+      { title: "Close", href: "/finance/accounting/period-closing", icon: CalendarCheck },
+    ],
+  },
+  {
+    title: "Money",
+    items: [
+      { title: "Cash & bank", href: "/finance/accounting/bank-reconciliation", icon: Landmark },
       { title: "Payables", href: "/finance/payables", icon: ArrowUpRight },
+      { title: "Receivables", href: "/finance/receivables", icon: ArrowDownLeft },
+      { title: "Expenses", href: "/finance/expenses", icon: CreditCard },
+      { title: "Fixed assets", href: "/finance/accounting/fixed-assets", icon: Building2 },
     ],
   },
   {
-    title: "Operations",
+    title: "Compliance",
     items: [
-      { title: "Vendor Bills", href: "/finance/bills", icon: Receipt },
-      { title: "Expenses", href: "/finance/expenses", icon: Wallet },
-      { title: "GST & Tax", href: "/finance/gst", icon: Percent },
+      { title: "GST", href: "/finance/gst", icon: Percent },
+      { title: "TDS / TCS", href: "/finance/accounting/setup/direct-taxes/tds-rates", icon: ReceiptText },
     ],
   },
   {
-    title: "Close & Governance",
+    title: "Insight",
     items: [
-      { title: "Close Cockpit", href: "/finance/accounting/period-closing", icon: CalendarCheck },
-      { title: "Financial Statements", href: "/finance/accounting/statements/pl", icon: BarChart3 },
-      { title: "AI Policies", href: "/admin/ai-policies", icon: ShieldCheck },
+      { title: "Reports", href: "/finance/accounting/statements/pl", icon: ChartColumn },
+      { title: "Agents", href: "/inbox", icon: Bot },
+    ],
+  },
+  {
+    pinned: true,
+    items: [
+      { title: "Setup", href: "/finance/accounting/setup/chart-of-accounts/general", icon: Settings },
     ],
   },
 ];
@@ -62,4 +71,3 @@ export const FINANCE_NATIVE_ITEM_COUNT = financeNativeSidebarConfig.reduce(
   (sum, sec) => sum + sec.items.length,
   0,
 );
-

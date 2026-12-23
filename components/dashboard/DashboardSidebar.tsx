@@ -7,6 +7,7 @@ import { LucideIcon, ChevronLeft, ChevronRight } from 'lucide-react';
 import { Separator } from '@/components/ui/separator';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 
 export interface SidebarItem {
   title: string;
@@ -19,6 +20,8 @@ export interface SidebarItem {
 export interface SidebarSection {
   title?: string;
   items: SidebarItem[];
+  /** Pin this section (e.g. Setup) to the bottom of the sidebar rail. */
+  pinned?: boolean;
 }
 
 interface DashboardSidebarProps {
@@ -71,7 +74,91 @@ export function DashboardSidebar({
     };
   }, []);
 
+  const renderSection = (section: SidebarSection, sectionIndex: number, showDivider: boolean) => (
+    <div key={section.title ?? sectionIndex} className={cn("w-full flex flex-col gap-1 px-1.5", section.pinned && "mt-auto border-t border-border/50 pt-2")}>
+      {section.title && !isCollapsed && (
+        <div className="mb-2 mt-3 first:mt-1 px-3 font-mono text-[10px] uppercase leading-none tracking-normal text-tertiary-foreground">
+          {section.title}
+        </div>
+      )}
+      {section.items.map((item) => {
+        const isActive = pathname === item.href;
+        const Icon = item.icon;
+        const link = (
+          <Link
+            key={item.href}
+            href={item.disabled ? "#" : item.href}
+            prefetch={true}
+            aria-current={isActive ? "page" : undefined}
+            aria-label={isCollapsed ? item.title : undefined}
+            className={cn(
+              "relative group flex items-center transition-colors duration-150 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+              isCollapsed ? "justify-center py-3" : "gap-2.5 px-3 py-2",
+              isActive ? "text-foreground" : "hover:bg-accent/50 text-muted-foreground hover:text-foreground",
+              item.disabled && "pointer-events-none opacity-40"
+            )}
+          >
+            {isActive && (
+              <motion.span
+                layoutId="sidebar-active-indicator"
+                className="absolute inset-0 bg-accent z-0"
+                transition={{ type: "spring", stiffness: 450, damping: 36, mass: 0.7 }}
+              />
+            )}
+            <Icon
+              className={cn(
+                "h-4 w-4 transition-colors duration-150 shrink-0 relative z-10",
+                isActive
+                  ? "text-foreground opacity-100"
+                  : "text-muted-foreground group-hover:text-foreground"
+              )}
+            />
+
+            {!isCollapsed && (
+              <div className="flex min-w-0 flex-1 items-center gap-2 relative z-10">
+                <span
+                  className={cn(
+                    "truncate font-mono text-[13px] leading-5 transition-colors duration-150",
+                    isActive
+                      ? "font-medium text-foreground"
+                      : "text-muted-foreground group-hover:text-foreground"
+                  )}
+                >
+                  {item.title}
+                </span>
+
+                {item.badge !== undefined && (
+                  <Badge
+                    className="ml-auto w-fit rounded-none border border-border bg-transparent text-[10px] text-primary"
+                  >
+                    {item.badge}
+                  </Badge>
+                )}
+              </div>
+            )}
+          </Link>
+        );
+
+        return isCollapsed ? (
+          <Tooltip key={item.href}>
+            <TooltipTrigger asChild>{link}</TooltipTrigger>
+            <TooltipContent side="right">{item.title}</TooltipContent>
+          </Tooltip>
+        ) : (
+          link
+        );
+      })}
+      {showDivider && (
+        <Separator className="my-3 bg-border/80" />
+      )}
+    </div>
+  );
+
+  const regularSections = sections.filter((s) => !s.pinned);
+  const pinnedSections = sections.filter((s) => s.pinned);
+
   return (
+    <TooltipProvider delayDuration={200}>
     <aside
       className={cn(
         "hidden lg:flex shrink-0 flex-col border-r border-border/50 bg-background transition-all duration-300",
@@ -113,78 +200,18 @@ export function DashboardSidebar({
               </div>
             ))}
           </div>
-        ) : sections.map((section, sectionIndex) => (
-          <div key={sectionIndex} className="w-full flex flex-col gap-1 px-1.5">
-            {section.title && !isCollapsed && (
-              <div className="mb-2 mt-3 first:mt-1 px-3 font-mono text-[10px] uppercase leading-none tracking-normal text-tertiary-foreground">
-                {section.title}
-              </div>
+        ) : (
+          <>
+            {regularSections.map((section, sectionIndex) =>
+              renderSection(section, sectionIndex, sectionIndex < regularSections.length - 1),
             )}
-            {section.items.map((item) => {
-              const isActive = pathname === item.href;
-              const Icon = item.icon;
-
-              return (
-                <Link
-                  key={item.href}
-                  href={item.disabled ? "#" : item.href}
-                  prefetch={true}
-                  aria-current={isActive ? "page" : undefined}
-                  className={cn(
-                    "relative group flex items-center transition-colors duration-150 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
-                    isCollapsed ? "justify-center py-3" : "gap-2.5 px-3 py-2",
-                    isActive ? "text-foreground" : "hover:bg-accent/50 text-muted-foreground hover:text-foreground",
-                    item.disabled && "pointer-events-none opacity-40"
-                  )}
-                  title={isCollapsed ? item.title : undefined}
-                >
-                  {isActive && (
-                    <motion.span
-                      layoutId="sidebar-active-indicator"
-                      className="absolute inset-0 bg-accent z-0"
-                      transition={{ type: "spring", stiffness: 450, damping: 36, mass: 0.7 }}
-                    />
-                  )}
-                  <Icon
-                    className={cn(
-                      "h-4 w-4 transition-colors duration-150 shrink-0 relative z-10",
-                      isActive
-                        ? "text-foreground opacity-100"
-                        : "text-muted-foreground group-hover:text-foreground"
-                    )}
-                  />
-
-                  {!isCollapsed && (
-                    <div className="flex min-w-0 flex-col relative z-10">
-                      <span
-                        className={cn(
-                          "truncate font-mono text-[13px] leading-5 transition-colors duration-150",
-                          isActive
-                            ? "font-medium text-foreground"
-                            : "text-muted-foreground group-hover:text-foreground"
-                        )}
-                      >
-                        {item.title}
-                      </span>
-
-                      {item.badge && (
-                        <Badge
-                          className="mt-2 w-fit rounded-none border border-border bg-transparent text-[10px] text-foreground"
-                        >
-                          {item.badge}
-                        </Badge>
-                      )}
-                    </div>
-                  )}
-                </Link>
-              );
-            })}
-            {sectionIndex < sections.length - 1 && (
-              <Separator className="my-3 bg-border/80" />
+            {pinnedSections.map((section, sectionIndex) =>
+              renderSection(section, regularSections.length + sectionIndex, false),
             )}
-          </div>
-        ))}
+          </>
+        )}
       </div>
     </aside>
+    </TooltipProvider>
   );
 }
