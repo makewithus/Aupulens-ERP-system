@@ -5,7 +5,7 @@
  */
 import type { ClientSession } from "mongoose";
 import FiscalYearClose from "@/models/finance/FiscalYearClose";
-import { fiscalYearLabel } from "@/lib/accounting/ledgerStore";
+import { fiscalYearLabel, fiscalYearStart } from "@/lib/accounting/ledgerStore";
 import { TransactionLockError } from "@/lib/accounting/transactionLock";
 
 /** A TransactionLockError, so the routes that already map period locks to a refusal handle it too. */
@@ -33,8 +33,6 @@ export class FiscalYearOutOfRangeError extends FiscalYearClosedError {
   }
 }
 
-const fyStartYear = (d: Date) => (d.getUTCMonth() >= 3 ? d.getUTCFullYear() : d.getUTCFullYear() - 1);
-
 /** `origin` "year_end_close" (the close and its reversal) may date an old year, which must still be closable; a closed year refuses it too. */
 export async function assertFiscalYearsOpen(
   tenantId: string,
@@ -50,10 +48,10 @@ export async function assertFiscalYearsOpen(
 
   // shortcut: fixed [currentFY-3, now+365d] window until tenant open-FY configuration exists.
   const now = new Date();
-  const minFyStart = fyStartYear(now) - 3;
+  const minFyStart = fiscalYearStart(now) - 3;
   const maxFutureMs = now.getTime() + 365 * 24 * 60 * 60 * 1000;
   for (const d of origin === "year_end_close" ? [] : validDates) {
-    if (fyStartYear(d) < minFyStart || d.getTime() > maxFutureMs) {
+    if (fiscalYearStart(d) < minFyStart || d.getTime() > maxFutureMs) {
       throw new FiscalYearOutOfRangeError(fiscalYearLabel(d));
     }
   }

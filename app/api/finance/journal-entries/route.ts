@@ -1,6 +1,4 @@
-import { rejectForeignRecords } from "@/lib/tenant/foreignCustomer";
-import Customer from "@/models/sales/Customer";
-import Account from "@/models/finance/Account";
+import { loadJournalParties, rejectForeignJournalRefs } from "@/lib/accounting/journalParties";
 import { NextRequest, NextResponse } from "next/server";
 import { requireTenantId } from "@/lib/auth/requireTenantId";
 import { auth } from "@/auth";
@@ -72,10 +70,10 @@ export async function GET(req: NextRequest) {
         .skip(skip)
         .limit(limit)
         .populate("lineIds.accountId", "code name accountCode accountName account_type accountClass")
-        .populate("lineIds.partnerId", "header.name contact_details.email")
         .lean(),
     ]);
 
+    await loadJournalParties(items, tenantId);
     return NextResponse.json({ items, total, page, totalPages: Math.ceil(total / limit) });
   } catch (error: any) {
     return NextResponse.json({ error: error.message }, { status: 500 });
@@ -93,7 +91,7 @@ export async function POST(req: NextRequest) {
     const tenantId = (session.user as any).tenantId;
     // MA-7: approval and validation stamps come from the server (createJournalEntry stamps a posted entry).
     const body = dropFields(await req.json(), JOURNAL_AUDIT_FIELDS);
-    const foreignRef = await rejectForeignRecords([[Account, (body.lineIds ?? []).map((l: any) => l.accountId)], [Customer, (body.lineIds ?? []).map((l: any) => l.partnerId)]], tenantId);
+    const foreignRef = await rejectForeignJournalRefs(body.lineIds, tenantId);
     if (foreignRef) return foreignRef;
 
     if (body.lineIds && Array.isArray(body.lineIds)) {

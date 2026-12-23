@@ -56,6 +56,21 @@ async function uniqueContraName(tenantId: string, baseName: string, code: string
 }
 
 /**
+ * The expense account a depreciation charge debits. Migrated assets stored the accumulated-depreciation account here
+ * (the register names no expense account), which would debit and credit the same contra; those use the company's own
+ * depreciation account. Null when the company has none.
+ */
+export async function resolveDepreciationExpenseAccount(tenantId: string, storedId: mongoose.Types.ObjectId | string): Promise<mongoose.Types.ObjectId | null> {
+  const stored = await Account.findOne({ _id: storedId, tenantId }).select("accountClass").lean<{ _id: mongoose.Types.ObjectId; accountClass?: string } | null>();
+  if (stored?.accountClass !== "accumulated_depreciation") return stored?._id ?? new mongoose.Types.ObjectId(String(storedId));
+  const expense = await Account.findOne({ tenantId, accountClass: "depreciation_expense", isPosting: { $ne: false }, isActive: { $ne: false }, status: { $nin: ["inactive", "archived"] } })
+    .sort({ code: 1 }).select("_id").lean<{ _id: mongoose.Types.ObjectId } | null>();
+  return expense?._id ?? null;
+}
+
+export const NO_DEPRECIATION_EXPENSE_ACCOUNT = "This asset has no depreciation expense account. Add an account of class Depreciation expense to the chart, or choose one on the asset, then post again.";
+
+/**
  * Resolves the §67 `accumulated_depreciation` contra account for a fixed asset.
  * Keeps the gross PPE account untouched while staying within the 6-digit code registry.
  */
@@ -86,7 +101,7 @@ export async function resolveAccumulatedDepreciationAccount(
     } | null>();
 
   // 1. Direct linked contra account (`parentId` / `parentAccountId` points to this PPE account)
-  const linked = await Account.findOne({
+  const findLinked = () => Account.findOne({
     tenantId,
     accountClass: "accumulated_depreciation",
     isActive: { $ne: false },
@@ -95,6 +110,7 @@ export async function resolveAccumulatedDepreciationAccount(
   })
     .select("_id")
     .lean<{ _id: mongoose.Types.ObjectId } | null>();
+  const linked = await findLinked();
   if (linked?._id) return linked._id;
 
   // 2. Sibling contra in §67 block 12 (e.g. 120110 -> 120111, or same 4-digit group prefix)
@@ -137,6 +153,7 @@ export async function resolveAccumulatedDepreciationAccount(
   const code = await allocateBlock12Code(tenantId, preferredNum);
   const name = await uniqueContraName(tenantId, displayName(assetAccount), code);
 
+  // Two first postings at once build the same account: the one that loses the unique index uses the winner's.
   const created = await Account.create({
     tenantId,
     code,
@@ -151,6 +168,10 @@ export async function resolveAccumulatedDepreciationAccount(
     isActive: true,
     status: "active",
     provenance: { source: "system", reason: "Auto-created Accumulated Depreciation contra account (B4/G8)" },
+  }).catch(async (error: { code?: number }) => {
+    const other = error?.code === 11000 ? await findLinked() : null;
+    if (!other) throw error;
+    return other;
   });
 
   return created._id as mongoose.Types.ObjectId;

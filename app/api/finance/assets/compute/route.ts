@@ -11,7 +11,7 @@ import { computeMonthlyDepreciation } from "@/lib/accounting/depreciation";
 import { assetDepreciationHistory, depreciationRefusal, depreciationSource } from "@/lib/accounting/assetDepreciation";
 import { lockResponse } from "@/lib/accounting/lockResponse";
 import { businessDate } from "@/lib/accounting/reportDate";
-import { resolveAccumulatedDepreciationAccount } from "@/lib/accounting/accumulatedDepreciation";
+import { NO_DEPRECIATION_EXPENSE_ACCOUNT, resolveAccumulatedDepreciationAccount, resolveDepreciationExpenseAccount } from "@/lib/accounting/accumulatedDepreciation";
 import { assertTransactionNotLocked, TransactionLockError } from "@/lib/accounting/transactionLock";
 
 export async function POST(req: NextRequest) {
@@ -53,22 +53,26 @@ export async function POST(req: NextRequest) {
       throw lockError;
     }
 
+    // Unique per asset, month and attempt: two requests at once build the same name, so the second hits the unique index.
+    // Counted before the history below: an entry posted in between is then either in the history or holds this name.
+    const baseName = `DEP/${asset.name}/${businessDate(depDate).slice(0, 7)}/${String(asset._id).slice(-6)}`;
+    const attempts = await JournalEntry.countDocuments({ tenantId, "header.name": { $regex: new RegExp(`^${escapeRegex(baseName)}(?:/|$)`) } });
+    entryName = attempts ? `${baseName}/${attempts + 1}` : baseName;
+
     // COR-09 / COR-14: one entry per asset per month, and only on a booked cost.
     const history = await assetDepreciationHistory(tenantId, asset);
     const refusal = await depreciationRefusal(tenantId, asset, depDate, history);
     if (refusal) return NextResponse.json(refusal.body, { status: refusal.status });
 
-    // Unique per asset, month and attempt: two requests at once build the same name, so the second hits the unique index.
-    const baseName = `DEP/${asset.name}/${businessDate(depDate).slice(0, 7)}/${String(asset._id).slice(-6)}`;
-    const attempts = await JournalEntry.countDocuments({ tenantId, "header.name": { $regex: new RegExp(`^${escapeRegex(baseName)}(?:/|$)`) } });
-    entryName = attempts ? `${baseName}/${attempts + 1}` : baseName;
+    const expenseAccountId = await resolveDepreciationExpenseAccount(tenantId, asset.accounts.depreciationAccountId);
+    if (!expenseAccountId) return NextResponse.json({ error: NO_DEPRECIATION_EXPENSE_ACCOUNT, code: "DEPRECIATION_ACCOUNT_MISSING" }, { status: 422 });
 
     // Resolve the §67 accumulated_depreciation contra account after lock checks succeed
     // so the asset's gross PPE cost account stays intact (B4/G8).
     const accumulatedAccountId = await resolveAccumulatedDepreciationAccount(
       tenantId,
       asset.accounts.assetAccountId,
-      asset.accounts.accumulatedDepreciationAccountId,
+      asset.accounts.accumulatedDepreciationAccountId ?? asset.accounts.depreciationAccountId, // migrated assets kept the contra there; ignored unless it is one
     );
 
     const monthlyDepreciation = computeMonthlyDepreciation(asset, history.accumulated);
@@ -90,7 +94,7 @@ export async function POST(req: NextRequest) {
       voucherType: VOUCHER_TYPE.JOURNAL,
       lineIds: [
         {
-          accountId: asset.accounts.depreciationAccountId,
+          accountId: expenseAccountId,
           label: `Depreciation for ${asset.name}`,
           debit: monthlyDepreciation,
           credit: 0,

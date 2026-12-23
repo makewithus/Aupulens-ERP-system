@@ -166,7 +166,7 @@ export function JournalEntryPopupContent({
       ];
       const results = await Promise.allSettled(
         types.map(async ({ type, label }) => {
-          const res = await fetch(`/api/finance/opening-balances/parties?type=${type}`);
+          const res = await fetch(`/api/finance/opening-balances/parties?type=${type}&all=1`);
           if (!res.ok) return [];
           const data = await res.json();
           return (data.parties || []).map((p: { id: string; name: string }) => ({
@@ -406,7 +406,7 @@ export function JournalEntryPopupContent({
                   <TableCell className="px-2 py-2">
                     <SelectSearchAdd
                       items={partners}
-                      value={line.partnerId}
+                      value={idOf(line.partnerId)}
                       onValueChange={(v) => updateLine(idx, "partnerId", v)}
                       placeholder="Select Partner"
                       className="border-none bg-transparent hover:bg-muted/50 focus:bg-muted"

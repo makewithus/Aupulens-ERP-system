@@ -41,19 +41,31 @@ type FxDoc = { currencyId?: string | null; exchangeRate?: number | null };
 /** For reading only: the rate the document's journal was booked at. An old foreign document with no rate was booked at 1. Posting uses `documentFxRate`. */
 export const bookedRate = (doc: FxDoc) => (normalizeCurrency(doc.currencyId) === "INR" ? 1 : Number(doc.exchangeRate) > 0 ? Number(doc.exchangeRate) : 1);
 
-/** A document-currency amount as the ledger holds it, in paise. */
-export const inrMinor = (doc: FxDoc, amount: unknown) => Math.round(Number(((Number(amount) || 0) * bookedRate(doc) * 100).toFixed(4)));
+/** A document-currency amount as the ledger holds it, in paise. Rounds exactly as the postings do (`toFixed(2)` on the product), so a balance read here never sits a paisa off its control account. */
+export const inrMinor = (doc: FxDoc, amount: unknown) => Math.round(Number(((Number(amount) || 0) * bookedRate(doc)).toFixed(2)) * 100);
 
-/** `inrMinor` inside an aggregation over the Invoice model. */
+/** `inrMinor` in rupees, for totals and labels. */
+export const inr = (doc: FxDoc, amount: unknown) => inrMinor(doc, amount) / 100;
+
+/**
+ * `inrMinor` inside an aggregation over the Invoice model. MongoDB rounds an exact half to even, `toFixed` rounds it up;
+ * a double is an exact half-paisa only when eight times it is an odd number.
+ */
 export const inrMinorExpr = (amount: unknown) => ({
-  $round: [{ $multiply: [
-    { $ifNull: [amount, 0] },
-    { $cond: [
-      { $or: [{ $in: [{ $toUpper: { $ifNull: ["$currencyId", "INR"] } }, ["INR", ""]] }, { $lte: [{ $ifNull: ["$exchangeRate", 0] }, 0] }] },
-      1, "$exchangeRate",
+  $let: {
+    vars: { inr: { $multiply: [
+      { $ifNull: [amount, 0] },
+      { $cond: [
+        { $or: [{ $in: [{ $toUpper: { $ifNull: ["$currencyId", "INR"] } }, ["INR", ""]] }, { $lte: [{ $ifNull: ["$exchangeRate", 0] }, 0] }] },
+        1, "$exchangeRate",
+      ] },
+    ] } },
+    in: { $cond: [
+      { $eq: [{ $mod: [{ $multiply: ["$$inr", 8] }, 2] }, 1] },
+      { $floor: { $add: [{ $multiply: ["$$inr", 100] }, 0.5] } },
+      { $round: [{ $multiply: [{ $round: ["$$inr", 2] }, 100] }, 0] },
     ] },
-    100,
-  ] }, 0],
+  },
 });
 
 /** The rate a payment is made at: the one given, else the document's own rate (no gain or loss). */

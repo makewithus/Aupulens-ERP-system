@@ -1,6 +1,4 @@
-import { rejectForeignRecords } from "@/lib/tenant/foreignCustomer";
-import Customer from "@/models/sales/Customer";
-import Account from "@/models/finance/Account";
+import { loadJournalParties, rejectForeignJournalRefs } from "@/lib/accounting/journalParties";
 import { NextRequest, NextResponse } from "next/server";
 import { requireTenantId } from "@/lib/auth/requireTenantId";
 import { auth } from "@/auth";
@@ -40,12 +38,12 @@ export async function GET(
     await dbConnect();
 
     const item = await JournalEntry.findOne({ _id: id, tenantId })
-          .populate("lineIds.accountId")
-          .populate("lineIds.partnerId").lean();
+          .populate("lineIds.accountId").lean();
 
     if (!item)
       return NextResponse.json({ error: "Entry not found" }, { status: 404 });
 
+    await loadJournalParties([item], tenantId);
     return NextResponse.json(item);
   } catch (error: any) {
     return NextResponse.json({ error: error.message }, { status: 500 });
@@ -82,7 +80,7 @@ export async function PATCH(
       }
     }
 
-    const foreignRef = await rejectForeignRecords([[Account, (body.lineIds ?? []).map((l: any) => l.accountId)], [Customer, (body.lineIds ?? []).map((l: any) => l.partnerId)]], tenantId);
+    const foreignRef = await rejectForeignJournalRefs(body.lineIds, tenantId);
     if (foreignRef) return foreignRef;
 
     if (body.lineIds && Array.isArray(body.lineIds)) {
