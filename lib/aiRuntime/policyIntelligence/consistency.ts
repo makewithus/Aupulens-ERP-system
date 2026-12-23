@@ -3,6 +3,7 @@ import Invoice from "@/models/finance/Invoice";
 import Account from "@/models/finance/Account";
 import AiMaterialityPolicy, { findThreshold } from "@/models/ai/AiMaterialityPolicy";
 import { DOCUMENT_STATUS } from "@/lib/constants/statuses";
+import { inr, inrMinorExpr } from "@/lib/accounting/fxRate";
 
 /**
  * AI-26's consistency sweep (docs/ai/BRIEF-08a-BATCH-G.md, AI-26 algorithm steps 2-4). Every
@@ -33,8 +34,8 @@ export async function findCapitalizationInconsistencies(tenantId: string): Promi
   const threshold = findThreshold(policy as unknown as import("@/models/ai/AiMaterialityPolicy").IAiMaterialityPolicy | null, "capitalisation");
   if (!threshold?.absoluteAmount) return []; // nothing to check consistency against without a configured threshold
 
-  const bills = await Invoice.find({ tenantId, moveType: "in_invoice", state: { $ne: DOCUMENT_STATUS.CANCELLED }, amountTotal: { $gte: threshold.absoluteAmount } })
-    .select("name amountTotal invoiceLines")
+  const bills = await Invoice.find({ tenantId, moveType: "in_invoice", state: { $ne: DOCUMENT_STATUS.CANCELLED }, $expr: { $gte: [inrMinorExpr("$amountTotal"), threshold.absoluteAmount * 100] } })
+    .select("name amountTotal currencyId exchangeRate invoiceLines")
     .lean();
   if (bills.length === 0) return [];
 
@@ -52,10 +53,10 @@ export async function findCapitalizationInconsistencies(tenantId: string): Promi
     const lineTypes = ((b.invoiceLines ?? []) as { accountId?: unknown }[]).map((l) => (l.accountId ? typeById.get(String(l.accountId)) : undefined));
     const isCapitalized = lineTypes.includes("asset_fixed");
     const isExpensed = lineTypes.some((t) => t === "expense" || t === "expense_direct_cost" || t === "expense_depreciation");
-    if (isCapitalized) capitalized.push({ ref: String(b._id), detail: `${b.name} (₹${b.amountTotal}) posted to an asset_fixed account` });
+    if (isCapitalized) capitalized.push({ ref: String(b._id), detail: `${b.name} (₹${inr(b, b.amountTotal)}) posted to an asset_fixed account` });
     else if (isExpensed) {
-      expensed.push({ ref: String(b._id), detail: `${b.name} (₹${b.amountTotal}) posted to an expense account despite being above the ₹${threshold.absoluteAmount} capitalisation threshold` });
-      expensedValue += b.amountTotal ?? 0;
+      expensed.push({ ref: String(b._id), detail: `${b.name} (₹${inr(b, b.amountTotal)}) posted to an expense account despite being above the ₹${threshold.absoluteAmount} capitalisation threshold` });
+      expensedValue += inr(b, b.amountTotal);
     }
   }
 

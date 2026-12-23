@@ -10,6 +10,7 @@ import type {
   ActResult,
   VerifyResult,
 } from "@/lib/aiRuntime/workflows/types";
+import { inr } from "@/lib/accounting/fxRate";
 
 /**
  * AI-28 — Cut-off intelligence (docs/ai/BRIEF-04-BATCH-C.md, built last). Compares a posting
@@ -110,7 +111,7 @@ export const ai28CutoffIntelligence: WorkflowDefinition<Ai28Raw, Ai28Extracted, 
       state: { $ne: DOCUMENT_STATUS.CANCELLED },
       invoiceDate: { $gte: windowStart, $lte: windowEnd },
     })
-      .select("_id name invoiceDate amountTotal")
+      .select("_id name invoiceDate amountTotal currencyId exchangeRate")
       .lean();
 
     const candidates: CutoffCandidate[] = [];
@@ -119,7 +120,7 @@ export const ai28CutoffIntelligence: WorkflowDefinition<Ai28Raw, Ai28Extracted, 
       candidates.push({
         invoiceId: String(bill._id),
         invoiceName: (bill as { name?: string }).name ?? String(bill._id),
-        amount: (bill as { amountTotal?: number }).amountTotal ?? 0,
+        amount: inr(bill, bill.amountTotal),
         evaluation,
       });
     }

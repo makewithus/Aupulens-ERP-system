@@ -18,6 +18,7 @@ import { DOCUMENT_STATUS, AI_ATTENTION_STATUS } from "@/lib/constants/statuses";
 import { findComplianceObligationsAtRisk } from "./complianceCalendar";
 import { flipKillSwitch, isKilled } from "./killSwitches";
 import { raiseAttention, propose } from "@/lib/agents/proposals";
+import { inrMinor, inrMinorExpr, normalizeCurrency } from "@/lib/accounting/fxRate";
 
 /**
  * PRA-06 (PRD §70.8.3): Proactive detector runner (DET-01..DET-13) with precision gating.
@@ -201,7 +202,7 @@ async function detectDet01DuplicateBills(tenantId: string): Promise<DetectorFind
     moveType: "in_invoice",
     state: { $nin: ["cancelled", "rejected"] },
   })
-    .select("_id name partnerId vendorId amountTotal invoiceDate migrationOriginalBillNumber")
+    .select("_id name partnerId vendorId amountTotal currencyId exchangeRate invoiceDate migrationOriginalBillNumber")
     .sort({ invoiceDate: -1 })
     .limit(500)
     .lean<Array<Record<string, any>>>();
@@ -216,13 +217,13 @@ async function detectDet01DuplicateBills(tenantId: string): Promise<DetectorFind
         (a.vendorId && b.vendorId && String(a.vendorId) === String(b.vendorId)) ||
         (a.partnerId && b.partnerId && String(a.partnerId) === String(b.partnerId));
       if (!sameVendor) continue;
-      const amtA = Math.round(Number(a.amountTotal ?? 0) * 100);
-      const amtB = Math.round(Number(b.amountTotal ?? 0) * 100);
+      const amtA = inrMinor(a, a.amountTotal);
+      const sameAmount = normalizeCurrency(a.currencyId) === normalizeCurrency(b.currencyId) && Math.round(Number(a.amountTotal ?? 0) * 100) === Math.round(Number(b.amountTotal ?? 0) * 100);
       const diffDays = Math.abs(new Date(a.invoiceDate).getTime() - new Date(b.invoiceDate).getTime()) / 86_400_000;
       const sameNo =
         Boolean(a.migrationOriginalBillNumber && b.migrationOriginalBillNumber) &&
         norm(a.migrationOriginalBillNumber) === norm(b.migrationOriginalBillNumber);
-      if ((amtA === amtB && diffDays <= 7) || sameNo) {
+      if ((sameAmount && diffDays <= 7) || sameNo) {
         const pairKey = [String(a._id), String(b._id)].sort().join(":");
         if (seenPairs.has(pairKey)) continue;
         seenPairs.add(pairKey);
@@ -285,7 +286,7 @@ async function detectDet02BankDetailChange(tenantId: string, asOf: Date): Promis
     state: DOCUMENT_STATUS.POSTED,
     amountResidual: { $gt: 0 },
   })
-    .select("_id name partnerId vendorId amountResidual")
+    .select("_id name partnerId vendorId amountResidual currencyId exchangeRate")
     .lean<Array<Record<string, any>>>();
 
   const findings: DetectorFindingInput[] = [];
@@ -309,7 +310,7 @@ async function detectDet02BankDetailChange(tenantId: string, asOf: Date): Promis
       evidence: [{ kind: "record", ref: entityId, label: String(audit.docNumber ?? entityId) }],
       suggestedChecks: ["Call vendor on known verified number to confirm new IFSC/account", "Payee stays blocked until human sign-off"],
       suppressionKey: `det02:${entityId}:${String(audit._id)}`,
-      amountMinor: affectedBills.reduce((s, b) => s + Math.round(Number(b.amountResidual ?? 0) * 100), 0),
+      amountMinor: affectedBills.reduce((s, b) => s + inrMinor(b, b.amountResidual), 0),
       escalateAlways: true,
     });
   }
@@ -321,9 +322,9 @@ async function detectDet03MissingTds(tenantId: string): Promise<DetectorFindingI
     tenantId,
     moveType: "in_invoice",
     state: DOCUMENT_STATUS.POSTED,
-    amountUntaxed: { $gt: 30_000 },
+    $expr: { $gt: [inrMinorExpr("$amountUntaxed"), 3_000_000] }, // ₹30,000
   })
-    .select("_id name partnerId amountUntaxed amountTotal discrepancyNotes invoiceLines")
+    .select("_id name partnerId amountUntaxed amountTotal currencyId exchangeRate discrepancyNotes invoiceLines")
     .lean<Array<Record<string, any>>>();
 
   const roles = await PartyRole.find({ tenantId, role: "vendor", "tax.tdsSection": { $exists: true, $ne: null } })
@@ -346,14 +347,14 @@ async function detectDet03MissingTds(tenantId: string): Promise<DetectorFindingI
         detectorId: "DET-03",
         severity: "high",
         subjectRefs: [{ model: "Invoice", id: String(bill._id) }],
-        observed: `TDS (${role.tax?.tdsSection}) not withheld on posted bill ${bill.name} (₹${Number(bill.amountUntaxed).toLocaleString("en-IN")})`,
+        observed: `TDS (${role.tax?.tdsSection}) not withheld on posted bill ${bill.name} (₹${(inrMinor(bill, bill.amountUntaxed) / 100).toLocaleString("en-IN")})`,
         expectedRange: `TDS section ${role.tax?.tdsSection} withheld above threshold`,
         deviation: "Missing TDS deduction on liable vendor bill",
         historicalBasis: "Vendor tax profile & Sec 194C/194J/194I thresholds",
         evidence: [{ kind: "document", ref: String(bill._id), label: String(bill.name ?? bill._id) }],
         suggestedChecks: ["Post correcting TDS accrual entry", "Deduct TDS from settlement"],
         suppressionKey: `det03:${String(bill._id)}`,
-        amountMinor: Math.round(Number(bill.amountUntaxed ?? 0) * (Number(role.tax?.tdsRate ?? 10) / 100) * 100),
+        amountMinor: Math.round(inrMinor(bill, bill.amountUntaxed) * (Number(role.tax?.tdsRate ?? 10) / 100)),
       });
     }
   }
@@ -397,7 +398,7 @@ async function detectDet05MsmeOverdue(tenantId: string, asOf: Date): Promise<Det
     state: DOCUMENT_STATUS.POSTED,
     amountResidual: { $gt: 0 },
   })
-    .select("_id name partnerId invoiceDate dueDate amountResidual")
+    .select("_id name partnerId invoiceDate dueDate amountResidual currencyId exchangeRate")
     .lean<Array<Record<string, any>>>();
 
   const findings: DetectorFindingInput[] = [];
@@ -418,7 +419,7 @@ async function detectDet05MsmeOverdue(tenantId: string, asOf: Date): Promise<Det
         evidence: [{ kind: "document", ref: String(bill._id), label: String(bill.name ?? bill._id) }],
         suggestedChecks: ["Prioritize in next payment run"],
         suppressionKey: `det05:${String(bill._id)}`,
-        amountMinor: Math.round(Number(bill.amountResidual ?? 0) * 100),
+        amountMinor: inrMinor(bill, bill.amountResidual),
       });
     }
   }
@@ -559,7 +560,7 @@ async function detectDet09MissingRecurringBill(tenantId: string, asOf: Date): Pr
     moveType: "in_invoice",
     state: { $nin: ["cancelled", "rejected"] },
   })
-    .select("_id name partnerId vendorId invoiceDate amountTotal")
+    .select("_id name partnerId vendorId invoiceDate amountTotal currencyId exchangeRate")
     .lean<Array<Record<string, any>>>();
 
   const byVendor = new Map<string, Array<Record<string, any>>>();
@@ -584,7 +585,7 @@ async function detectDet09MissingRecurringBill(tenantId: string, asOf: Date): Pr
     if (hasCurrentMonth) continue;
     const avgDay = Math.round(prior.reduce((s, b) => s + new Date(b.invoiceDate).getUTCDate(), 0) / prior.length);
     if (asOf.getUTCDate() > avgDay) {
-      const avgMinor = Math.round((prior.reduce((s, b) => s + Number(b.amountTotal ?? 0), 0) / prior.length) * 100);
+      const avgMinor = Math.round(prior.reduce((s, b) => s + inrMinor(b, b.amountTotal), 0) / prior.length);
       findings.push({
         detectorId: "DET-09",
         severity: "medium",
@@ -649,7 +650,7 @@ async function detectDet11CustomerCreditRisk(tenantId: string, asOf: Date): Prom
     amountResidual: { $gt: 0 },
     dueDate: { $lte: overdueCutoff90 },
   })
-    .select("_id name partnerId dueDate amountResidual")
+    .select("_id name partnerId dueDate amountResidual currencyId exchangeRate")
     .lean<Array<Record<string, any>>>();
 
   return overdue.map((inv) => {
@@ -658,14 +659,14 @@ async function detectDet11CustomerCreditRisk(tenantId: string, asOf: Date): Prom
       detectorId: "DET-11",
       severity: days > 180 ? "critical" : "high",
       subjectRefs: [{ model: "Invoice", id: String(inv._id) }],
-      observed: `Customer invoice ${inv.name} overdue ${days} days (₹${Number(inv.amountResidual).toLocaleString("en-IN")}); watch for Ind AS 109 ECL`,
+      observed: `Customer invoice ${inv.name} overdue ${days} days (₹${(inrMinor(inv, inv.amountResidual) / 100).toLocaleString("en-IN")}); watch for Ind AS 109 ECL`,
       expectedRange: "Collected within 90 days of due date",
       deviation: `Overdue ${days} days`,
       historicalBasis: "§67.18.3 Ind AS 109 overdue watch rule",
       evidence: [{ kind: "document", ref: String(inv._id), label: String(inv.name ?? inv._id) }],
       suggestedChecks: ["Place customer on credit watch", "Review for ECL provision"],
       suppressionKey: `det11:${String(inv._id)}`,
-      amountMinor: Math.round(Number(inv.amountResidual ?? 0) * 100),
+      amountMinor: inrMinor(inv, inv.amountResidual),
     };
   });
 }

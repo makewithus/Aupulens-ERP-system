@@ -12,6 +12,7 @@ import { SalesInvoice } from "@/models/sales/SalesInvoice";
 import Customer from "@/models/sales/Customer";
 import Invoice from "@/models/finance/Invoice"; // accounting invoices (in_invoice = payables)
 import type { Receivable } from "@/lib/twin/cashflow";
+import { inr } from "@/lib/accounting/fxRate";
 
 export interface GraphNode { id: string; kind: "customer" | "vendor" | "invoice" | "bill"; label: string; value?: number; meta?: Record<string, unknown> }
 export interface GraphEdge { from: string; to: string; kind: string; value?: number }
@@ -65,7 +66,7 @@ export async function buildBusinessGraph(tenantId: string, opts: { maxCustomers?
   // Payables: accounting in_invoice grouped by vendor/partner.
   const bills = await (Invoice as any)
     .find({ tenantId, moveType: "in_invoice" })
-    .select("name amountTotal partnerId state")
+    .select("name amountTotal currencyId exchangeRate partnerId state")
     .sort({ createdAt: -1 })
     .limit(120)
     .lean();
@@ -78,9 +79,9 @@ export async function buildBusinessGraph(tenantId: string, opts: { maxCustomers?
       nodes.push({ id: vid, kind: "vendor", label: "Vendor", value: 0 });
     }
     const billNode = `bill:${b._id}`;
-    totalPayable += b.state === "posted" ? (b.amountTotal || 0) : 0;
-    nodes.push({ id: billNode, kind: "bill", label: b.name || "BILL", value: b.amountTotal, meta: { state: b.state } });
-    edges.push({ from: vid, to: billNode, kind: "owed", value: b.amountTotal });
+    totalPayable += b.state === "posted" ? inr(b, b.amountTotal) : 0;
+    nodes.push({ id: billNode, kind: "bill", label: b.name || "BILL", value: inr(b, b.amountTotal), meta: { state: b.state } });
+    edges.push({ from: vid, to: billNode, kind: "owed", value: inr(b, b.amountTotal) });
   }
 
   return {

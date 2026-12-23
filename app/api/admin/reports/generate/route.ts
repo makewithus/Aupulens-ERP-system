@@ -3,6 +3,7 @@ import { requireTenantId } from "@/lib/auth/requireTenantId";
 import { auth } from "@/auth";
 import connectDB from "@/lib/db";
 import { DOCUMENT_STATUS } from "@/lib/constants/statuses";
+import { inr } from "@/lib/accounting/fxRate";
 
 export async function POST(request: NextRequest) {
   try {
@@ -138,10 +139,10 @@ export async function POST(request: NextRequest) {
 
         const revenue = invoices
           .filter((inv: any) => inv.state === DOCUMENT_STATUS.POSTED)
-          .reduce((sum, inv: any) => sum + (Number(inv.amountTotal) || 0), 0);
+          .reduce((sum, inv: any) => sum + inr(inv, inv.amountTotal), 0);
         const expenses = bills
           .filter((inv: any) => inv.state === DOCUMENT_STATUS.POSTED)
-          .reduce((sum, inv: any) => sum + (Number(inv.amountTotal) || 0), 0);
+          .reduce((sum, inv: any) => sum + inr(inv, inv.amountTotal), 0);
         const netIncome = revenue - expenses;
         const profitMargin =
           revenue > 0 ? ((netIncome / revenue) * 100).toFixed(1) : 0;
@@ -615,7 +616,7 @@ export async function POST(request: NextRequest) {
             inv.moveType === "out_invoice" && inv.state === DOCUMENT_STATUS.POSTED,
         );
         const totalIncome = incomeInvoices.reduce(
-          (sum, inv: any) => sum + (Number(inv.amountTotal) || 0),
+          (sum, inv: any) => sum + inr(inv, inv.amountTotal),
           0,
         );
 
@@ -624,7 +625,7 @@ export async function POST(request: NextRequest) {
           (inv: any) => inv.moveType === "in_invoice" && inv.state === DOCUMENT_STATUS.POSTED,
         );
         const totalExpenses = expenseInvoices.reduce(
-          (sum, inv: any) => sum + (Number(inv.amountTotal) || 0),
+          (sum, inv: any) => sum + inr(inv, inv.amountTotal),
           0,
         );
 
@@ -709,7 +710,7 @@ export async function POST(request: NextRequest) {
               inv.moveType === "out_invoice" && inv.state === DOCUMENT_STATUS.POSTED,
           )
           .reduce(
-            (sum, inv: any) => sum + (Number(inv.amountResidual) || 0),
+            (sum, inv: any) => sum + inr(inv, inv.amountResidual),
             0,
           );
 
@@ -729,7 +730,7 @@ export async function POST(request: NextRequest) {
               inv.moveType === "in_invoice" && inv.state === DOCUMENT_STATUS.POSTED,
           )
           .reduce(
-            (sum, inv: any) => sum + (Number(inv.amountResidual) || 0),
+            (sum, inv: any) => sum + inr(inv, inv.amountResidual),
             0,
           );
 

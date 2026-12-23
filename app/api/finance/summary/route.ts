@@ -6,6 +6,7 @@ import Invoice from "@/models/finance/Invoice";
 import { buildPostedCashFlowTotals, buildPostedJournalReport } from "@/lib/accounting/reports";
 import { ageOpenItems } from "@/lib/analytics/metrics/ageing";
 import { AGEING_BUCKETS } from "@/lib/analytics/metrics/contract";
+import { inr } from "@/lib/accounting/fxRate";
 
 const RISK = ["low", "medium", "high", "critical", "critical"] as const;
 /** Bucket labels as the summary has always named them (A-01), from the CH-07 subledger ageing. */
@@ -160,7 +161,7 @@ export async function GET() {
             _id: b._id,
             name: b.name,
             partner: b.partnerId?.header?.name || "N/A",
-            amount: b.amountTotal,
+            amount: inr(b, b.amountTotal),
             state: b.state,
             date: b.invoiceDate,
           })),
@@ -168,7 +169,7 @@ export async function GET() {
             _id: i._id,
             name: i.name,
             partner: i.partnerId?.header?.name || "N/A",
-            amount: i.amountTotal,
+            amount: inr(i, i.amountTotal),
             state: i.state,
             date: i.invoiceDate,
           })),

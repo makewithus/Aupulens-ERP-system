@@ -3,6 +3,7 @@ import connectDB from "@/lib/db";
 import Invoice from "@/models/finance/Invoice";
 import Customer from "@/models/sales/Customer";
 import { DOCUMENT_STATUS, PAYMENT_STATE } from "@/lib/constants/statuses";
+import { inr } from "@/lib/accounting/fxRate";
 
 /**
  * AI-20's related-party detection (docs/ai/BRIEF-06-BATCH-E.md, AI-20 Part B item 2) — buildable
@@ -158,14 +159,14 @@ async function loadOpenBalances(tenantId: string, moveType: "out_invoice" | "in_
     paymentState: { $ne: PAYMENT_STATE.PAID },
     state: { $ne: DOCUMENT_STATUS.CANCELLED },
   })
-    .select("partnerId amountResidual")
+    .select("partnerId amountResidual currencyId exchangeRate")
     .lean();
 
   const map = new Map<string, { total: number; refs: string[] }>();
   for (const r of rows) {
     const key = String(r.partnerId);
     const entry = map.get(key) ?? { total: 0, refs: [] };
-    entry.total += (r as { amountResidual?: number }).amountResidual ?? 0;
+    entry.total += inr(r, r.amountResidual);
     entry.refs.push(String(r._id));
     map.set(key, entry);
   }

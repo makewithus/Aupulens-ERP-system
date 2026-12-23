@@ -250,6 +250,11 @@ export async function PATCH(
       return NextResponse.json({ success: true, expense });
     }
 
+    // An approval covers the figures that were approved: changing one sends the expense back to draft (as bills do).
+    if (expense.status === DOCUMENT_STATUS.APPROVED && (!body.status || body.status === expense.status) && changedFields(expense, body).length) {
+      body.status = DOCUMENT_STATUS.DRAFT;
+    }
+
     expense = await Expense.findOneAndUpdate(
       { _id: id, tenantId, status: expense.status, updatedAt: expense.updatedAt }, // a stale save can't undo a posting
       { $set: body },

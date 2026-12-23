@@ -13,6 +13,7 @@ import {
   buildPostedDebitCreditSeries,
   buildPostedIncomeExpenseSeries,
 } from '@/lib/accounting/reports';
+import { inr } from "@/lib/accounting/fxRate";
 
 function getCurrentBookValue(asset: {
   originalValue: number;
@@ -102,18 +103,18 @@ await connectDB();
 
         const statusBreakdown = {
           receivables: {
-            paid: invoices.filter(i => i.paymentState === PAYMENT_STATE.PAID).reduce((sum, i) => sum + i.amountTotal, 0),
+            paid: invoices.filter(i => i.paymentState === PAYMENT_STATE.PAID).reduce((sum, i) => sum + inr(i, i.amountTotal), 0),
             pending: invoices
               .filter(i => OPEN_PAYMENT_STATES.has(i.paymentState))
-              .reduce((sum, i) => sum + (Number(i.amountResidual) || 0), 0),
-            overdue: invoices.filter(i => i.paymentState === PAYMENT_STATE.OVERDUE).reduce((sum, i) => sum + (Number(i.amountResidual) || 0), 0),
+              .reduce((sum, i) => sum + inr(i, i.amountResidual), 0),
+            overdue: invoices.filter(i => i.paymentState === PAYMENT_STATE.OVERDUE).reduce((sum, i) => sum + inr(i, i.amountResidual), 0),
           },
           payables: {
-            paid: bills.filter(isBillPaid).reduce((sum, b) => sum + b.amountTotal, 0),
+            paid: bills.filter(isBillPaid).reduce((sum, b) => sum + inr(b, b.amountTotal), 0),
             pending: bills
               .filter(b => !isBillPaid(b) && !isBillOverdue(b) && !EXCLUDED_BILL_STATUSES.has(b.state))
-              .reduce((sum, b) => sum + (Number(b.amountResidual) || 0), 0),
-            overdue: bills.filter(isBillOverdue).reduce((sum, b) => sum + (Number(b.amountResidual) || 0), 0),
+              .reduce((sum, b) => sum + inr(b, b.amountResidual), 0),
+            overdue: bills.filter(isBillOverdue).reduce((sum, b) => sum + inr(b, b.amountResidual), 0),
           },
         };
 
@@ -139,11 +140,11 @@ await connectDB();
         const allInvoices = await Invoice.find({ tenantId }).lean();
         
         const invoiceStatusTotals = {
-          paid: allInvoices.filter(i => i.paymentState === PAYMENT_STATE.PAID).reduce((sum, i) => sum + i.amountTotal, 0),
+          paid: allInvoices.filter(i => i.paymentState === PAYMENT_STATE.PAID).reduce((sum, i) => sum + inr(i, i.amountTotal), 0),
           pending: allInvoices
             .filter(i => OPEN_PAYMENT_STATES.has(i.paymentState))
-            .reduce((sum, i) => sum + i.amountTotal, 0),
-          overdue: allInvoices.filter(i => i.paymentState === PAYMENT_STATE.OVERDUE).reduce((sum, i) => sum + i.amountTotal, 0),
+            .reduce((sum, i) => sum + inr(i, i.amountTotal), 0),
+          overdue: allInvoices.filter(i => i.paymentState === PAYMENT_STATE.OVERDUE).reduce((sum, i) => sum + inr(i, i.amountTotal), 0),
         };
 
         data = [
@@ -157,11 +158,11 @@ await connectDB();
         const allBills = await Invoice.find({ tenantId, moveType: 'in_invoice' }).lean();
         
         const billStatusTotals = {
-          paid: allBills.filter(isBillPaid).reduce((sum, b) => sum + b.amountTotal, 0),
+          paid: allBills.filter(isBillPaid).reduce((sum, b) => sum + inr(b, b.amountTotal), 0),
           pending: allBills
             .filter(b => !isBillPaid(b) && !isBillOverdue(b) && !EXCLUDED_BILL_STATUSES.has(b.state))
-            .reduce((sum, b) => sum + (Number(b.amountResidual) || 0), 0),
-          overdue: allBills.filter(isBillOverdue).reduce((sum, b) => sum + (Number(b.amountResidual) || 0), 0),
+            .reduce((sum, b) => sum + inr(b, b.amountResidual), 0),
+          overdue: allBills.filter(isBillOverdue).reduce((sum, b) => sum + inr(b, b.amountResidual), 0),
         };
 
         data = [
@@ -192,11 +193,11 @@ await connectDB();
           }
           
           const entry = invoicesByDate.get(dateKey)!;
-          entry.total += inv.amountTotal;
+          entry.total += inr(inv, inv.amountTotal);
           if (inv.paymentState === PAYMENT_STATE.PAID) {
-            entry.paid += inv.amountTotal;
+            entry.paid += inr(inv, inv.amountTotal);
           } else {
-            entry.pending += inv.amountTotal;
+            entry.pending += inr(inv, inv.amountTotal);
           }
         });
 
@@ -224,11 +225,11 @@ await connectDB();
           }
           
           const entry = billsByDate.get(dateKey)!;
-          entry.total += bill.amountTotal;
+          entry.total += inr(bill, bill.amountTotal);
           if (isBillPaid(bill)) {
-            entry.paid += bill.amountTotal;
+            entry.paid += inr(bill, bill.amountTotal);
           } else {
-            entry.pending += bill.amountTotal;
+            entry.pending += inr(bill, bill.amountTotal);
           }
         });
 

@@ -16,6 +16,7 @@ import { deriveAssertions } from "@/lib/aiRuntime/evidence/deriveAssertions";
 import { computeComplianceReadiness } from "@/lib/aiRuntime/compliance/computeReadiness";
 import type { IAiCloseBlocker, AiCloseDomainStatus, IAiCloseDomain } from "@/models/ai/AiCloseState";
 import { AI_CLOSE_DOMAIN_STATUS } from "@/models/ai/AiCloseState";
+import { inr } from "@/lib/accounting/fxRate";
 
 /**
  * AI-13's 16 close domains (docs/ai/BRIEF-04-BATCH-C.md, AI-13; `compliance` added Chunk 6 per
@@ -282,7 +283,7 @@ export async function checkFixedAssetsDomain(tenantId: string, periodEnd: Date, 
 export async function checkFxDomain(tenantId: string, periodEnd: Date, ctx: DomainMaterialityContext): Promise<DomainResult> {
   await connectDB();
   const nonInrInvoices = await Invoice.find({ tenantId, currencyId: { $ne: "INR" }, state: { $ne: DOCUMENT_STATUS.CANCELLED } })
-    .select("_id name currencyId amountResidual")
+    .select("_id name currencyId exchangeRate amountResidual")
     .lean();
   const nonInrBankAccounts = await BankAccount.find({ tenantId, currency: { $ne: "INR" } }).select("_id accountName currency").lean();
 
@@ -298,10 +299,10 @@ export async function checkFxDomain(tenantId: string, periodEnd: Date, ctx: Doma
     if (!rate) {
       blockers.push({
         id: `fx-invoice-${inv._id}`,
-        severity: classifyBlockerSeverity({ isHard: false, amount: (inv as { amountResidual?: number }).amountResidual, ageDays: 0, materialityConfigured: Boolean(threshold), materialityThreshold: threshold?.absoluteAmount }),
+        severity: classifyBlockerSeverity({ isHard: false, amount: inr(inv, inv.amountResidual), ageDays: 0, materialityConfigured: Boolean(threshold), materialityThreshold: threshold?.absoluteAmount }),
         title: "Non-INR balance with no FX rate for period end",
         detail: `Invoice ${(inv as { name?: string }).name} is in ${currency} with no FxRate on or before ${periodEnd.toISOString().slice(0, 10)}`,
-        amount: (inv as { amountResidual?: number }).amountResidual,
+        amount: inr(inv, inv.amountResidual),
         owner: "finance",
         evidence: [{ kind: "record" as const, ref: String(inv._id), label: "Invoice" }],
         recommendedAction: "Enter a manual or imported FxRate for this currency/date",

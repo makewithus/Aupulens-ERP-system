@@ -160,7 +160,7 @@ export async function fixedAssets(tenantId: string): Promise<AssetRow[]> {
     return {
       code: sid(x.migrationSourceKey).split(":").pop() || sid(a._id), name: sid(x.name), costMinor: toMinor(x.originalValue),
       accDepMinor: toMinor(x.openingAccumulatedDepreciation) + (depBy.get(sid(a._id)) ?? 0) + (depBy.get(x.name) ?? 0), putToUse: day(x.purchaseDate), method: x.method ?? "linear", lifeYears: Number(x.durationYears) || 0,
-      assetAccount: code.get(sid(x.accounts?.assetAccountId)) ?? "", accDepAccount: code.get(sid(x.accounts?.depreciationAccountId)) ?? "", status: sid(x.status),
+      assetAccount: code.get(sid(x.accounts?.assetAccountId)) ?? "", accDepAccount: code.get(sid(x.accounts?.accumulatedDepreciationAccountId ?? x.accounts?.depreciationAccountId)) ?? "", status: sid(x.status),
     };
   });
 }

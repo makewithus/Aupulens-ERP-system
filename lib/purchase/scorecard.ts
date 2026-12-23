@@ -5,6 +5,7 @@ import PurchaseOrder from "@/models/finance/PurchaseOrder";
 import SupplierScore from "@/models/purchase/SupplierScore";
 import Party from "@/models/shared/Party";
 import { DOCUMENT_STATUS, PAYMENT_STATE } from "@/lib/constants/statuses";
+import { inrMinor } from "@/lib/accounting/fxRate";
 
 /**
  * PRC-06 / PRC-14 (Cross-module 05 pp. 2-4, 9, GT-PRC-4):
@@ -77,7 +78,7 @@ export async function getMsmeDuesReport(
 
     if (opts.withinDays !== undefined && daysUntilDue > opts.withinDays) continue;
 
-    const residualMinor = Math.round(Number(bill.amountResidual ?? bill.amountTotal ?? 0) * 100);
+    const residualMinor = inrMinor(bill, bill.amountResidual ?? bill.amountTotal);
     const cat = party.msme.category as "micro" | "small" | "medium";
 
     rows.push({

@@ -42,6 +42,7 @@ import ExternalId from "@/models/shared/ExternalId";
 import { runFinancialTransaction } from "@/lib/accounting/financialTransaction";
 import { getAccountClass } from "@/lib/accounting/classes/registry";
 import { getAccountBalances } from "@/lib/accounting/accountBalances";
+import { resolveDepreciationExpenseAccount } from "@/lib/accounting/accumulatedDepreciation";
 import { ageOpenItems } from "@/lib/analytics/metrics/ageing";
 import { DOCUMENT_STATUS, PAYMENT_STATE, SALES_INVOICE_STATUS, STOCK_MOVE_STATUS } from "@/lib/constants/statuses";
 import { stagedTallyTrialBalance } from "./tally";
@@ -518,12 +519,14 @@ export async function applyOpeningPlan(plan: OpeningPlan, userId: string, budget
     // The row names source account codes: resolve them as their balances were posted.
     const codeOf = (k: string) => plan.sources.find((x) => x.key === k)?.postedCode ?? k;
     const assetAccountId = accountId.get(codeOf(a.assetAccount));
-    const depreciationAccountId = accountId.get(codeOf(a.accDepAccount));
-    if (!assetAccountId || !depreciationAccountId) throw new OpeningPlanError("ASSET_ACCOUNT_MISSING", `Asset ${a.code}: accounts ${a.assetAccount} / ${a.accDepAccount} are not in the chart.`);
+    const accumulatedDepreciationAccountId = accountId.get(codeOf(a.accDepAccount));
+    if (!assetAccountId || !accumulatedDepreciationAccountId) throw new OpeningPlanError("ASSET_ACCOUNT_MISSING", `Asset ${a.code}: accounts ${a.assetAccount} / ${a.accDepAccount} are not in the chart.`);
+    // The register names no expense account: use the company's own. Without one the contra is kept and posting asks for it.
+    const depreciationAccountId = (await resolveDepreciationExpenseAccount(tenantId, String(accumulatedDepreciationAccountId))) ?? accumulatedDepreciationAccountId;
     await once("asset", a.code, "Asset", (s) => mk(Asset, {
       tenantId, name: a.name, purchaseDate: new Date(`${a.putToUse}T00:00:00+05:30`), originalValue: rupees(a.costMinor), durationYears: a.lifeYears,
       method: a.method === "degressive" ? "degressive" : "linear", openingAccumulatedDepreciation: rupees(a.accDepMinor),
-      accounts: { assetAccountId, depreciationAccountId }, status: DOCUMENT_STATUS.POSTED, migrationSourceKey: `${tag}:${a.code}`,
+      accounts: { assetAccountId, depreciationAccountId, accumulatedDepreciationAccountId }, status: DOCUMENT_STATUS.POSTED, migrationSourceKey: `${tag}:${a.code}`,
     }, s));
   }
 

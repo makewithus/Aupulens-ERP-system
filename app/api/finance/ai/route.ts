@@ -9,6 +9,7 @@ import {
   buildPostedCashFlowTotals,
   buildPostedJournalReport,
 } from '@/lib/accounting/reports';
+import { inr, inrMinorExpr } from "@/lib/accounting/fxRate";
 
 export async function POST(req: Request) {
   try {
@@ -43,7 +44,7 @@ export async function POST(req: Request) {
         paymentState: { $in: [PAYMENT_STATE.NOT_PAID, PAYMENT_STATE.PARTIAL, PAYMENT_STATE.OVERDUE] },
       };
       if (amount > 0) {
-        query.amountTotal = { $gte: amount };
+        query.$expr = { $gte: [inrMinorExpr("$amountTotal"), amount * 100] };
       }
 
       const invoices = await Invoice.find(query).limit(10);
@@ -88,7 +89,7 @@ export async function POST(req: Request) {
       }
 
       const bills = await Invoice.find(query).populate('partnerId', 'header.name').limit(10);
-      const totalPayable = bills.reduce((sum, bill) => sum + (Number(bill.amountResidual) || 0), 0);
+      const totalPayable = bills.reduce((sum, bill) => sum + inr(bill, bill.amountResidual), 0);
 
       return NextResponse.json({
         response: `Outstanding payables: ₹${totalPayable.toLocaleString('en-IN')} across ${bills.length} bills`,

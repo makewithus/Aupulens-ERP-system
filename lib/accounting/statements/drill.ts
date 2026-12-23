@@ -48,6 +48,7 @@ import {
 } from "./engine";
 import { loadPlacements, type Placement } from "./placement";
 import { fiscalYearStartDay, isDay, priorPeriod, priorYear, type DayRange } from "./periods";
+import { inrMinor } from "@/lib/accounting/fxRate";
 
 export class DrillError extends Error {
   constructor(public status: number, public code: string, message: string) {
@@ -707,10 +708,10 @@ function sourceDefs(tenantId: string): SourceDef[] {
     },
     {
       kind: "invoice", model: Invoice, origins: ["sales", "purchase"], journalFields: [],
-      select: "name invoiceDate state moveType amountTotal partnerId vendorId",
+      select: "name invoiceDate state moveType amountTotal currencyId exchangeRate partnerId vendorId",
       summarize: async (d) => ({
         kind: INVOICE_KINDS[d.moveType] ?? "invoice",
-        number: d.name, date: businessDate(d.invoiceDate), status: d.state, amountMinor: toMinor(d.amountTotal ?? 0),
+        number: d.name, date: businessDate(d.invoiceDate), status: d.state, amountMinor: inrMinor(d, d.amountTotal),
         counterparty: String(d.moveType).startsWith("in_") && d.vendorId ? await vendor(tenantId, d.vendorId) : await customer(tenantId, d.partnerId),
         href: String(d.moveType).startsWith("in_") ? `/finance/bills?id=${d._id}` : `/finance/invoices?id=${d._id}`,
       }),

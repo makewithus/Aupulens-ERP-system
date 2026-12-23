@@ -7,7 +7,7 @@ import { AI_AUTONOMY_LEVEL, AI_TOOL_SIDE_EFFECT, DOCUMENT_STATUS } from "@/lib/c
 import { registerTool } from "@/lib/aiRuntime/tools/registry";
 import { buildPeriods, sumPeriodAmounts, buildDepreciationPeriods } from "@/lib/aiRuntime/schedules/scheduleMath";
 import { assetDepreciationHistory, depreciationRefusal, depreciationSource } from "@/lib/accounting/assetDepreciation";
-import { resolveAccumulatedDepreciationAccount } from "@/lib/accounting/accumulatedDepreciation";
+import { NO_DEPRECIATION_EXPENSE_ACCOUNT, resolveAccumulatedDepreciationAccount, resolveDepreciationExpenseAccount } from "@/lib/accounting/accumulatedDepreciation";
 import { businessDate } from "@/lib/accounting/reportDate";
 import { createJournalEntry, isAwaitingReview, type JournalPostingInput } from "@/lib/accounting/posting";
 import { journalLinesAreBalanced } from "@/lib/accounting/journal-validation";
@@ -200,6 +200,9 @@ async function draftDepreciationScheduleHandler(args: DraftDepreciationScheduleA
     throw new Error(`Asset ${args.assetId} has nothing left to depreciate`);
   }
 
+  const debitAccountId = await resolveDepreciationExpenseAccount(args.tenantId, asset.accounts.depreciationAccountId);
+  if (!debitAccountId) throw new Error(NO_DEPRECIATION_EXPENSE_ACCOUNT);
+
   const schedule = await AiSchedule.create({
     tenantId: args.tenantId,
     scheduleType: "depreciation",
@@ -210,8 +213,8 @@ async function draftDepreciationScheduleHandler(args: DraftDepreciationScheduleA
     frequency: "monthly",
     totalAmount: totalDepreciable,
     currency: "INR",
-    debitAccountId: asset.accounts.depreciationAccountId,
-    creditAccountId: await resolveAccumulatedDepreciationAccount(args.tenantId, asset.accounts.assetAccountId, asset.accounts.accumulatedDepreciationAccountId),
+    debitAccountId,
+    creditAccountId: await resolveAccumulatedDepreciationAccount(args.tenantId, asset.accounts.assetAccountId, asset.accounts.accumulatedDepreciationAccountId ?? asset.accounts.depreciationAccountId),
     basis: "stated",
     periods,
     recognisedToDate: 0,

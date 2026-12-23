@@ -2,6 +2,7 @@ import connectDB from "@/lib/db";
 import Invoice from "@/models/finance/Invoice";
 import JournalEntry from "@/models/finance/JournalEntry";
 import { DOCUMENT_STATUS } from "@/lib/constants/statuses";
+import { inr } from "@/lib/accounting/fxRate";
 
 /**
  * AI-19's observed payment terms (docs/ai/BRIEF-08a-BATCH-G.md, AI-19 detection set item 7) —
@@ -28,7 +29,7 @@ export interface ObservedTerms {
 export async function computeObservedPaymentTerms(tenantId: string, vendorId: string): Promise<ObservedTerms | null> {
   await connectDB();
   const bills = await Invoice.find({ tenantId, partnerId: vendorId, moveType: "in_invoice", paymentState: "paid" })
-    .select("_id name invoiceDate amountTotal")
+    .select("_id name invoiceDate amountTotal currencyId exchangeRate")
     .lean();
   if (bills.length === 0) return null;
 
@@ -66,7 +67,7 @@ export async function computeObservedPaymentTerms(tenantId: string, vendorId: st
     evidence.push({ kind: "record", ref: billId, label: bill.name ?? "" });
 
     const paidAmount = paidAmountByBill.get(billId) ?? 0;
-    const total = bill.amountTotal ?? 0;
+    const total = inr(bill, bill.amountTotal);
     if (total > 0 && paidAmount > 0 && paidAmount < total * 0.999) {
       const percent = Math.round(((total - paidAmount) / total) * 10000) / 100;
       discountSamples.push({ percent, days });

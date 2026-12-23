@@ -75,6 +75,7 @@ async function makeSchedule(workflowId: "AI-07" | "AI-08" | "AI-10") {
   const assetAccountId = await makeAccount("asset_fixed");
   const accumDepAccountId = await makeAccount("asset_fixed", "accumulated_depreciation");
   const depAccountId = await makeAccount("expense_depreciation");
+  await seedOpening(assetAccountId, await makeAccount("liability_current")); // the cost must be booked before it can be depreciated
   const asset = await Asset.create({ tenantId: TENANT, name: `Printer ${Math.random()}`, purchaseDate: new Date("2026-01-01"), originalValue: 12000, salvageValue: 0, method: "linear", durationYears: 1, accounts: { assetAccountId, depreciationAccountId: depAccountId }, status: "posted" });
   return AiSchedule.create({ ...common, scheduleType: "depreciation", sourceRef: { model: "Asset", id: String(asset._id) }, debitAccountId: depAccountId, creditAccountId: accumDepAccountId });
 }

@@ -15,6 +15,7 @@ import type {
   ActResult,
   VerifyResult,
 } from "@/lib/aiRuntime/workflows/types";
+import { inr } from "@/lib/accounting/fxRate";
 
 /**
  * AI-07 — Accrual intelligence (docs/ai/BRIEF-03-BATCH-B.md). "Nothing exists" — fully new — but
@@ -200,7 +201,7 @@ export const ai07AccrualIntelligence: WorkflowDefinition<Ai07Raw, Ai07Extracted,
         mode: "accuracy_check",
         actingUserId: observed.raw.actingUserId,
         invoiceId: observed.raw.invoiceId!,
-        invoiceAmount: (invoice as { amountTotal?: number }).amountTotal ?? 0,
+        invoiceAmount: inr(invoice, invoice.amountTotal),
         poId: po ? String(po._id) : null,
         priorAccrualAmount,
         priorScheduleIds,
