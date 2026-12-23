@@ -16,6 +16,8 @@ import { isReservedSubdomain } from "@/lib/tenant/reservedSubdomains";
 import { isValidSubdomainSlug, normalizeSubdomainSlug } from "@/lib/tenant/host";
 import { requireMasterAdminSession } from "@/lib/tenant/masterAdminAuth";
 import { emitPlatformAuditEvent } from "@/lib/platform/audit/emit";
+import { buildInitialCountryPack } from "@/lib/country-packs/contract";
+import { NEW_COMPANY_KERNEL_SETTINGS } from "@/lib/platform/featureFlags";
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -83,6 +85,17 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const { applyStartingChartWithRetry, resolveInStartingChart, StartingChartError } = await import("@/lib/accounting/startingChart");
+    let startingRows: ReturnType<typeof resolveInStartingChart>["rows"];
+    try {
+      startingRows = resolveInStartingChart(body.coaAdditions).rows;
+    } catch (chartError) {
+      if (chartError instanceof StartingChartError) {
+        return NextResponse.json({ error: chartError.message }, { status: 422 });
+      }
+      throw chartError;
+    }
+
     await connectDB();
 
     const existingOrg = await Organization.findOne({
@@ -112,6 +125,11 @@ export async function POST(req: NextRequest) {
       subdomain: normalizedSubdomain,
       status: ORGANIZATION_STATUS.ACTIVE,
       ownerUserId: temporaryOwnerUserId,
+      settings: {
+        ledger: { v2: { reports: true } }, // D13: new workspaces start on the ledger store
+        kernel: NEW_COMPANY_KERNEL_SETTINGS, // COR-20: new workspaces start on core kernel engines
+        countryPack: buildInitialCountryPack(typeof body.country === "string" ? body.country : undefined),
+      },
     });
 
     try {
@@ -128,6 +146,8 @@ export async function POST(req: NextRequest) {
 
       organization.ownerUserId = ownerUser._id as any;
       await organization.save();
+
+      await applyStartingChartWithRetry({ tenantId: normalizedSubdomain, createdBy: String(ownerUser._id), rows: startingRows });
     } catch (innerErr) {
       await Organization.findByIdAndDelete(organization._id).catch(() => {});
       await User.deleteMany({ tenantId: normalizedSubdomain, email: ownerEmail }).catch(() => {});

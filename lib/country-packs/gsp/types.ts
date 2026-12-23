@@ -22,7 +22,7 @@ export interface GstinTaxpayerProfile {
   isCompany: boolean;
   legalName: string;
   tradeName?: string;
-  status: "active" | "cancelled" | "suspended";
+  status: "active" | "cancelled" | "suspended" | "unverified";
   address: {
     street?: string;
     city?: string;

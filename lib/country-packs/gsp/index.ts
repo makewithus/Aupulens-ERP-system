@@ -1,7 +1,7 @@
 import GspConfig from "@/models/sales/GspConfig";
 import GstinCache from "@/models/sales/GstinCache";
 import GspCallLog, { type GspOperation } from "@/models/sales/GspCallLog";
-import { validateGstin } from "@/lib/sales/gstinLookup";
+import { lookupGstin, validateGstin } from "@/lib/sales/gstinLookup";
 import { sandboxGspAdapter } from "./sandbox";
 import type {
   CancelEwayBillOutput,
@@ -92,7 +92,7 @@ export async function lookupGstinCached(
   tenantId: string,
   rawGstin: string,
   opts: { now?: Date; forceRefresh?: boolean; adapter?: GspAdapter } = {},
-): Promise<{ cached: boolean; profile: GstinTaxpayerProfile }> {
+): Promise<{ cached: boolean; live?: boolean; profile: GstinTaxpayerProfile }> {
   const check = validateGstin(rawGstin);
   if (!check.ok) {
     throw new GspValidationError(check.error || "Invalid GSTIN format or checksum");
@@ -110,6 +110,7 @@ export async function lookupGstinCached(
     if (existing) {
       return {
         cached: true,
+        live: existing.sourceProvider !== "sandbox",
         profile: {
           gstin: existing.gstin,
           stateCode: existing.stateCode,
@@ -125,9 +126,55 @@ export async function lookupGstinCached(
     }
   }
 
-  const runtime = opts.adapter
-    ? { adapter: opts.adapter, ctx: { tenantId, provider: opts.adapter.id, mode: "sandbox" as const } }
-    : await resolveGspRuntime(tenantId);
+  let runtime: { adapter: GspAdapter; ctx: GspAdapterContext } | null = null;
+  if (opts.adapter) {
+    runtime = { adapter: opts.adapter, ctx: { tenantId, provider: opts.adapter.id, mode: "sandbox" } };
+  } else if (testOverrideAdapter) {
+    runtime = { adapter: testOverrideAdapter, ctx: { tenantId, provider: testOverrideAdapter.id, mode: "sandbox" } };
+  } else {
+    const cfg = await GspConfig.findOne({ tenantId, enabled: { $ne: false } }).select("provider mode").lean();
+    if (cfg && ADAPTERS.has(cfg.provider) && (cfg.provider !== "sandbox" || cfg.mode === "sandbox")) {
+      runtime = await resolveGspRuntime(tenantId);
+    }
+  }
+
+  // COR-24 / §61.14: never silently fall back to sandbox placeholder names when no GSP is configured.
+  if (!runtime) {
+    const res = await lookupGstin(gstin);
+    if (!res.ok || !res.data) {
+      throw new GspValidationError(res.error || "Invalid GSTIN format or checksum");
+    }
+    const rawStatus = (res.data.status || "").toLowerCase();
+    const liveStatus: "active" | "cancelled" | "suspended" =
+      rawStatus === "cancelled" ? "cancelled" : rawStatus === "suspended" ? "suspended" : "active";
+    const profile: GstinTaxpayerProfile = {
+      gstin: res.data.gstin,
+      stateCode: res.data.gstin.slice(0, 2),
+      pan: res.data.pan,
+      entityType: res.data.entityType ?? "Other",
+      isCompany: res.data.isCompany,
+      legalName: res.live ? res.data.legalName ?? "" : "",
+      tradeName: res.live ? res.data.tradeName ?? "" : "",
+      status: res.live ? liveStatus : "unverified",
+      address: res.data.address ?? {},
+    };
+    if (res.live) {
+      await GstinCache.findOneAndUpdate(
+        { tenantId, gstin },
+        {
+          $set: {
+            ...profile,
+            status: liveStatus,
+            sourceProvider: "gst_api",
+            fetchedAt: now,
+            expiresAt: new Date(now.getTime() + GSTIN_CACHE_TTL_MS),
+          },
+        },
+        { upsert: true, new: true },
+      );
+    }
+    return { cached: false, live: Boolean(res.live), profile };
+  }
 
   const startedAt = Date.now();
   const profile = await runtime.adapter.lookupGstin(runtime.ctx, gstin);

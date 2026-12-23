@@ -183,7 +183,19 @@ describe.skipIf(!runDb)("GSP Adapter & 24h GSTIN Cache (PLT-02)", () => {
       { params: Promise.resolve({ gstin: VALID_GSTIN }) },
     );
     expect(miss.status).toBe(200);
-    expect((await miss.json()).cached).toBe(false);
+    const unconfiguredJson = await miss.json();
+    expect(unconfiguredJson.cached).toBe(false);
+    expect(unconfiguredJson.live).toBe(false);
+    expect(unconfiguredJson.profile.legalName).toBe("");
+
+    // Explicit sandbox opt-in caches sandbox lookups for 24h (matching COR-24).
+    await GspConfig.create({ tenantId: TENANT, provider: "sandbox", mode: "sandbox", enabled: true });
+    const sandboxMiss = await gstinRoute.GET(
+      new NextRequest(`http://localhost/api/v2/masters/gstin/${VALID_GSTIN}`),
+      { params: Promise.resolve({ gstin: VALID_GSTIN }) },
+    );
+    expect(sandboxMiss.status).toBe(200);
+    expect((await sandboxMiss.json()).cached).toBe(false);
 
     const hit = await gstinRoute.GET(
       new NextRequest(`http://localhost/api/v2/masters/gstin/${VALID_GSTIN}`),
