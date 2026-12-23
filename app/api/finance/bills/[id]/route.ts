@@ -32,7 +32,7 @@ import { enqueueModuleEvent } from "@/lib/events/outbox";
 import { appendAudit } from "@/lib/audit/chain";
 import { billApprovalRule, SOLE_USER_NOTICE } from "@/lib/accounting/billApproval";
 
-import { splitGst, GST_INPUT_ROLES } from "@/lib/accounting/gst";
+import { splitGst, GST_INPUT_ROLES, GstValidationError } from "@/lib/accounting/gst";
 import { AccountRoleError, getRoleAccount } from "@/lib/accounting/accountRoles";
 
 const roundCurrency = (value: number) => Number(value.toFixed(2));
@@ -599,6 +599,7 @@ export async function PATCH(
     if (error instanceof AccountRoleError) {
       return NextResponse.json({ error: error.message, code: error.code, role: error.role }, { status: error.status });
     }
+    if (error instanceof GstValidationError) return NextResponse.json({ error: error.message, code: error.code }, { status: error.status });
     if (error instanceof PaymentValidationError) return NextResponse.json({ error: error.message }, { status: error.status });
     if (error instanceof FiscalYearClosedError) return NextResponse.json(error.body, { status: error.status });
     if (error instanceof PostingRuleError) return NextResponse.json(error.body, { status: error.status });

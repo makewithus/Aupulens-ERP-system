@@ -3,8 +3,7 @@
  * goods are booked twice: once as expense by the bill and once as cost of goods sold by the delivery.
  * Only what a posted receipt journal really credited to GRNI is cleared, so receipts without a value change nothing.
  * Reads both legacy `StockMove` receipts and kernel `InventoryTransfer` / `StockLedgerMove` receipts.
- * shortcut: a bill posted before its goods arrive clears nothing, and the later receipt leaves its credit in GRNI;
- * handle that order when advance-bill clearing is added.
+ * `clearPreBilledPoOnReceipt` handles the reverse order (bill posted before goods arrive) with a purchase reclassification.
  */
 import type { ClientSession } from "mongoose";
 import Invoice from "@/models/finance/Invoice";
@@ -13,8 +12,10 @@ import PurchaseOrder from "@/models/finance/PurchaseOrder";
 import StockMove from "@/models/inventory/StockMove";
 import InventoryTransfer from "@/models/inventory/InventoryTransfer";
 import StockLedgerMove from "@/models/inventory/StockLedgerMove";
-import { DOCUMENT_STATUS } from "@/lib/constants/statuses";
-import { findRoleAccount } from "@/lib/accounting/accountRoles";
+import { DOCUMENT_STATUS, VOUCHER_TYPE } from "@/lib/constants/statuses";
+import { findRoleAccount, getRoleAccount } from "@/lib/accounting/accountRoles";
+import { documentFxRate } from "@/lib/accounting/fxRate";
+import { createPostedJournalEntry, type PostingTx } from "@/lib/accounting/posting";
 
 const minor = (n: unknown) => Math.round((Number(n) || 0) * 100);
 
@@ -135,4 +136,171 @@ export async function allocateGrniToBill(
     cleared = true;
   }
   return cleared ? grni : null;
+}
+
+/**
+ * §61.14 Batch 3B: when goods arrive AFTER a vendor bill for the same PO already posted Dr Expense / Cr AP,
+ * clear the receipt's GRNI credit against that bill's expense account (origin "purchase") and stamp
+ * `grniClearedMinor`/`grniClearedQty` on the bill line so neither bill nor receipt double-counts cost.
+ */
+export async function clearPreBilledPoOnReceipt(input: {
+  tenantId: string;
+  poReference?: string;
+  poId?: unknown;
+  receiptJournalEntryId: unknown;
+  receivedLines: Array<{ productId: unknown; qty: number; valueMinor: number }>;
+  occurredAt: Date;
+  createdBy?: string;
+  tx: PostingTx | null;
+}): Promise<{ clearedMinor: number; journalEntryId?: unknown }> {
+  const poReference = String(input.poReference ?? "").trim();
+  if (!poReference && !input.poId) return { clearedMinor: 0 };
+  const session = input.tx?.session ?? null;
+  const grni = await findRoleAccount(input.tenantId, "grni", { session });
+  if (!grni) return { clearedMinor: 0 };
+
+  const receiptJe = await JournalEntry.findOne(
+    { _id: input.receiptJournalEntryId, tenantId: input.tenantId, status: DOCUMENT_STATUS.POSTED, isReversed: { $ne: true } },
+    "lineIds.accountId lineIds.credit",
+    { session },
+  ).lean<any>();
+  let grniLeftMinor = (receiptJe?.lineIds ?? [])
+    .filter((l: any) => String(l.accountId) === String(grni._id))
+    .reduce((sum: number, l: any) => sum + minor(l.credit), 0);
+  if (grniLeftMinor <= 0) return { clearedMinor: 0 };
+
+  // Serialize concurrent receipt validation and bill posting on the same PO.
+  if (poReference) {
+    await PurchaseOrder.updateOne({ name: poReference, tenantId: input.tenantId }, { $set: { updatedAt: new Date() } }, { session });
+  } else if (input.poId) {
+    await PurchaseOrder.updateOne({ _id: input.poId, tenantId: input.tenantId }, { $set: { updatedAt: new Date() } }, { session });
+  }
+
+  const poOr: Array<Record<string, unknown>> = [];
+  if (poReference) poOr.push({ poReference });
+  if (input.poId) poOr.push({ purchaseOrderId: input.poId });
+  const bills = await Invoice.find({
+    tenantId: input.tenantId,
+    moveType: "in_invoice",
+    state: { $in: [DOCUMENT_STATUS.POSTED, DOCUMENT_STATUS.CLOSED] },
+    $or: poOr,
+  })
+    .sort({ invoiceDate: 1, _id: 1 })
+    .session(session);
+  if (!bills.length) return { clearedMinor: 0 };
+
+  const openByProduct = new Map<string, { qty: number; valueMinor: number }>();
+  for (const l of input.receivedLines) {
+    const k = String(l.productId ?? "");
+    if (!k || !(l.qty > 0) || !(l.valueMinor > 0)) continue;
+    const cur = openByProduct.get(k) ?? { qty: 0, valueMinor: 0 };
+    openByProduct.set(k, { qty: cur.qty + l.qty, valueMinor: cur.valueMinor + Math.round(l.valueMinor) });
+  }
+  if (!openByProduct.size) return { clearedMinor: 0 };
+
+  let defaultExpenseId: unknown;
+  const creditLines: Array<{ accountId: unknown; debit: number; credit: number; label: string; sourceDocument: string; sourceId: unknown }> = [];
+  let totalClearedMinor = 0;
+
+  for (const bill of bills) {
+    if (grniLeftMinor <= 0) break;
+    let fxRate = 1;
+    try {
+      fxRate = documentFxRate(bill);
+    } catch {
+      continue;
+    }
+    const subtotal = (bill.invoiceLines ?? []).reduce((s: number, l: any) => s + (Number(l.priceSubtotal) || 0), 0);
+    const rawTotal = Number(bill.amountTotal) || 0;
+    const rawInputTax = bill.gstInputEligible ? Number(bill.amountTax) || 0 : 0;
+    const expenseTotalMinor = Math.round(Math.max(0, rawTotal - rawInputTax) * fxRate * 100);
+    let allocated = 0;
+    let billChanged = false;
+
+    for (let i = 0; i < (bill.invoiceLines ?? []).length; i++) {
+      const line: any = bill.invoiceLines[i];
+      const lineNetMinor =
+        i === bill.invoiceLines.length - 1
+          ? Math.max(0, expenseTotalMinor - allocated)
+          : Math.round(subtotal > 0 ? ((Number(line.priceSubtotal) || 0) / subtotal) * expenseTotalMinor : expenseTotalMinor / bill.invoiceLines.length);
+      allocated += lineNetMinor;
+
+      const prodKey = line.productId ? String(line.productId) : "";
+      const rec = prodKey ? openByProduct.get(prodKey) : undefined;
+      if (!rec || rec.qty <= 0 || rec.valueMinor <= 0 || grniLeftMinor <= 0) continue;
+
+      const prevQty = Number(line.grniClearedQty) || 0;
+      const prevMinor = Math.round(Number(line.grniClearedMinor) || 0);
+      const remQty = (Number(line.quantity) || 0) - prevQty;
+      const remBillMinor = lineNetMinor - prevMinor;
+      if (remQty <= 0 || remBillMinor <= 0) continue;
+
+      const qtyToClear = Math.min(rec.qty, remQty);
+      const recValForQty = qtyToClear === rec.qty ? rec.valueMinor : Math.round((rec.valueMinor * qtyToClear) / rec.qty);
+      const clearMinor = Math.min(recValForQty, remBillMinor, grniLeftMinor);
+      if (clearMinor <= 0) continue;
+
+      let creditAcctId = line.accountId;
+      if (!creditAcctId) {
+        if (!defaultExpenseId) defaultExpenseId = (await getRoleAccount(input.tenantId, "default_expense", { session }))._id;
+        creditAcctId = defaultExpenseId;
+      }
+
+      line.grniClearedMinor = prevMinor + clearMinor;
+      line.grniClearedQty = prevQty + qtyToClear;
+      rec.qty -= qtyToClear;
+      rec.valueMinor -= recValForQty;
+      grniLeftMinor -= clearMinor;
+      totalClearedMinor += clearMinor;
+      billChanged = true;
+
+      creditLines.push({
+        accountId: creditAcctId,
+        debit: 0,
+        credit: clearMinor / 100,
+        label: `Pre-billed PO receipt clear: ${line.name || bill.name}`,
+        sourceDocument: bill.name,
+        sourceId: bill._id,
+      });
+    }
+
+    if (billChanged) {
+      bill.markModified("invoiceLines");
+      await bill.save({ session: session ?? undefined });
+    }
+  }
+
+  if (totalClearedMinor <= 0 || !creditLines.length) return { clearedMinor: 0 };
+
+  const ref = `GRNI-CLEAR/${poReference || String(input.poId)}`;
+  const je = await createPostedJournalEntry(
+    {
+      tenantId: input.tenantId,
+      origin: "purchase",
+      voucherType: VOUCHER_TYPE.PURCHASE,
+      header: {
+        date: input.occurredAt,
+        journalType: "purchase",
+        ref,
+      },
+      lineIds: [
+        {
+          accountId: grni._id,
+          debit: totalClearedMinor / 100,
+          credit: 0,
+          label: `GRNI cleared by pre-billed PO ${poReference || String(input.poId)}`,
+          sourceDocument: ref,
+        },
+        ...creditLines,
+      ],
+      totals: {
+        amountUntaxed: totalClearedMinor / 100,
+        amountTax: 0,
+        amountTotal: totalClearedMinor / 100,
+      },
+      createdBy: input.createdBy,
+    },
+    input.tx,
+  );
+  return { clearedMinor: totalClearedMinor, journalEntryId: je._id };
 }

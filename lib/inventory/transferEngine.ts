@@ -13,6 +13,7 @@ import { getNextSequenceAtLeast } from "@/lib/sales/invoiceNumbering";
 import { getRoleAccount } from "@/lib/accounting/accountRoles";
 import { convertQuantity, resolveItemAccount } from "@/lib/masters/itemService";
 import { postEvent } from "@/lib/accounting/postEvent";
+import { clearPreBilledPoOnReceipt } from "@/lib/accounting/grniClearing";
 import { enqueueBusinessEvent } from "@/lib/events/outbox";
 import { createDocument } from "@/lib/kernel";
 import { KernelError, INVENTORY_TRANSFER_ROLES, type KernelActor, type TransitionContext } from "@/lib/kernel/types";
@@ -773,6 +774,23 @@ export async function validateTransferEffects(ctx: TransitionContext): Promise<R
       throw new KernelError("GUARD_FAILED", postRes.detail, { code: postRes.code, at: postRes.at });
     }
     journalEntryId = postRes.entryId;
+
+    if (operation === "receipt" && (doc.source?.number || doc.source?.id)) {
+      await clearPreBilledPoOnReceipt({
+        tenantId,
+        poReference: doc.source?.number ? String(doc.source.number) : undefined,
+        poId: doc.source?.type === "purchase.order" ? doc.source.id : undefined,
+        receiptJournalEntryId: journalEntryId,
+        receivedLines: moveDocs.map((m) => ({
+          productId: m.itemId,
+          qty: Number(m.qty) || 0,
+          valueMinor: Math.round(Number(m.valueMinor) || 0),
+        })),
+        occurredAt: doneAt,
+        createdBy: actor.id,
+        tx: { session: session ?? null, afterCommit: ctx.afterCommit as unknown as Array<() => Promise<void>> },
+      });
+    }
 
     await enqueueBusinessEvent({
       tenantId,

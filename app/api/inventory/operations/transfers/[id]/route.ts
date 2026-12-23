@@ -20,6 +20,7 @@ import { isKernelModuleEnabled } from "@/lib/platform/featureFlags";
 import { transition } from "@/lib/kernel";
 import { KernelError } from "@/lib/kernel/types";
 import { postStockMoveAccounting } from "@/lib/accounting/inventory";
+import { clearPreBilledPoOnReceipt } from "@/lib/accounting/grniClearing";
 import { FinancialTransactionError, runFinancialTransaction } from "@/lib/accounting/financialTransaction";
 import { legacyStatusOf, toLegacyTransfers } from "@/lib/inventory/legacyTransferShape";
 import { AccountRoleError } from "@/lib/accounting/accountRoles";
@@ -693,6 +694,21 @@ export async function PATCH(
         };
         createdMove.moveStatus = STOCK_MOVE_STATUS.ACCOUNTING_CREATED; // #18: valued stock, counted with the GL
         await createdMove.save({ session: txSession });
+        if (existing.header.operationType === "incoming" && existing.header.sourceDocument) {
+          await clearPreBilledPoOnReceipt({
+            tenantId,
+            poReference: String(existing.header.sourceDocument),
+            receiptJournalEntryId: acct.journalEntryId,
+            receivedLines: (createdMove.lines ?? []).map((l: any) => ({
+              productId: l.productId,
+              qty: Number(l.done || l.demand) || 0,
+              valueMinor: Math.round((Number(l.done || l.demand) || 0) * (Number(l.unitCost) || 0) * 100),
+            })),
+            occurredAt: createdMove.effectiveDate ?? createdMove.scheduledDate ?? new Date(),
+            createdBy: String(session.user.id),
+            tx,
+          });
+        }
       }
     });
 

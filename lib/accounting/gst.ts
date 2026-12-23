@@ -37,11 +37,20 @@ export function calculateGstSetoff(input: GstBalances, output: GstBalances) {
     totalCreditUsed: gstRound(allocations.reduce((sum, a) => sum + a.amount, 0)),
     totalCashPayable: gstRound(Object.values(payable).reduce((sum, n) => sum + n, 0)) };
 }
+export class GstValidationError extends Error {
+  readonly status = 400;
+  readonly code = "GST_STATE_REQUIRED";
+  constructor(message: string) {
+    super(message);
+    this.name = "GstValidationError";
+  }
+}
+
 export function splitGst(amount: number, supplierState: string, placeOfSupply: string): GstBalances {
-  if (!supplierState?.trim() || !placeOfSupply?.trim()) throw new Error("Supplier state and place of supply are required for GST.");
+  if (!supplierState?.trim() || !placeOfSupply?.trim()) throw new GstValidationError("Supplier state and place of supply are required for GST.");
   const states = new Set(INDIAN_STATES.map(normalizeIndianState));
-  if (!states.has(normalizeIndianState(supplierState)) || !states.has(normalizeIndianState(placeOfSupply))) throw new Error("Choose valid Indian states for supplier and place of supply.");
-  if (!Number.isFinite(amount) || amount < 0) throw new Error("GST amount must be non-negative.");
+  if (!states.has(normalizeIndianState(supplierState)) || !states.has(normalizeIndianState(placeOfSupply))) throw new GstValidationError("Choose valid Indian states for supplier and place of supply.");
+  if (!Number.isFinite(amount) || amount < 0) throw new GstValidationError("GST amount must be non-negative.");
   const total = gstRound(amount);
   if (normalizeIndianState(supplierState) !== normalizeIndianState(placeOfSupply)) return { igst: total, cgst: 0, sgst: 0 };
   const cgst = gstRound(total / 2);
