@@ -14,7 +14,7 @@ import { generateInvoiceNumber } from "@/lib/sales/invoiceNumbering";
 import { resolveInvoiceStatus } from "@/lib/sales/invoiceStatus";
 import { SALES_INVOICE_STATUS } from "@/lib/constants/statuses";
 import Organization from "@/models/admin/Organization";
-import { PaymentValidationError, normalizeCurrency, resolveFxRate } from "@/lib/accounting/fxRate";
+import { PaymentValidationError, inrRangeFilter, normalizeCurrency, resolveFxRate } from "@/lib/accounting/fxRate";
 import { postSalesInvoiceJournal } from "@/lib/accounting/salesInvoicePosting";
 import { settleInvoiceShortfallWithSystemPayment } from "@/lib/sales/paymentAllocation";
 import { advanceSaleOrderOnInvoicePaid } from "@/lib/sales/q2cSync";
@@ -112,12 +112,9 @@ export async function GET(request: NextRequest) {
     // leaves every existing caller's behavior unchanged.
     const amountMin = searchParams.get("amountMin");
     const amountMax = searchParams.get("amountMax");
-    if (amountMin || amountMax) {
-      query.totalAmount = {};
-      if (amountMin && !isNaN(Number(amountMin))) query.totalAmount.$gte = Number(amountMin);
-      if (amountMax && !isNaN(Number(amountMax))) query.totalAmount.$lte = Number(amountMax);
-      if (Object.keys(query.totalAmount).length === 0) delete query.totalAmount;
-    }
+    const min = amountMin && !isNaN(Number(amountMin)) ? Number(amountMin) : null;
+    const max = amountMax && !isNaN(Number(amountMax)) ? Number(amountMax) : null;
+    if (min !== null || max !== null) query.$and = [...(query.$and ?? []), inrRangeFilter("$totalAmount", min, max)];
 
     const [total, invoices] = await Promise.all([
       SalesInvoice.countDocuments(query),

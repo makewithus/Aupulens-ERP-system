@@ -4,6 +4,7 @@ import { useEffect, useState, use } from "react";
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
+import { formatSalesCurrency } from "@/lib/sales/formatters";
 import { DashboardLayout } from "@/components/dashboard/DashboardLayout";
 import { salesSidebarConfig } from "@/config/sidebar/sales";
 import { SalesTabNav } from "@/components/sales/SalesTabNav";
@@ -113,15 +114,15 @@ export default function PaymentDetailPage({ params }: { params: Promise<{ id: st
                 </div>
                 <div>
                   <p className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground/60">Amount Received</p>
-                  <p className="font-sans tabular-nums text-foreground mt-1">₹{Number(payment.amountReceived).toLocaleString("en-IN", { minimumFractionDigits: 2 })}</p>
+                  <p className="font-sans tabular-nums text-foreground mt-1">{formatSalesCurrency(Number(payment.amountReceived), 2, payment.currencyId)}</p>
                 </div>
                 <div>
                   <p className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground/60">Bank Charges</p>
-                  <p className="font-sans tabular-nums text-foreground mt-1">₹{Number(payment.bankCharges || 0).toLocaleString("en-IN", { minimumFractionDigits: 2 })}</p>
+                  <p className="font-sans tabular-nums text-foreground mt-1">{formatSalesCurrency(Number(payment.bankCharges || 0), 2, payment.currencyId)}</p>
                 </div>
                 <div>
                   <p className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground/60">Unused Amount</p>
-                  <p className="font-sans tabular-nums text-foreground mt-1">₹{Number(payment.unusedAmount || 0).toLocaleString("en-IN", { minimumFractionDigits: 2 })}</p>
+                  <p className="font-sans tabular-nums text-foreground mt-1">{formatSalesCurrency(Number(payment.unusedAmount || 0), 2, payment.currencyId)}</p>
                 </div>
                 <div>
                   <p className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground/60">Reference#</p>
@@ -151,7 +152,7 @@ export default function PaymentDetailPage({ params }: { params: Promise<{ id: st
                       <TableRow key={i}>
                         <TableCell className="px-6 py-4 border-r last:border-0 border-border/10 font-mono text-sm font-semibold text-primary">{a.invoiceId?.number || "—"}</TableCell>
                         <TableCell className="px-6 py-4 text-right font-mono text-sm text-foreground">
-                          ₹{Number(a.amount).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                          {formatSalesCurrency(Number(a.amount), 2, payment.currencyId)}
                         </TableCell>
                       </TableRow>
                     ))}

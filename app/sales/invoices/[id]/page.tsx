@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { ArrowLeft, Download, MessageCircle, Pencil, Trash2, IndianRupee, Loader2, FileMinus } from "lucide-react";
 import { toast } from "sonner";
+import { formatSalesCurrency } from "@/lib/sales/formatters";
 import { cachedFetch } from "@/lib/api/cachedFetch";
 import { PostingStatus, RecordPage } from "@/components/patterns";
 import { ExplainButton } from "@/components/agents/ExplainButton";
@@ -121,7 +122,7 @@ export default function InvoiceDetailPage() {
           backHref="/sales/invoices"
           backLabel="Invoices"
           title={invoice.number}
-          subtitle={`Customer: ${invoice.customerId?.header?.name || "Customer"} · Total ₹${displayTotal.toLocaleString("en-IN")}`}
+          subtitle={`Customer: ${invoice.customerId?.header?.name || "Customer"} · Total ${formatSalesCurrency(displayTotal, 2, invoice.currencyId)}`}
           headingLevel="h1"
           headerActions={
             <div className="flex flex-wrap items-center gap-2">
@@ -197,11 +198,11 @@ export default function InvoiceDetailPage() {
               </div>
               <div className="space-y-1 border-t border-border/40 pt-3">
                 <div className="font-mono uppercase text-[10px] tracking-wider text-muted-foreground">Amounts</div>
-                <div className="flex justify-between font-mono"><span>Total</span><span>₹{displayTotal.toLocaleString("en-IN")}</span></div>
+                <div className="flex justify-between font-mono"><span>Total</span><span>{formatSalesCurrency(displayTotal, 2, invoice.currencyId)}</span></div>
                 {paidAmount > 0 ? (
-                  <div className="flex justify-between font-mono text-muted-foreground"><span>Paid</span><span>₹{paidAmount.toLocaleString("en-IN")}</span></div>
+                  <div className="flex justify-between font-mono text-muted-foreground"><span>Paid</span><span>{formatSalesCurrency(paidAmount, 2, invoice.currencyId)}</span></div>
                 ) : null}
-                <div className="flex justify-between font-mono font-semibold"><span>Balance Due</span><span>₹{displayBalanceDue.toLocaleString("en-IN")}</span></div>
+                <div className="flex justify-between font-mono font-semibold"><span>Balance Due</span><span>{formatSalesCurrency(displayBalanceDue, 2, invoice.currencyId)}</span></div>
               </div>
             </div>
           }

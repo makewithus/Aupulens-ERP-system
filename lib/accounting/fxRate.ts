@@ -68,6 +68,20 @@ export const inrMinorExpr = (amount: unknown) => ({
   },
 });
 
+/** Match documents whose amount, in rupees, lies in the range. */
+export const inrRangeFilter = (amount: unknown, min?: number | null, max?: number | null) => ({
+  $expr: { $and: [
+    ...(min == null ? [] : [{ $gte: [inrMinorExpr(amount), Math.round(min * 100)] }]),
+    ...(max == null ? [] : [{ $lte: [inrMinorExpr(amount), Math.round(max * 100)] }]),
+  ] },
+});
+
+/** "USD 100" for a foreign document, nothing for a rupee one: shown beside its rupee value. */
+export const foreignAmount = (doc: FxDoc, amount: unknown) => {
+  const currency = normalizeCurrency(doc.currencyId);
+  return currency === "INR" ? undefined : `${currency} ${(Number(amount) || 0).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
+};
+
 /** What a SalesInvoice still owes, in its own currency. Convert this, not total and receipts apart: receivables hold the rupee value of the balance. */
 export const invoiceDue = (inv: { totalAmount?: number; payments?: Array<{ amount?: number }> }) =>
   Number((Number(inv.totalAmount || 0) - (inv.payments ?? []).reduce((sum, p) => sum + Number(p.amount || 0), 0)).toFixed(2));

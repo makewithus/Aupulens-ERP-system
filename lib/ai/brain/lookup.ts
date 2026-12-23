@@ -1,6 +1,7 @@
 import mongoose from "mongoose";
 import { escapeRegex } from "@/lib/ai/erpQuery";
 import { BUSINESS_TIMEZONE, businessDate, businessDayRange, businessTimestamp, isValidDateOnly } from "@/lib/accounting/reportDate";
+import { foreignAmount, inr, inrMinorExpr } from "@/lib/accounting/fxRate";
 import { text, readResult, type ReadResult, type ReadRow, type ReadTool } from "./tools";
 
 /**
@@ -19,6 +20,8 @@ export interface EntitySpec {
   totalsStatus?: string;
   dateField?: string;
   amountField?: string;
+  /** The record carries currencyId and exchangeRate: totals, rankings and rows are in rupees, and a foreign row also gives its own amount. */
+  foreignCurrency?: boolean;
   /** Output keys whose time of day matters. Every other date field is a business date. */
   timestamps?: string[];
   /** Approved output fields: output key → document path. */
@@ -152,7 +155,8 @@ export function lookupTool(name: string, description: string, entities: Record<s
         const kind = String(args.entity).replaceAll("_", " ");
         emptyNote = `${all ? `None of the ${all} ${kind} records are ${statusGroup.label}.` : `No ${kind} records exist in this workspace, so none are ${statusGroup.label}.`} Tell the user this in those words.`;
       }
-      const amount = statusGroup?.amount ?? (spec.amountField ? `$${spec.amountField}` : null);
+      const inRupees = spec.foreignCurrency && spec.amountField ? { $divide: [inrMinorExpr(`$${spec.amountField}`), 100] } : null;
+      const amount = statusGroup?.amount ?? inRupees ?? (spec.amountField ? `$${spec.amountField}` : null);
       if (args.operation === "sum") {
         if (!amount) return { error: `${args.entity} records have no amount to total.` };
         const [agg] = await spec.model.aggregate([{ $match: query }, { $group: { _id: null, sum: { $sum: amount }, total: { $sum: 1 } } }]).option({ maxTimeMS: 5000 });
@@ -182,13 +186,19 @@ export function lookupTool(name: string, description: string, entities: Record<s
       const paths = [...Object.values(spec.fields), ...Object.values(spec.links ?? {})];
       const offset = Number.isInteger(args.offset) && args.offset > 0 ? args.offset : 0;
       const sort = SORTS.includes(args.sortBy) ? sortFor(spec, args.sortBy) : spec.sort ?? { createdAt: -1 };
-      const docs = await spec.model.find(query).select(paths.join(" ")).sort(sort).skip(offset).limit(10).maxTimeMS(5000).lean();
+      if (inRupees) paths.push("currencyId", "exchangeRate");
+      const docs = inRupees && (args.sortBy === "largest" || args.sortBy === "smallest")
+        ? await spec.model.aggregate([{ $match: query }, { $set: { _inr: inRupees } }, { $sort: { _inr: args.sortBy === "largest" ? -1 : 1, _id: 1 } }, { $skip: offset }, { $limit: 10 }]).option({ maxTimeMS: 5000 })
+        : await spec.model.find(query).select(paths.join(" ")).sort(sort).skip(offset).limit(10).maxTimeMS(5000).lean();
       const rows = docs.map((d: any) => {
         const row: ReadRow = { id: String(d._id) };
         for (const [key, path] of Object.entries({ ...spec.fields, ...spec.links })) {
-          const v = plain(get(d, path), spec.timestamps?.includes(key));
+          const stored = plain(get(d, path), spec.timestamps?.includes(key));
+          const v = inRupees && path === spec.amountField && stored != null ? inr(d, stored) : stored;
           if (v !== undefined && v !== null && v !== "") row[key] = v;
         }
+        const original = inRupees ? foreignAmount(d, get(d, spec.amountField!)) : undefined;
+        if (original) row.originalAmount = original;
         return row;
       });
       for (const [key, path] of Object.entries(spec.links ?? {})) {

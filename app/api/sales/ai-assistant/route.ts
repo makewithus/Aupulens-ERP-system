@@ -1,5 +1,5 @@
 import { SalesInvoice } from "@/models/sales/SalesInvoice";
-import { issuedInvoiceFilter } from "@/lib/sales/invoiceEligibility";
+import { invoiceTotalInrExpression, issuedInvoiceFilter } from "@/lib/sales/invoiceEligibility";
 import { tryErpAssistant, safeErpError, providerFailure, clearErpSubject } from "@/lib/ai/erpAssistant";
 import { getCompletedExchange, loadConversationContext, saveCompletedExchange } from "@/lib/ai/conversationContext";
 import { NextRequest, NextResponse } from 'next/server';
@@ -181,7 +181,7 @@ async function fetchSalesData(tenantId: string) {
     SaleOrder.countDocuments({ tenantId }),
     SalesInvoice.aggregate([
       { $match: { tenantId, ...issuedInvoiceFilter() } },
-      { $group: { _id: null, total: { $sum: "$totalAmount" } } },
+      { $group: { _id: null, total: { $sum: invoiceTotalInrExpression } } },
     ]).exec(),
     (Organization as any).findOne({
       $or: [
@@ -216,7 +216,7 @@ async function fetchSalesData(tenantId: string) {
             year: { $year: '$invoiceDate' },
             month: { $month: '$invoiceDate' },
           },
-          total: { $sum: { $ifNull: ['$totalAmount', 0] } },
+          total: { $sum: invoiceTotalInrExpression },
         },
       },
       { $sort: { '_id.year': 1, '_id.month': 1 } },

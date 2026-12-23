@@ -26,6 +26,7 @@ import {
 import { DateField } from "@/components/finance/accounting/DateField";
 import { toast } from "sonner";
 import { useAiPrefill } from "@/lib/hooks/useAiPrefill";
+import { currencyPrefix } from "@/lib/sales/formatters";
 import { computeInvoiceTotals, numberToWords, type InvoiceLineInput } from "@/lib/sales/invoiceMath";
 import { validateQuoteInput } from "@/lib/sales/quoteValidation";
 import { INDIAN_STATES } from "@/lib/constants/indianStates";
@@ -102,6 +103,7 @@ export function InvoiceForm({ mode, invoiceId, initialInvoice, creditNoteFor }: 
   const [currencyId, setCurrencyId] = useState("INR");
   const [exchangeRate, setExchangeRate] = useState("");
   const { enabledCurrencies, fetchCurrency } = useAccountingCurrencyStore();
+  const money = currencyPrefix(currencyId);
   const [isCreditNote, setIsCreditNote] = useState(false);
   const [originalInvoiceId, setOriginalInvoiceId] = useState("");
   const [originalInvoiceNumber, setOriginalInvoiceNumber] = useState("");
@@ -202,7 +204,7 @@ export function InvoiceForm({ mode, invoiceId, initialInvoice, creditNoteFor }: 
 
   // ── Initial data load ────────────────────────────────────────────
   useEffect(() => {
-    fetchCurrency().catch(() => {});
+    fetchCurrency(false, "/api/sales/currencies").catch(() => {});
   }, [fetchCurrency]);
 
   useEffect(() => {
@@ -571,7 +573,7 @@ export function InvoiceForm({ mode, invoiceId, initialInvoice, creditNoteFor }: 
       if (newRows.some((p) => !(Number(p.amount) > 0))) return toast.error("Each payment needs an amount greater than 0");
       if (newRows.some((p) => !p.depositToAccountId)) return toast.error("Choose a Deposit To account for each payment");
       if (newPaymentTotal - outstandingBeforeNew > 0.005) {
-        return toast.error(`Payments exceed the ₹${Math.max(0, outstandingBeforeNew).toFixed(2)} outstanding. Record an advance in Payments instead.`);
+        return toast.error(`Payments exceed the ${money}${Math.max(0, outstandingBeforeNew).toFixed(2)} outstanding. Record an advance in Payments instead.`);
       }
     }
     if (status !== "draft") {
@@ -846,11 +848,11 @@ export function InvoiceForm({ mode, invoiceId, initialInvoice, creditNoteFor }: 
                             <SelectTrigger className="h-8 w-12 px-1"><SelectValue /></SelectTrigger>
                             <SelectContent>
                               <SelectItem value="percent">%</SelectItem>
-                              <SelectItem value="amount">₹</SelectItem>
+                              <SelectItem value="amount">{money.trim()}</SelectItem>
                             </SelectContent>
                           </Select>
                         </TableCell>
-                        <TableCell className="px-4 py-3 text-right font-medium">₹ {(computed?.lineTotal ?? 0).toFixed(decimals)}</TableCell>
+                        <TableCell className="px-4 py-3 text-right font-medium">{money}{(computed?.lineTotal ?? 0).toFixed(decimals)}</TableCell>
                         <TableCell className="px-4 py-3 text-right">
                           <Button variant="ghost" size="icon" onClick={() => removeLineItem(item.id)} className="h-8 w-8 text-muted-foreground hover:text-red-500 opacity-0 group-hover:opacity-100">
                             <Trash2 className="h-4 w-4" />
@@ -1000,7 +1002,7 @@ export function InvoiceForm({ mode, invoiceId, initialInvoice, creditNoteFor }: 
           <div className="bg-card rounded-none border border-border/40 shadow-none p-6 space-y-4">
             <div className="flex justify-between items-center text-sm">
               <span className="text-muted-foreground">Subtotal</span>
-              <span className="font-sans tabular-nums font-medium">₹ {totals.subtotal.toFixed(decimals)}</span>
+              <span className="font-sans tabular-nums font-medium">{money}{totals.subtotal.toFixed(decimals)}</span>
             </div>
 
             <div className="flex justify-between items-center text-sm">
@@ -1010,7 +1012,7 @@ export function InvoiceForm({ mode, invoiceId, initialInvoice, creditNoteFor }: 
                 <Select value={extraDiscountMode} onValueChange={(v: any) => setExtraDiscountMode(v)}>
                   <SelectTrigger className="h-8 w-14 rounded-none border-border/40 px-1"><SelectValue /></SelectTrigger>
                   <SelectContent className="rounded-none">
-                    <SelectItem value="amount">₹</SelectItem>
+                    <SelectItem value="amount">{money.trim()}</SelectItem>
                     <SelectItem value="percent">%</SelectItem>
                   </SelectContent>
                 </Select>
@@ -1019,12 +1021,12 @@ export function InvoiceForm({ mode, invoiceId, initialInvoice, creditNoteFor }: 
 
             <div className="flex justify-between items-center text-sm py-2 border-y border-dashed border-border/40">
               <span className="font-medium">Taxable Amount</span>
-              <span className="font-sans tabular-nums font-semibold">₹ {totals.taxableAmount.toFixed(decimals)}</span>
+              <span className="font-sans tabular-nums font-semibold">{money}{totals.taxableAmount.toFixed(decimals)}</span>
             </div>
 
             {totals.gstBreakup.map((g) => (
               <div key={g.label} className="flex justify-between items-center text-xs text-muted-foreground">
-                <span>{g.label}</span><span className="font-sans tabular-nums">₹ {g.amount.toFixed(decimals)}</span>
+                <span>{g.label}</span><span className="font-sans tabular-nums">{money}{g.amount.toFixed(decimals)}</span>
               </div>
             ))}
 
@@ -1032,7 +1034,7 @@ export function InvoiceForm({ mode, invoiceId, initialInvoice, creditNoteFor }: 
               <div key={c.id || idx} className="flex justify-between items-center text-xs text-muted-foreground">
                 <span>{c.name || "Adjustment"}</span>
                 <span className="font-sans tabular-nums">
-                  {Number(c.amount) < 0 ? "- " : "+ "}₹ {Math.abs(Number(c.amount)).toFixed(decimals)}
+                  {Number(c.amount) < 0 ? "- " : "+ "}{money}{Math.abs(Number(c.amount)).toFixed(decimals)}
                 </span>
               </div>
             ))}
@@ -1064,10 +1066,10 @@ export function InvoiceForm({ mode, invoiceId, initialInvoice, creditNoteFor }: 
 
             <div className="flex justify-between items-center pt-2">
               <span className="text-lg font-bold">Total Amount</span>
-              <span className="text-2xl font-sans tabular-nums font-bold text-primary">₹ {totals.totalAmount.toFixed(decimals)}</span>
+              <span className="text-2xl font-sans tabular-nums font-bold text-primary">{money}{totals.totalAmount.toFixed(decimals)}</span>
             </div>
-            <p className="text-xs text-muted-foreground -mt-2">Total Discount: ₹ {totals.totalDiscount.toFixed(decimals)}</p>
-            <p className="text-xs text-muted-foreground italic">{numberToWords(totals.totalAmount)}</p>
+            <p className="text-xs text-muted-foreground -mt-2">Total Discount: {money}{totals.totalDiscount.toFixed(decimals)}</p>
+            <p className="text-xs text-muted-foreground italic">{numberToWords(totals.totalAmount, currencyId)}</p>
 
             <div className="pt-6 mt-6 border-t border-border/40 space-y-4">
               <h3 className="font-mono text-[11px] uppercase tracking-[0.18em] text-muted-foreground/60">Payments</h3>
@@ -1088,7 +1090,7 @@ export function InvoiceForm({ mode, invoiceId, initialInvoice, creditNoteFor }: 
                 {payments.filter((p) => p.saved).map((p) => (
                   // Recorded payments are read-only here; a payment is removed by voiding it in Payments.
                   <div key={p.id} className="flex items-center justify-between gap-2 text-sm border border-border/40 px-3 py-2">
-                    <span className="tabular-nums">₹ {Number(p.amount).toFixed(2)} · {p.date} · {p.mode}{p.notes ? ` · ${p.notes}` : ""}</span>
+                    <span className="tabular-nums">{money}{Number(p.amount).toFixed(2)} · {p.date} · {p.mode}{p.notes ? ` · ${p.notes}` : ""}</span>
                     {p.paymentId ? (
                       <a href={`/sales/payments/${p.paymentId}`} className="text-xs text-primary underline-offset-2 hover:underline">View payment</a>
                     ) : (
@@ -1121,7 +1123,7 @@ export function InvoiceForm({ mode, invoiceId, initialInvoice, creditNoteFor }: 
                   </div>
                 ))}
                 <p className="text-xs text-muted-foreground tabular-nums">
-                  Outstanding ₹ {Math.max(0, outstandingBeforeNew - newPaymentTotal).toFixed(2)}
+                  Outstanding {money}{Math.max(0, outstandingBeforeNew - newPaymentTotal).toFixed(2)}
                   {newPaymentTotal - outstandingBeforeNew > 0.005 ? " · new payments exceed the outstanding amount" : ""}
                 </p>
                 <label className="flex items-center gap-2 pt-2 text-sm font-medium text-muted-foreground">

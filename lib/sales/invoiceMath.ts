@@ -275,12 +275,13 @@ function threeDigits(n: number): string {
 }
 
 /** Indian numbering system (Crore/Lakh/Thousand) → words. */
-export function numberToWords(amount: number): string {
+export function numberToWords(amount: number, currencyId = "INR"): string {
   const rounded = Math.round((amount + Number.EPSILON) * 100) / 100;
   const rupees = Math.floor(Math.abs(rounded));
   const paise = Math.round((Math.abs(rounded) - rupees) * 100);
 
-  if (rupees === 0 && paise === 0) return "Zero Rupees Only";
+  const foreign = currencyId !== "INR";
+  if (rupees === 0 && paise === 0) return foreign ? `${currencyId} Zero Only` : "Zero Rupees Only";
 
   let n = rupees;
   const crore = Math.floor(n / 10000000);
@@ -296,6 +297,8 @@ export function numberToWords(amount: number): string {
   if (lakh) parts.push(`${threeDigits(lakh)} Lakh`);
   if (thousand) parts.push(`${threeDigits(thousand)} Thousand`);
   if (hundred) parts.push(threeDigits(hundred));
+
+  if (foreign) return `${rounded < 0 ? "Minus " : ""}${currencyId} ${parts.join(" ") || "Zero"}${paise ? ` and ${String(paise).padStart(2, "0")}/100` : ""} Only`;
 
   let words = (rounded < 0 ? "Minus " : "") + parts.join(" ") + " Rupees";
   if (paise) {

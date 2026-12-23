@@ -13,7 +13,8 @@ interface AccountingCurrencyStore {
   enabledCurrencies: EnabledCurrency[];
   hydrated: boolean;
   loading: boolean;
-  fetchCurrency: (force?: boolean) => Promise<void>;
+  /** Sales screens pass "/api/sales/currencies": the finance settings route is closed to the sales role. */
+  fetchCurrency: (force?: boolean, url?: string) => Promise<void>;
   setBaseCurrency: (code: string) => void;
 }
 
@@ -34,11 +35,11 @@ export const useAccountingCurrencyStore = create<AccountingCurrencyStore>((set, 
   hydrated: false,
   loading: false,
 
-  fetchCurrency: async (force = false) => {
+  fetchCurrency: async (force = false, url = "/api/finance/accounting/settings") => {
     if (get().hydrated && !force) return;
     set({ loading: true });
     try {
-      const res = await fetch("/api/finance/accounting/settings");
+      const res = await fetch(url);
       const data = await res.json();
       if (data.success) {
         const currency = data.data?.currency;

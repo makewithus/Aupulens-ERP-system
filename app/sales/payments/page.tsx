@@ -6,6 +6,7 @@ import { useSession } from "next-auth/react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
+import { formatSalesCurrency } from "@/lib/sales/formatters";
 import { DashboardLayout } from "@/components/dashboard/DashboardLayout";
 import { salesSidebarConfig } from "@/config/sidebar/sales";
 import { SalesTabNav } from "@/components/sales/SalesTabNav";
@@ -455,7 +456,7 @@ function PaymentsPageInner() {
                             {p.mode}
                           </TableCell>
                           <TableCell className="px-4 sm:px-6 lg:px-8 py-4 sm:py-6 text-right border-r last:border-0 border-border/10 font-mono text-sm text-foreground">
-                            ₹{Number(p.amountReceived || 0).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                            {formatSalesCurrency(Number(p.amountReceived || 0), 2, p.currencyId)}
                           </TableCell>
                           {extraColumns.map((key) => (
                             <TableCell key={key} className="px-4 sm:px-6 lg:px-8 py-4 sm:py-6 border-r last:border-0 border-border/10 text-sm text-foreground/85">

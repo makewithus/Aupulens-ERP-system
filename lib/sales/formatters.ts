@@ -29,14 +29,20 @@ export function formatSalesDate(input: Date | string | number | null | undefined
   return `${day}/${month}/${year}`;
 }
 
-export function formatSalesCurrency(amount: number | null | undefined, decimals = 2): string {
+/** "₹" for rupees, else the code: "USD 1,234.50". */
+export function currencyPrefix(currencyId?: string | null): string {
+  const code = String(currencyId || "INR").toUpperCase();
+  return code === "INR" ? "₹" : `${code} `;
+}
+
+export function formatSalesCurrency(amount: number | null | undefined, decimals = 2, currencyId?: string | null): string {
   const n = Number(amount) || 0;
   const isNeg = n < 0;
   const formatted = Math.abs(n).toLocaleString("en-IN", {
     minimumFractionDigits: decimals,
     maximumFractionDigits: decimals,
   });
-  return isNeg ? `-₹${formatted}` : `₹${formatted}`;
+  return `${isNeg ? "-" : ""}${currencyPrefix(currencyId)}${formatted}`;
 }
 
 export function formatQuantity(qty: number | null | undefined, show3Decimals = false): string {

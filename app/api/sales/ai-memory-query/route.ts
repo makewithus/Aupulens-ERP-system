@@ -4,6 +4,7 @@ import { legacyLookupOverride, asksForEmployeesNotUsers } from "@/lib/ai/erpInte
 import { summaryReply } from "@/lib/ai/brain/summaryReplies";
 import { CLOSED_OPPORTUNITY_STAGES } from "@/lib/crm/pipelineEngine";
 import { businessDate, businessDayRange as dateRangeFilter, formatBusinessDate as formatDate } from "@/lib/accounting/reportDate";
+import { foreignAmount, inr, inrMinorExpr, inrRangeFilter } from "@/lib/accounting/fxRate";
 import { runReadTool } from "@/lib/ai/brain/catalogue";
 import { ErpToolError } from "@/lib/ai/erpQuery";
 import { moduleRoles } from "@/lib/ai/commandAccess";
@@ -56,6 +57,12 @@ function escapeRegex(s: string): string {
 
 function formatCurrency(n: number): string {
   return "₹" + Number(n || 0).toLocaleString("en-IN", { maximumFractionDigits: 0 });
+}
+
+/** Rupees, naming the document's own amount when it is in another currency: "₹8,000 (USD 100)". */
+function formatDocAmount(doc: any, amount: unknown): string {
+  const foreign = foreignAmount(doc, amount);
+  return `${formatCurrency(inr(doc, amount))}${foreign ? ` (${foreign})` : ""}`;
 }
 
 function customerDisplayName(c: any): string {
@@ -463,8 +470,7 @@ Rules:
         statusApplied = true;
       }
     }
-    const invoiceAmountRange = amountRangeFilter(extracted.amountMin, extracted.amountMax);
-    if (invoiceAmountRange) query.totalAmount = invoiceAmountRange;
+    if (extracted.amountMin != null || extracted.amountMax != null) Object.assign(query, inrRangeFilter("$totalAmount", extracted.amountMin, extracted.amountMax));
 
     const [total, invoices] = await Promise.all([
       SalesInvoice.countDocuments(query),
@@ -475,8 +481,8 @@ Rules:
         .limit(10)
         .lean(),
     ]);
-    const totalAmount = total > 0 ? await SalesInvoice.aggregate([{ $match: query }, { $group: { _id: null, sum: { $sum: "$totalAmount" } } }]) : [];
-    const sumAmount = totalAmount[0]?.sum || 0;
+    const totalAmount = total > 0 ? await SalesInvoice.aggregate([{ $match: query }, { $group: { _id: null, sum: { $sum: inrMinorExpr("$totalAmount") } } }]) : [];
+    const sumAmount = (totalAmount[0]?.sum || 0) / 100;
 
     let route: string | undefined;
     if (extracted.wantsToOpen) {
@@ -498,7 +504,7 @@ Rules:
     } else {
       const lines = invoices.slice(0, 10).map((inv: any) => {
         const custName = inv.customerId ? customerDisplayName(inv.customerId) : "Unknown customer";
-        return `- ${inv.number} — ${custName} — ${formatCurrency(inv.totalAmount)} — ${String(inv.status).replace(/_/g, " ")} — ${formatDate(inv.invoiceDate)}`;
+        return `- ${inv.number} — ${custName} — ${formatDocAmount(inv, inv.totalAmount)} — ${String(inv.status).replace(/_/g, " ")} — ${formatDate(inv.invoiceDate)}`;
       });
       const more = total > 10 ? `\n\n…and ${total - 10} more.` : "";
       const openNote = route ? "\n\nOpening the filtered list for you now." : "";
@@ -676,15 +682,14 @@ Rules:
       if (extracted.status && (PAYMENT_STATUS_VALUES as readonly string[]).includes(extracted.status)) {
         query.status = extracted.status;
       }
-      const paymentAmountRange = amountRangeFilter(extracted.amountMin, extracted.amountMax);
-      if (paymentAmountRange) query.amountReceived = paymentAmountRange;
+      if (extracted.amountMin != null || extracted.amountMax != null) Object.assign(query, inrRangeFilter("$amountReceived", extracted.amountMin, extracted.amountMax));
 
       const [total, payments] = await Promise.all([
         Payment.countDocuments(query),
         (Payment as any).find(query).populate("customerId", "header").sort({ paymentDate: -1, createdAt: -1 }).limit(10).lean(),
       ]);
-      const totalAgg = total > 0 ? await Payment.aggregate([{ $match: query }, { $group: { _id: null, sum: { $sum: "$amountReceived" } } }]) : [];
-      const sumAmount = totalAgg[0]?.sum || 0;
+      const totalAgg = total > 0 ? await Payment.aggregate([{ $match: query }, { $group: { _id: null, sum: { $sum: inrMinorExpr("$amountReceived") } } }]) : [];
+      const sumAmount = (totalAgg[0]?.sum || 0) / 100;
 
       let route: string | undefined;
       if (extracted.wantsToOpen) {
@@ -713,7 +718,7 @@ Rules:
         const header = "| Payment # | Customer | Amount | Mode | Status | Date |\n|---|---|---|---|---|---|";
         const rows = payments.slice(0, 10).map((p: any) => {
           const custName = p.customerId ? customerDisplayName(p.customerId) : "Unknown customer";
-          return `| ${p.paymentNumber} | ${custName} | ${formatCurrency(p.amountReceived)} | ${p.mode || "—"} | ${String(p.status).replace(/_/g, " ")} | ${formatDate(p.paymentDate)} |`;
+          return `| ${p.paymentNumber} | ${custName} | ${formatDocAmount(p, p.amountReceived)} | ${p.mode || "—"} | ${String(p.status).replace(/_/g, " ")} | ${formatDate(p.paymentDate)} |`;
         });
         const more = total > 10 ? `\n\n…and ${total - 10} more.` : "";
         const openNote = route ? "\n\nOpening the filtered list for you now." : "";

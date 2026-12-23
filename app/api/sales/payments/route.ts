@@ -1,3 +1,4 @@
+import { inrRangeFilter } from "@/lib/accounting/fxRate";
 import { closedYearResponse } from "@/lib/accounting/lockResponse";
 import Account from "@/models/finance/Account";
 import Customer from "@/models/sales/Customer";
@@ -82,12 +83,9 @@ export async function GET(request: NextRequest) {
     }
     const amountMin = searchParams.get("amountMin");
     const amountMax = searchParams.get("amountMax");
-    if (amountMin || amountMax) {
-      query.amountReceived = {};
-      if (amountMin && !isNaN(Number(amountMin))) query.amountReceived.$gte = Number(amountMin);
-      if (amountMax && !isNaN(Number(amountMax))) query.amountReceived.$lte = Number(amountMax);
-      if (Object.keys(query.amountReceived).length === 0) delete query.amountReceived;
-    }
+    const min = amountMin && !isNaN(Number(amountMin)) ? Number(amountMin) : null;
+    const max = amountMax && !isNaN(Number(amountMax)) ? Number(amountMax) : null;
+    if (min !== null || max !== null) query.$and = [...(query.$and ?? []), inrRangeFilter("$amountReceived", min, max)];
 
     const [total, payments] = await Promise.all([
       Payment.countDocuments(query),

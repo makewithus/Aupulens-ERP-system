@@ -2,6 +2,7 @@
  * The real tool definitions over stubbed models, so no database is needed: what each query asks for, and what comes back.
  * Real-database coverage of the same engine is in brainRetrieval.testdb.test.ts.
  */
+import { inrMinorExpr } from "@/lib/accounting/fxRate";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import mongoose from "mongoose";
 
@@ -59,7 +60,7 @@ describe("vendor bills, expenses and assets", () => {
     expect(result).toMatchObject({ total: 2, sum: 1500 });
     expect(pipeline[0].$match.paymentState.$in).toEqual(["not_paid", "partial", "overdue"]);
     expect(pipeline[0].$match.state.$nin).toEqual(expect.arrayContaining(["draft", "cancelled", "rejected"]));
-    expect(pipeline[1].$group.sum.$sum).toEqual({ $ifNull: ["$amountResidual", 0] });
+    expect(pipeline[1].$group.sum.$sum).toEqual({ $divide: [inrMinorExpr("$amountResidual"), 100] });
   });
 
   it("overdue uses the due date; a stored status is still accepted", async () => {

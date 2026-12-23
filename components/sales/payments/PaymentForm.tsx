@@ -14,14 +14,15 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Settings, X, AlertTriangle, Loader2 } from "lucide-react";
 import { useAiPrefill } from "@/lib/hooks/useAiPrefill";
 import { cachedFetch } from "@/lib/api/cachedFetch";
-import { formatSalesDate, formatSalesCurrency } from "@/lib/sales/formatters";
+import { currencyPrefix, formatSalesDate, formatSalesCurrency } from "@/lib/sales/formatters";
+import { amountDue, autoApply, currencyOf, paymentRateProblem } from "@/lib/sales/paymentForm";
+import { useAccountingCurrencyStore } from "@/store/useAccountingCurrencyStore";
 
 interface InvoiceRow {
   _id: string;
   number: string;
   invoiceDate: string;
   currencyId?: string;
-  exchangeRate?: number;
   totalAmount: number;
   taxableAmount: number;
   taxes?: { tds?: number; tcs?: number };
@@ -69,9 +70,17 @@ export function PaymentForm() {
   const [exchangeRate, setExchangeRate] = useState("");
   const [notes, setNotes] = useState("");
 
-  const allocatedInvoices = invoices.filter((i) => (Number(applied[i._id]) || 0) > 0);
-  const allocatedCurrencies = [...new Set(allocatedInvoices.map((i) => String(i.currencyId || "INR").toUpperCase()))];
-  const activeCurrency = allocatedCurrencies.length === 1 ? allocatedCurrencies[0] : "INR";
+  // One payment is in one currency: only that currency's invoices can be settled, and an advance needs none.
+  const [currency, setCurrency] = useState("INR");
+  const { enabledCurrencies, fetchCurrency } = useAccountingCurrencyStore();
+  const currencyChoices = [...new Set(["INR", ...enabledCurrencies.map((c) => c.code), ...invoices.map(currencyOf)])];
+  const changeCurrency = (next: string) => {
+    setCurrency(next);
+    setExchangeRate("");
+    setApplied({});
+    setTouchedManually(false);
+  };
+  const money = (amount: number) => formatSalesCurrency(amount, 2, currency);
 
   // AI-native pre-fill: consume an AI-prepared payment. Customer is resolved
   // server-side and selected; the user reviews and records the payment.
@@ -91,6 +100,10 @@ export function PaymentForm() {
   // Guards the "Deposit To" dropdown while its bank-accounts fetch is in
   // flight, so a slow connection can't make it look permanently empty/broken.
   const [bankAccountsLoading, setBankAccountsLoading] = useState(true);
+
+  useEffect(() => {
+    fetchCurrency(false, "/api/sales/currencies").catch(() => {});
+  }, [fetchCurrency]);
 
   useEffect(() => {
     cachedFetch("/api/sales/customers")
@@ -134,28 +147,27 @@ export function PaymentForm() {
   }, [prefillInvoiceId, customerId]);
 
   useEffect(() => {
-    if (!customerId) {
-      setInvoices([]);
-      setApplied({});
-      return;
-    }
+    setInvoices([]);
+    changeCurrency("INR");
+    if (!customerId) return;
+    let current = true; // a slow answer for the previous customer must not fill this one's list
     setLoadingInvoices(true);
     cachedFetch(`/api/sales/invoices?customerId=${customerId}&status=unpaid&limit=200`)
       .then((r) => r.json())
       .then((d) => {
-        if (d.success) setInvoices(d.data || []);
+        if (!current || !d.success) return;
+        const list: InvoiceRow[] = d.data || [];
+        setInvoices(list);
+        const first = list.find((inv) => inv._id === prefillInvoiceId) ?? list[0];
+        if (first) changeCurrency(currencyOf(first));
       })
-      .finally(() => setLoadingInvoices(false));
-  }, [customerId]);
-
-  const amountDue = (inv: InvoiceRow) => {
-    const paid = (inv.payments || []).reduce((acc, p) => acc + (Number(p.amount) || 0), 0);
-    return Math.max(0, Number(inv.totalAmount) - paid);
-  };
+      .finally(() => current && setLoadingInvoices(false));
+    return () => { current = false; };
+  }, [customerId, prefillInvoiceId]);
 
   // Auto-apply: whenever Amount Received changes and the user hasn't started
   // hand-editing row amounts yet, distribute it across unpaid invoices in
-  // date order up to each row's amount due — still fully overridable per row.
+  // date order up to each row's amount due (this currency's invoices only) — still fully overridable per row.
   const [touchedManually, setTouchedManually] = useState(false);
   const [prefillHandled, setPrefillHandled] = useState(false);
 
@@ -182,28 +194,9 @@ export function PaymentForm() {
     if (touchedManually || !invoices.length) return;
     if (prefillInvoiceId && !prefillHandled) return;
 
-    let remaining = (Number(amountReceived) || 0) + (Number(bankCharges) || 0) + (taxDeducted ? Number(tdsAmount) || 0 : 0);
-    const next: Record<string, string> = {};
-
-    if (prefillInvoiceId) {
-      const target = invoices.find((inv) => inv._id === prefillInvoiceId);
-      if (target) {
-        const due = amountDue(target);
-        const take = Math.min(due, remaining);
-        if (take > 0) next[target._id] = take.toFixed(2);
-        remaining -= take;
-      }
-    }
-
-    for (const inv of invoices) {
-      if (inv._id === prefillInvoiceId) continue;
-      const due = amountDue(inv);
-      const take = Math.min(due, remaining);
-      if (take > 0) next[inv._id] = take.toFixed(2);
-      remaining -= take;
-    }
-    setApplied(next);
-  }, [amountReceived, bankCharges, taxDeducted, tdsAmount, invoices, touchedManually, prefillInvoiceId, prefillHandled]);
+    const available = (Number(amountReceived) || 0) + (Number(bankCharges) || 0) + (taxDeducted ? Number(tdsAmount) || 0 : 0);
+    setApplied(autoApply(invoices, currency, available, prefillInvoiceId));
+  }, [currency, amountReceived, bankCharges, taxDeducted, tdsAmount, invoices, touchedManually, prefillInvoiceId, prefillHandled]);
 
   const totalApplied = useMemo(
     () => Object.values(applied).reduce((acc, v) => acc + (Number(v) || 0), 0),
@@ -270,13 +263,8 @@ export function PaymentForm() {
       if (def.required && !customFieldValues[def.label]) return `${def.label} is required`;
     }
     if (overApplied) return "Total applied payment cannot exceed the amount received plus TDS and bank charges";
-    if (allocatedCurrencies.length > 1) return "Allocate invoices in one currency per payment.";
-    if (activeCurrency !== "INR" && activeCurrency !== "BTN") {
-      const fx = Number(exchangeRate) || Number(allocatedInvoices[0]?.exchangeRate);
-      if (!Number.isFinite(fx) || fx <= 0 || fx === 1) {
-        return `Enter a valid ${activeCurrency} exchange rate for this payment.`;
-      }
-    }
+    const rateProblem = paymentRateProblem(currency, exchangeRate);
+    if (rateProblem) return rateProblem;
     for (const [invId, amtStr] of Object.entries(applied)) {
       const amt = Number(amtStr) || 0;
       if (amt <= 0) continue;
@@ -284,7 +272,7 @@ export function PaymentForm() {
       if (inv) {
         const due = amountDue(inv);
         if (amt > due + 0.005) {
-          return `Allocation of ₹${amt.toFixed(2)} to invoice ${inv.number} exceeds outstanding due of ₹${due.toFixed(2)}`;
+          return `Allocation of ${money(amt)} to invoice ${inv.number} exceeds outstanding due of ${money(due)}`;
         }
       }
     }
@@ -319,12 +307,7 @@ export function PaymentForm() {
         notes,
         customFieldValues,
         status,
-        ...(activeCurrency !== "INR"
-          ? {
-              currencyId: activeCurrency,
-              exchangeRate: Number(exchangeRate) || Number(allocatedInvoices[0]?.exchangeRate) || undefined,
-            }
-          : {}),
+        ...(currency !== "INR" ? { currencyId: currency, exchangeRate: Number(exchangeRate) } : {}),
       };
       if (manualNumber) body.paymentNumber = displayNumber;
 
@@ -372,11 +355,25 @@ export function PaymentForm() {
           </SelectContent>
         </Select>
 
+        <Label htmlFor="payment-currency" className="pt-2">Currency</Label>
+        <Select value={currency} onValueChange={changeCurrency} disabled={!enabled}>
+          <SelectTrigger id="payment-currency" className="max-w-sm">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {currencyChoices.map((code) => (
+              <SelectItem key={code} value={code}>
+                {code}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+
         <Label className="pt-2">
           Amount Received<span className="text-red-600">*</span>
         </Label>
         <div className="flex max-w-sm">
-          <span className="border rounded-none px-2 flex items-center text-xs bg-muted">{activeCurrency === "INR" ? "₹" : activeCurrency}</span>
+          <span className="border rounded-none px-2 flex items-center text-xs bg-muted">{currencyPrefix(currency).trim()}</span>
           <Input
             type="number"
             disabled={!enabled}
@@ -388,10 +385,10 @@ export function PaymentForm() {
           />
         </div>
 
-        {activeCurrency !== "INR" && (
+        {currency !== "INR" && (
           <>
             <Label htmlFor="payment-fx-rate" className="pt-2">
-              Exchange Rate (1 {activeCurrency} = ₹)<span className="text-red-600">*</span>
+              Exchange Rate (1 {currency} = ₹)<span className="text-red-600">*</span>
             </Label>
             <Input
               id="payment-fx-rate"
@@ -401,7 +398,7 @@ export function PaymentForm() {
               disabled={!enabled}
               value={exchangeRate}
               onChange={(e) => setExchangeRate(e.target.value)}
-              placeholder={allocatedInvoices[0]?.exchangeRate ? String(allocatedInvoices[0].exchangeRate) : "e.g. 84.50"}
+              placeholder="e.g. 84.50"
               className="max-w-sm tabular-nums"
             />
           </>
@@ -577,12 +574,14 @@ export function PaymentForm() {
                 <TableRow key={inv._id}>
                   <TableCell>{formatSalesDate(inv.invoiceDate)}</TableCell>
                   <TableCell className="font-medium">{inv.number}</TableCell>
-                  <TableCell className="text-right">{formatSalesCurrency(inv.totalAmount)}</TableCell>
-                  <TableCell className="text-right">{formatSalesCurrency(amountDue(inv))}</TableCell>
+                  <TableCell className="text-right">{formatSalesCurrency(inv.totalAmount, 2, inv.currencyId)}</TableCell>
+                  <TableCell className="text-right">{formatSalesCurrency(amountDue(inv), 2, inv.currencyId)}</TableCell>
                   <TableCell className="text-right">
                     <Input
                       type="number"
                       className="w-32 ml-auto text-right"
+                      aria-label={`Payment for ${inv.number}`}
+                      disabled={currencyOf(inv) !== currency}
                       value={applied[inv._id] || ""}
                       onChange={(e) => {
                         setTouchedManually(true);
@@ -600,7 +599,7 @@ export function PaymentForm() {
         )}
         {invoices.length > 0 && (
           <div className="flex justify-end mt-2 text-sm font-semibold">
-            Total: ₹{totalApplied.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+            Total: {money(totalApplied)}
           </div>
         )}
       </div>
@@ -609,22 +608,22 @@ export function PaymentForm() {
         <div className="w-72 space-y-1 text-sm border border-border/40 rounded-none p-4 bg-card">
           <div className="flex justify-between">
             <span className="text-muted-foreground">Amount Received:</span>
-            <span>₹{receivedNum.toLocaleString("en-IN", { minimumFractionDigits: 2 })}</span>
+            <span>{money(receivedNum)}</span>
           </div>
           <div className="flex justify-between">
             <span className="text-muted-foreground">Amount used for Payments:</span>
-            <span>₹{totalApplied.toLocaleString("en-IN", { minimumFractionDigits: 2 })}</span>
+            <span>{money(totalApplied)}</span>
           </div>
           <div className="flex justify-between">
             <span className="text-muted-foreground">Amount Refunded:</span>
-            <span>₹0.00</span>
+            <span>{money(0)}</span>
           </div>
           <div className="flex justify-between font-semibold">
             <span className="flex items-center gap-1">
               {excess > 0 && <AlertTriangle className="w-3.5 h-3.5 text-amber-500" />}
               Amount in Excess:
             </span>
-            <span>₹{excess.toLocaleString("en-IN", { minimumFractionDigits: 2 })}</span>
+            <span>{money(excess)}</span>
           </div>
           {overApplied && (
             <p className="text-xs text-red-600 pt-1">Total applied payment cannot exceed the amount received.</p>

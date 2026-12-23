@@ -171,9 +171,9 @@ function SalesInvoicesLandingPageInner() {
         {inspectedInvoice && (
           <RecordInspectorPanel
             title={inspectedInvoice.number || "Sales Invoice"}
-            subtitle={`Customer: ${inspectedInvoice.customerId?.header?.name || "Customer"} · Total ${formatSalesCurrency(Number(inspectedInvoice.totalAmount ?? 0))}`}
+            subtitle={`Customer: ${inspectedInvoice.customerId?.header?.name || "Customer"} · Total ${formatSalesCurrency(Number(inspectedInvoice.totalAmount ?? 0), 2, inspectedInvoice.currencyId)}`}
             status={String(inspectedInvoice.status || "draft")}
-            explainQuery={`Explain sales invoice ${inspectedInvoice.number} totaling ${formatSalesCurrency(Number(inspectedInvoice.totalAmount ?? 0))}`}
+            explainQuery={`Explain sales invoice ${inspectedInvoice.number} totaling ${formatSalesCurrency(Number(inspectedInvoice.totalAmount ?? 0), 2, inspectedInvoice.currencyId)}`}
             headerActions={
               <Button asChild size="sm" variant="outline" className="rounded-none h-8 font-mono text-xs cursor-pointer">
                 <Link href={`/sales/invoices/${inspectedInvoice._id}`}>Open Full Record</Link>
@@ -192,7 +192,7 @@ function SalesInvoicesLandingPageInner() {
                   </div>
                   <div>
                     <div className="font-mono text-[10px] uppercase text-muted-foreground">Total</div>
-                    <div className="font-mono font-semibold">{formatSalesCurrency(Number(inspectedInvoice.totalAmount ?? 0))}</div>
+                    <div className="font-mono font-semibold">{formatSalesCurrency(Number(inspectedInvoice.totalAmount ?? 0), 2, inspectedInvoice.currencyId)}</div>
                   </div>
                   <div>
                     <div className="font-mono text-[10px] uppercase text-muted-foreground">Balance Due</div>
@@ -207,6 +207,8 @@ function SalesInvoicesLandingPageInner() {
                                   ? inspectedInvoice.payments.reduce((s: number, p: any) => s + Number(p?.amount || 0), 0)
                                   : 0),
                             ),
+                        2,
+                        inspectedInvoice.currencyId,
                       )}
                     </div>
                   </div>
@@ -360,7 +362,7 @@ function SalesInvoicesLandingPageInner() {
                           </Badge>
                         </TableCell>
                         <TableCell className="px-4 sm:px-6 lg:px-8 py-4 sm:py-7 text-right border-r last:border-0 border-border/10 font-mono text-sm text-foreground whitespace-nowrap">
-                          {formatSalesCurrency(inv.totalAmount)}
+                          {formatSalesCurrency(inv.totalAmount, 2, inv.currencyId)}
                         </TableCell>
                         <TableCell className="px-3 sm:px-4 py-4 sm:py-7">
                           <DropdownMenu>
