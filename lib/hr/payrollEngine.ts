@@ -964,7 +964,8 @@ export async function finalisePayrollRunEffects(ctx: {
   // Group expense costLines by (accountRole, dims) and aggregate liabilities across all employees
   const costBuckets = new Map<string, { code: string; accountRole: string; amountMinor: number; dims: Record<string, string> }>();
   const liabilityTotals = {
-    pfAndEsiMinor: 0,
+    pfMinor: 0,
+    esiMinor: 0,
     ptMinor: 0,
     lwfMinor: 0,
     tdsMinor: 0,
@@ -991,13 +992,16 @@ export async function finalisePayrollRunEffects(ctx: {
         cur.amountMinor += amt;
         costBuckets.set(key, cur);
 
-        if (line.code === "EMPLOYER_EPS" || line.code === "EMPLOYER_EPF" || line.code === "EDLI" || line.code === "PF_ADMIN" || line.code === "EMPLOYER_ESI") {
-          liabilityTotals.pfAndEsiMinor += amt;
+        if (line.code === "EMPLOYER_EPS" || line.code === "EMPLOYER_EPF" || line.code === "EDLI" || line.code === "PF_ADMIN") {
+          liabilityTotals.pfMinor += amt;
+        } else if (line.code === "EMPLOYER_ESI") {
+          liabilityTotals.esiMinor += amt;
         } else if (line.code === "EMPLOYER_LWF") {
           liabilityTotals.lwfMinor += amt;
         }
       } else if (line.kind === "deduction") {
-        if (line.code === "PF_EMP" || line.code === "ESI_EMP") liabilityTotals.pfAndEsiMinor += amt;
+        if (line.code === "PF_EMP") liabilityTotals.pfMinor += amt;
+        else if (line.code === "ESI_EMP") liabilityTotals.esiMinor += amt;
         else if (line.code === "PT") liabilityTotals.ptMinor += amt;
         else if (line.code === "LWF_EMP") liabilityTotals.lwfMinor += amt;
         else if (line.code === "TDS_392") liabilityTotals.tdsMinor += amt;
@@ -1014,8 +1018,11 @@ export async function finalisePayrollRunEffects(ctx: {
   }));
 
   const liabilities: Array<{ code: string; role: string; amount: number; tax?: Record<string, unknown> }> = [];
-  if (liabilityTotals.pfAndEsiMinor > 0) {
-    liabilities.push({ code: "PF_ESI_PAYABLE", role: "statutory_payable", amount: liabilityTotals.pfAndEsiMinor / 100 });
+  if (liabilityTotals.pfMinor > 0) {
+    liabilities.push({ code: "PF_PAYABLE", role: "statutory_payable", amount: liabilityTotals.pfMinor / 100 });
+  }
+  if (liabilityTotals.esiMinor > 0) {
+    liabilities.push({ code: "ESI_PAYABLE", role: "statutory_payable", amount: liabilityTotals.esiMinor / 100 });
   }
   if (liabilityTotals.ptMinor > 0) {
     liabilities.push({ code: "PT_PAYABLE", role: "statutory_payable", amount: liabilityTotals.ptMinor / 100 });

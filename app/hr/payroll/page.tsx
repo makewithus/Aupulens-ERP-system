@@ -45,7 +45,7 @@ import {
   Users,
 } from "lucide-react";
 import { PayrollList } from "@/components/hr/payroll/PayrollList";
-import { PAYROLL_STATUS } from "@/lib/constants/statuses";
+import { PAYROLL_KERNEL_STATE, PAYROLL_STATUS } from "@/lib/constants/statuses";
 
 interface PayrollRun {
   _id: string;
@@ -60,6 +60,7 @@ interface PayrollRun {
     totalOvertime: number;
     employeeCount: number;
   };
+  kernelMode?: boolean;
   computedAt?: string;
   approvedAt?: string;
   disbursedAt?: string;
@@ -68,13 +69,40 @@ interface PayrollRun {
 
 const statusConfig: Record<string, { color: string; icon: any; label: string }> = {
   [PAYROLL_STATUS.DRAFT]: { color: "bg-accent text-muted-foreground dark:bg-accent dark:text-foreground", icon: BookOpen, label: "Draft" },
+  [PAYROLL_KERNEL_STATE.INPUTS_LOCKED]: { color: "bg-blue-100 text-blue-700 dark:bg-blue-900 dark:text-blue-300", icon: Lock, label: "Inputs Locked" },
   [PAYROLL_STATUS.ATTENDANCE_LOCKED]: { color: "bg-blue-100 text-blue-700 dark:bg-blue-900 dark:text-blue-300", icon: Lock, label: "Attendance Locked" },
   [PAYROLL_STATUS.COMPUTED]: { color: "bg-purple-100 text-purple-700 dark:bg-purple-900 dark:text-purple-300", icon: Calculator, label: "Computed" },
   [PAYROLL_STATUS.REVIEWED]: { color: "bg-cyan-100 text-cyan-700 dark:bg-cyan-900 dark:text-cyan-300", icon: ClipboardCheck, label: "Reviewed" },
   [PAYROLL_STATUS.APPROVED]: { color: "bg-green-100 text-green-700 dark:bg-green-900 dark:text-green-300", icon: CheckCircle2, label: "Approved" },
+  [PAYROLL_KERNEL_STATE.FINALISED]: { color: "bg-indigo-100 text-indigo-700 dark:bg-indigo-900 dark:text-indigo-300", icon: BookOpen, label: "Finalised" },
+  [PAYROLL_KERNEL_STATE.PAID]: { color: "bg-emerald-100 text-emerald-700 dark:bg-emerald-900 dark:text-emerald-300", icon: Banknote, label: "Paid" },
   [PAYROLL_STATUS.DISBURSED]: { color: "bg-emerald-100 text-emerald-700 dark:bg-emerald-900 dark:text-emerald-300", icon: Banknote, label: "Disbursed" },
   [PAYROLL_STATUS.POSTED_TO_GL]: { color: "bg-indigo-100 text-indigo-700 dark:bg-indigo-900 dark:text-indigo-300", icon: BookOpen, label: "Posted to GL" },
 };
+
+const kernelWorkflowSteps = [
+  { key: PAYROLL_KERNEL_STATE.DRAFT, label: "Draft", icon: BookOpen },
+  { key: PAYROLL_KERNEL_STATE.INPUTS_LOCKED, label: "Lock Inputs", icon: Lock },
+  { key: PAYROLL_KERNEL_STATE.COMPUTED, label: "Compute", icon: Calculator },
+  { key: PAYROLL_KERNEL_STATE.APPROVED, label: "Approve", icon: CheckCircle2 },
+  { key: PAYROLL_KERNEL_STATE.FINALISED, label: "Finalise", icon: BookOpen },
+  { key: PAYROLL_KERNEL_STATE.PAID, label: "Mark Paid", icon: Banknote },
+];
+
+const kernelNextActionMap: Record<string, { action: string; nextState: string; label: string }> = {
+  [PAYROLL_KERNEL_STATE.DRAFT]: { action: "lock_inputs", nextState: PAYROLL_KERNEL_STATE.INPUTS_LOCKED, label: "Lock Inputs" },
+  [PAYROLL_KERNEL_STATE.INPUTS_LOCKED]: { action: "compute", nextState: PAYROLL_KERNEL_STATE.COMPUTED, label: "Compute Payroll" },
+  [PAYROLL_KERNEL_STATE.COMPUTED]: { action: "approve", nextState: PAYROLL_KERNEL_STATE.APPROVED, label: "Approve (Checker)" },
+  [PAYROLL_KERNEL_STATE.APPROVED]: { action: "finalise", nextState: PAYROLL_KERNEL_STATE.FINALISED, label: "Finalise & Post JE" },
+  [PAYROLL_KERNEL_STATE.FINALISED]: { action: "mark_paid", nextState: PAYROLL_KERNEL_STATE.PAID, label: "Mark Paid" },
+};
+
+const kernelNextStatusMap: Record<string, string> = Object.fromEntries(
+  Object.entries(kernelNextActionMap).map(([k, v]) => [k, v.nextState]),
+);
+const kernelNextActionLabels: Record<string, string> = Object.fromEntries(
+  Object.entries(kernelNextActionMap).map(([k, v]) => [k, v.label]),
+);
 
 const workflowSteps = [
   { key: PAYROLL_STATUS.DRAFT, label: "Draft", icon: BookOpen },
@@ -121,9 +149,16 @@ export default function PayrollPage() {
     open: false, message: "", onConfirm: () => {},
   });
   const [kernelHrEnabled, setKernelHrEnabled] = useState(false);
+  const [bankAccounts, setBankAccounts] = useState<Array<{ _id: string; name: string; code?: string }>>([]);
+  const [payoutBankId, setPayoutBankId] = useState("");
+  const [payoutRef, setPayoutRef] = useState("");
   const openConfirm = (message: string, onConfirm: () => void) =>
     setConfirmModal({ open: true, message, onConfirm });
   const closeConfirm = () => setConfirmModal((prev) => ({ ...prev, open: false }));
+
+  const activeSteps = kernelHrEnabled ? kernelWorkflowSteps : workflowSteps;
+  const activeNextMap = kernelHrEnabled ? kernelNextStatusMap : nextStatusMap;
+  const activeNextLabels = kernelHrEnabled ? kernelNextActionLabels : nextActionLabels;
 
   const filtered = payrolls.filter((p) => {
     const codeMatch = p.payrollCode.toLowerCase().includes(searchQuery.toLowerCase());
@@ -160,7 +195,16 @@ export default function PayrollPage() {
       fetch("/api/v2/hr/migration")
         .then((r) => (r.ok ? r.json() : null))
         .then((d) => {
-          if (d?.report?.steps?.kernelEnabled) setKernelHrEnabled(true);
+          if (d?.report?.steps?.kernelEnabled) {
+            setKernelHrEnabled(true);
+            fetch("/api/finance/accounts?type=bank")
+              .then((br) => (br.ok ? br.json() : null))
+              .then((bd) => {
+                const items = bd?.accounts || bd?.items || (Array.isArray(bd) ? bd : []);
+                setBankAccounts(items);
+              })
+              .catch(() => undefined);
+          }
         })
         .catch(() => undefined);
     }
@@ -200,17 +244,33 @@ export default function PayrollPage() {
     }
     setIsSubmitting(true);
     try {
-      const res = await cachedFetch("/api/hr/payroll", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          payrollPeriod: {
-            month: Number(createForm.month),
-            year: Number(createForm.year),
-          },
-          departmentId: createForm.departmentId || undefined,
-        }),
-      });
+      const month = Number(createForm.month);
+      const year = Number(createForm.year);
+      const res = kernelHrEnabled
+        ? await cachedFetch("/api/v2/docs/hr.payroll_run", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() },
+            body: JSON.stringify({
+              payrollCode: `PR-${year}-${String(month).padStart(2, "0")}-${Date.now().toString(36).toUpperCase()}`,
+              kernelMode: true,
+              assumePresent: Boolean(createForm.assumePresent),
+              payrollPeriod: {
+                month,
+                year,
+                startDate: createForm.startDate || new Date(Date.UTC(year, month - 1, 1)).toISOString(),
+                endDate: createForm.endDate || new Date(Date.UTC(year, month, 0, 23, 59, 59, 999)).toISOString(),
+              },
+              ...(createForm.departmentId ? { departmentId: createForm.departmentId } : {}),
+            }),
+          })
+        : await cachedFetch("/api/hr/payroll", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              payrollPeriod: { month, year },
+              departmentId: createForm.departmentId || undefined,
+            }),
+          });
       if (res.ok) {
         toast.success("Payroll run created");
         setIsCreateOpen(false);
@@ -240,6 +300,54 @@ export default function PayrollPage() {
 
   const handleAdvanceStatus = async () => {
     if (!selectedPayroll) return;
+    const useKernel = Boolean(selectedPayroll.kernelMode || kernelHrEnabled);
+    if (useKernel) {
+      const step = kernelNextActionMap[selectedPayroll.status];
+      if (!step) {
+        toast.error("No further action available");
+        return;
+      }
+      if (step.action === "mark_paid" && !payoutBankId && bankAccounts.length > 0) {
+        toast.error("Select the bank account used for payroll payout.");
+        return;
+      }
+      const confirmMsg =
+        step.action === "finalise"
+          ? "This will finalise the payroll run and post the accrual journal on the last day of the pay period. Continue?"
+          : step.action === "mark_paid"
+            ? "This will mark the payroll run paid and post the bank disbursement journal. Continue?"
+            : `Advance to "${step.label}"?`;
+      openConfirm(confirmMsg, async () => {
+        closeConfirm();
+        setIsSubmitting(true);
+        try {
+          const res = await cachedFetch(`/api/v2/docs/hr.payroll_run/${selectedPayroll._id}/actions/${step.action}`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() },
+            body: JSON.stringify(
+              step.action === "mark_paid"
+                ? { payload: { ...(payoutBankId ? { bankAccountId: payoutBankId } : {}), disbursementRef: payoutRef.trim() } }
+                : {},
+            ),
+          });
+          if (res.ok) {
+            const json = await res.json();
+            toast.success(`Status advanced to ${statusConfig[step.nextState]?.label || step.nextState}`);
+            setSelectedPayroll(json.doc || selectedPayroll);
+            load();
+          } else {
+            const err = await res.json();
+            toast.error(err.error || "Advance failed");
+          }
+        } catch {
+          toast.error("Error advancing status");
+        } finally {
+          setIsSubmitting(false);
+        }
+      });
+      return;
+    }
+
     const nextStatus = nextStatusMap[selectedPayroll.status];
     if (!nextStatus) {
       toast.error("No further action available");
@@ -299,7 +407,7 @@ export default function PayrollPage() {
     });
   };
 
-  const getStepIndex = (s: string) => workflowSteps.findIndex((ws) => ws.key === s);
+  const getStepIndex = (s: string) => activeSteps.findIndex((ws) => ws.key === s);
 
   return (
     <>
@@ -406,7 +514,7 @@ export default function PayrollPage() {
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">All Status</SelectItem>
-                {workflowSteps.map((s) => (
+                {activeSteps.map((s) => (
                   <SelectItem key={s.key} value={s.key}>{s.label}</SelectItem>
                 ))}
               </SelectContent>
@@ -446,10 +554,10 @@ export default function PayrollPage() {
         ) : (
           <PayrollList
             payrolls={filtered}
-            workflowSteps={workflowSteps}
+            workflowSteps={activeSteps}
             statusConfig={statusConfig}
-            nextStatusMap={nextStatusMap}
-            nextActionLabels={nextActionLabels}
+            nextStatusMap={activeNextMap}
+            nextActionLabels={activeNextLabels}
             getStepIndex={getStepIndex}
             onView={handleOpenDetail}
             onContinue={(payroll) => {
@@ -491,6 +599,17 @@ export default function PayrollPage() {
               <Input id="payroll-create-end" name="endDate" type="date" value={createForm.endDate || ""} onChange={(e) => setCreateForm({ ...createForm, endDate: e.target.value })} />
             </div>
           </div>
+          {kernelHrEnabled && (
+            <label htmlFor="payroll-assume-present" className="flex items-center gap-2 text-xs text-muted-foreground">
+              <input
+                id="payroll-assume-present"
+                type="checkbox"
+                checked={Boolean(createForm.assumePresent)}
+                onChange={(e) => setCreateForm({ ...createForm, assumePresent: e.target.checked })}
+              />
+              Assume unmarked weekdays are present (otherwise missing attendance blocks compute)
+            </label>
+          )}
           <div className="flex flex-col-reverse sm:flex-row justify-end gap-3 pt-4 border-t">
             <Button variant="outline" className="w-full sm:w-auto" onClick={() => setIsCreateOpen(false)}>Cancel</Button>
             <Button className="w-full sm:w-auto" onClick={handleCreate} disabled={isSubmitting}>
@@ -512,9 +631,9 @@ export default function PayrollPage() {
             <div>
               <h3 className="text-sm font-bold text-muted-foreground uppercase mb-3">Workflow Progress</h3>
               <div className="flex items-center gap-2 overflow-x-auto pb-2 w-full min-w-0">
-                {workflowSteps.map((step, idx) => {
+                {(selectedPayroll.kernelMode || kernelHrEnabled ? kernelWorkflowSteps : workflowSteps).map((step, idx, arr) => {
                   const StepIcon = step.icon;
-                  const ci = getStepIndex(selectedPayroll.status);
+                  const ci = arr.findIndex((ws) => ws.key === selectedPayroll.status);
                   const isComplete = idx <= ci;
                   const isCurrent = idx === ci;
                   return (
@@ -533,7 +652,7 @@ export default function PayrollPage() {
                           {step.label}
                         </span>
                       </div>
-                      {idx < workflowSteps.length - 1 && (
+                      {idx < arr.length - 1 && (
                         <ArrowRight className={`h-4 w-4 mx-1 shrink-0 ${isComplete ? "text-primary" : "text-muted-foreground/30"}`} />
                       )}
                     </div>
@@ -634,16 +753,42 @@ export default function PayrollPage() {
             </div>
 
             {/* Action Button */}
-            {nextStatusMap[selectedPayroll.status] && (
-              <div className="flex flex-col-reverse sm:flex-row justify-end gap-3 pt-4 border-t">
-                <Button onClick={handleAdvanceStatus} disabled={isSubmitting} className="w-full sm:w-auto gap-2">
-                  {isSubmitting ? "Processing..." : (
-                    <>
-                      <Play className="h-4 w-4" />
-                      {nextActionLabels[selectedPayroll.status]}
-                    </>
-                  )}
-                </Button>
+            {(selectedPayroll.kernelMode || kernelHrEnabled ? kernelNextActionMap[selectedPayroll.status] : nextStatusMap[selectedPayroll.status]) && (
+              <div className="space-y-3 pt-4 border-t">
+                {(selectedPayroll.kernelMode || kernelHrEnabled) && selectedPayroll.status === PAYROLL_KERNEL_STATE.FINALISED && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label htmlFor="payroll-payout-bank" className="text-xs font-semibold text-muted-foreground">Bank Account</label>
+                      <select
+                        id="payroll-payout-bank"
+                        className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
+                        value={payoutBankId}
+                        onChange={(e) => setPayoutBankId(e.target.value)}
+                      >
+                        <option value="">Select bank account...</option>
+                        {bankAccounts.map((acc) => (
+                          <option key={acc._id} value={acc._id}>{acc.code ? `${acc.code} — ` : ""}{acc.name}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label htmlFor="payroll-payout-ref" className="text-xs font-semibold text-muted-foreground">UTR / Reference</label>
+                      <Input id="payroll-payout-ref" value={payoutRef} onChange={(e) => setPayoutRef(e.target.value)} placeholder="Optional bank ref" />
+                    </div>
+                  </div>
+                )}
+                <div className="flex flex-col-reverse sm:flex-row justify-end gap-3">
+                  <Button onClick={handleAdvanceStatus} disabled={isSubmitting} className="w-full sm:w-auto gap-2">
+                    {isSubmitting ? "Processing..." : (
+                      <>
+                        <Play className="h-4 w-4" />
+                        {selectedPayroll.kernelMode || kernelHrEnabled
+                          ? kernelNextActionMap[selectedPayroll.status]?.label
+                          : nextActionLabels[selectedPayroll.status]}
+                      </>
+                    )}
+                  </Button>
+                </div>
               </div>
             )}
           </div>
