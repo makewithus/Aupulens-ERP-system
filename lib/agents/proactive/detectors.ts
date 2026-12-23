@@ -219,10 +219,10 @@ async function detectDet01DuplicateBills(tenantId: string): Promise<DetectorFind
       if (!sameVendor) continue;
       const amtA = inrMinor(a, a.amountTotal);
       const amtB = inrMinor(b, b.amountTotal);
-      const sameAmount =
-        (normalizeCurrency(a.currencyId) === normalizeCurrency(b.currencyId) &&
-          Math.round(Number(a.amountTotal ?? 0) * 100) === Math.round(Number(b.amountTotal ?? 0) * 100)) ||
-        (amtA > 0 && Math.abs(amtA - amtB) <= 100);
+      // ₹1 of tolerance covers exchange-rate rounding, so it applies only between two currencies.
+      const sameAmount = normalizeCurrency(a.currencyId) === normalizeCurrency(b.currencyId)
+        ? Math.round(Number(a.amountTotal ?? 0) * 100) === Math.round(Number(b.amountTotal ?? 0) * 100)
+        : amtA > 0 && Math.abs(amtA - amtB) <= 100;
       const diffDays = Math.abs(new Date(a.invoiceDate).getTime() - new Date(b.invoiceDate).getTime()) / 86_400_000;
       const sameNo =
         Boolean(a.migrationOriginalBillNumber && b.migrationOriginalBillNumber) &&

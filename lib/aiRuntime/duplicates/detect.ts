@@ -117,11 +117,24 @@ async function loadBillRecords(tenantId: string): Promise<BillRecord[]> {
   });
 }
 
+/** Bills in one currency are compared in it: their INR amounts differ with each day's rate. Others are compared in INR. */
+function comparableAmounts(...bills: BillRecord[]): number[] {
+  const sameCurrency = bills.every((b) => (b.currency ?? "INR") === (bills[0].currency ?? "INR"));
+  return bills.map((b) => (sameCurrency ? b.originalAmount ?? b.amount : b.amount));
+}
+
+function sameBillAmount(a: BillRecord, b: BillRecord): boolean {
+  const [x, y] = comparableAmounts(a, b);
+  return x > 0 && x === y;
+}
+
+const amountLabel = (b: BillRecord) => (b.currency && b.currency !== "INR" ? `${b.currency} ${b.originalAmount} (₹${b.amount})` : String(b.amount));
+
 function billSideBySide(a: BillRecord, b: BillRecord): SideBySideField[] {
   return [
     { name: "vendor", primary: a.vendorName, duplicate: b.vendorName, differs: a.vendorId !== b.vendorId },
     { name: "document_number", primary: a.docNumberRaw, duplicate: b.docNumberRaw, differs: a.docNumberNorm !== b.docNumberNorm },
-    { name: "amount", primary: a.currency && a.currency !== "INR" ? `${a.currency} ${a.originalAmount} (₹${a.amount})` : String(a.amount), duplicate: b.currency && b.currency !== "INR" ? `${b.currency} ${b.originalAmount} (₹${b.amount})` : String(b.amount), differs: a.amount !== b.amount },
+    { name: "amount", primary: amountLabel(a), duplicate: amountLabel(b), differs: !sameBillAmount(a, b) },
     { name: "date", primary: a.date.toISOString().slice(0, 10), duplicate: b.date.toISOString().slice(0, 10), differs: a.date.getTime() !== b.date.getTime() },
     { name: "po_reference", primary: a.poReference, duplicate: b.poReference, differs: a.poReference !== b.poReference },
   ];
@@ -155,7 +168,7 @@ export function scoreBillPairs(bills: BillRecord[], duplicateVendorPairs: Set<st
         score = Math.max(score, 100);
         matchedOn.push("document_number");
       }
-      if (a.vendorId && a.vendorId === b.vendorId && a.amount > 0 && a.amount === b.amount) {
+      if (a.vendorId && a.vendorId === b.vendorId && sameBillAmount(a, b)) {
         if (a.date.getTime() === b.date.getTime()) {
           score = Math.max(score, 95);
           matchedOn.push("amount", "date");
@@ -165,7 +178,7 @@ export function scoreBillPairs(bills: BillRecord[], duplicateVendorPairs: Set<st
         }
       }
       if (a.vendorId && b.vendorId && a.vendorId !== b.vendorId && duplicateVendorPairs.has(pairKey(a.vendorId, b.vendorId))) {
-        if (a.amount > 0 && a.amount === b.amount && daysBetween(a.date, b.date) <= DUPLICATE_VENDOR_DATE_DAYS) {
+        if (sameBillAmount(a, b) && daysBetween(a.date, b.date) <= DUPLICATE_VENDOR_DATE_DAYS) {
           score = Math.max(score, 75);
           matchedOn.push("duplicate_vendor", "amount");
         }
@@ -207,8 +220,9 @@ export function scoreBillPairs(bills: BillRecord[], duplicateVendorPairs: Set<st
           const x = vendorBills[i];
           const y = vendorBills[j];
           const z = vendorBills[k];
-          if (x.amount <= 0 || y.amount <= 0 || z.amount <= 0) continue;
-          if (Math.abs(x.amount + y.amount - z.amount) > 0.01) continue;
+          const [xAmount, yAmount, zAmount] = comparableAmounts(x, y, z);
+          if (xAmount <= 0 || yAmount <= 0 || zAmount <= 0) continue;
+          if (Math.abs(xAmount + yAmount - zAmount) > 0.01) continue;
           if (daysBetween(x.date, z.date) > SPLIT_DATE_DAYS || daysBetween(y.date, z.date) > SPLIT_DATE_DAYS) continue;
           candidates.push({
             sourceModel: "Invoice",
@@ -220,7 +234,7 @@ export function scoreBillPairs(bills: BillRecord[], duplicateVendorPairs: Set<st
             amountAtRisk: z.amount,
             sideBySide: [
               { name: "vendor", primary: z.vendorName, duplicate: x.vendorName, differs: false },
-              { name: "amount", primary: String(z.amount), duplicate: `${x.amount} + ${y.amount}`, differs: false },
+              { name: "amount", primary: amountLabel(z), duplicate: `${amountLabel(x)} + ${amountLabel(y)}`, differs: false },
             ],
             primaryAlreadyPaid: z.isPaid,
             duplicateAlreadyPaid: x.isPaid || y.isPaid,
