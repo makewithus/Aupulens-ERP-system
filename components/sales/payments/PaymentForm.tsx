@@ -20,6 +20,8 @@ interface InvoiceRow {
   _id: string;
   number: string;
   invoiceDate: string;
+  currencyId?: string;
+  exchangeRate?: number;
   totalAmount: number;
   taxableAmount: number;
   taxes?: { tds?: number; tcs?: number };
@@ -64,7 +66,12 @@ export function PaymentForm() {
   const [invoices, setInvoices] = useState<InvoiceRow[]>([]);
   const [loadingInvoices, setLoadingInvoices] = useState(false);
   const [applied, setApplied] = useState<Record<string, string>>({});
+  const [exchangeRate, setExchangeRate] = useState("");
   const [notes, setNotes] = useState("");
+
+  const allocatedInvoices = invoices.filter((i) => (Number(applied[i._id]) || 0) > 0);
+  const allocatedCurrencies = [...new Set(allocatedInvoices.map((i) => String(i.currencyId || "INR").toUpperCase()))];
+  const activeCurrency = allocatedCurrencies.length === 1 ? allocatedCurrencies[0] : "INR";
 
   // AI-native pre-fill: consume an AI-prepared payment. Customer is resolved
   // server-side and selected; the user reviews and records the payment.
@@ -263,6 +270,13 @@ export function PaymentForm() {
       if (def.required && !customFieldValues[def.label]) return `${def.label} is required`;
     }
     if (overApplied) return "Total applied payment cannot exceed the amount received plus TDS and bank charges";
+    if (allocatedCurrencies.length > 1) return "Allocate invoices in one currency per payment.";
+    if (activeCurrency !== "INR" && activeCurrency !== "BTN") {
+      const fx = Number(exchangeRate) || Number(allocatedInvoices[0]?.exchangeRate);
+      if (!Number.isFinite(fx) || fx <= 0 || fx === 1) {
+        return `Enter a valid ${activeCurrency} exchange rate for this payment.`;
+      }
+    }
     for (const [invId, amtStr] of Object.entries(applied)) {
       const amt = Number(amtStr) || 0;
       if (amt <= 0) continue;
@@ -305,6 +319,12 @@ export function PaymentForm() {
         notes,
         customFieldValues,
         status,
+        ...(activeCurrency !== "INR"
+          ? {
+              currencyId: activeCurrency,
+              exchangeRate: Number(exchangeRate) || Number(allocatedInvoices[0]?.exchangeRate) || undefined,
+            }
+          : {}),
       };
       if (manualNumber) body.paymentNumber = displayNumber;
 
@@ -356,7 +376,7 @@ export function PaymentForm() {
           Amount Received<span className="text-red-600">*</span>
         </Label>
         <div className="flex max-w-sm">
-          <span className="border rounded-none px-2 flex items-center text-xs bg-muted">₹</span>
+          <span className="border rounded-none px-2 flex items-center text-xs bg-muted">{activeCurrency === "INR" ? "₹" : activeCurrency}</span>
           <Input
             type="number"
             disabled={!enabled}
@@ -367,6 +387,25 @@ export function PaymentForm() {
             }}
           />
         </div>
+
+        {activeCurrency !== "INR" && (
+          <>
+            <Label htmlFor="payment-fx-rate" className="pt-2">
+              Exchange Rate (1 {activeCurrency} = ₹)<span className="text-red-600">*</span>
+            </Label>
+            <Input
+              id="payment-fx-rate"
+              type="number"
+              min="0"
+              step="0.0001"
+              disabled={!enabled}
+              value={exchangeRate}
+              onChange={(e) => setExchangeRate(e.target.value)}
+              placeholder={allocatedInvoices[0]?.exchangeRate ? String(allocatedInvoices[0].exchangeRate) : "e.g. 84.50"}
+              className="max-w-sm tabular-nums"
+            />
+          </>
+        )}
 
         <Label className="pt-2">Bank Charges (if any)</Label>
         <Input

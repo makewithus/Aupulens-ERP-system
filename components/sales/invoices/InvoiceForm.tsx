@@ -29,6 +29,7 @@ import { useAiPrefill } from "@/lib/hooks/useAiPrefill";
 import { computeInvoiceTotals, numberToWords, type InvoiceLineInput } from "@/lib/sales/invoiceMath";
 import { validateQuoteInput } from "@/lib/sales/quoteValidation";
 import { INDIAN_STATES } from "@/lib/constants/indianStates";
+import { useAccountingCurrencyStore } from "@/store/useAccountingCurrencyStore";
 
 import { CustomerPicker, type PickerCustomer } from "./CustomerPicker";
 import { ProductPicker, type PickerProduct } from "./ProductPicker";
@@ -98,6 +99,9 @@ export function InvoiceForm({ mode, invoiceId, initialInvoice, creditNoteFor }: 
   const [dueDate, setDueDate] = useState(new Date().toISOString().slice(0, 10));
   const [reference, setReference] = useState("");
   const [placeOfSupply, setPlaceOfSupply] = useState("");
+  const [currencyId, setCurrencyId] = useState("INR");
+  const [exchangeRate, setExchangeRate] = useState("");
+  const { enabledCurrencies, fetchCurrency } = useAccountingCurrencyStore();
   const [isCreditNote, setIsCreditNote] = useState(false);
   const [originalInvoiceId, setOriginalInvoiceId] = useState("");
   const [originalInvoiceNumber, setOriginalInvoiceNumber] = useState("");
@@ -198,6 +202,10 @@ export function InvoiceForm({ mode, invoiceId, initialInvoice, creditNoteFor }: 
 
   // ── Initial data load ────────────────────────────────────────────
   useEffect(() => {
+    fetchCurrency().catch(() => {});
+  }, [fetchCurrency]);
+
+  useEffect(() => {
     Promise.all([
       cachedFetch("/api/sales/customers").then((r) => r.json()),
       cachedFetch("/api/sales/products?status=published&limit=200").then((r) => r.json()),
@@ -269,6 +277,8 @@ export function InvoiceForm({ mode, invoiceId, initialInvoice, creditNoteFor }: 
     setDueDate(inv.dueDate ? new Date(inv.dueDate).toISOString().slice(0, 10) : dueDate);
     setReference(inv.reference || "");
     setPlaceOfSupply(inv.placeOfSupply || "");
+    setCurrencyId(String(inv.currencyId || "INR").toUpperCase());
+    setExchangeRate(inv.currencyId && String(inv.currencyId).toUpperCase() !== "INR" && Number(inv.exchangeRate) > 0 ? String(inv.exchangeRate) : "");
     setIsCreditNote(Boolean(inv.isCreditNote));
     setOriginalInvoiceId(typeof inv.originalInvoiceId === "object" ? inv.originalInvoiceId?._id : inv.originalInvoiceId || "");
     setCreditNoteReason(inv.creditNoteReason || "");
@@ -320,6 +330,9 @@ export function InvoiceForm({ mode, invoiceId, initialInvoice, creditNoteFor }: 
         setPrefix("CN-");
         setSelectedCustomerId(typeof inv.customerId === "object" ? inv.customerId?._id : inv.customerId || "");
         setPlaceOfSupply(inv.placeOfSupply || "");
+        const origCurr = String(inv.currencyId || "INR").toUpperCase();
+        setCurrencyId(origCurr);
+        setExchangeRate(origCurr !== "INR" && Number(inv.exchangeRate) > 0 ? String(inv.exchangeRate) : "");
         setReference(inv.number ? `Against ${inv.number}` : "");
         setInvoiceType(inv.type || "Regular");
         if (Array.isArray(inv.lineItems) && inv.lineItems.length) {
@@ -523,6 +536,8 @@ export function InvoiceForm({ mode, invoiceId, initialInvoice, creditNoteFor }: 
     dueDate,
     reference,
     placeOfSupply,
+    currencyId,
+    ...(currencyId !== "INR" && Number(exchangeRate) > 0 ? { exchangeRate: Number(exchangeRate) } : {}),
     isCreditNote,
     ...(isCreditNote && originalInvoiceId ? { originalInvoiceId } : {}),
     ...(isCreditNote && creditNoteReason.trim() ? { creditNoteReason: creditNoteReason.trim() } : {}),
@@ -708,6 +723,49 @@ export function InvoiceForm({ mode, invoiceId, initialInvoice, creditNoteFor }: 
               </SelectContent>
             </Select>
           </div>
+
+          <div className={currencyId !== "INR" ? "space-y-2 mt-2" : "col-span-2 space-y-2 mt-2"}>
+            <label htmlFor="invoice-currency" className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground/60">Currency</label>
+            <Select
+              value={currencyId}
+              onValueChange={(next) => {
+                setCurrencyId(next);
+                if (next === "INR") {
+                  setExchangeRate("");
+                } else {
+                  const found = enabledCurrencies.find((c) => c.code === next);
+                  setExchangeRate(found && Number(found.exchangeRate) > 0 && found.exchangeRate !== 1 ? String(found.exchangeRate) : "");
+                }
+              }}
+            >
+              <SelectTrigger id="invoice-currency" className="h-10 rounded-none border-border/40"><SelectValue /></SelectTrigger>
+              <SelectContent className="rounded-none">
+                <SelectItem value="INR">INR</SelectItem>
+                {enabledCurrencies.filter((c) => c.code !== "INR").map((c) => (
+                  <SelectItem key={c.code} value={c.code}>{c.code}{c.name ? ` — ${c.name}` : ""}</SelectItem>
+                ))}
+                {currencyId !== "INR" && !enabledCurrencies.some((c) => c.code === currencyId) && (
+                  <SelectItem value={currencyId}>{currencyId}</SelectItem>
+                )}
+              </SelectContent>
+            </Select>
+          </div>
+
+          {currencyId !== "INR" && (
+            <div className="space-y-2 mt-2">
+              <label htmlFor="invoice-fx-rate" className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground/60">Exchange Rate (1 {currencyId} = ₹)</label>
+              <Input
+                id="invoice-fx-rate"
+                type="number"
+                min="0"
+                step="0.0001"
+                value={exchangeRate}
+                onChange={(e) => setExchangeRate(e.target.value)}
+                placeholder="e.g. 84.50"
+                className="h-10 rounded-none border-border/40 tabular-nums"
+              />
+            </div>
+          )}
           </>
           )}
         </div>
