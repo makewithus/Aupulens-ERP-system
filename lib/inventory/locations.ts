@@ -5,6 +5,9 @@ import StockQuant from "@/models/inventory/StockQuant";
 import InventoryTransfer from "@/models/inventory/InventoryTransfer";
 import ItemMaster from "@/models/shared/ItemMaster";
 import Product from "@/models/inventory/Product";
+import StockLedgerMove from "@/models/inventory/StockLedgerMove";
+import ValuationLayer from "@/models/inventory/ValuationLayer";
+import { getRoleAccount } from "@/lib/accounting/accountRoles";
 
 /**
  * INV-01 & INV-06 (Cross-module 06 pp. 2, 4, 6):
@@ -185,6 +188,45 @@ export async function loadInventoryItemMeta(
     };
   }
   return null;
+}
+
+/**
+ * The stock account of a Product (it has no accounts of its own): finished goods when its first stock was made here,
+ * otherwise inventory. Fixed by the first valuation layer, so production, receipts and deliveries of one product
+ * always use the same account and it clears to zero. Pass `producing` while the first layer is being made.
+ */
+export async function productStockAccountId(
+  tenantId: string,
+  itemId: string,
+  session?: ClientSession | null,
+  producing = false,
+): Promise<string> {
+  const first = await ValuationLayer.findOne({ tenantId, itemId: new mongoose.Types.ObjectId(itemId) })
+    .sort({ _id: 1 })
+    .select("moveId")
+    .session(session ?? null)
+    .lean<{ moveId: mongoose.Types.ObjectId } | null>();
+  let made = !first && producing;
+  if (first) {
+    const move = await StockLedgerMove.findOne({ _id: first.moveId, tenantId })
+      .select("fromLocationId")
+      .session(session ?? null)
+      .lean<{ fromLocationId: mongoose.Types.ObjectId } | null>();
+    made = !!move && !!(await Location.exists({ _id: move.fromLocationId, tenantId, kind: "production" }).session(session ?? null));
+  }
+  const inventory = () => getRoleAccount(tenantId, "inventory", { session });
+  const account = made ? await getRoleAccount(tenantId, "finished_goods", { session }).catch(inventory) : await inventory();
+  return String(account._id);
+}
+
+/** On-hand quantity per item in the internal locations, all warehouses (kernel stock). */
+export async function kernelOnHand(tenantId: string, itemIds: mongoose.Types.ObjectId[]): Promise<Map<string, number>> {
+  const internal = await Location.distinct("_id", { tenantId, kind: "internal" });
+  const rows = await StockQuant.aggregate<{ _id: mongoose.Types.ObjectId; n: number }>([
+    { $match: { tenantId, itemId: { $in: itemIds }, locationId: { $in: internal } } },
+    { $group: { _id: "$itemId", n: { $sum: "$onHand" } } },
+  ]);
+  return new Map(rows.map((r) => [String(r._id), r.n]));
 }
 
 /**

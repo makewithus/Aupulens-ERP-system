@@ -8,6 +8,11 @@ import connectDB from "@/lib/db";
 import ManufacturingOrder from "@/models/manufacturing/ManufacturingOrder";
 import { nextDocumentName } from "@/lib/sales/invoiceNumbering";
 import { PRODUCTION_STATUS } from "@/lib/constants/statuses";
+import { dropFields, PRODUCTION_ORDER_SERVER_FIELDS } from "@/lib/api/editableFields";
+import { runsKernelProduction } from "@/lib/manufacturing/mfgEngine";
+import { createDocument } from "@/lib/kernel";
+import { kernelErrorResponse } from "@/lib/kernel/http";
+import { KernelError } from "@/lib/kernel/types";
 
 export async function GET(req: NextRequest) {
   try {
@@ -97,7 +102,7 @@ export async function POST(req: NextRequest) {
     const tenantIdGuard = requireTenantId(session);
     if (tenantIdGuard) return tenantIdGuard;
     const tenantId = session.user.tenantId;
-    const body = await req.json();
+    const body = dropFields(await req.json(), PRODUCTION_ORDER_SERVER_FIELDS);
 
     await connectDB();
 
@@ -128,16 +133,22 @@ export async function POST(req: NextRequest) {
       body.reworkCount = 0;
     }
 
-    const order = await ManufacturingOrder.create({
-      ...body,
-      tenantId,
-      chatter: [
-        { authorId: session.user.id, body: "Created MO", type: "notification" },
-      ],
-    });
+    const chatter = [{ authorId: session.user.id, body: "Created MO", type: "notification" }];
+    if (await runsKernelProduction(tenantId)) {
+      const { doc } = await createDocument({
+        tenantId,
+        docType: "mfg.production_order",
+        data: { ...body, kernelMode: true, chatter },
+        actor: { kind: "user", id: String(session.user.id), role: (session.user as any).role, name: session.user.name ?? undefined },
+      });
+      return NextResponse.json({ order: doc }, { status: 201 });
+    }
+
+    const order = await ManufacturingOrder.create({ ...body, tenantId, chatter });
 
     return NextResponse.json({ order }, { status: 201 });
   } catch (error: any) {
+    if (error instanceof KernelError) return kernelErrorResponse(error);
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
 }

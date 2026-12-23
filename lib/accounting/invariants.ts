@@ -438,7 +438,12 @@ export async function checkExtendedInvariants(tenantId: string): Promise<Extende
         ])
       : Promise.resolve([]),
   ]);
-  const layerTotalMinor = Math.round(Number(layerAgg[0]?.total ?? 0));
+  // Material issued to an open production order has left its layers and sits in work in progress until it is finished.
+  const [wipAgg] = await ManufacturingOrder.aggregate<{ total: number }>([
+    { $match: { tenantId, "costing.wipBalanceMinor": { $nin: [0, null] } } },
+    { $group: { _id: null, total: { $sum: "$costing.wipBalanceMinor" } } },
+  ]);
+  const layerTotalMinor = Math.round(Number(layerAgg[0]?.total ?? 0) + Number(wipAgg?.total ?? 0));
   const hasLayers = Number(layerAgg[0]?.count ?? 0) > 0;
   const inv8Active = invKernelActive || hasLayers;
   const inv8Diff = stockGlMinor - layerTotalMinor;

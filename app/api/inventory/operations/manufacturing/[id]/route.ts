@@ -15,6 +15,9 @@ import { createPostedJournalEntry, PostingRuleError } from "@/lib/accounting/pos
 import { AccountRoleError, getRoleAccount } from "@/lib/accounting/accountRoles";
 import { lockResponse } from "@/lib/accounting/lockResponse";
 import { enqueueModuleEvent } from "@/lib/events/outbox";
+import { dropFields, PRODUCTION_ORDER_SERVER_FIELDS } from "@/lib/api/editableFields";
+import { completeProductionForMo, issueMaterialsForMo, MfgEngineError, runsKernelProduction } from "@/lib/manufacturing/mfgEngine";
+import StockLedgerMove from "@/models/inventory/StockLedgerMove";
 import {
   DOCUMENT_STATUS,
   MFG_KERNEL_STATE,
@@ -60,7 +63,7 @@ export async function PATCH(
     if (!session)
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     const { id } = await params;
-    const body = await req.json();
+    const body = dropFields(await req.json(), PRODUCTION_ORDER_SERVER_FIELDS);
     const tenantIdGuard = requireTenantId(session);
     if (tenantIdGuard) return tenantIdGuard;
     const tenantId = (session.user as any).tenantId;
@@ -77,6 +80,19 @@ export async function PATCH(
     delete body.expectedProductionStatus;
     if (expectedStage !== undefined && existing.productionStatus !== expectedStage)
       return NextResponse.json({ error: "The order's stage has changed since it was checked." }, { status: 409 });
+
+    // F50: an order runs on the kernel stock engine from the moment its material leaves kernel stock. An order whose
+    // material already left the old stock table finishes there.
+    const issuedOnKernel =
+      !!existing.materialIssue?.issuedAt && !!(await StockLedgerMove.exists({ tenantId, transferId: existing._id }));
+    const kernelProduction = issuedOnKernel || (!existing.materialIssue?.issuedAt && (await runsKernelProduction(tenantId)));
+    if (kernelProduction && body.status === DOCUMENT_STATUS.CLOSED && existing.status !== DOCUMENT_STATUS.CLOSED && !body.productionStatus)
+      return NextResponse.json({ error: "Finish this order through its production stages." }, { status: 409 });
+    if (issuedOnKernel) {
+      if (body.productionStatus === PRODUCTION_STATUS.CANCELLED && existing.productionStatus !== PRODUCTION_STATUS.CANCELLED)
+        return NextResponse.json({ error: "Materials have been issued to this order, so it can't be cancelled. Rework it if needed, then finish it." }, { status: 409 });
+      delete body.components_tab; // what was issued is history
+    }
 
     // ── Process chatter ────────────────────────────────────────
     if (body.chatter && Array.isArray(body.chatter)) {
@@ -158,7 +174,10 @@ export async function PATCH(
             });
           }
         });
-        stockRows.push(...outMoves);
+        if (kernelProduction) {
+          body.kernelMode = true;
+          body.components_tab = components.map((c: any) => ({ productId: c.productId, toConsume: c.toConsume, consumed: 0 }));
+        } else stockRows.push(...outMoves);
       }
 
       // ── Rework — increment counter ──
@@ -201,7 +220,8 @@ export async function PATCH(
           tenantId: existing.tenantId,
           createdBy: session.user.id,
         };
-        stockRows.push(inMove);
+        if (kernelProduction) body.itemId = existing.header.productId;
+        else stockRows.push(inMove);
       }
 
       // ── Cancelled ──
@@ -266,9 +286,9 @@ export async function PATCH(
           : stockRows.length
             ? { status: existing.status }
             : {};
-    const willFinishProduction =
+    const willFinishProduction = !kernelProduction && (
       (body.productionStatus === PRODUCTION_STATUS.FINISHED && existing.productionStatus !== PRODUCTION_STATUS.FINISHED) ||
-      (body.status === DOCUMENT_STATUS.CLOSED && existing.status !== DOCUMENT_STATUS.CLOSED && !body.productionStatus);
+      (body.status === DOCUMENT_STATUS.CLOSED && existing.status !== DOCUMENT_STATUS.CLOSED && !body.productionStatus));
 
     let fgStockMovePayload: Record<string, unknown> | null = null;
     let fgTotalActualCost = 0;
@@ -323,14 +343,21 @@ export async function PATCH(
     }
 
     const actorUserId = String(session.user.id);
+    const engineActor = { kind: "user" as const, id: actorUserId, role: (session.user as any).role, name: session.user.name ?? undefined };
     let updated: any;
     let transactional = false;
     try {
       updated = await runFinancialTransaction(async (tx) => {
         transactional = !!tx;
         const session = tx?.session ?? null;
-        const order = await ManufacturingOrder.findOneAndUpdate({ _id: id, tenantId, ...stageFilter }, { $set: body }, { new: true, session });
+        let order = await ManufacturingOrder.findOneAndUpdate({ _id: id, tenantId, ...stageFilter }, { $set: body }, { new: true, session });
         if (!order && Object.keys(stageFilter).length) throw new FinancialTransactionError("The order's stage has changed since it was checked.", 409);
+        if (order && kernelProduction && isTransition) {
+          const step = { tenantId, moId: id, stage: order.productionStatus as ProductionStatus, actor: engineActor, session };
+          // Raw material -> work in progress, then work in progress -> finished goods (COR-22).
+          if (step.stage === PRODUCTION_STATUS.MATERIAL_ISSUED) order = (await issueMaterialsForMo(step)).mo;
+          else if (step.stage === PRODUCTION_STATUS.FINISHED) order = (await completeProductionForMo({ ...step, closeOrder: true })).mo;
+        }
         if (order && stockRows.length) await Stock.insertMany(stockRows, { session });
         if (order && fgStockMovePayload) {
           const [createdMove] = await StockMove.create([fgStockMovePayload], session ? { session } : undefined);
@@ -403,6 +430,7 @@ export async function PATCH(
       });
     } catch (error: any) {
       if (error instanceof FinancialTransactionError) return NextResponse.json({ error: error.message }, { status: error.status });
+      if (error instanceof MfgEngineError) return NextResponse.json({ error: error.message, code: error.code }, { status: error.status });
       const refused = lockResponse(error);
       if (refused) return refused;
       if (error instanceof AccountRoleError) return NextResponse.json({ error: error.message, code: error.code, role: error.role }, { status: error.status });

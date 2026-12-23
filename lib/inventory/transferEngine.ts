@@ -17,7 +17,7 @@ import { clearPreBilledPoOnReceipt } from "@/lib/accounting/grniClearing";
 import { enqueueBusinessEvent } from "@/lib/events/outbox";
 import { createDocument } from "@/lib/kernel";
 import { KernelError, INVENTORY_TRANSFER_ROLES, type KernelActor, type TransitionContext } from "@/lib/kernel/types";
-import { ensureDefaultLocations, loadInventoryItemMeta } from "@/lib/inventory/locations";
+import { ensureDefaultLocations, loadInventoryItemMeta, productStockAccountId } from "@/lib/inventory/locations";
 import {
   consumeOutboundLayers,
   createInboundLayer,
@@ -259,13 +259,12 @@ export async function resolveInventoryGlAccounts(
       offset: offAcc ? String(offAcc._id) : cogsAcc.accountId,
     };
   }
-  const [invRole, cogsRole, invChangeRole] = await Promise.all([
-    getRoleAccount(tenantId, "inventory", { session }),
-    getRoleAccount(tenantId, "cogs", { session }),
-    getRoleAccount(tenantId, offsetRole, { session }).catch(() => null),
-  ]);
+  // One at a time: these reads share the transaction's session.
+  const inventory = await productStockAccountId(tenantId, meta.id, session);
+  const cogsRole = await getRoleAccount(tenantId, "cogs", { session });
+  const invChangeRole = await getRoleAccount(tenantId, offsetRole, { session }).catch(() => null);
   return {
-    inventory: String(invRole._id),
+    inventory,
     cogs: String(cogsRole._id),
     priceVariance: String(cogsRole._id),
     offset: invChangeRole ? String(invChangeRole._id) : String(cogsRole._id),

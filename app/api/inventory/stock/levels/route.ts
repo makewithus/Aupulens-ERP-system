@@ -3,6 +3,8 @@ import { requireTenantId } from "@/lib/auth/requireTenantId";
 import { auth } from "@/auth";
 import connectDB from "@/lib/db";
 import Stock from "@/models/inventory/Stock";
+import { kernelOnHand } from "@/lib/inventory/locations";
+import { isKernelModuleEnabled } from "@/lib/platform/featureFlags";
 import { effectiveQuantity, NOT_RESERVED, productObjectIds } from "@/lib/inventory/stockQuantity";
 
 export async function GET(req: NextRequest) {
@@ -33,6 +35,11 @@ export async function GET(req: NextRequest) {
     // product instead of a per-product round trip, then group in memory.
     const levels: Record<string, number> = {};
     for (const productId of productIds) levels[productId] = 0;
+
+    if (await isKernelModuleEnabled(tenantId, "inventory")) {
+      for (const [id, qty] of await kernelOnHand(tenantId, productObjectIds(productIds))) levels[id] = qty;
+      return NextResponse.json({ levels });
+    }
 
     // Scoped to this workspace (C-34): product ids come from the request, so never read another tenant's ledger rows.
     const stockMovements = await Stock.find({

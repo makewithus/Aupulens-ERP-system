@@ -9,15 +9,16 @@ import Organization from "@/models/admin/Organization";
 import StockLedgerMove from "@/models/inventory/StockLedgerMove";
 import StockQuant from "@/models/inventory/StockQuant";
 import ItemMaster from "@/models/shared/ItemMaster";
-import { MFG_KERNEL_STATE } from "@/lib/constants/statuses";
+import { MFG_KERNEL_STATE, type ProductionStatus } from "@/lib/constants/statuses";
 import { getRoleAccount } from "@/lib/accounting/accountRoles";
 import { postEvent } from "@/lib/accounting/postEvent";
 import { runFinancialTransaction } from "@/lib/accounting/financialTransaction";
 import { enqueueBusinessEvent } from "@/lib/events/outbox";
+import { isKernelModuleEnabled } from "@/lib/platform/featureFlags";
 import { fiscalYearLabel } from "@/lib/accounting/ledgerStore";
 import { getNextSequenceAtLeast } from "@/lib/sales/invoiceNumbering";
 import { resolveDocumentDimensions } from "@/lib/org/dimensions";
-import { ensureDefaultLocations, loadInventoryItemMeta } from "@/lib/inventory/locations";
+import { ensureDefaultLocations, loadInventoryItemMeta, productStockAccountId } from "@/lib/inventory/locations";
 import { consumeOutboundLayers, createInboundLayer, InventoryValuationError, syncQuantSlice } from "@/lib/inventory/valuation";
 import { resolveItemAccount } from "@/lib/masters/itemService";
 import { KernelError, type KernelActor, type TransitionContext } from "@/lib/kernel/types";
@@ -57,6 +58,11 @@ export async function isKernelMfgEnabled(tenantId: string, session?: ClientSessi
     .session(session ?? null)
     .lean<any>();
   return Boolean(org?.settings?.kernel?.manufacturing?.enabled);
+}
+
+/** New production orders run on the kernel stock engine only when both modules are on (stock is kept there). */
+export async function runsKernelProduction(tenantId: string): Promise<boolean> {
+  return (await isKernelModuleEnabled(tenantId, "manufacturing")) && (await isKernelModuleEnabled(tenantId, "inventory"));
 }
 
 async function detectBomCycle(tenantId: string, rootItemId: string, childItemIds: string[]): Promise<void> {
@@ -302,16 +308,9 @@ async function resolveWipAccountId(tenantId: string, session: ClientSession | nu
   }
 }
 
-async function resolveFgAccountId(tenantId: string, itemId: string, session: ClientSession | null): Promise<string> {
+async function resolveStockAccountId(tenantId: string, itemId: string, session: ClientSession | null, producing = false): Promise<string> {
   const fromItem = await resolveItemAccount(tenantId, itemId, "inventory").catch(() => null);
-  if (fromItem?.accountId) return fromItem.accountId;
-  try {
-    const fg = await getRoleAccount(tenantId, "finished_goods", { session });
-    return String(fg._id);
-  } catch {
-    const inv = await getRoleAccount(tenantId, "inventory", { session });
-    return String(inv._id);
-  }
+  return fromItem?.accountId ?? productStockAccountId(tenantId, itemId, session, producing);
 }
 
 async function assertMfgOrderActionable(
@@ -319,6 +318,7 @@ async function assertMfgOrderActionable(
   mo: any,
   action: "issue" | "report-operation" | "complete",
   session: ClientSession | null,
+  stage?: ProductionStatus,
 ) {
   if (!(await isKernelMfgEnabled(tenantId, session))) {
     throw new MfgEngineError("MODULE_DISABLED", 403, "Manufacturing kernel module is not enabled for this workspace.");
@@ -326,6 +326,8 @@ async function assertMfgOrderActionable(
   if (mo.kernelMode === false) {
     throw new MfgEngineError("KERNEL_MODE_REQUIRED", 409, "Production order is not in kernel mode.");
   }
+  // The order screens claim their own stage first (same transaction) and pass it here.
+  if (stage && mo.productionStatus === stage) return;
   const allowed = [MFG_KERNEL_STATE.RELEASED, MFG_KERNEL_STATE.IN_PROGRESS];
   if (!allowed.includes(mo.productionStatus)) {
     throw new MfgEngineError(
@@ -343,13 +345,15 @@ export async function issueMaterialsForMo(input: {
   lines?: Array<{ productId: string; qty: number }>;
   warehouseId?: string;
   occurredAt?: Date;
+  /** The order-screen stage the caller has just moved the order to; it is kept. */
+  stage?: ProductionStatus;
   actor: KernelActor;
   session?: ClientSession | null;
 }) {
   const runInTx = async (session: ClientSession | null) => {
     const mo = await ManufacturingOrder.findOne({ _id: input.moId, tenantId: input.tenantId }).session(session);
     if (!mo) throw new MfgEngineError("MO_NOT_FOUND", 404, "Production order not found.");
-    await assertMfgOrderActionable(input.tenantId, mo, "issue", session);
+    await assertMfgOrderActionable(input.tenantId, mo, "issue", session, input.stage);
 
     const { warehouseId, byKind } = await ensureDefaultLocations(
       input.tenantId,
@@ -426,8 +430,7 @@ export async function issueMaterialsForMo(input: {
         session,
       );
 
-      const rawAcct = await resolveItemAccount(input.tenantId, meta.id, "inventory").catch(() => null);
-      const rawAccountId = rawAcct?.accountId ? rawAcct.accountId : String((await getRoleAccount(input.tenantId, "inventory", { session }))._id);
+      const rawAccountId = await resolveStockAccountId(input.tenantId, meta.id, session);
 
       glLines.push({
         itemId: meta.id,
@@ -453,7 +456,9 @@ export async function issueMaterialsForMo(input: {
 
     const batchId = new mongoose.Types.ObjectId();
     let jeId: mongoose.Types.ObjectId | undefined;
-    if (totalIssuedMinor > 0) {
+    // A chart that keeps WIP and stock in one account has nothing to post for that part (same account twice is H-10).
+    const postedLines = glLines.filter((l) => l.rawAccountId !== wipAccountId && l.valueMinor > 0);
+    if (postedLines.length > 0) {
       const posted = await postEvent(
         {
           tenantId: input.tenantId,
@@ -469,9 +474,9 @@ export async function issueMaterialsForMo(input: {
           payload: {
             docNumber: mo.number || mo.header.name,
             wipAccountId,
-            totalMinor: totalIssuedMinor,
+            totalMinor: postedLines.reduce((s, l) => s + l.valueMinor, 0),
             dims,
-            lines: glLines,
+            lines: postedLines,
           },
         },
       );
@@ -754,20 +759,23 @@ export async function completeProductionForMo(input: {
   inspectionChecklist?: Array<{ check: string; passed: boolean; measured?: string; notes?: string }>;
   closeOrder?: boolean;
   occurredAt?: Date;
+  /** The order-screen stage the caller has just moved the order to; it is kept. */
+  stage?: ProductionStatus;
   actor: KernelActor;
+  session?: ClientSession | null;
 }) {
-  return runFinancialTransaction(async (tx) => {
-    const session = tx?.session ?? null;
+  const runInTx = async (session: ClientSession | null) => {
     const mo = await ManufacturingOrder.findOne({ _id: input.moId, tenantId: input.tenantId }).session(session);
     if (!mo) throw new MfgEngineError("MO_NOT_FOUND", 404, "Production order not found.");
-    await assertMfgOrderActionable(input.tenantId, mo, "complete", session);
+    await assertMfgOrderActionable(input.tenantId, mo, "complete", session, input.stage);
     const curCosting = (mo.costing ?? {}) as Record<string, any>;
     const grossWipInMinor =
       Number(curCosting.materialMinor ?? 0) +
       Number(curCosting.labourMinor ?? 0) +
       Number(curCosting.overheadMinor ?? 0) +
       Number(curCosting.subcontractMinor ?? 0);
-    if (grossWipInMinor <= 0) {
+    // Material that cost nothing still makes goods (at zero value); only an order with nothing issued is refused.
+    if (grossWipInMinor <= 0 && !mo.materialIssue?.issuedAt) {
       throw new MfgEngineError(
         "NO_WIP_TO_COMPLETE",
         422,
@@ -846,6 +854,8 @@ export async function completeProductionForMo(input: {
       session,
     );
     const moveId = new mongoose.Types.ObjectId();
+    // Before the new layer exists: the first layer decides a product's stock account.
+    const fgAccountId = await resolveStockAccountId(input.tenantId, meta.id, session, true);
     const moveLines: any[] = [
       {
         itemId: new mongoose.Types.ObjectId(meta.id),
@@ -885,11 +895,12 @@ export async function completeProductionForMo(input: {
       session,
     );
 
-    const byproductPayload = [];
+    const byproductPayload: Array<{ accountId: string; valueMinor: number; itemCode: string }> = [];
     for (const bp of input.byproducts ?? []) {
       const bpMeta = await loadInventoryItemMeta(input.tenantId, bp.itemId, session);
       if (!bpMeta) continue;
       const bpVal = Math.round(bp.valueMinor);
+      const bpAcct = await resolveStockAccountId(input.tenantId, bpMeta.id, session, true);
       await createInboundLayer(
         {
           tenantId: input.tenantId,
@@ -913,7 +924,6 @@ export async function completeProductionForMo(input: {
         },
         session,
       );
-      const bpAcct = await resolveFgAccountId(input.tenantId, bpMeta.id, session);
       byproductPayload.push({ accountId: bpAcct, valueMinor: bpVal, itemCode: bpMeta.code });
       moveLines.push({
         itemId: new mongoose.Types.ObjectId(bpMeta.id),
@@ -930,11 +940,13 @@ export async function completeProductionForMo(input: {
     }
 
     const wipAccountId = await resolveWipAccountId(input.tenantId, session);
-    const fgAccountId = await resolveFgAccountId(input.tenantId, meta.id, session);
     const dims = compactDims(mo.dims);
 
     let completedJeId: mongoose.Types.ObjectId | undefined;
-    if (fgValueMinor > 0 || byproductTotalMinor > 0) {
+    // As in issue: nothing to post where the chart keeps WIP and stock in one account.
+    const postedFgMinor = fgAccountId === wipAccountId ? 0 : fgValueMinor;
+    const postedByproducts = byproductPayload.filter((b) => b.accountId !== wipAccountId && b.valueMinor > 0);
+    if (postedFgMinor > 0 || postedByproducts.length > 0) {
       const posted = await postEvent(
         {
           tenantId: input.tenantId,
@@ -951,8 +963,8 @@ export async function completeProductionForMo(input: {
             docNumber: mo.number || mo.header.name,
             wipAccountId,
             fgAccountId,
-            fgValueMinor,
-            ...(byproductPayload.length ? { byproducts: byproductPayload } : {}),
+            fgValueMinor: postedFgMinor,
+            ...(postedByproducts.length ? { byproducts: postedByproducts } : {}),
             dims,
           },
         },
@@ -1082,7 +1094,7 @@ export async function completeProductionForMo(input: {
           }
         }
       }
-      mo.productionStatus = MFG_KERNEL_STATE.CLOSED as any;
+      if (!input.stage) mo.productionStatus = MFG_KERNEL_STATE.CLOSED as any;
       mo.closedAt = doneAt;
     } else {
       mo.productionStatus = MFG_KERNEL_STATE.DONE as any;
@@ -1111,7 +1123,10 @@ export async function completeProductionForMo(input: {
     });
 
     return { mo, moveId, journalEntryId: completedJeId, fgValueMinor, actualUnitCostMinor };
-  });
+  };
+
+  if (input.session !== undefined) return runInTx(input.session);
+  return runFinancialTransaction((tx) => runInTx(tx?.session ?? null));
 }
 
 export async function confirmMfgOrderEffects(ctx: TransitionContext) {
