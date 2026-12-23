@@ -12,6 +12,16 @@ export type KernelModuleName =
   | "projects"
   | "logistics";
 
+/** Core engines enabled on newly created workspaces; optional modules (projects, logistics) stay opt-in per entity. */
+export const NEW_COMPANY_KERNEL_SETTINGS = {
+  inventory: { enabled: true },
+  procurement: { enabled: true },
+  sales: { enabled: true },
+  hr: { enabled: true },
+  manufacturing: { enabled: true },
+  crm: { enabled: true },
+} as const;
+
 /**
  * Checks Stage 7 per-tenant `Organization.settings.kernel.<module>.enabled` toggle.
  * Defaults strictly to `false` when unset or when queried outside a full DB fixture.

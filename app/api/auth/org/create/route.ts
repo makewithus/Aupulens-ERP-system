@@ -18,6 +18,7 @@ function isValidSubdomain(value: string): boolean {
 
 import { isReservedSubdomain } from "@/lib/tenant/reservedSubdomains";
 import { buildInitialCountryPack } from "@/lib/country-packs/contract";
+import { NEW_COMPANY_KERNEL_SETTINGS } from "@/lib/platform/featureFlags";
 
 export async function POST(req: NextRequest) {
   try {
@@ -88,6 +89,7 @@ export async function POST(req: NextRequest) {
       // tier / maxUsers / aiCallsPerMonth use schema defaults (starter)
       settings: {
         ledger: { v2: { reports: true } }, // D13: new workspaces start on the ledger store
+        kernel: NEW_COMPANY_KERNEL_SETTINGS, // COR-20: new workspaces start on core kernel engines
         countryPack: buildInitialCountryPack(country),
       },
     });

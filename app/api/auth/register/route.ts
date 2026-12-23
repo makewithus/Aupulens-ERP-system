@@ -10,6 +10,7 @@ import { getCountryInfo } from "@/lib/constants/countries";
 import { buildInitialCountryPack } from "@/lib/country-packs/contract";
 import { isReservedSubdomain } from "@/lib/tenant/reservedSubdomains";
 import { createSignupToken } from "@/lib/auth/signupToken";
+import { NEW_COMPANY_KERNEL_SETTINGS } from "@/lib/platform/featureFlags";
 
 const subdomainTaken = () =>
   NextResponse.json(
@@ -120,6 +121,7 @@ export async function POST(req: NextRequest) {
           isGstRegistered: !!isGstRegistered,
           enabledModules: enabledModules || [],
           ledger: { v2: { reports: true } }, // D13: new workspaces start on the ledger store
+          kernel: NEW_COMPANY_KERNEL_SETTINGS, // COR-20: new workspaces start on core kernel engines
           countryPack: buildInitialCountryPack(country),
         },
       });
