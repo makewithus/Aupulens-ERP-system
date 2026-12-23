@@ -52,6 +52,8 @@ interface InventoryTransfer {
   _id: string;
   status: string;
   qcStatus?: string;
+  /** Set only on transfers run by the new inventory engine. */
+  state?: string;
   pickStatus?: string;
   packStatus?: string;
   header: {
@@ -291,6 +293,7 @@ function ReceiptsPageInner() {
         return "Receive Goods";
 
       case "pending_approval":
+        if (transfer.state) return "Update Stock"; // new inventory engine: validating the receipt passes it
         if (transfer.qcStatus === "pending")
           return "Pass QC";
 
@@ -414,7 +417,9 @@ function ReceiptsPageInner() {
         break;
 
       case "pending_approval":
-        if (transfer.qcStatus === "pending") {
+        if (transfer.state) {
+          updateStatus(transfer._id, "posted");
+        } else if (transfer.qcStatus === "pending") {
           updateSubStatus(transfer._id, { qcStatus: "passed" });
         } else if (transfer.qcStatus === "passed") {
           updateStatus(transfer._id, "approved");

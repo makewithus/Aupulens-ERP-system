@@ -13,6 +13,9 @@ import { assertValidReceiptPartner } from "@/lib/inventory/transferEngine";
 import { isKernelModuleEnabled } from "@/lib/platform/featureFlags";
 import { createDocument } from "@/lib/kernel";
 import { KernelError } from "@/lib/kernel/types";
+import { listKernelTransfers, toLegacyTransfers } from "@/lib/inventory/legacyTransferShape";
+
+const newestFirst = (a: any, b: any) => +new Date(b.createdAt) - +new Date(a.createdAt);
 
 export async function GET(req: NextRequest) {
   try {
@@ -78,14 +81,29 @@ export async function GET(req: NextRequest) {
     // (Deliveries/Receipts pages) may grow other unbounded readers later, so
     // this follows the same safe convention used everywhere else.
     const pageParam = searchParams.get("page");
+    // #19: kernel transfers are listed with the old ones, so nothing disappears when a company is switched over.
+    const kernelOn = await isKernelModuleEnabled(tenantId, "inventory");
     if (!pageParam) {
-      const transfers = await baseQuery.lean();
+      const transfers: any[] = await baseQuery.lean();
+      if (kernelOn) transfers.push(...(await listKernelTransfers(tenantId, searchParams)).transfers);
+      if (kernelOn) transfers.sort(newestFirst);
       return NextResponse.json({ transfers, total: transfers.length, page: 1, totalPages: 1 });
     }
 
     const page = Math.max(1, parseInt(pageParam));
     const limit = Math.min(100, Math.max(1, parseInt(searchParams.get("limit") || "10")));
     const skip = (page - 1) * limit;
+
+    if (kernelOn) {
+      const [legacyTotal, legacy, kernel] = await Promise.all([
+        StockTransfer.countDocuments(query),
+        baseQuery.limit(skip + limit).lean(),
+        listKernelTransfers(tenantId, searchParams, skip + limit),
+      ]);
+      const total = legacyTotal + kernel.total;
+      const transfers = [...(legacy as any[]), ...kernel.transfers].sort(newestFirst).slice(skip, skip + limit);
+      return NextResponse.json({ transfers, total, page, totalPages: Math.max(1, Math.ceil(total / limit)) });
+    }
 
     const [total, transfers] = await Promise.all([
       StockTransfer.countDocuments(query),
@@ -148,7 +166,8 @@ export async function POST(req: NextRequest) {
           name: session.user.name ?? undefined,
         },
       });
-      return NextResponse.json({ transfer: created.doc }, { status: 201 });
+      const [transfer] = await toLegacyTransfers(tenantId, [created.doc]);
+      return NextResponse.json({ transfer }, { status: 201 });
     }
 
     // Auto-generate name if not provided (Simplistic)

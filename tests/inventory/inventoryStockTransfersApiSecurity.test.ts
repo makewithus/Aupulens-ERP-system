@@ -590,6 +590,7 @@ describe("Module 8 — Inventory & Stock Transfers API & Verification Suite", ()
         qcStatus: "pending", // QC has not passed yet
         chatter: [],
         save: vi.fn().mockResolvedValue(true),
+        getChanges: () => ({}),
       };
 
       mockStockTransferFindOne.mockReturnValue(mockChain(draftReceipt));
@@ -620,9 +621,11 @@ describe("Module 8 — Inventory & Stock Transfers API & Verification Suite", ()
         ],
         chatter: [],
         save: vi.fn().mockResolvedValue(true),
+        getChanges: () => ({}),
       };
 
       mockStockTransferFindOne.mockReturnValue(mockChain(approvedReceipt));
+      mockStockTransferFindOneAndUpdate.mockResolvedValue(approvedReceipt);
 
       // Transition approved -> posted
       const req = makeRequest("http://localhost/api/inventory/operations/transfers/st_rec_02", {
@@ -655,9 +658,11 @@ describe("Module 8 — Inventory & Stock Transfers API & Verification Suite", ()
         ],
         chatter: [],
         save: vi.fn().mockResolvedValue(true),
+        getChanges: () => ({}),
       };
 
       mockStockTransferFindOne.mockReturnValue(mockChain(postedDelivery));
+      mockStockTransferFindOneAndUpdate.mockResolvedValue(postedDelivery);
 
       // Transition posted -> closed
       const req = makeRequest("http://localhost/api/inventory/operations/transfers/st_out_01", {

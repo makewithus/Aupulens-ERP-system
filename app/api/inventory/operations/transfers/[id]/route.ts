@@ -20,7 +20,8 @@ import { isKernelModuleEnabled } from "@/lib/platform/featureFlags";
 import { transition } from "@/lib/kernel";
 import { KernelError } from "@/lib/kernel/types";
 import { postStockMoveAccounting } from "@/lib/accounting/inventory";
-import { runFinancialTransaction } from "@/lib/accounting/financialTransaction";
+import { FinancialTransactionError, runFinancialTransaction } from "@/lib/accounting/financialTransaction";
+import { legacyStatusOf, toLegacyTransfers } from "@/lib/inventory/legacyTransferShape";
 import { AccountRoleError } from "@/lib/accounting/accountRoles";
 import { lockResponse } from "@/lib/accounting/lockResponse";
 
@@ -142,7 +143,7 @@ export async function GET(
     if (!transfer) {
       if (await isKernelModuleEnabled(tenantId, "inventory")) {
         const kTransfer = await InventoryTransfer.findOne({ _id: id, tenantId }).lean();
-        if (kTransfer) return NextResponse.json({ transfer: kTransfer });
+        if (kTransfer) return NextResponse.json({ transfer: (await toLegacyTransfers(tenantId, [kTransfer]))[0] });
       }
       return NextResponse.json({ error: "Not found" }, { status: 404 });
     }
@@ -175,7 +176,7 @@ export async function PATCH(
 
     // IM5 translation when `kernel.inventory.enabled` is true for docs created as `inventory.transfer`.
     if (await isKernelModuleEnabled(sessionTenantId, "inventory")) {
-      const kTransfer = await InventoryTransfer.findOne({ _id: id, tenantId: sessionTenantId }).select("operation state").lean<any>().catch(() => null);
+      const kTransfer = await InventoryTransfer.findOne({ _id: id, tenantId: sessionTenantId }).lean<any>().catch(() => null);
       if (kTransfer) {
         const actor = {
           kind: "user" as const,
@@ -189,8 +190,10 @@ export async function PATCH(
           posted: "validate",
           cancelled: "cancel",
         };
-        const targetAction = body.status ? actionMap[String(body.status)] : undefined;
-        if (targetAction && !(kTransfer.state === "done" && targetAction === "validate")) {
+        const respond = async (doc: unknown) => NextResponse.json({ transfer: (await toLegacyTransfers(sessionTenantId, [doc]))[0] });
+        const targetAction = actionMap[String(body.status)];
+        const unchanged = body.status === legacyStatusOf(kTransfer.state);
+        if (targetAction && !unchanged && !(kTransfer.state === "done" && targetAction === "validate")) {
           const res = await transition({
             tenantId: sessionTenantId,
             docType: "inventory.transfer",
@@ -199,9 +202,18 @@ export async function PATCH(
             actor,
             idempotencyKey: `legacy:${id}:${String(body.status)}:${Date.now()}`,
           });
-          return NextResponse.json({ transfer: res.doc });
+          return respond(res.doc);
         }
-        return NextResponse.json({ transfer: kTransfer });
+        // Repeating the current status changes nothing. Anything else has no kernel equivalent: refuse it, never drop it.
+        const onlyStatus = Object.keys(body).every((key) => key === "status");
+        if (body.status && onlyStatus && (unchanged || kTransfer.state === "done")) return respond(kTransfer);
+        return NextResponse.json(
+          {
+            error: "This transfer runs on the new inventory engine: QC, pick, pack and field edits can't be saved from this screen. Move it to its next status instead.",
+            code: "KERNEL_UPDATE_NOT_SUPPORTED",
+          },
+          { status: 422 },
+        );
       }
     }
 
@@ -365,6 +377,7 @@ export async function PATCH(
       );
     }
 
+    const previousStatus = existing.status;
     let pendingStockInserts: any[] | null = null;
     let pendingReservationDeleteFilter: Record<string, unknown> | null = null;
     let pendingAccountingMovePayload: Record<string, unknown> | null = null;
@@ -538,7 +551,7 @@ export async function PATCH(
           tenantId,
           createdBy: session.user.id as any,
         }));
-        if (reservations.length > 0) await Stock.insertMany(reservations);
+        pendingStockInserts = reservations;
 
         existing.status = DOCUMENT_STATUS.PENDING_APPROVAL;
         existing.inventoryChecked = true;
@@ -644,43 +657,44 @@ export async function PATCH(
       existing.status = newStatus;
     }
 
-    if (pendingStockInserts || pendingReservationDeleteFilter || pendingAccountingMovePayload) {
-      if (pendingAccountingMovePayload) {
-        await StockMove.createCollection().catch(() => undefined);
-      }
-      await runFinancialTransaction(async (tx) => {
-        const txSession = tx?.session ?? undefined;
-        if (pendingReservationDeleteFilter) {
-          if (txSession) await Stock.deleteMany(pendingReservationDeleteFilter, { session: txSession });
-          else await Stock.deleteMany(pendingReservationDeleteFilter);
-        }
-        if (pendingStockInserts && pendingStockInserts.length > 0) {
-          await Stock.insertMany(pendingStockInserts, txSession ? { session: txSession } : undefined);
-        }
-        if (pendingAccountingMovePayload) {
-          const [createdMove] = await StockMove.create(
-            [pendingAccountingMovePayload],
-            txSession ? { session: txSession } : undefined,
-          );
-          const acct = await postStockMoveAccounting({
-            move: createdMove,
-            tenantId,
-            createdBy: String(session.user.id),
-            tx,
-          });
-          createdMove.accounting = {
-            journalEntryId: acct.journalEntryId,
-            debitAccount: acct.debitAccount,
-            creditAccount: acct.creditAccount,
-          };
-          await createdMove.save({ session: txSession });
-        }
-        await existing.save({ session: txSession });
-      });
-      existing.$session?.(null);
-    } else {
-      await existing.save();
+    // #20: the status and its stock and journal commit together, and only while the transfer is still in the status this
+    // request checked, so a repeated or concurrent click can't reserve, receive or dispatch twice.
+    const changes = existing.getChanges();
+    if (pendingAccountingMovePayload) {
+      await StockMove.createCollection().catch(() => undefined);
     }
+    await runFinancialTransaction(async (tx) => {
+      const txSession = tx?.session ?? undefined;
+      const claimed = await StockTransfer.findOneAndUpdate({ _id: id, tenantId, status: previousStatus }, changes, { session: txSession });
+      if (!claimed) throw new FinancialTransactionError("The transfer's status has changed since it was checked. Reload it and try again.", 409);
+      if (pendingReservationDeleteFilter) {
+        if (txSession) await Stock.deleteMany(pendingReservationDeleteFilter, { session: txSession });
+        else await Stock.deleteMany(pendingReservationDeleteFilter);
+      }
+      if (pendingStockInserts && pendingStockInserts.length > 0) {
+        await Stock.insertMany(pendingStockInserts, txSession ? { session: txSession } : undefined);
+      }
+      if (pendingAccountingMovePayload) {
+        const [createdMove] = await StockMove.create(
+          [pendingAccountingMovePayload],
+          txSession ? { session: txSession } : undefined,
+        );
+        const acct = await postStockMoveAccounting({
+          move: createdMove,
+          tenantId,
+          createdBy: String(session.user.id),
+          tx,
+        });
+        createdMove.accounting = {
+          journalEntryId: acct.journalEntryId,
+          debitAccount: acct.debitAccount,
+          creditAccount: acct.creditAccount,
+          createdAt: new Date(),
+        };
+        createdMove.moveStatus = STOCK_MOVE_STATUS.ACCOUNTING_CREATED; // #18: valued stock, counted with the GL
+        await createdMove.save({ session: txSession });
+      }
+    });
 
     if (existing.status === DOCUMENT_STATUS.POSTED && existing.header.operationType === "incoming") {
       try {
@@ -699,6 +713,7 @@ export async function PATCH(
     if (error instanceof KernelError) {
       return NextResponse.json(error.toBody(), { status: error.status });
     }
+    if (error instanceof FinancialTransactionError) return NextResponse.json({ error: error.message }, { status: error.status });
     const refused = lockResponse(error);
     if (refused) return refused;
     if (error instanceof AccountRoleError) {
@@ -729,9 +744,14 @@ export async function DELETE(
     if (tenantIdGuard) return tenantIdGuard;
     const tenantId = (session.user as any).tenantId;
     await connectDB();
-    const deleted = await StockTransfer.findOneAndDelete({ _id: id, tenantId });
-    if (!deleted)
+    const deleted = await StockTransfer.findOneAndDelete({ _id: id, tenantId, status: { $nin: [DOCUMENT_STATUS.POSTED, DOCUMENT_STATUS.CLOSED] } });
+    if (!deleted) {
+      if (await StockTransfer.exists({ _id: id, tenantId }))
+        return NextResponse.json({ error: "A posted transfer has moved stock and can't be deleted. Record a return instead." }, { status: 409 });
+      if (await InventoryTransfer.exists({ _id: id, tenantId }))
+        return NextResponse.json({ error: "This transfer can't be deleted. Cancel it instead." }, { status: 409 });
       return NextResponse.json({ error: "Not found" }, { status: 404 });
+    }
     return NextResponse.json({ message: "Deleted" });
   } catch (e) {
     return NextResponse.json({ error: "Delete Failed" }, { status: 500 });

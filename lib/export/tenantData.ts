@@ -107,7 +107,7 @@ export interface StockRow { item: string; itemName: string; warehouse: string; q
 /**
  * On-hand quantity per item and warehouse from the Stock ledger (C-07 sign rules, reservations excluded) and value
  * from the valued stock moves (`accounting_created`, as CH-09 `inv.stock_value`: receipts add at the destination,
- * deliveries remove at the source). Line value = `totalValue`, else qty × unit cost. Non-zero rows only.
+ * deliveries remove at the source, finished goods remove the components they used). Line value = `totalValue`, else qty × unit cost. Non-zero rows only.
  */
 export async function stockPositions(tenantId: string): Promise<StockRow[]> {
   const itemList = await items(tenantId);
@@ -134,6 +134,7 @@ export async function stockPositions(tenantId: string): Promise<StockRow[]> {
         at(l.productId, x.destinationLocation?.warehouseName).valueMinor += v;
       } else at(l.productId, x.destinationLocation?.warehouseName ?? x.sourceLocation?.warehouseName).valueMinor += qty >= 0 ? Math.abs(v) : -Math.abs(v);
     }
+    for (const c of (x.consumed ?? []) as Array<Record<string, any>>) at(c.productId, x.destinationLocation?.warehouseName).valueMinor -= toMinor(c.totalValue);
   }
   return [...pos.values()].filter((r) => r.qty || r.valueMinor).map((r) => ({ ...r, qty: Math.round(r.qty * 1e6) / 1e6 })).sort((a, b) => `${a.item}@${a.warehouse}`.localeCompare(`${b.item}@${b.warehouse}`));
 }

@@ -62,6 +62,8 @@ const moveValuePaise = {
     { $round: [{ $sum: { $map: { input: "$lines", as: "l", in: { $multiply: [qtyOf, { $ifNull: ["$$l.unitCost", 0] }] } } } }, 2] },
   ] }, 100] }, 0],
 };
+/** §61.14 #18: value of the components a finished-goods receipt used up (0 on every other move). */
+const consumedPaise = { $sum: { $map: { input: { $ifNull: ["$consumed", []] }, as: "c", in: paise("$$c.totalValue") } } };
 const MOVE_TYPE_LABEL = {
   $switch: {
     branches: [
@@ -162,7 +164,7 @@ export const OPERATIONAL: Partial<Record<MetricId, OpMetric>> = {
 
   // CH-09: inventory value by warehouse from the valued (posted) stock moves: the stock valuation subledger.
   // Receipts add at the destination, deliveries remove at the source, count adjustments add (as posted), internal
-  // transfers move value between warehouses (net 0). Ties to the inventory control accounts on the BS.
+  // transfers move value between warehouses (net 0), finished goods add only what their components did not remove. Ties to the inventory control accounts on the BS.
   "inv.stock_value": {
     load: async ({ tenantId, to }) =>
       keyedRows(await StockMove.aggregate([
@@ -175,7 +177,7 @@ export const OPERATIONAL: Partial<Record<MetricId, OpMetric>> = {
             r: {
               $switch: {
                 branches: [
-                  { case: { $eq: ["$moveType", "incoming"] }, then: [{ k: wh("destinationLocation"), n: "$v" }] },
+                  { case: { $eq: ["$moveType", "incoming"] }, then: [{ k: wh("destinationLocation"), n: { $subtract: ["$v", consumedPaise] } }] },
                   { case: { $eq: ["$moveType", "outgoing"] }, then: [{ k: wh("sourceLocation"), n: { $multiply: ["$v", -1] } }] },
                   { case: { $eq: ["$moveType", "internal"] }, then: [{ k: wh("sourceLocation"), n: { $multiply: ["$v", -1] } }, { k: wh("destinationLocation"), n: "$v" }] },
                 ],

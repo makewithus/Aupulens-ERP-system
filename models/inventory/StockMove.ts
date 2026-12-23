@@ -49,6 +49,8 @@ export interface IStockMove extends Document {
     creditAccount?: string;
     createdAt?: Date;
   };
+  /** §61.14 #18: components a finished-goods receipt used up. Their value left inventory as the goods' value entered. */
+  consumed?: { productId: mongoose.Types.ObjectId; quantity: number; totalValue: number }[];
   sourceDocument?: string;
   responsibleId?: mongoose.Types.ObjectId;
   notes?: string;
@@ -116,6 +118,10 @@ const StockMoveSchema = new Schema<IStockMove>(
       debitAccount: { type: String },
       creditAccount: { type: String },
       createdAt: { type: Date },
+    },
+    consumed: {
+      type: [{ _id: false, productId: { type: Schema.Types.ObjectId, ref: "Product" }, quantity: Number, totalValue: Number }],
+      default: undefined,
     },
     sourceDocument: { type: String },
     responsibleId: { type: Schema.Types.ObjectId, ref: "User" },

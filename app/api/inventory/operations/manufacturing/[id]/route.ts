@@ -17,6 +17,7 @@ import { lockResponse } from "@/lib/accounting/lockResponse";
 import { enqueueModuleEvent } from "@/lib/events/outbox";
 import {
   DOCUMENT_STATUS,
+  MFG_KERNEL_STATE,
   PRODUCTION_STATUS,
   STOCK_MOVE_STATUS,
   VOUCHER_TYPE,
@@ -283,15 +284,15 @@ export async function PATCH(
         .lean<Array<Record<string, any>>>();
       const prodMap = new Map(products.map((p) => [String(p._id), p]));
 
-      let totalActualCost = 0;
+      const consumed: { productId: unknown; quantity: number; totalValue: number }[] = [];
       for (const comp of compLines) {
         const q = Number((comp as any).consumed > 0 ? (comp as any).consumed : (comp as any).toConsume || 0);
         if (q <= 0) continue;
         const compProd = prodMap.get(String(comp.productId));
         const unitCost = Number(compProd?.tab_general_information?.standard_price ?? 0);
-        totalActualCost += q * unitCost;
+        consumed.push({ productId: comp.productId, quantity: q, totalValue: Math.round(q * unitCost * 100) / 100 });
       }
-      fgTotalActualCost = Math.round(totalActualCost * 100) / 100;
+      fgTotalActualCost = Math.round(consumed.reduce((sum, c) => sum + c.totalValue, 0) * 100) / 100;
       const fgProd = prodMap.get(String(existing.header.productId));
       const fgQty = Math.max(1, Number(existing.header.quantity || 1));
       const fgUnitCost = Math.round((fgTotalActualCost / fgQty) * 100) / 100;
@@ -312,7 +313,9 @@ export async function PATCH(
             totalValue: fgTotalActualCost,
           },
         ],
-        moveStatus: STOCK_MOVE_STATUS.VALUATION_UPDATED,
+        consumed,
+        // #18: final here. The journal is posted below; "Create Accounting" on this move would book it to GRNI again.
+        moveStatus: STOCK_MOVE_STATUS.ACCOUNTING_CREATED,
         valuation: { method: "average", totalValue: fgTotalActualCost, updatedAt: new Date() },
         sourceDocument: existing.header.name,
         createdBy: session.user.id,
@@ -343,7 +346,9 @@ export async function PATCH(
             if (!existingJe) {
               const rawMatAcc = await getRoleAccount(tenantId, "inventory", { session });
               const fgAcc = await getRoleAccount(tenantId, "finished_goods", { session }).catch(() => rawMatAcc);
-              const je = await createPostedJournalEntry({
+              // #17: charts that keep all stock in one account have nothing to post; the same account on both sides is H-10.
+              const sameAccount = String(fgAcc._id) === String(rawMatAcc._id);
+              const je = sameAccount ? null : await createPostedJournalEntry({
                 tenantId,
                 origin: "manufacturing",
                 header: {
@@ -379,9 +384,10 @@ export async function PATCH(
                 createdBy: actorUserId,
               }, tx);
               createdMove.accounting = {
-                journalEntryId: je._id as any,
+                ...(je ? { journalEntryId: je._id as any } : {}),
                 debitAccount: fgAcc.name,
                 creditAccount: rawMatAcc.name,
+                createdAt: new Date(),
               };
               await createdMove.save({ session: session ?? undefined });
             }
@@ -426,9 +432,16 @@ export async function DELETE(
     if (tenantIdGuard) return tenantIdGuard;
     const tenantId = (session.user as any).tenantId;
     await connectDB();
-    const deleted = await ManufacturingOrder.findOneAndDelete({ _id: id, tenantId });
-    if (!deleted)
+    const deleted = await ManufacturingOrder.findOneAndDelete({
+      _id: id, tenantId, "materialIssue.issuedAt": null,
+      status: { $nin: [DOCUMENT_STATUS.POSTED, DOCUMENT_STATUS.CLOSED] },
+      productionStatus: { $nin: [PRODUCTION_STATUS.FINISHED, MFG_KERNEL_STATE.CLOSED] },
+    });
+    if (!deleted) {
+      if (await ManufacturingOrder.exists({ _id: id, tenantId }))
+        return NextResponse.json({ error: "This order has moved stock, so it can't be deleted." }, { status: 409 });
       return NextResponse.json({ error: "Not found" }, { status: 404 });
+    }
     return NextResponse.json({ message: "Deleted" });
   } catch (e) {
     return NextResponse.json({ error: "Error" }, { status: 500 });

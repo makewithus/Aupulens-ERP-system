@@ -134,7 +134,7 @@ describe.skipIf(!run)("Stage 5.8 live-test regressions REG-01..10", () => {
     expect(pr.totals.totalGross).toBe(0);
   }, 60_000);
 
-  pinned("REG-03 a validated receipt writes StockMove rows and a journal entry (Stage 7 INV-01..03, PRC-01)", async () => {
+  it("REG-03 a validated receipt writes StockMove rows and a journal entry (Stage 7 INV-01..03, PRC-01)", async () => {
     const T = "tenant-reg03";
     await ensureChartOfAccounts(T, USER);
     as(T, "inventory");
