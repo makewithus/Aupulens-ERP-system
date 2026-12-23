@@ -243,6 +243,29 @@ export async function awardRfqToSupplier(ctx: TransitionContext) {
 }
 
 /**
+ * A receipt typed on the screen names its order only by number. Links it to the order (so received quantities are
+ * tracked) and fills each line's missing cost from the order's net price in INR. Null when no such order exists.
+ */
+export async function linkReceiptToPo<L extends { itemId: unknown; unitCostMinor?: unknown }>(tenantId: string, poName: string, lines: L[]) {
+  const po = await PurchaseOrder.findOne({ tenantId, name: poName }).lean<any>();
+  if (!po) return null;
+  // No rate on a foreign order: leave the cost to the item's own rather than booking dollars as rupees.
+  const fxRate = (po.currency || "INR") === "INR" ? 1 : Number(po.fxRate) || 0;
+  const unused = [...po.orderLines];
+  return {
+    source: { type: "purchase.order", id: po._id, number: po.name },
+    lines: lines.map((line) => {
+      const sameItem = (ol: any) => [ol.itemId, ol.productId].some((x) => x && String(x) === String(line.itemId));
+      const i = unused.findIndex(sameItem);
+      const poLine = i >= 0 ? unused.splice(i, 1)[0] : po.orderLines.find(sameItem);
+      if (!poLine) return line;
+      const cost = Math.round((poLine.unitPriceMinor ?? Number(poLine.priceUnit) * 100) * (1 - (Number(poLine.discountPct) || 0) / 100) * fxRate);
+      return { ...line, sourceLineId: poLine._id, ...(line.unitCostMinor === undefined && cost > 0 ? { unitCostMinor: cost } : {}) };
+    }),
+  };
+}
+
+/**
  * PRC-02 (Cross-module 05 p. 3): Event-driven projection on PO lines whenever an inventory receipt
  * or vendor return linked via `source: { type: "purchase.order", id }` completes validation.
  */

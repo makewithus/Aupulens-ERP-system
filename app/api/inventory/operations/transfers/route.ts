@@ -10,6 +10,7 @@ import { DOCUMENT_STATUS } from "@/lib/constants/statuses";
 import { dropFields, STOCK_TRANSFER_SERVER_FIELDS } from "@/lib/api/editableFields";
 import { nextDocumentName } from "@/lib/sales/invoiceNumbering";
 import { assertValidReceiptPartner } from "@/lib/inventory/transferEngine";
+import { linkReceiptToPo } from "@/lib/purchase/poEngine";
 import { isKernelModuleEnabled } from "@/lib/platform/featureFlags";
 import { createDocument } from "@/lib/kernel";
 import { KernelError } from "@/lib/kernel/types";
@@ -142,6 +143,14 @@ export async function POST(req: NextRequest) {
       const rawWarehouseId = body?.header?.warehouseId ? String(body.header.warehouseId).trim() : "";
       const rawScheduled = body?.header?.scheduledDate ? String(body.header.scheduledDate).trim() : "";
       const parsedScheduled = rawScheduled && !Number.isNaN(Date.parse(rawScheduled)) ? rawScheduled : undefined;
+      const sourceNumber = String(body?.header?.sourceDocument || body?.additional_info?.sourceDocument || "").trim();
+      const lines = (body?.operations_tab ?? []).map((l: any) => ({
+        itemId: l.productId && typeof l.productId === "object" ? l.productId._id : l.productId,
+        qtyDemand: Number(l.demand ?? 0),
+        qtyDone: Number(l.done ?? 0),
+        ...(l.unitCostMinor !== undefined ? { unitCostMinor: l.unitCostMinor } : {}),
+      }));
+      const linked = kernelOp === "receipt" && sourceNumber ? await linkReceiptToPo(tenantId, sourceNumber, lines) : null;
       const created = await createDocument({
         tenantId,
         docType: "inventory.transfer",
@@ -151,13 +160,8 @@ export async function POST(req: NextRequest) {
           ...(rawWarehouseId && mongoose.isValidObjectId(rawWarehouseId) ? { warehouseId: rawWarehouseId } : {}),
           ...(parsedScheduled ? { scheduledAt: parsedScheduled } : {}),
           ...(body?.header?.name ? { number: body.header.name } : {}),
-          ...(body?.header?.sourceDocument ? { source: { number: body.header.sourceDocument } } : {}),
-          lines: (body?.operations_tab ?? []).map((l: any) => ({
-            itemId: l.productId && typeof l.productId === "object" ? l.productId._id : l.productId,
-            qtyDemand: Number(l.demand ?? 0),
-            qtyDone: Number(l.done ?? 0),
-            ...(l.unitCostMinor !== undefined ? { unitCostMinor: l.unitCostMinor } : {}),
-          })),
+          ...(sourceNumber ? { source: linked?.source ?? { number: sourceNumber } } : {}),
+          lines: linked?.lines ?? lines,
         },
         actor: {
           kind: "user",
