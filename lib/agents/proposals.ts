@@ -19,6 +19,7 @@ import { trackMetric } from "@/lib/platform/telemetry";
 import { moduleRoles } from "@/lib/ai/commandAccess";
 import { getAgent, type ProposalKind } from "./registry";
 import { documentFxRate, normalizeCurrency, PaymentValidationError } from "@/lib/accounting/fxRate";
+import { allocateGrniToBill } from "@/lib/accounting/grniClearing";
 import { disabledAgentScope } from "@/lib/aiRuntime/runtime/killSwitch";
 import { effectsOf, recordOutcome, sameEffects, type Effects } from "./checkpoint";
 
@@ -249,15 +250,44 @@ async function execute(p: IAiActionProposal, actor: KernelActor, tx?: KernelTx, 
             }
           }
           const patchedInvoiceLines = (bData.invoiceLines ?? []).map((l: any, idx: number) =>
-            idx === 0 && overrideAcct ? { ...l, accountId: overrideAcct } : l,
+            idx === 0 && overrideAcct ? { ...l, accountId: overrideAcct } : { ...l },
           );
-          const patchedJournalLines = (bData.journalLines ?? []).map((l: any, idx: number) => {
-            let line = idx === 0 && Number(l.debit ?? 0) > 0 && overrideAcct ? { ...l, accountId: overrideAcct } : { ...l };
-            if (bData.payableAccountId && String(line.accountId) === String(bData.payableAccountId)) {
-              line = { ...line, partnerId: resolvedPartnerId };
+          const grniBill = { poReference: bData.poReference, purchaseOrderId: bData.purchaseOrderId, invoiceLines: patchedInvoiceLines };
+          const grni = bData.poReference && bData.poMatchStatus === "matched"
+            ? await allocateGrniToBill(grniBill, p.tenantId, ptx?.session ?? null, { poId: bData.purchaseOrderId })
+            : null;
+          const rawJournalLines = bData.journalLines ?? [];
+          const patchedJournalLines: any[] = [];
+          if (grni) {
+            for (let idx = 0; idx < patchedInvoiceLines.length; idx++) {
+              const src = rawJournalLines[idx] ?? {};
+              const baseLine = idx === 0 && Number(src.debit ?? 0) > 0 && overrideAcct ? { ...src, accountId: overrideAcct } : { ...src };
+              const clears = (Number(patchedInvoiceLines[idx]?.grniClearedMinor) || 0) / 100;
+              const rest = Number(((Number(baseLine.debit) || 0) - clears).toFixed(2));
+              if (clears > 0) {
+                patchedJournalLines.push({ accountId: grni._id, label: `Goods received: ${patchedInvoiceLines[idx].name || bData.name}`, debit: clears, credit: 0 });
+              }
+              if (rest !== 0 || clears === 0) {
+                patchedJournalLines.push({ ...baseLine, debit: Math.max(rest, 0), credit: Math.max(-rest, 0) });
+              }
             }
-            return line;
-          });
+            for (const extra of rawJournalLines.slice(patchedInvoiceLines.length)) {
+              patchedJournalLines.push(
+                bData.payableAccountId && String(extra.accountId) === String(bData.payableAccountId)
+                  ? { ...extra, partnerId: resolvedPartnerId }
+                  : { ...extra },
+              );
+            }
+          } else {
+            for (let idx = 0; idx < rawJournalLines.length; idx++) {
+              const l = rawJournalLines[idx];
+              let line = idx === 0 && Number(l.debit ?? 0) > 0 && overrideAcct ? { ...l, accountId: overrideAcct } : { ...l };
+              if (bData.payableAccountId && String(line.accountId) === String(bData.payableAccountId)) {
+                line = { ...line, partnerId: resolvedPartnerId };
+              }
+              patchedJournalLines.push(line);
+            }
+          }
           const fxRate = documentFxRate(bData);
           const journalTotal = patchedJournalLines.reduce((sum: number, l: any) => sum + (Number(l.debit) || 0), 0);
           if (fxRate !== 1 && Math.abs(journalTotal - Number(bData.amountTotal ?? 0) * fxRate) > 0.01) {
@@ -283,6 +313,7 @@ async function execute(p: IAiActionProposal, actor: KernelActor, tx?: KernelTx, 
                 amountTotal: Number(bData.amountTotal ?? 0),
                 amountResidual: Number(bData.amountTotal ?? 0),
                 paymentState: "not_paid",
+                ...(bData.purchaseOrderId && mongoose.isValidObjectId(bData.purchaseOrderId) ? { purchaseOrderId: new mongoose.Types.ObjectId(bData.purchaseOrderId) } : {}),
                 ...(bData.poReference ? { poReference: bData.poReference } : {}),
                 ...(bData.grnReference ? { grnReference: bData.grnReference } : {}),
                 ...(bData.poMatchStatus === "matched" || bData.poMatchStatus === "mismatch" ? { poMatchStatus: bData.poMatchStatus } : {}),

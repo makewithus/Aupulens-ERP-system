@@ -10,6 +10,7 @@ import AiActionProposal from "@/models/ai/AiActionProposal";
 import { assertFiscalYearsOpen } from "@/lib/accounting/fiscalYearLock";
 import { runFinancialTransaction } from "@/lib/accounting/financialTransaction";
 import { createPostedJournalEntry } from "@/lib/accounting/posting";
+import { allocateGrniToBill } from "@/lib/accounting/grniClearing";
 import { appendAudit } from "@/lib/audit/chain";
 import { builtInRates } from "@/lib/country-packs/rateTables";
 import { validateGstin } from "@/lib/tax/gstinValidator";
@@ -24,6 +25,7 @@ import type { LedgerPreviewLine } from "@/components/patterns/LedgerDrawer";
 
 export interface IncomingBillLineInput {
   description: string;
+  productId?: string;
   quantity?: number;
   amountUntaxedMinor: number;
   gstMinor?: number;
@@ -288,6 +290,14 @@ export async function processIncomingBill(tenantId: string, input: IncomingBillI
   // Read TDS rate table to verify statutory rates cleanly from pack JSON
   builtInRates("IN", "tds_rates", invoiceDate);
 
+  // PO matching (done before coding lines so received PO lines resolve their productId for GRNI clearing)
+  let poMatchStatus: IncomingBillOutcome["poMatchStatus"] = "not_applicable";
+  let matchedPo: Record<string, any> | null = null;
+  if (input.poReference) {
+    matchedPo = await PurchaseOrder.findOne({ tenantId, name: input.poReference }).lean<Record<string, any> | null>();
+    poMatchStatus = matchedPo ? "matched" : "mismatch";
+  }
+
   let invalidArithmetic = false;
   for (const line of input.lines) {
     const lineGst = line.gstMinor ?? 0;
@@ -326,7 +336,15 @@ export async function processIncomingBill(tenantId: string, input: IncomingBillI
       };
     }
 
+    const descLower = line.description.trim().toLowerCase();
+    const matchedPoLine = matchedPo?.orderLines?.find((pl: any) => String(pl.name ?? "").trim().toLowerCase() === descLower)
+      ?? (matchedPo?.orderLines?.length === 1 && input.lines.length === 1 ? matchedPo.orderLines[0] : undefined);
+    const lineProductId = line.productId && mongoose.isValidObjectId(line.productId)
+      ? new mongoose.Types.ObjectId(line.productId)
+      : matchedPoLine?.productId ?? matchedPoLine?.itemId;
+
     codedInvoiceLines.push({
+      ...(lineProductId ? { productId: lineProductId } : {}),
       name: line.description,
       quantity: line.quantity ?? 1,
       priceUnit: line.amountUntaxedMinor / 100,
@@ -386,13 +404,6 @@ export async function processIncomingBill(tenantId: string, input: IncomingBillI
     partyName: input.vendorName,
     narration: input.billNumber,
   });
-
-  // PO matching
-  let poMatchStatus: IncomingBillOutcome["poMatchStatus"] = "not_applicable";
-  if (input.poReference) {
-    const po = await PurchaseOrder.findOne({ tenantId, name: input.poReference }).lean<Record<string, any> | null>();
-    poMatchStatus = po ? "matched" : "mismatch";
-  }
 
   // EXP-AT-007: Capital purchase bill -> Fixed assets Work Item citing both ap-clerk & fixed-assets-agent
   let capitalHandoffItemId: string | undefined;
@@ -459,7 +470,25 @@ export async function processIncomingBill(tenantId: string, input: IncomingBillI
           resolvedPartnerId = resolvedVendorId;
         }
       }
-      const postLines = journalLines.map((l) => (l.partnerId ? { ...l, partnerId: resolvedPartnerId } : l));
+      const grniBill = { poReference: input.poReference, invoiceLines: codedInvoiceLines.map((l) => ({ ...l })) };
+      const grni = matchedPo && poMatchStatus === "matched"
+        ? await allocateGrniToBill(grniBill, tenantId, postingTx?.session ?? null, { poId: matchedPo._id })
+        : null;
+      const postLines: typeof journalLines = [];
+      for (let i = 0; i < codedInvoiceLines.length; i++) {
+        const srcLine = journalLines[i];
+        const clears = grni ? (Number(grniBill.invoiceLines[i]?.grniClearedMinor) || 0) / 100 : 0;
+        const rest = Number((srcLine.debit - clears).toFixed(2));
+        if (clears > 0) {
+          postLines.push({ accountId: grni!._id as mongoose.Types.ObjectId, label: `Goods received: ${codedInvoiceLines[i].name}`, debit: clears, credit: 0 });
+        }
+        if (rest !== 0 || clears === 0) {
+          postLines.push({ ...srcLine, debit: Math.max(rest, 0), credit: Math.max(-rest, 0) });
+        }
+      }
+      for (const extra of journalLines.slice(codedInvoiceLines.length)) {
+        postLines.push(extra.partnerId ? { ...extra, partnerId: resolvedPartnerId } : extra);
+      }
       const [inv] = await Invoice.create(
         [
           {
@@ -471,7 +500,7 @@ export async function processIncomingBill(tenantId: string, input: IncomingBillI
             dueDate,
             state: DOCUMENT_STATUS.POSTED,
             moveType: "in_invoice",
-            invoiceLines: codedInvoiceLines,
+            invoiceLines: grni ? grniBill.invoiceLines : codedInvoiceLines,
             currencyId: "INR",
             payableAccountId: apAcct._id,
             amountUntaxed: amountUntaxedMinor / 100,
@@ -479,6 +508,7 @@ export async function processIncomingBill(tenantId: string, input: IncomingBillI
             amountTotal: amountTotalMinor / 100,
             amountResidual: amountTotalMinor / 100,
             paymentState: "not_paid",
+            ...(matchedPo ? { purchaseOrderId: matchedPo._id } : {}),
             ...(input.poReference ? { poReference: input.poReference } : {}),
             ...(input.grnReference ? { grnReference: input.grnReference } : {}),
             ...(poMatchStatus === "matched" || poMatchStatus === "mismatch" ? { poMatchStatus } : {}),
@@ -534,6 +564,29 @@ export async function processIncomingBill(tenantId: string, input: IncomingBillI
     };
   }
 
+  const previewGrniBill = { poReference: input.poReference, invoiceLines: codedInvoiceLines.map((l) => ({ ...l })) };
+  const previewGrni = matchedPo && poMatchStatus === "matched"
+    ? await allocateGrniToBill(previewGrniBill, tenantId, null, { lock: false, poId: matchedPo._id })
+    : null;
+  const effectivePreview: LedgerPreviewLine[] = previewGrni
+    ? [
+        ...codedInvoiceLines.flatMap((line, i) => {
+          const base = postingPreview[i];
+          const clearsMinor = Number(previewGrniBill.invoiceLines[i]?.grniClearedMinor) || 0;
+          const restMinor = base.debitMinor - clearsMinor;
+          const out: LedgerPreviewLine[] = [];
+          if (clearsMinor > 0) {
+            out.push({ accountCode: previewGrni.code, accountName: acctLabel(previewGrni), debitMinor: clearsMinor, creditMinor: 0, partyName: input.vendorName, narration: `Goods received: ${String(line.name)}` });
+          }
+          if (restMinor !== 0 || clearsMinor === 0) {
+            out.push({ ...base, debitMinor: Math.max(restMinor, 0), creditMinor: Math.max(-restMinor, 0) });
+          }
+          return out;
+        }),
+        ...postingPreview.slice(codedInvoiceLines.length),
+      ]
+    : postingPreview;
+
   const summary = `Vendor bill ${input.billNumber} — ${input.vendorName} (₹${(amountTotalMinor / 100).toLocaleString("en-IN")})`;
   const { proposal, attentionItem } = await propose({
     tenantId,
@@ -554,6 +607,7 @@ export async function processIncomingBill(tenantId: string, input: IncomingBillI
         amountUntaxed: amountUntaxedMinor / 100,
         amountTax: amountTaxMinor / 100,
         amountTotal: amountTotalMinor / 100,
+        ...(matchedPo ? { purchaseOrderId: String(matchedPo._id) } : {}),
         ...(input.poReference ? { poReference: input.poReference } : {}),
         ...(input.grnReference ? { grnReference: input.grnReference } : {}),
         poMatchStatus,
@@ -576,7 +630,7 @@ export async function processIncomingBill(tenantId: string, input: IncomingBillI
         ...(invalidArithmetic ? [{ label: "Arithmetic flag: line totals do not reconcile" }] : []),
         ...(capitalHandoffItemId ? [{ label: `Capital handoff raised to fixed-assets-agent` }] : []),
       ],
-      posting: postingPreview,
+      posting: effectivePreview,
       coding: primaryCodingMeta,
       amountMinor: amountTotalMinor,
     },
@@ -597,6 +651,6 @@ export async function processIncomingBill(tenantId: string, input: IncomingBillI
     proposalId: String(proposal._id),
     attentionItemId: String(attentionItem._id),
     reasons,
-    postingPreview,
+    postingPreview: effectivePreview,
   };
 }
