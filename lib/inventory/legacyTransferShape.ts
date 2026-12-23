@@ -3,6 +3,9 @@ import Customer from "@/models/sales/Customer";
 import Vendor from "@/models/admin/Vendor";
 import Party from "@/models/shared/Party";
 import { DOCUMENT_STATUS } from "@/lib/constants/statuses";
+import { beforeCreateInventoryTransfer } from "@/lib/inventory/transferEngine";
+import { KernelError, type KernelActor } from "@/lib/kernel/types";
+import { linkReceiptToPo } from "@/lib/purchase/poEngine";
 
 /**
  * §61.14 #19: with kernel inventory on, the Receipts, Deliveries and Returns screens still read the old StockTransfer
@@ -56,6 +59,75 @@ export async function toLegacyTransfers(tenantId: string, docs: any[]): Promise<
     ...(d.state === "qc" ? { qcStatus: "pending" } : {}),
     chatter: [],
   }));
+}
+
+const idOf = (value: any) => String((value && typeof value === "object" ? value._id : value) ?? "").trim();
+
+/**
+ * An edit of a draft from the old screens as a kernel patch, checked like a new transfer (role, vendor, lines, order
+ * link). Those screens know only item, demand and done, so everything else on a line they keep is preserved.
+ */
+export async function draftEditToKernelPatch(tenantId: string, draft: any, body: any, actor: KernelActor): Promise<Record<string, unknown>> {
+  const header = body.header ?? {};
+  if (header.name && String(header.name).trim() !== draft.number) throw new KernelError("VALIDATION_ERROR", "A transfer's number can't be changed.");
+  if (header.operationType && !TYPE_OPERATIONS[String(header.operationType)]?.includes(draft.operation)) {
+    throw new KernelError("VALIDATION_ERROR", "A transfer's type can't be changed. Cancel it and create a new one.");
+  }
+  const partyId = "partnerId" in header ? idOf(header.partnerId) : idOf(draft.partyId);
+  const warehouseId = idOf(header.warehouseId) || idOf(draft.warehouseId);
+  const scheduled = new Date(header.scheduledDate || draft.scheduledAt);
+  if (Number.isNaN(scheduled.getTime())) throw new KernelError("VALIDATION_ERROR", "The scheduled date is not a valid date.");
+  const oldNumber = String(draft.source?.number ?? "");
+  const sourceNumber = String(header.sourceDocument ?? oldNumber).trim();
+  const sourceChanged = sourceNumber !== oldNumber;
+  const warehouseChanged = warehouseId !== idOf(draft.warehouseId);
+
+  const unused = [...(draft.lines ?? [])];
+  const typed = Array.isArray(body.operations_tab)
+    ? body.operations_tab.map((l: any) => ({ _id: idOf(l), itemId: idOf(l.productId), qtyDemand: Number(l.demand ?? 0), qtyDone: Number(l.done ?? 0) }))
+    : unused.map((l: any) => ({ _id: idOf(l), itemId: idOf(l.itemId), qtyDemand: l.qtyDemand, qtyDone: l.qtyDone }));
+  const kept: Array<Record<string, any>> = typed.map(({ _id, ...line }: any) => {
+    const i = unused.findIndex((old: any) => idOf(old) === _id && idOf(old.itemId) === line.itemId);
+    if (i < 0) return line;
+    const old = { ...unused.splice(i, 1)[0] };
+    const [oldQty, qty] = [old.qtyDone || old.qtyDemand, line.qtyDone || line.qtyDemand];
+    if (old.valueMinor != null && qty !== oldQty) old.valueMinor = Math.round((old.valueMinor * qty) / oldQty);
+    if (sourceChanged && old.sourceLineId) {
+      // Cost and link came from the previous order.
+      delete old.sourceLineId;
+      delete old.unitCostMinor;
+    }
+    if (warehouseChanged) {
+      delete old.fromLocationId;
+      delete old.toLocationId;
+    }
+    return { ...old, ...line };
+  });
+
+  const orderSource = !draft.source?.type || draft.source.type === "purchase.order";
+  const linked = draft.operation === "receipt" && sourceNumber && (sourceChanged || orderSource)
+    ? await linkReceiptToPo(tenantId, sourceNumber, kept as Array<Record<string, any> & { itemId: unknown }>, partyId)
+    : null;
+  const lines: Array<Record<string, any>> = linked?.lines ?? kept;
+  const checked = await beforeCreateInventoryTransfer(
+    {
+      operation: draft.operation,
+      partyId: partyId || undefined,
+      warehouseId,
+      scheduledAt: scheduled.toISOString(),
+      number: draft.number,
+      // The adjustment account was authorised when it was set, and this edit can't change it.
+      lines: lines.map(({ offsetAccountId: _set, ...line }) => line),
+    },
+    { tenantId, actor, session: null },
+  );
+  return {
+    partyId: partyId || null,
+    warehouseId: checked.warehouseId,
+    scheduledAt: checked.scheduledAt,
+    ...(linked ? { source: linked.source } : sourceChanged ? { source: { number: sourceNumber } } : {}),
+    lines: (checked.lines as Array<Record<string, unknown>>).map((line, i) => ({ ...lines[i], ...line })),
+  };
 }
 
 /** The kernel transfers that match the old list's filters: the newest `take`, in the old shape, and how many match. */

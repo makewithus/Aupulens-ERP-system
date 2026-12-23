@@ -226,6 +226,12 @@ async function execute(p: IAiActionProposal, actor: KernelActor, tx?: KernelTx, 
     case "create_doc": {
       if (params.docType === "finance.bill") {
         const bData = (params.data ?? {}) as Record<string, any>;
+        const noQuantity = bData.poMatchStatus === "matched"
+          ? (bData.invoiceLines ?? []).filter((l: any) => l.productId && !(Number(l.quantity) > 0)).map((l: any) => l.name)
+          : [];
+        if (noQuantity.length) {
+          throw new AgentError("QUANTITY_REQUIRED", 422, `The bill gives no quantity for ${noQuantity.join(", ")}, so it can't be matched to its purchase order. Reject this and enter the bill with its quantity.`);
+        }
         const postingTx = tx
           ? { session: tx.session ?? null, afterCommit: tx.afterCommit as unknown as Array<() => Promise<void>> }
           : null;

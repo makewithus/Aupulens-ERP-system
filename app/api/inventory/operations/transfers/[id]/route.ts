@@ -17,12 +17,12 @@ import Product from "@/models/inventory/Product";
 import StockMove from "@/models/inventory/StockMove";
 import InventoryTransfer from "@/models/inventory/InventoryTransfer";
 import { isKernelModuleEnabled } from "@/lib/platform/featureFlags";
-import { transition } from "@/lib/kernel";
+import { patchDocument, transition } from "@/lib/kernel";
 import { KernelError } from "@/lib/kernel/types";
 import { postStockMoveAccounting } from "@/lib/accounting/inventory";
 import { clearPreBilledPoOnReceipt } from "@/lib/accounting/grniClearing";
 import { FinancialTransactionError, runFinancialTransaction } from "@/lib/accounting/financialTransaction";
-import { legacyStatusOf, toLegacyTransfers } from "@/lib/inventory/legacyTransferShape";
+import { draftEditToKernelPatch, legacyStatusOf, toLegacyTransfers } from "@/lib/inventory/legacyTransferShape";
 import { AccountRoleError } from "@/lib/accounting/accountRoles";
 import { lockResponse } from "@/lib/accounting/lockResponse";
 
@@ -177,7 +177,7 @@ export async function PATCH(
 
     // IM5 translation when `kernel.inventory.enabled` is true for docs created as `inventory.transfer`.
     if (await isKernelModuleEnabled(sessionTenantId, "inventory")) {
-      const kTransfer = await InventoryTransfer.findOne({ _id: id, tenantId: sessionTenantId }).lean<any>().catch(() => null);
+      let kTransfer = await InventoryTransfer.findOne({ _id: id, tenantId: sessionTenantId }).lean<any>().catch(() => null);
       if (kTransfer) {
         const actor = {
           kind: "user" as const,
@@ -194,6 +194,11 @@ export async function PATCH(
         const respond = async (doc: unknown) => NextResponse.json({ transfer: (await toLegacyTransfers(sessionTenantId, [doc]))[0] });
         const targetAction = actionMap[String(body.status)];
         const unchanged = body.status === legacyStatusOf(kTransfer.state);
+        const draftEdit = kTransfer.state === "draft" && (body.header || Array.isArray(body.operations_tab)) && (!body.status || unchanged || targetAction);
+        if (draftEdit) {
+          const patch = await draftEditToKernelPatch(sessionTenantId, kTransfer, body, actor);
+          kTransfer = (await patchDocument({ tenantId: sessionTenantId, docType: "inventory.transfer", docId: id, patch, actor })).doc;
+        }
         if (targetAction && !unchanged && !(kTransfer.state === "done" && targetAction === "validate")) {
           const res = await transition({
             tenantId: sessionTenantId,
@@ -205,12 +210,13 @@ export async function PATCH(
           });
           return respond(res.doc);
         }
+        if (draftEdit) return respond(kTransfer);
         // Repeating the current status changes nothing. Anything else has no kernel equivalent: refuse it, never drop it.
         const onlyStatus = Object.keys(body).every((key) => key === "status");
         if (body.status && onlyStatus && (unchanged || kTransfer.state === "done")) return respond(kTransfer);
         return NextResponse.json(
           {
-            error: "This transfer runs on the new inventory engine: QC, pick, pack and field edits can't be saved from this screen. Move it to its next status instead.",
+            error: "This transfer runs on the new inventory engine: QC, pick and pack steps can't be saved from this screen, and its fields can be changed only while it is a draft. Move it to its next status instead.",
             code: "KERNEL_UPDATE_NOT_SUPPORTED",
           },
           { status: 422 },

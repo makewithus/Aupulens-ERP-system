@@ -150,7 +150,7 @@ export async function POST(req: NextRequest) {
         qtyDone: Number(l.done ?? 0),
         ...(l.unitCostMinor !== undefined ? { unitCostMinor: l.unitCostMinor } : {}),
       }));
-      const linked = kernelOp === "receipt" && sourceNumber ? await linkReceiptToPo(tenantId, sourceNumber, lines) : null;
+      const linked = kernelOp === "receipt" && sourceNumber ? await linkReceiptToPo(tenantId, sourceNumber, lines, rawPartnerId) : null;
       const created = await createDocument({
         tenantId,
         docType: "inventory.transfer",

@@ -18,6 +18,7 @@ import { disabledAgentScope } from "@/lib/aiRuntime/runtime/killSwitch";
 import { agentAutonomy, propose, raiseAttention } from "@/lib/agents/proposals";
 import { DEFAULT_STAGE6_ROUTINE_CAP_MINOR } from "@/lib/agents/autonomy";
 import { getAgent } from "@/lib/agents/registry";
+import { isPoVendor } from "@/lib/purchase/poEngine";
 import { lookupCodingMemory, partnerKeysForVendor } from "@/lib/agents/codingMemory";
 import { DOCUMENT_STATUS } from "@/lib/constants/statuses";
 import { AUTO_POST_ACTION_CLASS, postingKillReason } from "@/lib/agents/proactive/killSwitches";
@@ -293,8 +294,18 @@ export async function processIncomingBill(tenantId: string, input: IncomingBillI
   // PO matching (done before coding lines so received PO lines resolve their productId for GRNI clearing)
   let poMatchStatus: IncomingBillOutcome["poMatchStatus"] = "not_applicable";
   let matchedPo: Record<string, any> | null = null;
+  let poMismatch: string | null = null;
+  let poReference = input.poReference;
+  const noQuantity: string[] = [];
   if (input.poReference) {
     matchedPo = await PurchaseOrder.findOne({ tenantId, name: input.poReference }).lean<Record<string, any> | null>();
+    if (!matchedPo) poMismatch = `PO reference ${input.poReference} not found`;
+    else if (!(await isPoVendor(tenantId, matchedPo, { ids: [vendorIdentity.vendorId, vendorIdentity.partyId], name: vendorIdentity.name, gstin: vendorIdentity.gstin }))) {
+      poMismatch = `PO ${input.poReference} belongs to another vendor`;
+      matchedPo = null;
+      // Kept on the bill, the reference would let that vendor's next receipt be cleared against this bill.
+      poReference = undefined;
+    }
     poMatchStatus = matchedPo ? "matched" : "mismatch";
   }
 
@@ -343,10 +354,14 @@ export async function processIncomingBill(tenantId: string, input: IncomingBillI
       ? new mongoose.Types.ObjectId(line.productId)
       : matchedPoLine?.productId ?? matchedPoLine?.itemId;
 
+    // Goods on a matched order clear GRNI by quantity: a missing one goes to a person, never to a guess of 1.
+    const quantityMissing = Boolean(matchedPo && lineProductId && !(Number(line.quantity) > 0));
+    if (quantityMissing) noQuantity.push(line.description);
+
     codedInvoiceLines.push({
       ...(lineProductId ? { productId: lineProductId } : {}),
       name: line.description,
-      quantity: line.quantity ?? 1,
+      ...(quantityMissing ? {} : { quantity: line.quantity ?? 1 }),
       priceUnit: line.amountUntaxedMinor / 100,
       priceSubtotal: line.amountUntaxedMinor / 100,
       accountId: debitAcct._id,
@@ -448,7 +463,8 @@ export async function processIncomingBill(tenantId: string, input: IncomingBillI
   if (amountTotalMinor > capMinor) reasons.push(`bill amount ₹${amountTotalMinor / 100} exceeds ₹${capMinor / 100} cap`);
   if (!gstinValidation.valid) reasons.push(`GSTIN check failed: ${gstinValidation.reason}`);
   if (invalidArithmetic) reasons.push("bill line/total arithmetic mismatch");
-  if (poMatchStatus === "mismatch") reasons.push(`PO reference ${input.poReference} not found`);
+  if (poMismatch) reasons.push(poMismatch);
+  if (noQuantity.length) reasons.push(`quantity missing on PO line: ${noQuantity.join(", ")}`);
   if (capitalPurchase) reasons.push("capital purchase requires Fixed Assets handoff review");
   if (policyRow?.paused || actionRow?.paused) reasons.push("AP clerk paused by circuit breaker");
 
@@ -470,7 +486,7 @@ export async function processIncomingBill(tenantId: string, input: IncomingBillI
           resolvedPartnerId = resolvedVendorId;
         }
       }
-      const grniBill = { poReference: input.poReference, invoiceLines: codedInvoiceLines.map((l) => ({ ...l })) };
+      const grniBill = { poReference, invoiceLines: codedInvoiceLines.map((l) => ({ ...l })) };
       const grni = matchedPo && poMatchStatus === "matched"
         ? await allocateGrniToBill(grniBill, tenantId, postingTx?.session ?? null, { poId: matchedPo._id })
         : null;
@@ -509,7 +525,7 @@ export async function processIncomingBill(tenantId: string, input: IncomingBillI
             amountResidual: amountTotalMinor / 100,
             paymentState: "not_paid",
             ...(matchedPo ? { purchaseOrderId: matchedPo._id } : {}),
-            ...(input.poReference ? { poReference: input.poReference } : {}),
+            ...(poReference ? { poReference } : {}),
             ...(input.grnReference ? { grnReference: input.grnReference } : {}),
             ...(poMatchStatus === "matched" || poMatchStatus === "mismatch" ? { poMatchStatus } : {}),
             createdBy:
@@ -565,7 +581,7 @@ export async function processIncomingBill(tenantId: string, input: IncomingBillI
     };
   }
 
-  const previewGrniBill = { poReference: input.poReference, invoiceLines: codedInvoiceLines.map((l) => ({ ...l })) };
+  const previewGrniBill = { poReference, invoiceLines: codedInvoiceLines.map((l) => ({ ...l })) };
   const previewGrni = matchedPo && poMatchStatus === "matched"
     ? await allocateGrniToBill(previewGrniBill, tenantId, null, { lock: false, poId: matchedPo._id })
     : null;
@@ -609,7 +625,7 @@ export async function processIncomingBill(tenantId: string, input: IncomingBillI
         amountTax: amountTaxMinor / 100,
         amountTotal: amountTotalMinor / 100,
         ...(matchedPo ? { purchaseOrderId: String(matchedPo._id) } : {}),
-        ...(input.poReference ? { poReference: input.poReference } : {}),
+        ...(poReference ? { poReference } : {}),
         ...(input.grnReference ? { grnReference: input.grnReference } : {}),
         poMatchStatus,
       },
@@ -617,7 +633,7 @@ export async function processIncomingBill(tenantId: string, input: IncomingBillI
     subject: { type: "finance.bill", id: input.billNumber, label: summary },
     amountMinor: amountTotalMinor,
     confidence: matchedMemory ? 0.93 : 0.79,
-    severity: !gstinValidation.valid || invalidArithmetic || capitalPurchase || poMatchStatus === "mismatch" ? "warn" : "info",
+    severity: !gstinValidation.valid || invalidArithmetic || capitalPurchase || poMatchStatus === "mismatch" || noQuantity.length ? "warn" : "info",
     preview: {
       summary,
       reason: matchedMemory
@@ -627,6 +643,8 @@ export async function processIncomingBill(tenantId: string, input: IncomingBillI
       evidence: [
         { label: `Vendor: ${input.vendorName}${input.vendorGstin ? ` (${input.vendorGstin})` : ""}` },
         { label: `Match status: ${poMatchStatus}` },
+        ...(poMismatch ? [{ label: `PO flag: ${poMismatch}` }] : []),
+        ...(noQuantity.length ? [{ label: `Quantity flag: the bill gives none for ${noQuantity.join(", ")}` }] : []),
         ...(!gstinValidation.valid ? [{ label: `GSTIN flag: ${gstinValidation.reason}` }] : []),
         ...(invalidArithmetic ? [{ label: "Arithmetic flag: line totals do not reconcile" }] : []),
         ...(capitalHandoffItemId ? [{ label: `Capital handoff raised to fixed-assets-agent` }] : []),

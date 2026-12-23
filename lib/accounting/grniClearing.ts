@@ -14,7 +14,6 @@ import InventoryTransfer from "@/models/inventory/InventoryTransfer";
 import StockLedgerMove from "@/models/inventory/StockLedgerMove";
 import { DOCUMENT_STATUS, VOUCHER_TYPE } from "@/lib/constants/statuses";
 import { findRoleAccount, getRoleAccount } from "@/lib/accounting/accountRoles";
-import { documentFxRate } from "@/lib/accounting/fxRate";
 import { createPostedJournalEntry, reverseJournal, type PostingTx } from "@/lib/accounting/posting";
 
 const minor = (n: unknown) => Math.round((Number(n) || 0) * 100);
@@ -215,6 +214,7 @@ export async function allocateGrniToBill(
  * §61.14 Batch 3B: when goods arrive AFTER a vendor bill for the same PO already posted Dr Expense / Cr AP,
  * clear the receipt's GRNI credit against that bill's expense account (origin "purchase") and stamp
  * `grniClearedMinor`/`grniClearedQty` on the bill line so neither bill nor receipt double-counts cost.
+ * The full receipt value is cleared: a bill for more or less (price or exchange rate) leaves that difference on its own account.
  * Posts one journal per bill, so reversing a bill reverses only its own clearing (`reverseGrniClearsOfBill`).
  */
 export async function clearPreBilledPoOnReceipt(input: {
@@ -279,28 +279,10 @@ export async function clearPreBilledPoOnReceipt(input: {
 
   for (const bill of bills) {
     if (grniLeftMinor <= 0) break;
-    let fxRate = 1;
-    try {
-      fxRate = documentFxRate(bill);
-    } catch {
-      continue;
-    }
-    const subtotal = (bill.invoiceLines ?? []).reduce((s: number, l: any) => s + (Number(l.priceSubtotal) || 0), 0);
-    const rawTotal = Number(bill.amountTotal) || 0;
-    const rawInputTax = bill.gstInputEligible ? Number(bill.amountTax) || 0 : 0;
-    const expenseTotalMinor = Math.round(Math.max(0, rawTotal - rawInputTax) * fxRate * 100);
-    let allocated = 0;
     let billClearedMinor = 0;
     const creditLines: Array<{ accountId: unknown; debit: number; credit: number; label: string; sourceDocument: string; sourceId: unknown }> = [];
 
-    for (let i = 0; i < (bill.invoiceLines ?? []).length; i++) {
-      const line: any = bill.invoiceLines[i];
-      const lineNetMinor =
-        i === bill.invoiceLines.length - 1
-          ? Math.max(0, expenseTotalMinor - allocated)
-          : Math.round(subtotal > 0 ? ((Number(line.priceSubtotal) || 0) / subtotal) * expenseTotalMinor : expenseTotalMinor / bill.invoiceLines.length);
-      allocated += lineNetMinor;
-
+    for (const line of (bill.invoiceLines ?? []) as any[]) {
       const prodKey = line.productId ? String(line.productId) : "";
       const rec = prodKey ? openByProduct.get(prodKey) : undefined;
       if (!rec || rec.qty <= 0 || rec.valueMinor <= 0 || grniLeftMinor <= 0) continue;
@@ -309,12 +291,11 @@ export async function clearPreBilledPoOnReceipt(input: {
       // Unset on bills from the v2 purchase flow: the whole line was cleared.
       const prevQty = Number(line.grniClearedQty ?? (prevMinor > 0 ? line.quantity : 0)) || 0;
       const remQty = (Number(line.quantity) || 0) - prevQty;
-      const remBillMinor = lineNetMinor - prevMinor;
-      if (remQty <= 0 || remBillMinor <= 0) continue;
+      if (remQty <= 0) continue;
 
       const qtyToClear = Math.min(rec.qty, remQty);
       const recValForQty = qtyToClear === rec.qty ? rec.valueMinor : Math.round((rec.valueMinor * qtyToClear) / rec.qty);
-      const clearMinor = Math.min(recValForQty, remBillMinor, grniLeftMinor);
+      const clearMinor = Math.min(recValForQty, grniLeftMinor);
       if (clearMinor <= 0) continue;
 
       let creditAcctId = line.accountId;

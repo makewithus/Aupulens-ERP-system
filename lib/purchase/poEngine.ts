@@ -5,6 +5,7 @@ import PurchaseOrder, { type IPurchaseOrder } from "@/models/finance/PurchaseOrd
 import PurchaseRequisition from "@/models/purchase/PurchaseRequisition";
 import PurchaseRfq from "@/models/purchase/PurchaseRfq";
 import SupplierScore from "@/models/purchase/SupplierScore";
+import Party from "@/models/shared/Party";
 import PartyRole from "@/models/shared/PartyRole";
 import { DOCUMENT_STATUS } from "@/lib/constants/statuses";
 import { fiscalYearLabel } from "@/lib/accounting/ledgerStore";
@@ -12,6 +13,9 @@ import { getNextSequenceAtLeast } from "@/lib/sales/invoiceNumbering";
 import { KernelError, type KernelActor, type TransitionContext } from "@/lib/kernel/types";
 import { createDocument } from "@/lib/kernel";
 import { isKernelModuleEnabled } from "@/lib/platform/featureFlags";
+import { loadInventoryItemMeta } from "@/lib/inventory/locations";
+import { convertQuantity, ItemMasterError } from "@/lib/masters/itemService";
+import { normalizePartyName } from "@/lib/masters/partyService";
 
 /**
  * PRC-01 & PRC-02 (Cross-module 05 pp. 2-4, 7):
@@ -242,27 +246,105 @@ export async function awardRfqToSupplier(ctx: TransitionContext) {
   };
 }
 
+type VendorIdentity = { ids: unknown[]; name?: string; gstin?: string };
+
+/** Everything that identifies a vendor: the ids of its Vendor, Customer and Party records, its GSTINs and its names. */
+async function vendorKeys(tenantId: string, { ids, name, gstin }: VendorIdentity, session: ClientSession | null) {
+  const given = ids.filter((x) => x && mongoose.isValidObjectId(String(x))).map(String);
+  const byId = { tenantId, _id: { $in: given } };
+  const [vendors, customers, parties] = given.length
+    ? await Promise.all([
+        Vendor.find(byId, "name", { session }).lean<any[]>(),
+        Customer.find(byId, "header.name gstin", { session }).lean<any[]>(),
+        Party.find(
+          { tenantId, $or: [{ _id: { $in: given } }, { "legacyRefs.vendorIds": { $in: given } }, { "legacyRefs.customerIds": { $in: given } }] },
+          "legalName displayName gstins.gstin mergedInto legacyRefs",
+          { session },
+        ).lean<any[]>(),
+      ])
+    : [[], [], []];
+  const allIds = [...given, ...parties.flatMap((x) => [x._id, x.mergedInto, ...(x.legacyRefs?.vendorIds ?? []), ...(x.legacyRefs?.customerIds ?? [])])];
+  const gstins = [gstin, ...customers.map((x) => x.gstin), ...parties.flatMap((x) => (x.gstins ?? []).map((g: any) => g.gstin))];
+  const names = [name, ...vendors.map((x) => x.name), ...customers.map((x) => x.header?.name), ...parties.flatMap((x) => [x.legalName, x.displayName])];
+  return new Set([
+    ...allIds.filter(Boolean).map((x) => `id:${String(x)}`),
+    ...gstins.filter(Boolean).map((x) => `gstin:${String(x).trim().toUpperCase()}`),
+    ...names.map((x) => normalizePartyName(String(x ?? ""))).filter(Boolean).map((x) => `name:${x}`),
+  ]);
+}
+
+/**
+ * True when `vendor` is the order's supplier. The order may hold a Customer, Vendor or Party record of the same
+ * supplier, so ids alone don't decide: a shared GSTIN or name matches too.
+ */
+export async function isPoVendor(tenantId: string, po: { partyId?: unknown; partnerId?: unknown }, vendor: VendorIdentity, session: ClientSession | null = null) {
+  const [mine, theirs] = await Promise.all([
+    vendorKeys(tenantId, { ids: [po.partyId, po.partnerId] }, session),
+    vendorKeys(tenantId, vendor, session),
+  ]);
+  return [...theirs].some((key) => mine.has(key));
+}
+
+async function assertReceiptVendor(tenantId: string, po: any, partyId: unknown, session: ClientSession | null = null) {
+  if (!partyId || (await isPoVendor(tenantId, po, { ids: [partyId] }, session))) return;
+  throw new KernelError("VALIDATION_ERROR", `Purchase order ${po.name} belongs to another vendor. Choose that order's vendor or another order.`, {
+    code: "PO_VENDOR_MISMATCH",
+    poId: String(po._id),
+  });
+}
+
+/** Purchase-order units in one receipt unit of the item. */
+async function poUnitsPerReceiptUnit(tenantId: string, itemId: unknown, receiptUom: unknown, poLine: any, session: ClientSession | null = null) {
+  const meta = await loadInventoryItemMeta(tenantId, String(itemId), session);
+  if (!meta) return 1;
+  const from = String(receiptUom || meta.baseUom);
+  const to = String(poLine.uom || meta.baseUom);
+  // The old order screen has no unit, so its lines hold the schema default "PCS" whatever the product is counted in.
+  if (meta.source === "product" && to === "PCS") return 1;
+  try {
+    return convertQuantity({ base: meta.baseUom, conversions: meta.conversions }, 1, from, to).factor;
+  } catch (error) {
+    if (!(error instanceof ItemMasterError)) throw error;
+    throw new KernelError(
+      "VALIDATION_ERROR",
+      `${meta.name} is ordered in ${to} but received in ${from}, and the item has no conversion between them. Add the conversion to the item first.`,
+      { code: "UOM_CONVERSION_MISSING", from, to },
+    );
+  }
+}
+
 /**
  * A receipt typed on the screen names its order only by number. Links it to the order (so received quantities are
- * tracked) and fills each line's missing cost from the order's net price in INR. Null when no such order exists.
+ * tracked) and fills each line's missing cost from the order's net price in INR per receipt unit. Null when no such
+ * order exists; refuses an order of another vendor.
  */
-export async function linkReceiptToPo<L extends { itemId: unknown; unitCostMinor?: unknown }>(tenantId: string, poName: string, lines: L[]) {
+export async function linkReceiptToPo<L extends { itemId: unknown; uom?: unknown; unitCostMinor?: unknown }>(
+  tenantId: string,
+  poName: string,
+  lines: L[],
+  partyId?: unknown,
+) {
   const po = await PurchaseOrder.findOne({ tenantId, name: poName }).lean<any>();
   if (!po) return null;
+  await assertReceiptVendor(tenantId, po, partyId);
   // No rate on a foreign order: leave the cost to the item's own rather than booking dollars as rupees.
   const fxRate = (po.currency || "INR") === "INR" ? 1 : Number(po.fxRate) || 0;
   const unused = [...po.orderLines];
-  return {
-    source: { type: "purchase.order", id: po._id, number: po.name },
-    lines: lines.map((line) => {
-      const sameItem = (ol: any) => [ol.itemId, ol.productId].some((x) => x && String(x) === String(line.itemId));
-      const i = unused.findIndex(sameItem);
-      const poLine = i >= 0 ? unused.splice(i, 1)[0] : po.orderLines.find(sameItem);
-      if (!poLine) return line;
-      const cost = Math.round((poLine.unitPriceMinor ?? Number(poLine.priceUnit) * 100) * (1 - (Number(poLine.discountPct) || 0) / 100) * fxRate);
-      return { ...line, sourceLineId: poLine._id, ...(line.unitCostMinor === undefined && cost > 0 ? { unitCostMinor: cost } : {}) };
-    }),
-  };
+  const linked: Array<L & { sourceLineId?: unknown }> = [];
+  for (const line of lines) {
+    const sameItem = (ol: any) => [ol.itemId, ol.productId].some((x) => x && String(x) === String(line.itemId));
+    const i = unused.findIndex(sameItem);
+    const poLine = i >= 0 ? unused.splice(i, 1)[0] : po.orderLines.find(sameItem);
+    if (!poLine) {
+      linked.push(line);
+      continue;
+    }
+    const factor = await poUnitsPerReceiptUnit(tenantId, line.itemId, line.uom, poLine);
+    // shortcut: whole paise per receipt unit, store the line value instead if items cheaper than a few paise are bought
+    const cost = Math.round((poLine.unitPriceMinor ?? Number(poLine.priceUnit) * 100) * (1 - (Number(poLine.discountPct) || 0) / 100) * fxRate * factor);
+    linked.push({ ...line, sourceLineId: poLine._id, ...(line.unitCostMinor === undefined && cost > 0 ? { unitCostMinor: cost } : {}) });
+  }
+  return { source: { type: "purchase.order", id: po._id, number: po.name }, lines: linked };
 }
 
 /**
@@ -278,7 +360,7 @@ export async function recordPurchaseReceiptOnPo(
     doneAt?: Date;
     source?: { type?: string; id?: unknown };
   },
-  validatedLines: Array<{ itemId?: unknown; sourceLineId?: unknown; qtyDone?: number; qtyDemand?: number; overReceiptApproved?: boolean }>,
+  validatedLines: Array<{ itemId?: unknown; uom?: string; sourceLineId?: unknown; qtyDone?: number; qtyDemand?: number; overReceiptApproved?: boolean }>,
   session: ClientSession | null,
 ): Promise<void> {
   if (transferDoc.source?.type !== "purchase.order" || !transferDoc.source?.id) return;
@@ -295,18 +377,21 @@ export async function recordPurchaseReceiptOnPo(
     throw new KernelError("INVALID_TRANSITION", `Purchase order ${po.name} is cancelled.`);
   }
 
+  if (transferDoc.operation === "receipt") await assertReceiptVendor(tenantId, po, transferDoc.partyId, session);
+
   const sign = transferDoc.operation === "receipt" ? 1 : -1;
   const doneAt = transferDoc.doneAt ? new Date(transferDoc.doneAt) : new Date();
 
   for (const l of validatedLines) {
-    const qty = Number(l.qtyDone || l.qtyDemand || 0);
-    if (!(qty > 0)) continue;
+    const receiptQty = Number(l.qtyDone || l.qtyDemand || 0);
+    if (!(receiptQty > 0)) continue;
 
     const poLine =
       (l.sourceLineId && po.orderLines.find((ol) => ol._id && String(ol._id) === String(l.sourceLineId))) ||
       po.orderLines.find((ol) => String(ol.itemId ?? ol.productId) === String(l.itemId));
 
     if (!poLine) continue;
+    const qty = receiptQty * (await poUnitsPerReceiptUnit(tenantId, l.itemId, l.uom, poLine, session));
 
     const nextReceived = Number((Number(poLine.receivedQty || 0) + sign * qty).toFixed(6));
     const maxAllowed = Number(poLine.productQty || 0) * (1 + Number(poLine.tolerance?.qtyPct ?? 0) / 100);
