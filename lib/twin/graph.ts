@@ -24,7 +24,7 @@ export async function buildBusinessGraph(tenantId: string, opts: { maxCustomers?
 
   const invoices = await (SalesInvoice as any)
     .find({ tenantId })
-    .select("number totalAmount status invoiceDate dueDate customerId")
+    .select("number totalAmount currencyId exchangeRate status invoiceDate dueDate customerId")
     .sort({ invoiceDate: -1 })
     .limit(300)
     .lean();
@@ -35,7 +35,7 @@ export async function buildBusinessGraph(tenantId: string, opts: { maxCustomers?
     if (!inv.customerId) continue;
     const key = String(inv.customerId);
     const rec = byCustomer.get(key) ?? { total: 0, invoices: [] };
-    rec.total += inv.totalAmount || 0;
+    rec.total += inr(inv, inv.totalAmount);
     rec.invoices.push(inv);
     byCustomer.set(key, rec);
   }
@@ -56,10 +56,11 @@ export async function buildBusinessGraph(tenantId: string, opts: { maxCustomers?
     nodes.push({ id: `cust:${cid}`, kind: "customer", label: custName(cid), value: Math.round(rec.total) });
     for (const inv of rec.invoices.slice(0, 8)) {
       const invNode = `inv:${inv._id}`;
-      const outstanding = inv.status === "paid" ? 0 : inv.totalAmount || 0;
+      const invInr = inr(inv, inv.totalAmount);
+      const outstanding = inv.status === "paid" ? 0 : invInr;
       totalReceivable += outstanding;
-      nodes.push({ id: invNode, kind: "invoice", label: inv.number || "INV", value: inv.totalAmount, meta: { status: inv.status, dueDate: inv.dueDate } });
-      edges.push({ from: `cust:${cid}`, to: invNode, kind: "billed", value: inv.totalAmount });
+      nodes.push({ id: invNode, kind: "invoice", label: inv.number || "INV", value: invInr, meta: { status: inv.status, dueDate: inv.dueDate } });
+      edges.push({ from: `cust:${cid}`, to: invNode, kind: "billed", value: invInr });
     }
   }
 
@@ -102,10 +103,10 @@ export async function getOutstandingReceivables(tenantId: string): Promise<Recei
   await dbConnect();
   const invoices = await (SalesInvoice as any)
     .find({ tenantId, status: { $ne: "paid" }, dueDate: { $ne: null } })
-    .select("number totalAmount dueDate")
+    .select("number totalAmount currencyId exchangeRate dueDate")
     .limit(500)
     .lean();
   return invoices
     .filter((i: any) => i.dueDate && (i.totalAmount || 0) > 0)
-    .map((i: any) => ({ id: String(i._id), label: i.number, amount: i.totalAmount, dueDate: new Date(i.dueDate).toISOString() }));
+    .map((i: any) => ({ id: String(i._id), label: i.number, amount: inr(i, i.totalAmount), dueDate: new Date(i.dueDate).toISOString() }));
 }

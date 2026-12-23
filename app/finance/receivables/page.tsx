@@ -30,6 +30,7 @@ interface Invoice {
   customerEmail: string;
   total: number;
   currency: string;
+  exchangeRate?: number;
   status: string;
   issueDate: string;
   dueDate: string;
@@ -99,7 +100,8 @@ export default function ReceivablesPage() {
         customerName: inv.customerId?.header?.displayName || inv.customerId?.header?.name || inv.customerName || 'Unknown',
         customerEmail: inv.customerId?.contact_details?.email || '',
         total: inv.totalAmount || 0,
-        currency: 'INR',
+        currency: String(inv.currencyId || 'INR').toUpperCase(),
+        exchangeRate: inv.exchangeRate,
         status: inv.status,
         issueDate: inv.invoiceDate,
         dueDate: inv.dueDate,
@@ -121,8 +123,11 @@ export default function ReceivablesPage() {
     }
   }, [status, fetchInvoices, page, debouncedQuery, statusFilter, dateFrom, dateTo, ageing]);
 
-  const formatCurrency = (amount: number) => {
-    return `₹${amount.toLocaleString('en-IN')}`;
+  const formatCurrency = (amount: number, code = 'INR') => {
+    const c = (code || 'INR').toUpperCase();
+    return c === 'INR'
+      ? `₹${amount.toLocaleString('en-IN')}`
+      : `${c} ${amount.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
   };
 
   const formatDate = (dateString: string) => {
@@ -322,7 +327,12 @@ export default function ReceivablesPage() {
                           )}
                         </TableCell>
                         <TableCell className="text-right font-semibold font-sans tabular-nums">
-                          {formatCurrency(invoice.total)}
+                          <div>{formatCurrency(invoice.total, invoice.currency)}</div>
+                          {invoice.currency !== 'INR' && Number(invoice.exchangeRate) > 0 && (
+                            <div className="font-mono text-[11px] font-normal text-muted-foreground">
+                              ≈ ₹{(Math.round(invoice.total * Number(invoice.exchangeRate) * 100) / 100).toLocaleString('en-IN')}
+                            </div>
+                          )}
                         </TableCell>
                         <TableCell>{getStatusBadge(invoice.status)}</TableCell>
                         <TableCell>

@@ -5,6 +5,7 @@ import Payment from "@/models/sales/Payment";
 import Invoice from "@/models/finance/Invoice";
 import AiMaterialityPolicy, { findThreshold, type IAiMaterialityPolicy } from "@/models/ai/AiMaterialityPolicy";
 import { buildAgedPartnerReport } from "@/lib/accounting/reports";
+import { inr } from "@/lib/accounting/fxRate";
 import {
   AI_AUTONOMY_LEVEL,
   AI_FINDING_TYPE,
@@ -228,7 +229,8 @@ export const ai05ReceivablesOperations: WorkflowDefinition<Ai05Raw, Ai05Extracte
     for (const inv of allInvoices) {
       const customerId = String(inv.customerId?._id ?? inv.customerId);
       const paidSoFar = (inv.payments || []).reduce((s: number, p: { amount: number }) => s + (Number(p.amount) || 0), 0);
-      const due = round2(Number(inv.totalAmount) - paidSoFar);
+      const due = round2(inr(inv, Number(inv.totalAmount) - paidSoFar));
+      const invTotalInr = round2(inr(inv, inv.totalAmount));
 
       if (openStatuses.has(inv.status) && due > 0.005) {
         const list = openByCustomer.get(customerId) ?? [];
@@ -238,7 +240,7 @@ export const ai05ReceivablesOperations: WorkflowDefinition<Ai05Raw, Ai05Extracte
           customerId,
           invoiceDate: new Date(inv.invoiceDate),
           dueDate: new Date(inv.dueDate),
-          totalAmount: inv.totalAmount,
+          totalAmount: invTotalInr,
           due,
         });
         openByCustomer.set(customerId, list);
@@ -333,7 +335,7 @@ export const ai05ReceivablesOperations: WorkflowDefinition<Ai05Raw, Ai05Extracte
       if (financeState === undefined) continue; // no matching Finance-side invoice at all — unwired, not a divergence
       if (normalizeSales(inv.status) !== normalizeFinance(financeState)) {
         divergenceCount++;
-        divergenceValue = round2(divergenceValue + inv.totalAmount);
+        divergenceValue = round2(divergenceValue + inr(inv, inv.totalAmount));
       }
     }
 

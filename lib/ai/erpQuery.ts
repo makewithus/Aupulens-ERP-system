@@ -4,7 +4,7 @@ import Product from "@/models/inventory/Product";
 import { SalesInvoice } from "@/models/sales/SalesInvoice";
 import SalesQuotation from "@/models/sales/SalesQuotation";
 import SaleOrder from "@/models/sales/SaleOrder";
-import { issuedInvoiceFilter, unpaidInvoiceFilter, invoiceOutstandingExpression } from "@/lib/sales/invoiceEligibility";
+import { issuedInvoiceFilter, unpaidInvoiceFilter, invoiceOutstandingInrExpression, invoiceTotalInrExpression } from "@/lib/sales/invoiceEligibility";
 
 export class ErpToolError extends Error {
   constructor(public code: string, message: string, public status = 400) { super(message); }
@@ -37,7 +37,7 @@ export async function resolveCustomer(tenantId: string, name: string) {
   return matches[0];
 }
 const config = {
-  invoice: { model: SalesInvoice, number: "number", date: "invoiceDate", amount: "totalAmount", projection: "number customerId invoiceDate dueDate totalAmount status markedFullyPaid payments.amount" },
+  invoice: { model: SalesInvoice, number: "number", date: "invoiceDate", amount: "totalAmount", projection: "number customerId invoiceDate dueDate totalAmount currencyId exchangeRate status markedFullyPaid payments.amount" },
   quote: { model: SalesQuotation, number: "quoteNumber", date: "quoteDate", amount: "totalAmount", projection: "quoteNumber customerId quoteDate totalAmount status" },
   sales_order: { model: SaleOrder, number: "header.name", date: "header.dateOrder", amount: "totals.amountTotal", projection: "header salesOrderStatus status shipmentStatus totals salesInvoiceIds invoiceNumber" },
   customer: { model: Customer, number: "header.name", date: "createdAt", amount: null, projection: "header" },
@@ -75,7 +75,10 @@ export async function executeErpQuery(scope: { tenantId: string; role: string },
   }
   const model: any = c.model;
   if (q.operation === "count") return { query: q, count: await model.countDocuments(filter).maxTimeMS(5000), rows: [], total: null };
-  const amountExpression = q.entity === "invoice" && ["unpaid", "overdue"].includes(q.status ?? "") ? invoiceOutstandingExpression : c.amount ? `$${c.amount}` : null;
+  const amountExpression =
+    q.entity === "invoice"
+      ? ["unpaid", "overdue"].includes(q.status ?? "") ? invoiceOutstandingInrExpression : invoiceTotalInrExpression
+      : c.amount ? `$${c.amount}` : null;
   if (["sum", "group"].includes(q.operation)) {
     if (!amountExpression) throw new ErpToolError("INVALID_INPUT", "This entity has no amount to sum.");
     if (q.operation === "group" && !["invoice", "quote"].includes(q.entity)) throw new ErpToolError("UNSUPPORTED_OPERATION", "Grouping is supported by invoice or quote status.");

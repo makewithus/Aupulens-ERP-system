@@ -1,4 +1,4 @@
-import { issuedInvoiceFilter } from "@/lib/sales/invoiceEligibility";
+import { issuedInvoiceFilter, invoiceTotalInrExpression } from "@/lib/sales/invoiceEligibility";
 import { buildPostedJournalReport } from "@/lib/accounting/reports";
 import SaleOrder from "@/models/sales/SaleOrder";
 import InventoryItem from "@/models/inventory/InventoryItem";
@@ -21,7 +21,7 @@ export async function fetchAdminFinanceData(tenantId: string) {
 
   const issued = await SalesInvoice.aggregate([
     { $match: { tenantId, ...issuedInvoiceFilter() } },
-    { $group: { _id: null, total: { $sum: "$totalAmount" } } },
+    { $group: { _id: null, total: { $sum: invoiceTotalInrExpression } } },
   ]).exec();
   const totalRevenue = issued[0]?.total || 0;
   const totalTransactions = payments.length > 0 ? payments.length : transactions.length;
@@ -73,7 +73,7 @@ export async function fetchAdminSalesData(tenantId: string) {
     SaleOrder.countDocuments({ tenantId }),
     SalesInvoice.aggregate([
       { $match: { tenantId, ...issuedInvoiceFilter() } },
-      { $group: { _id: null, total: { $sum: "$totalAmount" } } },
+      { $group: { _id: null, total: { $sum: invoiceTotalInrExpression } } },
     ]).exec(),
   ]);
   const totalRevenue = issued[0]?.total || 0;
@@ -107,7 +107,7 @@ export async function fetchAdminSalesData(tenantId: string) {
         {
           $group: {
             _id: { year: { $year: "$invoiceDate" }, month: { $month: "$invoiceDate" } },
-            total: { $sum: { $ifNull: ["$totalAmount", 0] } },
+            total: { $sum: invoiceTotalInrExpression },
           },
         },
         { $sort: { "_id.year": 1, "_id.month": 1 } },

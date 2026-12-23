@@ -20,7 +20,8 @@ import { confirmPlan, cancelPlan, findPendingPlan } from "./brain/executor";
 import { buildPostedJournalReport, toDateEndInTimeZone } from "@/lib/accounting/reports";
 import { businessDate, dateInTimeZone } from "@/lib/accounting/reportDate";
 import { findRoleAccount } from "@/lib/accounting/accountRoles";
-import { issuedInvoiceFilter } from "@/lib/sales/invoiceEligibility";
+import { issuedInvoiceFilter, invoiceTotalInrExpression } from "@/lib/sales/invoiceEligibility";
+import { inr } from "@/lib/accounting/fxRate";
 import { AI_ACTION_STATUS as A } from "@/lib/constants/statuses";
 import { getCompletedExchange, loadConversationContext, saveCompletedExchange } from "./conversationContext";
 import { resolveEntitlements } from "@/lib/platform/entitlements/resolve";
@@ -76,7 +77,9 @@ export function formatErpResult(result: Awaited<ReturnType<typeof executeErpQuer
     if (q.entity === "sales_order") return `${r.header.name} — ${r.salesOrderStatus || r.status} — ${currency(r.totals?.amountTotal || 0)}\nInvoice: ${r.invoices?.map((i: any) => i.number).join(", ") || "No linked sales invoice"}\nShipment: ${r.shipmentStatus || "Not recorded"}`;
     const paid = (r.payments || []).reduce((s: number, p: any) => s + p.amount, 0);
     const outstanding = r.markedFullyPaid ? 0 : Math.max(0, r.totalAmount - paid);
-    return `${r.number || r.quoteNumber} — ${r.customerName || "Customer unavailable"} — ${currency(["unpaid", "overdue"].includes(q.status || "") ? outstanding : r.totalAmount)} — ${r.status} — ${new Date(r.invoiceDate || r.quoteDate).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata" })}`;
+    const rawAmt = ["unpaid", "overdue"].includes(q.status || "") ? outstanding : r.totalAmount;
+    const displayAmt = q.entity === "invoice" ? inr(r, rawAmt) : rawAmt;
+    return `${r.number || r.quoteNumber} — ${r.customerName || "Customer unavailable"} — ${currency(displayAmt)} — ${r.status} — ${new Date(r.invoiceDate || r.quoteDate).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata" })}`;
   });
   return lines.join("\n") + (count > rows.length ? `\nShowing ${q.offset + 1}–${q.offset + rows.length} of ${count}.` : "");
 }
@@ -350,7 +353,7 @@ export async function tryErpAssistant(input: { text: string; tenantId: string; u
 
       const issuedInv = await SalesInvoice.aggregate([
         { $match: { tenantId: input.tenantId, ...issuedInvoiceFilter(), ...(startDate ? { invoiceDate: { $gte: startDate, $lte: toDateEndInTimeZone(endDate!, IST) } } : {}) } },
-        { $group: { _id: null, total: { $sum: "$totalAmount" }, count: { $sum: 1 } } },
+        { $group: { _id: null, total: { $sum: invoiceTotalInrExpression }, count: { $sum: 1 } } },
       ]).exec();
       const issuedRevenue = issuedInv[0]?.total || 0;
       const issuedInvoiceCount = issuedInv[0]?.count || 0;
@@ -890,7 +893,8 @@ export async function tryErpAssistant(input: { text: string; tenantId: string; u
             }
             const paid = (r.payments || []).reduce((s: number, p: any) => s + p.amount, 0);
             const outstanding = r.markedFullyPaid ? 0 : Math.max(0, r.totalAmount - paid);
-            const displayAmount = ["unpaid", "overdue"].includes(result.query.status || "") ? outstanding : r.totalAmount;
+            const rawAmount = ["unpaid", "overdue"].includes(result.query.status || "") ? outstanding : r.totalAmount;
+            const displayAmount = result.query.entity === "invoice" ? inr(r, rawAmount) : rawAmount;
             const rawDate = r.invoiceDate || r.quoteDate;
             const formattedDate = rawDate ? formatSalesDate(businessDate(rawDate)) : undefined;
             return {
