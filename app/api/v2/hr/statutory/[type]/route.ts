@@ -21,7 +21,7 @@ const remitSchema = z.object({
     .array(
       z.object({
         code: z.string().min(1),
-        role: z.enum(["statutory_payable", "tds_payable"]),
+        role: z.enum(["statutory_payable", "pf_payable", "esi_payable", "pt_payable", "lwf_payable", "tds_payable"]),
         amountMinor: z.number().int().positive(),
       }),
     )

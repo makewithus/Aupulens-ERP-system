@@ -371,7 +371,7 @@ export async function remitStatutoryChallan(input: {
   periodLabel: string;
   challanRef: string;
   runId?: string;
-  items: Array<{ code: string; role: "statutory_payable" | "tds_payable"; amountMinor: number }>;
+  items: Array<{ code: string; role: "statutory_payable" | "pf_payable" | "esi_payable" | "pt_payable" | "lwf_payable" | "tds_payable"; amountMinor: number }>;
   bankAccountId?: string;
   paidAt?: Date;
   actor: { id: string; name?: string; role?: string };

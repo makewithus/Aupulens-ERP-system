@@ -412,7 +412,7 @@ export function computePayslip(
       rate: pfParams.employeeRatePercent,
       formula: `${pfParams.employeeRatePercent}% of wagesForPf`,
       schemeCode: "PF",
-      accountRole: "statutory_payable",
+      accountRole: "pf_payable",
     });
 
     const totalEmployerPfMinor = Math.round((pfEmpBase * pfParams.employerRatePercent) / 100);
@@ -437,7 +437,7 @@ export function computePayslip(
       rate: epsParams.ratePercent,
       formula: `${epsParams.ratePercent}% capped at ceiling`,
       schemeCode: "EPS",
-      accountRole: "salary_expense",
+      accountRole: "employer_statutory_expense",
     });
     lines.push({
       code: "EMPLOYER_EPF",
@@ -446,7 +446,7 @@ export function computePayslip(
       baseMinor: pfEmpBase,
       formula: "employer_pf_total - employer_eps",
       schemeCode: "PF",
-      accountRole: "salary_expense",
+      accountRole: "employer_statutory_expense",
     });
 
     const edliParams = (schemes.EDLI?.params ?? { ratePercent: 0.5, wageCeilingMinor: 1500000, roundToRupee: true }) as {
@@ -465,7 +465,7 @@ export function computePayslip(
       rate: edliParams.ratePercent,
       formula: `${edliParams.ratePercent}% of ceiling`,
       schemeCode: "EDLI",
-      accountRole: "salary_expense",
+      accountRole: "employer_statutory_expense",
     });
 
     const adminParams = (schemes.PF_ADMIN?.params ?? { ratePercent: 0.5, roundToRupee: true }) as {
@@ -486,7 +486,7 @@ export function computePayslip(
       rate: adminParams.ratePercent,
       formula: `${adminParams.ratePercent}% of wagesForPf`,
       schemeCode: "PF_ADMIN",
-      accountRole: "salary_expense",
+      accountRole: "employer_statutory_expense",
     });
   }
 
@@ -508,7 +508,7 @@ export function computePayslip(
         rate: esiParams.employeeRatePercent,
         formula: `${esiParams.employeeRatePercent}% of gross`,
         schemeCode: "ESI",
-        accountRole: "statutory_payable",
+        accountRole: "esi_payable",
       });
     }
     if (emrEsi > 0) {
@@ -520,7 +520,7 @@ export function computePayslip(
         rate: esiParams.employerRatePercent,
         formula: `${esiParams.employerRatePercent}% of gross`,
         schemeCode: "ESI",
-        accountRole: "salary_expense",
+        accountRole: "employer_statutory_expense",
       });
     }
   }
@@ -544,7 +544,7 @@ export function computePayslip(
         baseMinor: grossMinor,
         formula: `state ${employee.workStateCode || "default"} PT slab`,
         schemeCode: "PT",
-        accountRole: "statutory_payable",
+        accountRole: "pt_payable",
       });
     }
   }
@@ -563,7 +563,7 @@ export function computePayslip(
         amountMinor: empLwf,
         formula: "state LWF table",
         schemeCode: "LWF",
-        accountRole: "statutory_payable",
+        accountRole: "lwf_payable",
       });
     }
     if (emrLwf > 0) {
@@ -573,7 +573,7 @@ export function computePayslip(
         amountMinor: emrLwf,
         formula: "state LWF employer",
         schemeCode: "LWF",
-        accountRole: "salary_expense",
+        accountRole: "employer_statutory_expense",
       });
     }
   }
@@ -1022,16 +1022,16 @@ export async function finalisePayrollRunEffects(ctx: {
 
   const liabilities: Array<{ code: string; role: string; amount: number; tax?: Record<string, unknown> }> = [];
   if (liabilityTotals.pfMinor > 0) {
-    liabilities.push({ code: "PF_PAYABLE", role: "statutory_payable", amount: liabilityTotals.pfMinor / 100 });
+    liabilities.push({ code: "PF_PAYABLE", role: "pf_payable", amount: liabilityTotals.pfMinor / 100 });
   }
   if (liabilityTotals.esiMinor > 0) {
-    liabilities.push({ code: "ESI_PAYABLE", role: "statutory_payable", amount: liabilityTotals.esiMinor / 100 });
+    liabilities.push({ code: "ESI_PAYABLE", role: "esi_payable", amount: liabilityTotals.esiMinor / 100 });
   }
   if (liabilityTotals.ptMinor > 0) {
-    liabilities.push({ code: "PT_PAYABLE", role: "statutory_payable", amount: liabilityTotals.ptMinor / 100 });
+    liabilities.push({ code: "PT_PAYABLE", role: "pt_payable", amount: liabilityTotals.ptMinor / 100 });
   }
   if (liabilityTotals.lwfMinor > 0) {
-    liabilities.push({ code: "LWF_PAYABLE", role: "statutory_payable", amount: liabilityTotals.lwfMinor / 100 });
+    liabilities.push({ code: "LWF_PAYABLE", role: "lwf_payable", amount: liabilityTotals.lwfMinor / 100 });
   }
   if (liabilityTotals.tdsMinor > 0) {
     liabilities.push({

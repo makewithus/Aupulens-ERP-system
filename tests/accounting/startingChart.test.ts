@@ -133,7 +133,7 @@ describe("India starting chart pack (packs/in/coa)", () => {
 
   it("the base chart is valid on its own", () => {
     const rows = inStartingChart();
-    expect(rows).toHaveLength(67);
+    expect(rows).toHaveLength(71); // 67 original + 4 split PF/ESI/PT/LWF payables (211420..211450)
     expect(checkChartRows(rows)).toEqual([]);
   });
 

@@ -95,7 +95,7 @@ describe.skipIf(!run)("COA-05b signup pack chart, F10 read-only GETs, and ACC-08
     expect(res.status).toBe(201);
 
     const accounts = await Account.find({ tenantId: "g2-base" }).lean();
-    expect(accounts).toHaveLength(72); // 67 base + 5 stock and GRNI rows (the stock engine is on)
+    expect(accounts).toHaveLength(76); // 71 base (incl. 4 split statutory payables) + 5 stock and GRNI rows
     expect(await isLedgerV2Reports("g2-base")).toBe(true); // D13: new workspaces start cut over
     expect(await AccountType.countDocuments({ tenantId: "g2-base" })).toBe(0);
 
@@ -150,7 +150,7 @@ describe.skipIf(!run)("COA-05b signup pack chart, F10 read-only GETs, and ACC-08
     expect(resOrg.subdomain).toBe("g2-platform-trd");
     expect(await isLedgerV2Reports("g2-platform-trd")).toBe(true); // D13
     const trdAccounts = await Account.find({ tenantId: "g2-platform-trd" }).lean();
-    expect(trdAccounts.length).toBe(72); // 67 base + 5 trading
+    expect(trdAccounts.length).toBe(76); // 71 base + 5 trading
     expect(trdAccounts.some((a) => a.code === "114110" && a.accountCode === "114110")).toBe(true);
     expect(await AccountRole.findOne({ tenantId: "g2-platform-trd", role: "inventory" }).lean()).not.toBeNull();
 
@@ -165,7 +165,7 @@ describe.skipIf(!run)("COA-05b signup pack chart, F10 read-only GETs, and ACC-08
     );
     expect(selfRes.status).toBe(201);
     const saasAccounts = await Account.find({ tenantId: "g2-self-saas" }).lean();
-    expect(saasAccounts.length).toBe(77); // 67 base + 5 saas + 5 stock and GRNI
+    expect(saasAccounts.length).toBe(81); // 71 base + 5 saas + 5 stock and GRNI
     expect(await isLedgerV2Reports("g2-self-saas")).toBe(true); // D13
     expect(saasAccounts.some((a) => a.code === "410310" && a.accountName === "Subscription revenue")).toBe(true);
   });

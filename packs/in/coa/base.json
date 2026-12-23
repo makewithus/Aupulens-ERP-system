@@ -148,6 +148,26 @@
       "accountClass": "tax_output"
     },
     {
+      "code": "211420",
+      "name": "Provident fund (PF) payable",
+      "accountClass": "tax_output"
+    },
+    {
+      "code": "211430",
+      "name": "ESI payable",
+      "accountClass": "tax_output"
+    },
+    {
+      "code": "211440",
+      "name": "Professional tax payable",
+      "accountClass": "tax_output"
+    },
+    {
+      "code": "211450",
+      "name": "Labour welfare fund (LWF) payable",
+      "accountClass": "tax_output"
+    },
+    {
       "code": "212110",
       "name": "Salaries payable",
       "accountClass": "employee_payable"
