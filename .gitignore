@@ -67,4 +67,5 @@ scratch/
 classify-report/
 # ACC-09 / D13 CLI reports (tenant ledger data, never commit)
 repair-orphans-report/
+repair-cor-history-report/
 rebuild-ledger-report/
