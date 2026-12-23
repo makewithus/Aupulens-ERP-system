@@ -181,7 +181,7 @@ export const finance: BrainModule = {
           paid: { filter: () => ({ paymentState: PAYMENT_STATE.PAID }) },
         },
         dateField: "invoiceDate", amountField: "amountTotal", sort: { invoiceDate: -1 },
-        fields: { number: "name", date: "invoiceDate", dueDate: "dueDate", total: "amountTotal", outstanding: "amountResidual", status: "state", paymentStatus: "paymentState" }, links: { supplierId: "partnerId" } },
+        fields: { number: "name", date: "invoiceDate", dueDate: "dueDate", currency: "currencyId", exchangeRate: "exchangeRate", total: "amountTotal", outstanding: "amountResidual", status: "state", paymentStatus: "paymentState" }, links: { supplierId: "partnerId" } },
       expense: { model: Expense, search: ["description", "category"], statusField: "status", statusGroups: { spent: spentExpenses }, totalsStatus: "spent", dateField: "expenseDate", amountField: "total", sort: { expenseDate: -1 },
         fields: { description: "description", category: "category", total: "total", tax: "taxAmount", paidBy: "paidBy", date: "expenseDate", status: "status" }, links: { employeeId: "employeeId", accountId: "accountId" } },
       asset: { model: Asset, search: ["name"], statusField: "status", dateField: "purchaseDate", amountField: "originalValue", sort: { purchaseDate: -1 },

@@ -73,7 +73,12 @@ export function BillsModals({
         }
         if (!active) return;
         setBankAccounts(list);
-        if (list.length > 0 && !paymentAccountId) setPaymentAccountId(String(list[0]._id));
+        if (list.length > 0 && !paymentAccountId) {
+          const preferred = d.defaultBankAccountId && list.some((a: any) => String(a._id) === String(d.defaultBankAccountId))
+            ? String(d.defaultBankAccountId)
+            : String((list.find((a: any) => a.accountClass === "bank") ?? list[0])._id);
+          setPaymentAccountId(preferred);
+        }
       })
       .catch(() => {});
     return () => { active = false; };

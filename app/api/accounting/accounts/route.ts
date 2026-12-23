@@ -4,6 +4,8 @@ import { auth } from "@/auth";
 import connectDB from "@/lib/db";
 import Account from "@/models/finance/Account";
 import AccountType from "@/models/finance/AccountType";
+import AccountingSettings from "@/models/finance/AccountingSettings";
+import BankAccount from "@/models/finance/BankAccount";
 import { ownTenantIds } from "@/lib/tenant/foreignCustomer";
 import { accountErrorResponse, assertCodeInRange, assertCodeUniqueAcrossFields, assertParentValid } from "@/lib/accounting/accountLifecycle";
 import { getAccountClass, isAccountClassId, type AccountClassId } from "@/lib/accounting/classes/registry";
@@ -100,7 +102,32 @@ export async function GET(request: NextRequest) {
       accountCode: a.accountCode || a.code,
     }));
 
-    return NextResponse.json({ items: accounts });
+    let defaultBankAccountId: string | null = null;
+    if (type === "bank" && accounts.length > 0) {
+      const idSet = new Set(accounts.map((a: any) => String(a._id)));
+      const settings = typeof AccountingSettings?.findOne === "function"
+        ? await AccountingSettings.findOne({ tenantId }).select("journals.defaultBankAccountId").lean<{ journals?: { defaultBankAccountId?: unknown } } | null>().catch(() => null)
+        : null;
+      const configured = settings?.journals?.defaultBankAccountId ? String(settings.journals.defaultBankAccountId) : "";
+      if (configured && idSet.has(configured)) {
+        defaultBankAccountId = configured;
+      } else {
+        const primary = typeof BankAccount?.findOne === "function"
+          ? await BankAccount.findOne({ tenantId, isPrimary: true, glAccountId: { $ne: null } }).select("glAccountId").lean<{ glAccountId?: unknown } | null>().catch(() => null)
+          : null;
+        const primaryId = primary?.glAccountId ? String(primary.glAccountId) : "";
+        if (primaryId && idSet.has(primaryId)) defaultBankAccountId = primaryId;
+        else {
+          const firstBank = accounts.find((a: any) => a.accountClass === "bank");
+          defaultBankAccountId = firstBank ? String(firstBank._id) : String(accounts[0]._id);
+        }
+      }
+    }
+
+    return NextResponse.json({
+      items: accounts,
+      ...(type === "bank" ? { defaultBankAccountId } : {}),
+    });
   } catch (error) {
     console.error("Error fetching accounts:", error);
     return NextResponse.json(

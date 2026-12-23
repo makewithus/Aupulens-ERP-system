@@ -5,6 +5,7 @@ import PurchaseOrder from "@/models/finance/PurchaseOrder";
 import Customer from "@/models/sales/Customer";
 import AiMaterialityPolicy, { findThreshold, type IAiMaterialityPolicy } from "@/models/ai/AiMaterialityPolicy";
 import { computeLineVariances, type LineMatchResult, type UnmatchedLine } from "@/lib/accounting/matching";
+import { normalizeCurrency } from "@/lib/accounting/fxRate";
 import { AI_AUTONOMY_LEVEL, AI_FINDING_TYPE, AI_FINDING_SEVERITY, DOCUMENT_STATUS } from "@/lib/constants/statuses";
 import type { WorkflowDefinition, ObservedResult, ReasonResult, ActResult, VerifyResult } from "@/lib/aiRuntime/workflows/types";
 
@@ -73,6 +74,7 @@ interface DueScheduleEntry {
   vendorName: string;
   amount: number;
   currency: string;
+  amountInr?: number;
   dueDate: Date;
   daysUntilDue: number;
   priority: "overdue" | "due_soon" | "normal";
@@ -85,6 +87,7 @@ interface PaymentRunCandidate {
   vendorName: string;
   currency: string;
   amount: number;
+  amountInr?: number;
   dueDate: Date;
   excludeReason?: string;
 }
@@ -231,13 +234,19 @@ export const ai06PayablesOperations: WorkflowDefinition<Ai06Raw, Ai06Extracted, 
       const daysUntilDue = differenceInCalendarDays(bill.dueDate, today);
       const priority: DueScheduleEntry["priority"] = daysUntilDue < 0 ? "overdue" : daysUntilDue <= 7 ? "due_soon" : "normal";
 
+      const docAmount = bill.amountResidual ?? bill.amountTotal;
+      const docCurrency = normalizeCurrency(bill.currencyId);
+      const docRate = Number(bill.exchangeRate);
+      const amountInr = docCurrency === "INR" ? docAmount : (Number.isFinite(docRate) && docRate > 0 ? round2(docAmount * docRate) : undefined);
+
       dueSchedule.push({
         billId: String(bill._id),
         billNumber: bill.name,
         vendorId: vendorIdStr,
         vendorName,
-        amount: bill.amountResidual ?? bill.amountTotal,
-        currency: bill.currencyId || "INR",
+        amount: docAmount,
+        currency: docCurrency,
+        ...(amountInr !== undefined ? { amountInr } : {}),
         dueDate: bill.dueDate,
         daysUntilDue,
         priority,
@@ -254,8 +263,9 @@ export const ai06PayablesOperations: WorkflowDefinition<Ai06Raw, Ai06Extracted, 
         billNumber: bill.name,
         vendorId: vendorIdStr,
         vendorName,
-        currency: bill.currencyId || "INR",
-        amount: bill.amountResidual ?? bill.amountTotal,
+        currency: docCurrency,
+        amount: docAmount,
+        ...(amountInr !== undefined ? { amountInr } : {}),
         dueDate: bill.dueDate,
         excludeReason,
       });

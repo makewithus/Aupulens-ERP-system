@@ -210,7 +210,12 @@ export default function PayablesPage() {
         list = (allData.items || []).filter(isCashOrBank);
       }
       setBankAccounts(list);
-      if (list.length > 0) setPaymentAccountId((prev) => prev || String(list[0]._id));
+      if (list.length > 0) {
+        const preferred = d.defaultBankAccountId && list.some((a: any) => String(a._id) === String(d.defaultBankAccountId))
+          ? String(d.defaultBankAccountId)
+          : String((list.find((a: any) => a.accountClass === 'bank') ?? list[0])._id);
+        setPaymentAccountId((prev) => prev || preferred);
+      }
     } catch {
       setError('Failed to load bank or cash accounts');
     }

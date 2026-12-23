@@ -7,6 +7,7 @@ import JournalEntry from "@/models/finance/JournalEntry";
 import ExtractedDocument from "@/models/ai/ExtractedDocument";
 import { findDuplicateEntities } from "@/lib/aiRuntime/masterData/duplicates";
 import { normalizeDocNumber, daysBetween } from "@/lib/aiRuntime/duplicates/normalize";
+import { normalizeCurrency } from "@/lib/accounting/fxRate";
 import { PAYMENT_STATE, DOCUMENT_STATUS } from "@/lib/constants/statuses";
 
 /**
@@ -66,6 +67,8 @@ interface BillRecord {
   docNumberRaw: string;
   poReference: string;
   amount: number;
+  currency?: string;
+  originalAmount?: number;
   date: Date;
   fileHash: string | null;
   isPaid: boolean;
@@ -82,7 +85,7 @@ async function loadBillRecords(tenantId: string): Promise<BillRecord[]> {
   await connectDB();
   const bills = await Invoice.find({ tenantId, moveType: "in_invoice", state: { $ne: DOCUMENT_STATUS.CANCELLED } })
     .populate("partnerId", "header.name")
-    .select("partnerId sourceDocument poReference amountTotal invoiceDate paymentState state")
+    .select("partnerId sourceDocument poReference amountTotal currencyId exchangeRate invoiceDate paymentState state")
     .lean();
 
   const hashes = await ExtractedDocument.find({ tenantId, createdRecordModel: "Invoice", createdRecordId: { $in: bills.map((b) => b._id) } })
@@ -93,6 +96,10 @@ async function loadBillRecords(tenantId: string): Promise<BillRecord[]> {
   return bills.map((b) => {
     const partner = (b as unknown as { partnerId?: { _id: unknown; header?: { name?: string } } }).partnerId;
     const docNumberRaw = (b as { sourceDocument?: string }).sourceDocument ?? "";
+    const rawAmount = (b as { amountTotal?: number }).amountTotal ?? 0;
+    const currency = normalizeCurrency((b as { currencyId?: string }).currencyId);
+    const rate = Number((b as { exchangeRate?: number }).exchangeRate);
+    const amountInr = currency !== "INR" && Number.isFinite(rate) && rate > 0 ? Math.round(rawAmount * rate * 100) / 100 : rawAmount;
     return {
       id: String(b._id),
       vendorId: partner?._id ? String(partner._id) : "",
@@ -100,7 +107,9 @@ async function loadBillRecords(tenantId: string): Promise<BillRecord[]> {
       docNumberNorm: normalizeDocNumber(docNumberRaw),
       docNumberRaw,
       poReference: (b as { poReference?: string }).poReference ?? "",
-      amount: (b as { amountTotal?: number }).amountTotal ?? 0,
+      amount: amountInr,
+      currency,
+      originalAmount: rawAmount,
       date: new Date((b as { invoiceDate?: Date }).invoiceDate ?? Date.now()),
       fileHash: hashByInvoiceId.get(String(b._id)) ?? null,
       isPaid: (b as { paymentState?: string }).paymentState === PAYMENT_STATE.PAID || (b as { paymentState?: string }).paymentState === PAYMENT_STATE.PARTIAL,
@@ -112,7 +121,7 @@ function billSideBySide(a: BillRecord, b: BillRecord): SideBySideField[] {
   return [
     { name: "vendor", primary: a.vendorName, duplicate: b.vendorName, differs: a.vendorId !== b.vendorId },
     { name: "document_number", primary: a.docNumberRaw, duplicate: b.docNumberRaw, differs: a.docNumberNorm !== b.docNumberNorm },
-    { name: "amount", primary: String(a.amount), duplicate: String(b.amount), differs: a.amount !== b.amount },
+    { name: "amount", primary: a.currency && a.currency !== "INR" ? `${a.currency} ${a.originalAmount} (₹${a.amount})` : String(a.amount), duplicate: b.currency && b.currency !== "INR" ? `${b.currency} ${b.originalAmount} (₹${b.amount})` : String(b.amount), differs: a.amount !== b.amount },
     { name: "date", primary: a.date.toISOString().slice(0, 10), duplicate: b.date.toISOString().slice(0, 10), differs: a.date.getTime() !== b.date.getTime() },
     { name: "po_reference", primary: a.poReference, duplicate: b.poReference, differs: a.poReference !== b.poReference },
   ];
