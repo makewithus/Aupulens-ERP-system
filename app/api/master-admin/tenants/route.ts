@@ -85,7 +85,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const { applyStartingChartWithRetry, newCompanyChartRows, StartingChartError } = await import("@/lib/accounting/startingChart");
+    const { applyStartingChartWithRetry, newCompanyChartRows, removeStartingChart, StartingChartError } = await import("@/lib/accounting/startingChart");
     let startingRows: ReturnType<typeof newCompanyChartRows>;
     try {
       startingRows = newCompanyChartRows(body.coaAdditions, NEW_COMPANY_KERNEL_SETTINGS);
@@ -132,9 +132,10 @@ export async function POST(req: NextRequest) {
       },
     });
 
+    let ownerUser;
     try {
       const hashedPassword = await bcrypt.hash(ownerPassword, 12);
-      const ownerUser = await User.create({
+      ownerUser = await User.create({
         name: `${name} Admin`,
         email: ownerEmail,
         phone: "0000000000",
@@ -149,6 +150,7 @@ export async function POST(req: NextRequest) {
 
       await applyStartingChartWithRetry({ tenantId: normalizedSubdomain, createdBy: String(ownerUser._id), rows: startingRows });
     } catch (innerErr) {
+      if (ownerUser) await removeStartingChart(normalizedSubdomain, String(ownerUser._id)).catch(() => {});
       await Organization.findByIdAndDelete(organization._id).catch(() => {});
       await User.deleteMany({ tenantId: normalizedSubdomain, email: ownerEmail }).catch(() => {});
       throw innerErr;

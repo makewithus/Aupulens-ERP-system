@@ -48,7 +48,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const { newCompanyChartRows, StartingChartError, applyStartingChartWithRetry } = await import("@/lib/accounting/startingChart");
+    const { newCompanyChartRows, StartingChartError, applyStartingChartWithRetry, removeStartingChart } = await import("@/lib/accounting/startingChart");
     let startingRows: ReturnType<typeof newCompanyChartRows>;
     try {
       startingRows = newCompanyChartRows(coaAdditions, NEW_COMPANY_KERNEL_SETTINGS);
@@ -175,6 +175,7 @@ export async function POST(req: NextRequest) {
       await applyStartingChartWithRetry({ tenantId, createdBy: String(user._id), rows: startingRows });
     } catch (coaError) {
       console.error("Failed to seed Chart of Accounts on registration:", coaError);
+      await removeStartingChart(tenantId, String(user._id)).catch(() => undefined);
       await User.deleteOne({ _id: user._id }).catch(() => undefined);
       await Organization.deleteOne({ _id: organization._id }).catch(() => undefined);
       return NextResponse.json(

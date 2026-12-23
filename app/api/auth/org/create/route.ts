@@ -52,7 +52,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const { applyStartingChartWithRetry, newCompanyChartRows, StartingChartError } = await import("@/lib/accounting/startingChart");
+    const { applyStartingChartWithRetry, newCompanyChartRows, removeStartingChart, StartingChartError } = await import("@/lib/accounting/startingChart");
     let startingRows: ReturnType<typeof newCompanyChartRows>;
     try {
       startingRows = newCompanyChartRows(coaAdditions, NEW_COMPANY_KERNEL_SETTINGS);
@@ -113,6 +113,7 @@ export async function POST(req: NextRequest) {
       await applyStartingChartWithRetry({ tenantId: normalizedSubdomain, createdBy: String(ownerUser._id), rows: startingRows });
     } catch (setupError) {
       console.error("Failed to finish org setup / Chart of Accounts seeding:", setupError);
+      if (ownerUser) await removeStartingChart(normalizedSubdomain, String(ownerUser._id)).catch(() => undefined);
       if (ownerUser) await User.deleteOne({ _id: ownerUser._id }).catch(() => undefined);
       await Organization.deleteOne({ _id: organization._id }).catch(() => undefined);
       return NextResponse.json(

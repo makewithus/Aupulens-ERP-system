@@ -11,6 +11,7 @@ import type { ClientSession } from "mongoose";
 import Account from "@/models/finance/Account";
 import { getAccountClass, isAccountClassId, type AccountClassId } from "@/lib/accounting/classes/registry";
 import { assertCodeInRange } from "@/lib/accounting/accountLifecycle";
+import AccountRole from "@/models/finance/AccountRole";
 import { seedPackAccountRoles } from "@/lib/accounting/accountRoles";
 import inBase from "@/packs/in/coa/base.json";
 import inServices from "@/packs/in/coa/services.json";
@@ -242,6 +243,12 @@ export async function applyStartingChart(opts: {
   }
   await seedPackAccountRoles(opts.tenantId, { userId: opts.createdBy, session: opts.session });
   return { created, skipped };
+}
+
+/** Undoes `applyStartingChart` when creating the company failed: removes only what this owner's seeding wrote. */
+export async function removeStartingChart(tenantId: string, createdBy: string) {
+  await Account.deleteMany({ tenantId, createdBy });
+  await AccountRole.deleteMany({ tenantId, updatedBy: createdBy });
 }
 
 /** Retries idempotent starting-chart seeding on transient failures so org setup never finishes with zero accounts. */
