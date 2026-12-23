@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import connectDB from "@/lib/db";
-import EinvoiceGspCredential, { DEFAULT_GSP_PROVIDER } from "@/models/sales/EinvoiceGspCredential";
+import EinvoiceGspCredential from "@/models/sales/EinvoiceGspCredential";
+import GspConfig from "@/models/sales/GspConfig";
 import { encrypt } from "@/lib/crypto";
-import { getGspService } from "@/lib/einvoice/gspService";
+import { getGspService, GSP_NOT_CONNECTED_MESSAGE, isGspAvailable } from "@/lib/einvoice/gspService";
 import { GSP_CONNECTION_STATUS } from "@/lib/constants/statuses";
 
 export async function POST(request: NextRequest) {
@@ -16,7 +17,6 @@ export async function POST(request: NextRequest) {
     await connectDB();
     const tenantId = session.user.tenantId;
     const body = await request.json();
-    const provider = body.provider || DEFAULT_GSP_PROVIDER;
     const username = (body.username || "").trim();
     const password = body.password || "";
 
@@ -26,6 +26,16 @@ export async function POST(request: NextRequest) {
     if (!password) {
       return NextResponse.json({ success: false, message: "GSP Password is required" }, { status: 400 });
     }
+
+    // Nothing can check these credentials, so nothing is stored.
+    if (!isGspAvailable()) {
+      return NextResponse.json({ success: false, code: "GSP_NOT_CONNECTED", message: GSP_NOT_CONNECTED_MESSAGE }, { status: 422 });
+    }
+    const config = await GspConfig.findOne({ tenantId, enabled: { $ne: false } }).select("provider").lean();
+    if (!config?.provider) {
+      return NextResponse.json({ success: false, code: "GSP_NOT_CONNECTED", message: "No GSP is set up for this company." }, { status: 422 });
+    }
+    const provider = config.provider;
 
     const validation = await getGspService().validateCredentials({ provider, username, password });
     if (!validation.ok) {

@@ -1,7 +1,6 @@
 // Clean-interface wrapper around the external NIC/GSP e-invoicing network calls.
-// TODO: replace the stubbed methods below with real HTTP calls once GSP API keys
-// and endpoint URLs are available. Nothing outside this file should know the
-// integration is stubbed — callers only depend on GspService.
+// COR-24: no GSP client is built yet, so the default service refuses. It never accepts credentials it can't check and
+// never returns an IRN: a real client is plugged in with setGspService.
 
 export interface GspCredentialsInput {
   provider: string;
@@ -36,34 +35,26 @@ export interface GspService {
   ): Promise<GenerateEinvoiceResult>;
 }
 
-// TODO: replace with a real NIC/GSP API client once credentials are available.
-class StubGspService implements GspService {
-  async validateCredentials(credentials: GspCredentialsInput): Promise<GspValidationResult> {
-    if (!credentials.username || !credentials.password) {
-      return { ok: false, error: "Username and password are required" };
-    }
-    // Stub: accept any non-empty credentials as valid in the absence of real GSP access.
-    return { ok: true };
-  }
+export const GSP_NOT_CONNECTED_MESSAGE = "E-invoicing is not connected to a GST Suvidha Provider (GSP) yet, so no IRN can be generated. Generate it on the e-invoice portal until a GSP is set up.";
 
-  async generateEinvoice(
-    _credentials: GspCredentialsInput,
-    invoice: GenerateEinvoiceInput,
-  ): Promise<GenerateEinvoiceResult> {
-    // Stub: synthesize a fake IRN/ack so the internal flow (status tracking, UI) is real end-to-end.
-    const irn = `STUB-IRN-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    const ackNo = `STUB-ACK-${Date.now()}`;
-    return { ok: true, irn, ackNo, ackDate: new Date() };
+class NoGspService implements GspService {
+  async validateCredentials(): Promise<GspValidationResult> {
+    return { ok: false, error: GSP_NOT_CONNECTED_MESSAGE };
+  }
+  async generateEinvoice(): Promise<GenerateEinvoiceResult> {
+    return { ok: false, error: GSP_NOT_CONNECTED_MESSAGE };
   }
 }
 
-let gspService: GspService = new StubGspService();
+let gspService: GspService = new NoGspService();
 
 export function getGspService(): GspService {
   return gspService;
 }
 
-// Test-only override hook.
-export function setGspService(service: GspService) {
-  gspService = service;
+/** False while no real GSP client is plugged in. */
+export const isGspAvailable = () => !(gspService instanceof NoGspService);
+
+export function setGspService(service: GspService | null) {
+  gspService = service ?? new NoGspService();
 }

@@ -57,7 +57,7 @@ export default function EInvoicingPage() {
   const [dateTo, setDateTo] = useState("");
   const [records, setRecords] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
-  const [gspStatus, setGspStatus] = useState<{ status: string; username?: string } | null>(null);
+  const [gspStatus, setGspStatus] = useState<{ status: string; username?: string; gspProvider?: string | null } | null>(null);
   const [wizardOpen, setWizardOpen] = useState(false);
   const [generatingId, setGeneratingId] = useState<string | null>(null);
   const [page, setPage] = useState(1);
@@ -141,10 +141,11 @@ export default function EInvoicingPage() {
           <p className="text-2xl font-medium tracking-[-0.04em] text-foreground">Coming Soon</p>
         </div>
       </div>
-      <h2 className="text-[30px] font-medium tracking-[-0.05em] text-foreground mb-3">Generate E-Invoice in less than 10 seconds</h2>
-      <p className="text-sm text-emerald-500 max-w-md mb-6">
-        Connect using your <span className="font-semibold">NIC credentials</span> and start creating E-Invoices from{" "}
-        <span className="font-semibold">Sales</span> section in one click.
+      <h2 className="text-[30px] font-medium tracking-[-0.05em] text-foreground mb-3">No e-invoices yet</h2>
+      <p className="text-sm text-muted-foreground max-w-md mb-6">
+        {gspStatus?.gspProvider
+          ? "Connect with your GSP login, then create e-invoices from the Sales section."
+          : "No GSP is set up for this company yet, so e-invoices can't be generated here. Use the e-invoice portal until one is connected."}
       </p>
       <Link href="/sales/invoices">
         <Button className="none-xl h-11 px-6 text-primary bg-tertiary border-secondary border-1 transition-all hover:bg-muted font-mono text-[12px] uppercase tracking-wider rounded-none cursor-pointer">
@@ -342,6 +343,7 @@ export default function EInvoicingPage() {
 
       <EInvoiceConnectWizard
         open={wizardOpen}
+        gspProvider={gspStatus?.gspProvider ?? null}
         onOpenChange={setWizardOpen}
         onConnected={() => {
           fetchGspStatus();

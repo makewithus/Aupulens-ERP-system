@@ -2,6 +2,7 @@ import QRCode from "qrcode";
 import { computeInvoiceTotals, computeHsnSummary, numberToWords, type InvoiceLineInput } from "@/lib/sales/invoiceMath";
 import { buildUpiUri, cleanText } from "./helpers";
 import type { TemplateRenderContext, TemplateSettings } from "./types";
+import { hasRegisteredEwayBill, hasRegisteredIrn } from "@/lib/einvoice/irn";
 
 const DEFAULT_SETTINGS: TemplateSettings = {
   showImages: false,
@@ -127,8 +128,9 @@ export async function buildTemplateContext(input: BuildContextInput): Promise<Te
       reference: cleanText(invoice.reference) || undefined,
       type: cleanText(invoice.type) || "Regular",
       placeOfSupply: cleanText(invoice.placeOfSupply) || undefined,
-      eWaybill: invoice.eWaybill,
-      eInvoice: invoice.eInvoice,
+      // The form's tick boxes only ask for these; the printed label needs a number from the portal.
+      eWaybill: hasRegisteredEwayBill(invoice.einvoice),
+      eInvoice: hasRegisteredIrn(invoice.einvoice),
       notes: cleanText(invoice.notes) || undefined,
       terms: cleanText(invoice.terms) || undefined,
       status: invoice.status,

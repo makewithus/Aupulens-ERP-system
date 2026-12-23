@@ -10,11 +10,10 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Check, Eye, EyeOff } from "lucide-react";
 import { cachedFetch } from "@/lib/api/cachedFetch";
 
-// TODO: confirm the final GSP provider name with the business/legal team.
-const GSP_PROVIDER = "Aupulens GSP";
-
 interface EInvoiceConnectWizardProps {
   open: boolean;
+  /** The GSP set up for this company, or null when there is none. */
+  gspProvider: string | null;
   onOpenChange: (open: boolean) => void;
   onConnected: () => void;
 }
@@ -48,7 +47,7 @@ function StepIndicator({ step }: { step: 1 | 2 | 3 }) {
   );
 }
 
-export function EInvoiceConnectWizard({ open, onOpenChange, onConnected }: EInvoiceConnectWizardProps) {
+export function EInvoiceConnectWizard({ open, gspProvider, onOpenChange, onConnected }: EInvoiceConnectWizardProps) {
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -77,7 +76,7 @@ export function EInvoiceConnectWizard({ open, onOpenChange, onConnected }: EInvo
       const res = await cachedFetch("/api/sales/e-invoices/gsp/connect", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ provider: GSP_PROVIDER, username, password }),
+        body: JSON.stringify({ username, password }),
       });
       const data = await res.json();
       if (!res.ok || !data.success) {
@@ -99,9 +98,22 @@ export function EInvoiceConnectWizard({ open, onOpenChange, onConnected }: EInvo
           <h2 className="text-lg font-semibold mb-1">Connecting to EInvoice Portal</h2>
           <p className="text-xs text-muted-foreground mb-4">E-Invoice GSP Login</p>
 
-          <StepIndicator step={step} />
+          {!gspProvider && (
+            <div className="space-y-4">
+              <p className="text-sm">No GSP is set up for this company.</p>
+              <p className="text-sm text-muted-foreground">
+                E-invoices can&apos;t be generated here until a GST Suvidha Provider is connected. Until then, generate the IRN on the
+                e-invoice portal.
+              </p>
+              <Button variant="outline" className="rounded-none border-border/40 font-mono text-[11px] uppercase tracking-wider" onClick={handleClose}>
+                Close
+              </Button>
+            </div>
+          )}
 
-          {step === 1 && (
+          {gspProvider && <StepIndicator step={step} />}
+
+          {gspProvider && step === 1 && (
             <div className="space-y-5">
               <div className="flex items-center justify-between gap-4">
                 <p className="text-sm text-muted-foreground max-w-xs">
@@ -142,7 +154,7 @@ export function EInvoiceConnectWizard({ open, onOpenChange, onConnected }: EInvo
                 <ol className="list-decimal list-inside text-sm space-y-2 text-muted-foreground">
                   <li>Click the Add/New Button</li>
                   <li>
-                    Select <span className="font-medium">{GSP_PROVIDER}</span> in the GSP Name dropdown and click on
+                    Select <span className="font-medium">{gspProvider}</span> in the GSP Name dropdown and click on
                     Submit.
                   </li>
                   <li>Create your 3 letter Suffix ID and a password</li>
@@ -166,7 +178,7 @@ export function EInvoiceConnectWizard({ open, onOpenChange, onConnected }: EInvo
             </div>
           )}
 
-          {step === 2 && (
+          {gspProvider && step === 2 && (
             <div className="space-y-4">
               <div className="bg-primary/10 text-primary text-sm px-4 py-2 rounded-none">
                 Enter GSP Username and Password from the EInvoice Portal
@@ -176,12 +188,12 @@ export function EInvoiceConnectWizard({ open, onOpenChange, onConnected }: EInvo
                 <Label>
                   Provider <span className="text-red-500">*</span>
                 </Label>
-                <Select value={GSP_PROVIDER} disabled>
+                <Select value={gspProvider} disabled>
                   <SelectTrigger>
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value={GSP_PROVIDER}>{GSP_PROVIDER}</SelectItem>
+                    <SelectItem value={gspProvider}>{gspProvider}</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
@@ -233,7 +245,7 @@ export function EInvoiceConnectWizard({ open, onOpenChange, onConnected }: EInvo
             </div>
           )}
 
-          {step === 3 && (
+          {gspProvider && step === 3 && (
             <div className="flex flex-col items-center text-center py-8 space-y-4">
               <div className="h-16 w-16 rounded-full bg-emerald-500/10 flex items-center justify-center">
                 <Check className="w-8 h-8 text-emerald-500" />

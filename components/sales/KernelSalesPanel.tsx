@@ -156,7 +156,10 @@ export function KernelSalesPanel({
       });
       const json = await res.json();
       if (!res.ok || !json.success) throw new Error(json.error || "Invoice issue failed");
-      toast.success(`Issued invoice ${json.invoice?.number ?? ""}${json.einvoice?.irn?.irn ? " + IRN" : ""}`);
+      const irn = json.einvoice;
+      const irnNote = irn?.test ? " with a test IRN (not registered)" : irn?.irn?.irn ? " + IRN" : "";
+      toast.success(`Issued invoice ${json.invoice?.number ?? ""}${irnNote}`);
+      if (irn?.error) toast.warning(`No IRN was generated. ${irn.error}`);
       await loadData();
       onMutated?.();
     } catch (err: any) {

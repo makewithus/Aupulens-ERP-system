@@ -17,6 +17,7 @@ import {
   generateEwayBill,
   generateIrn,
   lookupGstinCached,
+  registerGspAdapter,
   setGspAdapterOverride,
   type GspAdapter,
 } from "@/lib/country-packs/gsp";
@@ -143,6 +144,28 @@ describe.skipIf(!runDb)("GSP Adapter & 24h GSTIN Cache (PLT-02)", () => {
 
     const logs = await GspCallLog.find({ tenantId: TENANT }).lean();
     expect(logs.map((l) => l.operation).sort()).toEqual(["cancelIrn", "generateEwayBill", "generateIrn"]);
+  });
+
+  it("COR-24: refuses without a set-up GSP, keeps sandbox answers apart from live ones, and needs an IRN in the answer", async () => {
+    const payload = { docId: "inv-cor24", invoiceNumber: "INV/24", invoiceDate: "2026-12-11", sellerGstin: VALID_GSTIN, totalAmountMinor: 100, taxAmountMinor: 0 };
+    const refused = { code: "GSP_NOT_CONNECTED", status: 422 };
+    await expect(generateIrn(TENANT, payload)).rejects.toMatchObject(refused);
+    const config = (over: object) => GspConfig.findOneAndUpdate({ tenantId: TENANT }, { $set: { tenantId: TENANT, enabled: true, ...over } }, { upsert: true });
+    for (const over of [{ provider: "not-built", mode: "live" }, { provider: "sandbox", mode: "live" }, { provider: "sandbox", mode: "sandbox", enabled: false }]) {
+      await config(over);
+      await expect(generateIrn(TENANT, payload)).rejects.toMatchObject(refused);
+    }
+    expect(await GspCallLog.countDocuments({ tenantId: TENANT })).toBe(0);
+
+    await config({ provider: "sandbox", mode: "sandbox" });
+    expect((await generateIrn(TENANT, payload)).test).toBe(true);
+    let irn = "";
+    registerGspAdapter(Object.assign(Object.create(sandboxGspAdapter), { id: "acme", generateIrn: async () => ({ irn, ackNo: "1", ackDate: "2026-12-11" }) }));
+    await config({ provider: "acme", mode: "live" });
+    await expect(generateIrn(TENANT, payload)).rejects.toThrow(/no IRN/);
+    irn = "b".repeat(64);
+    expect(await generateIrn(TENANT, payload)).toMatchObject({ test: false, replayed: false, result: { irn } });
+    expect(await generateIrn(TENANT, payload)).toMatchObject({ test: false, replayed: true });
   });
 
   it("exposes GET /api/v2/masters/gstin/[gstin] with 422 checksum rejection and 24h cached hits", async () => {

@@ -62,7 +62,8 @@ export interface ISalesInvoice extends Document {
   agreedBeforeSupply?: boolean;
   originalInvoiceId?: mongoose.Types.ObjectId;
   einvoice?: {
-    status?: "pending" | "generated" | "cancelled" | "failed";
+    /** "test": numbers from a sandbox GSP, never registered with the portal. */
+    status?: "pending" | "generated" | "cancelled" | "failed" | "test";
     irn?: string;
     ackNo?: string;
     ackDate?: string;
@@ -155,7 +156,7 @@ const SalesInvoiceSchema = new Schema<ISalesInvoice>(
     agreedBeforeSupply: { type: Boolean, default: false },
     originalInvoiceId: { type: Schema.Types.ObjectId, ref: "SalesInvoice" },
     einvoice: {
-      status: { type: String, enum: ["pending", "generated", "cancelled", "failed"] },
+      status: { type: String, enum: ["pending", "generated", "cancelled", "failed", "test"] },
       irn: String,
       ackNo: String,
       ackDate: String,

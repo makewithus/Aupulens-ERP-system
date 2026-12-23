@@ -32,6 +32,16 @@ export class GspValidationError extends Error {
   }
 }
 
+/** COR-24: no GSP that can register this document. Nothing is generated, stored or replayed. */
+export class GspNotConnectedError extends Error {
+  readonly status = 422;
+  readonly code = "GSP_NOT_CONNECTED";
+  constructor() {
+    super("E-invoicing is not connected to a GST Suvidha Provider (GSP) for this company, so no IRN or e-way bill can be generated.");
+    this.name = "GspNotConnectedError";
+  }
+}
+
 const ADAPTERS = new Map<string, GspAdapter>([["sandbox", sandboxGspAdapter]]);
 
 export function registerGspAdapter(adapter: GspAdapter): void {
@@ -64,6 +74,18 @@ export async function resolveGspRuntime(tenantId: string): Promise<{ adapter: Gs
         : undefined,
     },
   };
+}
+
+/**
+ * The adapter for IRNs and e-way bills. The sandbox makes its numbers up, so it runs only for a company set to it on
+ * purpose (`gsp_config` provider "sandbox", mode "sandbox"); there is no silent fallback to it.
+ */
+async function resolveDocumentGsp(tenantId: string): Promise<{ adapter: GspAdapter; ctx: GspAdapterContext }> {
+  if (!testOverrideAdapter) {
+    const cfg = await GspConfig.findOne({ tenantId, enabled: { $ne: false } }).select("provider mode").lean();
+    if (!cfg || !ADAPTERS.has(cfg.provider) || (cfg.provider === "sandbox" && cfg.mode !== "sandbox")) throw new GspNotConnectedError();
+  }
+  return resolveGspRuntime(tenantId);
 }
 
 export async function lookupGstinCached(
@@ -157,20 +179,23 @@ async function runIdempotentGspCall<TReq extends { docId: string }, TRes extends
   payload: TReq,
   fn: (adapter: GspAdapter, ctx: GspAdapterContext) => Promise<TRes>,
   overrideAdapter?: GspAdapter,
-): Promise<{ replayed: boolean; result: TRes }> {
-  const idempotencyKey = payload.docId;
-  const existing = await GspCallLog.findOne({ tenantId, operation, idempotencyKey }).lean();
-  if (existing && existing.status === "success") {
-    return { replayed: true, result: existing.responseBody as TRes };
-  }
-
+): Promise<{ replayed: boolean; test: boolean; result: TRes }> {
   const runtime = overrideAdapter
     ? { adapter: overrideAdapter, ctx: { tenantId, provider: overrideAdapter.id, mode: "sandbox" as const } }
-    : await resolveGspRuntime(tenantId);
+    : await resolveDocumentGsp(tenantId);
+  const test = runtime.ctx.mode !== "live";
+  // A provider's test answers are kept apart from its live ones; another provider's answer is never replayed.
+  const idempotencyKey = test && runtime.ctx.provider !== "sandbox" ? `test:${payload.docId}` : payload.docId;
+  const existing = await GspCallLog.findOne({ tenantId, operation, idempotencyKey, provider: runtime.ctx.provider }).lean();
+  if (existing && existing.status === "success") {
+    return { replayed: true, test, result: existing.responseBody as TRes };
+  }
 
   const startedAt = Date.now();
   try {
     const result = await fn(runtime.adapter, runtime.ctx);
+    if (operation === "generateIrn" && !(result as { irn?: string }).irn) throw new Error("The GSP returned no IRN.");
+    if (operation === "generateEwayBill" && !(result as { ewbNo?: string }).ewbNo) throw new Error("The GSP returned no e-way bill number.");
     await GspCallLog.findOneAndUpdate(
       { tenantId, operation, idempotencyKey },
       {
@@ -184,7 +209,7 @@ async function runIdempotentGspCall<TReq extends { docId: string }, TRes extends
       },
       { upsert: true },
     );
-    return { replayed: false, result };
+    return { replayed: false, test, result };
   } catch (err: any) {
     await GspCallLog.findOneAndUpdate(
       { tenantId, operation, idempotencyKey },

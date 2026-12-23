@@ -35,6 +35,7 @@ import ValuationLayer from "@/models/inventory/ValuationLayer";
 import Warehouse from "@/models/inventory/Warehouse";
 import Customer from "@/models/sales/Customer";
 import GspCallLog from "@/models/sales/GspCallLog";
+import GspConfig from "@/models/sales/GspConfig";
 import SaleOrder from "@/models/sales/SaleOrder";
 import SalesQuotation from "@/models/sales/SalesQuotation";
 import { SalesInvoice } from "@/models/sales/SalesInvoice";
@@ -45,7 +46,7 @@ import { ensureChartOfAccounts } from "@/lib/accounting/coa-seeder";
 import { checkExtendedInvariants, checkLedgerInvariants } from "@/lib/accounting/invariants";
 import { ensureDefaultPostingRules } from "@/lib/accounting/seedPostingRules";
 import { createDocument, transition } from "@/lib/kernel";
-import { cancelSalesEinvoice, invoiceDeliveredSaleOrder } from "@/lib/sales/salesEngine";
+import { cancelSalesEinvoice, generateSalesEinvoice, invoiceDeliveredSaleOrder } from "@/lib/sales/salesEngine";
 
 function makeReq(url: string, opts?: { method?: string; body?: unknown; headers?: Record<string, string> }) {
   return new NextRequest(url, {
@@ -134,6 +135,8 @@ describe.skipIf(!run)("Stage 7 Wave 1 SAL-01..04: Sales Core, Credit+ATP, Delive
       },
     } as any);
 
+    // COR-24: the sandbox runs only for a company set to it on purpose.
+    await GspConfig.create({ tenantId, provider: "sandbox", mode: "sandbox" });
     await ensureChartOfAccounts(tenantId, USER_ID);
     await ensureDefaultPostingRules();
 
@@ -348,6 +351,7 @@ describe.skipIf(!run)("Stage 7 Wave 1 SAL-01..04: Sales Core, Credit+ATP, Delive
     expect(invBody.invoice.lineItems[0].salesOrderLineId).toBe(String(orderAfterDelivery.orderLines[0]._id));
     expect(invBody.invoice.deliveryMoveIds.length).toBeGreaterThan(0);
     expect(invBody.einvoice?.irn?.irn).toBeTruthy();
+    expect(invBody.einvoice).toMatchObject({ test: true, invoice: { eInvoice: false, einvoice: { status: "test" } } });
 
     const orderAfterInv: any = await SaleOrder.findById(orderId).lean();
     expect(orderAfterInv.status).toBe("invoiced");
@@ -479,6 +483,13 @@ describe.skipIf(!run)("Stage 7 Wave 1 SAL-01..04: Sales Core, Credit+ATP, Delive
       { label: "SGST", amount: 9000 },
     ]);
 
+    // COR-24: no GSP, no company GSTIN fallback, no made-up pincodes: refused, and the invoice stays as it was.
+    await GspConfig.updateOne({ tenantId: T }, { $set: { enabled: false } });
+    await expect(generateSalesEinvoice(T, String(intraInv.invoice._id))).rejects.toMatchObject({ code: "GSP_NOT_CONNECTED", status: 422 });
+    await GspConfig.updateOne({ tenantId: T }, { $set: { enabled: true } });
+    await expect(generateSalesEinvoice(T, String(intraInv.invoice._id), { generateEway: true })).rejects.toMatchObject({ code: "EWAY_DETAILS_MISSING" });
+    expect((await SalesInvoice.findById(intraInv.invoice._id).lean<any>()).einvoice?.irn).toBeUndefined();
+
     // 3. SAL-04 GSP IRN + E-Way Bill idempotency + 24h cancellation window check
     const einvRoute = await import("@/app/api/v2/sales/einvoice/[invoiceId]/route");
     const invId = String(intraInv.invoice._id);
@@ -493,7 +504,7 @@ describe.skipIf(!run)("Stage 7 Wave 1 SAL-01..04: Sales Core, Credit+ATP, Delive
     ).json();
     const e2 = await (
       await einvRoute.POST(
-        makeReq(`http://localhost/api/v2/sales/einvoice/${invId}`, { method: "POST", body: { generateEway: true } }),
+        makeReq(`http://localhost/api/v2/sales/einvoice/${invId}`, { method: "POST", body: { generateEway: true, fromPincode: "560001", toPincode: "560002", distanceKm: 25 } }),
         { params: Promise.resolve({ invoiceId: invId }) },
       )
     ).json();

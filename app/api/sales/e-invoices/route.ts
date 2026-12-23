@@ -2,9 +2,15 @@ import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import connectDB from "@/lib/db";
 import EInvoice from "@/models/sales/EInvoice";
-import { CURRENCY_ADJUSTMENT_FILTER } from "@/lib/constants/statuses";
+import { STUB_IRN, isStubIrn } from "@/lib/einvoice/irn";
+import { CURRENCY_ADJUSTMENT_FILTER, EINVOICE_STATUS } from "@/lib/constants/statuses";
 import "@/models/sales/SalesInvoice"; // side-effect import: registers "SalesInvoice" for .populate("invoiceId") below
 import "@/models/sales/Customer"; // side-effect import: registers "Customer" for the nested populate below
+
+/** An old made-up IRN was never registered: the row reads as failed, whatever was stored. */
+const asRegistered = (r: any) => (isStubIrn(r.irn)
+  ? { ...r, status: EINVOICE_STATUS.FAILED, irn: undefined, ackNo: undefined, ackDate: undefined, errorMessage: "This IRN was a placeholder and was never registered with the e-invoice portal." }
+  : r);
 
 function dateRangeForFilter(range: string | null): { $gte?: Date; $lte?: Date } | undefined {
   if (!range || range === CURRENCY_ADJUSTMENT_FILTER.ALL) return undefined;
@@ -50,7 +56,8 @@ export async function GET(request: NextRequest) {
 
     const status = searchParams.get("status");
     if (status && status !== "all") {
-      query.status = status;
+      if (status === EINVOICE_STATUS.FAILED) query.$or = [{ status }, { irn: STUB_IRN }];
+      else Object.assign(query, { status, irn: { $not: STUB_IRN } });
     }
 
     // An explicit custom dateFrom/dateTo takes precedence over the preset
@@ -89,7 +96,7 @@ export async function GET(request: NextRequest) {
     // filter on directly through a populate — so when searching, pull the full status/range
     // match set and paginate the filtered result in memory instead of paginating pre-filter.
     if (search) {
-      const all = await baseQuery;
+      const all = (await baseQuery).map(asRegistered);
       const filtered = all.filter((r: any) => {
         const invoiceNumber: string = r.invoiceId?.number || "";
         const customerName: string =
@@ -114,7 +121,7 @@ export async function GET(request: NextRequest) {
 
     return NextResponse.json({
       success: true,
-      data: records,
+      data: records.map(asRegistered),
       total,
       page,
       totalPages: Math.ceil(total / limit),

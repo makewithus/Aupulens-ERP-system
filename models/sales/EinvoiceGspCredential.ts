@@ -5,10 +5,6 @@ import {
   type GspConnectionStatus,
 } from "@/lib/constants/statuses";
 
-// Our configured GSP provider name (shown pre-selected in the connect wizard).
-// TODO: replace with the real GSP provider name once finalized with the business/legal team.
-export const DEFAULT_GSP_PROVIDER = "Aupulens GSP";
-
 export interface IEinvoiceGspCredential extends Document {
   tenantId: string;
   provider: string;
@@ -25,7 +21,7 @@ export interface IEinvoiceGspCredential extends Document {
 const EinvoiceGspCredentialSchema: Schema<IEinvoiceGspCredential> = new Schema(
   {
     tenantId: { type: String, required: true },
-    provider: { type: String, required: true, default: DEFAULT_GSP_PROVIDER, trim: true },
+    provider: { type: String, required: true, trim: true },
     username: { type: String, required: true, trim: true },
     encryptedPassword: { type: String, required: true },
     status: {

@@ -32,6 +32,7 @@ import {
   cancelIrn,
   generateEwayBill,
   generateIrn,
+  GspNotConnectedError,
   type CancelEwayBillPayload,
   type CancelIrnPayload,
   type GenerateEwayBillPayload,
@@ -1296,7 +1297,6 @@ export async function invoiceDeliveredSaleOrder(input: {
               tcs: 0,
               gstBreakup,
             },
-            eInvoice: true,
             status: SALES_INVOICE_STATUS.SAVED,
             createdBy: mongoose.isValidObjectId(actor.id) ? new mongoose.Types.ObjectId(actor.id) : undefined,
           },
@@ -1424,6 +1424,12 @@ export async function invoiceDeliveredSaleOrder(input: {
   }
 
   return { ...result, ...(einvoiceResult ? { einvoice: einvoiceResult } : {}) };
+}
+
+/** A GSP refusal as the routes' error, so the user sees why instead of a 500. */
+function gspFailure(err: unknown): never {
+  if (err instanceof GspNotConnectedError) throw new SalesEngineError(err.code, err.message, err.status);
+  throw new SalesEngineError("GSP_ERROR", err instanceof Error ? err.message : "The GSP did not answer.", 502);
 }
 
 /**
@@ -1555,7 +1561,7 @@ export async function generateSalesEinvoice(
     transportMode?: "road" | "rail" | "air" | "ship";
     vehicleNumber?: string;
   } = {},
-): Promise<{ replayed: boolean; invoice: any; irn: any; eway?: any }> {
+): Promise<{ replayed: boolean; test: boolean; invoice: any; irn: any; eway?: any }> {
   if (!mongoose.isValidObjectId(invoiceId)) {
     throw new SalesEngineError("VALIDATION_ERROR", "Invalid invoice id.", 400);
   }
@@ -1569,7 +1575,13 @@ export async function generateSalesEinvoice(
 
   const org = await Organization.findOne({ subdomain: tenantId }).lean<any>();
   const party = await resolveSalesParty(tenantId, invoice.partyId ?? invoice.customerId, { requireCustomerRole: false });
-  const sellerGstin = invoice.companyGstin || org?.settings?.gstin || "29AAACA0001A1Z5";
+  const sellerGstin = invoice.companyGstin || org?.settings?.gstin;
+  if (!sellerGstin) {
+    throw new SalesEngineError("SELLER_GSTIN_MISSING", "Add your company's GSTIN in settings before generating an IRN.", 422);
+  }
+  if (opts.generateEway && !(opts.fromPincode && opts.toPincode && Number(opts.distanceKm) > 0)) {
+    throw new SalesEngineError("EWAY_DETAILS_MISSING", "An e-way bill needs the dispatch and delivery pincodes and the distance in km.", 422);
+  }
   const buyerGstin = invoice.customerGstin || party.gstin;
   const totalTax = Array.isArray(invoice.taxes?.gstBreakup)
     ? invoice.taxes.gstBreakup.reduce((s: number, g: any) => s + Number(g.amount || 0), 0)
@@ -1585,27 +1597,30 @@ export async function generateSalesEinvoice(
     taxAmountMinor: toMinor(totalTax),
   };
 
-  const irnRes = await generateIrn(tenantId, irnPayload);
+  const irnRes = await generateIrn(tenantId, irnPayload).catch(gspFailure);
   let ewayRes: any = null;
   if (opts.generateEway) {
     const ewbPayload: GenerateEwayBillPayload = {
       docId: String(invoice._id),
       irn: irnRes.result.irn,
       invoiceNumber: invoice.number,
-      fromPincode: opts.fromPincode || "560001",
-      toPincode: opts.toPincode || "411001",
-      distanceKm: Math.max(1, Number(opts.distanceKm ?? 50)),
+      fromPincode: opts.fromPincode!,
+      toPincode: opts.toPincode!,
+      distanceKm: Math.max(1, Number(opts.distanceKm)),
       transportMode: opts.transportMode ?? "road",
       ...(opts.vehicleNumber ? { vehicleNumber: opts.vehicleNumber } : {}),
     };
-    ewayRes = await generateEwayBill(tenantId, ewbPayload);
+    ewayRes = await generateEwayBill(tenantId, ewbPayload).catch(gspFailure);
   }
 
-  invoice.eInvoice = true;
-  if (ewayRes) invoice.eWaybill = true;
+  // Sandbox numbers are kept as a test result; the invoice is not marked as e-invoiced.
+  if (!irnRes.test) {
+    invoice.eInvoice = true;
+    if (ewayRes) invoice.eWaybill = true;
+  }
   invoice.einvoice = {
     ...(invoice.einvoice ?? {}),
-    status: "generated",
+    status: irnRes.test ? "test" : "generated",
     irn: irnRes.result.irn,
     ackNo: irnRes.result.ackNo,
     ackDate: irnRes.result.ackDate,
@@ -1622,6 +1637,7 @@ export async function generateSalesEinvoice(
 
   return {
     replayed: irnRes.replayed,
+    test: irnRes.test,
     invoice: invoice.toObject(),
     irn: irnRes.result,
     ...(ewayRes ? { eway: ewayRes.result } : {}),
@@ -1655,7 +1671,7 @@ export async function cancelSalesEinvoice(
       reasonCode: opts.reasonCode ?? "1",
       remarks: opts.remarks,
     };
-    cancelEwayOut = (await cancelEwayBill(tenantId, ewbCancel)).result;
+    cancelEwayOut = (await cancelEwayBill(tenantId, ewbCancel).catch(gspFailure)).result;
   }
 
   if (!opts.cancelEwayOnly) {
@@ -1673,7 +1689,7 @@ export async function cancelSalesEinvoice(
       reasonCode: opts.reasonCode ?? "1",
       remarks: opts.remarks,
     };
-    cancelIrnOut = (await cancelIrn(tenantId, irnCancel)).result;
+    cancelIrnOut = (await cancelIrn(tenantId, irnCancel).catch(gspFailure)).result;
     invoice.einvoice.status = "cancelled";
     invoice.einvoice.cancelDate = cancelIrnOut.cancelDate;
   }
