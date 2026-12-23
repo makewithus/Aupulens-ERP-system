@@ -4,6 +4,7 @@ import { auth } from "@/auth";
 import connectDB from "@/lib/db";
 import SaleOrder from "@/models/sales/SaleOrder";
 import SalesQuotation from "@/models/sales/SalesQuotation";
+import { inr } from "@/lib/accounting/fxRate";
 import { SalesInvoice } from "@/models/sales/SalesInvoice";
 import { DOCUMENT_STATUS, SALES_INVOICE_STATUS } from "@/lib/constants/statuses";
 import { issuedInvoiceFilter } from "@/lib/sales/invoiceEligibility";
@@ -61,7 +62,7 @@ export async function GET(req: NextRequest) {
         ...REAL_ORDER_MATCH,
       }).lean(),
       SalesQuotation.find({ tenantId, createdAt: { $gte: from } }).select("status createdAt").lean(),
-      (SalesInvoice as any).find({ tenantId, invoiceDate: { $gte: from }, ...issuedInvoiceFilter() }).select("totalAmount invoiceDate createdAt").lean(),
+      (SalesInvoice as any).find({ tenantId, invoiceDate: { $gte: from }, ...issuedInvoiceFilter() }).select("totalAmount invoiceDate createdAt currencyId exchangeRate").lean(),
     ]);
 
     if (type === "product_performance") {
@@ -132,7 +133,7 @@ export async function GET(req: NextRequest) {
       const dateVal = inv.invoiceDate || inv.createdAt;
       if (!dateVal) return;
       const key = new Date(dateVal).toISOString().slice(0, 10);
-      if (byDate[key]) byDate[key].revenue += inv.totalAmount || 0;
+      if (byDate[key]) byDate[key].revenue += inr(inv, inv.totalAmount);
     });
 
     quotations.forEach((q: any) => {

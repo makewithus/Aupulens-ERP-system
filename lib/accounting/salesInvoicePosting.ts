@@ -6,6 +6,7 @@ import { validateJournalLinesForPosting } from "@/lib/accounting/journal-validat
 import { VOUCHER_TYPE, TRANSACTION_LOCK_MODULE } from "@/lib/constants/statuses";
 import { assertTransactionNotLocked } from "@/lib/accounting/transactionLock";
 import { findRoleAccount, getRoleAccounts, type AccountRoleId } from "@/lib/accounting/accountRoles";
+import { documentFxRate } from "@/lib/accounting/fxRate";
 import { enqueueModuleEvent, toMinor } from "@/lib/events/outbox";
 
 const POSTING_EPSILON = 0.005;
@@ -23,6 +24,7 @@ export interface SalesInvoiceSnapshot {
   sgst?: number;
   igst?: number;
   roundOffAmount?: number;
+  exchangeRate?: number;
 }
 
 const ZERO_SNAPSHOT: SalesInvoiceSnapshot = { taxableAmount: 0, totalTax: 0, tcsAmount: 0, tdsAmount: 0 };
@@ -76,10 +78,16 @@ export async function postSalesInvoiceJournal({
 }): Promise<mongoose.Types.ObjectId | null> {
   const previous: SalesInvoiceSnapshot = invoice.postedSnapshot || ZERO_SNAPSHOT;
 
+  const currRate = documentFxRate(invoice);
+  const prevRate = previous.exchangeRate ?? 1; // snapshots without a rate were booked in rupees
+  // Each side is rounded to paise first, so a reversal takes out exactly what was posted.
+  const deltaInr = (nowAmt: number, prevAmt: number) => roundCurrency(roundCurrency(nowAmt * currRate) - roundCurrency(prevAmt * prevRate));
+  const posted = currRate === 1 ? current : { ...current, exchangeRate: currRate };
+
   if (idempotencyKey) {
     const existing = await JournalEntry.findOne({ tenantId, "header.name": idempotencyKey }).session(tx?.session ?? null);
     if (existing) {
-      invoice.postedSnapshot = current;
+      invoice.postedSnapshot = posted;
       invoice.journalEntryIds = [existing._id as mongoose.Types.ObjectId];
       return existing._id as mongoose.Types.ObjectId;
     }
@@ -96,12 +104,17 @@ export async function postSalesInvoiceJournal({
     };
   };
   const nowTax = taxParts(current), oldTax = taxParts(previous);
-  const taxDeltas = (Object.keys(nowTax) as GstOutputRole[]).map((role) => ({ role, amount: roundCurrency(nowTax[role] - oldTax[role]) }));
-  const dRound = roundCurrency((current.roundOffAmount || 0) - (previous.roundOffAmount || 0));
-  const dTaxable = roundCurrency(current.taxableAmount - previous.taxableAmount);
-  const dTax = roundCurrency(current.totalTax - previous.totalTax);
-  const dTcs = roundCurrency(current.tcsAmount - previous.tcsAmount);
-  const dTds = roundCurrency(current.tdsAmount - previous.tdsAmount);
+  const taxDeltas = (Object.keys(nowTax) as GstOutputRole[]).map((role) => ({ role, amount: deltaInr(nowTax[role], oldTax[role]) }));
+  const dTaxable = deltaInr(current.taxableAmount, previous.taxableAmount);
+  const dTax = roundCurrency(taxDeltas.reduce((sum, d) => sum + d.amount, 0));
+  const dTcs = deltaInr(current.tcsAmount, previous.tcsAmount);
+  const dTds = deltaInr(current.tdsAmount, previous.tdsAmount);
+  // COR-18: receivables hold the invoice total converted once (what ageing and receipts read); the paise the converted
+  // parts differ from it go to rounding. In rupees there is nothing to convert, so this is the round-off alone.
+  const total = (s: SalesInvoiceSnapshot) => roundCurrency(s.taxableAmount + s.totalTax + s.tcsAmount - s.tdsAmount + (s.roundOffAmount || 0));
+  const dRound = currRate === 1 && prevRate === 1
+    ? deltaInr(current.roundOffAmount || 0, previous.roundOffAmount || 0)
+    : roundCurrency(deltaInr(total(current), total(previous)) - dTaxable - dTax - dTcs + dTds);
 
   if (
     Math.abs(dTaxable) < POSTING_EPSILON &&
@@ -188,7 +201,7 @@ export async function postSalesInvoiceJournal({
     documentId: invoice._id, documentNumber: invoice.number, status: invoice.status, journalEntryId: journalEntry._id, amountMinor: toMinor(arDelta),
   }, tx?.session);
 
-  invoice.postedSnapshot = current;
+  invoice.postedSnapshot = posted;
   invoice.journalEntryIds = [...(invoice.journalEntryIds || []), journalEntry._id as mongoose.Types.ObjectId];
 
   return journalEntry._id as mongoose.Types.ObjectId;

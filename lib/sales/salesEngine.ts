@@ -12,6 +12,8 @@ import PlatformApprovalPolicy, { PlatformApprovalRequest } from "@/models/platfo
 import Customer from "@/models/sales/Customer";
 import SaleOrder from "@/models/sales/SaleOrder";
 import SalesQuotation from "@/models/sales/SalesQuotation";
+import { businessDate } from "@/lib/accounting/reportDate";
+import { inrMinor, invoiceDue } from "@/lib/accounting/fxRate";
 import { SalesInvoice } from "@/models/sales/SalesInvoice";
 import ItemMaster from "@/models/shared/ItemMaster";
 import Party from "@/models/shared/Party";
@@ -205,7 +207,7 @@ export async function checkCustomerCredit(
       status: { $in: [SALES_INVOICE_STATUS.SAVED, SALES_INVOICE_STATUS.PARTIALLY_PAID, SALES_INVOICE_STATUS.OVERDUE] },
       $or: [{ partyId: { $in: idCandidates } }, { customerId: { $in: idCandidates } }],
     })
-      .select("totalAmount payments dueDate markedFullyPaid")
+      .select("totalAmount payments dueDate markedFullyPaid currencyId exchangeRate")
       .session(session ?? null)
       .lean<any[]>(),
     Invoice.find({
@@ -216,7 +218,7 @@ export async function checkCustomerCredit(
       partnerId: { $in: idCandidates },
       amountResidual: { $gt: 0 },
     })
-      .select("amountResidual dueDate")
+      .select("amountResidual dueDate currencyId exchangeRate")
       .session(session ?? null)
       .lean<any[]>(),
     SaleOrder.find({
@@ -236,10 +238,7 @@ export async function checkCustomerCredit(
   let overdueMinor = 0;
   for (const inv of salesInvoices) {
     if (inv.markedFullyPaid) continue;
-    const paidMinor = Array.isArray(inv.payments)
-      ? inv.payments.reduce((s: number, p: any) => s + toMinor(Number(p.amount || 0)), 0)
-      : 0;
-    const residual = Math.max(0, toMinor(Number(inv.totalAmount || 0)) - paidMinor);
+    const residual = Math.max(0, inrMinor(inv, invoiceDue(inv)));
     if (residual <= 0) continue;
     openArMinor += residual;
     if (inv.dueDate && new Date(inv.dueDate).getTime() < now.getTime()) {
@@ -247,7 +246,7 @@ export async function checkCustomerCredit(
     }
   }
   for (const fi of finInvoices) {
-    const residual = Math.max(0, toMinor(Number(fi.amountResidual || 0)));
+    const residual = Math.max(0, inrMinor(fi, fi.amountResidual));
     if (residual <= 0) continue;
     openArMinor += residual;
     if (fi.dueDate && new Date(fi.dueDate).getTime() < now.getTime()) {
@@ -1590,11 +1589,11 @@ export async function generateSalesEinvoice(
   const irnPayload: GenerateIrnPayload = {
     docId: String(invoice._id),
     invoiceNumber: invoice.number,
-    invoiceDate: new Date(invoice.invoiceDate).toISOString().slice(0, 10),
+    invoiceDate: businessDate(invoice.invoiceDate),
     sellerGstin,
     ...(buyerGstin ? { buyerGstin } : {}),
-    totalAmountMinor: toMinor(Number(invoice.totalAmount || 0)),
-    taxAmountMinor: toMinor(totalTax),
+    totalAmountMinor: inrMinor(invoice, invoice.totalAmount),
+    taxAmountMinor: inrMinor(invoice, totalTax),
   };
 
   const irnRes = await generateIrn(tenantId, irnPayload).catch(gspFailure);

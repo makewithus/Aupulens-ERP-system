@@ -9,6 +9,7 @@ import mongoose from "mongoose";
 import Connection from "@/models/shared/Connection";
 import { SalesInvoice } from "@/models/sales/SalesInvoice";
 import { resolveCredentials } from "@/lib/integrations/connectionService";
+import { normalizeCurrency } from "@/lib/accounting/fxRate";
 import { getPack } from "@/lib/country-packs/loader";
 import { getConnectConnector } from "./connectors";
 import { OutboundRefError } from "./sdk";
@@ -19,10 +20,11 @@ export { INVOICE_REF_KEY, OutboundRefError, invoiceRefNotes, assertInvoiceRef } 
 export async function createInvoicePaymentLink(tenantId: string, connectionId: string, invoiceId: string, opts: { attempt?: number } = {}) {
   const [conn, invoice] = await Promise.all([
     Connection.findOne({ _id: connectionId, tenantId }),
-    mongoose.isValidObjectId(invoiceId) ? SalesInvoice.findOne({ _id: invoiceId, tenantId }, "number totalAmount payments status").lean<{ _id: unknown; number: string; totalAmount: number; payments?: Array<{ amount: number }>; status: string }>() : null,
+    mongoose.isValidObjectId(invoiceId) ? SalesInvoice.findOne({ _id: invoiceId, tenantId }, "number totalAmount payments status currencyId").lean<{ _id: unknown; number: string; totalAmount: number; payments?: Array<{ amount: number }>; status: string; currencyId?: string }>() : null,
   ]);
   if (!conn) throw new OutboundRefError("Connection not found.");
   if (!invoice) throw new OutboundRefError("Invoice not found.");
+  if (normalizeCurrency(invoice.currencyId) !== "INR") throw new OutboundRefError(`Invoice ${invoice.number} is in ${invoice.currencyId}; payment links are for rupee invoices only.`);
   const connector = getConnectConnector(conn.connectorId);
   if (!connector?.act || !connector.manifest.capabilities.includes("payment_links.write")) throw new OutboundRefError(`${conn.connectorId} cannot create payment links.`);
   const paidMinor = (invoice.payments ?? []).reduce((s, p) => s + Math.round(Number(p.amount || 0) * 100), 0);

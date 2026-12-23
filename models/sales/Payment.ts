@@ -24,6 +24,9 @@ export interface IPaymentPostedSnapshot {
   unusedAmount: number;
   bankCharges: number;
   tdsAmount: number;
+  exchangeRate?: number;
+  allocatedInr?: number;
+  fxGainInr?: number;
 }
 
 export interface IPayment extends Document {
@@ -31,6 +34,8 @@ export interface IPayment extends Document {
   customerId: mongoose.Types.ObjectId;
   paymentNumber: string;
   paymentDate: Date;
+  currencyId?: string;
+  exchangeRate?: number;
   amountReceived: number;
   bankCharges: number;
   mode: string;
@@ -59,6 +64,8 @@ const PaymentSchema = new Schema<IPayment>(
     customerId: { type: Schema.Types.ObjectId, ref: "Customer", required: true },
     paymentNumber: { type: String, required: true },
     paymentDate: { type: Date, default: Date.now },
+    currencyId: { type: String, default: "INR", trim: true, uppercase: true },
+    exchangeRate: { type: Number },
     amountReceived: { type: Number, required: true, min: 0 },
     bankCharges: { type: Number, default: 0, min: 0 },
     mode: { type: String, default: "Cash" },
@@ -86,6 +93,9 @@ const PaymentSchema = new Schema<IPayment>(
           unusedAmount: { type: Number, required: true },
           bankCharges: { type: Number, required: true },
           tdsAmount: { type: Number, required: true },
+          exchangeRate: { type: Number },
+          allocatedInr: { type: Number },
+          fxGainInr: { type: Number },
         },
         { _id: false },
       ),

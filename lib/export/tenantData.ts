@@ -3,7 +3,7 @@
  * open AR/AP documents, parties, items, stock positions, fixed assets and posted journal lines. All money is integer
  * paise; all reads are scoped by tenantId. Server only.
  */
-import { inrMinor } from "@/lib/accounting/fxRate";
+import { inrMinor, invoiceDue } from "@/lib/accounting/fxRate";
 import Account from "@/models/finance/Account";
 import Asset from "@/models/finance/Asset";
 import Invoice from "@/models/finance/Invoice";
@@ -78,11 +78,11 @@ export async function openItems(tenantId: string): Promise<OpenItemRow[]> {
   const rows: OpenItemRow[] = [];
   for (const i of sales) {
     const x = i as unknown as Record<string, any>;
-    const totalMinor = toMinor(x.totalAmount);
-    const residualMinor = totalMinor - ((x.payments ?? []) as Array<{ amount?: number }>).reduce((t, p) => t + toMinor(p.amount), 0);
+    const totalMinor = inrMinor(x, x.totalAmount);
+    const residualMinor = inrMinor(x, invoiceDue(x));
     if (residualMinor <= 0) continue;
     const key = sid(x.customerId);
-    rows.push({ kind: "invoice", partyKey: key, partyName: nameOf.get(`customer:${key}`) ?? key, number: sid(x.number), date: day(x.invoiceDate), dueDate: day(x.dueDate), totalMinor, taxMinor: Math.max(totalMinor - toMinor(x.taxableAmount ?? x.totalAmount), 0), residualMinor });
+    rows.push({ kind: "invoice", partyKey: key, partyName: nameOf.get(`customer:${key}`) ?? key, number: sid(x.number), date: day(x.invoiceDate), dueDate: day(x.dueDate), totalMinor, taxMinor: Math.max(totalMinor - inrMinor(x, x.taxableAmount ?? x.totalAmount), 0), residualMinor });
   }
   for (const i of legacy) {
     const x = i as unknown as Record<string, any>;

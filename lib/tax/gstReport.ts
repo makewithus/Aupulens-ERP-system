@@ -1,3 +1,5 @@
+import { bookedRate } from "@/lib/accounting/fxRate";
+
 export interface GstReportLine {
   hsn: string;
   gstRate: number;
@@ -16,6 +18,7 @@ export function buildGstReport(invoices: any[]): GstReportLine[] {
   for (const invoice of invoices) {
     if (invoice?.status === "draft" || invoice?.status === "cancelled") continue;
     const sign = invoice?.isCreditNote ? -1 : 1; // COR-17: a credit note reduces the sales and GST it reverses
+    const rate = bookedRate(invoice); // COR-18: GST returns are reported in INR
     for (const line of invoice.lineItems || []) {
       const hsn = String(line.hsn || "").trim() || "-";
       const gstRate = Number(line.taxRate) || 0;
@@ -34,9 +37,9 @@ export function buildGstReport(invoices: any[]): GstReportLine[] {
         missingHsnCount: 0,
         lineCount: 0,
       };
-      row.taxableValue += sign * taxableValue;
-      row.taxAmount += sign * taxAmount;
-      row.total += sign * total;
+      row.taxableValue += sign * taxableValue * rate;
+      row.taxAmount += sign * taxAmount * rate;
+      row.total += sign * total * rate;
       row.missingHsnCount += hsn === "-" ? 1 : 0;
       row.lineCount += 1;
       rows.set(key, row);

@@ -327,6 +327,13 @@ export interface CustomerPaymentSnapshot {
   unusedAmount: number;
   bankCharges: number;
   tdsAmount: number;
+  // COR-18, foreign receipts only (see `receiptFx` in lib/sales/paymentAllocation.ts):
+  /** Rate the bank used; rupee amounts and snapshots from before COR-18 have none (1). */
+  exchangeRate?: number;
+  /** Rupees the allocations relieve from receivables, at each invoice's booked rate. */
+  allocatedInr?: number;
+  /** Realised exchange gain (loss < 0) in rupees. */
+  fxGainInr?: number;
 }
 
 const ZERO_PAYMENT_SNAPSHOT: CustomerPaymentSnapshot = {
@@ -425,16 +432,32 @@ export async function postCustomerPaymentJournal({
 }): Promise<mongoose.Types.ObjectId | null> {
   const previous: CustomerPaymentSnapshot = payment.postedSnapshot || ZERO_PAYMENT_SNAPSHOT;
 
-  const dAlloc = roundCurrency(current.allocatedTotal - previous.allocatedTotal);
-  const dUnused = roundCurrency(current.unusedAmount - previous.unusedAmount);
-  const dCharges = roundCurrency(current.bankCharges - previous.bankCharges);
-  const dTds = roundCurrency(current.tdsAmount - previous.tdsAmount);
+  // Every part is rounded to paise before the difference is taken, so a void reverses exactly what was posted.
+  const inRupees = (s: CustomerPaymentSnapshot) => {
+    const rate = s.exchangeRate ?? 1;
+    const fx = s.fxGainInr ?? 0;
+    return {
+      alloc: roundCurrency(s.allocatedInr ?? s.allocatedTotal * rate),
+      unused: roundCurrency(s.unusedAmount * rate),
+      charges: roundCurrency(s.bankCharges * rate),
+      tds: roundCurrency(s.tdsAmount * rate),
+      gain: Math.max(fx, 0),
+      loss: Math.min(fx, 0),
+      units: s.allocatedTotal + s.unusedAmount - s.bankCharges - s.tdsAmount,
+    };
+  };
+  const now = inRupees(current), before = inRupees(previous);
+  const change = (key: keyof typeof now) => roundCurrency(now[key] - before[key]);
+  const dAlloc = change("alloc"), dUnused = change("unused"), dCharges = change("charges"), dTds = change("tds");
+  const dGain = change("gain"), dLoss = change("loss");
 
   if (
     Math.abs(dAlloc) < POSTING_EPSILON &&
     Math.abs(dUnused) < POSTING_EPSILON &&
     Math.abs(dCharges) < POSTING_EPSILON &&
-    Math.abs(dTds) < POSTING_EPSILON
+    Math.abs(dTds) < POSTING_EPSILON &&
+    Math.abs(dGain) < POSTING_EPSILON &&
+    Math.abs(dLoss) < POSTING_EPSILON
   ) {
     return null; // idempotent no-op — nothing changed since the last post
   }
@@ -443,7 +466,7 @@ export async function postCustomerPaymentJournal({
   // the new payment or skips saving on a posting error. Edits and voids also check the original date in their route.
   await assertTransactionNotLocked(tenantId, "sales", payment.paymentDate || new Date());
 
-  const bankDr = roundCurrency(dAlloc + dUnused - dCharges - dTds);
+  const bankDr = roundCurrency(dAlloc + dUnused + dGain + dLoss - dCharges - dTds);
   const needsBankCharges = Math.abs(dCharges) >= POSTING_EPSILON;
   const needsTds = Math.abs(dTds) >= POSTING_EPSILON;
   const needsAdvances = Math.abs(dUnused) >= POSTING_EPSILON;
@@ -459,11 +482,13 @@ export async function postCustomerPaymentJournal({
     // REC-01a: receipts credit the same AR account sales invoices debit (both use the ar_control role).
     () => getRoleAccount(tenantId, "ar_control", { session }),
     () => (needsAdvances ? getRoleAccount(tenantId, "customer_advance", { session }) : null),
+    () => (Math.abs(dGain) >= POSTING_EPSILON ? fxResultAccount(tenantId, true, session) : null),
+    () => (Math.abs(dLoss) >= POSTING_EPSILON ? fxResultAccount(tenantId, false, session) : null),
   ] as const;
   // MA-1 (C-40 rule): while a transaction is open, run nothing concurrently.
-  const [customer, depositAccount, bankChargesAccount, tdsAccount, receivableAccount, advancesAccount] = tx
-    ? ([await lookups[0](), await lookups[1](), await lookups[2](), await lookups[3](), await lookups[4](), await lookups[5]()] as const)
-    : await Promise.all([lookups[0](), lookups[1](), lookups[2](), lookups[3](), lookups[4](), lookups[5]()]);
+  const [customer, depositAccount, bankChargesAccount, tdsAccount, receivableAccount, advancesAccount, gainAccount, lossAccount] = tx
+    ? ([await lookups[0](), await lookups[1](), await lookups[2](), await lookups[3](), await lookups[4](), await lookups[5](), await lookups[6](), await lookups[7]()] as const)
+    : await Promise.all([lookups[0](), lookups[1](), lookups[2](), lookups[3](), lookups[4](), lookups[5](), lookups[6](), lookups[7]()]);
 
   const customerName = (customer as any)?.header?.displayName || (customer as any)?.header?.name || "Customer";
   const narration = `Payment ${payment.paymentNumber} from ${customerName}${
@@ -471,10 +496,11 @@ export async function postCustomerPaymentJournal({
   }`;
 
   const lines: any[] = [];
-  const pushLine = (accountId: any, amount: number, label: string) => {
+  const pushLine = (accountId: any, amount: number, label: string, foreign = {}) => {
     if (Math.abs(amount) < POSTING_EPSILON) return;
     lines.push({
       accountId,
+      ...foreign,
       partnerId: payment.customerId,
       label,
       debit: amount > 0 ? roundCurrency(amount) : 0,
@@ -484,11 +510,15 @@ export async function postCustomerPaymentJournal({
     });
   };
 
-  pushLine(depositAccount._id, bankDr, narration);
+  // COR-18: the bank line keeps the foreign amount, so a revaluation knows what the account holds.
+  const currency = normalizeCurrency(payment.currencyId);
+  pushLine(depositAccount._id, bankDr, narration, currency === "INR" ? {} : { currencyId: currency, amountCurrency: change("units") });
   if (bankChargesAccount) pushLine(bankChargesAccount._id, dCharges, `Bank charges — ${narration}`);
   if (tdsAccount) pushLine(tdsAccount._id, dTds, `TDS deducted — ${narration}`);
   pushLine(receivableAccount._id, -dAlloc, narration);
   if (advancesAccount) pushLine(advancesAccount._id, -dUnused, `Customer advance — ${narration}`);
+  if (gainAccount) pushLine(gainAccount._id, -dGain, `Realised exchange gain — ${narration}`);
+  if (lossAccount) pushLine(lossAccount._id, -dLoss, `Realised exchange loss — ${narration}`);
 
   const validationError = validateJournalLinesForPosting(lines);
   if (validationError) {

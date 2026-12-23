@@ -49,6 +49,8 @@ export interface ISalesInvoice extends Document {
   invoiceDate: Date;
   dueDate: Date;
   sourceQuoteId?: mongoose.Types.ObjectId;
+  currencyId?: string;
+  exchangeRate?: number;
   reference?: string;
   placeOfSupply?: string;
   companyGstin?: string;
@@ -124,6 +126,7 @@ export interface ISalesInvoice extends Document {
     sgst?: number;
     igst?: number;
     roundOffAmount?: number;
+    exchangeRate?: number;
   };
 
   createdAt: Date;
@@ -143,6 +146,8 @@ const SalesInvoiceSchema = new Schema<ISalesInvoice>(
     invoiceDate: { type: Date, default: Date.now },
     dueDate: { type: Date, default: Date.now },
     sourceQuoteId: { type: Schema.Types.ObjectId, ref: "SalesQuotation" },
+    currencyId: { type: String, default: "INR", trim: true, uppercase: true },
+    exchangeRate: { type: Number },
     reference: { type: String },
     placeOfSupply: { type: String },
     companyGstin: { type: String },
@@ -261,7 +266,7 @@ const SalesInvoiceSchema = new Schema<ISalesInvoice>(
           totalTax: { type: Number, required: true },
           tcsAmount: { type: Number, required: true },
           tdsAmount: { type: Number, required: true },
-          cgst: Number, sgst: Number, igst: Number, roundOffAmount: Number,
+          cgst: Number, sgst: Number, igst: Number, roundOffAmount: Number, exchangeRate: Number,
         },
         { _id: false },
       ),

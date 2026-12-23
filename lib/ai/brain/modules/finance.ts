@@ -334,7 +334,7 @@ export const finance: BrainModule = {
         const money = (n: number) => Math.round(n * 100) / 100;
         const owed = (overdueAt?: Date) => SalesInvoice.aggregate([
           { $match: { tenantId, ...unpaidInvoiceFilter(overdueAt) } },
-          { $group: { _id: null, total: { $sum: invoiceOutstandingExpression }, count: { $sum: 1 } } },
+          { $group: { _id: null, total: { $sum: { $divide: [inrMinorExpr(invoiceOutstandingExpression), 100] } }, count: { $sum: 1 } } },
         ]).option({ maxTimeMS: 5000 });
         const live = { state: { $nin: [DOCUMENT_STATUS.DRAFT, DOCUMENT_STATUS.CANCELLED, DOCUMENT_STATUS.REJECTED] } };
         const open = (moveType: string) => Invoice.aggregate([

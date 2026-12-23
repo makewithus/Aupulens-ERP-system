@@ -9,6 +9,7 @@ import connectDB from "@/lib/db";
 import { auth } from "@/auth";
 import { SalesInvoice } from "@/models/sales/SalesInvoice";
 import Organization from "@/models/admin/Organization";
+import { PaymentValidationError, normalizeCurrency, resolveFxRate } from "@/lib/accounting/fxRate";
 import "@/models/sales/Customer"; // side-effect import: registers "Customer" for .populate("customerId") below
 import "@/models/finance/BankAccount"; // side-effect import: registers "BankAccount" for .populate("bankAccountId") below
 import { computeInvoiceTotals } from "@/lib/sales/invoiceMath";
@@ -70,6 +71,9 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
     for (const key of ["tenantId", "createdBy", "postedSnapshot", "journalEntryIds", "sourceQuoteId", "_id"]) delete body[key];
     delete body.tenantId;
     delete body.number; // Immutable once assigned
+    // COR-17: the ledger sign and the invoice it reverses are fixed at creation.
+    delete body.isCreditNote;
+    delete body.originalInvoiceId;
     // MA-1: stored payment rows are server-owned (the form used to send them back without their `paymentId`, which
     // detached real Payments). New payments arrive only as `newPayments`.
     const parsedPayments = parseNewPayments(body.newPayments);
@@ -127,6 +131,20 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
 
     const org = await Organization.findOne({ subdomain: tenantId }).lean();
     const sellerState = (org as any)?.settings?.state;
+
+    // COR-18: re-validate FX rate when currency or rate changes (or when switching away from INR).
+    if ("currencyId" in body || "currency" in body || "exchangeRate" in body) {
+      const nextCurrency = normalizeCurrency(body.currencyId ?? body.currency ?? existing.currencyId);
+      const currencyChanged = nextCurrency !== normalizeCurrency(existing.currencyId);
+      try {
+        const fx = await resolveFxRate(tenantId, nextCurrency, body.exchangeRate ?? (currencyChanged ? undefined : existing.exchangeRate));
+        body.currencyId = fx.currencyId;
+        body.exchangeRate = fx.exchangeRate;
+      } catch (err) {
+        if (err instanceof PaymentValidationError) return NextResponse.json({ success: false, message: err.message }, { status: err.status });
+        throw err;
+      }
+    }
 
     const financialIssues = merged.lineItems?.length ? validateQuoteInput({ ...merged, lineItems: merged.lineItems }) : [];
     if (financialIssues.length) return NextResponse.json({ success: false, message: financialIssues.join(" "), code: "BUSINESS_RULE" }, { status: 400 });
@@ -201,6 +219,13 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
           if (!doc) throw new FinancialTransactionError("Invoice not found", 404);
           const refused = rollbackRefusal(doc.toObject());
           if (refused) throw new FinancialTransactionError(refused, 409);
+
+          // COR-18: receipts and credit notes were booked at the stored rate; a new one would leave them unmatched.
+          if ("exchangeRate" in update && (update.currencyId !== normalizeCurrency(doc.currencyId) || update.exchangeRate !== (doc.exchangeRate ?? 1))) {
+            const linked = (doc.payments || []).length > 0 || Boolean(doc.originalInvoiceId) ||
+              Boolean(await (SalesInvoice as any).exists({ tenantId, originalInvoiceId: doc._id, status: { $ne: SALES_INVOICE_STATUS.CANCELLED } }).session(tx?.session ?? null));
+            if (linked) throw new FinancialTransactionError("The currency or exchange rate can't change: this invoice has payments or a linked credit note.", 409);
+          }
 
           const previousInvoiceDate = doc.invoiceDate; // the period this invoice was posted in, before any date edit (C-20)
           Object.assign(doc, update);

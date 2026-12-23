@@ -7,7 +7,7 @@
  * Drafts never count: a SalesInvoice posts once it leaves draft, an Invoice only in state `posted`.
  * Buckets are by days past the due date in IST business days.
  */
-import { inrMinorExpr } from "@/lib/accounting/fxRate";
+import { inrMinorExpr, invoiceDueExpr } from "@/lib/accounting/fxRate";
 import Invoice from "@/models/finance/Invoice";
 import { SalesInvoice } from "@/models/sales/SalesInvoice";
 import { BUSINESS_TIMEZONE, businessDate, businessDayRange } from "@/lib/accounting/reportDate";
@@ -17,7 +17,6 @@ import { AGEING_BUCKETS, ageingBucketOf, ageingDueWindow, daysPastDue, type Agei
 export type AgeingSide = "ar" | "ap";
 
 const dayOf = (date: unknown) => ({ $dateToString: { format: "%Y-%m-%d", date, timezone: BUSINESS_TIMEZONE } });
-const paise = (v: unknown) => ({ $round: [{ $multiply: [{ $ifNull: [v, 0] }, 100] }, 0] });
 
 const MOVES: Record<AgeingSide, string[]> = { ar: ["out_invoice", "out_refund"], ap: ["in_invoice", "in_refund"] };
 /** SalesInvoices with money still owed on them (posted, not cancelled, not paid). */
@@ -50,7 +49,7 @@ export async function ageOpenItems(tenantId: string, side: AgeingSide, today = t
     side === "ar"
       ? SalesInvoice.aggregate<Row>([
           { $match: { tenantId, ...OPEN_SALES_INVOICE, isHistoryOnly: { $ne: true } } },
-          { $project: { d: dayOf("$dueDate"), cn: { $eq: ["$isCreditNote", true] }, r: { $subtract: [paise("$totalAmount"), paise({ $sum: "$payments.amount" })] } } },
+          { $project: { d: dayOf("$dueDate"), cn: { $eq: ["$isCreditNote", true] }, r: inrMinorExpr(invoiceDueExpr) } },
           { $match: { r: { $gt: 0 } } },
           { $group: { _id: "$d", net: { $sum: { $multiply: ["$r", { $cond: ["$cn", -1, 1] }] } } } },
         ])

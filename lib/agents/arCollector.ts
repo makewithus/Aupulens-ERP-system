@@ -1,4 +1,5 @@
 import connectDB from "@/lib/db";
+import { inrMinor, invoiceDue } from "@/lib/accounting/fxRate";
 import { SalesInvoice } from "@/models/sales/SalesInvoice";
 import Customer from "@/models/sales/Customer";
 import AiDispute, { AI_DISPUTE_STATUS } from "@/models/ai/AiDispute";
@@ -130,11 +131,7 @@ export async function scanAndProposeCollections(
   for (const inv of invoices) {
     const invId = String(inv._id);
     const custId = String(inv.customerId);
-    const totalMinor = Math.round(Number(inv.totalAmount ?? 0) * 100);
-    const paidMinor = Math.round(
-      ((inv.payments as Array<{ amount?: number }>) ?? []).reduce((s, p) => s + Number(p.amount ?? 0), 0) * 100,
-    );
-    const unpaidMinor = totalMinor - paidMinor;
+    const unpaidMinor = inrMinor(inv, invoiceDue(inv));
     if (unpaidMinor <= 0) continue;
 
     const overdueDays = Math.floor((asOf.getTime() - new Date(inv.dueDate).getTime()) / (24 * 60 * 60_000));

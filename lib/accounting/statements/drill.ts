@@ -698,8 +698,8 @@ function sourceDefs(tenantId: string): SourceDef[] {
   return [
     {
       kind: "sales_invoice", model: SalesInvoice, origins: ["sales"], journalFields: ["journalEntryIds"],
-      select: "number invoiceDate status totalAmount customerId",
-      summarize: async (d) => ({ number: d.number, date: businessDate(d.invoiceDate), status: d.status, amountMinor: toMinor(d.totalAmount ?? 0), counterparty: await customer(tenantId, d.customerId), href: `/sales/invoices/${d._id}` }),
+      select: "number invoiceDate status totalAmount customerId currencyId exchangeRate",
+      summarize: async (d) => ({ number: d.number, date: businessDate(d.invoiceDate), status: d.status, amountMinor: inrMinor(d, d.totalAmount), counterparty: await customer(tenantId, d.customerId), href: `/sales/invoices/${d._id}` }),
     },
     {
       kind: "customer_payment", model: Payment, origins: ["sales", "purchase"], journalFields: ["journalEntryIds"],

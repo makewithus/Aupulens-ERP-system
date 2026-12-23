@@ -7,6 +7,7 @@ import Payment from "@/models/sales/Payment";
 import Account from "@/models/finance/Account";
 import { generatePaymentNumber } from "@/lib/sales/paymentNumbering";
 import { validateAllocations, validateAllocationAmounts, applyAllocationsToInvoices } from "@/lib/sales/paymentAllocation";
+import { normalizeCurrency } from "@/lib/accounting/fxRate";
 import { postCustomerPaymentJournal } from "@/lib/accounting/payments";
 import { reversePostedJournals } from "@/lib/accounting/posting";
 import { PAYMENT_STATUS, PAYMENT_TYPE, SALES_INVOICE_STATUS } from "@/lib/constants/statuses";
@@ -162,6 +163,8 @@ export async function POST(request: Request) {
               if (!current || current.status === SALES_INVOICE_STATUS.DRAFT || current.status === SALES_INVOICE_STATUS.CANCELLED) {
                 throw new Error(`Invoice ${invoice.number} is ${current?.status ?? "missing"} and cannot receive a payment.`);
               }
+              // COR-18: the import file has no exchange rate, so foreign money goes through Payments.
+              if (normalizeCurrency(current.currencyId) !== "INR") throw new Error(`Invoice ${invoice.number} is in ${current.currencyId}. Record this payment in Payments, with its exchange rate.`);
               validateAllocationAmounts(allocations, [current]);
               const payment = tx ? (await Payment.create([fields], { session: txSession }))[0] : await Payment.create(fields);
               created = payment;

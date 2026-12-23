@@ -14,6 +14,7 @@ import { generateInvoiceNumber } from "@/lib/sales/invoiceNumbering";
 import { resolveInvoiceStatus } from "@/lib/sales/invoiceStatus";
 import { SALES_INVOICE_STATUS } from "@/lib/constants/statuses";
 import Organization from "@/models/admin/Organization";
+import { PaymentValidationError, normalizeCurrency, resolveFxRate } from "@/lib/accounting/fxRate";
 import { postSalesInvoiceJournal } from "@/lib/accounting/salesInvoicePosting";
 import { settleInvoiceShortfallWithSystemPayment } from "@/lib/sales/paymentAllocation";
 import { advanceSaleOrderOnInvoicePaid } from "@/lib/sales/q2cSync";
@@ -174,15 +175,21 @@ export async function POST(request: NextRequest) {
     const foreignRef = await rejectForeignRecords([[Customer, [body.customerId]], [BankAccount, [body.bankAccountId]], [Product, (body.lineItems ?? []).map((l: any) => l.itemId)], [SalesInvoice, [body.originalInvoiceId]]], tenantId);
     if (foreignRef) return foreignRef;
     const isCreditNote = body.isCreditNote === true;
+    let fxSource = { currencyId: body.currencyId || body.currency, exchangeRate: body.exchangeRate };
     body.isCreditNote = isCreditNote;
     if (isCreditNote) {
       if (newPayments.length || body.markedFullyPaid) {
         return NextResponse.json({ success: false, message: "Credit notes reduce Accounts Receivable directly and cannot include payments." }, { status: 400 });
       }
       if (body.originalInvoiceId) {
-        const orig = await SalesInvoice.findOne({ _id: body.originalInvoiceId, tenantId }).select("isCreditNote").lean();
+        const orig = await SalesInvoice.findOne({ _id: body.originalInvoiceId, tenantId }).select("isCreditNote currencyId exchangeRate").lean();
         if (!orig) return NextResponse.json({ success: false, message: "Original invoice not found." }, { status: 404 });
         if (orig.isCreditNote) return NextResponse.json({ success: false, message: "A credit note cannot reference another credit note." }, { status: 400 });
+        // COR-18: it reverses the invoice, so it carries the invoice's currency and booked rate.
+        if (fxSource.currencyId && normalizeCurrency(fxSource.currencyId) !== normalizeCurrency(orig.currencyId)) {
+          return NextResponse.json({ success: false, message: `The credit note must be in ${normalizeCurrency(orig.currencyId)}, like its invoice.` }, { status: 400 });
+        }
+        fxSource = { currencyId: orig.currencyId, exchangeRate: orig.exchangeRate };
       }
     } else {
       delete body.originalInvoiceId;
@@ -213,6 +220,17 @@ export async function POST(request: NextRequest) {
 
     const org = await Organization.findOne({ subdomain: tenantId }).lean();
     const sellerState = (org as any)?.settings?.state;
+
+    // COR-18: resolve currency and validate positive FX rate for non-INR sales invoices.
+    let fx: { currencyId: string; exchangeRate: number };
+    try {
+      fx = await resolveFxRate(tenantId, fxSource.currencyId, fxSource.exchangeRate);
+    } catch (err) {
+      if (err instanceof PaymentValidationError) return NextResponse.json({ success: false, message: err.message }, { status: err.status });
+      throw err;
+    }
+    body.currencyId = fx.currencyId;
+    body.exchangeRate = fx.exchangeRate;
 
     const financialIssues = body.lineItems?.length ? validateQuoteInput({ ...body, lineItems: body.lineItems }) : [];
     if (financialIssues.length) return NextResponse.json({ success: false, message: financialIssues.join(" "), code: "BUSINESS_RULE" }, { status: 400 });

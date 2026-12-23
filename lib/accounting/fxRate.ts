@@ -68,6 +68,13 @@ export const inrMinorExpr = (amount: unknown) => ({
   },
 });
 
+/** What a SalesInvoice still owes, in its own currency. Convert this, not total and receipts apart: receivables hold the rupee value of the balance. */
+export const invoiceDue = (inv: { totalAmount?: number; payments?: Array<{ amount?: number }> }) =>
+  Number((Number(inv.totalAmount || 0) - (inv.payments ?? []).reduce((sum, p) => sum + Number(p.amount || 0), 0)).toFixed(2));
+
+/** `invoiceDue` inside an aggregation over SalesInvoice. */
+export const invoiceDueExpr = { $round: [{ $subtract: ["$totalAmount", { $sum: "$payments.amount" }] }, 2] };
+
 /** The rate a payment is made at: the one given, else the document's own rate (no gain or loss). */
 export function paymentFxRate(doc: FxDoc, given: unknown): number {
   const documentRate = documentFxRate(doc);

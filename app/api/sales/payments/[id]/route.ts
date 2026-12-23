@@ -10,9 +10,11 @@ import {
   validateAllocations,
   validateAllocationAmounts,
   applyAllocationsToInvoices,
+  receiptFx,
   reverseAllocationsOnInvoices,
 } from "@/lib/sales/paymentAllocation";
 import { postCustomerPaymentJournal, type CustomerPaymentSnapshot } from "@/lib/accounting/payments";
+import { normalizeCurrency } from "@/lib/accounting/fxRate";
 import { PAYMENT_STATUS, SALES_INVOICE_STATUS, TRANSACTION_LOCK_MODULE } from "@/lib/constants/statuses";
 import { assertTransactionNotLocked, TransactionLockError } from "@/lib/accounting/transactionLock";
 import "@/models/sales/Customer";
@@ -156,14 +158,32 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
     }
     // C-46b: run once up front and again inside the transaction, against the invoices it then writes.
     const invoiceIds = allocations.map((a: any) => a.invoiceId);
-    const loadAndCheckInvoices = async (txSession: any = null): Promise<{ invoices: any[]; problem: string | null }> => {
-      if (!wantsPaid || !allocations.length) return { invoices: [], problem: null };
+    const loadAndCheckInvoices = async (txSession: any = null): Promise<{ invoices: any[]; problem: string | null; fx?: Awaited<ReturnType<typeof receiptFx>> }> => {
+      // COR-18: the stored rate stands unless a new one is given. A posted receipt can't change currency: its bank
+      // line holds units of the old one.
+      const stored = normalizeCurrency(payment.currencyId);
+      const checkFx = async (invoices: any[]) => {
+        const currency = normalizeCurrency(invoices[0]?.currencyId ?? body.currencyId ?? (invoices.length ? "INR" : stored));
+        if (payment.status === PAYMENT_STATUS.PAID && currency !== stored) throw new Error(`This payment was posted in ${stored}. Void it and record a new one in ${currency}.`);
+        return receiptFx({
+          tenantId, invoices, allocations, paymentId: payment._id,
+          currencyId: body.currencyId ?? (invoices.length ? undefined : stored),
+          exchangeRate: body.exchangeRate ?? (currency === stored ? payment.exchangeRate : undefined),
+        });
+      };
+      if (!wantsPaid || !allocations.length) {
+        try {
+          return { invoices: [], problem: null, fx: await checkFx([]) };
+        } catch (e: any) {
+          return { invoices: [], problem: e.message as string };
+        }
+      }
       // Same guard as the create route: a draft/cancelled invoice's status
       // never auto-derives from resolveInvoiceStatus, so allowing it here
       // would silently attach a "paid" payment with no visible effect.
       const invoices: any[] = await (SalesInvoice as any)
         .find({ _id: { $in: invoiceIds }, tenantId, customerId: body.customerId || payment.customerId }, null, { session: txSession })
-        .select("_id number status totalAmount payments taxes")
+        .select("_id number status totalAmount payments taxes currencyId exchangeRate")
         .lean();
       if (new Set(invoiceIds.map(String)).size !== invoiceIds.length || invoices.length !== invoiceIds.length) return { invoices, problem: "Select each invoice once and only for this customer." };
       if (tdsAmount > 0 && invoices.some((inv: any) => Number(inv.taxes?.tds) > 0)) return { invoices, problem: "TDS is already recorded on an allocated invoice." };
@@ -176,10 +196,10 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
       // allocation amounts against each invoice's true remaining balance.
       try {
         validateAllocationAmounts(allocations, invoices.map((inv: any) => ({ ...inv, payments: (inv.payments || []).filter((p: any) => String(p.paymentId) !== String(payment._id)) })) as any);
+        return { invoices, problem: null, fx: await checkFx(invoices) };
       } catch (e: any) {
         return { invoices, problem: e.message as string };
       }
-      return { invoices, problem: null };
     };
     const precheck = await loadAndCheckInvoices();
     if (precheck.problem) return NextResponse.json({ success: false, message: precheck.problem }, { status: 400 });
@@ -193,10 +213,12 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
     const journalEntryCountBefore = payment.journalEntryIds?.length || 0;
     try {
       return await savedPayment(async (fresh, tx) => {
-        const { invoices, problem } = tx ? await loadAndCheckInvoices(tx.session) : precheck;
-        if (problem) throw new FinancialTransactionError(problem, 400);
+        const { invoices, problem, fx } = tx ? await loadAndCheckInvoices(tx.session) : precheck;
+        if (problem || !fx) throw new FinancialTransactionError(problem ?? "The invoices could not be checked.", 400);
         if (fresh.status === PAYMENT_STATUS.PAID) await reverseAllocationsOnInvoices(tenantId, String(fresh._id), tx);
         fresh.customerId = body.customerId || fresh.customerId;
+        fresh.currencyId = fx.currencyId;
+        fresh.exchangeRate = fx.exchangeRate;
         fresh.amountReceived = amountReceived;
         fresh.bankCharges = bankCharges;
         fresh.mode = body.mode || fresh.mode;
@@ -218,7 +240,7 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
           payment: fresh,
           tenantId,
           createdBy: session.user.id,
-          current: wantsPaid ? { allocatedTotal, unusedAmount, bankCharges, tdsAmount } : ZERO_PAYMENT_SNAPSHOT,
+          current: wantsPaid ? { allocatedTotal, unusedAmount, bankCharges, tdsAmount, ...fx.snapshot } : ZERO_PAYMENT_SNAPSHOT,
           invoiceNumbers: invoices.map((inv) => inv.number),
           tx,
         });

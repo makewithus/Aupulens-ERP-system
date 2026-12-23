@@ -8,7 +8,7 @@ import connectDB from "@/lib/db";
 import Payment from "@/models/sales/Payment";
 import SalesView from "@/models/sales/SalesView";
 import { generatePaymentNumber } from "@/lib/sales/paymentNumbering";
-import { validateAllocations, validateAllocationAmounts, applyAllocationsToInvoices } from "@/lib/sales/paymentAllocation";
+import { validateAllocations, validateAllocationAmounts, applyAllocationsToInvoices, receiptFx } from "@/lib/sales/paymentAllocation";
 import { postCustomerPaymentJournal } from "@/lib/accounting/payments";
 import { reversePostedJournals } from "@/lib/accounting/posting";
 import { runFinancialTransaction, FinancialTransactionError } from "@/lib/accounting/financialTransaction";
@@ -154,10 +154,9 @@ export async function POST(request: NextRequest) {
     // C-46: run once up front and again inside the payment transaction, against the invoices it then writes.
     const invoiceIds = allocations.map((a) => a.invoiceId);
     const loadAndCheckInvoices = async (session: mongoose.ClientSession | null = null) => {
-      if (!allocations.length) return { invoices: [] as any[], problem: null };
-      const invoices: any[] = await (SalesInvoice as any)
+      const invoices: any[] = !allocations.length ? [] : await (SalesInvoice as any)
         .find({ _id: { $in: invoiceIds }, tenantId, customerId: body.customerId }, null, { session })
-        .select("_id number status totalAmount payments taxes")
+        .select("_id number status totalAmount payments taxes currencyId exchangeRate")
         .lean();
       if (new Set(invoiceIds).size !== invoiceIds.length || invoices.length !== invoiceIds.length) {
         return { invoices, problem: "Select each invoice once and only for this customer." };
@@ -171,10 +170,11 @@ export async function POST(request: NextRequest) {
       if (blocked) return { invoices, problem: `Invoice ${blocked.number} is ${blocked.status} and cannot receive a payment.` };
       try {
         validateAllocationAmounts(allocations, invoices);
+        // COR-18: one currency per payment, at the bank's rate; a foreign receipt without a usable rate is refused.
+        return { invoices, problem: null, fx: await receiptFx({ tenantId, invoices, allocations, currencyId: body.currencyId, exchangeRate: body.exchangeRate }) };
       } catch (e: any) {
         return { invoices, problem: e.message as string };
       }
-      return { invoices, problem: null };
     };
     const precheck = await loadAndCheckInvoices();
     if (precheck.problem) {
@@ -194,6 +194,8 @@ export async function POST(request: NextRequest) {
       customerId: body.customerId,
       paymentNumber,
       paymentDate: body.paymentDate ? new Date(body.paymentDate) : new Date(),
+      currencyId: precheck.fx!.currencyId,
+      exchangeRate: precheck.fx!.exchangeRate,
       amountReceived,
       bankCharges,
       mode: body.mode || "Cash",
@@ -230,15 +232,22 @@ export async function POST(request: NextRequest) {
     try {
       const payment = await runFinancialTransaction(async (tx) => {
         transactional = !!tx;
-        const { invoices, problem } = await loadAndCheckInvoices(tx?.session ?? null);
-        if (problem) throw new FinancialTransactionError(problem, 400);
-        const payment = tx ? (await Payment.create([fields], { session: tx.session }))[0] : await Payment.create(fields);
+        const { invoices, problem, fx } = await loadAndCheckInvoices(tx?.session ?? null);
+        if (problem || !fx) throw new FinancialTransactionError(problem ?? "The invoices could not be checked.", 400);
+        const doc = { ...fields, currencyId: fx.currencyId, exchangeRate: fx.exchangeRate };
+        const payment = tx ? (await Payment.create([doc], { session: tx.session }))[0] : await Payment.create(doc);
         created = payment;
         await postCustomerPaymentJournal({
           payment,
           tenantId,
           createdBy: session.user.id,
-          current: { allocatedTotal, unusedAmount, bankCharges, tdsAmount },
+          current: {
+            allocatedTotal,
+            unusedAmount,
+            bankCharges,
+            tdsAmount,
+            ...fx.snapshot,
+          },
           invoiceNumbers: invoices.map((inv) => inv.number),
           tx,
         });

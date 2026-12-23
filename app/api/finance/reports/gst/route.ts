@@ -30,7 +30,7 @@ export async function GET(request: NextRequest) {
       }
     }
 
-    const invoices = await SalesInvoice.find(query).select("lineItems invoiceDate number tenantId isCreditNote").lean();
+    const invoices = await SalesInvoice.find(query).select("lineItems invoiceDate number tenantId isCreditNote currencyId exchangeRate").lean();
     const rows = buildGstReport(invoices);
     return NextResponse.json({
       success: true,

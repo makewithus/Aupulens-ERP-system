@@ -9,10 +9,11 @@
  */
 import mongoose from "mongoose";
 import Account from "@/models/finance/Account";
-import AccountType from "@/models/finance/AccountType";
 import JournalEntry from "@/models/finance/JournalEntry";
 import Payment from "@/models/sales/Payment";
 import { FinancialTransactionError } from "@/lib/accounting/financialTransaction";
+import { bankCashFilter } from "@/lib/accounting/bankAccounts";
+import { normalizeCurrency } from "@/lib/accounting/fxRate";
 import type { PostingTx } from "@/lib/accounting/posting";
 import { recordInvoicePayment } from "@/lib/sales/paymentAllocation";
 
@@ -23,6 +24,8 @@ export interface NewSplitPayment {
   mode: string;
   notes?: string;
   depositToAccountId: string;
+  /** COR-18: the bank's rate for a foreign invoice; without it the invoice's own rate applies. */
+  exchangeRate?: unknown;
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -67,23 +70,22 @@ export function parseNewPayments(raw: unknown): { rows: NewSplitPayment[] } | { 
     const depositToAccountId = typeof item.depositToAccountId === "string" ? item.depositToAccountId : "";
     if (!mongoose.isValidObjectId(depositToAccountId)) return { error: "Each payment needs a Deposit To account." };
     const notes = typeof item.notes === "string" && item.notes.trim() ? item.notes.trim().slice(0, 500) : undefined;
-    rows.push({ clientRowId, amount: round2(amount), date, mode, notes, depositToAccountId });
+    rows.push({ clientRowId, amount: round2(amount), date, mode, notes, depositToAccountId, exchangeRate: item.exchangeRate });
   }
   return { rows };
 }
 
 /**
- * Every Deposit To account must be this workspace's bank or cash account (D-16.3): legacy `account_type: asset_cash`,
- * or an AccountType named Bank or Cash (the same rule as the `/api/accounting/accounts?type=bank` picker).
+ * Every Deposit To account must be this workspace's bank or cash account (D-16.3): the same rule as the
+ * `/api/accounting/accounts?type=bank` picker, so a new company's own bank account qualifies too.
  */
 export async function depositAccountError(tenantId: string, rows: NewSplitPayment[]): Promise<string | null> {
   const ids = [...new Set(rows.map((row) => row.depositToAccountId))];
   if (!ids.length) return null;
-  const bankCashTypes = await AccountType.find({ tenantId, name: { $in: ["Bank", "Cash"] } }, "_id").lean();
   const found = await Account.countDocuments({
     _id: { $in: ids },
     tenantId,
-    $or: [{ account_type: "asset_cash" }, { accountType: { $in: bankCashTypes.map((type: any) => type._id) } }],
+    ...(await bankCashFilter(tenantId)),
   });
   return found === ids.length ? null : "Deposit To must be one of this workspace's bank or cash accounts.";
 }
@@ -125,8 +127,10 @@ export async function applyNewSplitPayments(params: {
   const outstanding = round2(Number(invoice.totalAmount) - paidTotal(invoice.payments));
   const requested = round2(pending.reduce((sum, row) => sum + row.amount, 0));
   if (requested - outstanding > 0.005) {
+    const currency = normalizeCurrency(invoice.currencyId);
+    const symbol = currency === "INR" ? "₹" : `${currency} `;
     throw new FinancialTransactionError(
-      `This invoice has ₹${Math.max(0, outstanding).toFixed(2)} outstanding, but ₹${requested.toFixed(2)} of payments were added. Record an advance through Payments instead.`,
+      `This invoice has ${symbol}${Math.max(0, outstanding).toFixed(2)} outstanding, but ${symbol}${requested.toFixed(2)} of payments were added. Record an advance through Payments instead.`,
       400,
     );
   }
@@ -141,6 +145,7 @@ export async function applyNewSplitPayments(params: {
       paymentDate: row.date,
       mode: row.mode,
       depositToAccountId: row.depositToAccountId,
+      exchangeRate: row.exchangeRate,
       entryNotes: row.notes,
       journalName: receiptJournalName(row.clientRowId),
       tx,

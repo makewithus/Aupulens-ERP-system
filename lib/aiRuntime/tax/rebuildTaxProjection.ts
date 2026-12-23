@@ -1,5 +1,6 @@
 import connectDB from "@/lib/db";
 import Invoice from "@/models/finance/Invoice";
+import { inr } from "@/lib/accounting/fxRate";
 import { SalesInvoice } from "@/models/sales/SalesInvoice";
 import Expense from "@/models/finance/Expense";
 import Customer from "@/models/sales/Customer";
@@ -63,21 +64,21 @@ export async function rebuildTaxProjection(tenantId: string, period: string): Pr
 
   // Finance Invoice — both directions, whichever tax the inline math already computed.
   const financeInvoices = await Invoice.find({ tenantId, invoiceDate: { $gte: start, $lte: end }, state: { $ne: DOCUMENT_STATUS.CANCELLED } })
-    .select("_id moveType amountTax amountUntaxed invoiceDate partnerId")
+    .select("_id moveType amountTax amountUntaxed invoiceDate partnerId currencyId exchangeRate")
     .lean();
   const partnerIds = financeInvoices.map((i) => i.partnerId).filter(Boolean);
   const partners = await Customer.find({ _id: { $in: partnerIds } }).select("gstin").lean();
   const gstinByPartner = new Map(partners.map((p) => [String(p._id), (p as { gstin?: string }).gstin ?? null]));
 
   for (const inv of financeInvoices) {
-    const taxAmount = (inv as { amountTax?: number }).amountTax ?? 0;
+    const taxAmount = inr(inv, (inv as { amountTax?: number }).amountTax);
     if (Math.abs(taxAmount) < 0.005) continue; // no tax on this document — nothing to project
     rows.push({
       sourceRef: { model: "Invoice", id: String(inv._id) },
       direction: inv.moveType === "out_invoice" ? AI_TAX_DIRECTION.OUTPUT : AI_TAX_DIRECTION.INPUT,
       jurisdiction,
       counterpartyTaxRegistrationNumber: gstinByPartner.get(String(inv.partnerId)) ?? null,
-      taxableAmount: (inv as { amountUntaxed?: number }).amountUntaxed ?? 0,
+      taxableAmount: inr(inv, (inv as { amountUntaxed?: number }).amountUntaxed),
       taxAmount,
       documentDate: (inv as { invoiceDate?: Date }).invoiceDate ?? projectedAt,
       evidenceRefs: [{ kind: "record", ref: String(inv._id), label: "Invoice" }],
@@ -87,7 +88,7 @@ export async function rebuildTaxProjection(tenantId: string, period: string): Pr
   // SalesInvoice — output tax (GST breakup only; TDS/TCS are withholding, out of scope this batch).
   const salesInvoices = await (SalesInvoice as any)
     .find({ tenantId, invoiceDate: { $gte: start, $lte: end }, status: { $nin: ["draft", "cancelled"] } })
-    .select("_id taxableAmount taxes invoiceDate customerId")
+    .select("_id taxableAmount taxes invoiceDate customerId currencyId exchangeRate")
     .lean();
   const siCustomerIds = salesInvoices.map((i: any) => i.customerId).filter(Boolean);
   const siCustomers = await Customer.find({ _id: { $in: siCustomerIds } }).select("gstin").lean();
@@ -95,14 +96,14 @@ export async function rebuildTaxProjection(tenantId: string, period: string): Pr
 
   for (const inv of salesInvoices) {
     const gstBreakup = (inv.taxes?.gstBreakup ?? []) as { label: string; amount: number }[];
-    const taxAmount = gstBreakup.reduce((s, b) => s + (Number(b.amount) || 0), 0);
+    const taxAmount = inr(inv, gstBreakup.reduce((s, b) => s + (Number(b.amount) || 0), 0));
     if (Math.abs(taxAmount) < 0.005) continue;
     rows.push({
       sourceRef: { model: "SalesInvoice", id: String(inv._id) },
       direction: AI_TAX_DIRECTION.OUTPUT,
       jurisdiction,
       counterpartyTaxRegistrationNumber: gstinBySiCustomer.get(String(inv.customerId)) ?? null,
-      taxableAmount: inv.taxableAmount ?? 0,
+      taxableAmount: inr(inv, inv.taxableAmount),
       taxAmount,
       documentDate: inv.invoiceDate ?? projectedAt,
       evidenceRefs: [{ kind: "record", ref: String(inv._id), label: "SalesInvoice" }],

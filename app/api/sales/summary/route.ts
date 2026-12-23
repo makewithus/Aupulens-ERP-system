@@ -5,6 +5,7 @@ import { auth } from "@/auth";
 import connectDB from "@/lib/db";
 import SaleOrder from "@/models/sales/SaleOrder";
 import SalesQuotation from "@/models/sales/SalesQuotation";
+import { inrMinorExpr } from "@/lib/accounting/fxRate";
 import { SalesInvoice } from "@/models/sales/SalesInvoice";
 import DeliveryChallan from "@/models/sales/DeliveryChallan";
 import { DOCUMENT_STATUS, QUOTE_STATUS } from "@/lib/constants/statuses";
@@ -72,11 +73,11 @@ export async function GET() {
       SalesQuotation.countDocuments({ tenantId, createdAt: { $gte: prev30Days, $lt: last30Days } }),
       (SalesInvoice as any).aggregate([
         { $match: { tenantId, invoiceDate: { $gte: last30Days, $lte: now }, ...issuedInvoiceFilter() } },
-        { $group: { _id: null, total: { $sum: "$totalAmount" } } },
+        { $group: { _id: null, total: { $sum: { $divide: [inrMinorExpr("$totalAmount"), 100] } } } },
       ]),
       (SalesInvoice as any).aggregate([
         { $match: { tenantId, invoiceDate: { $gte: prev30Days, $lt: last30Days }, ...issuedInvoiceFilter() } },
-        { $group: { _id: null, total: { $sum: "$totalAmount" } } },
+        { $group: { _id: null, total: { $sum: { $divide: [inrMinorExpr("$totalAmount"), 100] } } } },
       ]),
       DeliveryChallan.countDocuments({ status: DOCUMENT_STATUS.DRAFT, tenantId }),
       (SalesQuotation as any).aggregate([

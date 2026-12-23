@@ -1,4 +1,4 @@
-import { inrMinorExpr } from "@/lib/accounting/fxRate";
+import { inrMinorExpr, invoiceDueExpr } from "@/lib/accounting/fxRate";
 import mongoose from "mongoose";
 import Party from "@/models/shared/Party";
 import PartyRole from "@/models/shared/PartyRole";
@@ -120,7 +120,7 @@ export const aupulens: BrainModule = {
           const [open, orders] = await Promise.all([
             SalesInvoice.aggregate<{ n: number; due: number }>([
               { $match: { tenantId, customerId: { $in: customerIds }, ...OPEN_SALES_INVOICE } },
-              { $project: { cn: { $eq: ["$isCreditNote", true] }, r: { $subtract: ["$totalAmount", { $sum: "$payments.amount" }] } } },
+              { $project: { cn: { $eq: ["$isCreditNote", true] }, r: { $divide: [inrMinorExpr(invoiceDueExpr), 100] } } },
               { $match: { r: { $gt: 0 } } },
               { $group: { _id: null, n: { $sum: { $cond: ["$cn", 0, 1] } }, due: { $sum: { $cond: ["$cn", { $multiply: ["$r", -1] }, "$r"] } } } },
             ]),

@@ -4,6 +4,7 @@ import { requireTenantId } from "@/lib/auth/requireTenantId";
 import { auth } from "@/auth";
 import connectDB from "@/lib/db";
 import Customer from "@/models/sales/Customer";
+import { inr, invoiceDue } from "@/lib/accounting/fxRate";
 import { SalesInvoice } from "@/models/sales/SalesInvoice";
 import { SALES_INVOICE_STATUS } from "@/lib/constants/statuses";
 import SalesView from "@/models/sales/SalesView";
@@ -129,15 +130,14 @@ export async function GET(request: Request) {
             status: { $in: [SALES_INVOICE_STATUS.SAVED, SALES_INVOICE_STATUS.PARTIALLY_PAID, SALES_INVOICE_STATUS.OVERDUE] },
             markedFullyPaid: { $ne: true },
           })
-          .select("customerId totalAmount payments isCreditNote")
+          .select("customerId totalAmount payments isCreditNote currencyId exchangeRate")
           .lean()
       : [];
 
     const receivablesByCust = new Map<string, number>();
     for (const inv of unpaidInvoices) {
       const cId = String(inv.customerId);
-      const paid = (inv.payments || []).reduce((acc: number, p: any) => acc + (Number(p.amount) || 0), 0);
-      const outstanding = Math.max(0, (Number(inv.totalAmount) || 0) - paid);
+      const outstanding = Math.max(0, inr(inv, invoiceDue(inv)));
       receivablesByCust.set(cId, (receivablesByCust.get(cId) || 0) + (inv.isCreditNote ? -outstanding : outstanding));
     }
 

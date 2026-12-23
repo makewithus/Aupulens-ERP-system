@@ -10,6 +10,7 @@ import JournalEntry from "@/models/finance/JournalEntry";
 import JournalLine from "@/models/finance/JournalLine";
 import SaleOrder from "@/models/sales/SaleOrder";
 import SalesQuotation from "@/models/sales/SalesQuotation";
+import { inrMinorExpr } from "@/lib/accounting/fxRate";
 import { SalesInvoice } from "@/models/sales/SalesInvoice";
 import Stock from "@/models/inventory/Stock";
 import StockMove from "@/models/inventory/StockMove";
@@ -140,7 +141,7 @@ export const OPERATIONAL: Partial<Record<MetricId, OpMetric>> = {
     reconcile: async ({ tenantId }, r) => {
       const [x] = await SalesInvoice.aggregate([
         { $match: { tenantId, ...ISSUED_INVOICE, invoiceDate: businessDayRange(r.from, r.to) } },
-        { $group: { _id: null, n: { $sum: paise("$taxableAmount") } } },
+        { $group: { _id: null, n: { $sum: inrMinorExpr("$taxableAmount") } } },
       ]);
       return { report: "sales_invoices", line: "taxableAmount", valueMinor: x?.n ?? 0 };
     },

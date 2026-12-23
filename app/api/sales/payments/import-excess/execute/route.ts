@@ -5,6 +5,7 @@ import Customer from "@/models/sales/Customer";
 import { SalesInvoice } from "@/models/sales/SalesInvoice";
 import Payment from "@/models/sales/Payment";
 import { applyAllocationsToInvoices, validateAllocationAmounts } from "@/lib/sales/paymentAllocation";
+import { normalizeCurrency } from "@/lib/accounting/fxRate";
 import { postCustomerPaymentJournal } from "@/lib/accounting/payments";
 import { runFinancialTransaction } from "@/lib/accounting/financialTransaction";
 import { SALES_INVOICE_STATUS } from "@/lib/constants/statuses";
@@ -141,6 +142,8 @@ export async function POST(request: Request) {
           if (!current || [SALES_INVOICE_STATUS.DRAFT, SALES_INVOICE_STATUS.PAID, SALES_INVOICE_STATUS.CANCELLED].includes(current.status)) {
             throw new Error(`Invoice "${invoiceNumber}" is ${current?.status ?? "missing"} — excess payments cannot be applied to it.`);
           }
+          // COR-18: the import file has no exchange rate, so foreign money goes through Payments.
+          if (normalizeCurrency(current.currencyId) !== "INR" || normalizeCurrency(source.currencyId) !== "INR") throw new Error(`Invoice "${invoiceNumber}" or payment "${source.paymentNumber}" is in a foreign currency. Edit the payment in Payments instead.`);
           validateAllocationAmounts([{ invoiceId: String(invoice._id), amount }], [current]);
 
           source.allocations.push({ invoiceId: invoice._id, amount });

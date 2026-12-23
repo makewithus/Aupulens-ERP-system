@@ -3,7 +3,8 @@ import { SalesInvoice } from "@/models/sales/SalesInvoice";
 import Payment from "@/models/sales/Payment";
 import { resolveInvoiceStatus } from "@/lib/sales/invoiceStatus";
 import { generatePaymentNumber } from "@/lib/sales/paymentNumbering";
-import { postCustomerPaymentJournal } from "@/lib/accounting/payments";
+import { postCustomerPaymentJournal, type CustomerPaymentSnapshot } from "@/lib/accounting/payments";
+import { documentFxRate, normalizeCurrency, PaymentValidationError, paymentFxRate, resolveFxRate } from "@/lib/accounting/fxRate";
 import type { PostingTx } from "@/lib/accounting/posting";
 import { PAYMENT_STATUS, PAYMENT_TYPE, SALES_INVOICE_STATUS, TRANSACTION_LOCK_MODULE } from "@/lib/constants/statuses";
 import { assertTransactionNotLocked } from "@/lib/accounting/transactionLock";
@@ -66,7 +67,7 @@ export function validateAllocations(
  */
 export function validateAllocationAmounts(
   allocations: AllocationInput[],
-  invoices: { _id: any; number: string; totalAmount: number; payments?: { amount: number }[] }[],
+  invoices: { _id: any; number: string; totalAmount: number; payments?: { amount: number }[]; currencyId?: string }[],
 ): void {
   const byId = new Map(invoices.map((inv) => [String(inv._id), inv]));
   for (const alloc of allocations) {
@@ -75,11 +76,65 @@ export function validateAllocationAmounts(
     const paidSoFar = (invoice.payments || []).reduce((acc, p) => acc + (Number(p.amount) || 0), 0);
     const due = Math.max(0, Number(invoice.totalAmount) - paidSoFar);
     if (Number(alloc.amount) - due > 0.005) {
+      const currency = normalizeCurrency(invoice.currencyId);
+      const symbol = currency === "INR" ? "₹" : `${currency} `;
       throw new Error(
-        `Invoice ${invoice.number} only has ₹${due.toFixed(2)} outstanding, but ₹${Number(alloc.amount).toFixed(2)} was applied to it. It may have already been paid by an earlier submission — refresh and try again.`,
+        `Invoice ${invoice.number} only has ${symbol}${due.toFixed(2)} outstanding, but ${symbol}${Number(alloc.amount).toFixed(2)} was applied to it. It may have already been paid by an earlier submission — refresh and try again.`,
       );
     }
   }
+}
+
+type FxInvoice = { _id: any; number: string; totalAmount: number; payments?: { amount: number; paymentId?: any }[]; currencyId?: string; exchangeRate?: number };
+const paise2 = (n: number) => Number(n.toFixed(2));
+
+/**
+ * COR-18: the currency and rate of a customer receipt, and what it means in rupees. The amounts are in the invoices'
+ * currency (one per payment; a receipt with no invoice uses the given one). Each allocation relieves the fall in that
+ * invoice's rupee balance at its booked rate, so part payments add up to what the invoice booked; the difference to
+ * the bank's rate is a realised gain or loss. `snapshot` goes into the posted snapshot (empty for rupees).
+ * `paymentId`: a payment being edited, whose own rows don't count as paid.
+ */
+export async function receiptFx(params: {
+  tenantId: string;
+  invoices: FxInvoice[];
+  allocations: AllocationInput[];
+  currencyId?: unknown;
+  exchangeRate?: unknown;
+  paymentId?: unknown;
+}): Promise<{ currencyId: string; exchangeRate: number; snapshot: Pick<CustomerPaymentSnapshot, "exchangeRate" | "allocatedInr" | "fxGainInr"> }> {
+  const { tenantId, invoices, allocations, exchangeRate: given } = params;
+  if (!invoices.length) {
+    const fx = await resolveFxRate(tenantId, params.currencyId, given);
+    return { ...fx, snapshot: fx.currencyId === "INR" ? {} : { exchangeRate: fx.exchangeRate } };
+  }
+  const currency = normalizeCurrency(invoices[0].currencyId);
+  if (invoices.some((inv) => normalizeCurrency(inv.currencyId) !== currency)) {
+    throw new PaymentValidationError("Allocate invoices in one currency per payment.");
+  }
+  if (params.currencyId && normalizeCurrency(params.currencyId) !== currency) {
+    throw new PaymentValidationError(`This payment is in ${normalizeCurrency(params.currencyId)}, but the invoices are in ${currency}.`);
+  }
+  if (currency === "INR") return { currencyId: currency, exchangeRate: 1, snapshot: {} };
+
+  const noRate = given === undefined || given === null || given === "";
+  if (noRate && new Set(invoices.map(documentFxRate)).size > 1) {
+    throw new PaymentValidationError(`Enter the ${currency} exchange rate for this payment: the invoices were booked at different rates.`);
+  }
+  const exchangeRate = paymentFxRate(invoices[0], given);
+  let allocatedInr = 0;
+  let fxGainInr = 0;
+  for (const { invoiceId, amount } of allocations) {
+    const invoice = invoices.find((inv) => String(inv._id) === String(invoiceId));
+    if (!invoice) continue; // refused by the caller
+    const booked = documentFxRate(invoice);
+    const paid = (invoice.payments ?? []).reduce((sum, p) => (params.paymentId && String(p.paymentId) === String(params.paymentId) ? sum : sum + (Number(p.amount) || 0)), 0);
+    const due = paise2(Number(invoice.totalAmount) - paid);
+    const relief = paise2(paise2(due * booked) - paise2(paise2(due - Number(amount)) * booked));
+    allocatedInr = paise2(allocatedInr + relief);
+    if (exchangeRate !== booked) fxGainInr = paise2(fxGainInr + paise2(Number(amount) * exchangeRate) - relief);
+  }
+  return { currencyId: currency, exchangeRate, snapshot: { exchangeRate, allocatedInr, fxGainInr } };
 }
 
 /**
@@ -215,10 +270,13 @@ export async function recordInvoicePayment(params: {
   paymentNotes?: string;
   entryNotes?: string;
   journalName?: string;
+  exchangeRate?: unknown;
   tx?: PostingTx | null;
 }): Promise<{ paymentId: mongoose.Types.ObjectId; journalEntryIds: mongoose.Types.ObjectId[] }> {
   const { tenantId, customerId, invoice, amount, createdBy, paymentDate = new Date(), mode, depositToAccountId, journalName, tx = null } = params;
   const rounded = Math.round(amount * 100) / 100;
+  const allocations = [{ invoiceId: String(invoice._id), amount: rounded }];
+  const { snapshot, ...fx } = await receiptFx({ tenantId, invoices: [invoice], allocations, exchangeRate: params.exchangeRate });
 
   // C-20: refuse before a payment number is taken or a payment is created, so a locked period leaves nothing behind.
   await assertTransactionNotLocked(tenantId, TRANSACTION_LOCK_MODULE.SALES, paymentDate);
@@ -229,6 +287,7 @@ export async function recordInvoicePayment(params: {
     customerId,
     paymentNumber,
     paymentDate,
+    ...fx,
     amountReceived: rounded,
     bankCharges: 0,
     mode,
@@ -246,7 +305,13 @@ export async function recordInvoicePayment(params: {
     payment,
     tenantId,
     createdBy,
-    current: { allocatedTotal: rounded, unusedAmount: 0, bankCharges: 0, tdsAmount: 0 },
+    current: {
+      allocatedTotal: rounded,
+      unusedAmount: 0,
+      bankCharges: 0,
+      tdsAmount: 0,
+      ...snapshot,
+    },
     invoiceNumbers: [invoice.number],
     tx,
     journalName,

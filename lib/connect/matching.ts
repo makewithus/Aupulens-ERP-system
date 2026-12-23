@@ -12,20 +12,23 @@ import ExternalId from "@/models/shared/ExternalId";
 import Customer from "@/models/sales/Customer";
 import { SalesInvoice } from "@/models/sales/SalesInvoice";
 import { OPEN_SALES_INVOICE } from "@/lib/analytics/metrics/ageing";
+import { normalizeCurrency } from "@/lib/accounting/fxRate";
 import type { CanonicalEvent } from "./canonical";
 
 export type MatchedInvoice = { _id: mongoose.Types.ObjectId; customerId: mongoose.Types.ObjectId; number: string };
 export type Allocation = { invoice: MatchedInvoice; amountMinor: number };
 export type PaymentMatch = { key: 1 | 2 | 3 | null; allocations: Allocation[]; payerId: mongoose.Types.ObjectId | null; exception: string | null };
 
-type OpenInvoice = MatchedInvoice & { totalAmount: number; payments?: { amount: number }[]; status: string; markedFullyPaid?: boolean };
-const INVOICE_FIELDS = "customerId number totalAmount payments status markedFullyPaid dueDate";
+type OpenInvoice = MatchedInvoice & { totalAmount: number; payments?: { amount: number }[]; status: string; markedFullyPaid?: boolean; currencyId?: string };
+const INVOICE_FIELDS = "customerId number totalAmount payments status markedFullyPaid dueDate currencyId";
 /** shortcut: key 3 looks at a payer's 60 oldest open invoices (C(60,3) = 34,220 sums); raise with a smarter search if payers carry more. */
 export const KEY3_MAX_INVOICES = 60;
 
 const paise = (major: number) => Math.round(Number(major || 0) * 100);
 export const dueMinor = (inv: Pick<OpenInvoice, "totalAmount" | "payments">) => paise(inv.totalAmount) - (inv.payments ?? []).reduce((s, p) => s + paise(p.amount), 0);
-const isOpen = (inv: OpenInvoice) => (OPEN_SALES_INVOICE.status.$in as readonly string[]).includes(inv.status) && !inv.markedFullyPaid && dueMinor(inv) > 0;
+/** COR-18: receipts here are in rupees, so they never settle a foreign invoice; a person applies those. */
+const isRupee = (inv: OpenInvoice) => normalizeCurrency(inv.currencyId) === "INR";
+const isOpen = (inv: OpenInvoice) => isRupee(inv) && (OPEN_SALES_INVOICE.status.$in as readonly string[]).includes(inv.status) && !inv.markedFullyPaid && dueMinor(inv) > 0;
 const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** The only subset (size 1, else 2..maxSize) of `dues` summing exactly to `amount`; "none" or "many" otherwise. Pure. */
@@ -57,7 +60,7 @@ export function exactSubset<T extends { dueMinor: number }>(dues: T[], amount: n
 /** One invoice from key 1 or 2: allocate up to its open amount; a non-open invoice still names the payer. */
 function single(key: 1 | 2, inv: OpenInvoice, amount: number): PaymentMatch {
   const allocations = isOpen(inv) ? [{ invoice: inv, amountMinor: Math.min(amount, dueMinor(inv)) }] : [];
-  const exception = allocations.length ? null : `Invoice ${inv.number} named by the payment is not open; the receipt went to customer advances.`;
+  const exception = allocations.length ? null : `Invoice ${inv.number} named by the payment is ${isRupee(inv) ? "not open" : `in ${inv.currencyId}`}; the receipt went to customer advances.`;
   return { key, allocations, payerId: inv.customerId, exception };
 }
 
@@ -101,7 +104,7 @@ export async function matchPayment(c: Pick<CanonicalEvent, "amountMinor" | "fiel
   if (!payers?.length) return none;
   if (payers.length > 1) return { ...none, exception: "The payer's email, phone or GSTIN matches more than one customer; the receipt went to customer advances." };
   const payerId = payers[0]._id;
-  const open = await SalesInvoice.find({ tenantId, customerId: payerId, ...OPEN_SALES_INVOICE, isCreditNote: { $ne: true } }, INVOICE_FIELDS).sort({ dueDate: 1, _id: 1 }).limit(KEY3_MAX_INVOICES).session(session).lean<OpenInvoice[]>();
+  const open = await SalesInvoice.find({ tenantId, customerId: payerId, ...OPEN_SALES_INVOICE, isCreditNote: { $ne: true }, currencyId: { $in: [null, "", "INR"] } }, INVOICE_FIELDS).sort({ dueDate: 1, _id: 1 }).limit(KEY3_MAX_INVOICES).session(session).lean<OpenInvoice[]>();
   const dues = open.map((inv) => ({ inv, dueMinor: dueMinor(inv) })).filter((d) => d.dueMinor > 0);
   const hit = exactSubset(dues, amount);
   if (Array.isArray(hit)) return { key: 3, allocations: hit.map((d) => ({ invoice: d.inv, amountMinor: d.dueMinor })), payerId, exception: null };
