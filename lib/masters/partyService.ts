@@ -396,10 +396,12 @@ export async function upsertPartyWithRole(input: CreateOrResolvePartyInput) {
 
   // Optionally enrich GSTIN profile before starting the DB transaction (uses 24h GSP cache).
   let gspProfile: Awaited<ReturnType<typeof lookupGstinCached>>["profile"] | null = null;
+  let gstinVerified = false; // only a live GST answer verifies; offline checks and sandbox answers don't
   if (input.gstin?.trim() && input.enrichFromGsp !== false) {
     try {
       const res = await lookupGstinCached(input.tenantId, input.gstin);
       gspProfile = res.profile;
+      gstinVerified = res.live === true;
     } catch (err) {
       if (err instanceof PartyError) throw err;
       // Preserve explicit validation error from validateGstin/GspValidationError
@@ -449,7 +451,7 @@ export async function upsertPartyWithRole(input: CreateOrResolvePartyInput) {
                   gstin: resolution.normalized.gstin,
                   stateCode: resolution.normalized.stateCode,
                   status: gspProfile?.status === "cancelled" ? "cancelled" : "active",
-                  ...(gspProfile ? { verifiedAt: new Date() } : {}),
+                  ...(gstinVerified ? { verifiedAt: new Date() } : {}),
                 },
               },
               $inc: { version: 1 },
@@ -467,7 +469,7 @@ export async function upsertPartyWithRole(input: CreateOrResolvePartyInput) {
               gstin: resolution.normalized.gstin,
               stateCode: resolution.normalized.stateCode!,
               status: (gspProfile?.status === "cancelled" ? "cancelled" : "active") as "active" | "cancelled",
-              ...(gspProfile ? { verifiedAt: new Date() } : {}),
+              ...(gstinVerified ? { verifiedAt: new Date() } : {}),
             },
           ]
         : [];

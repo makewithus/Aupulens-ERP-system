@@ -100,11 +100,27 @@ export async function lookupGstinCached(
   const gstin = check.gstin;
   const now = opts.now ?? new Date();
 
+  let runtime: { adapter: GspAdapter; ctx: GspAdapterContext } | null = null;
+  if (opts.adapter) {
+    runtime = { adapter: opts.adapter, ctx: { tenantId, provider: opts.adapter.id, mode: "sandbox" } };
+  } else if (testOverrideAdapter) {
+    runtime = { adapter: testOverrideAdapter, ctx: { tenantId, provider: testOverrideAdapter.id, mode: "sandbox" } };
+  } else {
+    const cfg = await GspConfig.findOne({ tenantId, enabled: { $ne: false } }).select("provider mode").lean();
+    if (cfg && ADAPTERS.has(cfg.provider) && (cfg.provider !== "sandbox" || cfg.mode === "sandbox")) {
+      runtime = await resolveGspRuntime(tenantId);
+    }
+  }
+
+  // Test answers are stored as "sandbox" and reused only while a test GSP is set up on purpose.
+  const testMode = runtime !== null && runtime.ctx.mode !== "live";
+
   if (!opts.forceRefresh) {
     const existing = await GstinCache.findOne({
       tenantId,
       gstin,
       expiresAt: { $gt: now },
+      ...(testMode ? {} : { sourceProvider: { $ne: "sandbox" } }),
     }).lean();
 
     if (existing) {
@@ -123,18 +139,6 @@ export async function lookupGstinCached(
           address: existing.address ?? {},
         },
       };
-    }
-  }
-
-  let runtime: { adapter: GspAdapter; ctx: GspAdapterContext } | null = null;
-  if (opts.adapter) {
-    runtime = { adapter: opts.adapter, ctx: { tenantId, provider: opts.adapter.id, mode: "sandbox" } };
-  } else if (testOverrideAdapter) {
-    runtime = { adapter: testOverrideAdapter, ctx: { tenantId, provider: testOverrideAdapter.id, mode: "sandbox" } };
-  } else {
-    const cfg = await GspConfig.findOne({ tenantId, enabled: { $ne: false } }).select("provider mode").lean();
-    if (cfg && ADAPTERS.has(cfg.provider) && (cfg.provider !== "sandbox" || cfg.mode === "sandbox")) {
-      runtime = await resolveGspRuntime(tenantId);
     }
   }
 
@@ -193,7 +197,7 @@ export async function lookupGstinCached(
         tradeName: profile.tradeName,
         status: profile.status,
         address: profile.address,
-        sourceProvider: runtime.ctx.provider,
+        sourceProvider: testMode ? "sandbox" : runtime.ctx.provider,
         fetchedAt,
         expiresAt,
       },
@@ -217,7 +221,7 @@ export async function lookupGstinCached(
     { upsert: true },
   );
 
-  return { cached: false, profile };
+  return { cached: false, live: !testMode, profile };
 }
 
 async function runIdempotentGspCall<TReq extends { docId: string }, TRes extends object>(
