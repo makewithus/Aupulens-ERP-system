@@ -4,6 +4,9 @@ import connectDB from "@/lib/db";
 import EInvoice from "@/models/sales/EInvoice";
 import EinvoiceGspCredential from "@/models/sales/EinvoiceGspCredential";
 import { SalesInvoice } from "@/models/sales/SalesInvoice";
+import Organization from "@/models/admin/Organization";
+import { inr } from "@/lib/accounting/fxRate";
+import { businessDate } from "@/lib/accounting/reportDate";
 import { decrypt } from "@/lib/crypto";
 import { getGspService, GSP_NOT_CONNECTED_MESSAGE, isGspAvailable } from "@/lib/einvoice/gspService";
 import { isStubIrn } from "@/lib/einvoice/irn";
@@ -52,9 +55,18 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       );
     }
 
+    const org = await Organization.findOne({ subdomain: tenantId }, "settings.gstin").lean<any>();
     const result = await getGspService().generateEinvoice(
       { provider: credential.provider, username: credential.username, password: decrypt(credential.encryptedPassword) },
-      { invoiceNumber: (invoice as any).number, totalAmount: (invoice as any).totalAmount },
+      {
+        docId: String(invoice._id),
+        invoiceNumber: invoice.number,
+        invoiceDate: businessDate(invoice.invoiceDate),
+        sellerGstin: invoice.companyGstin || org?.settings?.gstin,
+        buyerGstin: invoice.customerGstin,
+        totalAmount: inr(invoice, invoice.totalAmount),
+        taxAmount: inr(invoice, (invoice.taxes?.gstBreakup ?? []).reduce((s: number, g: any) => s + Number(g.amount || 0), 0)),
+      },
     );
 
     // Only a response that carries an IRN is a generated e-invoice.

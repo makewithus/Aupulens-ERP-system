@@ -1,6 +1,8 @@
 // Clean-interface wrapper around the external NIC/GSP e-invoicing network calls.
-// COR-24: no GSP client is built yet, so the default service refuses. It never accepts credentials it can't check and
-// never returns an IRN: a real client is plugged in with setGspService.
+// COR-24: without GSP_API_URL and GSP_API_KEY the service refuses: it never accepts credentials it can't check and never
+// returns an IRN. With them it calls the HTTP GSP adapter; setGspService plugs in another client.
+import { hasEnvGspConfig, httpGspAdapter } from "@/lib/country-packs/gsp/http";
+import type { GspAdapterContext } from "@/lib/country-packs/gsp/types";
 
 export interface GspCredentialsInput {
   provider: string;
@@ -14,9 +16,15 @@ export interface GspValidationResult {
 }
 
 export interface GenerateEinvoiceInput {
+  docId: string;
   invoiceNumber: string;
+  /** YYYY-MM-DD, the invoice's own date. */
+  invoiceDate: string;
+  sellerGstin?: string;
+  buyerGstin?: string;
+  /** Rupees. */
   totalAmount: number;
-  // Real integration will also need seller/buyer GSTIN, line items, HSN codes, etc.
+  taxAmount: number;
 }
 
 export interface GenerateEinvoiceResult {
@@ -46,15 +54,49 @@ class NoGspService implements GspService {
   }
 }
 
-let gspService: GspService = new NoGspService();
+const httpContext = (c: GspCredentialsInput, gstin?: string): GspAdapterContext => ({
+  tenantId: "",
+  provider: c.provider,
+  mode: "live",
+  credentials: { username: c.username, password: c.password, gstin: process.env.GSP_GSTIN?.trim() || gstin, endpointUrl: process.env.GSP_API_URL },
+});
 
-export function getGspService(): GspService {
-  return gspService;
+class HttpGspService implements GspService {
+  async validateCredentials(credentials: GspCredentialsInput): Promise<GspValidationResult> {
+    return httpGspAdapter.validateCredentials(httpContext(credentials));
+  }
+  async generateEinvoice(credentials: GspCredentialsInput, invoice: GenerateEinvoiceInput): Promise<GenerateEinvoiceResult> {
+    if (!invoice.sellerGstin) return { ok: false, error: "Add your company's GSTIN in settings before generating an IRN." };
+    try {
+      const res = await httpGspAdapter.generateIrn(httpContext(credentials, invoice.sellerGstin), {
+        docId: invoice.docId,
+        invoiceNumber: invoice.invoiceNumber,
+        invoiceDate: invoice.invoiceDate,
+        sellerGstin: invoice.sellerGstin,
+        ...(invoice.buyerGstin ? { buyerGstin: invoice.buyerGstin } : {}),
+        totalAmountMinor: Math.round(invoice.totalAmount * 100),
+        taxAmountMinor: Math.round(invoice.taxAmount * 100),
+      });
+      const ackDate = new Date(res.ackDate);
+      return { ok: true, irn: res.irn, ackNo: res.ackNo || undefined, ackDate: Number.isNaN(ackDate.getTime()) ? undefined : ackDate };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : "GSP e-invoice request failed." };
+    }
+  }
 }
 
-/** False while no real GSP client is plugged in. */
-export const isGspAvailable = () => !(gspService instanceof NoGspService);
+const envGspService = new HttpGspService();
+const noGspService = new NoGspService();
+let gspService: GspService | null = null;
+
+export function getGspService(): GspService {
+  if (gspService) return gspService;
+  return hasEnvGspConfig() ? envGspService : noGspService;
+}
+
+/** False while no real GSP client is plugged in or configured via GSP_API_URL + GSP_API_KEY. */
+export const isGspAvailable = () => !(getGspService() instanceof NoGspService);
 
 export function setGspService(service: GspService | null) {
-  gspService = service ?? new NoGspService();
+  gspService = service;
 }

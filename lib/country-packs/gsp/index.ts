@@ -1,7 +1,9 @@
 import GspConfig from "@/models/sales/GspConfig";
 import GstinCache from "@/models/sales/GstinCache";
 import GspCallLog, { type GspOperation } from "@/models/sales/GspCallLog";
+import { decrypt } from "@/lib/crypto";
 import { lookupGstin, validateGstin } from "@/lib/sales/gstinLookup";
+import { hasEnvGspConfig, httpGspAdapter } from "./http";
 import { sandboxGspAdapter } from "./sandbox";
 import type {
   CancelEwayBillOutput,
@@ -53,39 +55,44 @@ export function setGspAdapterOverride(adapter: GspAdapter | null): void {
   testOverrideAdapter = adapter;
 }
 
-export async function resolveGspRuntime(tenantId: string): Promise<{ adapter: GspAdapter; ctx: GspAdapterContext }> {
-  if (testOverrideAdapter) {
+type GspRuntime = { adapter: GspAdapter; ctx: GspAdapterContext };
+
+/**
+ * The GSP this company uses: its own `gsp_config`, else the platform's (GSP_API_URL + GSP_API_KEY), else null. The
+ * sandbox makes its numbers up, so it runs only for a company set to it on purpose (provider and mode "sandbox");
+ * there is no silent fallback to it, and a disabled config stays off whatever the environment holds.
+ */
+async function configuredGsp(tenantId: string): Promise<GspRuntime | null> {
+  const cfg = await GspConfig.findOne({ tenantId }).lean();
+  if (!cfg) {
+    if (!hasEnvGspConfig()) return null;
     return {
-      adapter: testOverrideAdapter,
-      ctx: { tenantId, provider: testOverrideAdapter.id, mode: "sandbox" },
+      adapter: httpGspAdapter,
+      ctx: { tenantId, provider: "http", mode: "live", credentials: { gstin: process.env.GSP_GSTIN?.trim() || undefined, endpointUrl: process.env.GSP_API_URL } },
     };
   }
-  const cfg = await GspConfig.findOne({ tenantId }).lean();
-  const providerId = cfg?.provider ?? "sandbox";
-  const adapter = ADAPTERS.get(providerId) ?? sandboxGspAdapter;
+  if (cfg.enabled === false) return null;
+  const endpointUrl = cfg.endpointUrl || process.env.GSP_API_URL?.trim() || undefined;
+  const adapter = ADAPTERS.get(cfg.provider) ?? (endpointUrl ? httpGspAdapter : null);
+  if (!adapter || (cfg.provider === "sandbox" && cfg.mode !== "sandbox")) return null;
   return {
     adapter,
     ctx: {
       tenantId,
-      provider: adapter.id,
-      mode: cfg?.mode ?? "sandbox",
-      credentials: cfg
-        ? { gstin: cfg.gstin, username: cfg.username, endpointUrl: cfg.endpointUrl }
-        : undefined,
+      provider: cfg.provider,
+      mode: cfg.mode,
+      credentials: { gstin: cfg.gstin, username: cfg.username, password: cfg.encryptedSecret ? decrypt(cfg.encryptedSecret) : undefined, endpointUrl },
     },
   };
 }
 
-/**
- * The adapter for IRNs and e-way bills. The sandbox makes its numbers up, so it runs only for a company set to it on
- * purpose (`gsp_config` provider "sandbox", mode "sandbox"); there is no silent fallback to it.
- */
-async function resolveDocumentGsp(tenantId: string): Promise<{ adapter: GspAdapter; ctx: GspAdapterContext }> {
-  if (!testOverrideAdapter) {
-    const cfg = await GspConfig.findOne({ tenantId, enabled: { $ne: false } }).select("provider mode").lean();
-    if (!cfg || !ADAPTERS.has(cfg.provider) || (cfg.provider === "sandbox" && cfg.mode !== "sandbox")) throw new GspNotConnectedError();
-  }
-  return resolveGspRuntime(tenantId);
+const overrideRuntime = (tenantId: string, adapter: GspAdapter): GspRuntime => ({ adapter, ctx: { tenantId, provider: adapter.id, mode: "sandbox" } });
+
+/** The adapter for IRNs and e-way bills. */
+async function resolveDocumentGsp(tenantId: string): Promise<GspRuntime> {
+  const runtime = testOverrideAdapter ? overrideRuntime(tenantId, testOverrideAdapter) : await configuredGsp(tenantId);
+  if (!runtime) throw new GspNotConnectedError();
+  return runtime;
 }
 
 export async function lookupGstinCached(
@@ -100,17 +107,8 @@ export async function lookupGstinCached(
   const gstin = check.gstin;
   const now = opts.now ?? new Date();
 
-  let runtime: { adapter: GspAdapter; ctx: GspAdapterContext } | null = null;
-  if (opts.adapter) {
-    runtime = { adapter: opts.adapter, ctx: { tenantId, provider: opts.adapter.id, mode: "sandbox" } };
-  } else if (testOverrideAdapter) {
-    runtime = { adapter: testOverrideAdapter, ctx: { tenantId, provider: testOverrideAdapter.id, mode: "sandbox" } };
-  } else {
-    const cfg = await GspConfig.findOne({ tenantId, enabled: { $ne: false } }).select("provider mode").lean();
-    if (cfg && ADAPTERS.has(cfg.provider) && (cfg.provider !== "sandbox" || cfg.mode === "sandbox")) {
-      runtime = await resolveGspRuntime(tenantId);
-    }
-  }
+  const override = opts.adapter ?? testOverrideAdapter;
+  const runtime = override ? overrideRuntime(tenantId, override) : await configuredGsp(tenantId);
 
   // Test answers are stored as "sandbox" and reused only while a test GSP is set up on purpose.
   const testMode = runtime !== null && runtime.ctx.mode !== "live";
@@ -142,8 +140,17 @@ export async function lookupGstinCached(
     }
   }
 
+  const startedAt = Date.now();
+  // A GSP that fails must not stop a lookup the GST API or the offline check can still answer (as `live: false`).
+  const profile = runtime
+    ? await runtime.adapter.lookupGstin(runtime.ctx, gstin).catch((err) => {
+        console.warn(`[gsp] GSTIN lookup failed: ${err instanceof Error ? err.message : err}`);
+        return null;
+      })
+    : null;
+
   // COR-24 / §61.14: never silently fall back to sandbox placeholder names when no GSP is configured.
-  if (!runtime) {
+  if (!runtime || !profile) {
     const res = await lookupGstin(gstin);
     if (!res.ok || !res.data) {
       throw new GspValidationError(res.error || "Invalid GSTIN format or checksum");
@@ -180,8 +187,6 @@ export async function lookupGstinCached(
     return { cached: false, live: Boolean(res.live), profile };
   }
 
-  const startedAt = Date.now();
-  const profile = await runtime.adapter.lookupGstin(runtime.ctx, gstin);
   const fetchedAt = now;
   const expiresAt = new Date(fetchedAt.getTime() + GSTIN_CACHE_TTL_MS);
 
@@ -232,7 +237,7 @@ async function runIdempotentGspCall<TReq extends { docId: string }, TRes extends
   overrideAdapter?: GspAdapter,
 ): Promise<{ replayed: boolean; test: boolean; result: TRes }> {
   const runtime = overrideAdapter
-    ? { adapter: overrideAdapter, ctx: { tenantId, provider: overrideAdapter.id, mode: "sandbox" as const } }
+    ? overrideRuntime(tenantId, overrideAdapter)
     : await resolveDocumentGsp(tenantId);
   const test = runtime.ctx.mode !== "live";
   // A provider's test answers are kept apart from its live ones; another provider's answer is never replayed.
