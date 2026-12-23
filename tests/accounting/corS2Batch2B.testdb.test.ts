@@ -151,8 +151,10 @@ describe.skipIf(!run)("§61.14 Batch 2B (DB)", () => {
       expect((await read(await listTransfers(get("type=outgoing")))).json.transfers).toHaveLength(0);
       expect((await read(await getTransfer(get(), params(id)))).json.transfer.header.operationType).toBe("incoming");
 
-      for (const body of [{ qcStatus: "passed" }, { pickStatus: "picked" }, { packStatus: "packed" }, { ...created.json.transfer, operations_tab: [] }])
+      for (const body of [{ qcStatus: "passed" }, { pickStatus: "picked" }, { packStatus: "packed" }])
         expect(await move(id, body)).toMatchObject({ status: 422, json: { code: "KERNEL_UPDATE_NOT_SUPPORTED" } });
+      // F47: a draft can be edited, but not emptied.
+      expect(await move(id, { ...created.json.transfer, operations_tab: [] })).toMatchObject({ status: 422, json: { code: "VALIDATION_ERROR" } });
       expect(await move(id, { status: "pending_approval" })).toMatchObject({ status: 200, json: { transfer: { status: "pending_approval", state: "qc" } } });
       expect(await move(id, { status: "posted" })).toMatchObject({ status: 200, json: { transfer: { status: "closed", state: "done" } } });
       expect(await move(id, { status: "posted" })).toMatchObject({ status: 200 });

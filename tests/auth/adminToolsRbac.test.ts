@@ -54,4 +54,14 @@ describe("admin tools are refused to non-admin roles (RBAC-01)", () => {
     expect((await call("/api/crm/integrations", "crm", "GET")).status).not.toBe(403);
     expect((await call("/api/public/integrations/webhooks/x/y", "crm")).status).not.toBe(403);
   });
+
+  it("F47: finance reaches payroll, and nothing else in HR", async () => {
+    for (const path of ["/hr/payroll", "/api/hr/payroll", "/api/hr/payroll/abc"]) {
+      const res = await call(path, "finance", "GET");
+      expect(res.status, path).not.toBe(403);
+      expect(res.status, path).not.toBe(307);
+      expect((await call(path, "sales", "GET")).status, path).not.toBe(200);
+    }
+    for (const path of ["/api/hr/employees", "/api/hr/payroll-export", "/api/hr"]) expect((await call(path, "finance")).status, path).toBe(403);
+  });
 });

@@ -145,8 +145,9 @@ describe.skipIf(!run)("§61.14 review fixes S0-1, S1-1..S1-7", () => {
     const { doc: first } = await make(11);
     await expect(make(11)).rejects.toMatchObject({ status: 409 });
     const dept = id();
-    await make(11, dept);
-    await expect(make(11, dept)).rejects.toMatchObject({ status: 409 });
+    await expect(make(11, dept)).rejects.toMatchObject({ status: 409 }); // F47: the whole-company run already covers it
+    await make(9, dept);
+    await expect(make(9, dept)).rejects.toMatchObject({ status: 409 });
 
     const { doc: dec } = await make(12);
     await expect(patchDocument({ tenantId: T, docType: PAY, docId: String(dec._id), actor: admin, patch: { payrollPeriod: { month: 11, year: 2026 } } }))

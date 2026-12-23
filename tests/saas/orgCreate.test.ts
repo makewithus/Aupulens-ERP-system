@@ -72,6 +72,7 @@ vi.mock("@/lib/accounting/startingChart", () => ({
   newCompanyChartRows: () => [],
   applyStartingChart: async () => ({ created: 0, skipped: 0 }),
   applyStartingChartWithRetry: async () => ({ created: 0, skipped: 0 }),
+  removeStartingChart: vi.fn(async () => undefined),
 }));
 
 // ── Helper ────────────────────────────────────────────────────────────────────

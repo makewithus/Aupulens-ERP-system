@@ -434,6 +434,9 @@ describe.skipIf(!run)("§61.14 Batch 3A (COR-20 core)", () => {
 
     // (c) AP-agent checkpoint bill approved via /api/v2/proposals/[id]/decide clears GRNI at approval time
     await makePoAndKernelReceipt("PO-AP-CHK", 4, 250);
+    // A vendor with no learned coding; the order must be theirs (F47: another vendor's order is a mismatch).
+    const newVendor = await Vendor.create({ tenantId: T, name: "New Steel Supplier", category: "raw" } as any);
+    await PurchaseOrder.updateOne({ tenantId: T, name: "PO-AP-CHK" }, { $set: { partnerId: newVendor._id } });
     const chkOut = await processIncomingBill(T, {
       billNumber: "AP-CHK-1",
       vendorName: "New Steel Supplier",
