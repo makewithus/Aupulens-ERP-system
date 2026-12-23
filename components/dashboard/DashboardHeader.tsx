@@ -37,6 +37,7 @@ import { FINANCE_LANDING } from "@/lib/navigation/legacyRedirects";
 import { WorkspaceSwitcher } from "./WorkspaceSwitcher";
 import { ModuleTabs } from "./ModuleTabs";
 import { ThemeToggle } from "@/components/ThemeToggle";
+import { AppearanceMenu } from "./AppearanceMenu";
 import { moduleForHref, normalizeModuleKey } from "@/lib/modules/visibility";
 import { useEnabledModules } from "@/components/dashboard/hooks/useEnabledModules";
 import { warmupWorkspace } from "@/lib/boot/warmupWorkspace";
@@ -583,8 +584,11 @@ export function DashboardHeader({
               onSignOut={handleSignOut}
             />
 
-            <div className="hover:scale-105 transition-transform duration-200">
-              <ThemeToggle />
+            <div className="flex items-center gap-0.5 sm:gap-1">
+              <AppearanceMenu />
+              <div className="hover:scale-105 transition-transform duration-200">
+                <ThemeToggle />
+              </div>
             </div>
 
           </div>
@@ -651,7 +655,7 @@ export function DashboardHeader({
                 ? currentPreviewConfig
                 : sidebarConfig
               ).map((section, si) => (
-                <div key={si} className="mb-3">
+                <div key={si} className={cn("mb-3", (section as any).pinned && "mt-4 border-t border-border/50 pt-3")}>
                   {section.title && (
                     <div className="text-xs text-muted-foreground uppercase tracking-widest mb-2 px-2">
                       {section.title}

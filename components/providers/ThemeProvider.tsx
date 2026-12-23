@@ -5,6 +5,8 @@ import { useThemeStore } from '@/store/themeStore';
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const theme = useThemeStore((state) => state.theme);
+  const darkMode = useThemeStore((state) => state.darkMode);
+  const accent = useThemeStore((state) => state.accent);
   const isFirstRun = useRef(true);
 
   useEffect(() => {
@@ -12,6 +14,8 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     const apply = () => {
       root.classList.remove('light', 'dark');
       root.classList.add(theme);
+      root.dataset.dark = darkMode;
+      root.dataset.accent = accent;
     };
 
     // The blocking inline script in <head> (see app/layout.tsx) already set
@@ -39,7 +43,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
       apply();
       requestAnimationFrame(() => requestAnimationFrame(release));
     }
-  }, [theme]);
+  }, [theme, darkMode, accent]);
 
   return <>{children}</>;
 }

@@ -35,7 +35,7 @@ export default async function RootLayout({
             delay that made theme switches look laggy. */}
         <script
           dangerouslySetInnerHTML={{
-            __html: `(function(){try{var s=localStorage.getItem('theme-storage');var t=s?JSON.parse(s).state.theme:'dark';document.documentElement.classList.add(t==='light'?'light':'dark');}catch(e){document.documentElement.classList.add('dark');}})();`,
+            __html: `(function(){var r=document.documentElement,st={};try{var s=localStorage.getItem('theme-storage');st=(s&&JSON.parse(s).state)||{};}catch(e){}r.classList.add(st.theme==='light'?'light':'dark');r.dataset.dark=['midnight','long','dusk'].indexOf(st.darkMode)>-1?st.darkMode:'midnight';r.dataset.accent=['ink','blue','teal','purple'].indexOf(st.accent)>-1?st.accent:'ink';})();`,
           }}
         />
       </head>

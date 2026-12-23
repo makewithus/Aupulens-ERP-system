@@ -48,6 +48,7 @@ import { ModuleTabs } from "@/components/dashboard/ModuleTabs";
 import { StatCard as FinanceStatCard } from "@/components/finance/StatCard";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { Logo } from "@/components/Logo";
+import { useThemeStore, type Accent, type DarkMode } from "@/store/themeStore";
 import { cn } from "@/lib/utils";
 // ERP patterns (added): workflow, transactions and extra primitives
 import { Check, Copy, Download, Paperclip, Printer, Trash2 } from "lucide-react";
@@ -69,6 +70,8 @@ const AnalyticsExplorerChart = dynamic(
 const TOC = [
   ["brand", "Brandbook"],
   ["tokens", "Theme tokens"],
+  ["dark-modes", "Dark modes"],
+  ["color-themes", "Colour themes"],
   ["navigation", "Navigation"],
   ["containers", "Containers & layout"],
   ["actions", "Buttons & badges"],
@@ -179,6 +182,16 @@ export default function UiKitPage() {
               <p className="font-mono text-sm font-medium tabular-nums">₹ 12,48,500.00 · Roboto Mono 500 for amounts</p>
               <p className="font-mono text-[11px] uppercase text-muted-foreground">Compact label · Roboto Mono · 11px uppercase</p>
             </div>
+          </Section>
+
+          {/* ───────────────────────── Dark modes ───────────────────────── */}
+          <Section id="dark-modes" title="Dark modes" note="Per-user setting (also in header Appearance menu). Saved in theme-storage and applied as <html data-dark>. Picking one switches to dark. Midnight is the brand default; Long hours and Dusk are lower-glare surfaces.">
+            <DarkModes />
+          </Section>
+
+          {/* ───────────────────────── Colour themes ───────────────────────── */}
+          <Section id="color-themes" title="Colour themes" note="Per-user interaction colour (<html data-accent>). Recolours primary buttons, focus rings and active navigation only. Status colours stay fixed across light and every dark mode.">
+            <ColorThemes />
           </Section>
 
           {/* ───────────────────────── Navigation ───────────────────────── */}
@@ -745,6 +758,81 @@ function ThemeTokens() {
         </TableBody>
       </Table>
     </div>
+  );
+}
+
+const DARK_OPTIONS: { id: DarkMode; name: string; note: string; swatch: string[] }[] = [
+  { id: "midnight", name: "Midnight", note: "Brand default. Near-black canvas, crispest text (17.7:1).", swatch: ["#0A0A0A", "#161616", "#272727", "#757575", "#F2F2F2"] },
+  { id: "long", name: "Long hours", note: "Warm neutral, text 13.3:1. Less glare across a full working day.", swatch: ["#161614", "#1F1F1C", "#2F2F2B", "#9A9890", "#DEDDD8"] },
+  { id: "dusk", name: "Dusk", note: "Lifted charcoal, text 12.4:1. Gentlest step from a bright office.", swatch: ["#21211F", "#2A2A27", "#3A3A36", "#A3A199", "#E3E2DD"] },
+];
+const ACCENT_OPTIONS: { id: Accent; name: string; note: string; light: string; dark: string }[] = [
+  { id: "ink", name: "Ink", note: "Brand neutral (default)", light: "#0A0A0A", dark: "#F2F2F2" },
+  { id: "blue", name: "Blue", note: "Brand blue", light: "#1F5FA8", dark: "#6CADF5" },
+  { id: "teal", name: "Teal", note: "Proposed, clear of all status hues", light: "#00756C", dark: "#36AEA4" },
+  { id: "purple", name: "Purple", note: "Brand purple; avoid if AI is marked purple", light: "#6B46C9", dark: "#A77DFF" },
+];
+
+function useMounted() {
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
+  return mounted;
+}
+
+function OptionCard({ id, checked, children }: { id: string; checked: boolean; children: ReactNode }) {
+  return (
+    <Label htmlFor={id} className={cn("flex cursor-pointer items-start gap-3 border bg-card p-4 font-normal", checked ? "border-foreground" : "border-border hover:bg-muted")}>
+      <RadioGroupItem id={id} value={id.split(":")[1]} className="mt-0.5" />
+      <span className="min-w-0 flex-1 space-y-2">{children}</span>
+    </Label>
+  );
+}
+
+function DarkModes() {
+  const mounted = useMounted();
+  const { darkMode, setDarkMode } = useThemeStore();
+  return (
+    <Demo label="Dark mode picker" path="@/store/themeStore · setDarkMode()">
+      <RadioGroup aria-label="Dark mode" value={mounted ? darkMode : ""} onValueChange={(v) => setDarkMode(v as DarkMode)} className="grid gap-3 md:grid-cols-3">
+        {DARK_OPTIONS.map((o) => (
+          <OptionCard key={o.id} id={`dark:${o.id}`} checked={mounted && darkMode === o.id}>
+            <span className="block font-sans text-lg tracking-[-0.05em]">{o.name}</span>
+            <span className="block font-mono text-xs text-muted-foreground">{o.note}</span>
+            <span className="flex h-3 border border-border" aria-hidden="true">
+              {o.swatch.map((c) => <span key={c} className="flex-1" style={{ background: c }} />)}
+            </span>
+          </OptionCard>
+        ))}
+      </RadioGroup>
+    </Demo>
+  );
+}
+
+function ColorThemes() {
+  const mounted = useMounted();
+  const { accent, setAccent } = useThemeStore();
+  return (
+    <Demo label="Colour theme picker" path="@/store/themeStore · setAccent()">
+      <RadioGroup aria-label="Colour theme" value={mounted ? accent : ""} onValueChange={(v) => setAccent(v as Accent)} className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        {ACCENT_OPTIONS.map((o) => (
+          <OptionCard key={o.id} id={`accent:${o.id}`} checked={mounted && accent === o.id}>
+            <span className="flex items-center gap-2">
+              <span className="h-4 w-4 border border-border" style={{ background: o.light }} aria-hidden="true" />
+              <span className="h-4 w-4 border border-border" style={{ background: o.dark }} aria-hidden="true" />
+              <span className="font-sans text-lg tracking-[-0.05em]">{o.name}</span>
+            </span>
+            <span className="block font-mono text-xs text-muted-foreground">{o.note}</span>
+            <span className="block font-mono text-[11px] text-muted-foreground">Light {o.light} · Dark {o.dark}</span>
+          </OptionCard>
+        ))}
+      </RadioGroup>
+      <div className="mt-6 flex flex-wrap items-center gap-3">
+        <Button>Send reminders</Button>
+        <Button variant="outline">Export</Button>
+        <Input aria-label="Focus ring sample" placeholder="Tab here to see the focus ring" className="w-64" />
+        <Badge variant="outline" className="border-(--positive)/40 text-(--positive)">Paid · status stays fixed</Badge>
+      </div>
+    </Demo>
   );
 }
 

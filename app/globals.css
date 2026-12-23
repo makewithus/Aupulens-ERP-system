@@ -358,6 +358,75 @@
   --sidebar-ring: #f2f2f2;
 }
 
+/* Per-user dark modes (store/themeStore.ts → <html data-dark>). Midnight is the brand .dark above.
+   Long hours and Dusk are warmer, lower-glare surfaces for all-day use; accents stay ≥5.4:1 on both. */
+.dark[data-dark="long"] {
+  --background: #161614;
+  --foreground: #deddd8;
+  --card: #1f1f1c;
+  --card-foreground: #deddd8;
+  --popover: #1f1f1c;
+  --popover-foreground: #deddd8;
+  --muted: #1f1f1c;
+  --muted-foreground: #9a9890;
+  --tertiary-foreground: #898780; /* AA (5.04:1 on #161614, 4.60:1 on #1f1f1c) */
+  --accent: #2f2f2b;
+  --accent-foreground: #deddd8;
+  --border: #2f2f2b;
+  --input: #2f2f2b;
+  --sidebar: #161614;
+  --sidebar-foreground: #deddd8;
+  --sidebar-accent: #1f1f1c;
+  --sidebar-accent-foreground: #deddd8;
+  --sidebar-border: #2f2f2b;
+}
+.dark[data-dark="dusk"] {
+  --background: #21211f;
+  --foreground: #e3e2dd;
+  --card: #2a2a27;
+  --card-foreground: #e3e2dd;
+  --popover: #2a2a27;
+  --popover-foreground: #e3e2dd;
+  --muted: #2a2a27;
+  --muted-foreground: #a3a199;
+  --tertiary-foreground: #94928b; /* AA (5.18:1 on #21211f, 4.62:1 on #2a2a27) */
+  --accent: #3a3a36;
+  --accent-foreground: #e3e2dd;
+  --border: #3a3a36;
+  --input: #3a3a36;
+  --sidebar: #21211f;
+  --sidebar-foreground: #e3e2dd;
+  --sidebar-accent: #2a2a27;
+  --sidebar-accent-foreground: #e3e2dd;
+  --sidebar-border: #3a3a36;
+}
+/* Neutral primary follows each mode's own text and canvas colours. */
+.dark[data-dark="long"], .dark[data-dark="dusk"] {
+  --primary: var(--foreground);
+  --primary-foreground: var(--background);
+  --ring: var(--foreground);
+  --sidebar-primary: var(--foreground);
+  --sidebar-primary-foreground: var(--background);
+  --sidebar-ring: var(--foreground);
+}
+
+/* Per-user colour theme (<html data-accent>): interaction colour only (--primary, --ring, active nav).
+   Status tokens (--positive, --warning, --negative, --info, --ai) stay fixed. */
+:root[data-accent="blue"] { --brand-accent: #1f5fa8; --brand-accent-foreground: #f2f2f2; }
+:root[data-accent="teal"] { --brand-accent: #00756c; --brand-accent-foreground: #f2f2f2; }
+:root[data-accent="purple"] { --brand-accent: #6b46c9; --brand-accent-foreground: #f2f2f2; }
+.dark[data-accent="blue"] { --brand-accent: #6cadf5; --brand-accent-foreground: #0a0a0a; }
+.dark[data-accent="teal"] { --brand-accent: #36aea4; --brand-accent-foreground: #0a0a0a; }
+.dark[data-accent="purple"] { --brand-accent: #a77dff; --brand-accent-foreground: #0a0a0a; }
+:root:is([data-accent="blue"], [data-accent="teal"], [data-accent="purple"]) {
+  --primary: var(--brand-accent);
+  --primary-foreground: var(--brand-accent-foreground);
+  --ring: var(--brand-accent);
+  --sidebar-primary: var(--brand-accent);
+  --sidebar-primary-foreground: var(--brand-accent-foreground);
+  --sidebar-ring: var(--brand-accent);
+}
+
 @layer base {
   * {
     @apply border-border outline-ring/50;
