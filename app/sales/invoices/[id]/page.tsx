@@ -8,7 +8,7 @@ import { DashboardLayout } from "@/components/dashboard/DashboardLayout";
 import { salesSidebarConfig } from "@/config/sidebar/sales";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { ArrowLeft, Download, MessageCircle, Pencil, Trash2, IndianRupee, Loader2 } from "lucide-react";
+import { ArrowLeft, Download, MessageCircle, Pencil, Trash2, IndianRupee, Loader2, FileMinus } from "lucide-react";
 import { toast } from "sonner";
 import { cachedFetch } from "@/lib/api/cachedFetch";
 import { PostingStatus, RecordPage } from "@/components/patterns";
@@ -134,7 +134,14 @@ export default function InvoiceDetailPage() {
                   <Download className="w-4 h-4 mr-2" /> Print / Save as PDF
                 </Button>
               </a>
-              {["saved", "overdue", "partially_paid"].includes(invoice.status) && (
+              {!invoice.isCreditNote && ["saved", "overdue", "partially_paid", "paid"].includes(invoice.status) && (
+                <Link href={`/sales/invoices/new?creditNoteFor=${invoice._id}`}>
+                  <Button variant="outline" size="sm" className="h-9 rounded-none border-border/40 font-mono text-[11px] uppercase tracking-wider">
+                    <FileMinus className="w-4 h-4 mr-2" /> Issue Credit Note
+                  </Button>
+                </Link>
+              )}
+              {["saved", "overdue", "partially_paid"].includes(invoice.status) && !invoice.isCreditNote && (
                 <Link href={`/sales/payments/new?customerId=${invoice.customerId?._id || invoice.customerId}&invoiceId=${invoice._id}`}>
                   <Button size="sm" className="h-9 rounded-none bg-primary text-primary-foreground font-mono text-[11px] uppercase tracking-wider hover:bg-primary/95">
                     <IndianRupee className="w-4 h-4 mr-2" /> Record Payment
@@ -178,6 +185,15 @@ export default function InvoiceDetailPage() {
                   <span className="text-muted-foreground">Status</span>
                   <PostingStatus status={String(invoice.status || "draft")} label={String(invoice.status || "draft").replace("_", " ")} />
                 </div>
+                {invoice.isCreditNote && (
+                  <div className="flex justify-between font-mono pt-1">
+                    <span className="text-muted-foreground">Type</span>
+                    <Badge variant="outline" className="rounded-none text-[10px]">Credit Note</Badge>
+                  </div>
+                )}
+                {invoice.isCreditNote && invoice.creditNoteReason && (
+                  <div className="text-muted-foreground pt-1">{invoice.creditNoteReason}</div>
+                )}
               </div>
               <div className="space-y-1 border-t border-border/40 pt-3">
                 <div className="font-mono uppercase text-[10px] tracking-wider text-muted-foreground">Amounts</div>

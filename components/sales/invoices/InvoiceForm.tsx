@@ -78,7 +78,7 @@ const emptyLine = (): LineItemState => ({
   gstTreatment: "", taxReference: undefined,
 });
 
-export function InvoiceForm({ mode, invoiceId, initialInvoice }: { mode: "create" | "edit"; invoiceId?: string; initialInvoice?: any }) {
+export function InvoiceForm({ mode, invoiceId, initialInvoice, creditNoteFor }: { mode: "create" | "edit"; invoiceId?: string; initialInvoice?: any; creditNoteFor?: string }) {
   const { data: session } = useSession();
   const router = useRouter();
 
@@ -98,6 +98,10 @@ export function InvoiceForm({ mode, invoiceId, initialInvoice }: { mode: "create
   const [dueDate, setDueDate] = useState(new Date().toISOString().slice(0, 10));
   const [reference, setReference] = useState("");
   const [placeOfSupply, setPlaceOfSupply] = useState("");
+  const [isCreditNote, setIsCreditNote] = useState(false);
+  const [originalInvoiceId, setOriginalInvoiceId] = useState("");
+  const [originalInvoiceNumber, setOriginalInvoiceNumber] = useState("");
+  const [creditNoteReason, setCreditNoteReason] = useState("");
   const [createCustomerOpen, setCreateCustomerOpen] = useState(false);
 
   // Products
@@ -265,6 +269,9 @@ export function InvoiceForm({ mode, invoiceId, initialInvoice }: { mode: "create
     setDueDate(inv.dueDate ? new Date(inv.dueDate).toISOString().slice(0, 10) : dueDate);
     setReference(inv.reference || "");
     setPlaceOfSupply(inv.placeOfSupply || "");
+    setIsCreditNote(Boolean(inv.isCreditNote));
+    setOriginalInvoiceId(typeof inv.originalInvoiceId === "object" ? inv.originalInvoiceId?._id : inv.originalInvoiceId || "");
+    setCreditNoteReason(inv.creditNoteReason || "");
     setLineItems(
       (inv.lineItems || []).length
         ? inv.lineItems.map((li: any) => ({
@@ -296,6 +303,39 @@ export function InvoiceForm({ mode, invoiceId, initialInvoice }: { mode: "create
     if (inv.taxes?.tcs) setTcsRate(inv.taxes.tcs);
     setSelectedTemplate(inv.templateKey || "modern");
   }, [initialInvoice]);
+
+  // Pre-fill a credit note linked to an original sales invoice (COR-17)
+  useEffect(() => {
+    if (mode !== "create" || !creditNoteFor) return;
+    let active = true;
+    cachedFetch(`/api/sales/invoices/${creditNoteFor}`)
+      .then((r) => r.json())
+      .then((d) => {
+        if (!active || !d.success || !d.data) return;
+        const inv = d.data;
+        if (inv.isCreditNote) return;
+        setIsCreditNote(true);
+        setOriginalInvoiceId(String(inv._id));
+        setOriginalInvoiceNumber(String(inv.number || ""));
+        setPrefix("CN-");
+        setSelectedCustomerId(typeof inv.customerId === "object" ? inv.customerId?._id : inv.customerId || "");
+        setPlaceOfSupply(inv.placeOfSupply || "");
+        setReference(inv.number ? `Against ${inv.number}` : "");
+        setInvoiceType(inv.type || "Regular");
+        if (Array.isArray(inv.lineItems) && inv.lineItems.length) {
+          setLineItems(
+            inv.lineItems.map((li: any) => ({
+              id: crypto.randomUUID(), itemId: li.itemId || "", name: li.name || "", description: li.description || "",
+              hsn: li.hsn || "", qty: li.qty ?? 1, unitPrice: li.unitPrice ?? 0, discount: li.discount ?? 0,
+              discountMode: li.discountMode || "percent", taxRate: li.taxRate ?? 0,
+              gstTreatment: li.gstTreatment || "", taxReference: li.taxReference || undefined,
+            })),
+          );
+        }
+      })
+      .catch(() => toast.error("Could not load original invoice for credit note"));
+    return () => { active = false; };
+  }, [mode, creditNoteFor]);
 
   // Auto-fill place of supply from customer's state when customer changes (create mode, empty field only)
   useEffect(() => {
@@ -483,6 +523,9 @@ export function InvoiceForm({ mode, invoiceId, initialInvoice }: { mode: "create
     dueDate,
     reference,
     placeOfSupply,
+    isCreditNote,
+    ...(isCreditNote && originalInvoiceId ? { originalInvoiceId } : {}),
+    ...(isCreditNote && creditNoteReason.trim() ? { creditNoteReason: creditNoteReason.trim() } : {}),
     lineItems: lineItems.map(({ id, ...rest }) => rest),
     itemLevelDiscountPercent: Number(itemLevelDiscountPercent) || 0,
     additionalCharges: additionalCharges.map(({ id, ...rest }) => rest),
@@ -574,7 +617,7 @@ export function InvoiceForm({ mode, invoiceId, initialInvoice }: { mode: "create
             </Button>
           </Link>
           <div className="flex items-center gap-2">
-            <h1 className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground/60">{mode === "create" ? "Create Invoice" : "Edit Invoice"} /</h1>
+            <h1 className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground/60">{isCreditNote ? (mode === "create" ? "Create Credit Note" : "Edit Credit Note") : (mode === "create" ? "Create Invoice" : "Edit Invoice")} /</h1>
             <span className="text-lg font-black tracking-tight text-primary">{orgName}</span>
           </div>
 
@@ -614,6 +657,23 @@ export function InvoiceForm({ mode, invoiceId, initialInvoice }: { mode: "create
       </header>
 
       <main className="max-w-6xl mx-auto p-6 space-y-6">
+        {isCreditNote && (
+          <div className="bg-amber-500/10 border border-amber-500/30 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="text-sm text-foreground">
+              <span className="font-semibold">Credit Note</span>
+              {originalInvoiceNumber ? ` linked to invoice ${originalInvoiceNumber}` : originalInvoiceId ? ` linked to invoice ${originalInvoiceId}` : ""}
+              <span className="text-muted-foreground"> — reduces revenue, GST output, and Accounts Receivable.</span>
+            </div>
+            <Input
+              id="credit-note-reason"
+              aria-label="Credit note reason"
+              value={creditNoteReason}
+              onChange={(e) => setCreditNoteReason(e.target.value)}
+              placeholder="Reason (e.g. Sales return, rate difference)"
+              className="h-9 sm:w-80 rounded-none border-border/40 bg-background"
+            />
+          </div>
+        )}
         {/* TOP SECTION */}
         <div className="grid grid-cols-4 gap-6 bg-card p-6 rounded-none border border-border/40 shadow-none">
           <div className="col-span-4 lg:col-span-2 space-y-2">

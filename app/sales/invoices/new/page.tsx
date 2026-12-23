@@ -1,9 +1,17 @@
 "use client";
 
+import { Suspense } from "react";
+import { useSearchParams } from "next/navigation";
 import { useSession } from "next-auth/react";
 import { DashboardLayout } from "@/components/dashboard/DashboardLayout";
 import { salesSidebarConfig } from "@/config/sidebar/sales";
 import { InvoiceForm } from "@/components/sales/invoices/InvoiceForm";
+
+function CreateInvoiceInner() {
+  const searchParams = useSearchParams();
+  const creditNoteFor = searchParams.get("creditNoteFor") || undefined;
+  return <InvoiceForm mode="create" creditNoteFor={creditNoteFor} />;
+}
 
 export default function CreateInvoicePage() {
   const { data: session } = useSession();
@@ -22,7 +30,9 @@ export default function CreateInvoicePage() {
       userName={session?.user?.name ?? "User"}
       userEmail={session?.user?.email ?? ""}
     >
-      <InvoiceForm mode="create" />
+      <Suspense fallback={null}>
+        <CreateInvoiceInner />
+      </Suspense>
     </DashboardLayout>
   );
 }

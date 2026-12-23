@@ -171,8 +171,23 @@ export async function POST(request: NextRequest) {
     delete body.newPayments;
     if ("error" in parsedPayments) return NextResponse.json({ success: false, message: parsedPayments.error }, { status: 400 });
     const newPayments = parsedPayments.rows;
-    const foreignRef = await rejectForeignRecords([[Customer, [body.customerId]], [BankAccount, [body.bankAccountId]], [Product, (body.lineItems ?? []).map((l: any) => l.itemId)]], tenantId);
+    const foreignRef = await rejectForeignRecords([[Customer, [body.customerId]], [BankAccount, [body.bankAccountId]], [Product, (body.lineItems ?? []).map((l: any) => l.itemId)], [SalesInvoice, [body.originalInvoiceId]]], tenantId);
     if (foreignRef) return foreignRef;
+    const isCreditNote = body.isCreditNote === true;
+    body.isCreditNote = isCreditNote;
+    if (isCreditNote) {
+      if (newPayments.length || body.markedFullyPaid) {
+        return NextResponse.json({ success: false, message: "Credit notes reduce Accounts Receivable directly and cannot include payments." }, { status: 400 });
+      }
+      if (body.originalInvoiceId) {
+        const orig = await SalesInvoice.findOne({ _id: body.originalInvoiceId, tenantId }).select("isCreditNote").lean();
+        if (!orig) return NextResponse.json({ success: false, message: "Original invoice not found." }, { status: 404 });
+        if (orig.isCreditNote) return NextResponse.json({ success: false, message: "A credit note cannot reference another credit note." }, { status: 400 });
+      }
+    } else {
+      delete body.originalInvoiceId;
+      delete body.creditNoteReason;
+    }
     const isDraft = body.status === SALES_INVOICE_STATUS.DRAFT;
     const requestedStatus = body.status || SALES_INVOICE_STATUS.SAVED;
     if (newPayments.length) {
