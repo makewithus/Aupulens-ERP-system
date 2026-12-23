@@ -48,10 +48,10 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const { resolveInStartingChart, StartingChartError, applyStartingChartWithRetry } = await import("@/lib/accounting/startingChart");
-    let startingRows: ReturnType<typeof resolveInStartingChart>["rows"];
+    const { newCompanyChartRows, StartingChartError, applyStartingChartWithRetry } = await import("@/lib/accounting/startingChart");
+    let startingRows: ReturnType<typeof newCompanyChartRows>;
     try {
-      startingRows = resolveInStartingChart(coaAdditions).rows;
+      startingRows = newCompanyChartRows(coaAdditions, NEW_COMPANY_KERNEL_SETTINGS);
     } catch (chartError) {
       if (chartError instanceof StartingChartError) {
         return NextResponse.json({ error: chartError.message }, { status: 422 });

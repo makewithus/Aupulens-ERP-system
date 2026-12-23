@@ -4,7 +4,7 @@
  */
 import { describe, it, expect } from "vitest";
 import {
-  checkChartRows, composeChart, inStartingChart, IN_COA_PACK, StartingChartError,
+  checkChartRows, composeChart, inStartingChart, IN_COA_ADDITIONS, IN_COA_PACK, newCompanyChartRows, StartingChartError,
   type BaseChartFile, type InCoaAddition, type ChartAdditionFile,
 } from "@/lib/accounting/startingChart";
 
@@ -176,5 +176,17 @@ describe("India starting chart pack (packs/in/coa)", () => {
   it("services and trading each leave the other revenue line inactive", () => {
     expect(byCode(inStartingChart(["services"])).get("410210")?.inactive).toBe(true);
     expect(byCode(inStartingChart(["trading"])).get("410110")?.inactive).toBe(true);
+  });
+
+  it("a new company with the stock engine gets stock and GRNI accounts, whatever it chose, and loses no revenue line", () => {
+    const on = { inventory: { enabled: true } };
+    for (const pick of [undefined, ...IN_COA_ADDITIONS.map((a) => [a])]) {
+      const rows = byCode(newCompanyChartRows(pick, on));
+      expect(rows.get("212320")?.accountClass, String(pick)).toBe("accrued_expense");
+      expect([...rows.values()].some((r) => r.accountClass === "inventory"), String(pick)).toBe(true);
+    }
+    expect(byCode(newCompanyChartRows(undefined, on)).get("410110")?.inactive).toBeFalsy();
+    expect(newCompanyChartRows(["trading"], on)).toEqual(inStartingChart(["trading"]));
+    expect(newCompanyChartRows(undefined, { inventory: { enabled: false } })).toEqual(inStartingChart());
   });
 });

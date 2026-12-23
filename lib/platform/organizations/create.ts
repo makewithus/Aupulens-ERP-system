@@ -25,7 +25,7 @@ import { emitPlatformAuditEvent } from "@/lib/platform/audit/emit";
 import { assignPlan } from "@/lib/platform/entitlements/assignPlan";
 import {
   applyStartingChart,
-  resolveInStartingChart,
+  newCompanyChartRows,
   StartingChartError,
   type InCoaAddition,
 } from "@/lib/accounting/startingChart";
@@ -85,9 +85,9 @@ export async function createOrganization(
   if (!cleanName) {
     throw new OrganizationCreateError("Organisation name is required.", 400);
   }
-  let startingRows: ReturnType<typeof resolveInStartingChart>["rows"];
+  let startingRows: ReturnType<typeof newCompanyChartRows>;
   try {
-    startingRows = resolveInStartingChart(input.coaAdditions).rows;
+    startingRows = newCompanyChartRows(input.coaAdditions, NEW_COMPANY_KERNEL_SETTINGS);
   } catch (err) {
     if (err instanceof StartingChartError) throw new OrganizationCreateError(err.message, 422);
     throw err;

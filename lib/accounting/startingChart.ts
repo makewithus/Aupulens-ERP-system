@@ -84,6 +84,18 @@ export function resolveInStartingChart(rawAdditions?: unknown): { additions: InC
   return { additions, rows: inStartingChart(additions) };
 }
 
+/**
+ * Chart rows for a new company. Every new company starts with the stock engine on, and a receipt needs the stock and
+ * GRNI accounts, so they are added even when the company chose neither trading nor manufacturing. Only the pack's
+ * accounts: its "inactive" list would switch off service revenue.
+ */
+export function newCompanyChartRows(rawAdditions: unknown, kernel: { inventory?: { enabled?: boolean } }): ChartRow[] {
+  const { additions, rows } = resolveInStartingChart(rawAdditions);
+  if (!kernel.inventory?.enabled || additions.includes("trading") || additions.includes("manufacturing")) return rows;
+  const { id, version, add } = IN_COA_PACK.additions.trading;
+  return composeChart(IN_COA_PACK.base, [...additions.map((a) => IN_COA_PACK.additions[a]), { id, version, add }]);
+}
+
 export class StartingChartError extends Error {
   constructor(readonly problems: string[]) {
     super(`Starting chart is invalid: ${problems.join("; ")}`);
