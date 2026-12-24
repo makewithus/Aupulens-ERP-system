@@ -257,6 +257,7 @@ describe("Accounting & Finance API Verification (Module 6)", () => {
     it("returns 400 when Total Debit does not equal Total Credit", async () => {
       const payload = {
         header: { journalType: "general", date: new Date().toISOString() },
+        status: "posted",
         lineIds: [
           { accountId: ownAccountId, debit: 1000, credit: 0 },
           { accountId: secondAccountId, debit: 0, credit: 950 },

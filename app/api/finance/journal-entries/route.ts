@@ -15,7 +15,7 @@ import { reverseOnProblem } from "@/lib/finance/journalForm";
 import AiSchedule, { AI_SCHEDULE_STATUS } from "@/models/ai/AiSchedule";
 import { createJournalEntry, isAwaitingReview, PostingRuleError } from "@/lib/accounting/posting";
 import { FiscalYearClosedError } from "@/lib/accounting/fiscalYearLock";
-import { getJournalLineTotals, journalLinesAreBalanced } from "@/lib/accounting/journal-validation";
+import { getJournalLineTotals, journalLinesAreBalanced, requiresBalancedJournal } from "@/lib/accounting/journal-validation";
 import { applySemanticRulesAndClassify } from "@/lib/accounting/smart-rules";
 import { assertTransactionNotLocked, TransactionLockError } from "@/lib/accounting/transactionLock";
 import { dropFields, JOURNAL_AUDIT_FIELDS } from "@/lib/api/editableFields";
@@ -120,7 +120,8 @@ export async function POST(req: NextRequest) {
         }
       }
 
-      if (!journalLinesAreBalanced(body.lineIds)) {
+      // JRN-06: a draft may wait unbalanced; anything on its way to posting may not.
+      if (requiresBalancedJournal(body) && !journalLinesAreBalanced(body.lineIds)) {
         const totals = getJournalLineTotals(body.lineIds);
         return NextResponse.json(
           { error: `Unbalanced journal entry: Total Debit (${totals.debit.toFixed(2)}) must exactly equal Total Credit (${totals.credit.toFixed(2)}).` },

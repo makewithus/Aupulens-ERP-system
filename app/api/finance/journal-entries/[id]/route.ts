@@ -99,7 +99,8 @@ export async function PATCH(
         }
       }
 
-      if (!journalLinesAreBalanced(body.lineIds)) {
+      // JRN-06: a draft may wait unbalanced; the check below covers the stored status.
+      if (requiresBalancedJournal(body) && !journalLinesAreBalanced(body.lineIds)) {
         const totals = getJournalLineTotals(body.lineIds);
         return NextResponse.json(
           { error: `Unbalanced journal entry: Total Debit (${totals.debit.toFixed(2)}) must exactly equal Total Credit (${totals.credit.toFixed(2)}).` },

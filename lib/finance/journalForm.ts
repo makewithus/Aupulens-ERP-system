@@ -28,6 +28,38 @@ export function needsAdjustment(accountClass: unknown): boolean {
   return isAccountClassId(accountClass) && getAccountClass(accountClass).manualPosting === "ADJUSTMENT_ONLY";
 }
 
+type AmountLine = { debit?: unknown; credit?: unknown };
+const paise = (v: unknown) => Math.round((Number(v) || 0) * 100);
+/** Debits less credits, in paise. */
+export const journalDifference = (lines: AmountLine[] = []) => lines.reduce((sum, l) => sum + paise(l.debit) - paise(l.credit), 0);
+
+type Side = "debit" | "credit";
+export type GridLine = AmountLine & { accountId?: any; /** JRN-06: the side the screen filled, not the person. */ auto?: Side } & Record<string, any>;
+/** GST and TDS amounts come from the tax rules, never from what is missing. */
+export const isTaxLine = (accountClass: unknown) => accountClass === "tax_input" || accountClass === "tax_output";
+const signed = (minor: number) => ({ debit: Math.max(minor, 0) / 100, credit: Math.max(-minor, 0) / 100 });
+
+/** JRN-06: puts the balancing amount on the last line with no amount typed, marked Auto. Fills nothing else. */
+export function fillOtherSide(lines: GridLine[], on: boolean, classOf: (line: GridLine) => unknown): GridLine[] {
+  if (!on) return lines;
+  const next = lines.map((l) => (l.auto ? { ...l, debit: 0, credit: 0, auto: undefined } : l));
+  const difference = journalDifference(next);
+  const at = next.findLastIndex((l) => !paise(l.debit) && !paise(l.credit) && !isTaxLine(classOf(l)));
+  if (difference && at >= 0) next[at] = { ...next[at], ...signed(-difference), auto: difference > 0 ? "credit" : "debit" };
+  return next;
+}
+
+/** An amount the person types is theirs; typing on an Auto line replaces what the screen filled. */
+export function typeAmount(line: GridLine, side: Side, value: number): GridLine {
+  return { ...line, ...(line.auto ? { debit: 0, credit: 0 } : {}), [side]: value, auto: undefined };
+}
+
+/** "Put it on this line": changes that line by the difference, so the entry balances. */
+export function putDifferenceOn(lines: GridLine[], index: number): GridLine[] {
+  const own = journalDifference([lines[index]]) - journalDifference(lines);
+  return lines.map((l, i) => (i === index ? { ...l, ...signed(own), auto: undefined } : l));
+}
+
 const dayOf = (date: unknown) => (date ? businessDate(date as Date | string) : null) ?? "";
 const dmy = (day: string) => day.split("-").reverse().join("/");
 
