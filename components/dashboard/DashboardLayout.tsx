@@ -10,7 +10,7 @@ import { DashboardSidebar } from "./DashboardSidebar";
 import { AiSidebar } from "./AiSidebar";
 import { buildDashboardBreadcrumbs } from "@/lib/navigation/breadcrumbs";
 import { cn } from "@/lib/utils";
-import { clearAllStores } from "@/store/authStore";
+import { clearAllStores, useAuthStore } from "@/store/authStore";
 import { useAiChatStore } from "@/store/aiChatStore";
 import { menuForPath, visibleMenu } from "@/config/navigation/moduleMenus";
 import { AskBar, isModuleHome } from "./AskBar";
@@ -48,13 +48,16 @@ export function DashboardLayout({
   breadcrumbs,
   userName,
   userEmail,
-  userRole,
+  userRole: pageRole,
   onSignOut,
   className,
   profilePath,
   profileHref,
 }: DashboardLayoutProps) {
   const pathname = usePathname();
+  // Many pages do not pass a role; without one the search bar finds no pages and the menu is not filtered.
+  const signedInRole = useAuthStore((s) => s.user?.role);
+  const userRole = pageRole || signedInRole;
   const isFinanceLayout =
     dashboardTitle === "Finance" || (pathname?.startsWith("/finance") ?? false);
   const baseSections = sidebarSections || sidebarConfig || [];
