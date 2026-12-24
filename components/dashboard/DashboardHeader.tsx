@@ -564,7 +564,7 @@ export function DashboardHeader({
 
           {/* RIGHT SECTION */}
           <div className="flex shrink-0 items-center gap-0.5 sm:gap-1.5">
-            <GlobalSearch sidebarConfig={sidebarConfig} />
+            <GlobalSearch sidebarConfig={sidebarConfig} userRole={activeUserRole} />
 
             <div className="hidden sm:block"><WorkspaceSwitcher /></div>
 

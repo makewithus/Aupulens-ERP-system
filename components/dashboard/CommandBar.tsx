@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Command } from "cmdk";
-import { financeNativeSidebarConfig } from "@/config/sidebar/financeNative";
+import { FINANCE_SEARCH_INDEX, roleAllowsFinanceSearch } from "@/config/navigation/financeSearchIndex";
 import type { SidebarSection } from "@/components/dashboard/DashboardSidebar";
 import { useAiChatStore } from "@/store/aiChatStore";
 import { Search, Sparkles, ArrowRight, FileText } from "lucide-react";
@@ -25,7 +25,7 @@ const FINANCE_QUICK_ACTIONS: Array<{ id: string; label: string; href: string; hi
   { id: "act-bills", label: "Vendor Bills Workspace", href: "/finance/bills", hint: "UI-07" },
 ];
 
-export function CommandBar({ sidebarConfig }: { sidebarConfig?: SidebarSection[] }) {
+export function CommandBar({ sidebarConfig, userRole }: { sidebarConfig?: SidebarSection[]; userRole?: string }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -84,17 +84,23 @@ export function CommandBar({ sidebarConfig }: { sidebarConfig?: SidebarSection[]
 
   const navItems = useMemo(() => {
     const seen = new Set<string>();
-    const out: Array<{ title: string; href: string; section: string }> = [];
-    const sources = [...(sidebarConfig ?? []), ...financeNativeSidebarConfig];
-    for (const sec of sources) {
+    const out: Array<{ title: string; href: string; section: string; keywords?: string[] }> = [];
+    for (const sec of sidebarConfig ?? []) {
       for (const item of sec.items ?? []) {
         if (!item?.href || item.disabled || seen.has(item.href)) continue;
         seen.add(item.href);
         out.push({ title: item.title, href: item.href, section: sec.title ?? "Navigation" });
       }
     }
+    if (roleAllowsFinanceSearch(userRole)) {
+      for (const entry of FINANCE_SEARCH_INDEX) {
+        if (seen.has(entry.href)) continue;
+        seen.add(entry.href);
+        out.push({ title: entry.title, href: entry.href, section: entry.section, keywords: entry.keywords });
+      }
+    }
     return out;
-  }, [sidebarConfig]);
+  }, [sidebarConfig, userRole]);
 
   const go = (href: string, openAi = false) => {
     setOpen(false);
@@ -174,10 +180,11 @@ export function CommandBar({ sidebarConfig }: { sidebarConfig?: SidebarSection[]
           </Command.Group>
 
           <Command.Group heading="Pages" className="px-2 py-1 text-[10px] font-mono uppercase tracking-wider text-muted-foreground">
-            {navItems.slice(0, 24).map((item) => (
+            {navItems.map((item) => (
               <Command.Item
                 key={item.href}
-                value={`${item.title} ${item.section} ${item.href}`}
+                value={`${item.title} ${item.section} ${item.href} ${item.keywords?.join(" ") ?? ""}`}
+                keywords={item.keywords}
                 onSelect={() => go(item.href)}
                 className="flex items-center justify-between gap-2 px-2.5 py-2 text-xs text-foreground cursor-pointer aria-selected:bg-accent"
               >

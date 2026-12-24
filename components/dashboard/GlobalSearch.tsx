@@ -7,6 +7,7 @@ import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
+import { FINANCE_SEARCH_INDEX, roleAllowsFinanceSearch } from "@/config/navigation/financeSearchIndex";
 
 interface SidebarItem {
   title: string;
@@ -21,11 +22,13 @@ interface SidebarSection {
 
 interface GlobalSearchProps {
   sidebarConfig: SidebarSection[];
+  userRole?: string;
   className?: string;
 }
 
 export function GlobalSearch({
   sidebarConfig,
+  userRole,
   className,
 }: GlobalSearchProps) {
   const router = useRouter();
@@ -55,20 +58,30 @@ export function GlobalSearch({
     return () => { clearTimeout(t); controller.abort(); };
   }, [searchQuery]);
 
-  const allPages = sidebarConfig.flatMap((section) =>
-    section.items.map((item) => ({
-      title: item.title,
-      href: item.href,
-      section: section.title || "",
-      icon: item.icon,
-    })),
-  );
+  const seenHrefs = new Set<string>();
+  const allPages: Array<{ title: string; href: string; section: string; icon?: any; keywords?: string[] }> = [];
+  for (const section of sidebarConfig) {
+    for (const item of section.items) {
+      if (seenHrefs.has(item.href)) continue;
+      seenHrefs.add(item.href);
+      allPages.push({ title: item.title, href: item.href, section: section.title || "", icon: item.icon });
+    }
+  }
+  if (roleAllowsFinanceSearch(userRole)) {
+    for (const entry of FINANCE_SEARCH_INDEX) {
+      if (seenHrefs.has(entry.href)) continue;
+      seenHrefs.add(entry.href);
+      allPages.push({ title: entry.title, href: entry.href, section: entry.section, icon: entry.icon, keywords: entry.keywords });
+    }
+  }
 
-  const filteredPages = searchQuery.trim()
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const filteredPages = normalizedQuery
     ? allPages.filter(
         (page) =>
-          page.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-          page.section.toLowerCase().includes(searchQuery.toLowerCase()),
+          page.title.toLowerCase().includes(normalizedQuery) ||
+          page.section.toLowerCase().includes(normalizedQuery) ||
+          (page.keywords?.some((k) => k.toLowerCase().includes(normalizedQuery)) ?? false),
       )
     : [];
 
