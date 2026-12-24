@@ -209,9 +209,12 @@ describe("§67.10 client decisions in the guard (Step 3)", () => {
     const f = facts([ROUND, SALES, AR], { roundingAccountId: "round" });
     const r = evaluateJournal(journal([dr("ar", 1_000_00, { partyId: "cust1" }), cr("sales", 999_50), cr("round", 50)], { origin: "sales" }), f);
     expect(rules(r)).toEqual([]);
-    // an ordinary other_expense account keeps both rules
+    // an ordinary other_expense account keeps S-01 on sales (dd256c18 added "sales" for realised FX loss)
     const plain = evaluateJournal(journal([dr("ar", 1_000_00, { partyId: "cust1" }), cr("sales", 999_50), cr("rent", 50)], { origin: "sales" }), facts([acct("rent", "other_expense"), SALES, AR]));
-    expect(rules(plain)).toEqual(expect.arrayContaining(["H-05", "S-01"]));
+    expect(rules(plain)).toContain("S-01");
+    // and still raises H-05 + S-01 for an origin outside other_expense.postedBy
+    const disallowed = evaluateJournal(journal([dr("ar", 1_000_00, { partyId: "cust1" }), cr("sales", 999_50), cr("rent", 50)], { origin: "depreciation" }), facts([acct("rent", "other_expense"), SALES, AR]));
+    expect(rules(disallowed)).toEqual(expect.arrayContaining(["H-05", "S-01"]));
   });
 
   it("D4: GRNI takes only inventory and purchase postings, either side; manual and period close are refused", () => {
