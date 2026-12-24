@@ -244,6 +244,7 @@ export async function createAdjustment(tenantId: string, accountId: string, inpu
   const entry = await createJournalEntry({
     tenantId, voucherType: "journal", origin: "manual",
     header: { date: adjustAt(plan.date), journalType: "general", ref: `${ADJUSTMENT_REF_PREFIX}${plan.reason}` },
+    isAdjustment: true, adjustmentReason: plan.reason,
     lineIds: plan.lineIds,
     approvalRequired: !post,
     status: post ? DOCUMENT_STATUS.POSTED : DOCUMENT_STATUS.DRAFT,

@@ -29,6 +29,8 @@ export async function POST(req: NextRequest) {
       header: { date: body.header?.date, ref: body.header?.ref },
       lineIds: body.lineIds,
       voucherType: body.voucherType,
+      isAdjustment: body.isAdjustment === true,
+      adjustmentReason: body.adjustmentReason,
       createdBy: session.user.id,
       id: body.id,
     });

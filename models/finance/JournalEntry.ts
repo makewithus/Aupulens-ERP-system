@@ -42,6 +42,9 @@ export interface IJournalEntry extends Document {
     warning?: string;
     reason?: string;
   };
+  /** JRN-02: a manual correction of an account a module normally owns, and why it was made. */
+  isAdjustment?: boolean;
+  adjustmentReason?: string;
   // ─── Posting guard (PRD §66.3, ACC-05): written by lib/accounting/posting.ts, never from a request ───
   origin?: string; // module that wrote the journal (registry SourceModule)
   payrollRunId?: mongoose.Types.ObjectId; // §67.10 D2: the Payroll run a payroll journal posts
@@ -130,6 +133,8 @@ const JournalEntrySchema = new Schema<IJournalEntry>(
       warning: { type: String },
       reason: { type: String },
     },
+    isAdjustment: { type: Boolean },
+    adjustmentReason: { type: String },
     // ─── Existing fields ───
     origin: { type: String },
     payrollRunId: { type: Schema.Types.ObjectId, ref: "Payroll" },

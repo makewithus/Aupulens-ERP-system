@@ -17,6 +17,7 @@ import {
   validateJournalLinesForPosting,
 } from "@/lib/accounting/journal-validation";
 import { applySemanticRulesAndClassify } from "@/lib/accounting/smart-rules";
+import { manualJournalRefusal } from "@/lib/accounting/manualJournal";
 import { AdjustmentApprovalError, clearJournalFlags, deleteDraftJournalEntry, isAwaitingReview, PostingRuleError, updateJournalEntry } from "@/lib/accounting/posting";
 import { FiscalYearClosedError } from "@/lib/accounting/fiscalYearLock";
 import { assertTransactionNotLocked, TransactionLockError } from "@/lib/accounting/transactionLock";
@@ -235,6 +236,11 @@ export async function PATCH(
     }
 
     const wantsPost = nextStatus === DOCUMENT_STATUS.POSTED && !existingIsPosted;
+    if (wantsPost) {
+      const stored = existing.toObject();
+      const refusal = await manualJournalRefusal(tenantId, { ...stored, ...body, header: { ...stored.header, ...body.header } });
+      if (refusal) return NextResponse.json(refusal, { status: 422 });
+    }
     const item = await updateJournalEntry(tenantId, id, body, { reviewSoftFlags: true });
 
     if (wantsPost && isAwaitingReview(item)) {

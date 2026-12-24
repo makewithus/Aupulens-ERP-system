@@ -1,6 +1,7 @@
 import Account from "@/models/finance/Account";
 import AccountType from "@/models/finance/AccountType";
 import { postingGuardMode } from "@/lib/accounting/postingGuard";
+import { journalAdjustment } from "@/lib/finance/journalForm";
 
 /** One of the five buckets this validator reasons about. */
 type Category = "expense" | "income" | "asset" | "liability" | "cashOrBank" | "equity" | null;
@@ -98,7 +99,10 @@ export async function applySemanticRulesAndClassify(body: any, tenantId: string)
   // second user's acknowledgement replaces allowNonStandard. Until then (observe) the old check stays.
   if (semanticError && postingGuardMode() === "enforce") semanticError = null;
   if (semanticError) {
-    if (!body.allowNonStandard) {
+    // JRN-02: an adjustment with its reason is already the recorded override, so it is not asked for twice.
+    const adjustment = journalAdjustment(body);
+    const explained = adjustment.isAdjustment && Boolean(adjustment.reason);
+    if (!body.allowNonStandard && !explained) {
       return { ok: false, error: semanticError };
     }
     // Override path: don't block, but leave an audit trail instead of
@@ -106,7 +110,7 @@ export async function applySemanticRulesAndClassify(body: any, tenantId: string)
     body.semanticOverride = {
       applied: true,
       warning: semanticError,
-      reason: typeof body.overrideReason === "string" ? body.overrideReason : undefined,
+      reason: typeof body.overrideReason === "string" ? body.overrideReason : explained ? adjustment.reason : undefined,
     };
   }
 

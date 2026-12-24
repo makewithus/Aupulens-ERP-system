@@ -9,6 +9,7 @@ import {
   VOUCHER_STATUS,
   VOUCHER_TYPE,
 } from "@/lib/constants/statuses";
+import { manualJournalRefusal } from "@/lib/accounting/manualJournal";
 import { createJournalEntry, isAwaitingReview, PostingRuleError } from "@/lib/accounting/posting";
 import { FiscalYearClosedError } from "@/lib/accounting/fiscalYearLock";
 import { getJournalLineTotals, journalLinesAreBalanced } from "@/lib/accounting/journal-validation";
@@ -131,6 +132,11 @@ export async function POST(req: NextRequest) {
     const classification = await applySemanticRulesAndClassify(body, tenantId);
     if (!classification.ok) {
       return NextResponse.json({ error: classification.error }, { status: 400 });
+    }
+
+    if (body.status === DOCUMENT_STATUS.POSTED || body.voucherStatus === VOUCHER_STATUS.POSTED) {
+      const refusal = await manualJournalRefusal(tenantId, { ...body, origin: "manual" });
+      if (refusal) return NextResponse.json(refusal, { status: 422 });
     }
 
     const entry = await createJournalEntry({

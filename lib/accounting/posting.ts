@@ -38,13 +38,12 @@ import {
   type RuleAcknowledgement,
   type RuleViolation,
 } from "@/lib/accounting/postingGuard";
+import { customersNotVendors } from "@/lib/accounting/journalParties";
+import { ADJUSTMENT_REF_PREFIX, isAdjustmentRef, journalAdjustment } from "@/lib/finance/journalForm";
 
 type JournalType = "sale" | "purchase" | "cash" | "bank" | "general" | "opening";
 
-/** COA-09: `header.ref` tag of a tagged adjustment (§66.2 ADJUSTMENT_ONLY): "Adjustment: <reason>". */
-export const ADJUSTMENT_REF_PREFIX = "Adjustment: ";
-export const isAdjustmentRef = (ref: unknown): ref is string =>
-  typeof ref === "string" && ref.startsWith(ADJUSTMENT_REF_PREFIX) && ref.trim().length > ADJUSTMENT_REF_PREFIX.trim().length;
+export { ADJUSTMENT_REF_PREFIX, isAdjustmentRef };
 
 /** COA-09 (D16.11): a tagged adjustment marked `approvalRequired` posts only after another user approved it. */
 export class AdjustmentApprovalError extends Error {
@@ -85,6 +84,9 @@ export type JournalPostingInput = {
   validatedBy?: string | mongoose.Types.ObjectId;
   ledgerUpdatedAt?: Date;
   createdBy?: string | mongoose.Types.ObjectId;
+  /** JRN-02: a tagged adjustment and why it was made (ADJUSTMENT_ONLY classes need both). */
+  isAdjustment?: boolean;
+  adjustmentReason?: string;
   /** ACC-05: the module writing the journal; derived from the voucher/journal type when omitted. */
   origin?: JournalOrigin;
   reversedEntryId?: string | mongoose.Types.ObjectId;
@@ -172,9 +174,10 @@ function storedAcknowledgements(flags: StoredFlag[] | undefined): RuleAcknowledg
 }
 
 function toGuardDraft(
-  journal: { header?: { date?: Date; ref?: string }; lineIds?: any[]; voucherType?: string; createdBy?: unknown; ruleFlags?: StoredFlag[]; payrollRunId?: unknown },
+  journal: { header?: { date?: Date; ref?: string }; lineIds?: any[]; voucherType?: string; isAdjustment?: boolean; adjustmentReason?: string | null; createdBy?: unknown; ruleFlags?: StoredFlag[]; payrollRunId?: unknown },
   origin: JournalOrigin,
 ): JournalDraft {
+  const adjustment = journalAdjustment(journal);
   return {
     date: journal.header?.date ?? new Date(),
     origin,
@@ -182,7 +185,7 @@ function toGuardDraft(
     payrollRunId: journal.payrollRunId ? String(journal.payrollRunId) : null,
     createdBy: journal.createdBy ? String(journal.createdBy) : undefined,
     acknowledgements: storedAcknowledgements(journal.ruleFlags),
-    ...(isAdjustmentRef(journal.header?.ref) ? { isAdjustment: true, reason: journal.header!.ref!.slice(ADJUSTMENT_REF_PREFIX.length) } : {}),
+    ...(adjustment.isAdjustment ? adjustment : {}),
     lines: (journal.lineIds ?? []).map((l: any) => ({
       accountId: String(l.accountId?._id ?? l.accountId ?? ""),
       debitMinor: toMinor(l.debit),
@@ -342,6 +345,7 @@ export async function buildJournalEntryPayload(
   }
 
   const name = input.header.name?.trim() || makeDraftJournalName();
+  const adjustment = journalAdjustment(input);
   const inferredTotals = inferTotals(lineIds);
 
   return {
@@ -354,6 +358,9 @@ export async function buildJournalEntryPayload(
     },
     voucherStatus,
     status,
+    // A reason without the switch means nothing, so it is not stored.
+    isAdjustment: adjustment.isAdjustment || undefined,
+    adjustmentReason: adjustment.reason || undefined,
     approvalRequired: input.approvalRequired || false,
     validatedAt:
       input.validatedAt ||
@@ -388,6 +395,8 @@ export async function checkJournal(input: {
   header?: { date?: Date | string; ref?: string };
   lineIds?: any[];
   voucherType?: string;
+  isAdjustment?: boolean;
+  adjustmentReason?: string | null;
   createdBy?: string;
   id?: string;
 }) {
@@ -404,13 +413,23 @@ export async function checkJournal(input: {
       },
       lineIds: sanitizeLineIds(input.lineIds ?? []).map(normalizeLine),
       voucherType: input.voucherType,
+      isAdjustment: input.isAdjustment,
+      adjustmentReason: input.adjustmentReason,
       createdBy: existing?.createdBy ?? input.createdBy,
       ruleFlags: existing?.ruleFlags,
     },
     input.origin,
   );
   if (existing) draft.existingStatus = existing.status;
-  const result = evaluateJournal(draft, await loadGuardFacts(draft, { tenantId: input.tenantId }));
+  const facts = await loadGuardFacts(draft, { tenantId: input.tenantId });
+  // JRN-01: a person picks from the vendor list, so a record that is only a customer is not a vendor here.
+  const both = [...facts.parties].filter(([, types]) => types.has("customer") && types.has("vendor")).map(([id]) => id);
+  for (const id of await customersNotVendors(input.tenantId, both)) facts.parties.get(id)?.delete("vendor");
+  const result = evaluateJournal(draft, facts);
+  if (draft.isAdjustment && !draft.reason && !result.violations.some((v) => v.code === "ADJUSTMENT_REQUIRED")) {
+    result.violations.push({ rule: "H-05", code: "ADJUSTMENT_REQUIRED", line: null, message: "An adjustment needs a reason.", fix: "Write why the entry is needed." });
+    result.status = "rejected";
+  }
   const renumber = (v: RuleViolation) => ({ ...v, line: v.line ? keptIndexes[v.line - 1] + 1 : null });
   const mode = await resolveTenantGuardMode(input.tenantId);
   return {
@@ -607,6 +626,13 @@ export async function updateJournalEntry(
       delete patch.approvalRequired;
       if (patch.header?.ref !== undefined) patch.header = { ...patch.header, ref: existing.header.ref };
       if (patch["header.ref"] !== undefined) patch["header.ref"] = existing.header.ref;
+      delete patch.isAdjustment;
+      delete patch.adjustmentReason;
+    }
+    if (patch.isAdjustment !== undefined || patch.adjustmentReason !== undefined) {
+      const isAdjustment = (patch.isAdjustment ?? existing.isAdjustment) === true;
+      patch.isAdjustment = isAdjustment;
+      patch.adjustmentReason = isAdjustment ? journalAdjustment({ isAdjustment, adjustmentReason: patch.adjustmentReason ?? existing.adjustmentReason }).reason : null;
     }
     // F21: editing lines/header after another user approved invalidates that prior approval.
     if (
@@ -631,6 +657,8 @@ export async function updateJournalEntry(
         header: { ...(existing.header as any)?.toObject?.() ?? existing.header, ...(patch.header ?? {}) },
         lineIds: patch.lineIds ?? existing.lineIds,
         voucherType: patch.voucherType ?? existing.voucherType,
+        isAdjustment: patch.isAdjustment ?? existing.isAdjustment,
+        adjustmentReason: patch.adjustmentReason ?? existing.adjustmentReason,
         createdBy: existing.createdBy,
         ruleFlags: existing.ruleFlags,
         payrollRunId: existing.payrollRunId,
@@ -794,8 +822,11 @@ export async function reverseJournal(
       ...(obj.amountCurrency ? { amountCurrency: -obj.amountCurrency } : {}),
     };
   });
+  // The reversal of an adjustment is that adjustment undone, so it carries the same tag.
+  const adjustment = journalAdjustment(orig);
   const reversal = await createPostedJournalEntry({
     tenantId,
+    ...(adjustment.isAdjustment ? { isAdjustment: true, adjustmentReason: adjustment.reason } : {}),
     voucherType: orig.voucherType ?? "journal",
     origin: journalOrigin(orig),
     reversedEntryId: orig._id,

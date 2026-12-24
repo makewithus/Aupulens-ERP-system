@@ -100,7 +100,7 @@ export interface GuardFacts {
 export interface RuleViolation {
   rule: HardRule | SoftRule;
   /** A named refusal inside a rule, e.g. ROUNDING_OVER_CAP (H-03), CASH_BELOW_ZERO (H-09 / GT-I-03), or I_24_NO_PL_POSTING (I-24). */
-  code?: "ROUNDING_OVER_CAP" | "CASH_BELOW_ZERO" | "I_24_NO_PL_POSTING";
+  code?: "ROUNDING_OVER_CAP" | "CASH_BELOW_ZERO" | "I_24_NO_PL_POSTING" | "ADJUSTMENT_REQUIRED" | "PARTY_REQUIRED";
   line: number | null; // 1-based
   accountId?: string;
   message: string;
@@ -328,7 +328,7 @@ export function evaluateJournal(draft: JournalDraft, facts: GuardFacts): GuardRe
     } else if (draft.origin === "manual" && cls.manualPosting === "ADJUSTMENT_ONLY") {
       const missing = [!draft.isAdjustment && "mark it as an adjustment", !draft.reason?.trim() && "give a reason", cls.partyType && !l.partyId && `name the ${cls.partyType}`].filter(Boolean);
       if (missing.length) {
-        hard.push({ rule: "H-05", line: at(i), accountId: account.id, message: `${account.name} takes manual lines only as adjustments.`, fix: `To adjust it, ${missing.join(", ")}.` });
+        hard.push({ rule: "H-05", code: "ADJUSTMENT_REQUIRED", line: at(i), accountId: account.id, message: `${account.name} takes manual lines only as adjustments.`, fix: `To adjust it, ${missing.join(", ")}.` });
       }
     }
     // H-06: party-tracked accounts name a party of that type in this tenant.
@@ -346,7 +346,7 @@ export function evaluateJournal(draft: JournalDraft, facts: GuardFacts): GuardRe
       if (!types?.has(cls.partyType)) {
         const source = cls.partyType === "customer" ? "Invoices" : cls.partyType === "vendor" ? "Vendor Bills" : "Payroll";
         hard.push({
-          rule: "H-06", line: at(i), accountId: account.id,
+          rule: "H-06", code: "PARTY_REQUIRED", line: at(i), accountId: account.id,
           message: l.partyId ? `The ${cls.partyType} on this line is not in this workspace.` : `${account.name} needs ${cls.partyType === "employee" ? "an" : "a"} ${cls.partyType} on this line.`,
           fix: `Pick the ${cls.partyType}, or post through ${source}.`,
         });

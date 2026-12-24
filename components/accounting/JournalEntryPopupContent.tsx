@@ -18,6 +18,9 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { AdjustmentFields, JournalPartyField, PARTY_LABEL, type PartyOption } from "@/components/accounting/JournalFormFields";
+import { journalAdjustment, linePartyType, needsAdjustment } from "@/lib/finance/journalForm";
+import type { PartyType } from "@/lib/accounting/classes/registry";
 import { SelectSearchAdd } from "@/components/dashboard/SelectSearchAdd";
 import { toast } from "sonner";
 import { ModularModal } from "@/components/dashboard/ModularModal";
@@ -34,6 +37,7 @@ import {
   TableCell,
 } from "@/components/ui/table";
 
+const NO_PARTIES: Record<PartyType, PartyOption[]> = { customer: [], vendor: [], employee: [] };
 const idOf = (v: any) => (!v ? "" : typeof v === "string" ? v : v._id ? String(v._id) : "");
 
 interface JournalEntryPopupContentProps {
@@ -49,7 +53,8 @@ export function JournalEntryPopupContent({
 }: JournalEntryPopupContentProps) {
   const [accounts, setAccounts] = React.useState<any[]>([]);
   const [accountsLoading, setAccountsLoading] = React.useState(true);
-  const [partners, setPartners] = React.useState<any[]>([]);
+  const [partners, setPartners] = React.useState(NO_PARTIES);
+  const [failedLists, setFailedLists] = React.useState<PartyType[]>([]);
 
   // The Account model has two co-existing field styles (old `name`/`code`
   // vs. the newer Chart-of-Accounts-feature `accountName`/`accountCode`) —
@@ -64,6 +69,23 @@ export function JournalEntryPopupContent({
       })),
     [accounts],
   );
+
+  const classById = React.useMemo(() => new Map(accounts.map((a: any) => [String(a._id), a.accountClass])), [accounts]);
+  const classOf = (account: any) => classById.get(idOf(account)) ?? account?.accountClass;
+
+  const adjustment = journalAdjustment(formData);
+  const adjustmentRequired = (formData.lineIds || []).some((l: any) => needsAdjustment(classOf(l.accountId)));
+  const switchedOnHere = React.useRef(false);
+  React.useEffect(() => {
+    if (isViewOnly) return;
+    if (adjustmentRequired && !adjustment.isAdjustment) {
+      switchedOnHere.current = true;
+      setFormData((prev: any) => ({ ...prev, isAdjustment: true }));
+    } else if (!adjustmentRequired && switchedOnHere.current) {
+      switchedOnHere.current = false;
+      if (!adjustment.reason) setFormData((prev: any) => ({ ...prev, isAdjustment: false }));
+    }
+  }, [adjustmentRequired, adjustment.isAdjustment, isViewOnly]);
 
   // Partner Create State
   const [isPartnerModalOpen, setIsPartnerModalOpen] = React.useState(false);
@@ -94,7 +116,7 @@ export function JournalEntryPopupContent({
   // ACC-06: dry-run the posting guard while the user edits, so rule results show before submit.
   type RuleFinding = { rule: string; line: number | null; message: string; fix?: string };
   const [ruleCheck, setRuleCheck] = React.useState<{ violations: RuleFinding[]; flags: RuleFinding[] } | null>(null);
-  const checkKey = JSON.stringify([formData._id, formData.header?.date, formData.header?.ref, formData.voucherType, (formData.lineIds || []).map((l: any) => [idOf(l.accountId), idOf(l.partnerId), l.debit, l.credit])]);
+  const checkKey = JSON.stringify([formData._id, formData.header?.date, formData.header?.ref, formData.voucherType, adjustment, (formData.lineIds || []).map((l: any) => [idOf(l.accountId), idOf(l.partnerId), l.debit, l.credit])]);
   React.useEffect(() => {
     const lines = formData.lineIds || [];
     if (isViewOnly || !lines.some((l: any) => idOf(l.accountId))) {
@@ -112,6 +134,8 @@ export function JournalEntryPopupContent({
             id: formData._id || undefined,
             header: { date: formData.header?.date, ref: formData.header?.ref },
             voucherType: formData.voucherType,
+            isAdjustment: adjustment.isAdjustment,
+            adjustmentReason: adjustment.reason,
             lineIds: lines.map((l: any) => ({ ...l, accountId: idOf(l.accountId), partnerId: idOf(l.partnerId) })),
           }),
         });
@@ -135,10 +159,10 @@ export function JournalEntryPopupContent({
     return (
       <div className="space-y-0.5 text-xs" role="status">
         {errors.map((v, i) => (
-          <p key={`e${i}`} className="text-red-600">{v.rule}: {v.message}{v.fix ? ` ${v.fix}` : ""}</p>
+          <p key={`e${i}`} className="text-(--negative-text)">{v.message}{v.fix ? ` ${v.fix}` : ""}</p>
         ))}
         {warnings.map((v, i) => (
-          <p key={`w${i}`} className="text-amber-600">{v.rule} (needs review): {v.message}{v.fix ? ` ${v.fix}` : ""}</p>
+          <p key={`w${i}`} className="text-(--warning)">Needs review: {v.message}{v.fix ? ` ${v.fix}` : ""}</p>
         ))}
       </div>
     );
@@ -158,40 +182,27 @@ export function JournalEntryPopupContent({
   };
 
   const fetchPartners = async () => {
-    try {
-      const types: Array<{ type: "customer" | "vendor" | "employee"; label: string }> = [
-        { type: "customer", label: "Customer" },
-        { type: "vendor", label: "Vendor" },
-        { type: "employee", label: "Employee" },
-      ];
-      const results = await Promise.allSettled(
-        types.map(async ({ type, label }) => {
+    const failed: PartyType[] = [];
+    const lists = { ...NO_PARTIES };
+    await Promise.all(
+      (Object.keys(PARTY_LABEL) as PartyType[]).map(async (type) => {
+        try {
           const res = await fetch(`/api/finance/opening-balances/parties?type=${type}&all=1`);
-          if (!res.ok) return [];
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
           const data = await res.json();
-          return (data.parties || []).map((p: { id: string; name: string }) => ({
-            _id: p.id,
-            name: p.name,
-            partyType: label,
-          }));
-        }),
-      );
-      const merged = results.flatMap((r) => (r.status === "fulfilled" ? r.value : []));
-      if (merged.length > 0) {
-        setPartners(merged);
-        return;
-      }
-      const res = await fetch("/api/sales/customers");
-      const data = await res.json();
-      setPartners((data.items || []).map((c: any) => ({ _id: c._id, name: c.header?.name || c.name || "", partyType: "Customer" })));
-    } catch (error) {
-      console.error("Error fetching partners:", error);
-    }
+          lists[type] = (data.parties || []).map((p: { id: string; name: string }) => ({ _id: p.id, name: p.name, partyType: PARTY_LABEL[type] }));
+        } catch {
+          failed.push(type);
+        }
+      }),
+    );
+    setPartners(lists);
+    setFailedLists(failed);
   };
 
   const handleSavePartner = async (status: DocumentStatus) => {
     if (!partnerFormData.header.name) {
-      toast.error("Partner name is required");
+      toast.error("Customer name is required");
       return;
     }
     setIsSubmittingPartner(true);
@@ -203,7 +214,7 @@ export function JournalEntryPopupContent({
       });
       if (!res.ok) throw new Error("Failed to create partner");
       const created = await res.json();
-      toast.success("Partner created successfully");
+      toast.success("Customer created");
       await fetchPartners();
       setIsPartnerModalOpen(false);
       return created;
@@ -236,7 +247,10 @@ export function JournalEntryPopupContent({
 
   const updateLine = (index: number, field: string, value: any) => {
     const lines = [...formData.lineIds];
-    lines[index] = { ...lines[index], [field]: value };
+    const before = lines[index];
+    lines[index] = { ...before, [field]: value };
+    // A party picked for the old account must not travel unseen to one that takes another party, or none.
+    if (field === "accountId" && linePartyType(classOf(value)) !== linePartyType(classOf(before.accountId))) lines[index].partnerId = "";
     setFormData({ ...formData, lineIds: lines });
     if (field === "debit" || field === "credit") {
       calculateTotals(lines);
@@ -375,7 +389,7 @@ export function JournalEntryPopupContent({
             <TableHeader className="bg-muted/50 border-b">
               <TableRow className="text-[10px] uppercase font-bold tracking-widest text-muted-foreground text-left">
                 <TableHead className="px-4 py-3 min-w-[200px]">Account</TableHead>
-                <TableHead className="px-4 py-3 min-w-[200px]">Partner</TableHead>
+                <TableHead className="px-4 py-3 min-w-[200px]">Party</TableHead>
                 <TableHead className="px-4 py-3 min-w-[200px]">Label</TableHead>
                 <TableHead className="px-4 py-3 text-right w-[120px]">Debit</TableHead>
                 <TableHead className="px-4 py-3 text-right w-[120px]">Credit</TableHead>
@@ -391,10 +405,10 @@ export function JournalEntryPopupContent({
                   <TableCell className="px-2 py-2">
                     <SelectSearchAdd
                       items={accountOptions}
-                      value={line.accountId}
+                      value={idOf(line.accountId)}
                       onValueChange={(v) => updateLine(idx, "accountId", v)}
                       placeholder={accountsLoading ? "Loading accounts..." : "Select Account"}
-                      disabled={accountsLoading}
+                      disabled={accountsLoading || isViewOnly}
                       onAdd={onAddAccount}
                       dialogTitle="Create New Account"
                       className="border-none bg-transparent hover:bg-muted/50 focus:bg-muted"
@@ -404,16 +418,15 @@ export function JournalEntryPopupContent({
                     />
                   </TableCell>
                   <TableCell className="px-2 py-2">
-                    <SelectSearchAdd
-                      items={partners}
-                      value={idOf(line.partnerId)}
-                      onValueChange={(v) => updateLine(idx, "partnerId", v)}
-                      placeholder="Select Partner"
-                      className="border-none bg-transparent hover:bg-muted/50 focus:bg-muted"
-                      keyField="_id"
-                      labelField="name"
-                      secondaryField="partyType"
-                      onAddClick={() => {
+                    <JournalPartyField
+                      hasAccount={Boolean(idOf(line.accountId))}
+                      accountClass={classOf(line.accountId)}
+                      partner={line.partnerId}
+                      options={partners}
+                      failed={failedLists}
+                      disabled={isViewOnly || accountsLoading}
+                      onChange={(v) => updateLine(idx, "partnerId", v)}
+                      onAddCustomer={() => {
                         setPartnerFormData({
                           header: { name: "", is_company: true, parent_id: "" },
                           contact_details: {
@@ -437,7 +450,6 @@ export function JournalEntryPopupContent({
                         });
                         setIsPartnerModalOpen(true);
                       }}
-                      addButtonLabel="Add Partner"
                     />
                   </TableCell>
                   <TableCell className="px-2 py-2">
@@ -526,6 +538,15 @@ export function JournalEntryPopupContent({
           </Table>
         </div>
 
+        <AdjustmentFields
+          on={adjustmentRequired || adjustment.isAdjustment}
+          required={adjustmentRequired}
+          reason={formData.isAdjustment ? formData.adjustmentReason ?? "" : adjustment.reason}
+          disabled={isViewOnly}
+          onToggle={(on) => setFormData((prev: any) => ({ ...prev, isAdjustment: on }))}
+          onReason={(reason) => setFormData((prev: any) => ({ ...prev, isAdjustment: true, adjustmentReason: reason }))}
+        />
+
         {ruleMessages(null)}
 
         {formData.totalDebit !== formData.totalCredit &&
@@ -539,8 +560,8 @@ export function JournalEntryPopupContent({
       <ModularModal
         open={isPartnerModalOpen}
         onOpenChange={setIsPartnerModalOpen}
-        title="Create New Partner"
-        description="Add a new customer or vendor to your records."
+        title="New customer"
+        description="Add a customer to your records."
         className="max-w-[95vw] sm:max-w-[70vw] w-full"
         footer={
           <div className="flex gap-2">
@@ -560,7 +581,7 @@ export function JournalEntryPopupContent({
               ) : (
                 <CheckCircle2 className="h-4 w-4 mr-2" />
               )}
-              Create Partner
+              Create customer
             </Button>
           </div>
         }
@@ -574,7 +595,7 @@ export function JournalEntryPopupContent({
             isViewOnly={false}
             accounts={accounts}
             handleCreateAccount={onAddAccount}
-            data={partners}
+            data={partners.customer}
           />
         </div>
       </ModularModal>

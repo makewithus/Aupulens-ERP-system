@@ -1,8 +1,5 @@
 import { NextResponse } from "next/server";
-import Customer from "@/models/sales/Customer";
-import Vendor from "@/models/admin/Vendor";
-import Employee from "@/models/hr/Employee";
-import { escapeRegex } from "@/lib/utils/regex";
+import { listPartiesOfType } from "@/lib/accounting/journalParties";
 import { yearEndError, yearEndSession } from "@/lib/accounting/yearEndHttp";
 
 /**
@@ -15,22 +12,10 @@ export async function GET(req: Request) {
   try {
     const q = new URL(req.url).searchParams;
     const type = q.get("type");
-    const term = (q.get("q") ?? "").trim().slice(0, 60);
-    const re = term ? new RegExp(escapeRegex(term), "i") : null;
-    const max = q.get("all") === "1" ? 0 : 50; // 0 = no limit
-    let parties: Array<{ id: string; name: string }>;
-    if (type === "customer") {
-      const rows = await Customer.find({ tenantId: s.tenantId, ...(re ? { "header.name": re } : {}) }, "header.name").sort({ "header.name": 1 }).limit(max).lean<any[]>();
-      parties = rows.map((r) => ({ id: String(r._id), name: r.header?.name ?? "" }));
-    } else if (type === "vendor") {
-      const rows = await Vendor.find({ tenantId: s.tenantId, ...(re ? { name: re } : {}) }, "name").sort({ name: 1 }).limit(max).lean<any[]>();
-      parties = rows.map((r) => ({ id: String(r._id), name: r.name ?? "" }));
-    } else if (type === "employee") {
-      const rows = await Employee.find({ tenantId: s.tenantId, ...(re ? { $or: [{ firstName: re }, { lastName: re }] } : {}) }, "firstName lastName").sort({ firstName: 1 }).limit(max).lean<any[]>();
-      parties = rows.map((r) => ({ id: String(r._id), name: `${r.firstName ?? ""} ${r.lastName ?? ""}`.trim() }));
-    } else {
+    if (type !== "customer" && type !== "vendor" && type !== "employee") {
       return NextResponse.json({ error: "type must be customer, vendor or employee." }, { status: 400 });
     }
+    const parties = await listPartiesOfType(s.tenantId, type, { term: (q.get("q") ?? "").trim().slice(0, 60), limit: q.get("all") === "1" ? 0 : 50 });
     return NextResponse.json({ parties });
   } catch (error) {
     return yearEndError(error);
