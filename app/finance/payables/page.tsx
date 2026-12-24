@@ -288,7 +288,7 @@ export default function PayablesPage() {
         companyName="Aupulens"
         dashboardTitle="Finance Dashboard"
         pageName="Accounts Payable"
-        breadcrumbs={[{ label: 'Dashboard', href: '/finance/summary' }, { label: 'Payables' }]}
+        breadcrumbs={[{ label: 'Dashboard', href: '/finance/summary' }, { label: 'Purchases & Payables' }]}
         profilePath="/finance/profile"
         userName={session?.user?.name || 'User'}
         userEmail={session?.user?.email || ''}
@@ -314,7 +314,7 @@ export default function PayablesPage() {
       pageName="Accounts Payable"
       breadcrumbs={[
         { label: 'Dashboard', href: '/finance/summary' },
-        { label: 'Payables' }
+        { label: 'Purchases & Payables' }
       ]}
       profilePath="/finance/profile"
       userName={session?.user?.name || ''}
