@@ -20,6 +20,7 @@ import { StatsRowSkeleton, TableSkeleton } from '@/components/ui/loading-skeleto
 import { FinancePageHeader } from '@/components/finance/FinancePageHeader';
 import dynamic from 'next/dynamic';
 import { AGEING_BUCKETS } from '@/lib/analytics/metrics/contract';
+import { businessDate } from '@/lib/accounting/reportDate';
 
 const AgeingCharts = dynamic(() => import('@/components/finance/charts/FinanceCharts').then((m) => m.AgeingCharts), { ssr: false });
 
@@ -56,6 +57,7 @@ export default function PayablesPage() {
   const [bankAccounts, setBankAccounts] = useState<any[]>([]);
   const [paymentAccountId, setPaymentAccountId] = useState('');
   const [paymentRate, setPaymentRate] = useState('');
+  const [paidDate, setPaidDate] = useState('');
 
   // CH-07: ?ageing=<bucket> (from an ageing bar) narrows the list to that bucket's open posted bills.
   const [ageing, setAgeing] = useState<string | null>(null);
@@ -197,6 +199,7 @@ export default function PayablesPage() {
   const openPayDialog = async (billId: string) => {
     setPayingBillId(billId);
     setPaymentRate('');
+    setPaidDate(businessDate(new Date())!);
     setError('');
     if (bankAccounts.length > 0) return;
     try {
@@ -225,14 +228,14 @@ export default function PayablesPage() {
   const payingForeign = Boolean(payingBill && payingBill.currency !== 'INR');
 
   const handleMarkPaid = async () => {
-    if (!payingBillId || !paymentAccountId) return;
+    if (!payingBillId || !paymentAccountId || !paidDate) return;
     try {
       const res = await cachedFetch(`/api/finance/bills/${payingBillId}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           status: 'paid',
-          paidDate: new Date().toISOString(),
+          paidDate,
           paymentAccountId,
           ...(payingForeign ? { paymentRate: Number(paymentRate) } : {}),
         }),
@@ -672,6 +675,10 @@ export default function PayablesPage() {
                 </SelectContent>
               </Select>
             </div>
+            <div className="space-y-2">
+              <Label htmlFor="payables-payment-date">Payment Date</Label>
+              <Input id="payables-payment-date" type="date" value={paidDate} onChange={(e) => setPaidDate(e.target.value)} />
+            </div>
             {payingForeign && (
               <div className="space-y-2">
                 <Label htmlFor="payables-payment-rate">Bank exchange rate (₹ per {payingBill?.currency})</Label>
@@ -690,7 +697,7 @@ export default function PayablesPage() {
             )}
             <div className="flex justify-end gap-2">
               <Button variant="outline" onClick={() => setPayingBillId(null)}>Cancel</Button>
-              <Button disabled={!paymentAccountId || (payingForeign && !(Number(paymentRate) > 0))} onClick={handleMarkPaid}>Confirm Payment</Button>
+              <Button disabled={!paymentAccountId || !paidDate || (payingForeign && !(Number(paymentRate) > 0))} onClick={handleMarkPaid}>Confirm Payment</Button>
             </div>
           </div>
         </DialogContent>

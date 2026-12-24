@@ -6,6 +6,7 @@ import { ModularModal } from "@/components/dashboard/ModularModal";
 import BillPopupContent from "@/components/accounting/BillPopupContent";
 import { InvoicePopupContent } from "@/components/accounting/InvoicePopupContent";
 import { DOCUMENT_STATUS, PAYMENT_STATE } from "@/lib/constants/statuses";
+import { businessDate } from "@/lib/accounting/reportDate";
 import { AssistHintBar } from "@/components/finance/AssistHintBar";
 import { toast } from "sonner";
 
@@ -50,6 +51,7 @@ export function BillsModals({
   const [bankAccounts, setBankAccounts] = useState<any[]>([]);
   const [paymentAccountId, setPaymentAccountId] = useState("");
   const [paymentRate, setPaymentRate] = useState("");
+  const [paidDate, setPaidDate] = useState("");
   const billCurrency = String(formData?.currencyId || "INR").toUpperCase();
   const showPayAccount =
     isModalOpen &&
@@ -84,8 +86,11 @@ export function BillsModals({
     return () => { active = false; };
   }, [showPayAccount, paymentAccountId]);
 
-  // A bank rate typed for one bill must not carry over to the next.
-  useEffect(() => setPaymentRate(""), [formData?._id]);
+  // A bank rate or payment date typed for one bill must not carry over to the next.
+  useEffect(() => {
+    setPaymentRate("");
+    setPaidDate(businessDate(new Date())!);
+  }, [formData?._id, isModalOpen]);
 
   const patchBill = async (body: any, successMessage: string) => {
     setIsSubmitting(true);
@@ -193,6 +198,13 @@ export function BillsModals({
                         ))}
                       </SelectContent>
                     </Select>
+                    <Input
+                      type="date"
+                      value={paidDate}
+                      onChange={(e) => setPaidDate(e.target.value)}
+                      aria-label="Payment date"
+                      className="h-9 w-40 rounded-none border-border/40 text-xs font-mono"
+                    />
                     {billCurrency !== "INR" && (
                       <Input
                         type="number"
@@ -208,10 +220,10 @@ export function BillsModals({
                     <Button
                       variant="outline"
                       className="rounded-none text-xs text-[#8AE06C] hover:bg-white/5 border border-border/40"
-                      disabled={isSubmitting || !paymentAccountId || (billCurrency !== "INR" && !(Number(paymentRate) > 0))}
+                      disabled={isSubmitting || !paymentAccountId || !paidDate || (billCurrency !== "INR" && !(Number(paymentRate) > 0))}
                       onClick={() => patchBill({
                         paymentState: PAYMENT_STATE.PAID,
-                        paidDate: new Date(),
+                        paidDate,
                         paymentAccountId,
                         ...(billCurrency !== "INR" ? { paymentRate: Number(paymentRate) } : {}),
                       }, "Payment executed")}
