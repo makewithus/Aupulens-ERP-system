@@ -14,13 +14,19 @@ import { inrMinorExpr } from "@/lib/accounting/fxRate";
 import { SalesInvoice } from "@/models/sales/SalesInvoice";
 import Stock from "@/models/inventory/Stock";
 import StockMove from "@/models/inventory/StockMove";
+import InventoryTransfer from "@/models/inventory/InventoryTransfer";
+import Location from "@/models/inventory/Location";
+import StockLedgerMove from "@/models/inventory/StockLedgerMove";
+import ValuationLayer from "@/models/inventory/ValuationLayer";
+import Warehouse from "@/models/inventory/Warehouse";
+import OperationReport from "@/models/manufacturing/OperationReport";
 import ManufacturingOrder from "@/models/manufacturing/ManufacturingOrder";
 import Employee from "@/models/hr/Employee";
 import Project from "@/models/shared/Project";
 import Opportunity from "@/models/crm/Opportunity";
 import Contract from "@/models/crm/Contract";
 import { EFFECTIVE_QUANTITY, NOT_RESERVED } from "@/lib/inventory/stockQuantity";
-import { BUSINESS_TIMEZONE, businessDayRange } from "@/lib/accounting/reportDate";
+import { BUSINESS_TIMEZONE, businessDate, businessDayRange } from "@/lib/accounting/reportDate";
 import { DOCUMENT_STATUS, PRODUCTION_STATUS, PROJECT_STATUS, QUOTE_STATUS, SALES_INVOICE_STATUS, SALES_ORDER_STATUS, STOCK_MOVE_STATUS } from "@/lib/constants/statuses";
 import type { Placement } from "@/lib/accounting/statements/placement";
 import type { DayRange } from "@/lib/accounting/statements/periods";
@@ -50,6 +56,7 @@ const keyedRows = (r: Array<{ _id: { d: string; k: string }; n: number }>): DayR
 const groupByDayKey = { $group: { _id: { d: "$d", k: "$k" }, n: { $sum: "$n" } } };
 
 const UNASSIGNED = "Unassigned";
+const WIP_KEY = "Work in progress";
 const wh = (side: string) => ({ $ifNull: [`$${side}.warehouseName`, UNASSIGNED] });
 const moveDate = { $ifNull: ["$effectiveDate", { $ifNull: ["$accounting.createdAt", "$updatedAt"] }] };
 // Same rule as postStockMoveAccounting: `done || demand` (a negative counted `done` stays negative).
@@ -122,6 +129,91 @@ const CLOSED_STAGES = [WON_STAGE, "Closed Lost"];
 /** A Work-in-progress stock account (inventory class; capital work-in-progress is its own class, `cwip`). */
 export const isWipAccount = (p: Placement) => p.classId === "inventory" && /work[\s-]*in[\s-]*progress|\bwip\b/i.test(p.name);
 
+/** Valued stock moves of the old engine, by warehouse. */
+async function legacyStockValue({ tenantId, to }: OpCtx): Promise<DayRow[]> {
+  const valued = keyedRows(await StockMove.aggregate([
+    { $match: { tenantId, moveStatus: STOCK_MOVE_STATUS.ACCOUNTING_CREATED } },
+    { $addFields: { at: moveDate, v: moveValuePaise } },
+    { $match: { at: { $lte: endOf(to) } } },
+    {
+      $project: {
+        d: dayOf("$at"),
+        r: {
+          $switch: {
+            branches: [
+              { case: { $eq: ["$moveType", "incoming"] }, then: [{ k: wh("destinationLocation"), n: { $subtract: ["$v", consumedPaise] } }] },
+              { case: { $eq: ["$moveType", "outgoing"] }, then: [{ k: wh("sourceLocation"), n: { $multiply: ["$v", -1] } }] },
+              { case: { $eq: ["$moveType", "internal"] }, then: [{ k: wh("sourceLocation"), n: { $multiply: ["$v", -1] } }, { k: wh("destinationLocation"), n: "$v" }] },
+            ],
+            // adjustment: postStockMoveAccounting books a count (Σ qty ≥ 0) as a gain to inventory
+            default: [{ k: { $ifNull: ["$destinationLocation.warehouseName", wh("sourceLocation")] }, n: { $cond: [{ $gte: [lineQty, 0] }, "$v", { $multiply: ["$v", -1] }] } }],
+          },
+        },
+      },
+    },
+    { $unwind: "$r" },
+    { $project: { d: 1, k: "$r.k", n: "$r.n" } },
+    groupByDayKey,
+  ]));
+  // Moving to the kernel engine (IM2) re-books all stock as one opening transfer, so the old moves stop counting that day.
+  const opening = valued.length
+    ? await InventoryTransfer.findOne({ tenantId, "source.type": "migration", "source.number": "IM2-OPENING", state: "done", doneAt: { $lte: endOf(to) } })
+        .sort({ doneAt: 1 }).select("doneAt").lean<{ doneAt: Date } | null>()
+    : null;
+  if (!opening) return valued;
+  const cutOver = businessDate(opening.doneAt)!;
+  return [...valued, ...valued.filter((r) => r.d <= cutOver).map((r) => ({ ...r, d: cutOver, n: -r.n }))];
+}
+
+/**
+ * Stock value of the kernel engine, by warehouse, plus open production orders as "Work in progress". Layers hold only
+ * today's value, so history is rebuilt from what changed it: moves, layer revaluations (landed cost, bill variance) and
+ * production costs. The sum up to today equals INV-8's layers + open WIP.
+ */
+async function kernelStockValue({ tenantId, to }: OpCtx): Promise<DayRow[]> {
+  const end = endOf(to);
+  const cost = (f: string) => ({ $ifNull: [`$costing.${f}`, 0] });
+  const [moves, revaluations, operations, closed, locations, warehouses] = await Promise.all([
+    StockLedgerMove.aggregate<{ _id: { d: string; from: unknown; to: unknown }; n: number }>([
+      { $match: { tenantId, at: { $lte: end } } },
+      { $group: { _id: { d: dayOf("$at"), from: "$fromLocationId", to: "$toLocationId" }, n: { $sum: "$valueMinor" } } },
+    ]),
+    ValuationLayer.aggregate<{ _id: { d: string; w: unknown }; n: number }>([
+      { $match: { tenantId, "revaluations.0": { $exists: true } } },
+      { $unwind: "$revaluations" },
+      { $match: { "revaluations.at": { $lte: end } } },
+      { $group: { _id: { d: dayOf("$revaluations.at"), w: "$warehouseId" }, n: { $sum: "$revaluations.deltaMinor" } } },
+    ]),
+    OperationReport.aggregate<{ _id: string; n: number }>([
+      { $match: { tenantId, reportedAt: { $lte: end } } },
+      { $group: { _id: dayOf("$reportedAt"), n: { $sum: { $subtract: [{ $add: ["$overheadMinor", "$labourMinor", "$subcontractorMinor"] }, "$scrapValueMinor"] } } } },
+    ]),
+    // Closing an order writes off what was left in WIP: costs in, less everything taken out, less the balance still open.
+    ManufacturingOrder.aggregate<{ _id: string; n: number }>([
+      { $match: { tenantId, closedAt: { $lte: end }, costing: { $exists: true } } },
+      { $group: { _id: dayOf("$closedAt"), n: { $sum: { $subtract: [
+        { $add: [cost("wipBalanceMinor"), cost("scrapCreditMinor"), cost("byproductCreditMinor"), cost("fgCompletedMinor")] },
+        { $add: [cost("materialMinor"), cost("labourMinor"), cost("overheadMinor"), cost("subcontractMinor")] },
+      ] } } } },
+    ]),
+    Location.find({ tenantId, kind: { $in: ["internal", "production"] } }).select("kind warehouseId").lean<Array<{ _id: unknown; kind: string; warehouseId: unknown }>>(),
+    Warehouse.find({ tenantId }).select("name").lean<Array<{ _id: unknown; name: string }>>(),
+  ]);
+  const nameOf = new Map(warehouses.map((w) => [String(w._id), w.name]));
+  const warehouse = (id: unknown) => nameOf.get(String(id)) ?? UNASSIGNED;
+  const keyOf = new Map(locations.map((l) => [String(l._id), l.kind === "production" ? WIP_KEY : warehouse(l.warehouseId)]));
+  const out: DayRow[] = [];
+  for (const { _id, n } of moves) {
+    const from = keyOf.get(String(_id.from));
+    const into = keyOf.get(String(_id.to));
+    if (from) out.push({ d: _id.d, k: from, n: -n });
+    if (into) out.push({ d: _id.d, k: into, n });
+  }
+  for (const { _id, n } of revaluations) out.push({ d: _id.d, k: warehouse(_id.w), n });
+  for (const { _id, n } of [...operations, ...closed]) if (n) out.push({ d: _id, k: WIP_KEY, n });
+  return out;
+}
+
 export const OPERATIONAL: Partial<Record<MetricId, OpMetric>> = {
   // Confirmed orders ex-GST by order date (IST).
   "sales.bookings": {
@@ -167,31 +259,10 @@ export const OPERATIONAL: Partial<Record<MetricId, OpMetric>> = {
   // Receipts add at the destination, deliveries remove at the source, count adjustments add (as posted), internal
   // transfers move value between warehouses (net 0), finished goods add only what their components did not remove. Ties to the inventory control accounts on the BS.
   "inv.stock_value": {
-    load: async ({ tenantId, to }) =>
-      keyedRows(await StockMove.aggregate([
-        { $match: { tenantId, moveStatus: STOCK_MOVE_STATUS.ACCOUNTING_CREATED } },
-        { $addFields: { at: moveDate, v: moveValuePaise } },
-        { $match: { at: { $lte: endOf(to) } } },
-        {
-          $project: {
-            d: dayOf("$at"),
-            r: {
-              $switch: {
-                branches: [
-                  { case: { $eq: ["$moveType", "incoming"] }, then: [{ k: wh("destinationLocation"), n: { $subtract: ["$v", consumedPaise] } }] },
-                  { case: { $eq: ["$moveType", "outgoing"] }, then: [{ k: wh("sourceLocation"), n: { $multiply: ["$v", -1] } }] },
-                  { case: { $eq: ["$moveType", "internal"] }, then: [{ k: wh("sourceLocation"), n: { $multiply: ["$v", -1] } }, { k: wh("destinationLocation"), n: "$v" }] },
-                ],
-                // adjustment: postStockMoveAccounting books a count (Σ qty ≥ 0) as a gain to inventory
-                default: [{ k: { $ifNull: ["$destinationLocation.warehouseName", wh("sourceLocation")] }, n: { $cond: [{ $gte: [lineQty, 0] }, "$v", { $multiply: ["$v", -1] }] } }],
-              },
-            },
-          },
-        },
-        { $unwind: "$r" },
-        { $project: { d: 1, k: "$r.k", n: "$r.n" } },
-        groupByDayKey,
-      ])),
+    load: async (ctx) => {
+      const [old, kernel] = await Promise.all([legacyStockValue(ctx), kernelStockValue(ctx)]);
+      return [...old, ...kernel];
+    },
     controlClass: { classId: "inventory", line: "bs.line.inventories" },
   },
 
