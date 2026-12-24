@@ -1,3 +1,4 @@
+import { Fragment } from "react";
 import { format } from "date-fns";
 import { numberToWords as amountInWords } from "@/lib/sales/invoiceMath";
 
@@ -68,9 +69,14 @@ function numberToWords(num: number): string {
 export function InvoiceTemplate({
   data,
   company,
+  bank,
+  upiQrDataUrl,
 }: {
   data: any;
-  company?: any;
+  /** Only what the company has on file; anything missing is left off the page. */
+  company?: { name?: string; address?: string; gstin?: string };
+  bank?: { accountName?: string; bankName?: string; accountNumber?: string; ifsc?: string } | null;
+  upiQrDataUrl?: string | null;
 }) {
   if (!data) return null;
 
@@ -96,8 +102,14 @@ export function InvoiceTemplate({
   const partnerAddress = partner.address_tab || {};
   const contact = partner.contact_details || {};
 
-  const companyName = company?.name || "Aupulens";
-  const companyAddress = company?.address || "Pune, MH, India";
+  const companyName = company?.name || "";
+  const placeOfSupply = data.placeOfSupply || partnerAddress.state_name;
+  const bankRows = [
+    ["Name:", bank?.accountName],
+    ["Bank:", bank?.bankName],
+    ["Account #:", bank?.accountNumber],
+    ["IFSC:", bank?.ifsc],
+  ].filter(([, value]) => value);
 
   return (
     <div className="bg-white p-6 max-w-[210mm] mx-auto text-black min-h-[297mm] text-[11px] font-sans border border-gray-200 shadow-sm print:shadow-none print:border-none print:p-0">
@@ -105,21 +117,17 @@ export function InvoiceTemplate({
         {/* Header Section */}
         <div className="flex justify-between items-start border-b-2 border-gray-800 p-4">
           <div className="flex items-center gap-4">
-            <div className="w-16 h-16 bg-[#0047AB] flex items-center justify-center text-white font-black text-3xl shrink-0 tracking-tighter">
-              {companyName.substring(0, 2).toUpperCase()}
-            </div>
+            {companyName && (
+              <div className="w-16 h-16 bg-[#0047AB] flex items-center justify-center text-white font-black text-3xl shrink-0 tracking-tighter">
+                {companyName.substring(0, 2).toUpperCase()}
+              </div>
+            )}
             <div>
               <h1 className="text-xl font-extrabold tracking-tight text-[#0047AB] uppercase">
                 {companyName}
               </h1>
-              <p className="text-gray-700 leading-tight mt-1">{companyAddress}</p>
-              <p className="text-gray-700 font-bold mt-0.5">
-                GSTIN: {company?.gstin || "27AABCU9603R1ZM"}
-              </p>
-              <p className="text-gray-700 text-[10px]">
-                Mobile: {company?.phone || "+91 9999999999"} | Email:{" "}
-                {company?.email || "billing@aupulens.com"}
-              </p>
+              {company?.address && <p className="text-gray-700 leading-tight mt-1">{company.address}</p>}
+              {company?.gstin && <p className="text-gray-700 font-bold mt-0.5">GSTIN: {company.gstin}</p>}
             </div>
           </div>
           <div className="text-right flex flex-col items-end">
@@ -152,7 +160,7 @@ export function InvoiceTemplate({
               {partnerAddress.street && <div>{partnerAddress.street}</div>}
               {partnerAddress.street2 && <div>{partnerAddress.street2}</div>}
               <div>
-                {[partnerAddress.city, partnerAddress.state, partnerAddress.zip]
+                {[partnerAddress.city, partnerAddress.state_name, partnerAddress.zip]
                   .filter(Boolean)
                   .join(", ")}
               </div>
@@ -165,10 +173,12 @@ export function InvoiceTemplate({
             <div className="font-medium text-right">{formatDate(data.invoiceDate)}</div>
             <div className="font-bold">Due Date:</div>
             <div className="font-medium text-right">{formatDate(data.dueDate)}</div>
-            <div className="font-bold">Place of Supply:</div>
-            <div className="font-medium text-right">
-              {partnerAddress.state || "27-MAHARASHTRA"}
-            </div>
+            {placeOfSupply && (
+              <>
+                <div className="font-bold">Place of Supply:</div>
+                <div className="font-medium text-right">{placeOfSupply}</div>
+              </>
+            )}
           </div>
         </div>
 
@@ -199,7 +209,7 @@ export function InvoiceTemplate({
                   )}
                 </td>
                 <td className="border-r border-gray-400 p-2 text-center text-gray-700">
-                  {line.hsn || "-"}
+                  {line.hsnSacCode || "-"}
                 </td>
                 <td className="border-r border-gray-400 p-2 text-right text-gray-800">
                   {formatCurrency(line.priceUnit)}
@@ -272,50 +282,36 @@ export function InvoiceTemplate({
         {/* Footer details (Bank, UPI, Notes) */}
         <div className="flex border-b-2 border-gray-800">
           <div className="w-2/3 p-4 border-r-2 border-gray-800 flex justify-between">
-            <div className="flex-1 pr-4 border-r border-dashed border-gray-300">
-              <div className="font-bold mb-2 text-gray-800">Bank Details:</div>
-              <div className="grid grid-cols-[70px_1fr] gap-y-1.5 text-[10px]">
-                <span className="text-gray-600">Bank:</span>
-                <span className="font-bold text-gray-900">HDFC BANK LTD</span>
-                <span className="text-gray-600">Account #:</span>
-                <span className="font-bold text-gray-900">50200012345678</span>
-                <span className="text-gray-600">IFSC:</span>
-                <span className="font-bold text-gray-900">HDFC0001234</span>
-                <span className="text-gray-600">Branch:</span>
-                <span className="font-bold text-gray-900">Main Branch</span>
+            {bankRows.length > 0 && (
+              <div className="flex-1 pr-4">
+                <div className="font-bold mb-2 text-gray-800">Bank Details:</div>
+                <div className="grid grid-cols-[70px_1fr] gap-y-1.5 text-[10px]">
+                  {bankRows.map(([label, value]) => (
+                    <Fragment key={label}>
+                      <span className="text-gray-600">{label}</span>
+                      <span className="font-bold text-gray-900">{value}</span>
+                    </Fragment>
+                  ))}
+                </div>
               </div>
-            </div>
-            <div className="w-[120px] pl-4 flex flex-col items-center justify-center">
-              <div className="font-bold mb-1.5 text-center w-full text-[10px] text-gray-800">
-                Pay using UPI:
+            )}
+            {upiQrDataUrl && (
+              <div className="w-[120px] pl-4 border-l border-dashed border-gray-300 flex flex-col items-center justify-center">
+                <div className="font-bold mb-1.5 text-center w-full text-[10px] text-gray-800">
+                  Pay using UPI:
+                </div>
+                {/* eslint-disable-next-line @next/next/no-img-element -- a data URL, nothing for next/image to optimise */}
+                <img src={upiQrDataUrl} alt="UPI payment QR code" className="w-20 h-20 border bg-white p-1" />
               </div>
-              <div className="w-20 h-20 border bg-white p-1 flex items-center justify-center relative overflow-hidden">
-                <svg viewBox="0 0 100 100" className="w-full h-full fill-gray-800">
-                  <path d="M10,10 h30 v30 h-30 z M15,15 h20 v20 h-20 z M20,20 h10 v10 h-10 z" />
-                  <path d="M60,10 h30 v30 h-30 z M65,15 h20 v20 h-20 z M70,20 h10 v10 h-10 z" />
-                  <path d="M10,60 h30 v30 h-30 z M15,65 h20 v20 h-20 z M20,70 h10 v10 h-10 z" />
-                  <rect x="50" y="50" width="10" height="10" />
-                  <rect x="70" y="60" width="10" height="10" />
-                  <rect x="80" y="70" width="10" height="10" />
-                  <rect x="50" y="80" width="10" height="10" />
-                  <rect x="60" y="70" width="10" height="10" />
-                  <rect x="80" y="50" width="10" height="10" />
-                  <rect x="90" y="60" width="10" height="10" />
-                  <rect x="70" y="80" width="10" height="10" />
-                  <rect x="90" y="80" width="10" height="10" />
-                </svg>
-              </div>
-            </div>
+            )}
           </div>
           <div className="w-1/3 p-4 flex flex-col justify-end items-end relative">
-            <div className="text-[10px] font-bold text-gray-800 mb-8 absolute top-4 right-4">
-              For {companyName}
-            </div>
-            <div className="w-20 h-20 border-2 border-[#0047AB] rounded-full flex flex-col items-center justify-center text-[#0047AB] font-bold opacity-40 rotate-[-15deg] mb-2">
-              <span className="text-[7px] leading-tight">AUTHORIZED</span>
-              <span className="text-[8px] leading-tight">SIGNATORY</span>
-            </div>
-            <div className="text-[9px] text-gray-500 border-t border-gray-300 pt-1 w-full text-right mt-2">
+            {companyName && (
+              <div className="text-[10px] font-bold text-gray-800 absolute top-4 right-4">
+                For {companyName}
+              </div>
+            )}
+            <div className="text-[9px] text-gray-500 border-t border-gray-300 pt-1 w-full text-right mt-16">
               Authorized Signatory
             </div>
           </div>
@@ -340,7 +336,6 @@ export function InvoiceTemplate({
 
       <div className="mt-4 flex justify-between text-[9px] text-gray-500 font-medium">
         <span>Page 1 / 1</span>
-        <span>This is a digitally signed document.</span>
       </div>
     </div>
   );
