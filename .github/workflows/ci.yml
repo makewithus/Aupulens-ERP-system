@@ -39,6 +39,7 @@ jobs:
         run: npm run build
         env:
           NODE_ENV: production
+          NODE_OPTIONS: --max-old-space-size=4096
       - run: npx tsc --noEmit --incremental false
 
   test:
