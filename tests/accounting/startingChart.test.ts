@@ -189,4 +189,11 @@ describe("India starting chart pack (packs/in/coa)", () => {
     expect(newCompanyChartRows(["trading"], on)).toEqual(inStartingChart(["trading"]));
     expect(newCompanyChartRows(undefined, { inventory: { enabled: false } })).toEqual(inStartingChart());
   });
+
+  it("a company that signs up as Manufacturing gets separate stock, work-in-progress and finished goods accounts", () => {
+    const rows = byCode(newCompanyChartRows(undefined, { inventory: { enabled: true } }, "Manufacturing"));
+    for (const code of ["114110", "114220", "114230"]) expect(rows.get(code)?.accountClass, code).toBe("inventory");
+    expect(rows.get("410110")?.inactive).toBeFalsy();
+    expect(byCode(newCompanyChartRows(undefined, { inventory: { enabled: true } }, "Services")).has("114220")).toBe(false);
+  });
 });

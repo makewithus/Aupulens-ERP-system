@@ -87,12 +87,13 @@ export function resolveInStartingChart(rawAdditions?: unknown): { additions: InC
 
 /**
  * Chart rows for a new company. Every new company starts with the stock engine on, and a receipt needs the stock and
- * GRNI accounts, so they are added even when the company chose neither trading nor manufacturing. Only the pack's
- * accounts: its "inactive" list would switch off service revenue.
+ * GRNI accounts, so they are added whatever the company chose. Only the pack's accounts: its "inactive" list would
+ * switch off service revenue. The sign-up screen asks for the industry, not for packs, so "Manufacturing" adds that
+ * pack; without it work in progress and finished goods would share the stock account.
  */
-export function newCompanyChartRows(rawAdditions: unknown, kernel: { inventory?: { enabled?: boolean } }): ChartRow[] {
-  const { additions, rows } = resolveInStartingChart(rawAdditions);
-  if (!kernel.inventory?.enabled || additions.includes("trading") || additions.includes("manufacturing")) return rows;
+export function newCompanyChartRows(rawAdditions: unknown, kernel: { inventory?: { enabled?: boolean } }, industry?: unknown): ChartRow[] {
+  const { additions, rows } = resolveInStartingChart(rawAdditions ?? (industry === "Manufacturing" ? ["manufacturing"] : undefined));
+  if (!kernel.inventory?.enabled || additions.includes("trading")) return rows;
   const { id, version, add } = IN_COA_PACK.additions.trading;
   return composeChart(IN_COA_PACK.base, [...additions.map((a) => IN_COA_PACK.additions[a]), { id, version, add }]);
 }

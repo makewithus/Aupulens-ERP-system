@@ -87,7 +87,7 @@ export async function createOrganization(
   }
   let startingRows: ReturnType<typeof newCompanyChartRows>;
   try {
-    startingRows = newCompanyChartRows(input.coaAdditions, NEW_COMPANY_KERNEL_SETTINGS);
+    startingRows = newCompanyChartRows(input.coaAdditions, NEW_COMPANY_KERNEL_SETTINGS, input.industry);
   } catch (err) {
     if (err instanceof StartingChartError) throw new OrganizationCreateError(err.message, 422);
     throw err;
