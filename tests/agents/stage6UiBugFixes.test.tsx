@@ -110,8 +110,8 @@ describe("Stage 6 Chrome audit regressions", () => {
     const digest = readSrc("lib/agents/digest.ts");
     expect(digest).toContain("createdAt?: string;");
 
-    const todayPage = readSrc("app/finance/today/page.tsx");
-    expect(todayPage).toContain("humanizeCloseTitle");
+    const homeList = readSrc("lib/finance/homeDecisions.ts");
+    expect(homeList).toContain("humanizeCloseTitle");
   });
 
   it("Stage 7 Chrome UI fixes prevent invoice preview sidebar overlap, duplicate SAVED badges, subtotal mismatch, bottom inspector hiding, and DOM/breadcrumb/chart glitches", () => {

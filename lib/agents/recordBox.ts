@@ -569,7 +569,7 @@ export async function recordTransactionIntent(
   const hold = (reason: string, plain = reason) => { reasons.push(reason); approvalReasons.push(plain); };
   if (offScope) hold(`kill switch active (${offScope})`, "Automatic posting is switched off");
   if (postKill) hold(postKill, "Automatic posting is paused");
-  if (autonomy !== "execute") hold(`autonomy is ${autonomy} (D42h opt-in required)`, "Automatic posting is not switched on for expenses");
+  if (autonomy !== "execute") hold(`autonomy is ${autonomy} (opt-in required)`, "Automatic posting is not switched on for expenses");
   if (!knownPayee) hold("first-time or unmatched counterparty", counterparty ? "First entry for this party" : "No party was named");
   if (totalOutMinor > capMinor) hold(`amount ₹${totalOutMinor / 100} exceeds ₹${capMinor / 100} limit`, `Above the ₹${(capMinor / 100).toLocaleString("en-IN")} posting limit`);
   if (duplicateWarning) hold(duplicateWarning, "It may be a duplicate");

@@ -458,7 +458,7 @@ export async function processIncomingBill(tenantId: string, input: IncomingBillI
   const reasons: string[] = [];
   if (offScope) reasons.push(`kill switch active (${offScope})`);
   if (postKill) reasons.push(postKill);
-  if (autonomy !== "execute") reasons.push(`autonomy is ${autonomy} (D42h opt-in required)`);
+  if (autonomy !== "execute") reasons.push(`autonomy is ${autonomy} (opt-in required)`);
   if (!matchedMemory || !allLinesAutoPattern) reasons.push("first-time vendor or unapproved coding pattern");
   if (amountTotalMinor > capMinor) reasons.push(`bill amount ₹${amountTotalMinor / 100} exceeds ₹${capMinor / 100} cap`);
   if (!gstinValidation.valid) reasons.push(`GSTIN check failed: ${gstinValidation.reason}`);

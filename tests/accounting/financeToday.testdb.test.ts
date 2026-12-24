@@ -23,6 +23,9 @@ import { applyStartingChart, inStartingChart } from "@/lib/accounting/startingCh
 import { createJournalEntry, createPostedJournalEntry } from "@/lib/accounting/posting";
 import { LEGACY_FINANCE_REDIRECTS, FINANCE_LANDING } from "@/lib/navigation/legacyRedirects";
 import { financeSidebarConfig } from "@/config/sidebar/finance";
+import { FINANCE_SEARCH_INDEX } from "@/config/navigation/financeSearchIndex";
+import BankStatement from "@/models/finance/BankStatement";
+import CloseRun from "@/models/ai/CloseRun";
 import { GET as todayGET } from "@/app/api/finance/today/route";
 
 const ROOT = path.resolve(__dirname, "../..");
@@ -37,12 +40,13 @@ describe("COA-10 navigation", () => {
     }
     expect(fs.readFileSync(path.join(ROOT, "next.config.ts"), "utf8")).toMatch(/LEGACY_FINANCE_REDIRECTS/);
   });
-  it("Finance lands on Today; Today and Accounts are sidebar pages (⌘K lists sidebar pages)", () => {
+  it("Finance lands on Today; Today is in the menu and Accounts is one search away (⌘K; NAV-01 took it out of the menu)", () => {
     expect(FINANCE_LANDING).toBe("/finance/today");
     expect(fs.existsSync(page(FINANCE_LANDING))).toBe(true);
     expect(fs.readFileSync(path.join(ROOT, "components/dashboard/DashboardHeader.tsx"), "utf8")).toMatch(/landingHref: FINANCE_LANDING/);
     const hrefs = financeSidebarConfig.flatMap((s) => s.items.map((i) => i.href));
-    expect(hrefs).toEqual(expect.arrayContaining(["/finance/today", "/finance/accounting/accounts"]));
+    expect(hrefs).toContain("/finance/today");
+    expect(FINANCE_SEARCH_INDEX.map((e) => e.href)).toContain("/finance/accounting/accounts");
   });
 });
 
@@ -88,5 +92,28 @@ describe.skipIf(!run)("COA-10 Today (DB)", () => {
 
     vi.mocked(auth).mockResolvedValue(null as any);
     expect((await todayGET()).status).toBe(401);
+  });
+
+  it("SCR-01: books health, close and cash are measured for this tenant, and what is missing is never a pass or a zero", async () => {
+    const q = { tenantId: { $in: [T, TX] } };
+    await Promise.all([BankStatement.deleteMany(q), CloseRun.deleteMany(q)]);
+    vi.mocked(auth).mockResolvedValue({ user: { id: USER, tenantId: T, role: "finance" } } as any);
+    const bare = (await (await todayGET()).json()).home;
+    // Cash account 110110 was credited 250 by the suspense entry.
+    expect(bare).toMatchObject({ companyName: T, hasEntries: true, trialBalanceOk: true, balanceSheetOk: true, bank: { statements: 0 }, cash: { balanceMinor: -25_000, runwayMonths: null }, closeChecked: true, close: null });
+
+    const day = (n: number) => new Date(Date.now() + n * 86_400_000);
+    await BankStatement.create({ tenantId: T, header: { name: "S1", journalId: code["110110"] }, lineIds: [{ date: day(0), amount: 5, isReconciled: true }, { date: day(0), amount: 7 }, { date: day(0), amount: 9 }] } as any);
+    await BankStatement.create({ tenantId: TX, header: { name: "S2", journalId: code["110110"] }, lineIds: [{ date: day(0), amount: 5 }] } as any);
+    const task = (taskId: string, due: Date, status: string) => ({ taskId, dayOffset: 0, label: taskId, dueDate: due, status, agentCanRun: true });
+    await CloseRun.create({ tenantId: T, period: "2026-05", fiscalYear: 2026, month: 5, status: "closed", tasks: [] } as any);
+    await CloseRun.create({ tenantId: T, period: "2026-04", fiscalYear: 2026, month: 4, status: "preparing", blockers: [{ code: "X", label: "Bank not matched" }], tasks: [task("a", day(-2), "done"), task("b", day(-1), "pending"), task("c", day(3), "pending")] } as any);
+    const full = (await (await todayGET()).json()).home;
+    expect(full.bank).toEqual({ statements: 1, unreconciledLines: 2 });
+    expect(full.close).toEqual({ period: "2026-04", readyForReview: false, day: 2, days: 3, tasksDone: 1, tasksTotal: 3, doneByAgents: 1, blocking: "Bank not matched" });
+
+    vi.mocked(auth).mockResolvedValue({ user: { id: USER, tenantId: TX, role: "finance" } } as any);
+    expect((await (await todayGET()).json()).home).toMatchObject({ hasEntries: false, bank: { statements: 1, unreconciledLines: 1 }, close: null });
+    await Promise.all([BankStatement.deleteMany(q), CloseRun.deleteMany(q)]);
   });
 });
