@@ -249,9 +249,15 @@ export async function* tallyRecords(text: AsyncIterable<string>, ctx: AdapterCon
   yield* ready.splice(0);
 }
 
+/** Tally's predefined voucher types that never post to ledgers (orders, stock notes, memos). Custom types inherit from their parent. */
+const NON_POSTING_TYPES = [
+  "Memorandum", "Reversing Journal", "Sales Order", "Purchase Order", "Job Work In Order", "Job Work Out Order", "Delivery Note", "Receipt Note",
+  "Rejections In", "Rejections Out", "Material In", "Material Out", "Stock Journal", "Physical Stock", "Attendance",
+];
+
 /**
  * Trial balance of what is staged for a project: each ledger's opening balance plus its voucher lines, skipping
- * cancelled and optional vouchers (as Tally's own TB does). Debit-positive paise by ledger name; zero rows dropped.
+ * cancelled, optional and non-posting vouchers (as Tally's own TB does). Debit-positive paise by ledger name; zero rows dropped.
  */
 export async function stagedTallyTrialBalance(
   tenantId: string,
@@ -260,6 +266,12 @@ export async function stagedTallyTrialBalance(
 ): Promise<Map<string, number>> {
   const Staging = opts.model ?? MigrationStaging;
   const pid = new mongoose.Types.ObjectId(String(projectId));
+  const types = await Staging.find({ tenantId, projectId: pid, entityType: "voucher_type" }).select("fields.name fields.parent").lean();
+  const nonPosting = new Set(NON_POSTING_TYPES);
+  for (let size = 0; size !== nonPosting.size; ) {
+    size = nonPosting.size;
+    for (const t of types) if (nonPosting.has(String(t.fields.parent))) nonPosting.add(String(t.fields.name));
+  }
   const [openings, movements] = await Promise.all([
     Staging.aggregate<{ _id: string; minor: number }>([
       { $match: { tenantId, projectId: pid, entityType: "ledger" } },
@@ -267,7 +279,7 @@ export async function stagedTallyTrialBalance(
     ]),
     Staging.aggregate<{ _id: string; minor: number }>([
       // `before`: the TB at a cutover counts only vouchers dated before it (YYYY-MM-DD strings compare as dates).
-      { $match: { tenantId, projectId: pid, entityType: "voucher", "fields.cancelled": false, "fields.optional": false, ...(opts.before ? { "fields.date": { $lt: opts.before } } : {}) } },
+      { $match: { tenantId, projectId: pid, entityType: "voucher", "fields.cancelled": false, "fields.optional": false, "fields.voucherType": { $nin: [...nonPosting] }, ...(opts.before ? { "fields.date": { $lt: opts.before } } : {}) } },
       { $unwind: "$fields.lines" },
       { $group: { _id: "$fields.lines.ledger", minor: { $sum: "$fields.lines.amountMinor" } } },
     ]),

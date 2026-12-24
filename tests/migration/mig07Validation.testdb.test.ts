@@ -112,6 +112,24 @@ describe("MIG-07: validation rules (§65.5)", () => {
     expect(await validateProject(TENANT, String(project._id), USER)).toMatchObject({ status: "validated", blockers: 0 });
   });
 
+  it("a failed file stops blocking once it is uploaded again whole, but not while any of its partial rows remain", async () => {
+    const whole = tallyXml({ gstin: GOOD_GSTIN, sales: "1180.00", lockedDate: "20250410" });
+    const cut = whole.slice(0, whole.indexOf("</REQUESTDATA>"));
+    const project = await MigrationProject.create({ tenantId: TENANT, name: "Retry", sourceSystem: "tally", owner: USER });
+    await expect(upload(project._id, "tally.xml", cut)).rejects.toThrow();
+    expect(await validateProject(TENANT, String(project._id), USER)).toMatchObject({ status: "staging", byRule: { "MIG-FILE-FAILED": 1 } });
+    await upload(project._id, "tally.xml", whole);
+    expect(await validateProject(TENANT, String(project._id), USER)).toMatchObject({ status: "validated", blockers: 0 });
+
+    const stale = await MigrationProject.create({ tenantId: TENANT, name: "Stale rows", sourceSystem: "tally", owner: USER });
+    await expect(upload(stale._id, "tally.xml", cut)).rejects.toThrow();
+    // A long file writes rows in batches before it fails; one the new upload doesn't replace would count twice.
+    const failed = await MigrationFile.findOne({ projectId: stale._id }).lean();
+    await MigrationStaging.create({ tenantId: TENANT, projectId: stale._id, entityType: "ledger", sourceKey: "Gone", fields: { name: "Gone", openingMinor: 5 }, raw: {}, lineage: { fileId: failed!._id, xpath: "//LEDGER[9]" }, issues: [], status: "staged" });
+    await upload(stale._id, "tally.xml", whole);
+    expect(await validateProject(TENANT, String(stale._id), USER)).toMatchObject({ status: "staging", byRule: { "MIG-FILE-FAILED": 1 } });
+  });
+
   it("template files: duplicates, references, CSV voucher balance, window, tax, party and stock totals, GSTIN state, PAN", async () => {
     const project = await MigrationProject.create({ tenantId: TENANT, name: "Sheets", sourceSystem: "excel_csv", owner: USER, window: { from: new Date("2025-04-01"), to: new Date("2026-03-31") } });
     await upload(project._id, "accounts.csv", "Account code,Account name,Account class,Opening balance\n111110,Cash,cash,1000.00\n114100,Stock,inventory,900.00\n111110,Cash again,cash,0\n", "account");

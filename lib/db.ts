@@ -20,9 +20,7 @@ try {
   // Ignore in environments where setServers is restricted
 }
 
-const MONGODB_URI = process.env.MONGODB_URI!;
-
-if (!MONGODB_URI) {
+if (!process.env.MONGODB_URI) {
   throw new Error('Please define the MONGODB_URI environment variable inside .env');
 }
 
@@ -63,8 +61,10 @@ function isTransientConnectionError(error: unknown): boolean {
 }
 
 async function connectWithRetry(): Promise<typeof mongoose> {
+  // Read now, not at import: the migration dry-run worker switches to its sandbox database after this module loads.
+  const uri = process.env.MONGODB_URI!;
   try {
-    return await mongoose.connect(MONGODB_URI, connectionOptions);
+    return await mongoose.connect(uri, connectionOptions);
   } catch (error: any) {
     if (error?.code === "ECONNREFUSED" || error?.syscall === "querySrv") {
       try {
@@ -73,7 +73,7 @@ async function connectWithRetry(): Promise<typeof mongoose> {
         if ((dns as any).promises?.setServers) {
           (dns as any).promises.setServers(publicDns);
         }
-        return await mongoose.connect(MONGODB_URI, connectionOptions);
+        return await mongoose.connect(uri, connectionOptions);
       } catch {
         // Fall through to standard retry
       }
@@ -83,7 +83,7 @@ async function connectWithRetry(): Promise<typeof mongoose> {
     // Atlas connections can occasionally lose a TLS handshake during network
     // changes. Retry one time only; persistent failures still surface quickly.
     await new Promise((resolve) => setTimeout(resolve, 300));
-    return mongoose.connect(MONGODB_URI, connectionOptions);
+    return mongoose.connect(uri, connectionOptions);
   }
 }
 

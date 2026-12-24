@@ -284,11 +284,16 @@ export async function validateProject(tenantId: string, projectId: string, userI
   const pid = project._id as Pid;
   const projectIssues: StagingIssue[] = [];
 
-  const files = await MigrationFile.find({ tenantId, projectId: pid }).select("name stage").lean();
+  const files = await MigrationFile.find({ tenantId, projectId: pid }).select("name stage").sort({ _id: 1 }).lean();
   if (!files.length) projectIssues.push(issue("MIG-FILE-NONE", "Upload at least one file."));
-  for (const f of files) {
+  for (const [i, f] of files.entries()) {
     if (f.stage.status === "failed") {
-      projectIssues.push(issue("MIG-FILE-FAILED", `${f.name} failed to stage: ${f.stage.error ?? "unknown error"}. Its rows may be partial; upload it again.`, f.name, { note: "Fix the file and upload it again." }));
+      // Uploaded again under the same name, and the new file replaced every row this one had written.
+      if (
+        files.slice(i + 1).some((later) => later.name === f.name && later.stage.status === "staged") &&
+        !(await MigrationStaging.exists({ tenantId, projectId: pid, "lineage.fileId": f._id }))
+      ) continue;
+      projectIssues.push(issue("MIG-FILE-FAILED", `${f.name} failed to stage: ${f.stage.error ?? "unknown error"}. Its rows may be partial; upload it again.`, f.name, { note: "Fix the file and upload it again with the same name. If this stays, rows from the failed file remain: start a new project." }));
     } else if (f.stage.status !== "staged") projectIssues.push(issue("MIG-FILE-NOT-STAGED", `${f.name} is still ${f.stage.status}.`, f.name));
   }
 

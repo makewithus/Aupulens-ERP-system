@@ -125,6 +125,18 @@ describe("MIG-04: Tally adapter (§65.4)", () => {
     expect(records[0].issues.map((i) => i.code)).toEqual(["SIGN_MISMATCH", "VOUCHER_UNBALANCED"]);
   });
 
+  it("orders, notes and memos, also under a custom voucher type, stay out of the trial balance as in Tally", async () => {
+    const voucher = (guid: string, type: string, amount: string) => `<TALLYMESSAGE><VOUCHER><DATE>20250401</DATE><GUID>${guid}</GUID><VOUCHERTYPENAME>${type}</VOUCHERTYPENAME>
+      <LEDGERENTRIES.LIST><LEDGERNAME>Shah</LEDGERNAME><ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE><AMOUNT>-${amount}</AMOUNT></LEDGERENTRIES.LIST>
+      <LEDGERENTRIES.LIST><LEDGERNAME>Sales</LEDGERNAME><ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE><AMOUNT>${amount}</AMOUNT></LEDGERENTRIES.LIST></VOUCHER></TALLYMESSAGE>`;
+    const types = [["Export Order", "Sales Order"], ["Export Sales", "Sales"]].map(([n, p]) => `<TALLYMESSAGE><VOUCHERTYPE NAME="${n}"><PARENT>${p}</PARENT></VOUCHERTYPE></TALLYMESSAGE>`);
+    const { project } = await stage("orders", Buffer.from(`<ENVELOPE><BODY>${types.join("")}${[
+      voucher("s1", "Sales", "100.00"), voucher("s2", "Export Sales", "20.00"),
+      voucher("o1", "Sales Order", "1000.00"), voucher("o2", "Export Order", "2000.00"), voucher("d1", "Delivery Note", "4000.00"), voucher("m1", "Memorandum", "8000.00"),
+    ].join("")}</BODY></ENVELOPE>`));
+    expect(Object.fromEntries(await stagedTallyTrialBalance(TENANT, project._id))).toEqual({ Shah: 12_000, Sales: -12_000 });
+  });
+
   it("refuses malformed XML with 422 INVALID_XML", async () => {
     const project = await MigrationProject.create({ tenantId: TENANT, name: "bad", sourceSystem: "tally", owner: USER });
     const res = await uploadFile(
