@@ -129,9 +129,22 @@ const CLOSED_STAGES = [WON_STAGE, "Closed Lost"];
 /** A Work-in-progress stock account (inventory class; capital work-in-progress is its own class, `cwip`). */
 export const isWipAccount = (p: Placement) => p.classId === "inventory" && /work[\s-]*in[\s-]*progress|\bwip\b/i.test(p.name);
 
+const IM2_OPENING = { "source.type": "migration", "source.number": "IM2-OPENING", state: "done" };
+
+/** Moving to the kernel engine (IM2) re-books all stock as one opening transfer, so the old rows stop counting that day. */
+async function untilCutOver({ tenantId, to }: OpCtx, old: DayRow[]): Promise<DayRow[]> {
+  const opening = old.length
+    ? await InventoryTransfer.findOne({ tenantId, ...IM2_OPENING, doneAt: { $lte: endOf(to) } }).sort({ doneAt: 1 }).select("doneAt").lean<{ doneAt: Date } | null>()
+    : null;
+  if (!opening) return old;
+  const cutOver = businessDate(opening.doneAt)!;
+  return [...old, ...old.filter((r) => r.d <= cutOver).map((r) => ({ ...r, d: cutOver, n: -r.n }))];
+}
+
 /** Valued stock moves of the old engine, by warehouse. */
-async function legacyStockValue({ tenantId, to }: OpCtx): Promise<DayRow[]> {
-  const valued = keyedRows(await StockMove.aggregate([
+async function legacyStockValue(ctx: OpCtx): Promise<DayRow[]> {
+  const { tenantId, to } = ctx;
+  return untilCutOver(ctx, keyedRows(await StockMove.aggregate([
     { $match: { tenantId, moveStatus: STOCK_MOVE_STATUS.ACCOUNTING_CREATED } },
     { $addFields: { at: moveDate, v: moveValuePaise } },
     { $match: { at: { $lte: endOf(to) } } },
@@ -154,15 +167,7 @@ async function legacyStockValue({ tenantId, to }: OpCtx): Promise<DayRow[]> {
     { $unwind: "$r" },
     { $project: { d: 1, k: "$r.k", n: "$r.n" } },
     groupByDayKey,
-  ]));
-  // Moving to the kernel engine (IM2) re-books all stock as one opening transfer, so the old moves stop counting that day.
-  const opening = valued.length
-    ? await InventoryTransfer.findOne({ tenantId, "source.type": "migration", "source.number": "IM2-OPENING", state: "done", doneAt: { $lte: endOf(to) } })
-        .sort({ doneAt: 1 }).select("doneAt").lean<{ doneAt: Date } | null>()
-    : null;
-  if (!opening) return valued;
-  const cutOver = businessDate(opening.doneAt)!;
-  return [...valued, ...valued.filter((r) => r.d <= cutOver).map((r) => ({ ...r, d: cutOver, n: -r.n }))];
+  ])));
 }
 
 /**
@@ -212,6 +217,42 @@ async function kernelStockValue({ tenantId, to }: OpCtx): Promise<DayRow[]> {
   for (const { _id, n } of revaluations) out.push({ d: _id.d, k: warehouse(_id.w), n });
   for (const { _id, n } of [...operations, ...closed]) if (n) out.push({ d: _id, k: WIP_KEY, n });
   return out;
+}
+
+/** Kernel stock moves per IST day and location pair, with each location's kind and warehouse name. */
+async function kernelQuantities({ tenantId, to }: OpCtx, match: Record<string, unknown> = {}) {
+  const [moves, locations, warehouses] = await Promise.all([
+    StockLedgerMove.aggregate<{ _id: { d: string; from: unknown; to: unknown }; n: number }>([
+      { $match: { tenantId, at: { $lte: endOf(to) }, ...match } },
+      { $group: { _id: { d: dayOf("$at"), from: "$fromLocationId", to: "$toLocationId" }, n: { $sum: "$qty" } } },
+    ]),
+    Location.find({ tenantId }).select("kind warehouseId").lean<Array<{ _id: unknown; kind: string; warehouseId: unknown }>>(),
+    Warehouse.find({ tenantId }).select("name").lean<Array<{ _id: unknown; name: string }>>(),
+  ]);
+  const nameOf = new Map(warehouses.map((w) => [String(w._id), w.name]));
+  const at = new Map(locations.map((l) => [String(l._id), { kind: l.kind, warehouse: nameOf.get(String(l.warehouseId)) ?? UNASSIGNED }]));
+  return moves.map(({ _id, n }) => ({ d: _id.d, n, from: at.get(String(_id.from)), to: at.get(String(_id.to)) }));
+}
+
+/** On hand = internal locations only, as StockQuant counts it. */
+async function kernelStockQty(ctx: OpCtx): Promise<DayRow[]> {
+  return (await kernelQuantities(ctx)).flatMap(({ d, n, from, to }) => [
+    ...(from?.kind === "internal" ? [{ d, k: from.warehouse, n: -n }] : []),
+    ...(to?.kind === "internal" ? [{ d, k: to.warehouse, n }] : []),
+  ]);
+}
+
+async function kernelMovementQty(ctx: OpCtx): Promise<DayRow[]> {
+  // The IM2 opening only re-books stock already counted on the old engine: nothing moved.
+  const opening = await InventoryTransfer.distinct("_id", { tenantId: ctx.tenantId, ...IM2_OPENING });
+  return (await kernelQuantities(ctx, { transferId: { $nin: opening } })).map(({ d, n, from, to }) => {
+    const pair = [from?.kind, to?.kind];
+    if (pair.includes("production")) return { d, k: "Production", n };
+    if (pair.includes("supplier") || pair.includes("customer")) return { d, k: to?.kind === "internal" ? "Receipts" : "Deliveries", n };
+    if (from?.kind === "internal" && to?.kind === "internal") return { d, k: "Internal transfers", n };
+    // Signed like an old stock count: a loss is negative.
+    return { d, k: "Adjustments", n: to?.kind === "internal" ? n : -n };
+  });
 }
 
 export const OPERATIONAL: Partial<Record<MetricId, OpMetric>> = {
@@ -266,26 +307,36 @@ export const OPERATIONAL: Partial<Record<MetricId, OpMetric>> = {
     controlClass: { classId: "inventory", line: "bs.line.inventories" },
   },
 
-  // On-hand quantity by warehouse from the Stock ledger (C-07 sign rules), as at each bucket end.
+  // On-hand quantity by warehouse from the Stock ledger (C-07 sign rules) and the kernel's moves, as at each bucket end.
   "inv.stock_qty": {
-    load: async ({ tenantId, to }) =>
-      keyedRows(await Stock.aggregate([
-        { $match: { tenantId, ...NOT_RESERVED, createdAt: { $lte: endOf(to) } } },
-        { $project: { d: dayOf("$createdAt"), k: { $ifNull: ["$warehouse", UNASSIGNED] }, n: EFFECTIVE_QUANTITY } },
-        groupByDayKey,
-      ])),
+    load: async (ctx) => {
+      const [old, kernel] = await Promise.all([
+        Stock.aggregate([
+          { $match: { tenantId: ctx.tenantId, ...NOT_RESERVED, createdAt: { $lte: endOf(ctx.to) } } },
+          { $project: { d: dayOf("$createdAt"), k: { $ifNull: ["$warehouse", UNASSIGNED] }, n: EFFECTIVE_QUANTITY } },
+          groupByDayKey,
+        ]),
+        kernelStockQty(ctx),
+      ]);
+      return [...await untilCutOver(ctx, keyedRows(old)), ...kernel];
+    },
   },
 
-  // Quantities moved per period by move type (receipts, deliveries, adjustments, internal transfers).
+  // Quantities moved per period by move type (receipts, deliveries, adjustments, internal transfers, kernel production).
   "inv.movement_qty": {
-    load: async ({ tenantId, to }) =>
-      keyedRows(await StockMove.aggregate([
-        { $match: { tenantId, ...EXECUTED_MOVE } },
-        { $addFields: { at: moveDate } },
-        { $match: { at: { $lte: endOf(to) } } },
-        { $project: { d: dayOf("$at"), k: MOVE_TYPE_LABEL, n: lineQty } },
-        groupByDayKey,
-      ])),
+    load: async (ctx) => {
+      const [old, kernel] = await Promise.all([
+        StockMove.aggregate([
+          { $match: { tenantId: ctx.tenantId, ...EXECUTED_MOVE } },
+          { $addFields: { at: moveDate } },
+          { $match: { at: { $lte: endOf(ctx.to) } } },
+          { $project: { d: dayOf("$at"), k: MOVE_TYPE_LABEL, n: lineQty } },
+          groupByDayKey,
+        ]),
+        kernelMovementQty(ctx),
+      ]);
+      return [...keyedRows(old), ...kernel];
+    },
   },
 
   // CH-10: work-in-progress value = the balance of the Work-in-progress stock account(s), as the BS carries it.

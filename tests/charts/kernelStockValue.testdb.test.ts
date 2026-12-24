@@ -15,6 +15,7 @@ import Organization from "@/models/admin/Organization";
 import Product from "@/models/inventory/Product";
 import Stock from "@/models/inventory/Stock";
 import StockMove from "@/models/inventory/StockMove";
+import StockQuant from "@/models/inventory/StockQuant";
 import Warehouse from "@/models/inventory/Warehouse";
 import ManufacturingOrder from "@/models/manufacturing/ManufacturingOrder";
 import WorkCentre from "@/models/manufacturing/WorkCentre";
@@ -63,6 +64,11 @@ async function transfer(T: string, operation: string, at: Date, itemId: unknown,
 const value = async (T: string, to: string) =>
   (await computeSeries(T, [{ metric: "inv.stock_value", from: "2026-08-01", to, grain: "month", compare: "none" } as SeriesQuery]))[0];
 
+/** F54: closing stock quantity and moved quantities per month, by member. */
+const quantities = async (T: string, to: string) =>
+  (await computeSeries(T, (["inv.stock_qty", "inv.movement_qty"] as const).map((metric) => ({ metric, from: "2026-08-01", to, grain: "month", compare: "none" }) as SeriesQuery)))
+    .map((s) => s.buckets.map((b) => Object.fromEntries(Object.entries(b.series ?? {}).filter(([, v]) => v !== 0))));
+
 describe.skipIf(!run)("F53 stock value on the kernel engine (disposable DB)", () => {
   beforeAll(async () => {
     await connectDB();
@@ -101,6 +107,14 @@ describe.skipIf(!run)("F53 stock value on the kernel engine (disposable DB)", ()
       expect(s).toMatchObject({ state: "ok", total: v, stamp: { reconciles: { line: "bs.line.inventories", value: v, diff: 0 } } });
     }
     expect((await checkExtendedInvariants(T)).inv8).toMatchObject({ ok: true, valuationTotalMinor: 85_000 });
+
+    // F54: a stock count loses 1 in B, then the quantity chart equals what the stock engine holds.
+    await transfer(T, "adjustment", ist("2026-10-05"), rm, 1, b.byKind.internal, b.byKind.adjustment);
+    const [onHand, moved] = await quantities(T, "2026-10-31");
+    expect(onHand).toEqual([{ "WH-A": 5, "WH-B": 4 }, { "WH-A": 3, "WH-B": 4 }, { "WH-A": 4, "WH-B": 3 }]);
+    expect(moved).toEqual([{ Receipts: 10, "Internal transfers": 4, Deliveries: 1 }, { Production: 2 }, { Production: 1, Adjustments: -1 }]);
+    const [held] = await StockQuant.aggregate([{ $match: { tenantId: T } }, { $group: { _id: null, n: { $sum: "$onHand" } } }]);
+    expect(held.n).toBe(7);
   }, 90_000);
 
   it("keeps the old history of a migrated company and counts its stock once", async () => {
@@ -124,5 +138,9 @@ describe.skipIf(!run)("F53 stock value on the kernel engine (disposable DB)", ()
     const s = await value(T, "2026-10-31");
     expect(s.buckets.map((x) => x.value)).toEqual([1000, 800, 800]);
     expect(s).toMatchObject({ state: "ok", stamp: { reconciles: { value: 800, diff: 0 } } });
+    // F54: 8 on hand before and after the move to the new engine; re-booking it is not a movement.
+    const [onHand, moved] = await quantities(T, "2026-10-31");
+    expect(onHand).toEqual([{ "WH-A": 8 }, { "WH-A": 8 }, { "WH-A": 8 }]);
+    expect(moved).toEqual([{ Receipts: 10 }, {}, {}]);
   }, 90_000);
 });

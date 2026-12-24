@@ -59,7 +59,7 @@ export function InventoryCharts() {
         <AupulensChart kind="bar" title="Stock value by warehouse" subtitle="As at today" data={valueNow} emptyReason="No valued stock moves yet" {...common} />
         <AupulensChart kind="bar" title="Stock quantity by warehouse" subtitle="On hand as at today" data={qtyNow} emptyReason="No stock on hand" {...common} />
       </div>
-      <AupulensChart kind="stacked_bar" title="Movement quantities by type" subtitle="Receipts, deliveries, adjustments and internal transfers, by month (IST)" data={moves} emptyReason="No executed stock moves in the last 6 months" {...common} />
+      <AupulensChart kind="stacked_bar" title="Movement quantities by type" subtitle="Receipts, deliveries, adjustments, internal transfers and production, by month (IST)" data={moves} emptyReason="No executed stock moves in the last 6 months" {...common} />
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <CanonicalCategoricalChart
           title="Order status"
