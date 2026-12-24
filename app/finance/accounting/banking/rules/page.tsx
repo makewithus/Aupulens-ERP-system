@@ -7,7 +7,6 @@ import { useSession } from "next-auth/react";
 import { toast } from "sonner";
 import { DashboardLayout } from "@/components/dashboard/DashboardLayout";
 import { financeSidebarConfig } from "@/config/sidebar/finance";
-import { AccountingSubNav } from "@/components/finance/accounting/AccountingSubNav";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Plus, MoreHorizontal } from "lucide-react";
@@ -59,7 +58,6 @@ export default function BankingRulesPage() {
       userEmail={session?.user?.email ?? ""}
     >
       <div className="p-6 max-w-7xl mx-auto space-y-6">
-        <AccountingSubNav />
 
         <div className="flex justify-between items-center">
           <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.04em] text-foreground">Banking Rules</h1>

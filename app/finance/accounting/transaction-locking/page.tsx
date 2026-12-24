@@ -6,7 +6,6 @@ import { useSession } from "next-auth/react";
 import { toast } from "sonner";
 import { DashboardLayout } from "@/components/dashboard/DashboardLayout";
 import { financeSidebarConfig } from "@/config/sidebar/finance";
-import { AccountingSubNav } from "@/components/finance/accounting/AccountingSubNav";
 import { FindAccountantsSheet } from "@/components/finance/accounting/FindAccountantsSheet";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -119,7 +118,6 @@ export default function TransactionLockingPage() {
       userEmail={session?.user?.email ?? ""}
     >
       <div className="p-6 max-w-6xl mx-auto space-y-6">
-        <AccountingSubNav />
 
         <div className="flex justify-between items-center">
           <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.04em] text-foreground">Transaction Locking</h1>

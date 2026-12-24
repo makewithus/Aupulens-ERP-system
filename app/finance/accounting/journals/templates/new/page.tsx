@@ -7,7 +7,6 @@ import { useSession } from "next-auth/react";
 import { toast } from "sonner";
 import { DashboardLayout } from "@/components/dashboard/DashboardLayout";
 import { financeSidebarConfig } from "@/config/sidebar/finance";
-import { AccountingSubNav } from "@/components/finance/accounting/AccountingSubNav";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -123,7 +122,6 @@ export default function NewJournalTemplatePage() {
       userEmail={session?.user?.email ?? ""}
     >
       <div className="p-6 max-w-6xl mx-auto space-y-6">
-        <AccountingSubNav />
 
         <div className="bg-card text-card-foreground p-8 rounded-lg shadow-sm border">
           <div className="flex justify-between items-center mb-8 pb-4 border-b border-border">

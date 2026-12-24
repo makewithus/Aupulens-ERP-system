@@ -16,7 +16,6 @@ import { usePageActionsStore } from "@/store/pageActionsStore";
 import { filterSidebarSections } from "@/lib/modules/visibility";
 import { useEnabledModules } from "@/components/dashboard/hooks/useEnabledModules";
 import { financeNativeSidebarConfig } from "@/config/sidebar/financeNative";
-import { useNativeFinanceNav } from "@/hooks/useNativeFinanceNav";
 import { CommandBar } from "@/components/dashboard/CommandBar";
 
 interface DashboardLayoutProps {
@@ -57,10 +56,9 @@ export function DashboardLayout({
   const pathname = usePathname();
   const isFinanceLayout =
     dashboardTitle === "Finance" || (pathname?.startsWith("/finance") ?? false);
-  const nativeFinanceNav = useNativeFinanceNav(isFinanceLayout);
   const baseSections = sidebarSections || sidebarConfig || [];
-  const configuredSections =
-    isFinanceLayout && nativeFinanceNav ? financeNativeSidebarConfig : baseSections;
+  // NAV-01 (PRD §61.12.5): 14-item Finance menu is on for every company.
+  const configuredSections = isFinanceLayout ? financeNativeSidebarConfig : baseSections;
   const shouldFilterModules = userRole === "admin";
   const { enabledModules, loaded: enabledModulesLoaded } = useEnabledModules(shouldFilterModules);
   // Keep the sidebar shell mounted while entitlements load, but avoid showing
@@ -272,7 +270,7 @@ export function DashboardLayout({
 
         {isAiSidebarOpen && <AiSidebar onClose={closeAiSidebar} />}
       </div>
-      <CommandBar sidebarConfig={sections} />
+      <CommandBar sidebarConfig={sections} userRole={userRole} />
     </div>
   );
 }

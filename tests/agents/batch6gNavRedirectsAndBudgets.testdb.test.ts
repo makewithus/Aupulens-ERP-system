@@ -122,15 +122,15 @@ describe.skipIf(!runDb)("Batch 6G Navigation Flag, 14-Item Sidebar, AIN-05 & AC-
 
     (auth as any).mockResolvedValue({ user: ADMIN_U });
 
-    // 1. Default nativeNav = false -> legacy sidebarMode
+    // NAV-01 (PRD §61.12.5): 14-item Finance sidebar is on for every company regardless of org flag.
     const rOff = await financeNavGet();
     expect(rOff.status).toBe(200);
     const jOff = await rOff.json();
-    expect(jOff.nativeNav).toBe(false);
-    expect(jOff.sidebarMode).toBe("legacy");
+    expect(jOff.nativeNav).toBe(true);
+    expect(jOff.sidebarMode).toBe("native_14");
     expect(jOff.itemCount).toBe(14);
 
-    // 2. Toggle nativeNav = true via admin org-settings PATCH
+    // Toggle nativeNav = true via admin org-settings PATCH — nav remains 14-item native_14
     const patchOn = await orgSettingsPatch(
       makeReq("/api/admin/org-settings", "PATCH", { settings: { ai: { nativeNav: true } } }),
     );
@@ -141,12 +141,12 @@ describe.skipIf(!runDb)("Batch 6G Navigation Flag, 14-Item Sidebar, AIN-05 & AC-
     expect(jOn.nativeNav).toBe(true);
     expect(jOn.sidebarMode).toBe("native_14");
 
-    // 3. Toggle nativeNav back off
+    // Toggle nativeNav back off — nav remains 14-item native_14
     await orgSettingsPatch(
       makeReq("/api/admin/org-settings", "PATCH", { settings: { ai: { nativeNav: false } } }),
     );
     const rReset = await financeNavGet();
-    expect((await rReset.json()).nativeNav).toBe(false);
+    expect((await rReset.json()).nativeNav).toBe(true);
 
     // 4. Ledger balances hash must remain bit-identical across all UI flag flips
     const hashAfter = await hashLedgerBalances(T);

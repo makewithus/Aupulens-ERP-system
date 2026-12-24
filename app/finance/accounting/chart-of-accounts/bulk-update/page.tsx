@@ -4,7 +4,6 @@ import { useState } from "react";
 import { useSession } from "next-auth/react";
 import { DashboardLayout } from "@/components/dashboard/DashboardLayout";
 import { financeSidebarConfig } from "@/config/sidebar/finance";
-import { AccountingSubNav } from "@/components/finance/accounting/AccountingSubNav";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -33,8 +32,6 @@ export default function BulkUpdatePage() {
       userEmail={session?.user?.email ?? ""}
     >
       <div className="p-6 max-w-7xl mx-auto space-y-6">
-        {/* Top Nav */}
-        <AccountingSubNav />
 
         {showResults ? (
           <div className="space-y-6">

@@ -4,7 +4,6 @@ import { ReactNode } from "react";
 import { useSession } from "next-auth/react";
 import { DashboardLayout } from "@/components/dashboard/DashboardLayout";
 import { financeSidebarConfig } from "@/config/sidebar/finance";
-import { AccountingSubNav } from "@/components/finance/accounting/AccountingSubNav";
 
 export function SetupPageShell({
   title,
@@ -35,7 +34,6 @@ export function SetupPageShell({
       userEmail={session?.user?.email ?? ""}
     >
       <div className="p-6 max-w-5xl mx-auto space-y-6">
-        <AccountingSubNav />
 
         <div>
           <h1 className="text-2xl font-bold">{title}</h1>

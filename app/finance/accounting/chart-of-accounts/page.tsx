@@ -5,7 +5,6 @@ import { cachedFetch } from "@/lib/api/cachedFetch";
 import { useAiPrefill } from "@/lib/hooks/useAiPrefill";
 import { useSearchParams, useRouter } from "next/navigation";
 import Link from "next/link";
-import { AccountingSubNav } from "@/components/finance/accounting/AccountingSubNav";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -674,8 +673,6 @@ function ChartOfAccountsPageInner() {
       profilePath="/finance/profile"
     >
       <div className="p-0 sm:p-2 lg:p-6 w-full max-w-full min-w-0 space-y-4 sm:space-y-6">
-        {/* Top Nav Tabs */}
-        <AccountingSubNav />
 
         {/* Header Toolbar */}
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 sm:gap-6 min-w-0">
