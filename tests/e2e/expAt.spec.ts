@@ -6,6 +6,8 @@
  */
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 import { MongoClient, ObjectId, type Db } from "mongodb";
+import { ALL_PAGES } from "../../config/navigation/moduleMenus";
+import { LEGACY_CONNECT_REDIRECTS, LEGACY_FINANCE_REDIRECTS, LEGACY_MENU_REDIRECTS } from "../../lib/navigation/legacyRedirects";
 
 const MONGO = process.env.EXP_AT_MONGO ?? "";
 const DB = process.env.EXP_AT_DB ?? "";
@@ -516,7 +518,7 @@ test("EXP-AT-021: one month ties to the ledger", async ({ browser }) => {
     expect(print).not.toMatch(/HDFC|27AABCU|9999999999|Pune|Thank you for shopping|Terms and Conditions/);
     await show("/finance/receivables", /4,720/);
     await show("/finance/payables", /63,900/);
-    await show("/inventory/analytics", /30(\.0+)?\b/);
+    await show("/inventory/analytics", /quantity\s*30(?![\d,])/i); // the card's text runs on as "30On hand"
     const stock = ok(await own.call("GET", "/api/inventory/stock")).catalogItems.find((r: any) => r.productId === String(m.rod));
     expect({ quantity: stock.quantity, totalValue: stock.totalValue }).toEqual({ quantity: 30, totalValue: 3000 });
     await show("/inventory/stock", /Rod/);
@@ -567,5 +569,354 @@ test("EXP-AT-021: one month ties to the ledger", async ({ browser }) => {
     expect(sent.map((b) => b.paidDate)).toEqual(["2026-11-28", "2026-11-28"]);
     return "both start at today and send the date typed";
   });
+  report();
+});
+
+/** PRD §61.15 and §61.12.5: the menus a new company sees, written out here so a config change cannot hide a mistake. */
+const MENUS: Record<string, string[]> = {
+  "/finance/today": ["Home", "Ledger", "Journals", "Close", "Cash & bank", "Purchases & Payables", "Receivables", "Expenses", "Fixed assets", "GST", "TDS / TCS", "Reports", "Agents", "Setup"],
+  "/sales/quotes": ["Quotes", "Orders", "Invoices", "Customers", "Price Lists", "Reports", "Settings"],
+  "/inventory/stock": ["Stock", "Receipts", "Deliveries", "Transfers", "Counts", "Valuation", "Reports"],
+  "/manufacturing/bom": ["Production Orders", "BOMs and Routings", "Work Centres", "Planning", "Quality", "Shipping and Trade", "Reports"],
+  "/hr/employees": ["People", "Attendance and Leave", "Payroll", "Hiring and Onboarding", "Exit", "Performance", "Reports", "Settings"],
+  "/crm/leads": ["Leads", "Opportunities", "Customers", "Contacts", "Activities", "Cases", "Campaigns", "Contracts", "Reports"],
+  "/projects": ["Projects", "Board", "Timesheets", "Billing", "Resources", "Reports"],
+  "/admin/users": ["Users and Roles", "Entities and Org", "Agents and Rules", "Integrations", "Data Migration", "Audit", "Billing", "Settings"],
+};
+const SEARCH = "Ask, do or find anything";
+
+test("NAV and screens: menus, header and the redesigned screens", async ({ browser }) => {
+  test.setTimeout(3_600_000);
+  const T = `nav-${Date.now().toString(36)}`;
+  const own = await signUp(browser, T);
+  const page = own.page;
+  const shots = process.env.EXP_AT_SHOTS;
+  const shot = async (name: string) => { if (shots) await page.screenshot({ path: `${shots}/${name}.png` }); };
+  const at = (path: string) => `http://${T}.localhost:${PORT}${path}`;
+  const errors: string[] = [];
+  page.on("pageerror", (x) => errors.push(`${new URL(page.url()).pathname}: ${x.message}`));
+  page.on("response", (r) => { if (r.status() >= 500) errors.push(`${r.status()} ${r.url()}`); });
+  const open = async (path: string) => { const r = await page.goto(at(path), { waitUntil: "domcontentloaded", timeout: 180_000 }); await expect(page.locator("header nav[aria-label=Modules]").first()).toBeAttached({ timeout: 60_000 }); return r; };
+  const sidebar = page.locator("aside a[href]");
+  const header = page.locator("header").first();
+
+  await check("NAV-01/04 menus (EXP-AT-026)", async () => {
+    for (const [path, titles] of Object.entries(MENUS)) {
+      await open(path);
+      await expect(sidebar, path).toHaveText(titles, { timeout: 60_000 });
+    }
+    return "all 8 modules show the 66 items of the spec, in order";
+  });
+
+  await check("NAV-02/04 pages and old links (EXP-AT-027)", async () => {
+    const bad: string[] = [];
+    for (const p of ALL_PAGES) {
+      errors.length = 0;
+      const r = await page.goto(at(p.href), { waitUntil: "domcontentloaded", timeout: 180_000 });
+      await page.waitForLoadState("networkidle", { timeout: 15_000 }).catch(() => {});
+      const where = new URL(page.url()).pathname, text = await page.locator("body").innerText();
+      if (!r || r.status() >= 400 || where !== (p.href === "/finance/purchase-orders" ? "/procurement" : p.href.split("?")[0]) || // orders live in the Buy Workspace on the kernel
+         errors.length || /application error|something went wrong|page (could )?not (be )?found/i.test(text)) bad.push(`${p.href} -> ${r?.status()} ${where} ${errors.join("; ").slice(0, 200)}`);
+    }
+    const old = [...LEGACY_FINANCE_REDIRECTS, ...LEGACY_CONNECT_REDIRECTS, ...LEGACY_MENU_REDIRECTS];
+    for (const l of old) {
+      const r = await page.goto(at(l.source), { waitUntil: "domcontentloaded", timeout: 180_000 });
+      if (r!.status() >= 400 || new URL(page.url()).pathname !== l.destination) bad.push(`${l.source} -> ${r!.status()} ${page.url()}`);
+    }
+    errors.length = 0;
+    expect(bad).toEqual([]);
+    return `${ALL_PAGES.length} pages open and ${old.length} old links redirect, without an error`;
+  });
+
+  await check("NAV-03 header (EXP-AT-028)", async () => {
+    const seen = new Set<string>();
+    for (const path of Object.keys(MENUS).concat("/inbox")) {
+      await open(path);
+      await expect(header.getByRole("button", { name: "Finance", exact: true })).toBeVisible({ timeout: 60_000 });
+      const home = path === "/finance/today";
+      const search = header.getByRole("button", { name: SEARCH });
+      await expect(search).toHaveCount(1);
+      expect((await search.innerText()).trim(), path).toBe(home ? "" : SEARCH);
+      await expect(page.locator("main").getByRole("button", { name: SEARCH })).toHaveCount(home ? 1 : 0);
+      const names = await header.getByRole("button").evaluateAll((all) => all.filter((b) => (b as HTMLElement).offsetParent !== null).map((b) => b.getAttribute("aria-label") || b.textContent!.trim()));
+      expect(names.join("|"), path).not.toMatch(/\bback\b|refresh|assistant|theme|notification|calendar|\bAI\b/i);
+      expect(await header.innerText(), path).not.toMatch(/⌘|ctrl/i);
+      seen.add(names.join("|"));
+      if (home) await shot("header-home");
+    }
+    expect([...seen]).toHaveLength(1);
+    await shot("header-inbox");
+    return `same on 9 pages: ${[...seen][0]}`;
+  });
+
+  await check("NAV-02 search bar", async () => {
+    await open("/sales/quotes");
+    await header.getByRole("button", { name: SEARCH }).click();
+    await page.getByRole("combobox", { name: SEARCH }).or(page.getByPlaceholder(SEARCH)).first().fill("purchases");
+    await shot("search");
+    await page.getByRole("option", { name: /Purchases & Payables/ }).first().click();
+    await page.waitForURL(/\/finance\/payables/, { timeout: 60_000 });
+    return "typing purchases opens Purchases & Payables";
+  });
+
+  await check("NAV-03 narrow widths", async () => {
+    const bad: string[] = [];
+    for (const width of [1280, 1024, 768, 390]) {
+      await page.setViewportSize({ width, height: 850 });
+      for (const path of ["/finance/today", "/finance/payables", "/sales/quotes"]) {
+        await open(path);
+        await expect(header.getByRole("button", { name: "Account menu" })).toBeVisible({ timeout: 60_000 });
+        await page.waitForTimeout(500);
+        const out = await page.evaluate(() => {
+          const boxes = [...document.querySelectorAll("header a, header button, header nav")].filter((e) => (e as HTMLElement).offsetParent && !e.parentElement!.closest("nav, button, a")).map((e) => e.getBoundingClientRect());
+          return { wide: document.documentElement.scrollWidth - innerWidth, off: boxes.some((b) => b.right > innerWidth + 1 || b.left < -1), overlap: boxes.some((a, i) => boxes.some((b, j) => j > i && a.right > b.left + 1 && b.right > a.left + 1)) };
+        });
+        if (out.wide > 0 || out.off || out.overlap) bad.push(`${width} ${path} ${JSON.stringify(out)}`);
+      }
+      await shot(`width-${width}`);
+    }
+    await page.setViewportSize({ width: 1440, height: 950 });
+    expect(bad).toEqual([]);
+    return "no sideways scroll or overlapping header at 1280, 1024, 768 and 390";
+  });
+
+  await check("NAV-03 mobile menu", async () => {
+    await page.setViewportSize({ width: 390, height: 800 });
+    try {
+      await open("/finance/payables");
+      await page.getByRole("button", { name: "Open navigation menu" }).click();
+      const drawer = page.locator("nav[aria-label=Modules]").last();
+      await expect(drawer.getByRole("button", { name: "Sales" })).toBeVisible();
+      for (const t of MENUS["/finance/today"]) await expect(page.getByRole("button", { name: t, exact: true }).last(), t).toBeAttached();
+      await shot("mobile-menu");
+      await page.keyboard.press("Escape");
+      await expect(page.getByRole("button", { name: "Receivables", exact: true })).toHaveCount(0);
+      await page.getByRole("button", { name: "Open navigation menu" }).click();
+      await page.getByRole("button", { name: "Receivables", exact: true }).click();
+      await page.waitForURL(/\/finance\/receivables/, { timeout: 60_000 });
+    } finally {
+      await page.setViewportSize({ width: 1440, height: 950 });
+    }
+    return "lists the modules and all 14 Finance items, closes with Escape, opens a page";
+  });
+
+  await check("NAV-03 appearance in the avatar menu", async () => {
+    await open("/finance/payables");
+    const look = () => page.evaluate(() => `${document.documentElement.className} ${JSON.stringify(document.documentElement.dataset)} ${getComputedStyle(document.body).backgroundColor}`);
+    const pick = async (name: string) => {
+      await header.getByRole("button", { name: "Account menu" }).click();
+      const row = page.getByRole("menuitem", { name: "Appearance" });
+      await expect(row).toHaveCSS("opacity", "1");
+      await page.waitForTimeout(400); // it once faded out after the menu opened
+      await expect(row).toHaveCSS("opacity", "1");
+      await row.click();
+      await page.getByRole("menuitemradio", { name }).click();
+      await page.waitForTimeout(400);
+    };
+    await pick("Light");
+    const light = await look();
+    await shot("avatar-light");
+    await page.keyboard.press("Escape"); await page.keyboard.press("Escape");
+    await pick("Dusk");
+    const dusk = await look();
+    await shot("avatar-dusk");
+    expect(dusk).not.toBe(light);
+    await open("/finance/payables");
+    await expect.poll(look).toBe(dusk);
+    return "Light and Dusk apply at once and stay after a reload";
+  });
+
+  await check("NAV-04 collapsed rail", async () => {
+    await open("/finance/payables");
+    await expect(sidebar).toHaveCount(14, { timeout: 60_000 });
+    await page.getByRole("button", { name: "Collapse sidebar" }).click();
+    await expect.poll(async () => (await page.locator("aside").first().boundingBox())!.width).toBeLessThanOrEqual(66);
+    expect(await sidebar.evaluateAll((all) => all.map((a) => a.getAttribute("aria-label")))).toEqual(MENUS["/finance/today"]);
+    await page.locator("aside a[aria-label='Receivables']").hover();
+    await expect(page.getByRole("tooltip")).toContainText("Receivables");
+    await shot("rail");
+    await page.getByRole("button", { name: "Expand sidebar" }).click();
+    await expect(sidebar.first()).toHaveText("Home");
+    return "icons only, each with its name for hover and screen readers";
+  });
+
+  // Data for the screens, and a second person for approvals.
+  const m = await masters(own);
+  await postBill(own, own, billBody(m, 5000, 900));
+  const sale = await invoice(own, m, 10_000);
+  ok(await own.call("POST", "/api/hr/employees", {
+    employeeCode: "FIN-01", firstName: "Chitra", lastName: "Checker", email: `checker@${T}.test`, phone: "9000000002", dateOfJoining: "2026-12-01", employmentType: "full-time", workStateCode: "KA",
+    status: "active", salary: { basic: 0, deductions: {} }, createUserAccount: true, userPassword: PASSWORD, userRole: "finance",
+  }));
+  const journals = (match: object = {}) => db.collection("journalentries").countDocuments({ tenantId: T, status: "posted", ...match });
+  const main = page.locator("main").first();
+
+  await check("NAV-04 menu by role", async () => {
+    const chk = await signIn(browser, T, `checker@${T}.test`);
+    await chk.page.goto(at("/finance/today"), { waitUntil: "domcontentloaded", timeout: 180_000 });
+    await expect(chk.page.locator("aside a[href]")).toHaveText(MENUS["/finance/today"], { timeout: 60_000 });
+    await expect(chk.page.locator("header nav[aria-label=Modules]").first().getByRole("button")).toHaveText(["Today", "Finance", "Inventory", "HR"], { timeout: 60_000 });
+    await chk.page.goto(at("/hr/payroll"), { waitUntil: "domcontentloaded", timeout: 180_000 });
+    await expect(chk.page.locator("aside a[href]")).toHaveText(["Payroll"], { timeout: 60_000 });
+    await chk.ctx.close();
+    return "a finance user sees Finance, Inventory and only Payroll in HR";
+  });
+
+  await check("SCR-01 Finance home", async () => {
+    await open("/finance/today");
+    await expect(main.getByRole("link", { name: "Record something" })).toBeVisible({ timeout: 60_000 });
+    await expect(main).toContainText(/Books are balanced|No entries are posted yet/);
+    await shot("scr01");
+    return (await main.locator("h1").innerText()).trim();
+  });
+
+  await check("SCR-02 Record", async () => {
+    await open("/finance/record");
+    const before = await journals();
+    await page.locator("input[name=recordText]").fill("Paid office rent ₹25,000 for December to Steel Supply Co from bank");
+    await page.getByRole("button", { name: "Preview entry" }).click();
+    // Two banks: it takes the company's default one and says so.
+    await expect(main).toContainText("this is your default account", { timeout: 60_000 });
+    const post = main.getByRole("button", { name: /^(Post|Post anyway|Send for approval)$/ });
+    await expect(post).toBeEnabled({ timeout: 60_000 });
+    await expect(main).toContainText("25,000");
+    expect(await journals()).toBe(before);
+    await shot("scr02-preview");
+    const word = await post.innerText();
+    await post.click();
+    await expect(main.locator("p[role=status]")).toBeVisible({ timeout: 60_000 });
+    expect(await journals()).toBe(before + (/^Post/.test(word) ? 1 : 0));
+    return `named the default bank and why, showed the entry, nothing posted before "${word}"`;
+  });
+
+  await check("SCR-03 Bill from a sentence", async () => {
+    await open("/finance/bills");
+    const before = await journals();
+    await page.locator("input[name=billText]").fill("Bill from Steel Supply Co ₹12,000 for office rent");
+    await page.getByRole("button", { name: "Preview bill" }).click();
+    const send = main.getByRole("button", { name: /send for approval/i });
+    await expect(send).toBeVisible({ timeout: 60_000 });
+    const ask = main.locator("[role=group][aria-label]");
+    if (await ask.count()) await ask.getByRole("button").first().click();
+    await expect(send).toBeEnabled({ timeout: 60_000 });
+    await shot("scr03");
+    await send.click();
+    await expect(main.locator("p[role=status]").first()).toContainText("waiting for approval", { timeout: 60_000 });
+    expect(await journals()).toBe(before);
+    return "entry and checks shown; the bill waits for approval and nothing is posted";
+  });
+
+  await check("SCR-04 Close plan", async () => {
+    await open("/finance/accounting/period-closing");
+    await page.locator("input[name=closeGoal]").fill("Close November and tell me what moved margin", { timeout: 60_000 });
+    await page.locator("form", { has: page.locator("input[name=closeGoal]") }).getByRole("button").click();
+    await expect(main).toContainText(/November 2026 · \d+ of \d+ steps done/, { timeout: 60_000 });
+    await shot("scr04");
+    return (await main.getByText(/steps done/).first().innerText()).trim();
+  });
+
+  const dialog = page.getByRole("dialog").first();
+  const choose = async (scope: any, text: string | RegExp) => { await scope.getByRole("combobox").first().click(); const typed = page.getByPlaceholder("Search...").last(); if (typeof text === "string") await typed.fill(text); await page.getByRole("option", { name: text }).first().click(); };
+  const openNew = async () => { await open("/finance/accounting/journal-entries"); await page.getByRole("button", { name: "New", exact: true }).click(); await expect(dialog.getByRole("group", { name: "What are you entering?" }).getByRole("button")).toHaveText(["Payment made", "Payment received", "Bank transfer", "Journal"], { timeout: 60_000 }); };
+  const money = async (kind: string, fill: () => Promise<void>, amount: string, button: string) => {
+    await openNew();
+    await dialog.getByRole("button", { name: kind, exact: true }).click();
+    await fill();
+    await dialog.locator("input[name=amount]").fill(amount);
+    const post = dialog.getByRole("button", { name: button });
+    await expect(post).toBeEnabled({ timeout: 60_000 });
+    await expect(dialog).toContainText("Balances after posting");
+    await shot(`jrn-${kind.replace(/ /g, "-").toLowerCase()}`);
+    const before = await journals();
+    await post.click();
+    await expect.poll(() => journals(), { timeout: 60_000 }).toBe(before + 1);
+  };
+  await check("JRN-05/07 Payment made", async () => {
+    await money("Payment made", async () => { await choose(dialog.getByRole("group", { name: "Paid to" }), "Steel Supply Co"); await choose(dialog.getByRole("group", { name: "Paid from" }), "Main bank"); }, "6000", "Post payment");
+    return "5,900 bill settled, 100 kept as an advance, one journal";
+  });
+  await check("JRN-05/07 Payment received", async () => {
+    await money("Payment received", async () => { await choose(dialog.getByRole("group", { name: "Received from" }), "Local Buyer"); await choose(dialog.getByRole("group", { name: "Received in" }), "Main bank"); }, "11800", "Post receipt");
+    expect((await db.collection("salesinvoices").findOne({ _id: new ObjectId(sale._id) }))!.status).toBe("paid");
+    return "invoice paid, one journal";
+  });
+  await check("JRN-05 Bank transfer", async () => {
+    await money("Bank transfer", async () => { await choose(dialog.getByRole("group", { name: "From", exact: true }), "Main bank"); await choose(dialog.getByRole("group", { name: "To", exact: true }), "Second bank"); }, "500", "Post transfer");
+    return "one journal between the two banks";
+  });
+
+  await check("JRN-01..06 Journal, Auto and Reverse on; COA-20 suggestion", async () => {
+    await openNew();
+    await dialog.getByRole("button", { name: "Journal", exact: true }).click();
+    const line = (i: number) => dialog.locator("tbody tr").filter({ has: page.locator("input[aria-label^=Debit]") }).nth(i);
+    // COA-20: a new account from the first line's picker.
+    await line(0).getByRole("combobox").first().click();
+    await page.getByRole("button", { name: "Add New" }).click();
+    const add = page.getByRole("dialog", { name: "Create New Account" });
+    await add.getByLabel("Account Name *").fill("Internet charges");
+    await add.getByRole("button", { name: "Use this type" }).click({ timeout: 60_000 });
+    await expect(add.getByLabel("Account Code *")).toHaveValue(/^\d{6}$/);
+    const code = await add.getByLabel("Account Code *").inputValue();
+    await shot("coa20");
+    await add.getByRole("button", { name: "Save Account" }).click();
+    await expect(line(0).getByRole("combobox").first()).toContainText("Internet charges", { timeout: 60_000 });
+    const made = await db.collection("accounts").findOne({ tenantId: T, code });
+    expect(made?.accountClass).toBeTruthy();
+
+    await line(1).getByRole("combobox").first().click();
+    await page.getByPlaceholder("Search...").last().fill("Main bank");
+    await page.getByRole("option", { name: /Main bank/ }).first().click();
+    await dialog.getByLabel("Debit, line 1").fill("750");
+    await expect(dialog.getByLabel("Credit, line 2, filled automatically")).toHaveValue("750");
+    await expect(dialog.getByText("Auto", { exact: true })).toBeVisible();
+    const now = new Date(Date.now() + 330 * 60_000);
+    const day = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 15)).toISOString().slice(0, 10);
+    await dialog.locator("#journal-reverse-on").click();
+    await page.getByRole("button", { name: "Next month" }).click();
+    await page.getByRole("button", { name: "15", exact: true }).click();
+    await expect(dialog.locator("#journal-reverse-on")).toContainText(day.split("-").reverse().join("-"));
+    await shot("jrn-journal");
+    const keep = dialog.getByRole("button", { name: "Keep as adjustment" });
+    const post = dialog.getByRole("button", { name: "Post Entry" });
+    if (await keep.count()) { await keep.click(); await dialog.getByLabel(/reason/i).last().fill("Smoke check"); }
+    const before = await journals();
+    await post.click();
+    await expect.poll(() => journals(), { timeout: 60_000 }).toBe(before + 1);
+    const [last] = await db.collection("journalentries").find({ tenantId: T, status: "posted" }).sort({ _id: -1 }).limit(1).toArray();
+    expect(JSON.stringify(last)).toContain(day);
+    return `account ${code} (${made!.accountClass}) added from the suggestion; 750 filled on the other side; reverses on ${day}`;
+  });
+
+  await check("COR-25/26 Buy Workspace", async () => {
+    await open("/procurement");
+    await page.getByRole("button", { name: "New requisition" }).click();
+    await dialog.getByLabel("What is needed").fill("Steel rods");
+    await dialog.getByLabel("Quantity").fill("5");
+    await dialog.getByLabel("Unit").fill("PCS");
+    await dialog.getByRole("button", { name: "Save draft" }).click();
+    await expect(main).toContainText("Requisitions (1)", { timeout: 60_000 });
+    await page.getByRole("button", { name: "Request quotes" }).click();
+    await dialog.getByLabel("What is needed").fill("Steel rods");
+    await dialog.getByLabel("Quantity").fill("5");
+    await dialog.getByLabel("Unit").fill("PCS");
+    await dialog.locator("label", { hasText: "Steel Supply Co" }).click();
+    await shot("buy-rfq");
+    await dialog.getByRole("button", { name: "Save draft" }).click();
+    await expect(main).toContainText("RFQ Comparison (1)", { timeout: 60_000 });
+    await main.getByRole("button", { name: /send|sent/i }).first().click();
+    await main.getByRole("button", { name: "Record quote" }).click({ timeout: 60_000 });
+    await choose(dialog, "Steel Supply Co");
+    await dialog.getByLabel(/price per/).fill("90");
+    await dialog.getByRole("button", { name: "Save quote" }).click();
+    await main.getByRole("button", { name: "Award" }).click({ timeout: 60_000 });
+    await expect(main).toContainText("Purchase Orders (1)", { timeout: 60_000 });
+    await expect(main).toContainText("Steel Supply Co");
+    await shot("buy-award");
+    const po = await db.collection("purchaseorders").findOne({ tenantId: T });
+    expect(po?.totals?.amountTotal ?? po?.orderLines?.[0]?.priceUnit).toBeTruthy();
+    return "requisition and quote request saved, quote recorded, award made the order for a real vendor";
+  });
+
+  await check("No errors on these screens", async () => { expect(errors).toEqual([]); return "no page error or server error"; });
   report();
 });
