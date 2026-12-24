@@ -6,7 +6,15 @@ import StockMove from "@/models/inventory/StockMove";
 import Batch from "@/models/inventory/Batch";
 import Invoice from "@/models/finance/Invoice";
 import AiInventoryCount from "@/models/ai/AiInventoryCount";
-import { effectiveQuantity, EFFECTIVE_QUANTITY, NOT_RESERVED } from "@/lib/inventory/stockQuantity";
+import StockLedgerMove from "@/models/inventory/StockLedgerMove";
+import StockQuant from "@/models/inventory/StockQuant";
+import ValuationLayer from "@/models/inventory/ValuationLayer";
+import InventoryTransfer from "@/models/inventory/InventoryTransfer";
+import Location from "@/models/inventory/Location";
+import Warehouse from "@/models/inventory/Warehouse";
+import { getOnHandQuantity } from "@/lib/inventory/stockGuard";
+import { effectiveQuantity } from "@/lib/inventory/stockQuantity";
+import { isKernelModuleEnabled } from "@/lib/platform/featureFlags";
 
 /**
  * AI-11's real detectors (docs/ai/BRIEF-08a-BATCH-G.md, AI-11 algorithm). Every computation here
@@ -15,6 +23,9 @@ import { effectiveQuantity, EFFECTIVE_QUANTITY, NOT_RESERVED } from "@/lib/inven
  * the sign of `out` rows, C-07; reservations are not stock), `Stock.reference` matches the originating `StockMove.reference`, and no
  * weighted-average/FIFO computation exists anywhere else in this codebase — the WAC calculation
  * below is new, real, deterministic logic, not a wrapper over an existing one (there isn't one).
+ *
+ * F60: companies on the kernel stock engine have no `Stock`/`StockMove` rows; there every detector reads the kernel's
+ * `StockLedgerMove`, `StockQuant` and `ValuationLayer` instead.
  */
 
 function round2(n: number): number {
@@ -36,13 +47,28 @@ export interface NegativeStockFinding {
   causingSequence: { stockId: string; reference: string; type: string; quantity: number; runningBalance: number; date: Date }[];
 }
 
+/** A product's kernel moves in or out of internal locations, oldest first, shaped as `Stock` rows (signed quantity). */
+async function kernelEntries(tenantId: string, itemId: mongoose.Types.ObjectId, internal: Set<string>, warehouses: Map<string, string>) {
+  const moves = await StockLedgerMove.find({ tenantId, itemId }).sort({ at: 1, _id: 1 }).lean();
+  const transfers = await InventoryTransfer.find({ tenantId, _id: { $in: moves.map((m) => m.transferId) } }).select("number").lean();
+  const numbers = new Map(transfers.map((t) => [String(t._id), t.number]));
+  return moves.flatMap((m) => {
+    const into = internal.has(String(m.toLocationId));
+    if (into === internal.has(String(m.fromLocationId))) return []; // on hand did not change
+    return [{ _id: m._id, reference: numbers.get(String(m.transferId)) ?? "", type: into ? "in" : "out", quantity: into ? m.qty : -m.qty, warehouse: warehouses.get(String(m.warehouseId)) ?? "", createdAt: m.at }];
+  });
+}
+
 export async function detectNegativeStock(tenantId: string): Promise<NegativeStockFinding[]> {
   await connectDB();
-  const productIds: mongoose.Types.ObjectId[] = await Stock.distinct("product", { tenantId });
+  const kernel = await isKernelModuleEnabled(tenantId, "inventory");
+  const internal = new Set(kernel ? (await Location.distinct("_id", { tenantId, kind: "internal" })).map(String) : []);
+  const warehouses = new Map(kernel ? (await Warehouse.find({ tenantId }).select("name").lean()).map((w) => [String(w._id), String(w.name)] as const) : []);
+  const productIds: mongoose.Types.ObjectId[] = kernel ? await StockLedgerMove.distinct("itemId", { tenantId }) : await Stock.distinct("product", { tenantId });
   const findings: NegativeStockFinding[] = [];
 
   for (const productId of productIds) {
-    const entries = await Stock.find({ tenantId, product: productId }).sort({ createdAt: 1 }).lean();
+    const entries = kernel ? await kernelEntries(tenantId, productId, internal, warehouses) : await Stock.find({ tenantId, product: productId }).sort({ createdAt: 1 }).lean();
     let running = 0;
     let wentNegativeAt = -1;
     const sequence: NegativeStockFinding["causingSequence"] = [];
@@ -88,6 +114,14 @@ const COST_SWING_TOLERANCE = 0.25; // 25% — a documented heuristic, no tenant-
  *  (docs/ai/SYSTEM_INVENTORY.md) nothing else in this codebase computes a weighted-average cost. */
 export async function computeWeightedAverageCost(tenantId: string, productId: string): Promise<WeightedAverageCost> {
   await connectDB();
+  if (await isKernelModuleEnabled(tenantId, "inventory")) {
+    // The valuation layers already hold what the stock on hand cost.
+    const [onHandQty, [layers]] = await Promise.all([
+      getOnHandQuantity(tenantId, productId),
+      ValuationLayer.aggregate<{ n: number }>([{ $match: { tenantId, itemId: new mongoose.Types.ObjectId(productId) } }, { $group: { _id: null, n: { $sum: "$valueRemainingMinor" } } }]),
+    ]);
+    return { productId, weightedAverageCost: onHandQty > 0 ? round2((layers?.n ?? 0) / 100 / onHandQty) : 0, onHandQty: round2(onHandQty) };
+  }
   const moves = await StockMove.find({ tenantId, moveStatus: { $ne: "cancelled" }, "lines.productId": productId })
     .select("moveType effectiveDate createdAt lines")
     .sort({ effectiveDate: 1, createdAt: 1 })
@@ -160,11 +194,7 @@ export async function detectCountVariances(tenantId: string): Promise<CountVaria
     if (seenProducts.has(productId)) continue; // only the most recent count per product
     seenProducts.add(productId);
 
-    const rows = await Stock.aggregate([
-      { $match: { tenantId, product: new mongoose.Types.ObjectId(productId), ...NOT_RESERVED } },
-      { $group: { _id: null, total: { $sum: EFFECTIVE_QUANTITY } } },
-    ]);
-    const systemQty = rows[0]?.total ?? 0;
+    const systemQty = await getOnHandQuantity(tenantId, productId);
     const variance = round2(count.countedQty - systemQty);
     if (Math.abs(variance) < 0.0001) continue;
 
@@ -192,11 +222,14 @@ export async function detectSlowMoving(tenantId: string): Promise<SlowMovingFind
   const findings: SlowMovingFinding[] = [];
   const now = Date.now();
 
-  const productIds: mongoose.Types.ObjectId[] = await Stock.distinct("product", { tenantId });
+  const kernel = await isKernelModuleEnabled(tenantId, "inventory");
+  const productIds: mongoose.Types.ObjectId[] = kernel ? await StockQuant.distinct("itemId", { tenantId }) : await Stock.distinct("product", { tenantId });
   for (const productId of productIds) {
-    const latest = await Stock.findOne({ tenantId, product: productId }).sort({ createdAt: -1 }).lean();
+    const latest = kernel
+      ? (await StockLedgerMove.findOne({ tenantId, itemId: productId }).sort({ at: -1 }).select("at").lean())?.at
+      : ((await Stock.findOne({ tenantId, product: productId }).sort({ createdAt: -1 }).lean()) as unknown as StockLeanWithTimestamps | null)?.createdAt;
     if (!latest) continue;
-    const ageDays = Math.floor((now - new Date((latest as unknown as StockLeanWithTimestamps).createdAt).getTime()) / (24 * 60 * 60 * 1000));
+    const ageDays = Math.floor((now - new Date(latest).getTime()) / (24 * 60 * 60 * 1000));
     if (ageDays >= STALE_MOVEMENT_DAYS) {
       const product = await Product.findOne({ _id: productId, tenantId }).select("header").lean();
       findings.push({ productId: String(productId), productName: product?.header?.name ?? "", what: "no_recent_movement", detail: `no stock movement in ${ageDays} day(s)` });

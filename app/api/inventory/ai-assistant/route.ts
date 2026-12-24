@@ -5,7 +5,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/auth';
 import connectDB from '@/lib/db';
 import { randomUUID } from 'crypto';
-import InventoryItem from '@/models/inventory/InventoryItem';
+import { reorderItems } from '@/lib/inventory/reorderItems';
 import Batch from '@/models/inventory/Batch';
 import { type ChatTurn } from '@/lib/ai/claude';
 import { resolveTenantAiSettings, callClaudeForTenant } from '@/lib/ai/tenantAi';
@@ -125,7 +125,7 @@ export async function POST(request: NextRequest) {
 }
 
 async function fetchInventoryData(tenantId: string) {
-  const items = await (InventoryItem as any).find({ tenantId }).lean();
+  const items = await reorderItems(tenantId);
 
   const totalItems = items.length;
   const lowStockItems = items.filter(

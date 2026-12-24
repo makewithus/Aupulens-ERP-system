@@ -17,6 +17,7 @@ import { tryErpAssistant } from "@/lib/ai/erpAssistant";
 import { moduleRoles } from "@/lib/ai/commandAccess";
 import { summaryReply } from "@/lib/ai/brain/summaryReplies";
 import { inventoryMetrics, LOW_STOCK_THRESHOLD } from "@/lib/inventory/summaryMetrics";
+import { kernelReorderAlerts } from "@/lib/inventory/reorderItems";
 import { INVENTORY_LOOKUP_ROLES } from "@/lib/ai/inventoryMemoryFlow";
 import {
   PRODUCT_STATUS_VALUES,
@@ -663,10 +664,13 @@ Rules:
         query.$or = [{ name: rx }, { itemCode: rx }, { category: rx }];
       }
 
-      const [total, alerts] = await Promise.all([
-        InventoryItem.countDocuments(query),
-        InventoryItem.find(query).sort({ quantity: 1 }).limit(10).lean(),
-      ]);
+      const kernel = await kernelReorderAlerts(tenantId, { status: statusFilter, search: extracted.nameQuery ? new RegExp(escapeRegex(extracted.nameQuery), "i") : undefined });
+      const [total, alerts] = kernel
+        ? [kernel.alerts.length, kernel.alerts]
+        : await Promise.all([
+            InventoryItem.countDocuments(query),
+            InventoryItem.find(query).sort({ quantity: 1 }).limit(10).lean(),
+          ]);
 
       let route: string | undefined;
       if (extracted.wantsToOpen) {
@@ -687,7 +691,7 @@ Rules:
         message2 = `No active reorder alerts${forWhom}${statusFilter ? ` for ${statusFilter.replace(/_/g, " ")}` : ""} right now.`;
       } else {
         const lines = alerts.slice(0, 10).map((a: any) => {
-          const isOut = a.quantity === 0;
+          const isOut = a.quantity <= 0;
           const isCritical = a.quantity > 0 && a.quantity <= a.reorderLevel * 0.5;
           const sev = isOut ? "out of stock" : isCritical ? "critical" : "low stock";
           return `• ${a.name} (${a.itemCode}) — ${a.quantity} ${a.unit || "pcs"} on hand, reorder at ${a.reorderLevel} — ${sev} — ${a.warehouse}`;

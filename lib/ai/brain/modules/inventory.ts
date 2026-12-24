@@ -8,11 +8,13 @@ import Batch from "@/models/inventory/Batch";
 import InventoryOrder from "@/models/inventory/InventoryOrder";
 import { getOnHandQuantity } from "@/lib/inventory/stockGuard";
 import { escapeRegex } from "@/lib/ai/erpQuery";
-import { DOCUMENT_STATUS } from "@/lib/constants/statuses";
+import { DOCUMENT_STATUS, STOCK_LEVEL_STATUS } from "@/lib/constants/statuses";
+import { isKernelModuleEnabled } from "@/lib/platform/featureFlags";
+import { reorderItems } from "@/lib/inventory/reorderItems";
 import { inventoryMetrics, LOW_STOCK_THRESHOLD } from "@/lib/inventory/summaryMetrics";
 import { lookupTool, type EntitySpec } from "../lookup";
 import PurchaseOrder from "@/models/finance/PurchaseOrder";
-import { text, boolean, readResult, REF_NOTE, isStepRef, type BrainModule } from "../tools";
+import { text, boolean, readResult, REF_NOTE, isStepRef, type BrainModule, type ReadTool } from "../tools";
 
 const transfer = (operationType: string): EntitySpec => ({
   model: StockTransfer, filter: { "header.operationType": operationType }, search: ["header.name", "header.sourceDocument"], statusField: "status", dateField: "header.scheduledDate",
@@ -24,6 +26,46 @@ const transfer = (operationType: string): EntitySpec => ({
 const screenStatus = (status: string) => ({ filter: () => ({ status }), label: status });
 const pendingOrders = { filter: () => ({ status: { $in: ["pending", DOCUMENT_STATUS.PENDING_APPROVAL] } }), label: "pending" };
 const ORDER_STATUSES = { pending: pendingOrders, pending_approval: pendingOrders, processing: screenStatus("processing"), fulfilled: screenStatus("fulfilled"), shipped: screenStatus("shipped"), delivered: screenStatus("delivered") };
+
+const LOOKUP_DESCRIPTION = "List or count products, warehouses, inventory items (with reorder levels), goods receipts, deliveries, internal transfers, stock moves, batches and inventory orders. For items, status reorder means quantity at or below the reorder level. Inventory orders can be filtered by pending (which includes awaiting approval), processing, fulfilled, shipped or delivered. Date filters on batches use the expiry date.";
+const LOOKUP_ENTITIES: Record<string, EntitySpec> = {
+  product: { model: Product, search: ["header.name", "tab_general_information.default_code"], statusField: "status", dateField: "createdAt",
+    fields: { name: "header.name", code: "tab_general_information.default_code", salePrice: "tab_general_information.list_price", cost: "tab_general_information.standard_price", canBePurchased: "header.purchase_ok", status: "status" } },
+  warehouse: { model: Warehouse, search: ["name", "warehouseCode", "location"], statusField: "status", dateField: "createdAt",
+    fields: { name: "name", code: "warehouseCode", location: "location", type: "type", capacity: "capacity", utilization: "currentUtilization", manager: "manager" } },
+  item: { model: InventoryItem, search: ["name", "itemCode", "category"], statusField: "status", statusGroups: { reorder: { filter: () => ({ $expr: { $lte: ["$quantity", "$reorderLevel"] } }) } }, dateField: "lastRestocked",
+    fields: { name: "name", code: "itemCode", category: "category", quantity: "quantity", unit: "unit", reorderLevel: "reorderLevel", warehouse: "warehouse", status: "status" } },
+  batch: { model: Batch, search: ["batchNumber", "lotNumber", "itemCode", "itemName", "supplier"], statusField: "status", dateField: "expiryDate",
+    fields: { number: "batchNumber", lot: "lotNumber", itemCode: "itemCode", item: "itemName", quantity: "quantity", manufactured: "manufactureDate", expiry: "expiryDate", warehouse: "warehouse", status: "status", supplier: "supplier" } },
+  inventory_order: { model: InventoryOrder, search: ["orderNumber", "customerName", "trackingNumber"], statusField: "status", statusGroups: ORDER_STATUSES, dateField: "orderDate", amountField: "totalAmount", sort: { orderDate: -1 },
+    fields: { number: "orderNumber", customer: "customerName", date: "orderDate", expectedDelivery: "expectedDeliveryDate", total: "totalAmount", status: "status", warehouse: "warehouse", tracking: "trackingNumber", items: "items" } },
+  receipt: transfer("incoming"),
+  delivery: transfer("outgoing"),
+  internal_transfer: transfer("internal"),
+  stock_move: { model: StockMove, search: ["reference", "lines.productName"], statusField: "moveStatus", dateField: "createdAt",
+    fields: { reference: "reference", moveType: "moveType", status: "moveStatus", date: "createdAt", lines: "lines" } },
+};
+const storedLookup = lookupTool("inventory_lookup", LOOKUP_DESCRIPTION, LOOKUP_ENTITIES);
+
+/** F60: the kernel stock engine keeps no quantity or status on an item, so there both come from the kernel's stock. */
+const inventoryLookup: ReadTool = {
+  ...storedLookup,
+  async run(args, scope) {
+    if (args.entity !== "item" || !(await isKernelModuleEnabled(scope.tenantId, "inventory"))) return storedLookup.run(args, scope);
+    const items = await reorderItems(scope.tenantId);
+    const having = (test: (i: any) => boolean) => ({ filter: () => ({ _id: { $in: items.filter(test).map((i) => i._id) } }) });
+    const status = Object.fromEntries([STOCK_LEVEL_STATUS.IN_STOCK, STOCK_LEVEL_STATUS.LOW_STOCK, STOCK_LEVEL_STATUS.OUT_OF_STOCK].map((s) => [s, having((i) => i.status === s)]));
+    // No statusField: the stored status is stale, so it can't be matched or grouped on.
+    const item = { ...LOOKUP_ENTITIES.item, statusField: undefined, statusGroups: { ...status, reorder: having((i) => i.quantity <= i.reorderLevel) } };
+    const result = await lookupTool("inventory_lookup", LOOKUP_DESCRIPTION, { ...LOOKUP_ENTITIES, item }).run(args, scope);
+    const live = new Map(items.map((i) => [String(i._id), i]));
+    for (const row of "rows" in result ? result.rows : []) {
+      const i = live.get(row.id);
+      if (i) Object.assign(row, { quantity: i.quantity, status: i.status });
+    }
+    return result;
+  },
+};
 
 /** Inventory reads and writes. Gated like /api/inventory (inventory, admin, master-admin). */
 export const inventory: BrainModule = {
@@ -126,23 +168,7 @@ export const inventory: BrainModule = {
         return readResult("inventory_summary", [{ id: "inventory_summary", productCount, inventoryItemCount, stockValue: totalValue, lowStockCount, lowStockThreshold: LOW_STOCK_THRESHOLD, lowestProducts }]);
       },
     },
-    inventory_lookup: lookupTool("inventory_lookup", "List or count products, warehouses, inventory items (with reorder levels), goods receipts, deliveries, internal transfers, stock moves, batches and inventory orders. For items, status reorder means quantity at or below the reorder level. Inventory orders can be filtered by pending (which includes awaiting approval), processing, fulfilled, shipped or delivered. Date filters on batches use the expiry date.", {
-      product: { model: Product, search: ["header.name", "tab_general_information.default_code"], statusField: "status", dateField: "createdAt",
-        fields: { name: "header.name", code: "tab_general_information.default_code", salePrice: "tab_general_information.list_price", cost: "tab_general_information.standard_price", canBePurchased: "header.purchase_ok", status: "status" } },
-      warehouse: { model: Warehouse, search: ["name", "warehouseCode", "location"], statusField: "status", dateField: "createdAt",
-        fields: { name: "name", code: "warehouseCode", location: "location", type: "type", capacity: "capacity", utilization: "currentUtilization", manager: "manager" } },
-      item: { model: InventoryItem, search: ["name", "itemCode", "category"], statusField: "status", statusGroups: { reorder: { filter: () => ({ $expr: { $lte: ["$quantity", "$reorderLevel"] } }) } }, dateField: "lastRestocked",
-        fields: { name: "name", code: "itemCode", category: "category", quantity: "quantity", unit: "unit", reorderLevel: "reorderLevel", warehouse: "warehouse", status: "status" } },
-      batch: { model: Batch, search: ["batchNumber", "lotNumber", "itemCode", "itemName", "supplier"], statusField: "status", dateField: "expiryDate",
-        fields: { number: "batchNumber", lot: "lotNumber", itemCode: "itemCode", item: "itemName", quantity: "quantity", manufactured: "manufactureDate", expiry: "expiryDate", warehouse: "warehouse", status: "status", supplier: "supplier" } },
-      inventory_order: { model: InventoryOrder, search: ["orderNumber", "customerName", "trackingNumber"], statusField: "status", statusGroups: ORDER_STATUSES, dateField: "orderDate", amountField: "totalAmount", sort: { orderDate: -1 },
-        fields: { number: "orderNumber", customer: "customerName", date: "orderDate", expectedDelivery: "expectedDeliveryDate", total: "totalAmount", status: "status", warehouse: "warehouse", tracking: "trackingNumber", items: "items" } },
-      receipt: transfer("incoming"),
-      delivery: transfer("outgoing"),
-      internal_transfer: transfer("internal"),
-      stock_move: { model: StockMove, search: ["reference", "lines.productName"], statusField: "moveStatus", dateField: "createdAt",
-        fields: { reference: "reference", moveType: "moveType", status: "moveStatus", date: "createdAt", lines: "lines" } },
-    }),
+    inventory_lookup: inventoryLookup,
     stock_level: {
       spec: {
         name: "stock_level",

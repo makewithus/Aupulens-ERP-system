@@ -2,6 +2,7 @@ import { issuedInvoiceFilter, invoiceTotalInrExpression } from "@/lib/sales/invo
 import { buildPostedJournalReport } from "@/lib/accounting/reports";
 import SaleOrder from "@/models/sales/SaleOrder";
 import InventoryItem from "@/models/inventory/InventoryItem";
+import { reorderItems } from "@/lib/inventory/reorderItems";
 import Transaction from "@/models/finance/Transaction";
 import Invoice from "@/models/finance/Invoice";
 import { SalesInvoice } from "@/models/sales/SalesInvoice";
@@ -145,7 +146,7 @@ export async function fetchAdminSalesData(tenantId: string) {
 }
 
 export async function fetchAdminInventoryData(tenantId: string) {
-  const items = await InventoryItem.find({ tenantId }).lean();
+  const items = await reorderItems(tenantId);
 
   const totalItems = items.length;
   const lowStockItems = items.filter(

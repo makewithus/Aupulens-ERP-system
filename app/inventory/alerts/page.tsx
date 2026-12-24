@@ -363,7 +363,7 @@ function AlertsPageInner() {
                     </TableRow>
                   ) : (
                     filteredAlerts.map((item) => {
-                      const isOutOfStock = item.quantity === 0;
+                      const isOutOfStock = item.quantity <= 0;
                       const isCritical = item.quantity > 0 && item.quantity <= item.reorderLevel * 0.5;
                       const progressVal = Math.min((item.quantity / (item.reorderLevel || 1)) * 100, 100);
 

@@ -3,6 +3,7 @@ import { requireTenantId } from "@/lib/auth/requireTenantId";
 import { auth } from '@/auth';
 import connectDB from '@/lib/db';
 import InventoryItem from '@/models/inventory/InventoryItem';
+import { isCritical, kernelReorderAlerts } from '@/lib/inventory/reorderItems';
 
 function buildExprConditions(statusFilter: string | null) {
   // Base: every item at or below its reorder level — matches the original
@@ -37,6 +38,32 @@ export async function GET(req: NextRequest) {
     const statusFilter = searchParams.get('status');
     const warehouse = searchParams.get('warehouse');
     const search = searchParams.get('search')?.trim();
+
+    const pageParam = searchParams.get('page');
+    const page = Math.max(1, parseInt(pageParam || '1'));
+    const limit = Math.min(100, Math.max(1, parseInt(searchParams.get('limit') || '10')));
+
+    const kernel = await kernelReorderAlerts(tenantId, {
+      status: statusFilter,
+      warehouse,
+      search: search ? new RegExp(search.split(/\s+/).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(".*"), "i") : undefined,
+    });
+    if (kernel) {
+      const { all, alerts } = kernel;
+      return NextResponse.json({
+        alerts: pageParam ? alerts.slice((page - 1) * limit, page * limit) : alerts,
+        total: alerts.length,
+        page: pageParam ? page : 1,
+        totalPages: pageParam ? Math.max(1, Math.ceil(alerts.length / limit)) : 1,
+        kpis: {
+          total: all.length,
+          outOfStock: all.filter((i) => i.quantity <= 0).length,
+          critical: all.filter(isCritical).length,
+          totalValuation: all.reduce((t, i) => t + (i.reorderQuantity || 0) * (i.unitCost || 0), 0),
+        },
+        warehouses: [...new Set(all.map((i) => i.warehouse))],
+      });
+    }
 
     const query: any = { tenantId, $expr: buildExprConditions(statusFilter) };
     if (warehouse && warehouse !== 'all') query.warehouse = warehouse;
@@ -78,14 +105,11 @@ export async function GET(req: NextRequest) {
       totalValuation: stats.valuation?.[0]?.total || 0,
     };
 
-    const pageParam = searchParams.get('page');
     if (!pageParam) {
       const alerts = await baseQuery.lean();
       return NextResponse.json({ alerts, total: alerts.length, page: 1, totalPages: 1, kpis, warehouses });
     }
 
-    const page = Math.max(1, parseInt(pageParam));
-    const limit = Math.min(100, Math.max(1, parseInt(searchParams.get('limit') || '10')));
     const skip = (page - 1) * limit;
 
     const [total, alerts] = await Promise.all([

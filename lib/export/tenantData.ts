@@ -16,7 +16,9 @@ import Stock from "@/models/inventory/Stock";
 import StockMove from "@/models/inventory/StockMove";
 import { getAccountBalances } from "@/lib/accounting/accountBalances";
 import { OPEN_SALES_INVOICE } from "@/lib/analytics/metrics/ageing";
+import { kernelStockByWarehouse } from "@/lib/inventory/locations";
 import { effectiveQuantity } from "@/lib/inventory/stockQuantity";
+import { isKernelModuleEnabled } from "@/lib/platform/featureFlags";
 import { DOCUMENT_STATUS, STOCK_MOVE_STATUS } from "@/lib/constants/statuses";
 
 export const toMinor = (rupees: unknown) => Math.round((Number(rupees) || 0) * 100);
@@ -108,6 +110,7 @@ export interface StockRow { item: string; itemName: string; warehouse: string; q
  * On-hand quantity per item and warehouse from the Stock ledger (C-07 sign rules, reservations excluded) and value
  * from the valued stock moves (`accounting_created`, as CH-09 `inv.stock_value`: receipts add at the destination,
  * deliveries remove at the source, finished goods remove the components they used). Line value = `totalValue`, else qty × unit cost. Non-zero rows only.
+ * On the kernel stock engine both come from the kernel's quants and valuation layers (F60).
  */
 export async function stockPositions(tenantId: string): Promise<StockRow[]> {
   const itemList = await items(tenantId);
@@ -121,6 +124,15 @@ export async function stockPositions(tenantId: string): Promise<StockRow[]> {
     if (!r) pos.set(k, (r = { item: it?.code ?? sid(productId), itemName: it?.name ?? sid(productId), warehouse: w, qty: 0, valueMinor: 0 }));
     return r;
   };
+  const nonZero = () => [...pos.values()].filter((r) => r.qty || r.valueMinor).map((r) => ({ ...r, qty: Math.round(r.qty * 1e6) / 1e6 })).sort((a, b) => `${a.item}@${a.warehouse}`.localeCompare(`${b.item}@${b.warehouse}`));
+  if (await isKernelModuleEnabled(tenantId, "inventory")) {
+    for (const r of await kernelStockByWarehouse(tenantId)) {
+      const row = at(r._id.product, r._id.warehouse);
+      row.qty += r.quantity;
+      row.valueMinor += r.valueMinor;
+    }
+    return nonZero();
+  }
   for await (const s of Stock.find({ tenantId }).select("product warehouse quantity type isReserved").lean().cursor()) at(s.product, s.warehouse).qty += effectiveQuantity(s as never);
   for await (const m of StockMove.find({ tenantId, moveStatus: STOCK_MOVE_STATUS.ACCOUNTING_CREATED }).lean().cursor()) {
     const x = m as unknown as Record<string, any>;
@@ -136,7 +148,7 @@ export async function stockPositions(tenantId: string): Promise<StockRow[]> {
     }
     for (const c of (x.consumed ?? []) as Array<Record<string, any>>) at(c.productId, x.destinationLocation?.warehouseName).valueMinor -= toMinor(c.totalValue);
   }
-  return [...pos.values()].filter((r) => r.qty || r.valueMinor).map((r) => ({ ...r, qty: Math.round(r.qty * 1e6) / 1e6 })).sort((a, b) => `${a.item}@${a.warehouse}`.localeCompare(`${b.item}@${b.warehouse}`));
+  return nonZero();
 }
 
 export interface AssetRow { code: string; name: string; costMinor: number; accDepMinor: number; putToUse: string | null; method: string; lifeYears: number; assetAccount: string; accDepAccount: string; status: string }

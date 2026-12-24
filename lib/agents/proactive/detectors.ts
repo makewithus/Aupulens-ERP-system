@@ -5,6 +5,10 @@ import Invoice from "@/models/finance/Invoice";
 import JournalEntry from "@/models/finance/JournalEntry";
 import Stock from "@/models/inventory/Stock";
 import Product from "@/models/inventory/Product";
+import ValuationLayer from "@/models/inventory/ValuationLayer";
+import ManufacturingOrder from "@/models/manufacturing/ManufacturingOrder";
+import { kernelStockByWarehouse } from "@/lib/inventory/locations";
+import { isKernelModuleEnabled } from "@/lib/platform/featureFlags";
 import Party from "@/models/shared/Party";
 import PartyRole from "@/models/shared/PartyRole";
 import DocumentAudit from "@/models/shared/DocumentAudit";
@@ -496,9 +500,23 @@ async function detectDet07SuspenseNonZero(tenantId: string): Promise<DetectorFin
     }));
 }
 
+/** On hand per product, and the kernel's stock value (layers + open work in progress, as INV-8 ties it to the ledger). */
+async function kernelStockHealth(tenantId: string) {
+  const sum = (field: string) => ({ $group: { _id: null, n: { $sum: field } } });
+  const [rows, [layers], [wip]] = await Promise.all([
+    kernelStockByWarehouse(tenantId),
+    ValuationLayer.aggregate<{ n: number }>([{ $match: { tenantId } }, sum("$valueRemainingMinor")]),
+    ManufacturingOrder.aggregate<{ n: number }>([{ $match: { tenantId } }, sum("$costing.wipBalanceMinor")]),
+  ]);
+  const qty = new Map<string, number>();
+  for (const r of rows) qty.set(r._id.product, (qty.get(r._id.product) ?? 0) + r.quantity);
+  return { stock: [...qty].map(([_id, n]) => ({ _id, qty: n })), valueMinor: Math.round((layers?.n ?? 0) + (wip?.n ?? 0)) };
+}
+
 async function detectDet08StockHealth(tenantId: string): Promise<DetectorFindingInput[]> {
+  const kernel = (await isKernelModuleEnabled(tenantId, "inventory")) ? await kernelStockHealth(tenantId) : null;
   const [aggStock, products, accounts] = await Promise.all([
-    Stock.aggregate<{ _id: mongoose.Types.ObjectId; qty: number }>([
+    kernel ? kernel.stock : Stock.aggregate<{ _id: mongoose.Types.ObjectId; qty: number }>([
       { $match: { tenantId } },
       { $group: { _id: "$product", qty: { $sum: { $cond: [{ $eq: ["$type", "out"] }, { $multiply: ["$quantity", -1] }, "$quantity"] } } } },
     ]),
@@ -508,13 +526,13 @@ async function detectDet08StockHealth(tenantId: string): Promise<DetectorFinding
 
   const findings: DetectorFindingInput[] = [];
   const productMap = new Map(products.map((p) => [String(p._id), p]));
-  let stockValuationMinor = 0;
+  let stockValuationMinor = kernel?.valueMinor ?? 0;
 
   for (const row of aggStock) {
     const pid = String(row._id);
     const prod = productMap.get(pid);
     const price = Number(prod?.tab_general_information?.standard_price ?? 0);
-    stockValuationMinor += Math.round(row.qty * price * 100);
+    if (!kernel) stockValuationMinor += Math.round(row.qty * price * 100);
     if (row.qty < 0) {
       findings.push({
         detectorId: "DET-08",
