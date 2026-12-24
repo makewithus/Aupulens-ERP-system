@@ -1,5 +1,7 @@
 import mongoose, { type ClientSession } from "mongoose";
 import Account from "@/models/finance/Account";
+import Invoice from "@/models/finance/Invoice";
+import PurchaseOrder from "@/models/finance/PurchaseOrder";
 import InventoryTransfer, { type InventoryTransferOperation } from "@/models/inventory/InventoryTransfer";
 import Location from "@/models/inventory/Location";
 import StockLedgerMove from "@/models/inventory/StockLedgerMove";
@@ -68,7 +70,13 @@ export async function assertValidReceiptPartner(
     mongoose.models?.Customer ? Customer.findOne({ _id: oid, tenantId }).select("_id").session(session ?? null).lean() : null,
   ]);
 
-  if (customer && !vendor && !partyVendor) {
+  // Purchase orders and bills keep their supplier as a contact, so one the company has ordered from or been billed by is a vendor.
+  const supplies = async () =>
+    Boolean(
+      (await PurchaseOrder.exists({ tenantId, partnerId: oid }).session(session ?? null)) ||
+        (await Invoice.exists({ tenantId, partnerId: oid, moveType: "in_invoice" }).session(session ?? null)),
+    );
+  if (customer && !vendor && !partyVendor && !(await supplies())) {
     throw new KernelError("VALIDATION_ERROR", "A receipt partner must be a vendor, never a Sales customer.", {
       code: "INVALID_RECEIPT_PARTNER",
       partnerId: pid,

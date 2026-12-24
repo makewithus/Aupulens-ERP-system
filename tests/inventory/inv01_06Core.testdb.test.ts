@@ -27,6 +27,12 @@ import { GET as quantsGET } from "@/app/api/v2/inventory/quants/route";
 import { GET as movesGET } from "@/app/api/v2/inventory/moves/route";
 import { GET as valuationGET } from "@/app/api/v2/inventory/valuation/route";
 import { GET as atpGET } from "@/app/api/v2/inventory/atp/route";
+import PurchaseOrder from "@/models/finance/PurchaseOrder";
+import { assertValidReceiptPartner } from "@/lib/inventory/transferEngine";
+import { getOnHandQuantity } from "@/lib/inventory/stockGuard";
+import { inventoryMetrics } from "@/lib/inventory/summaryMetrics";
+import { GET as stockGET, POST as stockPOST } from "@/app/api/inventory/stock/route";
+import { POST as stockMovePOST } from "@/app/api/inventory/stock-moves/route";
 import { POST as legacyTransferPOST } from "@/app/api/inventory/operations/transfers/route";
 import { PATCH as legacyTransferPATCH } from "@/app/api/inventory/operations/transfers/[id]/route";
 
@@ -457,6 +463,42 @@ describe.skipIf(!runDb)("Stage 7 Wave 1 Batch 7A — INV-01..06 Core (27183)", (
     expect(brDone.doc.journalEntryId).toBeTruthy();
     const extK = await checkExtendedInvariants(kern.T);
     expect(extK.inv8.ok).toBe(true);
+  }, 60_000);
+
+  it("COR-10: a contact the company orders from is a receipt partner; a Sales-only customer is not", async () => {
+    const { T, userId } = await setupInventoryTenant("po-partner", { kernelEnabled: true });
+    const contact = (name: string) => Customer.create({ tenantId: T, header: { name, displayName: name }, createdBy: userId });
+    const supplier = await contact("Steel Supplier"), buyer = await contact("Retail Buyer");
+    await PurchaseOrder.collection.insertOne({ tenantId: T, name: "PO-1", partnerId: supplier._id } as any);
+    await expect(assertValidReceiptPartner(T, "receipt", String(supplier._id))).resolves.toBeUndefined();
+    await expect(assertValidReceiptPartner(T, "receipt", String(buyer._id))).rejects.toThrow(/never a Sales customer/);
+  });
+
+  it("Stock Tracking, dashboard and guards read the new engine's stock, and a manual count posts to the ledger", async () => {
+    const { T, userId, actor } = await setupInventoryTenant("tracking", { kernelEnabled: true });
+    vi.mocked(auth).mockResolvedValue({ user: { id: userId, tenantId: T, role: "inventory" } } as any);
+    const prod = await Product.create({ tenantId: T, header: { name: "Rod" }, tab_general_information: { type: "consu", standard_price: 80 }, createdBy: userId });
+    const id = String(prod._id);
+    const { doc } = await createDocument({ tenantId: T, docType: "inventory.transfer", actor, data: { operation: "receipt", lines: [{ itemId: id, qtyDemand: 10, qtyDone: 10, unitCostMinor: 10000 }] } });
+    await transition({ tenantId: T, docType: "inventory.transfer", docId: String(doc._id), action: "validate", actor, idempotencyKey: `t-${doc._id}` });
+    const seen = async () => {
+      const j = await (await stockGET(new Request("http://localhost/api/inventory/stock"))).json();
+      const row = j.catalogItems.find((r: any) => r.productId === id);
+      return { qty: j.stock[id], rowQty: row.quantity, value: row.totalValue, guard: await getOnHandQuantity(T, id), dashboard: (await inventoryMetrics(T)).totalValue };
+    };
+    const count = (quantity: number) =>
+      stockPOST(new Request("http://localhost/api/inventory/stock", { method: "POST", body: JSON.stringify({ productId: id, quantity, type: "adjustment", notes: "shelf check" }) }));
+
+    expect(await seen()).toEqual({ qty: 10, rowQty: 10, value: 1000, guard: 10, dashboard: 1000 });
+    expect((await count(-3)).status).toBe(201);
+    expect(await seen()).toEqual({ qty: 7, rowQty: 7, value: 700, guard: 7, dashboard: 700 });
+    expect((await count(2)).status).toBe(201); // found stock comes in at the average cost, 100, not the standard 80
+    expect(await seen()).toEqual({ qty: 9, rowQty: 9, value: 900, guard: 9, dashboard: 900 });
+    expect((await count(-20)).status).toBe(400);
+    expect((await checkExtendedInvariants(T)).inv8.ok).toBe(true);
+
+    const move = await stockMovePOST(makeRequest("http://localhost/api/inventory/stock-moves", { method: "POST", body: JSON.stringify({ moveType: "incoming", lines: [{ productId: id, demand: 1 }] }) }) as any);
+    expect(move.status).toBe(422);
   }, 60_000);
 });
 

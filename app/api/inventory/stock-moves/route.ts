@@ -8,6 +8,7 @@ import connectDB from "@/lib/db";
 import StockMove from "@/models/inventory/StockMove";
 import Warehouse from "@/models/inventory/Warehouse";
 import Product from "@/models/inventory/Product";
+import { isKernelModuleEnabled } from "@/lib/platform/featureFlags";
 import { checkNegativeStockGuardBatch } from "@/lib/inventory/stockGuard";
 import { nextDocumentName } from "@/lib/sales/invoiceNumbering";
 
@@ -99,6 +100,14 @@ export async function POST(req: NextRequest) {
     if (foreignRef) return foreignRef;
 
     await connectDB();
+
+    // These moves post through the old engine: on the new one they would change the ledger but not the stock it carries.
+    if (await isKernelModuleEnabled(tenantId, "inventory")) {
+      return NextResponse.json(
+        { error: "Stock moves can't be created here on the new inventory engine. Use Receipts, Deliveries or Returns, or update the quantity in Stock Tracking.", code: "KERNEL_USE_TRANSFERS" },
+        { status: 422 },
+      );
+    }
 
     // Auto-generate reference if not provided
     if (!body.reference) {

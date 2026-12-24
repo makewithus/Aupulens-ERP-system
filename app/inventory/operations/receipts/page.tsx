@@ -177,7 +177,7 @@ function ReceiptsPageInner() {
     try {
       const [pRes, cRes, uRes] = await Promise.all([
         cachedFetch("/api/sales/products?limit=100"),
-        cachedFetch("/api/sales/customers"),
+        cachedFetch("/api/admin/vendors"),
         cachedFetch("/api/users"),
       ]);
       if (pRes.ok) {
@@ -186,7 +186,7 @@ function ReceiptsPageInner() {
       }
       if (cRes.ok) {
         const d = await cRes.json();
-        setPartners(d.items || []);
+        setPartners((d.vendors || []).map((v: any) => ({ _id: v._id, header: { name: v.name } })));
       }
       if (uRes.ok) {
         const d = await uRes.json();
@@ -333,14 +333,14 @@ function ReceiptsPageInner() {
         body: JSON.stringify(data),
       });
 
-      if (!res.ok) throw new Error("Failed to save");
+      if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || "Error saving receipt");
       toast.success("Receipt saved");
       setIsModalOpen(false);
       fetchTransfers();
       fetchAllTransfersForStats();
       fetchResources();
-    } catch (e) {
-      toast.error("Error saving receipt");
+    } catch (e: any) {
+      toast.error(e.message || "Error saving receipt");
     } finally {
       setIsSubmitting(false);
     }
@@ -389,24 +389,26 @@ function ReceiptsPageInner() {
 
   const handleSavePartner = async () => {
     try {
-      const res = await cachedFetch("/api/sales/customers", {
+      const { header, contact_details: contact, address_tab: address } = partnerFormData;
+      if (!header?.name?.trim()) throw new Error("Vendor name is required");
+      const res = await cachedFetch("/api/admin/vendors", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(partnerFormData),
+        body: JSON.stringify({ name: header.name.trim(), category: "stock", contactEmail: contact?.email, phone: contact?.phone || contact?.mobile, state: address?.state_name }),
       });
-      if (!res.ok) throw new Error("Failed to create customer");
+      if (!res.ok) throw new Error("Only an admin can add a vendor");
       const created = await res.json();
-      toast.success("Customer created");
+      toast.success("Vendor created");
       setIsPartnerModalOpen(false);
       fetchResources();
       if (formData) {
         setFormData({
           ...formData,
-          header: { ...formData.header, partnerId: created.customer._id },
+          header: { ...formData.header, partnerId: created.vendor._id },
         });
       }
-    } catch (e) {
-      toast.error("Failed to create customer");
+    } catch (e: any) {
+      toast.error(e.message || "Failed to create vendor");
     }
   };
 
@@ -811,7 +813,7 @@ function ReceiptsPageInner() {
       <ModularModal
         open={isPartnerModalOpen}
         onOpenChange={setIsPartnerModalOpen}
-        title="Create Customer"
+        title="Create Vendor"
         className="max-w-4xl"
         footer={
           <div className="flex justify-end gap-2 px-6 py-4">
@@ -826,7 +828,7 @@ function ReceiptsPageInner() {
               onClick={handleSavePartner}
               className="rounded-none cursor-pointer"
             >
-              Save Customer
+              Save Vendor
             </Button>
           </div>
         }

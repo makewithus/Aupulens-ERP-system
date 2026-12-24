@@ -19,6 +19,7 @@ const {
 }));
 
 vi.mock("@/auth", () => ({ auth: mockAuth }));
+vi.mock("@/lib/platform/featureFlags", async (orig) => ({ ...(await orig<object>()), isKernelModuleEnabled: async () => false })); // no database here
 vi.mock("@/lib/db", () => ({ default: vi.fn().mockResolvedValue(undefined) }));
 vi.mock("@/models/inventory/Stock", () => ({
   default: { aggregate: mockStockAggregate },

@@ -1,6 +1,8 @@
 import mongoose from "mongoose";
 import Stock from "@/models/inventory/Stock";
 import Product from "@/models/inventory/Product";
+import { kernelOnHand } from "@/lib/inventory/locations";
+import { isKernelModuleEnabled } from "@/lib/platform/featureFlags";
 import { EFFECTIVE_QUANTITY, NOT_RESERVED, productObjectIds } from "@/lib/inventory/stockQuantity";
 
 /**
@@ -10,6 +12,9 @@ import { EFFECTIVE_QUANTITY, NOT_RESERVED, productObjectIds } from "@/lib/invent
  * tracking today, so the guard matches that existing scope).
  */
 export async function getOnHandQuantity(tenantId: string, productId: string): Promise<number> {
+  if (await isKernelModuleEnabled(tenantId, "inventory")) {
+    return (await kernelOnHand(tenantId, productObjectIds([productId]))).get(String(productId)) ?? 0;
+  }
   const result = await Stock.aggregate([
     { $match: { tenantId, product: new mongoose.Types.ObjectId(productId), ...NOT_RESERVED } },
     { $group: { _id: null, total: { $sum: EFFECTIVE_QUANTITY } } },
@@ -66,11 +71,12 @@ export async function checkNegativeStockGuardBatch(
 
   if (relevantIds.length === 0) return lines.map(() => ({ ok: true as const }));
 
-  const [products, onHandAgg] = await Promise.all([
+  const kernelOn = await isKernelModuleEnabled(tenantId, "inventory");
+  const [products, onHandMap] = await Promise.all([
     Product.find({ _id: { $in: relevantIds }, tenantId })
       .select("allowNegativeStock header.name")
       .lean(),
-    Stock.aggregate([
+    kernelOn ? kernelOnHand(tenantId, productObjectIds(relevantIds)) : Stock.aggregate([
       {
         $match: {
           tenantId,
@@ -79,11 +85,10 @@ export async function checkNegativeStockGuardBatch(
         },
       },
       { $group: { _id: "$product", total: { $sum: EFFECTIVE_QUANTITY } } },
-    ]),
+    ]).then((rows) => new Map<string, number>(rows.map((r: any) => [String(r._id), r.total]))),
   ]);
 
   const productMap = new Map(products.map((p: any) => [String(p._id), p]));
-  const onHandMap = new Map(onHandAgg.map((r: any) => [String(r._id), r.total]));
 
   return lines.map((line) => {
     if (line.delta >= 0) return { ok: true };

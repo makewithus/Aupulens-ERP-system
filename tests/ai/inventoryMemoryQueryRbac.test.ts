@@ -19,6 +19,7 @@ const h = vi.hoisted(() => {
 });
 
 vi.mock("@/auth", () => ({ auth: h.auth }));
+vi.mock("@/lib/platform/featureFlags", async (orig) => ({ ...(await orig<object>()), isKernelModuleEnabled: async () => false })); // no database here
 vi.mock("@/lib/db", () => ({ default: async () => {} }));
 vi.mock("@/lib/ai/erpAssistant", () => ({ tryErpAssistant: async () => null }));
 vi.mock("@/lib/ai/tenantAi", () => ({ resolveTenantAiSettings: async () => ({ tier: "x", aiSettings: {} }), callClaudeForTenant: h.provider }));

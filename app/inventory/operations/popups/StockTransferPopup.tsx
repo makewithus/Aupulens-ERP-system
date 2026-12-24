@@ -58,6 +58,12 @@ export function StockTransferPopup({
     fetchPOs();
   }, []);
 
+  // A receipt can come from a vendor, or from the supplier of any purchase order.
+  const partnerItems =
+    operationType === "incoming"
+      ? [...new Map([...partners, ...purchaseOrders.map((po) => po.partnerId).filter((p) => p?._id)].map((p) => [String(p._id), p])).values()]
+      : partners;
+
   const handleSelectPO = (poName: string) => {
     const po = purchaseOrders.find((p) => p.name === poName);
     if (!po) {
@@ -203,7 +209,7 @@ export function StockTransferPopup({
                   : "Delivery Address"}
               </Label>
               <SelectSearchAdd
-                items={partners}
+                items={partnerItems}
                 keyField="_id"
                 labelField="header.name"
                 value={
@@ -219,7 +225,7 @@ export function StockTransferPopup({
                 }
                 placeholder="Select Partner..."
                 searchPlaceholder="Search by name or email..."
-                addButtonLabel="Create Customer"
+                addButtonLabel={operationType === "incoming" ? "Create Vendor" : "Create Customer"}
                 onAddClick={onAddPartner}
                 className={isViewOnly ? "pointer-events-none opacity-80" : ""}
               />

@@ -302,7 +302,7 @@ function StockTrackingPageInner() {
         }),
       });
 
-      if (!res.ok) throw new Error("Failed to update stock");
+      if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || "Failed to update stock");
 
       toast.success("Stock updated successfully");
       setIsStockModalOpen(false);

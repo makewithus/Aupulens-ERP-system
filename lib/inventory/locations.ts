@@ -229,6 +229,28 @@ export async function kernelOnHand(tenantId: string, itemIds: mongoose.Types.Obj
   return new Map(rows.map((r) => [String(r._id), r.n]));
 }
 
+/** On hand and its cost (from the valuation layers, so it equals the ledger) per item and warehouse name (kernel stock). */
+export async function kernelStockByWarehouse(tenantId: string) {
+  const byItemAndWarehouse = { _id: { product: "$itemId", warehouse: "$warehouseId" } };
+  const [internal, warehouses, layers] = await Promise.all([
+    Location.distinct("_id", { tenantId, kind: "internal" }),
+    Warehouse.find({ tenantId }).select("name").lean<Array<{ _id: unknown; name?: string }>>(),
+    ValuationLayer.aggregate([{ $match: { tenantId } }, { $group: { ...byItemAndWarehouse, n: { $sum: "$valueRemainingMinor" } } }]),
+  ]);
+  const quants = await StockQuant.aggregate([
+    { $match: { tenantId, locationId: { $in: internal } } },
+    { $group: { ...byItemAndWarehouse, n: { $sum: "$onHand" } } },
+  ]);
+  const names = new Map(warehouses.map((w) => [String(w._id), w.name]));
+  const key = (id: { product: unknown; warehouse: unknown }) => `${id.product}:${id.warehouse}`;
+  const values = new Map(layers.map((l) => [key(l._id), Number(l.n)]));
+  return quants.map((q) => ({
+    _id: { product: String(q._id.product), warehouse: names.get(String(q._id.warehouse)) },
+    quantity: Number(q.n),
+    valueMinor: values.get(key(q._id)) ?? 0,
+  }));
+}
+
 /**
  * INV-06 (Cross-module 06 p. 4, 8): Available-to-Promise (ATP) per item, optional warehouse & cutoff date.
  */

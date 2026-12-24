@@ -63,6 +63,7 @@ const {
   mockRejectForeignRecords: vi.fn(),
 }));
 
+vi.mock("@/lib/platform/featureFlags", async (orig) => ({ ...(await orig<object>()), isKernelModuleEnabled: async () => false })); // no database here
 vi.mock("@/auth", () => ({ auth: mockAuth }));
 vi.mock("@/lib/db", () => ({ default: vi.fn().mockResolvedValue(true) }));
 // NUM-10: document names come from nextDocumentName (atomic counter, DB-tested in phase2Reliability.testdb); fixed here.
