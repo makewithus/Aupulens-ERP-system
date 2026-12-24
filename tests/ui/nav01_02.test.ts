@@ -52,6 +52,7 @@ describe("NAV-01 & NAV-02: unconditional 14-item Finance sidebar and complete pa
     expect(searchFinancePages("balance sheet", "finance").map((p) => p.href)).toContain("/finance/accounting/statements/bs");
     expect(searchFinancePages("aged partners", "finance").map((p) => p.href)).toContain("/finance/accounting/aged-partner");
     expect(searchFinancePages("bill approvals", "admin").map((p) => p.href)).toContain("/finance/accounting/setup/journals/approvals");
+    for (const term of ["record", "record payment", "record expense"]) expect(searchFinancePages(term, "finance").map((p) => p.href)).toContain("/finance/record");
     expect(searchFinancePages("general ledger", "sales")).toEqual([]);
   });
 

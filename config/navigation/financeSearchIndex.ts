@@ -51,6 +51,7 @@ export function roleAllowsFinanceSearch(role?: string | null): boolean {
 
 export const FINANCE_SEARCH_INDEX: SearchablePageEntry[] = [
   { title: "Home", href: "/finance/today", section: "Finance", keywords: ["today", "work queue", "home", "brief"], icon: Home },
+  { title: "Record", href: "/finance/record", section: "Finance", keywords: ["record", "record a transaction", "record payment", "record receipt", "record expense", "new transaction", "sentence", "natural language"], icon: FilePen },
   { title: "Dashboard", href: "/finance/summary", section: "Finance", keywords: ["summary", "overview", "finance dashboard"], icon: LayoutDashboard },
   { title: "Financial Analytics", href: "/finance/analytics", section: "Finance", keywords: ["analytics", "metrics", "charts", "ratios"], icon: BarChart3 },
   { title: "General Ledger", href: "/finance/accounting/ledger", section: "Books", keywords: ["ledger", "general ledger", "gl", "account ledger"], icon: BookOpen },
