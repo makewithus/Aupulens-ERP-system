@@ -200,9 +200,9 @@ export function CustomerPopupContent({
         const err = await res.json();
         throw new Error(err.error || "Failed to create account");
       }
-      const newAccount = await res.json();
+      const data = await res.json();
       toast.success("Account created successfully");
-      setLocalAccounts((prev) => [...prev, newAccount]); // Add to local state immediately
+      if (data.account) setLocalAccounts((prev) => [...prev, data.account]); // Add to local state immediately
       setIsAccountModalOpen(false);
       setRefreshKey((prev) => prev + 1); // Trigger refresh as fallback
     } catch (error: any) {

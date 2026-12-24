@@ -112,9 +112,9 @@ export function InvoicePopupContent({
         body: JSON.stringify(newAcc),
       });
       if (!res.ok) throw new Error("Failed to create account");
-      const created = await res.json();
+      const data = await res.json();
       await fetchAccounts();
-      return created;
+      return data.account;
     } catch (error) {
       toast.error("Failed to create account");
       return null;

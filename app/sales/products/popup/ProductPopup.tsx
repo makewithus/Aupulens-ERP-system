@@ -262,9 +262,9 @@ export function ProductPopupContent({
         throw new Error(err.error || "Failed to create account");
       }
 
-      const newAccount = await res.json();
+      const data = await res.json();
       toast.success("Account created successfully");
-      setLocalAccounts((prev) => [...prev, newAccount]);
+      if (data.account) setLocalAccounts((prev) => [...prev, data.account]);
       setIsAccountModalOpen(false);
     } catch (error: any) {
       toast.error(error.message);
