@@ -3,6 +3,7 @@
 import { useEffect, useLayoutEffect, useState } from "react";
 import { useSession } from "next-auth/react";
 import { normalizeModuleList, type TenantModuleKey } from "@/lib/modules/visibility";
+import { isAdminRole } from "@/lib/navigation/roleAccess";
 import { cachedFetch, peekCachedJson } from "@/lib/api/cachedFetch";
 
 const cachedModules = new Map<string, TenantModuleKey[]>();
@@ -44,11 +45,17 @@ function cacheModules(tenantId: string, modules: TenantModuleKey[]) {
   }
 }
 
-async function fetchEnabledModules(tenantId: string): Promise<TenantModuleKey[]> {
+async function fetchEnabledModules(tenantId: string, role?: string): Promise<TenantModuleKey[]> {
   const pending = inflight.get(tenantId);
   if (pending) return pending;
 
   const request = (async () => {
+    // The admin settings routes refuse everyone else.
+    if (!isAdminRole(role)) {
+      const res = await cachedFetch("/api/v2/navigation/modules", undefined, { ttl: 120_000 });
+      if (!res.ok) throw new Error(`Could not load the company's modules (${res.status})`);
+      return normalizeModuleList((await res.json())?.data?.modules);
+    }
     const settingsRes = await cachedFetch("/api/admin/org-settings", undefined, { ttl: 120_000 });
     if (settingsRes.ok) {
       const payload = await settingsRes.json();
@@ -80,6 +87,7 @@ async function fetchEnabledModules(tenantId: string): Promise<TenantModuleKey[]>
 export function useEnabledModules(shouldLoad: boolean) {
   const { data: session } = useSession();
   const tenantId = session?.user?.tenantId;
+  const role = session?.user?.role;
   const [modules, setModules] = useState<TenantModuleKey[] | null>(null);
   const [loaded, setLoaded] = useState(!shouldLoad);
   const useClientLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
@@ -110,7 +118,7 @@ export function useEnabledModules(shouldLoad: boolean) {
       setLoaded(false);
     }
 
-    const refresh = () => fetchEnabledModules(tenantId)
+    const refresh = () => fetchEnabledModules(tenantId, role)
       .then((nextModules) => {
         if (cancelled) return;
         setModules(nextModules);
@@ -134,7 +142,7 @@ export function useEnabledModules(shouldLoad: boolean) {
       cancelled = true;
       window.removeEventListener("focus", refresh);
     };
-  }, [shouldLoad, tenantId]);
+  }, [shouldLoad, tenantId, role]);
 
   return { enabledModules: modules, loaded };
 }

@@ -1,3 +1,4 @@
+import { headerModules } from "@/config/navigation/moduleMenus";
 import fs from "node:fs";
 import path from "node:path";
 import React from "react";
@@ -107,16 +108,6 @@ describe("Client fix #2: Consistent equal-width responsive dashboard action butt
     const src = readSource(file);
     expect(src).toContain("DashboardActionGroup");
     expect(src).toContain("DASHBOARD_ACTION_BUTTON_CLASS");
-  });
-});
-
-describe("Client fix #3: Clean borderless Back navigation cue in global dashboard header", () => {
-  it("renders a subtle borderless ArrowLeft + Back button consistent with minimal header links", () => {
-    const src = readSource("components/dashboard/DashboardHeader.tsx");
-    expect(src).toContain('variant="ghost"');
-    expect(src).toContain("ArrowLeft");
-    expect(src).toContain('aria-label="Go back to previous page"');
-    expect(src).toContain(">Back<");
   });
 });
 
@@ -313,7 +304,6 @@ describe("Client fix #8: Consistent ERP heading hierarchy & Lens AI branding", (
     const files = [
       "components/dashboard/AiSidebar.tsx",
       "components/dashboard/AIAgentPanel.tsx",
-      "components/dashboard/HeaderActions.tsx",
       "app/admin/ai-assistant/page.tsx",
     ];
     for (const f of files) {
@@ -336,19 +326,10 @@ describe("Client fix #9: SignInForm does not trap SessionRequired error on crede
 });
 
 describe("Client fix #10: Header module order, Admin in UserNav menu, Admin % badge placement, and global heading scale", () => {
-  it("orders header tabs as Sales, Finance, Inventory first and removes Admin from header tabs into UserNav", () => {
-    const headerSrc = readSource("components/dashboard/DashboardHeader.tsx");
-    const modulesMatch = headerSrc.match(/const MODULES = \[([\s\S]*?)\];/);
-    expect(modulesMatch).toBeTruthy();
-    const modulesBlock = modulesMatch![1];
-    const salesPos = modulesBlock.indexOf('id: "sales"');
-    const financePos = modulesBlock.indexOf('id: "finance"');
-    const inventoryPos = modulesBlock.indexOf('id: "inventory"');
-    expect(salesPos).toBeGreaterThan(-1);
-    expect(financePos).toBeGreaterThan(salesPos);
-    expect(inventoryPos).toBeGreaterThan(financePos);
-    expect(modulesBlock).not.toContain('id: "admin"');
-    expect(headerSrc).toContain('? "/admin/dashboard"');
+  it("orders header tabs as Sales, Finance, Inventory first and keeps Admin in UserNav", () => {
+    const ids = headerModules("admin").map((m) => m.id);
+    expect(ids.slice(0, 3)).toEqual(["sales", "finance", "inventory"]);
+    expect(ids).not.toContain("admin");
 
     const userNavSrc = readSource("components/dashboard/UserNav.tsx");
     expect(userNavSrc).toContain("adminHref");
@@ -462,10 +443,5 @@ describe("Client fix #11: Borderless UserNav trigger click state & real module w
     const mfgDashSrc = readSource("app/manufacturing/dashboard/page.tsx");
     expect(mfgDashSrc).toContain("lg:grid-cols-3");
     expect(mfgDashSrc).not.toContain("lg:grid-cols-5");
-
-    const headerSrc = readSource("components/dashboard/DashboardHeader.tsx");
-    expect(headerSrc).not.toContain("return filtered.length ? filtered : MODULES;");
-    expect(headerSrc).not.toContain("return filtered.length ? filtered : MASTER_MODULES;");
-    expect(headerSrc).toContain("if (!enabledModules || enabledModules.length === 0) return MODULES;");
   });
 });

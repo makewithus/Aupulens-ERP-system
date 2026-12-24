@@ -2,15 +2,14 @@
 
 import { useState, useRef, useEffect } from "react";
 import { robotoMono } from "@/app/fonts";
-import { Menu, ChevronLeft } from "lucide-react";
+import { Menu, ChevronLeft, RefreshCw } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { Logo } from "@/components/Logo";
-import { HeaderActions } from "@/components/dashboard/HeaderActions";
-import { ThemeToggle } from "@/components/ThemeToggle";
+import { UserNav } from "@/components/dashboard/UserNav";
 import { platformSidebarConfig } from "@/config/sidebar/platform";
 
 interface PlatformHeaderProps {
@@ -120,20 +119,18 @@ export function PlatformHeader({
 
           {/* RIGHT SECTION */}
           <div className="flex items-center gap-1.5 sm:gap-2">
-            <HeaderActions
-              isRefreshing={isRefreshing}
-              onRefresh={handleRefresh}
-              showAiButton={false}
-              userName={userName}
-              userEmail={userEmail}
-              userRole={userRole}
-              profilePath={profilePath}
-              onSignOut={onSignOut}
-            />
-
-            <div className="hover:scale-105 transition-transform duration-200">
-              <ThemeToggle />
-            </div>
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={handleRefresh}
+              disabled={isRefreshing}
+              aria-label="Refresh page"
+              title="Refresh page"
+              className="hidden h-9 w-9 rounded-none sm:inline-flex"
+            >
+              <RefreshCw className={cn("h-4 w-4 text-muted-foreground", isRefreshing && "animate-spin")} />
+            </Button>
+            <UserNav userName={userName || "User"} userEmail={userEmail} userRole={userRole} profilePath={profilePath} onSignOut={onSignOut} />
           </div>
         </div>
       </div>

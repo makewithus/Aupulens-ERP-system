@@ -22,6 +22,7 @@ import Organization from "@/models/admin/Organization";
 import { applyStartingChart, inStartingChart } from "@/lib/accounting/startingChart";
 import { createJournalEntry, createPostedJournalEntry } from "@/lib/accounting/posting";
 import { LEGACY_FINANCE_REDIRECTS, FINANCE_LANDING } from "@/lib/navigation/legacyRedirects";
+import { headerModules } from "@/config/navigation/moduleMenus";
 import { financeSidebarConfig } from "@/config/sidebar/finance";
 import { FINANCE_SEARCH_INDEX } from "@/config/navigation/financeSearchIndex";
 import BankStatement from "@/models/finance/BankStatement";
@@ -43,7 +44,7 @@ describe("COA-10 navigation", () => {
   it("Finance lands on Today; Today is in the menu and Accounts is one search away (⌘K; NAV-01 took it out of the menu)", () => {
     expect(FINANCE_LANDING).toBe("/finance/today");
     expect(fs.existsSync(page(FINANCE_LANDING))).toBe(true);
-    expect(fs.readFileSync(path.join(ROOT, "components/dashboard/DashboardHeader.tsx"), "utf8")).toMatch(/landingHref: FINANCE_LANDING/);
+    expect(headerModules("finance").find((m) => m.id === "finance")?.href).toBe(FINANCE_LANDING);
     const hrefs = financeSidebarConfig.flatMap((s) => s.items.map((i) => i.href));
     expect(hrefs).toContain("/finance/today");
     expect(FINANCE_SEARCH_INDEX.map((e) => e.href)).toContain("/finance/accounting/accounts");

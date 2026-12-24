@@ -14,6 +14,7 @@ import { Badge } from "@/components/ui/badge";
 import { LogOut, Shield, ShieldCheck, User, ChevronDown } from "lucide-react";
 import { cn } from "@/lib/utils";
 import Link from "next/link";
+import { AppearanceMenu } from "./AppearanceMenu";
 
 interface UserNavProps {
   userName: string;
@@ -55,6 +56,7 @@ export function UserNav({
       <DropdownMenuTrigger asChild>
         <Button
           variant="ghost"
+          aria-label="Account menu"
           className={cn(
             "relative h-8 sm:h-9 gap-1.5 rounded-full px-1.5 sm:px-2",
             "hover:bg-accent/50 data-[state=open]:bg-accent/60",
@@ -148,6 +150,8 @@ export function UserNav({
             </div>
           </Link>
         </DropdownMenuItem>
+
+        <AppearanceMenu />
 
         <DropdownMenuSeparator className="my-2 bg-border/60" />
 

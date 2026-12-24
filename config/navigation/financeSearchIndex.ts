@@ -33,7 +33,7 @@ import {
 /**
  * NAV-02 (PRD §61.12.5): complete searchable index of Finance & Accounting pages,
  * including routes intentionally folded out of the 14-item sidebar so every page
- * stays one search away in both GlobalSearch and CommandBar (⌘K).
+ * stays one search away in the search bar.
  */
 export interface SearchablePageEntry {
   title: string;

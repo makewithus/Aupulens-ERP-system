@@ -17,6 +17,15 @@ export interface SidebarItem {
   icon: LucideIcon;
   badge?: string | number;
   disabled?: boolean;
+  /** Pages folded into this item. They show as tabs above the page, and keep the item highlighted. */
+  tabs?: SidebarTab[];
+  /** The page already draws its own tab row, so the shared one stays hidden. */
+  ownTabs?: boolean;
+}
+
+export interface SidebarTab {
+  title: string;
+  href: string;
 }
 
 export interface SidebarSection {
@@ -30,10 +39,13 @@ export interface SidebarSection {
 export function activeSidebarHref(sections: SidebarSection[], pathname: string): string | undefined {
   const items = sections.flatMap((s) => s.items);
   if (items.some((i) => i.href === pathname)) return pathname;
+  const owner = items.find((i) => i.tabs?.some((t) => t.href === pathname));
+  if (owner) return owner.href;
   let best: { href: string; depth: number } | undefined;
-  for (const { href, match } of items) {
+  const roots = items.flatMap((i) => [{ href: i.href, page: i.href, match: i.match }, ...(i.tabs ?? []).map((t) => ({ href: i.href, page: t.href, match: undefined }))]);
+  for (const { href, page, match } of roots) {
     // A module's own home ("/projects") is not the parent of every page in the module.
-    const root = match ?? (href.split("/").length > 2 ? href : undefined);
+    const root = match ?? (page.split("/").length > 2 ? page : undefined);
     if (root && (pathname === root || pathname.startsWith(`${root}/`)) && root.length > (best?.depth ?? 0)) best = { href, depth: root.length };
   }
   return best?.href;

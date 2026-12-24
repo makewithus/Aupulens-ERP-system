@@ -3,8 +3,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Command } from "cmdk";
-import { FINANCE_SEARCH_INDEX, roleAllowsFinanceSearch } from "@/config/navigation/financeSearchIndex";
-import type { SidebarSection } from "@/components/dashboard/DashboardSidebar";
+import { searchablePages } from "@/config/navigation/moduleMenus";
+import { useEnabledModules } from "@/components/dashboard/hooks/useEnabledModules";
 import { useAiChatStore } from "@/store/aiChatStore";
 import { Search, Sparkles, ArrowRight, FileText } from "lucide-react";
 
@@ -16,20 +16,20 @@ interface QuickRecord {
   kind?: string;
 }
 
-const FINANCE_QUICK_ACTIONS: Array<{ id: string; label: string; href: string; hint: string; openAi?: boolean }> = [
-  { id: "act-record", label: "Record transaction in natural language", href: "/finance/record", hint: "Record" },
-  { id: "act-ask", label: "Ask Aupulens (Cited Schedule III Q&A)", href: "/finance/today", openAi: true, hint: "Ask" },
-  { id: "act-inbox", label: "Open Inbox & Bulk Decide Queue", href: "/inbox", hint: "Inbox" },
-  { id: "act-close", label: "Open Period Close Cockpit", href: "/finance/accounting/period-closing", hint: "Close" },
-  { id: "act-recon", label: "Bank Reconciliation Queue", href: "/finance/accounting/bank-reconciliation", hint: "Bank" },
-  { id: "act-bills", label: "Vendor Bills Workspace", href: "/finance/bills", hint: "Bills" },
+const QUICK_ACTIONS: Array<{ id: string; label: string; href: string; hint: string }> = [
+  { id: "act-record", label: "Record a transaction", href: "/finance/record", hint: "Record" },
+  { id: "act-inbox", label: "Review what needs a decision", href: "/inbox", hint: "Inbox" },
+  { id: "act-close", label: "Close a month", href: "/finance/accounting/period-closing", hint: "Close" },
+  { id: "act-recon", label: "Match bank transactions", href: "/finance/accounting/bank-reconciliation", hint: "Bank" },
+  { id: "act-bills", label: "Add a vendor bill", href: "/finance/bills", hint: "Bills" },
 ];
 
-export function CommandBar({ sidebarConfig, userRole }: { sidebarConfig?: SidebarSection[]; userRole?: string }) {
+export function CommandBar({ userRole }: { userRole?: string }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [records, setRecords] = useState<QuickRecord[]>([]);
+  const { enabledModules } = useEnabledModules(Boolean(userRole) && userRole !== "master-admin");
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -61,13 +61,13 @@ export function CommandBar({ sidebarConfig, userRole }: { sidebarConfig?: Sideba
         });
         if (!res.ok) return;
         const json = await res.json();
-        const raw = Array.isArray(json.results) ? json.results : Array.isArray(json.items) ? json.items : [];
+        const raw = (Array.isArray(json.data) ? json.data : []).filter((r: any) => r?.url);
         setRecords(
           raw.slice(0, 6).map((r: any, idx: number) => ({
-            id: String(r._id || r.id || idx),
-            label: String(r.title || r.name || r.label || r.number || "Record"),
-            sublabel: r.type || r.module || undefined,
-            href: String(r.href || r.url || "/finance/today"),
+            id: `${r.url}-${idx}`,
+            label: String(r.title || "Record"),
+            sublabel: r.type || undefined,
+            href: String(r.url),
             kind: r.type,
           })),
         );
@@ -82,41 +82,30 @@ export function CommandBar({ sidebarConfig, userRole }: { sidebarConfig?: Sideba
     };
   }, [open, query]);
 
-  const navItems = useMemo(() => {
-    const seen = new Set<string>();
-    const out: Array<{ title: string; href: string; section: string; keywords?: string[] }> = [];
-    for (const sec of sidebarConfig ?? []) {
-      for (const item of sec.items ?? []) {
-        if (!item?.href || item.disabled || seen.has(item.href)) continue;
-        seen.add(item.href);
-        out.push({ title: item.title, href: item.href, section: sec.title ?? "Navigation" });
-      }
-    }
-    if (roleAllowsFinanceSearch(userRole)) {
-      for (const entry of FINANCE_SEARCH_INDEX) {
-        if (seen.has(entry.href)) continue;
-        seen.add(entry.href);
-        out.push({ title: entry.title, href: entry.href, section: entry.section, keywords: entry.keywords });
-      }
-    }
-    return out;
-  }, [sidebarConfig, userRole]);
+  const navItems = useMemo(() => searchablePages(userRole, enabledModules?.length ? enabledModules : null), [enabledModules, userRole]);
+  const actions = QUICK_ACTIONS.filter((a) => navItems.some((p) => p.href === a.href));
 
-  const go = (href: string, openAi = false) => {
+  const close = () => {
     setOpen(false);
     setQuery("");
-    if (openAi) {
-      useAiChatStore.getState().open();
-      return;
-    }
+  };
+  const go = (href: string) => {
+    close();
     router.push(href);
+  };
+  /** Opens the assistant with the typed question in its box; the person sends it. */
+  const ask = () => {
+    const q = query.trim();
+    close();
+    if (q) useAiChatStore.getState().ask(q);
+    else useAiChatStore.getState().open();
   };
 
   return (
     <Command.Dialog
       open={open}
       onOpenChange={setOpen}
-      label="Aupulens Global Command Bar"
+      label="Ask, do or find anything"
       className="fixed inset-0 z-50 flex items-start justify-center bg-black/60 pt-[14vh] p-4"
     >
       <div className="w-full max-w-xl border border-border bg-card shadow-2xl overflow-hidden font-sans">
@@ -125,13 +114,10 @@ export function CommandBar({ sidebarConfig, userRole }: { sidebarConfig?: Sideba
           <Command.Input
             value={query}
             onValueChange={setQuery}
-            placeholder="Jump to any page, record, or AI action... (Esc to close)"
-            aria-label="Command palette search"
+            placeholder="Ask, do or find anything"
+            aria-label="Ask, do or find anything"
             className="h-11 w-full bg-transparent text-sm text-foreground placeholder:text-muted-foreground focus:outline-none"
           />
-          <kbd className="font-mono text-[10px] border border-border px-1.5 py-0.5 text-muted-foreground shrink-0">
-            ESC
-          </kbd>
         </div>
 
         <Command.List className="max-h-96 overflow-y-auto p-2 space-y-1">
@@ -144,7 +130,8 @@ export function CommandBar({ sidebarConfig, userRole }: { sidebarConfig?: Sideba
               {records.map((rec) => (
                 <Command.Item
                   key={rec.id}
-                  value={`${rec.label} ${rec.sublabel ?? ""}`}
+                  // The server already matched these, so the typed text is part of the value and the list never hides them.
+                  value={`${query} ${rec.label} ${rec.id}`}
                   onSelect={() => go(rec.href)}
                   className="flex items-center justify-between gap-2 px-2.5 py-2 text-xs text-foreground cursor-pointer aria-selected:bg-accent"
                 >
@@ -162,12 +149,12 @@ export function CommandBar({ sidebarConfig, userRole }: { sidebarConfig?: Sideba
             </Command.Group>
           )}
 
-          <Command.Group heading="AI Actions & Workflows" className="px-2 py-1 text-[10px] font-mono uppercase tracking-wider text-muted-foreground">
-            {FINANCE_QUICK_ACTIONS.map((act) => (
+          <Command.Group heading="Do" className="px-2 py-1 text-[10px] font-mono uppercase tracking-wider text-muted-foreground">
+            {actions.map((act) => (
               <Command.Item
                 key={act.id}
                 value={`${act.label} ${act.hint}`}
-                onSelect={() => go(act.href, act.openAi)}
+                onSelect={() => go(act.href)}
                 className="flex items-center justify-between gap-2 px-2.5 py-2 text-xs text-foreground cursor-pointer aria-selected:bg-accent"
               >
                 <span className="flex items-center gap-2">
@@ -195,6 +182,18 @@ export function CommandBar({ sidebarConfig, userRole }: { sidebarConfig?: Sideba
                 <span className="font-mono text-[10px] text-muted-foreground">{item.section}</span>
               </Command.Item>
             ))}
+          </Command.Group>
+
+          <Command.Group heading="Ask" forceMount className="px-2 py-1 text-[10px] font-mono uppercase tracking-wider text-muted-foreground">
+            <Command.Item
+              forceMount
+              value="ask aupulens"
+              onSelect={ask}
+              className="flex items-center gap-2 px-2.5 py-2 text-xs normal-case text-foreground cursor-pointer aria-selected:bg-accent"
+            >
+              <Sparkles className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">{query.trim() ? `Ask Aupulens: ${query.trim()}` : "Ask Aupulens a question"}</span>
+            </Command.Item>
           </Command.Group>
         </Command.List>
       </div>

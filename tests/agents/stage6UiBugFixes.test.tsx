@@ -35,10 +35,6 @@ describe("Stage 6 Chrome audit regressions", () => {
     const tabs = readSrc("components/dashboard/ModuleTabs.tsx");
     expect(tabs).not.toContain("text-muted-foreground/80");
 
-    const globalSearch = readSrc("components/dashboard/GlobalSearch.tsx");
-    expect(globalSearch).toContain("⌘K");
-    expect(globalSearch).toContain('aria-label="⌘K Open command bar"');
-
     const searchInput = readSrc("components/SearchInput.tsx");
     expect(searchInput).toContain("useId");
   });

@@ -82,7 +82,7 @@ export default function GlobalSearch() {
         <Input 
           value={query}
           onChange={(e) => { setQuery(e.target.value); setIsOpen(true); }}
-          placeholder="Global Search (Ctrl+K)..." 
+          placeholder="Search" 
           className="pl-9 bg-card border-border h-9 text-sm" 
         />
         {query && (

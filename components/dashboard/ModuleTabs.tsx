@@ -25,7 +25,7 @@ export function ModuleTabs({
   isLoading = false,
 }: ModuleTabsProps) {
   return (
-    <nav aria-label="Modules" aria-busy={isLoading} className="hidden lg:flex flex-1 min-w-0 items-center gap-3 xl:gap-4 2xl:gap-6 lg:ml-1 xl:ml-2 2xl:ml-6 overflow-x-auto overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+    <nav aria-label="Modules" aria-busy={isLoading} className="hidden lg:flex min-w-0 shrink items-center gap-3 xl:gap-4 2xl:gap-6 lg:ml-1 xl:ml-2 2xl:ml-6 overflow-x-auto overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
       {isLoading ? (
         <div aria-label="Loading modules" className="flex items-center gap-5 animate-pulse">
           {[0, 1, 2, 3].map((item) => <span key={item} className="h-3 w-14 rounded bg-muted/60" />)}
@@ -36,6 +36,8 @@ export function ModuleTabs({
         return (
           <button
             key={module.id}
+            type="button"
+            aria-current={isActive ? "true" : undefined}
             onClick={() => onNavigate(module.href)}
             onMouseEnter={() => onPrefetch?.(module.href)}
             onFocus={() => onPrefetch?.(module.href)}

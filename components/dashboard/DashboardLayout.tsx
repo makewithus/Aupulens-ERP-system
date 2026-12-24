@@ -12,8 +12,9 @@ import { buildDashboardBreadcrumbs } from "@/lib/navigation/breadcrumbs";
 import { cn } from "@/lib/utils";
 import { clearAllStores } from "@/store/authStore";
 import { useAiChatStore } from "@/store/aiChatStore";
-import { usePageActionsStore } from "@/store/pageActionsStore";
-import { filterSidebarSections } from "@/lib/modules/visibility";
+import { menuForPath, visibleMenu } from "@/config/navigation/moduleMenus";
+import { AskBar, isModuleHome } from "./AskBar";
+import { PageTabs } from "./PageTabs";
 import { useEnabledModules } from "@/components/dashboard/hooks/useEnabledModules";
 import { financeNativeSidebarConfig } from "@/config/sidebar/financeNative";
 import { CommandBar } from "@/components/dashboard/CommandBar";
@@ -30,6 +31,7 @@ interface DashboardLayoutProps {
   userEmail?: string;
   userRole?: string;
   onSignOut?: () => void;
+  /** Kept for the pages that still pass it: NAV-03 removed the header button that called it. */
   onRefresh?: () => void | Promise<void>;
   className?: string;
   profilePath?: string;
@@ -48,7 +50,6 @@ export function DashboardLayout({
   userEmail,
   userRole,
   onSignOut,
-  onRefresh,
   className,
   profilePath,
   profileHref,
@@ -66,14 +67,11 @@ export function DashboardLayout({
   const modulesForSidebar = shouldFilterModules && enabledModulesLoaded
     ? (enabledModules?.length ? enabledModules : ["admin"])
     : null;
-  const visibleSections = useMemo(
-    () => filterSidebarSections(
-      configuredSections,
-      modulesForSidebar,
-    ),
-    [configuredSections, modulesForSidebar],
+  const sections = useMemo(
+    // No role yet means the session is still loading: show the page's own menu rather than an empty one.
+    () => (userRole ? visibleMenu(menuForPath(pathname ?? "", configuredSections, userRole, modulesForSidebar), userRole, modulesForSidebar) : configuredSections),
+    [configuredSections, modulesForSidebar, pathname, userRole],
   );
-  const sections = visibleSections;
   const profile = profilePath || profileHref;
   const resolvedBreadcrumbs = useMemo(
     () =>
@@ -87,13 +85,6 @@ export function DashboardLayout({
       }),
     [pathname, sections, breadcrumbs, dashboardTitle, pageName, userRole],
   );
-  // Pages that live under a shared module `layout.tsx` (this component
-  // mounted once, not per-page) can't pass `onRefresh` as a prop — they
-  // register it via usePageRefresh() instead. A directly-passed prop always
-  // wins, so pages that still own their DashboardLayout call are unaffected.
-  const registeredOnRefresh = usePageActionsStore((s) => s.onRefresh);
-  const effectiveOnRefresh = onRefresh || registeredOnRefresh || undefined;
-
   const [isMainScrolling, setIsMainScrolling] = useState(false);
   const mainScrollRef = useRef<HTMLElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
@@ -104,7 +95,6 @@ export function DashboardLayout({
   // survives client-side navigation instead of resetting on every page change.
 
   const isAiSidebarOpen = useAiChatStore((s) => s.isOpen);
-  const toggleAiSidebar = useAiChatStore((s) => s.toggle);
   const closeAiSidebar = useAiChatStore((s) => s.close);
 
   useEffect(() => {
@@ -216,10 +206,6 @@ export function DashboardLayout({
       style={{ ["--ai-sidebar-w" as string]: isAiSidebarOpen ? "450px" : "0px" }}
     >
       <DashboardHeader
-        companyName={companyName}
-        dashboardTitle={dashboardTitle}
-        pageName={pageName}
-        breadcrumbs={breadcrumbs}
         userName={userName}
         userEmail={userEmail}
         userRole={userRole}
@@ -231,12 +217,8 @@ export function DashboardLayout({
           await new Promise((resolve) => setTimeout(resolve, 800)); // allow toast to be visible
           await signOut({ callbackUrl: "/auth", redirect: true });
         }}
-        onRefresh={effectiveOnRefresh}
         profilePath={profile}
         sidebarConfig={sections}
-        onToggleAi={toggleAiSidebar}
-        isSidebarOpen={isSidebarOpen}
-        onToggleSidebar={() => setIsSidebarOpen(!isSidebarOpen)}
       />
 
       <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
@@ -259,6 +241,8 @@ export function DashboardLayout({
           )}
         >
           <DashboardBreadcrumbs items={resolvedBreadcrumbs} />
+          <PageTabs sections={sections} pathname={pathname ?? ""} />
+          {isModuleHome(pathname) && <div className="px-3 pt-3 sm:px-4 md:px-6 lg:px-8"><AskBar className="w-full" /></div>}
 
           <div
             ref={contentRef}
@@ -270,7 +254,7 @@ export function DashboardLayout({
 
         {isAiSidebarOpen && <AiSidebar onClose={closeAiSidebar} />}
       </div>
-      <CommandBar sidebarConfig={sections} userRole={userRole} />
+      <CommandBar userRole={userRole} />
     </div>
   );
 }
