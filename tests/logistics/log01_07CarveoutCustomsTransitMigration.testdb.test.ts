@@ -164,10 +164,10 @@ describe.skipIf(!run)("Stage 7 LOG-01..07: Logistics Carveout, Carrier Role, Rea
     // LOG-04: Default toggle off keeps manufacturing sidebar intact and carveout routes null
     expect(getLogisticsNavConfig(false).enabled).toBe(false);
     expect(resolveLogisticsRoute("/manufacturing/shipments", false)).toBeNull();
-    expect(getManufacturingSidebarForTenant(false).some((s) => s.title === "Logistics & Shipping")).toBe(true);
+    expect(getManufacturingSidebarForTenant(false).some((s) => s.items.some((i) => i.title === "Shipping and Trade"))).toBe(true);
     expect(getLogisticsNavConfig(true).enabled).toBe(true);
     expect(resolveLogisticsRoute("/manufacturing/shipments", true)).toBe("/logistics");
-    expect(getManufacturingSidebarForTenant(true).some((s) => s.title === "Logistics & Shipping")).toBe(false);
+    expect(getManufacturingSidebarForTenant(true).some((s) => s.items.some((i) => i.title === "Shipping and Trade"))).toBe(false);
 
     // Seed initial bank balance (₹10,000 -> Bank Dr / Capital Cr) so bank payment passes enforce floor
     const bankAcc = await Account.findOne({ tenantId: T, code: "110210" }).lean<any>();

@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import connectDB from "@/lib/db";
+import Employee from "@/models/hr/Employee";
+import Project from "@/models/shared/Project";
 import Timesheet from "@/models/projects/Timesheet";
 import { withApiRoute } from "@/lib/platform/access/routeGuard";
 import { assertProjectsEnabled, ProjectsKernelError, resolveEmployeeHourlyRateMinor } from "@/lib/projects/projectsKernel";
@@ -19,8 +21,17 @@ export const GET = withApiRoute(
     const sp = (req.nextUrl ?? new URL(req.url)).searchParams;
     const query: Record<string, unknown> = { tenantId: ctx.tenantId };
     if (sp.get("projectId")) query.projectId = sp.get("projectId");
-    const items = await Timesheet.find(query).sort({ createdAt: -1 }).limit(100).lean();
-    return NextResponse.json({ success: true, items });
+    const items = await Timesheet.find(query).sort({ createdAt: -1 }).limit(100).lean<any[]>();
+    const [people, projects] = await Promise.all([
+      Employee.find({ tenantId: ctx.tenantId, _id: { $in: items.map((t) => t.employeeId) } }).select("firstName lastName").lean<any[]>(),
+      Project.find({ tenantId: ctx.tenantId, _id: { $in: items.map((t) => t.projectId) } }).select("name").lean<any[]>(),
+    ]);
+    const person = new Map(people.map((p) => [String(p._id), `${p.firstName} ${p.lastName ?? ""}`.trim()]));
+    const project = new Map(projects.map((p) => [String(p._id), p.name]));
+    return NextResponse.json({
+      success: true,
+      items: items.map((t) => ({ ...t, employeeName: person.get(String(t.employeeId)) ?? null, projectName: project.get(String(t.projectId)) ?? null })),
+    });
   },
 );
 

@@ -1,123 +1,49 @@
-import {
-  LayoutDashboard,
-  Truck,
-  Package,
-  Ship,
-  Plane,
-  FileText,
-  Globe,
-  MapPin,
-  BarChart3,
-  Settings,
-  Activity,
-  Factory,
-  Tag,
-} from "lucide-react";
-import { SidebarSection } from "@/components/dashboard/DashboardSidebar";
+import { CalendarRange, ChartColumn, ClipboardCheck, Cog, Factory, Layers, Ship } from "lucide-react";
+import type { SidebarSection } from "@/components/dashboard/DashboardSidebar";
 
+/** NAV-04 (PRD §61.15): Manufacturing, 7 items. Shipments, freight, customs and trade papers live in Shipping and Trade. */
 export const manufacturingSidebarConfig: SidebarSection[] = [
   {
-    title: "Overview",
     items: [
+      { title: "Production Orders", href: "/manufacturing/manufacturing", icon: Factory },
       {
-        title: "Dashboard",
-        href: "/manufacturing/dashboard",
-        icon: LayoutDashboard,
-      },
-    ],
-  },
-  {
-    title: "Items",
-    items: [
-      {
-        title: "Items",
-        href: "/manufacturing/items",
-        icon: Tag,
-      },
-    ],
-  },
-  {
-    title: "Products",
-    items: [
-      {
-        title: "Products",
-        href: "/manufacturing/products",
-        icon: Package,
-      },
-      {
-        title: "Bills of Materials",
+        title: "BOMs and Routings",
         href: "/manufacturing/bom",
-        icon: FileText,
+        icon: Layers,
+        tabs: [
+          { title: "Bills of materials", href: "/manufacturing/bom" },
+          { title: "Routings", href: "/manufacturing/routings" },
+          { title: "Items", href: "/manufacturing/items" },
+          { title: "Products", href: "/manufacturing/products" },
+        ],
       },
-    ],
-  },
-  {
-    title: "Logistics & Shipping",
-    items: [
+      { title: "Work Centres", href: "/manufacturing/work-centres", icon: Cog },
+      { title: "Planning", href: "/manufacturing/planning", icon: CalendarRange },
+      { title: "Quality", href: "/manufacturing/quality", icon: ClipboardCheck },
       {
-        title: "Shipments",
+        title: "Shipping and Trade",
         href: "/manufacturing/shipments",
-        icon: Truck,
-      },
-      {
-        title: "Freight Providers",
-        href: "/manufacturing/freight-providers",
         icon: Ship,
-      },
-      {
-        title: "Tracking",
-        href: "/manufacturing/tracking",
-        icon: MapPin,
-      },
-    ],
-  },
-  {
-    title: "Customs & Compliance",
-    items: [
-      {
-        title: "Customs Clearance",
-        href: "/manufacturing/customs-clearance",
-        icon: FileText,
-      },
-      {
-        title: "HS Code Management",
-        href: "/manufacturing/hs-codes",
-        icon: Globe,
-      },
-      {
-        title: "Documentation",
-        href: "/manufacturing/documentation",
-        icon: Package,
-      },
-    ],
-  },
-  {
-    title: "Operations",
-    items: [
-      {
-        title: "Manufacturing Orders",
-        href: "/manufacturing/manufacturing",
-        icon: Factory,
+        tabs: [
+          { title: "Shipments", href: "/manufacturing/shipments" },
+          { title: "Freight providers", href: "/manufacturing/freight-providers" },
+          { title: "Air freight", href: "/manufacturing/air-freight" },
+          { title: "Tracking", href: "/manufacturing/tracking" },
+          { title: "Customs", href: "/manufacturing/customs-clearance" },
+          { title: "HS codes", href: "/manufacturing/hs-codes" },
+          { title: "Trade documents", href: "/manufacturing/documentation" },
+          { title: "Overview", href: "/logistics" },
+        ],
       },
       {
         title: "Reports",
         href: "/manufacturing/reports",
-        icon: BarChart3,
-      },
-      {
-        title: "Air Freight",
-        href: "/manufacturing/air-freight",
-        icon: Plane,
-      },
-    ],
-  },
-  {
-    title: 'Tools',
-    items: [
-      {
-        title: 'Activity Logs',
-        href: '/manufacturing/activity-logs',
-        icon: Activity,
+        icon: ChartColumn,
+        tabs: [
+          { title: "Reports", href: "/manufacturing/reports" },
+          { title: "Dashboard", href: "/manufacturing/dashboard" },
+          { title: "Activity log", href: "/manufacturing/activity-logs" },
+        ],
       },
     ],
   },

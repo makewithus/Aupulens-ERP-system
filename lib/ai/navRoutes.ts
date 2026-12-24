@@ -8,6 +8,7 @@
  * hrefs the human navigation uses — guaranteeing a valid landing page.
  */
 import type { SidebarSection } from "@/components/dashboard/DashboardSidebar";
+import { ALL_PAGES } from "@/config/navigation/moduleMenus";
 import { adminSidebarConfig } from "@/config/sidebar/admin";
 import { crmSidebarConfig } from "@/config/sidebar/crm";
 import { financeSidebarConfig } from "@/config/sidebar/finance";
@@ -50,6 +51,12 @@ export const NAV_DESTINATIONS: NavDestination[] = (() => {
         out.push({ title: item.title, href, section: (entry as any).title });
       }
     }
+  }
+  // Pages folded into tabs or search still answer "take me to ...".
+  for (const p of ALL_PAGES) {
+    if (seen.has(p.href)) continue;
+    seen.add(p.href);
+    out.push({ title: p.title, href: p.href, section: p.section });
   }
   return out;
 })();

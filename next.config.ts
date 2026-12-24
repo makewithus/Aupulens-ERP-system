@@ -3,6 +3,7 @@ import {
   LEGACY_AI_OPERATIONS_REDIRECTS,
   LEGACY_CONNECT_REDIRECTS,
   LEGACY_FINANCE_REDIRECTS,
+  LEGACY_MENU_REDIRECTS,
 } from "./lib/navigation/legacyRedirects";
 
 const securityHeaders = [
@@ -100,6 +101,7 @@ const nextConfig: NextConfig = {
     return [
       ...LEGACY_FINANCE_REDIRECTS,
       ...LEGACY_CONNECT_REDIRECTS,
+      ...LEGACY_MENU_REDIRECTS,
       ...LEGACY_AI_OPERATIONS_REDIRECTS,
     ].map((r) => ({ ...r, permanent: false }));
   },

@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { signOut, useSession } from "next-auth/react";
 import { DashboardLayout } from "@/components/dashboard/DashboardLayout";
-import { logisticsSidebarConfig } from "@/config/sidebar/logistics";
+import { manufacturingSidebarConfig } from "@/config/sidebar/manufacturing";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import Link from "next/link";
@@ -28,7 +28,7 @@ export default function LogisticsWorkspacePage() {
 
   return (
     <DashboardLayout
-      sidebarSections={logisticsSidebarConfig}
+      sidebarSections={manufacturingSidebarConfig}
       companyName="Aupulens"
       dashboardTitle="Logistics"
       pageName="Logistics & Trade Compliance"

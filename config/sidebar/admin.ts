@@ -1,204 +1,56 @@
-import {
-  LayoutDashboard,
-  Users,
-  Settings,
-  FileText,
-  BarChart3,
-  Package,
-  ShoppingCart,
-  Briefcase,
-  Factory,
-  DollarSign,
-  UserCog,
-  User as UserIcon,
-  Activity,
-  Sparkles,
-  CheckSquare,
-  Truck,
-  CreditCard,
-  CalendarDays,
-  Building2,
-  Network,
-  Store,
-  DatabaseZap,
-  Plug,
-  ScanText,
-  Workflow,
-  Zap,
-  ShieldCheck,
-} from "lucide-react";
-import { SidebarSection } from "@/components/dashboard/DashboardSidebar";
+import { Bot, Building2, CreditCard, DatabaseZap, Plug, ScrollText, Settings, Users } from "lucide-react";
+import type { SidebarSection } from "@/components/dashboard/DashboardSidebar";
 
+/** NAV-04 (PRD §61.15): Admin, 8 items. */
 export const adminSidebarConfig: SidebarSection[] = [
   {
-    title: "Overview",
     items: [
+      { title: "Users and Roles", href: "/admin/users", icon: Users },
+      { title: "Entities and Org", href: "/admin/org-structure", icon: Building2 },
       {
-        title: "Dashboard",
-        href: "/admin/dashboard",
-        icon: LayoutDashboard,
-      },
-    ],
-  },
-  // {
-  //   title: "Operations",
-  //   items: [
-  //     {
-  //       title: "Tasks & Projects",
-  //       href: "/admin/tasks",
-  //       icon: CheckSquare,
-  //     },
-  //     {
-  //       title: "Vendor Evaluation",
-  //       href: "/admin/vendors",
-  //       icon: Truck,
-  //     },
-  //   ],
-  // },
-  {
-    title: "User Management",
-    items: [
-      {
-        title: "All Users",
-        href: "/admin/users",
-        icon: Users,
+        title: "Agents and Rules",
+        href: "/admin/ai-policies",
+        icon: Bot,
+        tabs: [
+          { title: "Agent rules", href: "/admin/ai-policies" },
+          { title: "AI Studio", href: "/admin/ai-studio" },
+          { title: "Workflow Studio", href: "/studio" },
+          { title: "Automations", href: "/crm/automations" },
+          { title: "CRM workflows", href: "/crm/workflows" },
+          { title: "AI Insights", href: "/crm/ai" },
+          { title: "AI Control Center", href: "/crm/ai/dashboard" },
+          { title: "Marketplace", href: "/marketplace" },
+        ],
       },
       {
-        title: "My Profile",
-        href: "/admin/profile",
-        icon: UserIcon,
-      },
-      {
-        title: "Activity Logs",
-        href: "/admin/activity-logs",
-        icon: Activity,
-      },
-      // {
-      //   title: 'Roles & Permissions',
-      //   href: '/admin/roles',
-      //   icon: UserCog,
-      //   disabled: true,
-      // },
-    ],
-  },
-  // {
-  //   title: "Departments",
-  //   items: [
-  //     {
-  //       title: "Finance",
-  //       href: "/finance/summary",
-  //       icon: DollarSign,
-  //     },
-  //     {
-  //       title: "Sales",
-  //       href: "/sales/summary",
-  //       icon: ShoppingCart,
-  //     },
-  //     {
-  //       title: "Inventory",
-  //       href: "/inventory/dashboard",
-  //       icon: Package,
-  //     },
-  //     {
-  //       title: "Manufacturing",
-  //       href: "/manufacturing/dashboard",
-  //       icon: Factory,
-  //     },
-  //   ],
-  // },
-  {
-    title: "Enterprise",
-    items: [
-      {
-        title: "Data Migration",
-        href: "/migration",
-        icon: DatabaseZap,
-      },
-      {
-        // MIG-12: migration v2 (dry run, commit, rollback); the v1 page above stays until MIG-13.
-        title: "Data Migration v2",
-        href: "/migration/v2",
-        icon: DatabaseZap,
-      },
-      {
-        title: "Aupulens Connect",
+        title: "Integrations",
         href: "/integrations",
         icon: Plug,
+        tabs: [
+          { title: "Connections", href: "/integrations" },
+          { title: "Document Intelligence", href: "/document-intelligence" },
+        ],
       },
       {
-        title: "Document Intelligence",
-        href: "/document-intelligence",
-        icon: ScanText,
+        title: "Data Migration",
+        href: "/migration/v2",
+        match: "/migration",
+        icon: DatabaseZap,
+        tabs: [
+          { title: "Migrations", href: "/migration/v2" },
+          { title: "Earlier imports", href: "/migration" },
+        ],
       },
-      {
-        title: "Aupulens Studio",
-        href: "/studio",
-        icon: Workflow,
-      },
-      {
-        title: "Calendar",
-        href: "/calendar?module=admin",
-        icon: CalendarDays,
-      },
-      {
-        title: "Org Structure",
-        href: "/admin/org-structure",
-        icon: Building2,
-      },
-      {
-        title: "Business Twin",
-        href: "/admin/business-twin",
-        icon: Network,
-      },
-      {
-        title: "Marketplace",
-        href: "/marketplace",
-        icon: Store,
-      },
-    ],
-  },
-  {
-    title: "System",
-    items: [
-      {
-        title: "Reports",
-        href: "/admin/reports",
-        icon: FileText,
-      },
-      {
-        title: "AI Studio",
-        href: "/admin/ai-studio",
-        icon: Sparkles,
-      },
-      {
-        title: "Automations",
-        href: "/crm/automations",
-        icon: Zap,
-      },
-      {
-        title: "AI Insights",
-        href: "/crm/ai",
-        icon: Sparkles,
-      },
-      {
-        title: "AI Control Center",
-        href: "/crm/ai/dashboard",
-        icon: LayoutDashboard,
-      },
-      {
-        title: "Security & Trust",
-        href: "/admin/security",
-        icon: ShieldCheck,
-      },
+      { title: "Audit", href: "/admin/activity-logs", icon: ScrollText },
+      { title: "Billing", href: "/admin/billing", icon: CreditCard },
       {
         title: "Settings",
         href: "/admin/settings",
         icon: Settings,
-      },
-      {
-        title: "Billing",
-        href: "/admin/billing",
-        icon: CreditCard,
+        tabs: [
+          { title: "Company", href: "/admin/settings" },
+          { title: "Security and trust", href: "/admin/security" },
+        ],
       },
     ],
   },

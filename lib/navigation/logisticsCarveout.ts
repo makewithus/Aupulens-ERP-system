@@ -18,9 +18,7 @@ export const LOGISTICS_CARVEOUT_ROUTES: ReadonlyArray<{ legacyManufacturingPath:
 
 export function getManufacturingSidebarForTenant(logisticsEnabled: boolean): SidebarSection[] {
   if (!logisticsEnabled) return manufacturingSidebarConfig;
-  return manufacturingSidebarConfig.filter(
-    (s) => s.title !== "Logistics & Shipping" && s.title !== "Customs & Compliance",
-  );
+  return manufacturingSidebarConfig.map((s) => ({ ...s, items: s.items.filter((i) => i.title !== "Shipping and Trade") }));
 }
 
 export function getLogisticsNavConfig(logisticsEnabled: boolean): {

@@ -1,134 +1,52 @@
-import {
-  LayoutDashboard,
-  FileText,
-  Package,
-  ClipboardList,
-  Truck,
-  FileSpreadsheet,
-  Settings,
-  BarChart3,
-  Sparkles,
-  Tag,
-  Users,
-  GitBranch,
-  Banknote,
-  FileMinus,
-  Repeat,
-  CreditCard,
-  Palette,
-  CalendarDays,
-  TrendingUp,
-} from "lucide-react";
-import { SidebarSection } from "@/components/dashboard/DashboardSidebar";
+import { ChartColumn, ClipboardList, FileText, Package, Settings, Tag, Users } from "lucide-react";
+import type { SidebarSection } from "@/components/dashboard/DashboardSidebar";
 
+/** NAV-04 (PRD §61.15): Sales, 7 items. */
 export const salesSidebarConfig: SidebarSection[] = [
   {
-    title: "Overview",
     items: [
-      {
-        title: "Dashboard",
-        href: "/sales/dashboard",
-        icon: LayoutDashboard,
-      },
-    ],
-  },
-  {
-    title: "Pipeline",
-    items: [
-      {
-        title: "Q2C Pipeline",
-        href: "/sales/pipeline",
-        icon: GitBranch,
-      },
-    ],
-  },
-  {
-    title: "Orders",
-    items: [
-      {
-        title: "Quotes",
-        href: "/sales/quotes",
-        icon: ClipboardList,
-      },
-      {
-        title: "Orders",
-        href: "/sales/sales-orders",
-        icon: Package,
-      },
+      { title: "Quotes", href: "/sales/quotes", icon: ClipboardList },
+      { title: "Orders", href: "/sales/sales-orders", icon: Package },
       {
         title: "Invoices",
         href: "/sales/invoices",
         icon: FileText,
+        ownTabs: true,
+        tabs: [
+          { title: "Payments received", href: "/sales/payments" },
+          { title: "Subscriptions", href: "/sales/subscriptions" },
+          { title: "E-invoices", href: "/sales/e-invoices" },
+        ],
       },
-    ],
-  },
-  {
-    title: "Catalog",
-    items: [
+      { title: "Customers", href: "/sales/customers", icon: Users },
       {
-        title: "Products",
-        href: "/sales/products",
-        icon: Package,
-      },
-      {
-        title: "Pricelists",
+        title: "Price Lists",
         href: "/sales/pricelist",
         icon: Tag,
-      },
-    ],
-  },
-  {
-    title: "Relationships",
-    items: [
-      {
-        title: "Customers",
-        href: "/sales/customers",
-        icon: Users,
-      },
-    ],
-  },
-  {
-    title: "Logistics",
-    items: [
-      {
-        title: "Delivery Challans",
-        href: "/sales/delivery-challans",
-        icon: Truck,
+        tabs: [
+          { title: "Price Lists", href: "/sales/pricelist" },
+          { title: "Products", href: "/sales/products" },
+        ],
       },
       {
-        title: "Export Docs",
-        href: "/sales/export-docs",
-        icon: FileSpreadsheet,
-      },
-    ],
-  },
-  {
-    title: "Analytics",
-    items: [
-      {
-        title: "Executive Summary",
-        href: "/sales/summary",
-        icon: TrendingUp,
+        title: "Reports",
+        href: "/sales/dashboard",
+        icon: ChartColumn,
+        tabs: [
+          { title: "Dashboard", href: "/sales/dashboard" },
+          { title: "Pipeline", href: "/sales/pipeline" },
+          { title: "Executive summary", href: "/sales/summary" },
+          { title: "Charts", href: "/sales/visualization" },
+        ],
       },
       {
-        title: "Visualization",
-        href: "/sales/visualization",
-        icon: BarChart3,
-      },
-    ],
-  },
-  {
-    title: "Tools",
-    items: [
-      {
-        title: "Print-Format Builder",
-        href: "/sales/print-format-builder",
-        icon: Palette,
-      },
-      {
-        title: "Calendar",
-        href: "/calendar?module=sales",
-        icon: CalendarDays,
+        title: "Settings",
+        href: "/sales/document-settings",
+        icon: Settings,
+        tabs: [
+          { title: "Documents", href: "/sales/document-settings" },
+          { title: "Print formats", href: "/sales/print-format-builder" },
+        ],
       },
     ],
   },

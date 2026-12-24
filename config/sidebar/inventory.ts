@@ -1,113 +1,43 @@
-import {
-  LayoutDashboard,
-  Package,
-  Layers,
-  BarChart3,
-  Warehouse,
-  Truck,
-  Factory,
-  ArrowDownToLine,
-  Shuffle,
-  ArrowLeftRight,
-  ClipboardList,
-  AlertTriangle,
-  FileBarChart,
-} from "lucide-react";
+import { ArrowDownToLine, ArrowLeftRight, Calculator, ChartColumn, ClipboardCheck, Package, Truck } from "lucide-react";
+import type { SidebarSection } from "@/components/dashboard/DashboardSidebar";
 
-export const inventorySidebarConfig = [
+/** NAV-04 (PRD §61.15): Inventory, 7 items. */
+export const inventorySidebarConfig: SidebarSection[] = [
   {
-    title: "Overview",
     items: [
       {
-        title: "Dashboard",
-        href: "/inventory/dashboard",
-        icon: LayoutDashboard,
-      },
-      {
-        title: "Analytics",
-        href: "/inventory/analytics",
-        icon: BarChart3,
-      },
-    ],
-  },
-  {
-    title: "Stock Management",
-    items: [
-      {
-        title: "Stock Tracking",
+        title: "Stock",
         href: "/inventory/stock",
         icon: Package,
+        tabs: [
+          { title: "Stock", href: "/inventory/stock" },
+          { title: "Batches and lots", href: "/inventory/batch" },
+          { title: "Warehouses", href: "/inventory/warehouse" },
+        ],
       },
+      { title: "Receipts", href: "/inventory/operations/receipts", icon: ArrowDownToLine },
+      { title: "Deliveries", href: "/inventory/operations/deliveries", icon: Truck },
       {
-        title: "Batch & Lot",
-        href: "/inventory/batch",
-        icon: Layers,
-      },
-      {
-        title: "Warehouse",
-        href: "/inventory/warehouse",
-        icon: Warehouse,
-      },
-    ],
-  },
-  {
-    title: "Operations",
-    items: [
-      {
-        title: "Receipts",
-        href: "/inventory/operations/receipts",
-        icon: ArrowDownToLine,
-      },
-      {
-        title: "Deliveries",
-        href: "/inventory/operations/deliveries",
-        icon: Truck,
-      },
-      {
-        title: "Manufacturing",
-        href: "/inventory/operations/manufacturing",
-        icon: Factory,
-      },
-      {
-        title: "Returns",
-        href: "/inventory/operations/returns",
-        icon: Shuffle,
-      },
-      {
-        title: "Stock Moves",
+        title: "Transfers",
         href: "/inventory/stock-moves",
         icon: ArrowLeftRight,
+        tabs: [
+          { title: "Stock moves", href: "/inventory/stock-moves" },
+          { title: "Returns", href: "/inventory/operations/returns" },
+        ],
       },
-      {
-        title: "Orders",
-        href: "/inventory/orders",
-        icon: ClipboardList,
-      },
-    ],
-  },
-  {
-    title: "Insights",
-    items: [
-      {
-        title: "Alerts",
-        href: "/inventory/alerts",
-        icon: AlertTriangle,
-      },
+      { title: "Counts", href: "/inventory/counts", icon: ClipboardCheck },
+      { title: "Valuation", href: "/inventory/valuation", icon: Calculator },
       {
         title: "Reports",
         href: "/inventory/reports",
-        icon: FileBarChart,
+        icon: ChartColumn,
+        tabs: [
+          { title: "Reports", href: "/inventory/reports" },
+          { title: "Dashboard", href: "/inventory/dashboard" },
+          { title: "Charts", href: "/inventory/analytics" },
+        ],
       },
     ],
   },
-  // {
-  //   title: "Settings",
-  //   items: [
-  //     {
-  //       title: "Profile",
-  //       href: "/inventory/profile",
-  //       icon: LayoutDashboard,
-  //     },
-  //   ],
-  // },
 ];

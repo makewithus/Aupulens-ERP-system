@@ -5,6 +5,8 @@ import LedgerBalance from "@/models/finance/LedgerBalance";
 import Location from "@/models/inventory/Location";
 import StockLedgerMove from "@/models/inventory/StockLedgerMove";
 import ValuationLayer from "@/models/inventory/ValuationLayer";
+import Warehouse from "@/models/inventory/Warehouse";
+import { itemLabels } from "@/lib/inventory/itemLabels";
 import { withApiRoute } from "@/lib/platform/access/routeGuard";
 
 /**
@@ -89,10 +91,16 @@ export const GET = withApiRoute(
       glTotalMinor = Math.round(Number(glAgg[0]?.net ?? 0));
     }
 
+    const [items, warehouses] = await Promise.all([
+      itemLabels(ctx.tenantId, rows.map((r) => r.itemId)),
+      Warehouse.find({ tenantId: ctx.tenantId }).select("name").lean<any[]>(),
+    ]);
+    const warehouseName = new Map(warehouses.map((w) => [String(w._id), String(w.name)]));
+
     return NextResponse.json({
       success: true,
       asOf: (asOf ?? new Date()).toISOString(),
-      rows,
+      rows: rows.map((r) => ({ ...r, itemName: items.get(r.itemId) ?? null, warehouseName: warehouseName.get(r.warehouseId) ?? null })),
       valuationTotalMinor,
       glTotalMinor,
       diffMinor: glTotalMinor - valuationTotalMinor,

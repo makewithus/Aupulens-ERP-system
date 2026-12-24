@@ -10,7 +10,7 @@ import {
 
 /** MFG-06/07: GET /api/v2/manufacturing/mrp?horizonDays=30&oee=1 */
 export const GET = withApiRoute(
-  { roles: ["admin", "inventory", "manager", "accountant"] },
+  { roles: ["admin", "manufacturing", "inventory", "manager", "accountant"] },
   async (req: NextRequest, ctx) => {
     await connectDB();
     const sp = (req.nextUrl ?? new URL(req.url)).searchParams;

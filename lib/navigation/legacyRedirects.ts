@@ -21,6 +21,16 @@ export const LEGACY_CONNECT_REDIRECTS: Array<{ source: string; destination: stri
 ];
 
 /**
+ * NAV-04: old pages whose content already lives on another page. Every other old URL still opens its own page,
+ * now a tab or a search result, because it holds records or tools the new item does not repeat.
+ */
+export const LEGACY_MENU_REDIRECTS: Array<{ source: string; destination: string }> = [
+  { source: "/sales/orders", destination: "/sales/sales-orders" },
+  { source: "/inventory/summary", destination: "/inventory/dashboard" },
+  { source: "/crm/approvals", destination: "/inbox" },
+];
+
+/**
  * AIN-05 / AC-UPG-006 (Stage 6 §61): retires standalone `/finance/ai-operations`,
  * `/finance/ai-assistant`, and `/finance/ai-copilot` via temporary 307 redirects
  * into the AI-native Finance workspace (`/inbox`, Today, Close Cockpit, AI Policies, Statements).

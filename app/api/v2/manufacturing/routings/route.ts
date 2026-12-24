@@ -26,7 +26,7 @@ const createRoutingSchema = z.object({
 
 /** MFG-01: GET /api/v2/manufacturing/routings */
 export const GET = withApiRoute(
-  { roles: ["admin", "inventory", "manager", "accountant", "auditor"] },
+  { roles: ["admin", "manufacturing", "inventory", "manager", "accountant", "auditor"] },
   async (_req: NextRequest, ctx) => {
     await connectDB();
     const routings = await Routing.find({ tenantId: ctx.tenantId }).sort({ code: 1, version: -1 }).lean();
