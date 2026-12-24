@@ -477,7 +477,7 @@ test("EXP-AT-021: one month ties to the ledger", async ({ browser }) => {
       const to = ({ PF_EMP: "pf", EMPLOYER_EPS: "pf", EMPLOYER_EPF: "pf", EDLI: "pf", PF_ADMIN: "pf", ESI_EMP: "esi", EMPLOYER_ESI: "esi", PT: "pt", TDS_392: "tds" } as Record<string, string>)[x.code];
       return to ? { ...a, [to]: (a[to] ?? 0) + x.amountMinor } : a;
     }, {});
-    for (const [k, r] of [["pf", "pf_payable"], ["esi", "esi_payable"], ["pt", "pt_payable"], ["tds", "tds_payable"]]) expect(-(await id(r)), r).toBe((dues[k] ?? 0) / 100);
+    for (const [k, r] of [["pf", "pf_payable"], ["esi", "esi_payable"], ["pt", "pt_payable"], ["tds", "tds_payable"]]) expect(0 - (await id(r)), r).toBe((dues[k] ?? 0) / 100); // 0 - 0, not -0
     expect(-(await id("salary_payable"))).toBe(p.payslip!.netMinor / 100 + 1180); // net pay + the employee's expense claim
     return `PF ${(dues.pf ?? 0) / 100}, ESI ${(dues.esi ?? 0) / 100}, PT ${(dues.pt ?? 0) / 100}, TDS ${(dues.tds ?? 0) / 100}, net pay ${p.payslip!.netMinor / 100} + claim 1,180 = ledger`;
   });
@@ -501,22 +501,72 @@ test("EXP-AT-021: one month ties to the ledger", async ({ browser }) => {
     expect(JSON.stringify(ok(await own.call("GET", "/api/finance/statements/tb?from=2026-11-01&to=2026-11-30")))).toMatch(/\b2660000\b/);
     return "both load and balance";
   });
+  await check("Stock alert and AI stock checks (F60)", async () => {
+    // On the kernel engine the reorder rows keep quantity 0; the 30 rods in stock must not be an alert, the unstocked gate is.
+    const a = ok(await own.call("GET", "/api/inventory/alerts"));
+    expect(a.alerts.map((x: any) => [x.itemCode, x.quantity])).toEqual([["GATE", 0]]);
+    return "30 rods are no alert; Gate (0) is";
+  });
   await check("Screens", async () => {
     const errors: string[] = [];
     own.page.on("pageerror", (x) => errors.push(x.message));
     own.page.on("response", (r) => { if (r.status() >= 500) errors.push(`${r.status()} ${r.url()}`); });
-    const show = async (path: string) => { await own.page.goto(`http://${T}.localhost:${PORT}${path}`, { waitUntil: "networkidle", timeout: 180_000 }); return own.page.locator("main").first().innerText(); };
+    // Wait for the figure itself: the page is idle for a moment before its own data request starts.
+    const show = async (path: string, text: RegExp) => { await own.page.goto(`http://${T}.localhost:${PORT}${path}`, { waitUntil: "networkidle", timeout: 180_000 }); await expect(own.page.locator("main").first(), path).toContainText(text, { timeout: 60_000 }); };
     const print = await own.page.goto(`http://${T}.localhost:${PORT}/sales/invoices/print/${bill.id}`, { waitUntil: "networkidle" }).then(() => own.page.locator("body").innerText());
-    expect(print).not.toMatch(/HDFC|27AABCU|9999999999|Pune/);
-    expect(await show("/finance/receivables")).toMatch(/4,720/);
-    expect(await show("/finance/payables")).toMatch(/63,900/);
-    expect(await show("/inventory/analytics")).toMatch(/30(\.0+)?\b/);
+    expect(print).not.toMatch(/HDFC|27AABCU|9999999999|Pune|Thank you for shopping|Terms and Conditions/);
+    await show("/finance/receivables", /4,720/);
+    await show("/finance/payables", /63,900/);
+    await show("/inventory/analytics", /30(\.0+)?\b/);
     const stock = ok(await own.call("GET", "/api/inventory/stock")).catalogItems.find((r: any) => r.productId === String(m.rod));
     expect({ quantity: stock.quantity, totalValue: stock.totalValue }).toEqual({ quantity: 30, totalValue: 3000 });
-    expect(await show("/inventory/stock")).toMatch(/\b30\b/);
-    for (const path of ["/finance/today", "/finance/gst", "/hr/payroll", "/finance/assets", "/finance/accounting/statements/bs"]) await show(path);
+    await show("/inventory/stock", /Rod/);
+    await show("/inventory/alerts", /GATE/);
+    await show("/finance/today", /\d/);
+    await show("/finance/gst", /₹\s?[\d,.]+/);
+    await show("/hr/payroll", new RegExp(`PR-${T}`));
+    await show("/finance/assets", /Lathe/);
+    await show("/finance/accounting/statements/bs", /Total/i);
     expect(errors).toEqual([]);
-    return "receivables, payables, stock charts, print, payroll, GST, assets and balance sheet open without errors";
+    return "print, receivables, payables, stock charts, stock, stock alerts, today, GST, payroll, assets and balance sheet show their data without errors";
+  });
+  await check("Payment date on both bill payment screens", async () => {
+    // The request is caught here, so the month's figures stay as they are.
+    const day = new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10);
+    const sent: any[] = [];
+    const open = async (path: string, id: string) => {
+      await own.page.route(`**/api/finance/bills/${id}`, (r) => {
+        if (r.request().method() !== "PATCH") return r.continue();
+        sent.push(r.request().postDataJSON());
+        return r.fulfill({ status: 200, contentType: "application/json", body: "{}" });
+      });
+      await own.page.goto(`http://${T}.localhost:${PORT}${path}`, { waitUntil: "networkidle", timeout: 180_000 });
+    };
+    const pick = async (label: string, button: string) => {
+      const date = own.page.getByLabel(label, { exact: true });
+      await expect(date).toContainText(day.split("-").reverse().join("-"));
+      await date.click();
+      const back = (Number(day.slice(0, 4)) - 2026) * 12 + Number(day.slice(5, 7)) - 11;
+      for (let i = 0; i < back; i++) await own.page.getByRole("button", { name: "Previous month" }).click();
+      await own.page.getByRole("button", { name: "28", exact: true }).click();
+      await expect(date).toContainText("28-11-2026");
+      await own.page.getByRole("button", { name: button }).click();
+    };
+    const row = (text: RegExp) => own.page.getByRole("row").filter({ hasText: text }).first();
+
+    await open("/finance/payables", bill.id);
+    await row(/5,900/).getByRole("button", { name: "Mark Paid" }).click();
+    await pick("Payment Date", "Confirm Payment");
+    await expect.poll(() => sent.length).toBe(1);
+
+    const due = ok(await own.call("POST", "/api/finance/bills", billBody(m, 777, 0, { gstInputEligible: false }))).item;
+    for (const step of [{ state: "pending_approval", poMatchStatus: "matched" }, { state: "approved" }, { paymentState: "in_payment" }]) ok(await own.call("PATCH", `/api/finance/bills/${due._id}`, step));
+    await open("/finance/bills", due._id);
+    await row(/777/).click();
+    await pick("Payment date", "Execute Payment");
+    await expect.poll(() => sent.length).toBe(2);
+    expect(sent.map((b) => b.paidDate)).toEqual(["2026-11-28", "2026-11-28"]);
+    return "both start at today and send the date typed";
   });
   report();
 });
