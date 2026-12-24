@@ -121,6 +121,77 @@ async function resolveOpenItemAccount(
 
 export { PaymentValidationError };
 
+/**
+ * What paying `amount` of a posted invoice or bill does (all of it when omitted): the balance left, the rupees its
+ * receivable or payable falls by, the rupees the bank moves, and the realised exchange difference. Changes nothing.
+ */
+export function settlementOf(invoice: InvoiceDocument, amount?: number, paymentRate?: unknown) {
+  const total = roundCurrency(Number(invoice.amountTotal) || 0);
+  const currentResidual = getPaymentResidualForPosting({
+    amountResidual: Number(invoice.amountResidual),
+    amountTotal: total,
+    paymentState: invoice.paymentState,
+  });
+  const currency = normalizeCurrency(invoice.currencyId);
+  const symbol = currency === "INR" ? "₹" : `${currency} `;
+  const requestedAmount =
+    amount === undefined ? currentResidual : roundCurrency(Number(amount) || 0);
+  if (requestedAmount <= 0) {
+    throw new PaymentValidationError("Payment amount must be greater than zero.");
+  }
+  if (requestedAmount - currentResidual > 0.01) {
+    throw new PaymentValidationError(
+      `Payment amount ${symbol}${requestedAmount.toFixed(2)} exceeds the outstanding balance of ${symbol}${currentResidual.toFixed(2)}.`,
+    );
+  }
+
+  const fxRate = documentFxRate(invoice);
+  const settlementRate = paymentFxRate(invoice, paymentRate);
+  const amountApplied = requestedAmount >= currentResidual - 0.01 ? currentResidual : requestedAmount;
+  const residual = roundCurrency(currentResidual - amountApplied);
+  const paymentState = derivePaymentState({
+    residual,
+    total,
+    dueDate: invoice.dueDate,
+  });
+  const isCustomerReceipt = invoice.moveType === "out_invoice";
+
+  // Relief is the fall in the balance's rupee value, so part payments always add up to what the document booked.
+  const baseAmountApplied = roundCurrency(roundCurrency(currentResidual * fxRate) - roundCurrency(residual * fxRate));
+  const bankAmount = settlementRate === fxRate ? baseAmountApplied : roundCurrency(amountApplied * settlementRate);
+  const fxGain = roundCurrency(isCustomerReceipt ? bankAmount - baseAmountApplied : baseAmountApplied - bankAmount);
+  return { isCustomerReceipt, amountApplied, residual, paymentState, baseAmountApplied, bankAmount, fxGain };
+}
+
+export type Settlement = ReturnType<typeof settlementOf>;
+
+/** The document's own lines in a payment journal: its receivable or payable, then any realised exchange gain or loss. */
+export async function settlementLines({ invoice, tenantId, settlement: s, label, session }: {
+  invoice: InvoiceDocument;
+  tenantId: string;
+  settlement: Settlement;
+  label: string;
+  session: mongoose.ClientSession | null;
+}) {
+  const line = (accountId: any, text: string, debit: number, credit: number) => ({
+    accountId, partnerId: invoice.partnerId, label: text, debit, credit, sourceDocument: invoice.name, sourceId: invoice._id,
+  });
+  const openItemAccountId = await resolveOpenItemAccount(invoice, tenantId, session);
+  const lines = [line(openItemAccountId, label, s.isCustomerReceipt ? 0 : s.baseAmountApplied, s.isCustomerReceipt ? s.baseAmountApplied : 0)];
+  if (s.fxGain !== 0) {
+    const account = await fxResultAccount(tenantId, s.fxGain > 0, session);
+    lines.push(line(account._id, `Realised exchange ${s.fxGain > 0 ? "gain" : "loss"} on ${invoice.name}`, s.fxGain < 0 ? -s.fxGain : 0, s.fxGain > 0 ? s.fxGain : 0));
+  }
+  return lines;
+}
+
+/** Writes the settlement onto the document; the caller saves it in the journal's transaction. */
+export function applySettlement(invoice: InvoiceDocument, s: Settlement, paymentDate: Date) {
+  invoice.amountResidual = s.residual;
+  invoice.paymentState = s.paymentState;
+  if (s.paymentState === PAYMENT_STATE.PAID) invoice.paidDate = paymentDate;
+}
+
 export async function postInvoicePayment({
   invoice,
   tenantId,
@@ -176,30 +247,9 @@ export async function postInvoicePayment({
   // before anything changes. The finance routes also check this up front, before posting the document itself.
   await assertTransactionNotLocked(tenantId, lockModuleForMoveType(invoice.moveType), paymentDate);
 
+  const settlement = settlementOf(invoice, amount, paymentRate);
+  const { isCustomerReceipt, amountApplied, residual, paymentState, baseAmountApplied, bankAmount } = settlement;
   const currency = normalizeCurrency(invoice.currencyId);
-  const symbol = currency === "INR" ? "₹" : `${currency} `;
-  const requestedAmount =
-    amount === undefined ? currentResidual : roundCurrency(Number(amount) || 0);
-  if (requestedAmount <= 0) {
-    throw new PaymentValidationError("Payment amount must be greater than zero.");
-  }
-  if (requestedAmount - currentResidual > 0.01) {
-    throw new PaymentValidationError(
-      `Payment amount ${symbol}${requestedAmount.toFixed(2)} exceeds the outstanding balance of ${symbol}${currentResidual.toFixed(2)}.`,
-    );
-  }
-
-  const fxRate = documentFxRate(invoice);
-  const settlementRate = paymentFxRate(invoice, paymentRate);
-  const amountApplied = requestedAmount >= currentResidual - 0.01 ? currentResidual : requestedAmount;
-  const residual = roundCurrency(currentResidual - amountApplied);
-  const paymentState = derivePaymentState({
-    residual,
-    total,
-    dueDate: invoice.dueDate,
-  });
-
-  const isCustomerReceipt = invoice.moveType === "out_invoice";
   const voucherType = isCustomerReceipt
     ? VOUCHER_TYPE.RECEIPT
     : VOUCHER_TYPE.PAYMENT;
@@ -209,74 +259,25 @@ export async function postInvoicePayment({
     paymentAccountId,
     session,
   });
-  const openItemAccountId = await resolveOpenItemAccount(invoice, tenantId, session);
   const label = isCustomerReceipt
     ? `Customer receipt for ${invoice.name}`
     : `Vendor payment for ${invoice.name}`;
 
-  // Relief is the fall in the balance's rupee value, so part payments always add up to what the document booked.
-  const baseAmountApplied = roundCurrency(roundCurrency(currentResidual * fxRate) - roundCurrency(residual * fxRate));
-  const bankAmount = settlementRate === fxRate ? baseAmountApplied : roundCurrency(amountApplied * settlementRate);
-  const fxGain = roundCurrency(isCustomerReceipt ? bankAmount - baseAmountApplied : baseAmountApplied - bankAmount);
-
   // COR-18: the bank line keeps the foreign amount, so a revaluation knows what the account holds.
   const foreign = currency === "INR" ? {} : { currencyId: currency, amountCurrency: isCustomerReceipt ? amountApplied : -amountApplied };
 
-  const journalLines = isCustomerReceipt
-    ? [
-        {
-          accountId: paymentAccount._id,
-          ...foreign,
-          partnerId: invoice.partnerId,
-          label,
-          debit: bankAmount,
-          credit: 0,
-          sourceDocument: invoice.name,
-          sourceId: invoice._id,
-        },
-        {
-          accountId: openItemAccountId,
-          partnerId: invoice.partnerId,
-          label,
-          debit: 0,
-          credit: baseAmountApplied,
-          sourceDocument: invoice.name,
-          sourceId: invoice._id,
-        },
-      ]
-    : [
-        {
-          accountId: openItemAccountId,
-          partnerId: invoice.partnerId,
-          label,
-          debit: baseAmountApplied,
-          credit: 0,
-          sourceDocument: invoice.name,
-          sourceId: invoice._id,
-        },
-        {
-          accountId: paymentAccount._id,
-          ...foreign,
-          partnerId: invoice.partnerId,
-          label,
-          debit: 0,
-          credit: bankAmount,
-          sourceDocument: invoice.name,
-          sourceId: invoice._id,
-        },
-      ];
-  if (fxGain !== 0) {
-    const account = await fxResultAccount(tenantId, fxGain > 0, session);
-    journalLines.push({
-      accountId: account._id as mongoose.Types.ObjectId,
-      partnerId: invoice.partnerId,
-      label: `Realised exchange ${fxGain > 0 ? "gain" : "loss"} on ${invoice.name}`,
-      debit: fxGain < 0 ? -fxGain : 0,
-      credit: fxGain > 0 ? fxGain : 0,
-      sourceDocument: invoice.name,
-      sourceId: invoice._id,
-    });
-  }
+  const bankLine = {
+    accountId: paymentAccount._id as mongoose.Types.ObjectId,
+    ...foreign,
+    partnerId: invoice.partnerId,
+    label,
+    debit: isCustomerReceipt ? bankAmount : 0,
+    credit: isCustomerReceipt ? 0 : bankAmount,
+    sourceDocument: invoice.name,
+    sourceId: invoice._id,
+  };
+  const [openLine, ...fxLines] = await settlementLines({ invoice, tenantId, settlement, label, session });
+  const journalLines = isCustomerReceipt ? [bankLine, openLine, ...fxLines] : [openLine, bankLine, ...fxLines];
   const journalTotal = Math.max(bankAmount, baseAmountApplied);
 
   const journalEntry = await createPostedJournalEntry({
@@ -298,11 +299,7 @@ export async function postInvoicePayment({
     createdBy,
   }, tx);
 
-  invoice.amountResidual = residual;
-  invoice.paymentState = paymentState;
-  if (paymentState === PAYMENT_STATE.PAID) {
-    invoice.paidDate = paymentDate;
-  }
+  applySettlement(invoice, settlement, paymentDate);
 
   return {
     amountApplied,
@@ -371,68 +368,14 @@ async function resolveDepositAccountForPosting(
   return getRoleAccount(tenantId, "cash", { session });
 }
 
-/**
- * Posts (or reverses/reclasses) the General Ledger impact of a customer
- * Payment, by diffing its current allocation/charges/TDS state against the
- * snapshot last posted for it (`payment.postedSnapshot`).
- *
- * This single diff-based function naturally covers every scenario in one
- * formula rather than needing a separate code path per case:
- *   - Initial post (postedSnapshot absent, treated as all-zero): posts the
- *     full entry — Dr Deposit-To (net of charges/TDS) [+ Dr Bank Charges]
- *     [+ Dr TDS Receivable], Cr AR (= allocatedTotal exactly) [+ Cr Customer
- *     Advances for any unused/excess amount].
- *   - Excess later applied to a new invoice (allocatedTotal up, unusedAmount
- *     down by the same amount, nothing else changed): the bank-side deltas
- *     cancel out to zero, leaving a clean two-line reclass — Dr Customer
- *     Advances / Cr AR — with no new cash line, exactly matching real-world
- *     "apply existing credit" bookkeeping.
- *   - Void (current = all-zero): every delta is the negative of what was
- *     last posted, producing an exact mirror-image reversal entry. The
- *     original entry is never mutated — this always creates a new one.
- *   - No real change (e.g. re-saving with identical amounts, or a duplicate
- *     request): every delta is ~0, so this returns null and posts nothing —
- *     the idempotency guarantee.
- *
- * Derivation: given the identity (already enforced by
- * lib/sales/paymentAllocation.ts's validateAllocations) that
- *   amountReceived + tdsAmount + bankCharges = allocatedTotal + unusedAmount
- * the only way to give bankCharges and tdsAmount their own real debit lines
- * while keeping `Cr AR === allocatedTotal` exactly (required so the GL
- * control account matches the invoice subledger) and the entry balanced, is
- * Dr-Bank = (allocatedTotal + unusedAmount) − bankCharges − tdsAmount, i.e. amountReceived. Applying
- * this to *deltas* rather than absolute values is what makes every scenario
- * above fall out of one formula. Verified against the required conventions:
- * Dr Bank Charges/Cr nothing extra reduces the bank Dr line (rule 2); Dr TDS
- * Receivable funds AR relief instead of cash (rule 3); Dr/Cr Customer
- * Advances for excess and its later reclass (rules 4/6); pure Dr Bank / Cr
- * Customer Advances for a retainer with no allocations (rule 5).
- *
- * Mutates `payment.postedSnapshot` and appends to `payment.journalEntryIds`
- * on a successful post — the caller is responsible for `payment.save()`.
- * Never posts when the resulting entry would have zero net lines (draft
- * payments must call this with `current = ZERO_PAYMENT_SNAPSHOT`, which is a
- * no-op unless something was previously posted, in which case it reverses).
- */
-export async function postCustomerPaymentJournal({
-  payment,
-  tenantId,
-  createdBy,
-  current,
-  invoiceNumbers = [],
-  tx = null,
-  journalName,
-}: {
-  payment: IPayment;
+/** The lines `postCustomerPaymentJournal` posts, or null when nothing changed since the last post. Writes no journal, so a preview shows exactly what will post. */
+export async function customerPaymentLines({ payment, tenantId, current, invoiceNumbers = [], tx = null }: {
+  payment: Pick<IPayment, "_id" | "customerId" | "paymentNumber" | "paymentDate" | "depositToAccountId" | "tdsAccountId" | "currencyId" | "postedSnapshot">;
   tenantId: string;
-  createdBy: string;
   current: CustomerPaymentSnapshot;
   invoiceNumbers?: string[];
-  /** MA-1: when given, the receipt journal joins this transaction (events after commit). */
   tx?: PostingTx | null;
-  /** MA-1: a fixed journal name, used as an idempotency key (journal names are unique per tenant). */
-  journalName?: string;
-}): Promise<mongoose.Types.ObjectId | null> {
+}): Promise<{ lines: any[]; bankDr: number } | null> {
   const previous: CustomerPaymentSnapshot = payment.postedSnapshot || ZERO_PAYMENT_SNAPSHOT;
 
   // Every part is rounded to paise before the difference is taken, so a void reverses exactly what was posted.
@@ -527,6 +470,77 @@ export async function postCustomerPaymentJournal({
   if (validationError) {
     throw new Error(validationError);
   }
+  return { lines, bankDr };
+}
+
+/**
+ * Posts (or reverses/reclasses) the General Ledger impact of a customer
+ * Payment, by diffing its current allocation/charges/TDS state against the
+ * snapshot last posted for it (`payment.postedSnapshot`).
+ *
+ * This single diff-based function naturally covers every scenario in one
+ * formula rather than needing a separate code path per case:
+ *   - Initial post (postedSnapshot absent, treated as all-zero): posts the
+ *     full entry — Dr Deposit-To (net of charges/TDS) [+ Dr Bank Charges]
+ *     [+ Dr TDS Receivable], Cr AR (= allocatedTotal exactly) [+ Cr Customer
+ *     Advances for any unused/excess amount].
+ *   - Excess later applied to a new invoice (allocatedTotal up, unusedAmount
+ *     down by the same amount, nothing else changed): the bank-side deltas
+ *     cancel out to zero, leaving a clean two-line reclass — Dr Customer
+ *     Advances / Cr AR — with no new cash line, exactly matching real-world
+ *     "apply existing credit" bookkeeping.
+ *   - Void (current = all-zero): every delta is the negative of what was
+ *     last posted, producing an exact mirror-image reversal entry. The
+ *     original entry is never mutated — this always creates a new one.
+ *   - No real change (e.g. re-saving with identical amounts, or a duplicate
+ *     request): every delta is ~0, so this returns null and posts nothing —
+ *     the idempotency guarantee.
+ *
+ * Derivation: given the identity (already enforced by
+ * lib/sales/paymentAllocation.ts's validateAllocations) that
+ *   amountReceived + tdsAmount + bankCharges = allocatedTotal + unusedAmount
+ * the only way to give bankCharges and tdsAmount their own real debit lines
+ * while keeping `Cr AR === allocatedTotal` exactly (required so the GL
+ * control account matches the invoice subledger) and the entry balanced, is
+ * Dr-Bank = (allocatedTotal + unusedAmount) − bankCharges − tdsAmount, i.e. amountReceived. Applying
+ * this to *deltas* rather than absolute values is what makes every scenario
+ * above fall out of one formula. Verified against the required conventions:
+ * Dr Bank Charges/Cr nothing extra reduces the bank Dr line (rule 2); Dr TDS
+ * Receivable funds AR relief instead of cash (rule 3); Dr/Cr Customer
+ * Advances for excess and its later reclass (rules 4/6); pure Dr Bank / Cr
+ * Customer Advances for a retainer with no allocations (rule 5).
+ *
+ * Mutates `payment.postedSnapshot` and appends to `payment.journalEntryIds`
+ * on a successful post — the caller is responsible for `payment.save()`.
+ * Never posts when the resulting entry would have zero net lines (draft
+ * payments must call this with `current = ZERO_PAYMENT_SNAPSHOT`, which is a
+ * no-op unless something was previously posted, in which case it reverses).
+ */
+export async function postCustomerPaymentJournal({
+  payment,
+  tenantId,
+  createdBy,
+  current,
+  invoiceNumbers = [],
+  tx = null,
+  journalName,
+  idempotency,
+}: {
+  payment: IPayment;
+  tenantId: string;
+  createdBy: string;
+  current: CustomerPaymentSnapshot;
+  invoiceNumbers?: string[];
+  /** MA-1: when given, the receipt journal joins this transaction (events after commit). */
+  tx?: PostingTx | null;
+  /** MA-1: a fixed journal name, used as an idempotency key (journal names are unique per tenant). */
+  journalName?: string;
+  /** JRN-05: the request's key and content hash, so a repeated request finds this journal instead of posting again. */
+  idempotency?: { idempotencyKey: string; payloadHash: string };
+}): Promise<mongoose.Types.ObjectId | null> {
+  const built = await customerPaymentLines({ payment, tenantId, current, invoiceNumbers, tx });
+  if (!built) return null;
+  const { lines, bankDr } = built;
 
   const journalEntry = await createPostedJournalEntry(
     {
@@ -542,6 +556,7 @@ export async function postCustomerPaymentJournal({
       voucherType: VOUCHER_TYPE.RECEIPT,
       lineIds: lines,
       createdBy,
+      ...idempotency,
     },
     tx,
   );

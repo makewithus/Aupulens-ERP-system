@@ -9,16 +9,16 @@ import connectDB from "@/lib/db";
 import Payment from "@/models/sales/Payment";
 import SalesView from "@/models/sales/SalesView";
 import { generatePaymentNumber } from "@/lib/sales/paymentNumbering";
-import { validateAllocations, validateAllocationAmounts, applyAllocationsToInvoices, receiptFx } from "@/lib/sales/paymentAllocation";
-import { postCustomerPaymentJournal } from "@/lib/accounting/payments";
+import { validateAllocations } from "@/lib/sales/paymentAllocation";
+import { checkReceipt, postReceipt } from "@/lib/sales/customerReceipt";
 import { reversePostedJournals } from "@/lib/accounting/posting";
 import { runFinancialTransaction, FinancialTransactionError } from "@/lib/accounting/financialTransaction";
 import mongoose from "mongoose";
 import { buildMongoFilterFromCriteria } from "@/lib/sales/paymentViews";
 import { resolveSpecialFilter } from "@/lib/sales/paymentViews.server";
-import { PAYMENT_STATUS, PAYMENT_TYPE, SALES_INVOICE_STATUS } from "@/lib/constants/statuses";
+import { PAYMENT_STATUS, PAYMENT_TYPE } from "@/lib/constants/statuses";
 import "@/models/sales/Customer";
-import { SalesInvoice } from "@/models/sales/SalesInvoice";
+import "@/models/sales/SalesInvoice";
 import "@/models/finance/Account";
 
 export async function GET(request: NextRequest) {
@@ -150,30 +150,8 @@ export async function POST(request: NextRequest) {
     // resolveInvoiceStatus deliberately never auto-transitions a
     // draft/cancelled invoice off that status.
     // C-46: run once up front and again inside the payment transaction, against the invoices it then writes.
-    const invoiceIds = allocations.map((a) => a.invoiceId);
-    const loadAndCheckInvoices = async (session: mongoose.ClientSession | null = null) => {
-      const invoices: any[] = !allocations.length ? [] : await (SalesInvoice as any)
-        .find({ _id: { $in: invoiceIds }, tenantId, customerId: body.customerId }, null, { session })
-        .select("_id number status totalAmount payments taxes currencyId exchangeRate")
-        .lean();
-      if (new Set(invoiceIds).size !== invoiceIds.length || invoices.length !== invoiceIds.length) {
-        return { invoices, problem: "Select each invoice once and only for this customer." };
-      }
-      if (tdsAmount > 0 && invoices.some((inv: any) => Number(inv.taxes?.tds) > 0)) {
-        return { invoices, problem: "TDS is already recorded on an allocated invoice. Record its net balance without additional TDS." };
-      }
-      const blocked = invoices.find(
-        (inv: any) => inv.status === SALES_INVOICE_STATUS.DRAFT || inv.status === SALES_INVOICE_STATUS.CANCELLED,
-      );
-      if (blocked) return { invoices, problem: `Invoice ${blocked.number} is ${blocked.status} and cannot receive a payment.` };
-      try {
-        validateAllocationAmounts(allocations, invoices);
-        // COR-18: one currency per payment, at the bank's rate; a foreign receipt without a usable rate is refused.
-        return { invoices, problem: null, fx: await receiptFx({ tenantId, invoices, allocations, currencyId: body.currencyId, exchangeRate: body.exchangeRate }) };
-      } catch (e: any) {
-        return { invoices, problem: e.message as string };
-      }
-    };
+    const loadAndCheckInvoices = (session: mongoose.ClientSession | null = null) =>
+      checkReceipt({ tenantId, customerId: body.customerId, allocations, tdsAmount, currencyId: body.currencyId, exchangeRate: body.exchangeRate }, session);
     const precheck = await loadAndCheckInvoices();
     if (precheck.problem) {
       return NextResponse.json({ success: false, message: precheck.problem }, { status: 400 });
@@ -224,44 +202,13 @@ export async function POST(request: NextRequest) {
     // re-validates the invoices it writes, so two concurrent payments can't
     // both pass against the same outstanding balance: the second one
     // write-conflicts, is retried, sees the first and is refused.
-    const allocatedTotal = allocations.reduce((acc: number, a) => acc + (Number(a.amount) || 0), 0);
     let created: any = null;
     let transactional = false;
     try {
       const payment = await runFinancialTransaction(async (tx) => {
         transactional = !!tx;
-        const { invoices, problem, fx } = await loadAndCheckInvoices(tx?.session ?? null);
-        if (problem || !fx) throw new FinancialTransactionError(problem ?? "The invoices could not be checked.", 400);
-        const doc = { ...fields, currencyId: fx.currencyId, exchangeRate: fx.exchangeRate };
-        const payment = tx ? (await Payment.create([doc], { session: tx.session }))[0] : await Payment.create(doc);
-        created = payment;
-        await postCustomerPaymentJournal({
-          payment,
-          tenantId,
-          createdBy: session.user.id,
-          current: {
-            allocatedTotal,
-            unusedAmount,
-            bankCharges,
-            tdsAmount,
-            ...fx.snapshot,
-          },
-          invoiceNumbers: invoices.map((inv) => inv.number),
-          tx,
-        });
-        await payment.save(tx ? { session: tx.session } : {});
-        if (allocations.length) {
-          await applyAllocationsToInvoices({
-            tenantId,
-            paymentId: String(payment._id),
-            paymentNumber,
-            paymentDate: payment.paymentDate,
-            mode: payment.mode,
-            allocations,
-            tx,
-          });
-        }
-        return payment;
+        const check = await loadAndCheckInvoices(tx?.session ?? null);
+        return postReceipt({ tenantId, createdBy: session.user.id, fields, check, tx, onCreated: (payment) => { created = payment; } });
       });
       if (transactional) payment.$session(null); // the session ended with the transaction
       return NextResponse.json({ success: true, data: payment }, { status: 201 });

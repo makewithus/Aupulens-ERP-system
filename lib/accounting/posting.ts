@@ -885,8 +885,8 @@ export async function reversePostedJournals(
 }
 
 /** LED-03: delete a draft journal only (never posted/approved). Centralized inside lib/accounting/posting.ts. */
-export async function deleteDraftJournalEntry(tenantId: string, id: unknown, checkedExisting?: { status?: string; voucherStatus?: string; isReversed?: boolean } | null) {
-  const existing = checkedExisting ?? await JournalEntry.findOne({ _id: id, tenantId });
+export async function deleteDraftJournalEntry(tenantId: string, id: unknown, checkedExisting?: { status?: string; voucherStatus?: string; isReversed?: boolean } | null, session: mongoose.ClientSession | null = null) {
+  const existing = checkedExisting ?? await JournalEntry.findOne({ _id: id, tenantId }, null, { session });
   if (!existing) return null;
   if (
     existing.status === DOCUMENT_STATUS.POSTED ||
@@ -896,7 +896,7 @@ export async function deleteDraftJournalEntry(tenantId: string, id: unknown, che
   ) {
     throw new Error("Cannot delete posted or approved entries");
   }
-  return JournalEntry.findOneAndDelete({ _id: id, tenantId });
+  return JournalEntry.findOneAndDelete({ _id: id, tenantId }, ...(session ? [{ session }] : []));
 }
 
 /**

@@ -55,6 +55,8 @@ export const ACCOUNT_ROLES = {
   // §64.6: gateway-fee GST waits here until it appears in GSTR-2B; never filled from the class (falls back by rule).
   gst_input_pending_2b: { label: "Input GST pending GSTR-2B", accountClass: "tax_input", legacy: [{ name: /pending.*2b|2b.*pending/i, unique: true }], noClassFallback: true },
   customer_advance: { label: "Customer Advances", accountClass: "customer_advance", legacy: [{ code: "2150" }] },
+  // JRN-05: what a payment to a vendor leaves over after its open bills.
+  vendor_advance: { label: "Advances to Suppliers", accountClass: "advance_to_supplier", legacy: [] },
   bank_charges: { label: "Bank Charges", accountClass: "other_expense", legacy: [{ code: "5150" }] },
   inventory: {
     label: "Inventory", accountClass: "inventory",
@@ -116,6 +118,7 @@ export const PACK_ROLE_CODES: Partial<Record<AccountRoleId, string[]>> = {
   tds_receivable: ["113310"],
   tds_payable: ["211110"],
   customer_advance: ["213110", "213120", "213130"],
+  vendor_advance: ["113410"],
   bank_charges: ["619930"],
   inventory: ["114110", "114230", "114210"],
   grni: ["212320"],
