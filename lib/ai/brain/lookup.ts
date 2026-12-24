@@ -22,6 +22,8 @@ export interface EntitySpec {
   amountField?: string;
   /** The record carries currencyId and exchangeRate: totals, rankings and rows are in rupees, and a foreign row also gives its own amount. */
   foreignCurrency?: boolean;
+  /** Other output fields in the record's own currency, converted with `amountField`. */
+  foreignFields?: string[];
   /** Output keys whose time of day matters. Every other date field is a business date. */
   timestamps?: string[];
   /** Approved output fields: output key → document path. */
@@ -194,7 +196,7 @@ export function lookupTool(name: string, description: string, entities: Record<s
         const row: ReadRow = { id: String(d._id) };
         for (const [key, path] of Object.entries({ ...spec.fields, ...spec.links })) {
           const stored = plain(get(d, path), spec.timestamps?.includes(key));
-          const v = inRupees && path === spec.amountField && stored != null ? inr(d, stored) : stored;
+          const v = inRupees && (path === spec.amountField || spec.foreignFields?.includes(path)) && stored != null ? inr(d, stored) : stored;
           if (v !== undefined && v !== null && v !== "") row[key] = v;
         }
         const original = inRupees ? foreignAmount(d, get(d, spec.amountField!)) : undefined;
