@@ -231,13 +231,13 @@ function itemsTable(
       if (showTaxPct) {
         cells.push(
           td(
-            cols.has("taxAmountPct") ? `${money(line.taxAmount, decimals)} <span style="color:#9ca3af;">(${fmtNum(line.taxRate, 0)}%)</span>` : `${fmtNum(line.taxRate, 0)}%`,
+            cols.has("taxAmountPct") ? `${money(line.taxAmount, decimals, ctx.currencyId)} <span style="color:#9ca3af;">(${fmtNum(line.taxRate, 0)}%)</span>` : `${fmtNum(line.taxRate, 0)}%`,
             "right",
             NOWRAP,
           ),
         );
       }
-      cells.push(td(money(line.lineTotal, decimals), "right", `font-weight:700; ${NOWRAP}`));
+      cells.push(td(money(line.lineTotal, decimals, ctx.currencyId), "right", `font-weight:700; ${NOWRAP}`));
 
       return `<tr style="break-inside:avoid; page-break-inside:avoid;">${cells.join("")}</tr>`;
     })
@@ -297,24 +297,24 @@ function totalsCard(ctx: TemplateRenderContext, accent: string, opts: { retail?:
       <span style="${WRAP_SAFE}">${escapeHtml(label)}</span><span style="${NOWRAP}">${value}</span>
     </div>`;
 
-  let rows = row("Subtotal", money(totals.subtotal, decimals));
-  if (totals.totalDiscount) rows += row("Total Discount", `- ${money(totals.totalDiscount, decimals)}`);
-  rows += row("Taxable Amount", money(totals.taxableAmount, decimals), true);
+  let rows = row("Subtotal", money(totals.subtotal, decimals, ctx.currencyId));
+  if (totals.totalDiscount) rows += row("Total Discount", `- ${money(totals.totalDiscount, decimals, ctx.currencyId)}`);
+  rows += row("Taxable Amount", money(totals.taxableAmount, decimals, ctx.currencyId), true);
   for (const g of totals.gstBreakup) {
-    rows += g.label === "TDS" ? row("TDS", `- ${money(Math.abs(g.amount), decimals)}`) : row(g.label, money(g.amount, decimals));
+    rows += g.label === "TDS" ? row("TDS", `- ${money(Math.abs(g.amount), decimals, ctx.currencyId)}`) : row(g.label, money(g.amount, decimals, ctx.currencyId));
   }
   if (totals.additionalCharges && totals.additionalCharges.length > 0) {
     for (const c of totals.additionalCharges) {
       if (c.amount !== 0) {
         const sign = c.amount < 0 ? "- " : "+ ";
-        rows += row(c.name || "Adjustment", `${sign}${money(Math.abs(c.amount), decimals)}`);
+        rows += row(c.name || "Adjustment", `${sign}${money(Math.abs(c.amount), decimals, ctx.currencyId)}`);
       }
     }
   } else if (totals.additionalChargesTotal) {
     const sign = totals.additionalChargesTotal < 0 ? "- " : "+ ";
-    rows += row("Adjustment", `${sign}${money(Math.abs(totals.additionalChargesTotal), decimals)}`);
+    rows += row("Adjustment", `${sign}${money(Math.abs(totals.additionalChargesTotal), decimals, ctx.currencyId)}`);
   }
-  if (settings.showRoundOff && totals.roundOffAmount) rows += row("Round Off", money(totals.roundOffAmount, decimals));
+  if (settings.showRoundOff && totals.roundOffAmount) rows += row("Round Off", money(totals.roundOffAmount, decimals, ctx.currencyId));
 
   const { paid, payable } = amountPayable(ctx);
 
@@ -322,15 +322,15 @@ function totalsCard(ctx: TemplateRenderContext, accent: string, opts: { retail?:
     ? `
       <div style="display:flex; justify-content:space-between; gap:12px; border-top:2px solid ${accent}; margin-top:8px; padding-top:8px;">
         <span style="font-size:14px; font-weight:800;">Amount Payable</span>
-        <span style="font-size:18px; font-weight:900; color:${accent}; ${NOWRAP}">${money(payable, decimals)}</span>
+        <span style="font-size:18px; font-weight:900; color:${accent}; ${NOWRAP}">${money(payable, decimals, ctx.currencyId)}</span>
       </div>
-      ${paid ? row("Amount Paid", money(paid, decimals)) : ""}`
+      ${paid ? row("Amount Paid", money(paid, decimals, ctx.currencyId)) : ""}`
     : `
       <div style="display:flex; justify-content:space-between; gap:12px; border-top:2px solid ${accent}; margin-top:8px; padding-top:8px;">
         <span style="font-size:14px; font-weight:800;">Total</span>
-        <span style="font-size:18px; font-weight:900; color:${accent}; ${NOWRAP}">${money(totals.totalAmount, decimals)}</span>
+        <span style="font-size:18px; font-weight:900; color:${accent}; ${NOWRAP}">${money(totals.totalAmount, decimals, ctx.currencyId)}</span>
       </div>
-      ${paid ? `${row("Amount Paid", money(paid, decimals))}${row("Amount Payable", money(payable, decimals), true)}` : ""}`;
+      ${paid ? `${row("Amount Paid", money(paid, decimals, ctx.currencyId))}${row("Amount Payable", money(payable, decimals, ctx.currencyId), true)}` : ""}`;
 
   return `
     <div style="background:#f9fafb; border-radius:10px; padding:16px 18px; min-width:260px; max-width:100%; break-inside:avoid; page-break-inside:avoid;">
@@ -373,7 +373,7 @@ function paymentsBlock(ctx: TemplateRenderContext): string {
     .map(
       (p) => `
     <div style="display:flex; justify-content:space-between; gap:12px; font-size:10.5px; padding:2px 0; color:#4b5563;">
-      <span style="${WRAP_SAFE}">${dateStr(p.date)} &middot; ${escapeHtml(p.mode)}</span><span style="${NOWRAP}">${money(p.amount, settings.priceDecimals ?? 2)}</span>
+      <span style="${WRAP_SAFE}">${dateStr(p.date)} &middot; ${escapeHtml(p.mode)}</span><span style="${NOWRAP}">${money(p.amount, settings.priceDecimals ?? 2, ctx.currencyId)}</span>
     </div>`,
     )
     .join("");

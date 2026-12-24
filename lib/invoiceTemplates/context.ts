@@ -3,6 +3,7 @@ import { computeInvoiceTotals, computeHsnSummary, numberToWords, type InvoiceLin
 import { buildUpiUri, cleanText } from "./helpers";
 import type { TemplateRenderContext, TemplateSettings } from "./types";
 import { hasRegisteredEwayBill, hasRegisteredIrn } from "@/lib/einvoice/irn";
+import { normalizeCurrency } from "@/lib/accounting/fxRate";
 
 const DEFAULT_SETTINGS: TemplateSettings = {
   showImages: false,
@@ -64,6 +65,7 @@ export interface BuildContextInput {
 export async function buildTemplateContext(input: BuildContextInput): Promise<TemplateRenderContext> {
   const { invoice, settingsDoc, company, bank, signatureUrl, documentType = "invoice" } = input;
   const settings = mapSettings(settingsDoc);
+  const currencyId = normalizeCurrency(invoice.currencyId);
 
   const lineItems: InvoiceLineInput[] = (invoice.lineItems || []).map((li: any) => ({
     qty: li.qty,
@@ -89,7 +91,7 @@ export async function buildTemplateContext(input: BuildContextInput): Promise<Te
   });
 
   const hsnSummary = computeHsnSummary(totals.computedLines, totals.isInterState, totals.extraDiscountAmount);
-  const amountInWords = numberToWords(totals.totalAmount);
+  const amountInWords = numberToWords(totals.totalAmount, currencyId);
 
   const customerDoc = invoice.customerId || {};
   const customer = {
@@ -110,7 +112,8 @@ export async function buildTemplateContext(input: BuildContextInput): Promise<Te
   };
 
   let upiQrDataUrl: string | null = null;
-  const upiUri = bank?.upiId ? buildUpiUri(company.name, bank.upiId, totals.totalAmount, `Invoice ${invoice.number}`, invoice._id ? String(invoice._id) : undefined) : null;
+  // UPI collects rupees only: a QR for USD 100 would ask the customer for ₹100.
+  const upiUri = bank?.upiId && currencyId === "INR" ? buildUpiUri(company.name, bank.upiId, totals.totalAmount, `Invoice ${invoice.number}`, invoice._id ? String(invoice._id) : undefined) : null;
   if (upiUri) {
     try {
       upiQrDataUrl = await QRCode.toDataURL(upiUri, { margin: 1, width: 200 });
@@ -121,6 +124,7 @@ export async function buildTemplateContext(input: BuildContextInput): Promise<Te
 
   return {
     documentType,
+    currencyId,
     invoice: {
       number: cleanText(invoice.number),
       invoiceDate: invoice.invoiceDate,

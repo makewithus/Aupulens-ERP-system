@@ -1,4 +1,5 @@
 import { format } from "date-fns";
+import { numberToWords as amountInWords } from "@/lib/sales/invoiceMath";
 
 function numberToWords(num: number): string {
   const a = [
@@ -224,8 +225,10 @@ export function InvoiceTemplate({
                 .toFixed(3)}
             </div>
             <div className="font-semibold text-gray-800 text-[10.5px]">
-              Total amount (in words): INR {numberToWords(data.amountTotal)} Rupees
-              Only.
+              Total amount (in words):{" "}
+              {(data.currencyId || "INR") === "INR"
+                ? `INR ${numberToWords(data.amountTotal)} Rupees Only.`
+                : `${amountInWords(data.amountTotal || 0, data.currencyId)}.`}
             </div>
           </div>
           <div className="w-[40%] p-0">

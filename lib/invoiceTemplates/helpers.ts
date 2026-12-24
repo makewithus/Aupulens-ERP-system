@@ -61,8 +61,9 @@ export function fmtQty(n: number, force3Decimals = false): string {
 // A plain space between the currency symbol and the amount is a break
 // opportunity — in a narrow table column the browser will wrap "₹" onto its
 // own line, orphaned above the number. &nbsp; keeps them glued together.
-export function money(n: number, decimals = 2): string {
-  return `&#8377;&nbsp;${fmtNum(n, decimals)}`;
+// Foreign documents print their code ("USD 100.00"), as the sales screens do.
+export function money(n: number, decimals = 2, currencyId = "INR"): string {
+  return `${currencyId === "INR" ? "&#8377;" : escapeHtml(currencyId)}&nbsp;${fmtNum(n, decimals)}`;
 }
 
 export function dateStr(d: Date | string | undefined): string {

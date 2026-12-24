@@ -92,6 +92,8 @@ export interface TemplateSettings {
 
 export interface TemplateRenderContext {
   documentType: "invoice" | "purchase" | "quotation";
+  /** The document's own currency; missing means INR. */
+  currencyId?: string;
   invoice: {
     number: string;
     invoiceDate: Date | string;
