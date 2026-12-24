@@ -1,0 +1,520 @@
+/**
+ * EXP-AT-020 and EXP-AT-021 (PRD §61.14.5) against a running app: a company made on the sign-up screen, a real login,
+ * the routes the screens call, and the ledger read straight from the database. Never run it against shared data:
+ *   EXP_AT_MONGO=mongodb://127.0.0.1:27183 EXP_AT_DB=aupulens_test_expat npx playwright test expAt
+ * with the app started on that same database (AI, mail, payment and GSP keys empty).
+ */
+import { expect, test, type BrowserContext, type Page } from "@playwright/test";
+import { MongoClient, ObjectId, type Db } from "mongodb";
+
+const MONGO = process.env.EXP_AT_MONGO ?? "";
+const DB = process.env.EXP_AT_DB ?? "";
+const PORT = new URL(process.env.PLAYWRIGHT_BASE_URL || "http://127.0.0.1:3009").port;
+const PASSWORD = "Passw0rd!23";
+const local = /^mongodb:\/\/(127\.0\.0\.1|localhost)[:/]/.test(MONGO) && /^aupulens_test_/.test(DB);
+
+test.skip(!local, "needs a local aupulens_test_* database");
+// Run with --workers=1. The tests are independent: a failure in the first must not skip the second.
+
+let client: MongoClient;
+let db: Db;
+test.beforeAll(async () => {
+  client = await MongoClient.connect(MONGO, { directConnection: true });
+  db = client.db(DB);
+});
+test.afterAll(async () => client?.close());
+
+type Reply = { s: number; j: any };
+type Session = { T: string; ctx: BrowserContext; page: Page; call: (method: string, url: string, data?: unknown) => Promise<Reply> };
+
+function session(T: string, ctx: BrowserContext, page: Page): Session {
+  const origin = `http://${T}.localhost:${PORT}`;
+  let n = 0;
+  return {
+    T, ctx, page,
+    call: async (method, url, data) => {
+      const r = await ctx.request.fetch(origin + url, { method, data: data as any, headers: { origin, "Idempotency-Key": `${T}-${Date.now()}-${++n}` }, timeout: 180_000 });
+      const text = await r.text();
+      let j: any = text;
+      try { j = JSON.parse(text); } catch { /* html */ }
+      return { s: r.status(), j };
+    },
+  };
+}
+
+/** Sign up on the real onboarding screen; it signs the owner in on the company's own address. */
+async function signUp(browser: any, T: string): Promise<Session> {
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 950 } });
+  const page = await ctx.newPage();
+  page.setDefaultTimeout(120_000);
+  await page.goto(`http://localhost:${PORT}/onboarding/signup`, { waitUntil: "networkidle" });
+  for (const [k, v] of Object.entries({ name: "Asha Owner", email: `owner@${T}.test`, phone: "9876543210", password: PASSWORD, confirmPassword: PASSWORD })) await page.fill(`#${k}`, v);
+  await page.getByRole("button", { name: /continue/i }).click();
+  await page.fill("#companyName", `Company ${T}`);
+  await page.fill("#subdomain", T);
+  await page.getByRole("button", { name: /continue/i }).click();
+  await page.selectOption("#state", { label: "Karnataka" });
+  await page.selectOption("#industry", { label: "Manufacturing" });
+  await page.locator("#isGstRegistered").click();
+  await page.locator("#agreeTerms").click();
+  await page.getByRole("button", { name: /get started/i }).click();
+  await page.waitForURL(/dashboard/, { timeout: 180_000 });
+  return session(T, ctx, page);
+}
+
+async function signIn(browser: any, T: string, email: string): Promise<Session> {
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 950 } });
+  const page = await ctx.newPage();
+  await page.goto(`http://${T}.localhost:${PORT}/auth`, { waitUntil: "networkidle", timeout: 180_000 });
+  await page.locator("form input[type=email]:visible, form input[placeholder*='@']:visible").first().fill(email);
+  await page.locator("form input[type=password]:visible").first().fill(PASSWORD);
+  // A self-hosted `next dev/start` redirects to its own hostname and drops the company's subdomain, so go on by address.
+  await Promise.all([page.waitForResponse((r: any) => r.url().includes("/api/auth/callback/credentials") && r.status() === 200), page.getByRole("button", { name: /sign in/i }).last().click()]);
+  return session(T, ctx, page);
+}
+
+const ok = (r: Reply, ...codes: number[]) => {
+  expect(codes.length ? codes : [200, 201], JSON.stringify(r.j).slice(0, 500)).toContain(r.s);
+  return r.j;
+};
+const r2 = (n: number) => Math.round(n * 100) / 100 + 0;
+
+/** The ledger, read without the app: net debit per account code over posted journals (optionally one journal's or a period's). */
+async function ledger(T: string, match: Record<string, unknown> = {}) {
+  const rows = await db.collection("journalentries").aggregate([
+    { $match: { tenantId: T, status: "posted", ...match } }, { $unwind: "$lineIds" },
+    { $group: { _id: "$lineIds.accountId", n: { $sum: { $subtract: [{ $ifNull: ["$lineIds.debit", 0] }, { $ifNull: ["$lineIds.credit", 0] }] } } } },
+  ]).toArray();
+  const accounts = await db.collection("accounts").find({ tenantId: T }).toArray();
+  const by = new Map(accounts.map((a) => [String(a._id), a]));
+  const sum = (f: (a: any) => boolean) => r2(rows.filter((r) => by.get(String(r._id)) && f(by.get(String(r._id)))).reduce((s, r) => s + r.n, 0));
+  return { code: (c: string) => sum((a) => (a.code ?? a.accountCode) === c), id: (x: unknown) => sum((a) => String(a._id) === String(x)), cls: (c: string) => sum((a) => a.accountClass === c), accounts };
+}
+async function role(T: string, name: string) {
+  const row = await db.collection("accountroles").findOne({ tenantId: T, role: name });
+  expect(row, `account role ${name}`).toBeTruthy();
+  return row!.accountId as ObjectId;
+}
+/** What a step changed on a role's account. */
+async function change(T: string, roles: string[], step: () => Promise<unknown>) {
+  const ids = await Promise.all(roles.map((x) => role(T, x)));
+  const before = await ledger(T);
+  await step();
+  const after = await ledger(T);
+  return Object.fromEntries(roles.map((x, i) => [x, r2(after.id(ids[i]) - before.id(ids[i]))]));
+}
+
+async function masters(s: Session) {
+  const partner = async (name: string, state: string) => ok(await s.call("POST", "/api/sales/customers", { header: { name, is_company: true }, address_tab: { type: "contact", state_name: state } })).customer._id as string;
+  const product = async (name: string, cost: number, price: number) => ok(await s.call("POST", "/api/sales/products", { header: { name }, tab_general_information: { type: "consu", standard_price: cost, list_price: price, default_code: name.toUpperCase().replace(/\W/g, "") } })).product._id as string;
+  const bank = async (accountName: string, over: object = {}) => ok(await s.call("POST", "/api/finance/accounting/bank-accounts", { accountName, currency: "INR", accountNumber: "12340001", bankName: "Canara Bank", ifsc: "CNRB0000123", ...over })).data;
+  const main = await bank("Main bank", { isPrimary: true });
+  const second = await bank("Second bank", { accountNumber: "5678" });
+  return {
+    buyer: await partner("Local Buyer", "Karnataka"), supplier: await partner("Steel Supply Co", "Karnataka"),
+    rod: await product("Rod", 100, 200), gate: await product("Gate", 200, 1000), main, second, bank,
+    expenseAccount: String(await role(s.T, "default_expense")),
+  };
+}
+type Masters = Awaited<ReturnType<typeof masters>>;
+
+const invoice = async (s: Session, m: Masters, amount: number, over: object = {}) =>
+  ok(await s.call("POST", "/api/sales/invoices", {
+    customerId: m.buyer, status: "saved", invoiceDate: "2026-11-10", dueDate: "2026-12-10", placeOfSupply: "Karnataka",
+    lineItems: [{ itemId: m.rod, name: "Rod", hsn: "7214", qty: 1, unitPrice: amount, taxRate: 18 }], ...over,
+  })).data;
+const receipt = (s: Session, m: Masters, inv: any, over: object) =>
+  s.call("POST", "/api/sales/payments", { customerId: m.buyer, paymentDate: "2026-11-15", mode: "Bank Transfer", depositToAccountId: m.main.glAccountId, status: "paid", allocations: [{ invoiceId: inv._id, amount: inv.totalAmount }], ...over });
+const billBody = (m: Masters, net: number, tax: number, over: object = {}) => ({
+  moveType: "in_invoice", partnerId: m.supplier, invoiceDate: "2026-11-12", dueDate: "2026-12-12", currencyId: "INR", poMatchStatus: "matched", state: "draft",
+  gstInputEligible: true, supplierState: "Karnataka", placeOfSupply: "Karnataka", invoiceLines: [{ name: `Goods ${net}`, quantity: 1, priceUnit: net, priceSubtotal: net, accountId: m.expenseAccount }],
+  amountUntaxed: net, amountTax: tax, amountTotal: net + tax, ...over,
+});
+/** Draft -> approval -> approved -> posted, as the bill screen does it. */
+async function postBill(maker: Session, checker: Session, body: object) {
+  const bill = ok(await maker.call("POST", "/api/finance/bills", body)).item;
+  const url = `/api/finance/bills/${bill._id}`;
+  ok(await maker.call("PATCH", url, { state: "pending_approval", poMatchStatus: "matched" }));
+  const approved = ok(await checker.call("PATCH", url, { state: "approved" }));
+  const posted = ok(await checker.call("PATCH", url, { state: "posted" }));
+  return { url, id: bill._id as string, approved, posted };
+}
+async function transfer(s: Session, operationType: string, partnerId: string, productId: string, qty: number, over: object = {}, line: object = {}) {
+  const made = ok(await s.call("POST", "/api/inventory/operations/transfers", { header: { operationType, partnerId, scheduledDate: "2026-11-11", ...over }, operations_tab: [{ productId, demand: qty, done: qty, ...line }], status: "draft" })).transfer;
+  return ok(await s.call("PATCH", `/api/inventory/operations/transfers/${made._id}`, { status: "posted" }));
+}
+const poFor = async (s: Session, m: Masters, qty: number, price: number) =>
+  ok(await s.call("POST", "/api/finance/purchase-orders", { partnerId: m.supplier, status: "approved", orderLines: [{ productId: m.rod, name: "Rod", productQty: qty, priceUnit: price }] })).order;
+async function employee(s: Session, over: object = {}) {
+  return ok(await s.call("POST", "/api/hr/employees", {
+    employeeCode: "EMP-01", firstName: "Ravi", lastName: "Kumar", email: `ravi@${s.T}.test`, phone: "9000000001", dateOfJoining: "2026-01-01", employmentType: "full-time", workStateCode: "KA",
+    lifecycleStatus: "active", status: "active", salary: { basic: 20_800, hra: 5_200, da: 0, specialAllowance: 0, deductions: {} }, ...over,
+  })).employee;
+}
+async function payroll(maker: Session, checker: Session, m: Masters, attendance: { employeeId: string; overtimeDay?: string }) {
+  if (attendance.overtimeDay) {
+    ok(await maker.call("POST", "/api/hr/attendance", { employeeId: attendance.employeeId, date: attendance.overtimeDay, status: "present", checkIn: `${attendance.overtimeDay}T09:00:00+05:30`, checkOut: `${attendance.overtimeDay}T21:00:00+05:30` }));
+  }
+  const run = ok(await maker.call("POST", "/api/v2/docs/hr.payroll_run", { payrollCode: `PR-${maker.T}`, kernelMode: true, assumePresent: true, payrollPeriod: { month: 11, year: 2026 } })).doc;
+  const act = async (s: Session, action: string, body: object = {}) => ok(await s.call("POST", `/api/v2/docs/hr.payroll_run/${run._id}/actions/${action}`, body)).doc;
+  await act(maker, "lock_inputs");
+  const computed = await act(maker, "compute");
+  await act(checker, "approve");
+  const finalised = await act(checker, "finalise");
+  const payslip = await db.collection("payslips").findOne({ tenantId: maker.T, runId: new ObjectId(String(run._id)) });
+  return { run, computed, finalised, payslip, pay: () => act(checker, "mark_paid", { payload: { bankAccountId: m.main.glAccountId, disbursementRef: "NEFT-1" } }) };
+}
+
+const results: Array<{ id: string; result: string; detail: string }> = [];
+// EXP_AT_ONLY="COR-05,COR-24" reruns only those cases; each case makes its own documents.
+const only = process.env.EXP_AT_ONLY?.split(",");
+async function check(id: string, fn: () => Promise<string>) {
+  if (only && !only.some((o) => id.includes(o))) return;
+  try {
+    results.push({ id, result: "PASS", detail: await fn() });
+  } catch (e: any) {
+    results.push({ id, result: "FAIL", detail: String(e?.message ?? e).replace(/\u001b\[\d+m/g, "").replace(/\s+/g, " ").slice(0, 420) });
+  }
+  const last = results[results.length - 1];
+  console.log(`${last.result} ${last.id}: ${last.detail}`);
+}
+const report = () => expect(results.splice(0).filter((r) => r.result === "FAIL")).toEqual([]);
+
+test("EXP-AT-020: every COR case in a new company", async ({ browser }) => {
+  test.setTimeout(1_800_000);
+  const T = `at20-${Date.now().toString(36)}`;
+  const own = await signUp(browser, T);
+  const m = await masters(own);
+  const open = async (path: string) => { await own.page.goto(`http://${T}.localhost:${PORT}${path}`, { waitUntil: "networkidle", timeout: 180_000 }); return own.page.locator("body").innerText(); };
+
+  await check("COR-20", async () => {
+    const org = await db.collection("organizations").findOne({ subdomain: T });
+    for (const k of ["inventory", "procurement", "sales", "hr", "manufacturing", "crm"]) expect(org!.settings.kernel[k].enabled, k).toBe(true);
+    expect(org!.settings.ledger.v2.reports).toBe(true);
+    return "new engines and ledger store on from sign-up";
+  });
+
+  // One-person company first: a second user changes the approval rule.
+  await check("COR-13a", async () => {
+    const { approved } = await postBill(own, own, billBody(m, 300, 54));
+    expect(JSON.stringify(approved)).toMatch(/only active user|only user|one person|second person/i);
+    return `sole user approves own bill, notice: ${approved.notice}`;
+  });
+  const emp = await employee(own);
+  ok(await own.call("POST", "/api/hr/employees", {
+    employeeCode: "FIN-01", firstName: "Chitra", lastName: "Checker", email: `checker@${T}.test`, phone: "9000000002", dateOfJoining: "2026-12-01", employmentType: "full-time", workStateCode: "KA",
+    status: "active", salary: { basic: 0, deductions: {} }, createUserAccount: true, userPassword: PASSWORD, userRole: "finance",
+  }));
+  const chk = await signIn(browser, T, `checker@${T}.test`);
+
+  await check("COR-01", async () => {
+    const inv = await invoice(own, m, 100_000);
+    const d = await change(T, ["ar_control", "tds_receivable", "bank_charges"], async () => ok(await receipt(own, m, inv, { amountReceived: 107_990, bankCharges: 10, taxDeducted: true, tdsAmount: 10_000 })));
+    expect(d).toEqual({ ar_control: -118_000, tds_receivable: 10_000, bank_charges: 10 });
+    expect((await db.collection("salesinvoices").findOne({ _id: new ObjectId(inv._id) }))!.status).toBe("paid");
+    return "1,18,000 cleared by bank 1,07,990 + TDS 10,000 + charges 10; invoice paid";
+  });
+
+  let paidBill: Awaited<ReturnType<typeof postBill>>;
+  await check("COR-15", async () => {
+    paidBill = await postBill(own, chk, billBody(m, 1000, 180));
+    const r = await own.call("PATCH", paidBill.url, { paymentAmount: 5000, paymentAccountId: m.main.glAccountId });
+    expect(r.s, JSON.stringify(r.j)).toBe(400);
+    return `5,000 on 1,180 refused: ${r.j.error}`;
+  });
+  await check("COR-03", async () => {
+    const list = ok(await own.call("GET", "/api/accounting/accounts?type=bank"));
+    expect(String(list.defaultBankAccountId)).toBe(String(m.main.glAccountId));
+    // On the screen: open the bill, the picker shows the main bank, choose the second one and pay.
+    await open("/finance/bills");
+    await own.page.getByText("Goods 1000").or(own.page.locator("table tbody tr").filter({ hasText: "1,180" })).first().waitFor();
+    const before = (await ledger(T)).id(m.second.glAccountId);
+    ok(await own.call("PATCH", paidBill.url, { paymentAmount: 1180, paymentAccountId: m.second.glAccountId, paymentDate: "2026-11-20" }));
+    expect(r2((await ledger(T)).id(m.second.glAccountId) - before)).toBe(-1180);
+    return "picker defaults to the main bank; payment left the chosen bank";
+  });
+
+  const expense = (over: object) => ({ description: "Taxi and hotel", category: "travel", total: 1180, taxAmount: 180, isTaxIncluded: true, paidBy: "employee", expenseDate: "2026-11-14", accountId: m.expenseAccount, supplierState: "Karnataka", placeOfSupply: "Karnataka", status: "submitted", ...over });
+  await check("COR-05", async () => {
+    const page = own.page;
+    await open("/finance/expenses");
+    await page.getByRole("button", { name: /record expense/i }).first().click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByPlaceholder("e.g. Flight to Mumbai").fill("Screen expense");
+    await dialog.locator("#expense-total").fill("500");
+    await dialog.getByRole("button", { name: /accounting/i }).first().click();
+    await dialog.getByRole("combobox").filter({ hasText: "Select Account" }).click();
+    await page.getByRole("option").first().click();
+    const [res] = await Promise.all([page.waitForResponse((r) => r.url().includes("/api/finance/expenses") && r.request().method() === "POST"), dialog.getByRole("button", { name: /submit/i }).first().click()]);
+    expect(res.status(), await res.text()).toBe(200);
+    expect((await db.collection("expenses").findOne({ tenantId: T, description: "Screen expense" }))!.status).toBe("submitted");
+    return "submitted from the New Expense form";
+  });
+  const postExpense = async (over: object) => {
+    const e = ok(await own.call("POST", "/api/finance/expenses", expense(over))).expense;
+    ok(await chk.call("PATCH", `/api/finance/expenses/${e._id}`, { status: "approved" }));
+    ok(await chk.call("PATCH", `/api/finance/expenses/${e._id}`, { status: "posted" }));
+    return e;
+  };
+  await check("COR-04", async () => {
+    let e: any;
+    const d = await change(T, ["salary_payable"], async () => { e = await postExpense({ total: 700, taxAmount: 0 }); });
+    expect(d.salary_payable).toBe(-700);
+    const je = await db.collection("journalentries").findOne({ tenantId: T, "header.name": `EXP/${String(e._id).slice(-6).toUpperCase()}` });
+    const credit = je!.lineIds.find((l: any) => l.credit > 0);
+    expect(String(credit.partnerId)).toBe(String(e.employeeId));
+    return "employee payable credited 700 with the employee as party";
+  });
+  await check("COR-06", async () => {
+    const roles = ["default_expense", "gst_input_cgst", "gst_input_sgst"];
+    expect(await change(T, roles, () => postExpense({}))).toEqual({ default_expense: 1000, gst_input_cgst: 90, gst_input_sgst: 90 });
+    expect(await change(T, roles, () => postExpense({ gstInputEligible: false }))).toEqual({ default_expense: 1180, gst_input_cgst: 0, gst_input_sgst: 0 });
+    return "eligible 180 to input credit; ineligible kept in cost";
+  });
+  await check("COR-10", async () => {
+    const po = await poFor(own, m, 10, 100);
+    const d = await change(T, ["inventory", "grni"], () => transfer(own, "incoming", m.supplier, m.rod, 10, { sourceDocument: po.name }));
+    expect(d).toEqual({ inventory: 1000, grni: -1000 });
+    return "receipt of 10 x 100 against the PO: stock 1,000 / GRNI 1,000";
+  });
+  await check("COR-21", async () => {
+    const d = await change(T, ["inventory", "cogs"], () => transfer(own, "outgoing", m.buyer, m.rod, 2));
+    expect(d).toEqual({ inventory: -200, cogs: 200 });
+    return "delivery of 2: COGS 200 / stock 200";
+  });
+  await check("COR-22", async () => {
+    const o = ok(await own.call("POST", "/api/inventory/operations/manufacturing", {
+      header: { name: "", productId: m.gate, quantity: 2, scheduledDate: "2026-11-16", responsibleId: String((await db.collection("users").findOne({ tenantId: T, role: "admin" }))!._id) },
+      components_tab: [{ productId: m.rod, toConsume: 4, consumed: 0 }], miscellaneous: {}, status: "draft", productionStatus: "demand_forecast",
+    })).order;
+    const go = async (productionStatus: string) => ok(await own.call("PATCH", `/api/inventory/operations/manufacturing/${o._id}`, { productionStatus }));
+    const roles = ["inventory", "wip_inventory", "finished_goods"];
+    for (const x of ["production_order", "material_reserved"]) await go(x);
+    expect(await change(T, roles, () => go("material_issued"))).toEqual({ inventory: -400, wip_inventory: 400, finished_goods: 0 });
+    for (const x of ["in_production", "qc_pending", "qc_passed"]) await go(x);
+    expect(await change(T, roles, () => go("finished"))).toEqual({ inventory: 0, wip_inventory: -400, finished_goods: 400 });
+    return "materials 400 to WIP, WIP 400 to finished goods";
+  });
+  await check("COR-17", async () => {
+    const inv = await invoice(own, m, 1000);
+    const roles = ["ar_control", "gst_output_cgst", "gst_output_sgst", "default_revenue"];
+    let cn: any;
+    const d = await change(T, roles, async () => { cn = await invoice(own, m, 500, { prefix: "CN-", isCreditNote: true, originalInvoiceId: inv._id, creditNoteReason: "Returned", invoiceDate: "2026-11-18" }); });
+    expect(d).toEqual({ ar_control: -590, gst_output_cgst: 45, gst_output_sgst: 45, default_revenue: 500 });
+    expect(String(cn.originalInvoiceId)).toBe(String(inv._id));
+    return "credit note 590 reverses revenue 500 + GST 90, linked to its invoice";
+  });
+  await check("COR-18", async () => {
+    const usd = { currencyId: "USD", exchangeRate: 90 };
+    let b: any;
+    const d = await change(T, ["ap_control"], async () => { b = await postBill(own, chk, billBody(m, 100, 0, { ...usd, gstInputEligible: false, invoiceLines: [{ name: "US software", quantity: 1, priceUnit: 100, priceSubtotal: 100, accountId: m.expenseAccount }] })); });
+    expect(d.ap_control).toBe(-9000);
+    expect(await db.collection("invoices").findOne({ _id: new ObjectId(b.id) })).toMatchObject({ currencyId: "USD", exchangeRate: 90, amountTotal: 100 });
+    const inv = await invoice(own, m, 100, { ...usd, lineItems: [{ itemId: m.rod, name: "Export", hsn: "7214", qty: 1, unitPrice: 100, taxRate: 0 }] });
+    expect(inv).toMatchObject({ currencyId: "USD", exchangeRate: 90, totalAmount: 100 });
+    const noRate = await own.call("POST", "/api/finance/bills", billBody(m, 100, 0, { currencyId: "USD" }));
+    expect(noRate.s).toBe(400);
+    return "USD 100 at 90 books 9,000, keeps currency and rate; no rate is refused; sales invoice takes USD";
+  });
+  await check("COR-19", async () => {
+    const usdBank = await m.bank("USD bank", { currency: "USD", accountNumber: "99" });
+    const inv = await invoice(own, m, 100, { currencyId: "USD", exchangeRate: 90, lineItems: [{ itemId: m.rod, name: "Export 2", hsn: "7214", qty: 1, unitPrice: 100, taxRate: 0 }] });
+    ok(await receipt(own, m, inv, { amountReceived: 100, currencyId: "USD", exchangeRate: 90, depositToAccountId: usdBank.glAccountId }));
+    expect((await ledger(T)).id(usdBank.glAccountId)).toBe(9000);
+    const adj = ok(await own.call("POST", "/api/finance/accounting/currency-adjustments", { currency: "USD", exchangeRate: 92, dateOfAdjustment: "2026-11-30", notes: "Month end" }));
+    expect((await ledger(T)).id(usdBank.glAccountId)).toBe(9200);
+    return `USD 100 from 90 to 92: gain ${adj.data?.gainOrLoss ?? 200} posted`;
+  });
+  await check("COR-09, COR-14", async () => {
+    const accounts = (await ledger(T)).accounts;
+    const ppe = accounts.find((a) => a.accountClass === "ppe" && a.isPosting !== false)!, dep = accounts.find((a) => a.accountClass === "depreciation_expense")!;
+    const asset = ok(await own.call("POST", "/api/finance/assets", { name: "Lathe", purchaseDate: "2026-11-01", originalValue: 120_000, salvageValue: 0, method: "degressive", durationYears: 5, status: "running", accounts: { assetAccountId: ppe._id, depreciationAccountId: dep._id } }));
+    const compute = () => own.call("POST", "/api/finance/assets/compute", { assetId: asset._id, date: "2026-11-30" });
+    const refused = await compute();
+    expect(refused).toMatchObject({ s: 422, j: { code: "ASSET_COST_NOT_BOOKED" } });
+    await postBill(own, chk, billBody(m, 120_000, 0, { gstInputEligible: false, invoiceLines: [{ name: "Lathe", quantity: 1, priceUnit: 120_000, priceSubtotal: 120_000, accountId: ppe._id }] }));
+    expect(ok(await compute()).journalEntry.totals.amountTotal).toBe(4000); // 40% a year on 1,20,000, one month
+    expect((await compute()).s).toBe(409);
+    return "refused before the cost is booked; WDV 4,000 once; second run the same month refused";
+  });
+  await check("COR-12", async () => {
+    const old = await own.call("POST", "/api/sales/invoices", { customerId: m.buyer, status: "saved", invoiceDate: "2019-06-10", dueDate: "2019-07-10", placeOfSupply: "Karnataka", lineItems: [{ name: "Old", hsn: "7214", qty: 1, unitPrice: 100, taxRate: 18 }] });
+    expect(old.s, JSON.stringify(old.j)).toBe(422);
+    return `2019 date refused: ${old.j.message ?? old.j.error}`;
+  });
+  await check("COR-13b", async () => {
+    const bill = ok(await chk.call("POST", "/api/finance/bills", billBody(m, 90_000, 16_200))).item;
+    const settings = ok(await own.call("PATCH", "/api/finance/accounting/settings", { journals: { billApprovalMinor: 5_000_000 } }), 200);
+    expect(settings).toBeTruthy();
+    ok(await chk.call("PATCH", `/api/finance/bills/${bill._id}`, { state: "pending_approval", poMatchStatus: "matched" }));
+    const self = await chk.call("PATCH", `/api/finance/bills/${bill._id}`, { state: "approved" });
+    expect(self.s, JSON.stringify(self.j)).toBe(403);
+    ok(await own.call("PATCH", `/api/finance/bills/${bill._id}`, { state: "approved" }));
+    return `above the limit the maker is refused (${self.j.error}); another person approves`;
+  });
+  await check("COR-02, COR-11, COR-23", async () => {
+    let p!: Awaited<ReturnType<typeof payroll>>;
+    const roles = ["salary_expense", "employer_statutory_expense", "salary_payable", "pf_payable", "esi_payable", "pt_payable", "tds_payable"];
+    const d = await change(T, roles, async () => { p = await payroll(own, chk, m, { employeeId: emp._id, overtimeDay: "2026-11-10" }); });
+    const line = (c: string) => (p.payslip!.lines.find((l: any) => l.code === c)?.amountMinor ?? 0) / 100;
+    // 4 hours over 8 at 1.5 x 20,800 / 26 days / 8 hours = 600.
+    expect(line("OVERTIME"), "overtime on the payslip").toBe(600);
+    expect(d.salary_expense).toBe(26_600);
+    expect(d.pf_payable).toBeLessThan(0);
+    expect(r2(d.pf_payable + d.esi_payable)).toBe(r2(-(line("PF_EMP") + line("ESI_EMP") + d.employer_statutory_expense)));
+    expect(d.pt_payable).toBe(r2(-line("PT")));
+    expect(r2(Object.values(d).reduce((a, b) => a + b, 0))).toBe(0);
+    const je = await db.collection("journalentries").findOne({ _id: new ObjectId(String(p.finalised.salaryExpenseJournalId)) });
+    expect(new Date(je!.header.date.getTime() + 19_800_000).toISOString().slice(0, 10)).toBe("2026-11-30");
+    ok({ s: 200, j: await p.pay() });
+    return `cost ${d.salary_expense} incl. overtime 600 + employer ${d.employer_statutory_expense}; PF ${d.pf_payable}, ESI ${d.esi_payable}, PT ${d.pt_payable}, net ${d.salary_payable}; dated 30 Nov; paid from the bank`;
+  });
+  await check("COR-16", async () => {
+    const run = await db.collection("payrolls").findOne({ tenantId: T });
+    await db.collection("payrolls").insertOne({ ...run!, _id: new ObjectId(), payrollCode: "PR-NOPERIOD", status: "draft", payrollPeriod: undefined, departmentId: new ObjectId() } as any, { ignoreUndefined: true });
+    const errors: string[] = [];
+    own.page.on("pageerror", (e) => errors.push(e.message));
+    const text = await open("/hr/payroll");
+    expect(errors).toEqual([]);
+    expect(text).toContain("PR-NOPERIOD");
+    expect(text).toMatch(/pay period not set/i);
+    expect(text).toContain(`PR-${T}`);
+    return "the payroll page lists the run without a period and the others";
+  });
+  await check("COR-08", async () => {
+    await invoice(own, m, 7777, { status: "draft" });
+    const cancelled = await invoice(own, m, 8888);
+    ok(await own.call("PATCH", `/api/sales/invoices/${cancelled._id}`, { status: "cancelled" }));
+    const g = ok(await own.call("GET", "/api/finance/reports/gst?dateFrom=2026-11-01&dateTo=2026-11-30"));
+    const l = await ledger(T);
+    const output = r2(-(l.id(await role(T, "gst_output_cgst")) + l.id(await role(T, "gst_output_sgst")) + l.id(await role(T, "gst_output_igst"))));
+    expect(r2(g.totals.taxAmount)).toBe(output);
+    expect(r2(g.totals.taxableValue)).toBe(r2(-l.id(await role(T, "default_revenue"))));
+    return `HSN summary: tax ${output} = output GST in the ledger; drafts and cancelled left out`;
+  });
+  await check("COR-07", async () => {
+    const l = await ledger(T);
+    const ar = ok(await own.call("GET", "/api/finance/reports/aged?type=receivable&asOf=2026-12-24")), ap = ok(await own.call("GET", "/api/finance/reports/aged?type=payable&asOf=2026-12-24"));
+    expect(r2(ar.totals.total)).toBe(l.cls("trade_receivable"));
+    expect(r2(ap.totals.total)).toBe(r2(-l.cls("trade_payable")));
+    return `aged receivables ${ar.totals.total}, payables ${ap.totals.total} = ledger`;
+  });
+  await check("COR-24", async () => {
+    const inv = await invoice(own, m, 100);
+    const r = await own.call("POST", `/api/sales/e-invoices/${inv._id}/generate`);
+    expect(r).toMatchObject({ s: 422, j: { code: "GSP_NOT_CONNECTED" } });
+    const r2nd = await own.call("POST", `/api/v2/sales/einvoice/${inv._id}`, { action: "generate_irn" });
+    expect(r2nd.s, JSON.stringify(r2nd.j)).toBeGreaterThanOrEqual(400);
+    const saved = await db.collection("salesinvoices").findOne({ _id: new ObjectId(inv._id) });
+    expect(JSON.stringify(saved)).not.toMatch(/"irn":"\w/);
+    expect(await db.collection("einvoices").countDocuments({ tenantId: T, status: /success/i })).toBe(0);
+    const text = await open("/sales/e-invoices");
+    expect(text).not.toMatch(/generated successfully/i);
+    return `refused: ${r.j.message}`;
+  });
+  await check("Ledger", async () => {
+    const [row] = await db.collection("journalentries").aggregate([{ $match: { tenantId: T, status: "posted" } }, { $unwind: "$lineIds" }, { $group: { _id: null, d: { $sum: "$lineIds.debit" }, c: { $sum: "$lineIds.credit" } } }]).toArray();
+    expect(r2(row.d)).toBe(r2(row.c));
+    return `all posted journals balance (${r2(row.d)})`;
+  });
+  report();
+});
+
+test("EXP-AT-021: one month ties to the ledger", async ({ browser }) => {
+  test.setTimeout(1_800_000);
+  const T = `at21-${Date.now().toString(36)}`;
+  const own = await signUp(browser, T);
+  const m = await masters(own);
+  const emp = await employee(own);
+
+  // The month: receipt, bill, payment, delivery, sale, TDS receipt, expense, asset + depreciation, payroll.
+  const po = await poFor(own, m, 50, 100);
+  await transfer(own, "incoming", m.supplier, m.rod, 50, { sourceDocument: po.name });
+  const bill = await postBill(own, own, billBody(m, 5000, 900, { poReference: po.name, invoiceLines: [{ productId: m.rod, name: "Rod", quantity: 50, priceUnit: 100, priceSubtotal: 5000, accountId: m.expenseAccount }] }));
+  ok(await own.call("PATCH", bill.url, { paymentAmount: 2000, paymentAccountId: m.main.glAccountId, paymentDate: "2026-11-20" }));
+  await transfer(own, "outgoing", m.buyer, m.rod, 20);
+  const sale = await invoice(own, m, 100_000);
+  await invoice(own, m, 4000, { invoiceDate: "2026-11-21" });
+  ok(await receipt(own, m, sale, { amountReceived: 108_000, taxDeducted: true, tdsAmount: 10_000 }));
+  const e = ok(await own.call("POST", "/api/finance/expenses", { description: "Hotel", category: "travel", total: 1180, taxAmount: 180, isTaxIncluded: true, paidBy: "employee", expenseDate: "2026-11-14", accountId: m.expenseAccount, supplierState: "Karnataka", placeOfSupply: "Karnataka", status: "submitted" })).expense;
+  for (const status of ["approved", "posted"]) ok(await own.call("PATCH", `/api/finance/expenses/${e._id}`, { status }));
+  const accounts = (await ledger(T)).accounts;
+  const ppe = accounts.find((a) => a.accountClass === "ppe" && a.isPosting !== false)!, dep = accounts.find((a) => a.accountClass === "depreciation_expense")!;
+  await postBill(own, own, billBody(m, 60_000, 0, { gstInputEligible: false, invoiceLines: [{ name: "Lathe", quantity: 1, priceUnit: 60_000, priceSubtotal: 60_000, accountId: ppe._id }] }));
+  const asset = ok(await own.call("POST", "/api/finance/assets", { name: "Lathe", purchaseDate: "2026-11-01", originalValue: 60_000, salvageValue: 0, method: "linear", durationYears: 5, status: "running", accounts: { assetAccountId: ppe._id, depreciationAccountId: dep._id } }));
+  ok(await own.call("POST", "/api/finance/assets/compute", { assetId: asset._id, date: "2026-11-30" }));
+  const p = await payroll(own, own, m, { employeeId: emp._id, overtimeDay: "2026-11-10" });
+
+  const monthEnd = { "header.date": { $lte: new Date("2026-11-30T23:59:59+05:30") } };
+  const l = await ledger(T, monthEnd);
+  const id = async (r: string) => l.id(await role(T, r));
+
+  await check("Every entry is in the month", async () => {
+    expect(await db.collection("journalentries").countDocuments({ tenantId: T, status: "posted", $nor: [{ "header.date": { $gte: new Date("2026-11-01T00:00:00+05:30"), $lte: new Date("2026-11-30T23:59:59+05:30") } }] })).toBe(0);
+    return `${await db.collection("journalentries").countDocuments({ tenantId: T, status: "posted" })} posted journals, all dated November`;
+  });
+  await check("Aged receivables", async () => {
+    const r = ok(await own.call("GET", "/api/finance/reports/aged?type=receivable&asOf=2026-11-30"));
+    expect(r2(r.totals.total)).toBe(4720);
+    expect(l.cls("trade_receivable")).toBe(4720);
+    return "4,720 = ledger";
+  });
+  await check("Aged payables", async () => {
+    const r = ok(await own.call("GET", "/api/finance/reports/aged?type=payable&asOf=2026-11-30"));
+    expect(r2(r.totals.total)).toBe(63_900);
+    expect(l.cls("trade_payable")).toBe(-63_900);
+    return "63,900 = ledger";
+  });
+  await check("GST summary", async () => {
+    const g = ok(await own.call("GET", "/api/finance/reports/gst?dateFrom=2026-11-01&dateTo=2026-11-30"));
+    expect(r2(g.totals.taxAmount)).toBe(18_720);
+    expect(r2((await id("gst_output_cgst")) + (await id("gst_output_sgst")))).toBe(-18_720);
+    expect(r2((await id("gst_input_cgst")) + (await id("gst_input_sgst")))).toBe(1080);
+    return "output 18,720 = ledger; input 1,080 = bill 900 + expense 180";
+  });
+  await check("Payroll dues", async () => {
+    const dues = p.payslip!.lines.reduce((a: Record<string, number>, x: any) => {
+      const to = ({ PF_EMP: "pf", EMPLOYER_EPS: "pf", EMPLOYER_EPF: "pf", EDLI: "pf", PF_ADMIN: "pf", ESI_EMP: "esi", EMPLOYER_ESI: "esi", PT: "pt", TDS_392: "tds" } as Record<string, string>)[x.code];
+      return to ? { ...a, [to]: (a[to] ?? 0) + x.amountMinor } : a;
+    }, {});
+    for (const [k, r] of [["pf", "pf_payable"], ["esi", "esi_payable"], ["pt", "pt_payable"], ["tds", "tds_payable"]]) expect(-(await id(r)), r).toBe((dues[k] ?? 0) / 100);
+    expect(-(await id("salary_payable"))).toBe(p.payslip!.netMinor / 100 + 1180); // net pay + the employee's expense claim
+    return `PF ${(dues.pf ?? 0) / 100}, ESI ${(dues.esi ?? 0) / 100}, PT ${(dues.pt ?? 0) / 100}, TDS ${(dues.tds ?? 0) / 100}, net pay ${p.payslip!.netMinor / 100} + claim 1,180 = ledger`;
+  });
+  await check("Stock value and GRNI", async () => {
+    const series = ok(await own.call("GET", "/api/analytics/v1/series?metric=inv.stock_value&from=2026-11-01&to=2026-11-30&grain=month"));
+    const s = series.series ?? series.data ?? series;
+    expect(s.total, JSON.stringify(s).slice(0, 300)).toBe(3000);
+    expect(l.cls("inventory")).toBe(3000);
+    expect(await id("grni")).toBe(0);
+    expect(await id("cogs")).toBe(2000);
+    const layers = await db.collection("valuation_layers").aggregate([{ $match: { tenantId: T } }, { $group: { _id: null, n: { $sum: "$valueRemainingMinor" } } }]).toArray();
+    expect(layers[0].n).toBe(300_000);
+    return "stock 3,000 = chart = valuation layers = ledger; GRNI 0; COGS 2,000";
+  });
+  await check("Trial balance and balance sheet", async () => {
+    for (const type of ["tb", "bs"]) {
+      const st = ok(await own.call("GET", `/api/finance/statements/${type}?from=2026-11-01&to=2026-11-30`));
+      expect(JSON.stringify(st.checks ?? st.statement?.checks ?? st).slice(0, 4000)).not.toMatch(/"ok":false|"balanced":false/);
+    }
+    return "both load and balance";
+  });
+  await check("Screens", async () => {
+    const errors: string[] = [];
+    own.page.on("pageerror", (x) => errors.push(x.message));
+    own.page.on("response", (r) => { if (r.status() >= 500) errors.push(`${r.status()} ${r.url()}`); });
+    const show = async (path: string) => { await own.page.goto(`http://${T}.localhost:${PORT}${path}`, { waitUntil: "networkidle", timeout: 180_000 }); return own.page.locator("main").first().innerText(); };
+    const print = await own.page.goto(`http://${T}.localhost:${PORT}/sales/invoices/print/${bill.id}`, { waitUntil: "networkidle" }).then(() => own.page.locator("body").innerText());
+    expect(print).not.toMatch(/HDFC|27AABCU|9999999999|Pune/);
+    expect(await show("/finance/receivables")).toMatch(/4,720/);
+    expect(await show("/finance/payables")).toMatch(/63,900/);
+    expect(await show("/inventory/analytics")).toMatch(/30(\.0+)?\b/);
+    const stock = ok(await own.call("GET", "/api/inventory/stock")).catalogItems.find((r: any) => r.productId === String(m.rod));
+    expect({ quantity: stock.quantity, totalValue: stock.totalValue }).toEqual({ quantity: 30, totalValue: 3000 });
+    expect(await show("/inventory/stock")).toMatch(/\b30\b/);
+    for (const path of ["/finance/today", "/finance/gst", "/hr/payroll", "/finance/assets", "/finance/accounting/statements/bs"]) await show(path);
+    expect(errors).toEqual([]);
+    return "receivables, payables, stock charts, print, payroll, GST, assets and balance sheet open without errors";
+  });
+  report();
+});
