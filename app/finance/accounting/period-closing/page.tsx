@@ -56,6 +56,7 @@ import {
   type PeriodClosingStatus,
 } from "@/lib/constants/statuses";
 import { StatCard } from "@/components/admin/StatCard";
+import { ClosePlan } from "@/components/finance/ClosePlan";
 import { CloseCockpitPanel } from "@/components/finance/CloseCockpitPanel";
 
 const STEP_ICONS: Record<string, any> = {
@@ -302,16 +303,18 @@ export default function PeriodClosingPage() {
       profilePath="/finance/profile"
     >
       <div className="space-y-6">
+        <ClosePlan onChanged={load} />
         {/* Header Toolbar */}
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-6">
           <div className="space-y-1">
-            <h1 className="font-sans text-3xl sm:text-4xl font-normal leading-tight tracking-[-0.04em] text-foreground">
-              Period Closing
-            </h1>
+            <h2 className="font-sans text-2xl font-normal leading-tight tracking-[-0.04em] text-foreground">
+              Periods
+            </h2>
           </div>
           <Button
             onClick={() => setIsCreateOpen(true)}
-            className="none-xl h-12 px-6 text-primary bg-tertiary border-secondary border-1 transition-all hover:bg-muted font-mono text-[13px] uppercase tracking-wider rounded-none cursor-pointer"
+            variant="outline"
+            className="font-mono text-xs rounded-none cursor-pointer"
           >
             <Plus className="h-4 w-4 mr-2" /> New Period
           </Button>

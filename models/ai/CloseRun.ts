@@ -46,6 +46,8 @@ export interface ICloseRun extends Document {
   isYearEnd: boolean;
   status: CloseRunState;
   tasks: ICloseTask[];
+  /** SCR-04: what a person asked for on the Close page; absent on runs the scheduler opened. */
+  goal?: { text: string; askedBy?: string; askedAt: Date };
   blockers: Array<{ code: string; label: string; ref?: string; domain?: string }>;
   closePack?: {
     trialBalanceTotalMinor?: number;
@@ -100,6 +102,7 @@ const CloseRunSchema = new Schema<ICloseRun>(
     isYearEnd: { type: Boolean, default: false },
     status: { type: String, enum: CLOSE_RUN_STATES, default: "open" },
     tasks: { type: [CloseTaskSchema], default: [] },
+    goal: { type: new Schema({ text: String, askedBy: String, askedAt: Date }, { _id: false }) },
     blockers: {
       type: [{ _id: false, code: String, label: String, ref: String, domain: String }],
       default: [],

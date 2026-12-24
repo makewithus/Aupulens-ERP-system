@@ -17,6 +17,8 @@ import {
   TrendingUp,
 } from "lucide-react";
 import { toast } from "sonner";
+import { getAgent } from "@/lib/agents/registry";
+import { withoutCodes } from "@/lib/finance/homeDecisions";
 import { humanizeCloseDetail, humanizeCloseTitle, humanizeSnakeLabel } from "@/lib/finance/formatCloseText";
 
 interface DomainBlocker {
@@ -88,6 +90,7 @@ interface CockpitResponse {
 export function CloseCockpitPanel({ onPeriodChanged }: { onPeriodChanged?: () => void }) {
   const [data, setData] = useState<CockpitResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [overrideReason, setOverrideReason] = useState("");
   const [decisionNote, setDecisionNote] = useState("");
@@ -101,11 +104,11 @@ export function CloseCockpitPanel({ onPeriodChanged }: { onPeriodChanged?: () =>
       const res = await fetch(`/api/finance/close/cockpit?refresh=${refresh ? "1" : "0"}`, {
         cache: "no-store",
       });
-      if (!res.ok) return;
-      const json = (await res.json()) as CockpitResponse;
-      setData(json);
+      if (!res.ok) throw new Error(`Request failed (${res.status}).`);
+      setData((await res.json()) as CockpitResponse);
+      setLoadFailed(false);
     } catch {
-      // Non-fatal fallback; table above remains usable
+      setLoadFailed(true);
     } finally {
       setLoading(false);
     }
@@ -212,7 +215,7 @@ export function CloseCockpitPanel({ onPeriodChanged }: { onPeriodChanged?: () =>
         <CardHeader className="border-b border-border/30 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 py-4 px-6">
           <div>
             <p className="text-[11px] font-mono uppercase tracking-[0.14em] text-muted-foreground">
-              AI-13 / UI-06 Close Cockpit
+              Readiness
             </p>
             <CardTitle className="text-lg font-bold tracking-tight flex items-center gap-2 mt-0.5">
               <ShieldCheck className="h-5 w-5 text-primary" />
@@ -251,6 +254,7 @@ export function CloseCockpitPanel({ onPeriodChanged }: { onPeriodChanged?: () =>
         </CardHeader>
 
         <CardContent className="p-6 space-y-6">
+          {loadFailed ? <p role="alert" className="border border-(--negative)/40 bg-(--negative)/10 px-3.5 py-2.5 text-sm text-(--negative-text)">Readiness could not be loaded. Run the scan again.</p> : null}
           {/* Readiness summary strip */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
             <div className="border border-border/40 p-4">
@@ -270,7 +274,7 @@ export function CloseCockpitPanel({ onPeriodChanged }: { onPeriodChanged?: () =>
                 Hard Blockers
               </p>
               <p className="text-2xl font-bold font-mono mt-1 text-red-500">
-                {readiness?.hardBlockers ?? 0}
+                {readiness?.hardBlockers ?? "--"}
               </p>
               <p className="text-xs text-muted-foreground mt-1">Must clear before lock</p>
             </div>
@@ -279,7 +283,7 @@ export function CloseCockpitPanel({ onPeriodChanged }: { onPeriodChanged?: () =>
                 Material / Minor Flags
               </p>
               <p className="text-2xl font-bold font-mono mt-1">
-                {readiness?.materialExceptions ?? 0} / {readiness?.minorExceptions ?? 0}
+                {readiness?.materialExceptions ?? "--"} / {readiness?.minorExceptions ?? "--"}
               </p>
               <p className="text-xs text-muted-foreground mt-1">Close exceptions tracked</p>
             </div>
@@ -287,9 +291,9 @@ export function CloseCockpitPanel({ onPeriodChanged }: { onPeriodChanged?: () =>
               <p className="text-[11px] font-mono uppercase tracking-wider text-muted-foreground">
                 Domains Evaluated
               </p>
-              <p className="text-2xl font-bold font-mono mt-1">{domains.length}</p>
+              <p className="text-2xl font-bold font-mono mt-1">{data ? domains.length : "--"}</p>
               <p className="text-xs text-muted-foreground mt-1">
-                {readiness?.domainsNotChecked ?? 0} not applicable/checked
+                {readiness?.domainsNotChecked ?? "--"} not applicable/checked
               </p>
             </div>
           </div>
@@ -300,7 +304,7 @@ export function CloseCockpitPanel({ onPeriodChanged }: { onPeriodChanged?: () =>
               <div className="flex items-center gap-2">
                 <Lock className="h-4 w-4 text-primary" />
                 <span className="font-semibold text-sm">
-                  Maker-Checker Two-Person Period Lock (EXP-AT-011)
+                  Two-person period lock
                 </span>
               </div>
               {data?.pendingLockRequest ? (
@@ -323,7 +327,7 @@ export function CloseCockpitPanel({ onPeriodChanged }: { onPeriodChanged?: () =>
                 <p className="text-xs text-muted-foreground">
                   Requested by user{" "}
                   <span className="font-mono text-foreground">{data.pendingLockRequest.requestedBy}</span>.
-                  A different Finance controller or Admin must sign off before postings lock (SoD violation enforced on same-person approval).
+                  A different Finance controller or Admin must sign off before postings lock (the person who asked cannot approve).
                 </p>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                   <div>
@@ -349,7 +353,7 @@ export function CloseCockpitPanel({ onPeriodChanged }: { onPeriodChanged?: () =>
                         name="overrideReason"
                         value={overrideReason}
                         onChange={(e) => setOverrideReason(e.target.value)}
-                        placeholder="Requires finance.close.override permission"
+                        placeholder="Only an admin can override"
                         className="rounded-none mt-1"
                       />
                     </div>
@@ -440,8 +444,8 @@ export function CloseCockpitPanel({ onPeriodChanged }: { onPeriodChanged?: () =>
                       <AlertTriangle className="h-4 w-4 text-amber-500 shrink-0 mt-0.5" />
                       <div className="min-w-0">
                         <span className="font-mono uppercase text-muted-foreground mr-2">[{b.domain}]</span>
-                        <span className="font-semibold">{humanizeCloseTitle(b.title)}:</span>{" "}
-                        <span className="text-muted-foreground">{humanizeCloseDetail(b.detail)}</span>
+                        <span className="font-semibold">{withoutCodes(humanizeCloseTitle(b.title), true)}:</span>{" "}
+                        <span className="text-muted-foreground">{withoutCodes(humanizeCloseDetail(b.detail), true)}</span>
                       </div>
                     </div>
                     <Badge variant="outline" className="rounded-none font-mono text-[10px] shrink-0">
@@ -475,7 +479,9 @@ export function CloseCockpitPanel({ onPeriodChanged }: { onPeriodChanged?: () =>
                   </Button>
                 )}
               </div>
-              {varianceRows.length === 0 ? (
+              {!data ? (
+                <div className="border border-border/40 p-4 text-xs text-muted-foreground">Not checked.</div>
+              ) : varianceRows.length === 0 ? (
                 <div className="border border-border/40 p-4 text-xs text-muted-foreground flex items-center gap-2">
                   <CheckCircle2 className="h-4 w-4 text-emerald-500" />
                   No material account variances (&gt;= ₹1.00) detected for this period.
@@ -521,21 +527,23 @@ export function CloseCockpitPanel({ onPeriodChanged }: { onPeriodChanged?: () =>
                   </Link>
                 </div>
               </div>
-              {openItems.length === 0 ? (
+              {!data ? (
+                <div className="border border-border/40 p-4 text-xs text-muted-foreground">Not checked.</div>
+              ) : openItems.length === 0 ? (
                 <div className="border border-border/40 p-4 text-xs text-muted-foreground">
-                  No open close-manager or fixed-assets items in Inbox.
+                  No open close or fixed asset items in the Inbox.
                 </div>
               ) : (
                 <div className="border border-border/40 divide-y divide-border/30">
                   {(showAllOpenItems ? openItems : openItems.slice(0, 5)).map((item) => (
                     <div key={item._id} className="p-3 text-xs space-y-1">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="font-semibold text-foreground">{humanizeCloseTitle(item.what)}</span>
+                        <span className="font-semibold text-foreground">{withoutCodes(humanizeCloseTitle(item.what), true)}</span>
                         <Badge variant="outline" className="rounded-none font-mono text-[10px]">
-                          {item.workflowId}
+                          {getAgent(item.workflowId ?? "")?.label ?? "Close"}
                         </Badge>
                       </div>
-                      <p className="text-muted-foreground">{humanizeCloseDetail(item.why)}</p>
+                      <p className="text-muted-foreground">{withoutCodes(humanizeCloseDetail(item.why), true)}</p>
                     </div>
                   ))}
                 </div>
