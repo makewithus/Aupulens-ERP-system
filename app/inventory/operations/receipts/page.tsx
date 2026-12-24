@@ -43,6 +43,7 @@ import {
 import { ModularModal } from "@/components/dashboard/ModularModal";
 import { DateRangeFilter } from "@/components/shared/DateRangeFilter";
 import { StockTransferPopup } from "@/app/inventory/operations/popups/StockTransferPopup";
+import { loadVendors } from "@/lib/purchase/buyClient";
 import { CustomerPopupContent } from "@/app/sales/customers/popup/CustomerPopup";
 import { toast } from "sonner";
 import { StatCard } from "@/components/admin/StatCard";
@@ -133,7 +134,7 @@ function ReceiptsPageInner() {
   });
 
   // Resources
-  const [partners, setPartners] = useState([]);
+  const [partners, setPartners] = useState<any[]>([]);
   const [products, setProducts] = useState([]);
   const [users, setUsers] = useState([]);
 
@@ -174,19 +175,15 @@ function ReceiptsPageInner() {
   }, [status]);
 
   const fetchResources = async () => {
+    loadVendors().then(setPartners, (e) => toast.error(e.message));
     try {
-      const [pRes, cRes, uRes] = await Promise.all([
+      const [pRes, uRes] = await Promise.all([
         cachedFetch("/api/sales/products?limit=100"),
-        cachedFetch("/api/admin/vendors"),
         cachedFetch("/api/users"),
       ]);
       if (pRes.ok) {
         const d = await pRes.json();
         setProducts(d.items || []);
-      }
-      if (cRes.ok) {
-        const d = await cRes.json();
-        setPartners((d.vendors || []).map((v: any) => ({ _id: v._id, header: { name: v.name } })));
       }
       if (uRes.ok) {
         const d = await uRes.json();
@@ -396,8 +393,8 @@ function ReceiptsPageInner() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name: header.name.trim(), category: "stock", contactEmail: contact?.email, phone: contact?.phone || contact?.mobile, state: address?.state_name }),
       });
-      if (!res.ok) throw new Error("Only an admin can add a vendor");
-      const created = await res.json();
+      const created = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(res.status === 403 ? "Only an admin can add a vendor" : created.error || "Failed to create vendor");
       toast.success("Vendor created");
       setIsPartnerModalOpen(false);
       fetchResources();

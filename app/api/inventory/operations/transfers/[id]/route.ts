@@ -1,3 +1,8 @@
+import { rejectForeignRecords } from "@/lib/tenant/foreignCustomer";
+import Customer from "@/models/sales/Customer";
+import Vendor from "@/models/admin/Vendor";
+import Party from "@/models/shared/Party";
+import { loadDocParties } from "@/lib/accounting/journalParties";
 import { NextRequest, NextResponse } from "next/server";
 import { requireTenantId } from "@/lib/auth/requireTenantId";
 import { auth } from "@/auth";
@@ -133,7 +138,6 @@ export async function GET(
 
     await connectDB();
     const transfer = await StockTransfer.findOne({ _id: id, tenantId })
-      .populate("header.partnerId", "name")
       .populate(
         "operations_tab.productId",
         "header.name tab_general_information.default_code tab_general_information.standard_price",
@@ -148,6 +152,7 @@ export async function GET(
       }
       return NextResponse.json({ error: "Not found" }, { status: 404 });
     }
+    if ((transfer as any).header) await loadDocParties([(transfer as any).header], tenantId);
     return NextResponse.json({ transfer });
   } catch (error) {
     return NextResponse.json({ error: "Server Error" }, { status: 500 });
@@ -174,6 +179,8 @@ export async function PATCH(
     delete body.createdBy; // set once by the server
 
     await connectDB();
+    const foreignPartner = await rejectForeignRecords([Customer, Vendor, Party].map((model) => [model, [body.header?.partnerId]]), sessionTenantId);
+    if (foreignPartner) return foreignPartner;
 
     // IM5 translation when `kernel.inventory.enabled` is true for docs created as `inventory.transfer`.
     if (await isKernelModuleEnabled(sessionTenantId, "inventory")) {

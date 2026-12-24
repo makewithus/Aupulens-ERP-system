@@ -3,6 +3,8 @@
 import React, { useEffect, useState } from "react";
 import { Building, Calendar, Package, Trash2, Plus } from "lucide-react";
 import { Label } from "@/components/ui/label";
+import { toast } from "sonner";
+import { loadVendors } from "@/lib/purchase/buyClient";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -32,18 +34,11 @@ export default function PurchaseOrderPopupContent({
 
   useEffect(() => {
     let active = true;
+    loadVendors().then((items) => active && setVendors(items), (e) => toast.error(e.message));
     (async () => {
       try {
-        const [vendorRes, productRes] = await Promise.all([
-          fetch("/api/sales/customers"),
-          fetch("/api/sales/products"),
-        ]);
-        const [vendorData, productData] = await Promise.all([
-          vendorRes.json(),
-          productRes.json(),
-        ]);
+        const productData = await (await fetch("/api/sales/products")).json();
         if (!active) return;
-        setVendors(vendorData.items || []);
         setProducts(productData.items || []);
       } catch (e) {
         console.error("Fetch purchase order popup resources error:", e);
@@ -53,6 +48,8 @@ export default function PurchaseOrderPopupContent({
       active = false;
     };
   }, []);
+
+  const currentVendor = formData.partnerId; // an older order may name a contact that is no longer in the vendor list
 
   const updateField = (field: string, value: any) => {
     if (isViewOnly) return;
@@ -137,7 +134,7 @@ export default function PurchaseOrderPopupContent({
             <div className="flex items-center gap-2">
               <Building className="h-4 w-4 text-muted-foreground" />
               <SelectSearchAdd
-                items={vendors}
+                items={vendors.some((v) => v._id === currentVendor?._id) || !currentVendor?.header ? vendors : [currentVendor, ...vendors]}
                 value={formData.partnerId}
                 onValueChange={(v) => updateField("partnerId", v)}
                 placeholder="Select Vendor"

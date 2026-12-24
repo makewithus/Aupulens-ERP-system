@@ -5,6 +5,9 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireTenantId } from "@/lib/auth/requireTenantId";
 import { auth } from "@/auth";
 import dbConnect from "@/lib/db";
+import Vendor from "@/models/admin/Vendor";
+import Party from "@/models/shared/Party";
+import { loadDocParties } from "@/lib/accounting/journalParties";
 import Invoice from "@/models/finance/Invoice";
 import Product from "@/models/inventory/Product";
 import JournalEntry from "@/models/finance/JournalEntry";
@@ -132,15 +135,13 @@ export async function GET(
     const { id } = await params;
     await dbConnect();
 
-    const item = await Invoice.findOne({ _id: id, tenantId }).populate(
-          "partnerId",
-          "header.name contact_details.email",
-        ).lean();
+    const item = await Invoice.findOne({ _id: id, tenantId }).lean();
 
     if (!item) {
       return NextResponse.json({ error: "Bill not found" }, { status: 404 });
     }
 
+    await loadDocParties([item], tenantId);
     return NextResponse.json(item);
   } catch (error: any) {
     return NextResponse.json({ error: error.message }, { status: 500 });
@@ -166,7 +167,7 @@ export async function PATCH(
     await dbConnect();
     const foreignPartner = await rejectForeignCustomer(body.partnerId, tenantId);
     if (foreignPartner) return foreignPartner;
-    const foreignRef = await rejectForeignRecords([[Account, (body.invoiceLines ?? []).map((l: any) => l.accountId)]], tenantId);
+    const foreignRef = await rejectForeignRecords([[Account, (body.invoiceLines ?? []).map((l: any) => l.accountId)], [Vendor, [body.partnerId]], [Party, [body.partnerId]]], tenantId);
     if (foreignRef) return foreignRef;
 
     // Get current bill to check status change
@@ -533,10 +534,8 @@ export async function PATCH(
       }
     }
 
-    const finalBill = await Invoice.findOne({ _id: id, tenantId }).populate(
-      "partnerId",
-      "header.name contact_details.email",
-    );
+    const finalBill = await Invoice.findOne({ _id: id, tenantId }).lean();
+    if (finalBill) await loadDocParties([finalBill], tenantId);
 
     return NextResponse.json({ success: true, item: finalBill || bill, ...(soleUser ? { notice: SOLE_USER_NOTICE } : {}) });
   } catch (error: any) {

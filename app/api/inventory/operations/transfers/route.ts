@@ -1,3 +1,7 @@
+import { loadDocParties } from "@/lib/accounting/journalParties";
+import { rejectForeignRecords } from "@/lib/tenant/foreignCustomer";
+import Vendor from "@/models/admin/Vendor";
+import Party from "@/models/shared/Party";
 import { NextRequest, NextResponse } from "next/server";
 import mongoose from "mongoose";
 import { requireTenantId } from "@/lib/auth/requireTenantId";
@@ -69,8 +73,11 @@ export async function GET(req: NextRequest) {
       if (Object.keys(query["header.scheduledDate"]).length === 0) delete query["header.scheduledDate"];
     }
 
+    const named = async (rows: any[]) => {
+      await loadDocParties(rows.map((t) => t.header).filter(Boolean), tenantId);
+      return rows;
+    };
     const baseQuery = StockTransfer.find(query)
-      .populate("header.partnerId", "header.name contact_details.email")
       .populate(
         "operations_tab.productId",
         "header.name tab_general_information.default_code",
@@ -85,7 +92,7 @@ export async function GET(req: NextRequest) {
     // #19: kernel transfers are listed with the old ones, so nothing disappears when a company is switched over.
     const kernelOn = await isKernelModuleEnabled(tenantId, "inventory");
     if (!pageParam) {
-      const transfers: any[] = await baseQuery.lean();
+      const transfers: any[] = await named(await baseQuery.lean());
       if (kernelOn) transfers.push(...(await listKernelTransfers(tenantId, searchParams)).transfers);
       if (kernelOn) transfers.sort(newestFirst);
       return NextResponse.json({ transfers, total: transfers.length, page: 1, totalPages: 1 });
@@ -102,7 +109,7 @@ export async function GET(req: NextRequest) {
         listKernelTransfers(tenantId, searchParams, skip + limit),
       ]);
       const total = legacyTotal + kernel.total;
-      const transfers = [...(legacy as any[]), ...kernel.transfers].sort(newestFirst).slice(skip, skip + limit);
+      const transfers = [...(await named(legacy as any[])), ...kernel.transfers].sort(newestFirst).slice(skip, skip + limit);
       return NextResponse.json({ transfers, total, page, totalPages: Math.max(1, Math.ceil(total / limit)) });
     }
 
@@ -111,6 +118,7 @@ export async function GET(req: NextRequest) {
       baseQuery.skip(skip).limit(limit).lean(),
     ]);
 
+    await named(transfers);
     return NextResponse.json({ transfers, total, page, totalPages: Math.max(1, Math.ceil(total / limit)) });
   } catch (error: any) {
     console.error("Fetch Transfers Error:", error);
@@ -131,6 +139,8 @@ export async function POST(req: NextRequest) {
 
     await connectDB();
 
+    const foreignPartner = await rejectForeignRecords([Customer, Vendor, Party].map((model) => [model, [body?.header?.partnerId]]), tenantId);
+    if (foreignPartner) return foreignPartner;
     // REG-08: a receipt partner is always a vendor, never a Sales customer (enforced regardless of kernel flag).
     if (body?.header?.operationType === "incoming" && body?.header?.partnerId) {
       await assertValidReceiptPartner(tenantId, "receipt", body.header.partnerId);

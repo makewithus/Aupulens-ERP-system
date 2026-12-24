@@ -1,3 +1,4 @@
+import { loadJournalParties } from "@/lib/accounting/journalParties";
 import JournalEntry from "@/models/finance/JournalEntry";
 import { DOCUMENT_STATUS } from "@/lib/constants/statuses";
 import { businessDate, toDateEndInTimeZone } from "@/lib/accounting/reportDate";
@@ -212,7 +213,8 @@ export async function getAccountTransactionDetail({
     if (endDate) query["header.date"].$lte = toDateEndInTimeZone(endDate, "UTC");
   }
 
-  const entries = await JournalEntry.find(query).populate("lineIds.accountId").populate("lineIds.partnerId").lean();
+  const entries = await JournalEntry.find(query).populate("lineIds.accountId").lean();
+  await loadJournalParties(entries, tenantId);
   const lines: AccountTransactionLine[] = [];
 
   for (const entry of entries) {
@@ -621,8 +623,8 @@ export async function buildAgedPartnerReport({
     "header.date": { $lte: toDateEndInTimeZone(asOfDate, "UTC") },
   })
     .populate("lineIds.accountId")
-    .populate("lineIds.partnerId")
     .lean();
+  await loadJournalParties(entries, tenantId);
 
   const partners: Record<string, PartnerAgingBucket> = {};
   let postedLineCount = 0;

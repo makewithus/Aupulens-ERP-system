@@ -1,4 +1,7 @@
 import Product from "@/models/inventory/Product";
+import Vendor from "@/models/admin/Vendor";
+import Party from "@/models/shared/Party";
+import { loadDocParties } from "@/lib/accounting/journalParties";
 import { rejectForeignCustomer, rejectForeignRecords } from "@/lib/tenant/foreignCustomer";
 import { NextRequest, NextResponse } from "next/server";
 import { requireTenantId } from "@/lib/auth/requireTenantId";
@@ -26,7 +29,6 @@ export async function GET(
     await connectDB();
 
     const order = await PurchaseOrder.findOne({ _id: id, tenantId })
-      .populate("partnerId", "header.name contact_details.email address_tab")
       .populate("orderLines.productId", "header.name tab_general_information")
       .lean();
 
@@ -34,6 +36,7 @@ export async function GET(
       return NextResponse.json({ error: "Purchase Order not found" }, { status: 404 });
     }
 
+    await loadDocParties([order], tenantId);
     return NextResponse.json({ item: order });
   } catch (error: any) {
     console.error("Error fetching purchase order detail:", error);
@@ -62,7 +65,7 @@ export async function PATCH(
     await connectDB();
     const foreignPartner = await rejectForeignCustomer(body.partnerId, tenantId);
     if (foreignPartner) return foreignPartner;
-    const foreignRef = await rejectForeignRecords([[Product, (body.orderLines ?? []).map((l: any) => l.productId)]], tenantId);
+    const foreignRef = await rejectForeignRecords([[Product, (body.orderLines ?? []).map((l: any) => l.productId)], [Vendor, [body.partnerId]], [Party, [body.partnerId]]], tenantId);
     if (foreignRef) return foreignRef;
 
     const existing = await PurchaseOrder.findOne({ _id: id, tenantId });
@@ -138,8 +141,9 @@ export async function PATCH(
         reason: transitionReason,
       });
       const populated = await PurchaseOrder.findOne({ _id: id, tenantId })
-        .populate("partnerId", "header.name contact_details.email")
-        .populate("orderLines.productId", "header.name");
+        .populate("orderLines.productId", "header.name")
+        .lean();
+      if (populated) await loadDocParties([populated], tenantId);
       return withLegacyDeprecationHeaders(
         NextResponse.json({ item: populated ?? res.doc }),
         "purchase.order",
@@ -153,8 +157,9 @@ export async function PATCH(
       { $set: body },
       { new: true },
     )
-      .populate("partnerId", "header.name contact_details.email")
-      .populate("orderLines.productId", "header.name");
+      .populate("orderLines.productId", "header.name")
+      .lean();
+    if (order) await loadDocParties([order], tenantId);
 
     return NextResponse.json({ item: order });
   } catch (error: any) {

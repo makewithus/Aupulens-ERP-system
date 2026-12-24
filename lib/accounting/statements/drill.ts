@@ -692,6 +692,12 @@ async function partyName(model: mongoose.Model<any>, tenantId: string, id: unkno
 const customer = async (tenantId: string, id: unknown) => (id ? { type: "customer", id: String(id), name: await partyName(Customer, tenantId, id) } : null);
 const vendor = async (tenantId: string, id: unknown) => (id ? { type: "vendor", id: String(id), name: await partyName(Vendor, tenantId, id) } : null);
 
+/** A bill's `partnerId` is a contact or a vendor record. */
+const supplier = async (tenantId: string, id: unknown) => {
+  const asVendor = await vendor(tenantId, id);
+  return asVendor?.name ? asVendor : customer(tenantId, id);
+};
+
 const INVOICE_KINDS: Record<string, string> = { out_invoice: "invoice", out_refund: "credit_note", in_invoice: "vendor_bill", in_refund: "vendor_credit_note" };
 
 function sourceDefs(tenantId: string): SourceDef[] {
@@ -712,7 +718,7 @@ function sourceDefs(tenantId: string): SourceDef[] {
       summarize: async (d) => ({
         kind: INVOICE_KINDS[d.moveType] ?? "invoice",
         number: d.name, date: businessDate(d.invoiceDate), status: d.state, amountMinor: inrMinor(d, d.amountTotal),
-        counterparty: String(d.moveType).startsWith("in_") && d.vendorId ? await vendor(tenantId, d.vendorId) : await customer(tenantId, d.partnerId),
+        counterparty: String(d.moveType).startsWith("in_") ? await supplier(tenantId, d.vendorId ?? d.partnerId) : await customer(tenantId, d.partnerId),
         href: String(d.moveType).startsWith("in_") ? `/finance/bills?id=${d._id}` : `/finance/invoices?id=${d._id}`,
       }),
     },

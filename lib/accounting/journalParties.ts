@@ -80,20 +80,26 @@ export async function loadJournalParties<T extends { lineIds?: any[] }>(entries:
   if (!ids.length) return entries;
   const own = { _id: { $in: ids }, tenantId: { $in: ownTenantIds(tenantId) } };
   const [customers, vendors, employees, master] = await Promise.all([
-    Customer.find(own, "header.name contact_details.email").lean<any[]>(),
-    Vendor.find(own, "name").lean<any[]>(),
+    Customer.find(own, "header.name header.displayName contact_details.email").lean<any[]>(),
+    Vendor.find(own, "name contactEmail").lean<any[]>(),
     Employee.find(own, "firstName lastName").lean<any[]>(),
     Party.find(own, "displayName legalName").lean<any[]>(),
   ]);
   const found = new Map<string, object>();
   const add = (row: any, partyType: string, name: string) =>
-    found.set(String(row._id), { _id: row._id, name, header: { name }, partyType, ...(row.contact_details ? { contact_details: row.contact_details } : {}) });
+    found.set(String(row._id), { _id: row._id, name, header: { name, ...(row.header?.displayName ? { displayName: row.header.displayName } : {}) }, partyType, ...(row.contact_details ? { contact_details: row.contact_details } : {}) });
   for (const c of customers) add(c, "Customer", c.header?.name ?? "");
-  for (const v of vendors) add(v, "Vendor", v.name ?? "");
+  for (const v of vendors) add(v.contactEmail ? { ...v, contact_details: { email: v.contactEmail } } : v, "Vendor", v.name ?? "");
   for (const e of employees) add(e, "Employee", `${e.firstName ?? ""} ${e.lastName ?? ""}`.trim());
   for (const p of master) add(p, "Party", p.displayName || p.legalName || "");
   for (const entry of entries) {
     for (const line of entry.lineIds ?? []) line.partnerId = found.get(idOf(line.partnerId)) ?? line.partnerId;
   }
   return entries;
+}
+
+/** The same for documents that hold one party: bills, purchase orders, or a transfer's `header`. Populating `partnerId` finds only Customer records, so a vendor would come back as null. */
+export async function loadDocParties<T extends object>(docs: T[], tenantId: string): Promise<T[]> {
+  await loadJournalParties([{ lineIds: docs }], tenantId);
+  return docs;
 }

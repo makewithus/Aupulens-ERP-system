@@ -18,6 +18,7 @@
  * token because {tenantId,name} is a unique index and can't repeat "Draft".
  */
 
+import { loadDocParties } from "@/lib/accounting/journalParties";
 import mongoose from "mongoose";
 import Invoice from "@/models/finance/Invoice";
 import Customer from "@/models/sales/Customer";
@@ -115,10 +116,10 @@ export async function createDraftBill(ext: VendorBillExtraction, ctx: Ctx): Prom
 /** Existing vendor bills for duplicate detection (tenant-scoped by caller). */
 export async function loadExistingBills(tenantId: string) {
   const rows = await Invoice.find({ tenantId, moveType: "in_invoice" })
-    .populate("partnerId", "header.name")
     .select("sourceDocument amountTotal partnerId")
     .limit(2000)
     .lean();
+  await loadDocParties(rows, tenantId);
   return rows.map((r) => ({
     id: String(r._id),
     vendorName: (r as { partnerId?: { header?: { name?: string } } }).partnerId?.header?.name ?? "",

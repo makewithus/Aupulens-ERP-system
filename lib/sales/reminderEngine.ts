@@ -1,3 +1,4 @@
+import { loadDocParties } from "@/lib/accounting/journalParties";
 import { addDays, startOfDay, endOfDay, subDays } from "date-fns";
 import Reminder from "@/models/sales/Reminder";
 import { SalesInvoice } from "@/models/sales/SalesInvoice";
@@ -99,8 +100,8 @@ export async function evaluateBillReminders(tenantId: string): Promise<{ evaluat
   for (const reminder of reminders) {
     const bills = await (Invoice as any)
       .find({ tenantId, moveType: "in_invoice" })
-      .populate("partnerId", "header contact_details")
       .lean();
+    await loadDocParties(bills, tenantId);
     for (const bill of bills) {
       if (!bill.dueDate) continue;
       const fireOn = targetDate(new Date(bill.dueDate), reminder.offsetDays, reminder.direction);

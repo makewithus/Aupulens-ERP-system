@@ -6,6 +6,9 @@ import connectDB from "@/lib/db";
 import PurchaseOrder from "@/models/finance/PurchaseOrder";
 import Customer from "@/models/sales/Customer";
 import Product from "@/models/inventory/Product";
+import Vendor from "@/models/admin/Vendor";
+import Party from "@/models/shared/Party";
+import { loadDocParties } from "@/lib/accounting/journalParties";
 import { getNextSequenceAtLeast } from "@/lib/sales/invoiceNumbering";
 
 export async function GET(request: Request) {
@@ -39,7 +42,10 @@ export async function GET(request: Request) {
     if (search) {
       const words = search.trim().split(/\s+/).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
       const re = { $regex: words.join(".*"), $options: "i" };
-      const matchingPartners = await Customer.find({ tenantId, "header.name": re }, { _id: 1 }).lean();
+      const matchingPartners = (await Promise.all([
+        Customer.find({ tenantId, "header.name": re }, { _id: 1 }).lean(),
+        Vendor.find({ tenantId, name: re }, { _id: 1 }).lean(),
+      ])).flat();
       query.$or = [
         { name: re },
         { partnerId: { $in: matchingPartners.map((p) => p._id) } },
@@ -63,7 +69,6 @@ export async function GET(request: Request) {
     const limit = Math.min(200, Math.max(1, parseInt(searchParams.get("limit") || "50")));
 
     const baseQuery = PurchaseOrder.find(query)
-      .populate("partnerId", "header.name contact_details.email")
       .populate("orderLines.productId", "header.name")
       .sort({ createdAt: -1 });
 
@@ -76,12 +81,13 @@ export async function GET(request: Request) {
         PurchaseOrder.countDocuments(query),
         baseQuery.skip(skip).limit(limit).lean(),
       ]);
+      await loadDocParties(orders, tenantId);
       return NextResponse.json({ items: orders, total, page, totalPages: Math.ceil(total / limit) });
     }
 
     // No ?page= → return all (backward-compat for the new Purchase Order UI
     // and any other existing consumer, e.g. the Inventory receiving popup).
-    const orders = await baseQuery.lean();
+    const orders = await loadDocParties(await baseQuery.lean(), tenantId);
     return NextResponse.json({ items: orders, total: orders.length, page: 1, totalPages: 1 });
   } catch (error: any) {
     console.error("Error fetching purchase orders:", error);
@@ -113,7 +119,7 @@ export async function POST(request: Request) {
     }
     const foreignPartner = await rejectForeignCustomer(body.partnerId, tenantId);
     if (foreignPartner) return foreignPartner;
-    const foreignRef = await rejectForeignRecords([[Product, (body.orderLines ?? []).map((l: any) => l.productId)]], tenantId);
+    const foreignRef = await rejectForeignRecords([[Product, (body.orderLines ?? []).map((l: any) => l.productId)], [Vendor, [body.partnerId]], [Party, [body.partnerId]]], tenantId);
     if (foreignRef) return foreignRef;
 
     // Auto-generate name logic (e.g. PO/2026/0001) if not provided
@@ -173,7 +179,7 @@ export async function POST(request: Request) {
     }
     return NextResponse.json(
       { error: error.message || "Internal server error" },
-      { status: 500 },
+      { status: error.name === "ValidationError" ? 422 : 500 },
     );
   }
 }

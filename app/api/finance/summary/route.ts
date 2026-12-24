@@ -1,3 +1,4 @@
+import { loadDocParties } from "@/lib/accounting/journalParties";
 import { NextResponse } from "next/server";
 import { requireTenantId } from "@/lib/auth/requireTenantId";
 import { auth } from "@/auth";
@@ -69,7 +70,6 @@ export async function GET() {
 
     const [recentBills, recentInvoices, recentExpenses, recentReturns] = await Promise.all([
       Invoice.find({ moveType: "in_invoice", tenantId })
-        .populate("partnerId", "header.name")
         .sort({ createdAt: -1 })
         .limit(5)
         .lean(),
@@ -96,6 +96,7 @@ export async function GET() {
         .lean(),
     ]);
 
+    await loadDocParties(recentBills, tenantId);
     const currentNetIncome = currentRevenue - currentExpenses;
 
     // 5. Additional Financial Matrices

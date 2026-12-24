@@ -9,6 +9,7 @@ import StockReservation from "@/models/inventory/StockReservation";
 import StockQuant from "@/models/inventory/StockQuant";
 import Customer from "@/models/sales/Customer";
 import Vendor from "@/models/admin/Vendor";
+import { customersNotVendors } from "@/lib/accounting/journalParties";
 import PartyRole from "@/models/shared/PartyRole";
 import { fiscalYearLabel } from "@/lib/accounting/ledgerStore";
 import { getNextSequenceAtLeast } from "@/lib/sales/invoiceNumbering";
@@ -76,7 +77,7 @@ export async function assertValidReceiptPartner(
       (await PurchaseOrder.exists({ tenantId, partnerId: oid }).session(session ?? null)) ||
         (await Invoice.exists({ tenantId, partnerId: oid, moveType: "in_invoice" }).session(session ?? null)),
     );
-  if (customer && !vendor && !partyVendor && !(await supplies())) {
+  if (customer && !vendor && !partyVendor && !(await supplies()) && (await customersNotVendors(tenantId, [pid])).length) {
     throw new KernelError("VALIDATION_ERROR", "A receipt partner must be a vendor, never a Sales customer.", {
       code: "INVALID_RECEIPT_PARTNER",
       partnerId: pid,

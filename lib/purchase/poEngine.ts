@@ -1,6 +1,7 @@
 import mongoose, { type ClientSession } from "mongoose";
 import Customer from "@/models/sales/Customer";
 import Vendor from "@/models/admin/Vendor";
+import { customersNotVendors } from "@/lib/accounting/journalParties";
 import PurchaseOrder, { type IPurchaseOrder } from "@/models/finance/PurchaseOrder";
 import PurchaseRequisition from "@/models/purchase/PurchaseRequisition";
 import PurchaseRfq from "@/models/purchase/PurchaseRfq";
@@ -40,7 +41,7 @@ export async function assertVendorPartyAllowed(
       : null,
     mongoose.models?.Customer ? Customer.findOne({ _id: oid, tenantId }).select("_id").session(session ?? null).lean() : null,
   ]);
-  if (customer && !vendor && !partyVendor) {
+  if (customer && !vendor && !partyVendor && (await customersNotVendors(tenantId, [String(oid)])).length) {
     throw new KernelError("VALIDATION_ERROR", "Supplier on procurement documents cannot be a Sales-only customer.", {
       code: "INVALID_VENDOR_PARTY",
       partyId: String(partyId),

@@ -1,3 +1,4 @@
+import { loadDocParties } from "@/lib/accounting/journalParties";
 import connectDB from "@/lib/db";
 import Invoice from "@/models/finance/Invoice";
 import "@/models/sales/Customer"; // registers the Customer model for Invoice's own partnerId populate below
@@ -84,9 +85,9 @@ function classify(score: number): DuplicateClassification {
 async function loadBillRecords(tenantId: string): Promise<BillRecord[]> {
   await connectDB();
   const bills = await Invoice.find({ tenantId, moveType: "in_invoice", state: { $ne: DOCUMENT_STATUS.CANCELLED } })
-    .populate("partnerId", "header.name")
     .select("partnerId sourceDocument poReference amountTotal currencyId exchangeRate invoiceDate paymentState state")
     .lean();
+  await loadDocParties(bills, tenantId);
 
   const hashes = await ExtractedDocument.find({ tenantId, createdRecordModel: "Invoice", createdRecordId: { $in: bills.map((b) => b._id) } })
     .select("createdRecordId fileHash")

@@ -20,6 +20,9 @@ const h = vi.hoisted(() => {
 vi.mock("@/auth", () => ({ auth: h.auth }));
 vi.mock("@/lib/db", () => ({ default: async () => {} }));
 vi.mock("@/models/sales/Customer", () => ({ default: { exists: h.exists, findOne: async () => null, create: vi.fn() } }));
+vi.mock("@/models/admin/Vendor", () => ({ default: { exists: async () => null, findOne: async () => null } }));
+vi.mock("@/models/shared/Party", () => ({ default: { exists: async () => null, findOne: async () => null } }));
+vi.mock("@/lib/accounting/journalParties", async (importOriginal) => ({ ...(await importOriginal<object>()), loadDocParties: async (docs: unknown[]) => docs }));
 vi.mock("@/models/finance/Invoice", () => ({ default: { create: h.invoiceCreate, findOne: async () => null, countDocuments: async () => 0, find: () => ({}) } }));
 vi.mock("@/models/finance/PurchaseOrder", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/models/finance/PurchaseOrder")>();

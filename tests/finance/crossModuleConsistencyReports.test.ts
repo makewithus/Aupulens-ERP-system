@@ -39,6 +39,12 @@ const {
 
 vi.mock("@/auth", () => ({ auth: mockAuth }));
 vi.mock("@/lib/db", () => ({ default: vi.fn().mockResolvedValue(true) }));
+// Party names come from real records: covered by tests/purchase/cor25_26.testdb.test.ts.
+vi.mock("@/lib/accounting/journalParties", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  loadJournalParties: async (entries: unknown[]) => entries,
+  loadDocParties: async (docs: unknown[]) => docs,
+}));
 
 vi.mock("@/models/finance/JournalEntry", () => ({
   default: {
@@ -329,9 +335,7 @@ describe("Module 10: Reports & Cross-Module Consistency Verification", () => {
 
       mockJournalEntryFind.mockReturnValueOnce({
         populate: () => ({
-          populate: () => ({
-            lean: vi.fn().mockResolvedValue(entries),
-          }),
+          lean: vi.fn().mockResolvedValue(entries),
         }),
       });
 

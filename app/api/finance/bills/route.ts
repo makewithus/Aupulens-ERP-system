@@ -15,6 +15,9 @@ import mongoose from "mongoose";
 import { ageingDueFilter } from "@/lib/analytics/metrics/ageing";
 import { getNextSequenceAtLeast } from "@/lib/sales/invoiceNumbering";
 import Customer from "@/models/sales/Customer";
+import Vendor from "@/models/admin/Vendor";
+import Party from "@/models/shared/Party";
+import { loadDocParties } from "@/lib/accounting/journalParties";
 import Product from "@/models/inventory/Product";
 import {
   DOCUMENT_STATUS,
@@ -144,7 +147,6 @@ export async function GET(req: NextRequest) {
     const [total, items, statsAgg] = await Promise.all([
       Invoice.countDocuments(query),
       Invoice.find(query)
-        .populate("partnerId", "header.name contact_details.email")
         .populate({ path: "vendorId", match: { tenantId }, select: "name contactEmail phone" })
         .sort({ createdAt: -1 })
         .skip(skip)
@@ -222,6 +224,7 @@ export async function GET(req: NextRequest) {
       ]),
     ]);
 
+    await loadDocParties(items, tenantId);
     const stats = statsAgg[0] || { totalPayable: 0, pendingCount: 0, paidCount: 0, overdueCount: 0 };
 
     return NextResponse.json({
@@ -263,7 +266,7 @@ export async function POST(req: NextRequest) {
     let partnerId = body.partnerId;
     const foreignPartner = await rejectForeignCustomer(partnerId, tenantId);
     if (foreignPartner) return foreignPartner;
-    const foreignRef = await rejectForeignRecords([[Account, (body.invoiceLines ?? []).map((l: any) => l.accountId)]], tenantId);
+    const foreignRef = await rejectForeignRecords([[Account, (body.invoiceLines ?? []).map((l: any) => l.accountId)], [Vendor, [partnerId]], [Party, [partnerId]]], tenantId);
     if (foreignRef) return foreignRef;
     if (!partnerId && (body.vendorName || body.vendorEmail)) {
       const vendorName = body.vendorName || body.vendorEmail;
@@ -414,12 +417,13 @@ export async function POST(req: NextRequest) {
     }
 
     // Refetch the updated bill with matching results
-    const finalBill = await Invoice.findOne({ _id: bill._id, tenantId }).populate("partnerId", "header.name contact_details.email");
+    const finalBill = await Invoice.findOne({ _id: bill._id, tenantId }).lean();
+    if (finalBill) await loadDocParties([finalBill], tenantId);
 
     return NextResponse.json({ success: true, item: finalBill || bill });
   } catch (error: any) {
     if (releaseDocument) await releaseDocument().catch((e) => console.error("Could not release the uploaded bill:", e));
     if (error instanceof PaymentValidationError) return NextResponse.json({ error: error.message }, { status: error.status });
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    return NextResponse.json({ error: error.message }, { status: error.name === "ValidationError" ? 422 : 500 });
   }
 }

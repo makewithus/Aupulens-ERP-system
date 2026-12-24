@@ -61,6 +61,12 @@ const {
 
 vi.mock("@/auth", () => ({ auth: mockAuth }));
 vi.mock("@/lib/db", () => ({ default: vi.fn().mockResolvedValue(true) }));
+// Party names come from real records: covered by tests/purchase/cor25_26.testdb.test.ts.
+vi.mock("@/lib/accounting/journalParties", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  loadJournalParties: async (entries: unknown[]) => entries,
+  loadDocParties: async (docs: unknown[]) => docs,
+}));
 // EVT-02..07: the business_events outbox write is covered by tests/events/moduleEvents.testdb.test.ts.
 vi.mock("@/lib/events/outbox", () => ({ enqueueModuleEvent: vi.fn(), toMinor: (r: unknown) => Math.round((Number(r) || 0) * 100) }));
 // C-12: PO numbers come from the atomic counter, seeded with the count (a fresh workspace starts at count + 1).

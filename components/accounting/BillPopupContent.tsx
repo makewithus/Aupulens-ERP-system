@@ -19,6 +19,8 @@ import {
   ArrowRightLeft,
 } from "lucide-react";
 import { Label } from "@/components/ui/label";
+import { toast } from "sonner";
+import { loadVendors } from "@/lib/purchase/buyClient";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import {
@@ -62,25 +64,23 @@ export default function BillPopupContent({
 
   useEffect(() => {
     let active = true;
+    loadVendors().then((items) => active && setVendors(items), (e) => toast.error(e.message));
     const loadData = async () => {
       try {
-        const [accRes, vendorRes, productRes, poRes] = await Promise.all([
+        const [accRes, productRes, poRes] = await Promise.all([
           fetch("/api/accounting/accounts"),
-          fetch("/api/sales/customers"),
           fetch("/api/sales/products"),
           fetch("/api/finance/purchase-orders"),
         ]);
 
-        const [accData, vendorData, productData, poData] = await Promise.all([
+        const [accData, productData, poData] = await Promise.all([
           accRes.json(),
-          vendorRes.json(),
           productRes.json(),
           poRes.json(),
         ]);
 
         if (!active) return;
         setAccounts(accData.items || []);
-        setVendors(vendorData.items || []);
         setProducts(productData.items || []);
         setPurchaseOrders(poData.items || []);
       } catch (e) {
@@ -93,6 +93,8 @@ export default function BillPopupContent({
       active = false;
     };
   }, []);
+
+  const currentVendor = formData.partnerId; // an older bill may name a contact that is no longer in the vendor list
 
   const updateField = (field: string, value: any) => {
     if (isViewOnly && field !== "chatter") return;
@@ -228,7 +230,7 @@ export default function BillPopupContent({
             <div className="flex items-center gap-2">
               <Building className="h-4 w-4 text-muted-foreground" />
               <SelectSearchAdd
-                items={vendors}
+                items={vendors.some((v) => v._id === currentVendor?._id) || !currentVendor?.header ? vendors : [currentVendor, ...vendors]}
                 value={formData.partnerId}
                 onValueChange={(v) => updateField("partnerId", v)}
                 placeholder="Select Vendor"
@@ -734,8 +736,7 @@ export default function BillPopupContent({
                     Payable To
                   </p>
                   <p className="font-bold uppercase tracking-tight text-sm">
-                    {vendors.find((v) => v._id === formData.partnerId)?.header
-                      ?.name || "Not Selected"}
+                    {(currentVendor?.header ?? vendors.find((v) => v._id === currentVendor)?.header)?.name || "Not Selected"}
                   </p>
                 </div>
               </div>
