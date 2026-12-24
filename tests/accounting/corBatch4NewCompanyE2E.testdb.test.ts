@@ -256,7 +256,6 @@ describe.skipIf(!run)("§61.14 Batch 4: new-company end-to-end tie-out", () => {
     await transition({ tenantId: T, docType: "hr.payroll_run", docId: String(runDoc._id), action: "lock_inputs", actor: { kind: "user", id: String(owner._id), role: "admin" }, idempotencyKey: `b4-l-${RUN}` });
     await transition({ tenantId: T, docType: "hr.payroll_run", docId: String(runDoc._id), action: "compute", payload: { employeeInputs: { [String(emp._id)]: { tdsOverrideMinor: 50000 } } }, actor: { kind: "user", id: String(owner._id), role: "admin" }, idempotencyKey: `b4-c-${RUN}` });
     await transition({ tenantId: T, docType: "hr.payroll_run", docId: String(runDoc._id), action: "approve", actor: { kind: "user", id: String(checker._id), role: "finance" }, idempotencyKey: `b4-a-${RUN}` });
-    await transition({ tenantId: T, docType: "hr.payroll_run", docId: String(runDoc._id), action: "finalise", actor: { kind: "user", id: String(checker._id), role: "finance" }, idempotencyKey: `b4-f-${RUN}` });
 
     // 6. Verify ledger invariants, Trial Balance balance, exact key accounts, and Aged AR/AP tie-out
     const inv = await checkLedgerInvariants(T);

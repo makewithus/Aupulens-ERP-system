@@ -11,7 +11,7 @@ import { DOCUMENT_STATUS, VOUCHER_TYPE, TRANSACTION_LOCK_MODULE } from "@/lib/co
 import { assertTransactionNotLocked, TransactionLockError } from "@/lib/accounting/transactionLock";
 import { AccountRoleError, getRoleAccount } from "@/lib/accounting/accountRoles";
 import { GST_INPUT_ROLES, splitGst } from "@/lib/accounting/gst";
-import { createPostedJournalEntry, PostingRuleError } from "@/lib/accounting/posting";
+import { createPostedJournalEntry, PostingRuleError, reverseJournal } from "@/lib/accounting/posting";
 import { FinancialTransactionError, runFinancialTransaction } from "@/lib/accounting/financialTransaction";
 import { FiscalYearClosedError } from "@/lib/accounting/fiscalYearLock";
 
@@ -120,12 +120,32 @@ export async function PATCH(
     const foreignRef = await rejectForeignRecords([[Account, [body.accountId, body.paymentAccountId]], [User, [body.employeeId, body.managerId]]], tenantId);
     if (foreignRef) return foreignRef;
 
-    // If status is being updated to "posted", handle Journal Entry creation atomically
-    if (body.status === DOCUMENT_STATUS.POSTED && expense.status !== DOCUMENT_STATUS.POSTED) {
+    // Cancelling a posted expense reverses its journal in the same transaction.
+    if (expense.status === DOCUMENT_STATUS.POSTED && body.status === DOCUMENT_STATUS.CANCELLED) {
+      const today = new Date();
+      await assertTransactionNotLocked(tenantId, TRANSACTION_LOCK_MODULE.PURCHASES, expense.expenseDate);
+      await assertTransactionNotLocked(tenantId, TRANSACTION_LOCK_MODULE.PURCHASES, today);
+      const cancelled = await runFinancialTransaction(async (tx) => {
+        const claimed = await Expense.findOneAndUpdate(
+          { _id: id, tenantId, status: DOCUMENT_STATUS.POSTED },
+          { $set: { status: DOCUMENT_STATUS.CANCELLED } },
+          { new: true, session: tx?.session ?? undefined },
+        );
+        if (!claimed) throw new FinancialTransactionError("This expense was changed by another request. Reload it and try again.", 409);
+        if (!claimed.journalEntryId) throw new FinancialTransactionError("This expense has no linked journal. Reverse its entry with an adjustment journal.", 409);
+        await reverseJournal(tenantId, claimed.journalEntryId, { date: today, ref: `Cancelled: ${claimed.description}`, createdBy: session.user.id }, tx);
+        return claimed;
+      });
+      return NextResponse.json({ success: true, expense: cancelled });
+    }
+
+    // Approval is the only approval: it posts the journal in the same transaction. "posted" stays for expenses approved before that.
+    const approves = body.status === DOCUMENT_STATUS.APPROVED && expense.status !== DOCUMENT_STATUS.APPROVED;
+    if (approves || (body.status === DOCUMENT_STATUS.POSTED && expense.status !== DOCUMENT_STATUS.POSTED)) {
       const changed = changedFields(expense, body);
       if (changed.length) {
         return NextResponse.json(
-          { error: `Save your changes before posting this expense (${changed.join(", ")}).`, code: "UNSAVED_CHANGES", fields: changed },
+          { error: `Save your changes before ${approves ? "approving" : "posting"} this expense (${changed.join(", ")}).`, code: "UNSAVED_CHANGES", fields: changed },
           { status: 409 },
         );
       }
@@ -162,7 +182,7 @@ export async function PATCH(
         const sessionObj = tx?.session ?? null;
         // Atomic claim prevents concurrent double-posting of the same expense.
         const claimed = await Expense.findOneAndUpdate(
-          { _id: id, tenantId, status: DOCUMENT_STATUS.APPROVED, updatedAt: expense.updatedAt },
+          { _id: id, tenantId, status: expense.status, updatedAt: expense.updatedAt },
           { $set: { status: DOCUMENT_STATUS.POSTED } },
           { new: true, session: sessionObj ?? undefined },
         );
@@ -218,6 +238,7 @@ export async function PATCH(
             amountTotal: total,
           },
           createdBy: session.user.id,
+          source: { eventType: "expense.posted", module: "expenses", docId: String(expense._id), docNumber: entryName },
         }, tx);
 
         // Keep posted financial fields matched to the journal; allow only notes/chatter alongside status.

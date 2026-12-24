@@ -2,6 +2,7 @@ import { Button } from "@/components/ui/button";
 import { ModularModal } from "@/components/dashboard/ModularModal";
 import { ExpensePopupContent } from "@/components/accounting/ExpensePopupContent";
 import { AssistHintBar } from "@/components/finance/AssistHintBar";
+import { confirmDialog } from "@/components/providers/ConfirmRoot";
 
 interface ExpensesModalsProps {
   isModalOpen: boolean;
@@ -77,6 +78,19 @@ export function ExpensesModals({
                 Post Journal Entry
               </Button>
             )}
+
+            {formData?.status === "posted" && (
+              <Button
+                variant="outline"
+                className="rounded-none text-xs text-[#F56868] hover:bg-white/5 border border-border/40"
+                disabled={isSubmitting}
+                onClick={async () => {
+                  if (await confirmDialog({ title: "Cancel this expense?", description: "Its journal is reversed today." })) handleUpdateStatus("cancelled");
+                }}
+              >
+                Cancel Expense
+              </Button>
+            )}
           </div>
 
           <div className="flex gap-3">
@@ -85,7 +99,7 @@ export function ExpensesModals({
               onClick={() => setIsModalOpen(false)}
               className="rounded-none text-xs"
             >
-              {formData?.status === "posted" || formData?.status === "refused"
+              {["posted", "refused", "cancelled"].includes(formData?.status)
                 ? "Close"
                 : "Discard"}
             </Button>

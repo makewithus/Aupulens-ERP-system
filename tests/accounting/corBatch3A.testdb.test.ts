@@ -298,8 +298,7 @@ describe.skipIf(!run)("§61.14 Batch 3A (COR-20 core)", () => {
 
     await transition({ tenantId: T, docType: "hr.payroll_run", docId: String(runDoc._id), action: "lock_inputs", actor: { kind: "user", id: String(founder._id), role: "admin" }, idempotencyKey: `lock-${RUN}` });
     await transition({ tenantId: T, docType: "hr.payroll_run", docId: String(runDoc._id), action: "compute", payload: { employeeInputs: { [String(emp._id)]: { tdsOverrideMinor: 50000 } } }, actor: { kind: "user", id: String(founder._id), role: "admin" }, idempotencyKey: `comp-${RUN}` });
-    await transition({ tenantId: T, docType: "hr.payroll_run", docId: String(runDoc._id), action: "approve", actor: { kind: "user", id: String(approver._id), role: "finance" }, idempotencyKey: `appr-${RUN}` });
-    const fin = await transition({ tenantId: T, docType: "hr.payroll_run", docId: String(runDoc._id), action: "finalise", actor: { kind: "user", id: String(approver._id), role: "finance" }, idempotencyKey: `fin-${RUN}` });
+    const fin = await transition({ tenantId: T, docType: "hr.payroll_run", docId: String(runDoc._id), action: "approve", actor: { kind: "user", id: String(approver._id), role: "finance" }, idempotencyKey: `appr-${RUN}` });
 
     const je: any = await JournalEntry.findById(fin.doc.salaryExpenseJournalId).lean();
     const labels = je.lineIds.map((l: any) => String(l.label || ""));

@@ -15,7 +15,7 @@ export const EXPENSE_TRANSITIONS: Record<string, string[]> = {
   submitted: ["submitted", "approved", "refused"],
   refused: ["refused", "draft", "submitted"],
   approved: ["approved", "posted"],
-  posted: ["posted"],
+  posted: ["posted", "cancelled"],
 };
 export const NEW_EXPENSE_STATUSES = ["draft", "submitted"];
 

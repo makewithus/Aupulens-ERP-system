@@ -186,7 +186,8 @@ export async function settlementLines({ invoice, tenantId, settlement: s, label,
 }
 
 /** Writes the settlement onto the document; the caller saves it in the journal's transaction. */
-export function applySettlement(invoice: InvoiceDocument, s: Settlement, paymentDate: Date) {
+export function applySettlement(invoice: InvoiceDocument, s: Settlement, paymentDate: Date, journalId: unknown) {
+  invoice.paymentJournalIds = [...(invoice.paymentJournalIds ?? []), journalId as mongoose.Types.ObjectId];
   invoice.amountResidual = s.residual;
   invoice.paymentState = s.paymentState;
   if (s.paymentState === PAYMENT_STATE.PAID) invoice.paidDate = paymentDate;
@@ -299,7 +300,7 @@ export async function postInvoicePayment({
     createdBy,
   }, tx);
 
-  applySettlement(invoice, settlement, paymentDate);
+  applySettlement(invoice, settlement, paymentDate, journalEntry._id);
 
   return {
     amountApplied,

@@ -159,8 +159,7 @@ async function payroll(maker: Session, checker: Session, m: Masters, attendance:
   const act = async (s: Session, action: string, body: object = {}) => ok(await s.call("POST", `/api/v2/docs/hr.payroll_run/${run._id}/actions/${action}`, body)).doc;
   await act(maker, "lock_inputs");
   const computed = await act(maker, "compute");
-  await act(checker, "approve");
-  const finalised = await act(checker, "finalise");
+  const finalised = await act(checker, "approve"); // approval posts the journal
   const payslip = await db.collection("payslips").findOne({ tenantId: maker.T, runId: new ObjectId(String(run._id)) });
   return { run, computed, finalised, payslip, pay: () => act(checker, "mark_paid", { payload: { bankAccountId: m.main.glAccountId, disbursementRef: "NEFT-1" } }) };
 }

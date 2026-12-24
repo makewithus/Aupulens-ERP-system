@@ -93,7 +93,7 @@ const kernelWorkflowSteps = [
 const kernelNextActionMap: Record<string, { action: string; nextState: string; label: string }> = {
   [PAYROLL_KERNEL_STATE.DRAFT]: { action: "lock_inputs", nextState: PAYROLL_KERNEL_STATE.INPUTS_LOCKED, label: "Lock Inputs" },
   [PAYROLL_KERNEL_STATE.INPUTS_LOCKED]: { action: "compute", nextState: PAYROLL_KERNEL_STATE.COMPUTED, label: "Compute Payroll" },
-  [PAYROLL_KERNEL_STATE.COMPUTED]: { action: "approve", nextState: PAYROLL_KERNEL_STATE.APPROVED, label: "Approve (Checker)" },
+  [PAYROLL_KERNEL_STATE.COMPUTED]: { action: "approve", nextState: PAYROLL_KERNEL_STATE.FINALISED, label: "Approve (Checker)" },
   [PAYROLL_KERNEL_STATE.APPROVED]: { action: "finalise", nextState: PAYROLL_KERNEL_STATE.FINALISED, label: "Finalise & Post JE" },
   [PAYROLL_KERNEL_STATE.FINALISED]: { action: "mark_paid", nextState: PAYROLL_KERNEL_STATE.PAID, label: "Mark Paid" },
 };
@@ -305,7 +305,9 @@ export default function PayrollPage() {
           ? "This will finalise the payroll run and post the accrual journal on the last day of the pay period. Continue?"
           : step.action === "mark_paid"
             ? "This will mark the payroll run paid and post the bank disbursement journal. Continue?"
-            : `Advance to "${step.label}"?`;
+            : step.action === "approve"
+              ? "This will approve the payroll run and post its journal on the last day of the pay period. Continue?"
+              : `Advance to "${step.label}"?`;
       openConfirm(confirmMsg, async () => {
         closeConfirm();
         setIsSubmitting(true);
@@ -321,7 +323,8 @@ export default function PayrollPage() {
           });
           if (res.ok) {
             const json = await res.json();
-            toast.success(`Status advanced to ${statusConfig[step.nextState]?.label || step.nextState}`);
+            const reached = json.doc?.status ?? step.nextState;
+            toast.success(`Status advanced to ${statusConfig[reached]?.label || reached}`);
             if (json.notice) toast.info(json.notice);
             setSelectedPayroll(json.doc || selectedPayroll);
             load();

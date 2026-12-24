@@ -197,6 +197,7 @@ export async function matchBankLine(
     }
 
     sLine.isReconciled = true;
+    sLine.journalEntryId = entry._id as mongoose.Types.ObjectId;
     (jLine as any).reconciled = true;
     await statement.save({ session });
     await entry.save({ session });
@@ -306,6 +307,7 @@ export async function reconcileBankLineManyToOne(input: ManyToOneMatchInput) {
     }
 
     sLine.isReconciled = true;
+    sLine.journalEntryId = new mongoose.Types.ObjectId(input.targets[0].journalEntryId);
     for (const entry of entryMap.values()) {
       for (const t of input.targets) {
         if (t.journalEntryId !== String(entry._id)) continue;
@@ -341,6 +343,7 @@ export async function unmatchBankLine(input: {
     await assertTransactionNotLocked(tenantId, "banking", sLine.date);
 
     sLine.isReconciled = false;
+    sLine.journalEntryId = undefined;
     const byEntry = new Map<string, string[]>();
     for (const t of input.targets) {
       if (!mongoose.isValidObjectId(t.journalEntryId)) continue;

@@ -287,7 +287,6 @@ describe.skipIf(!run)("Stage 7 HR-07..10: punches, leave balances, NEFT/ECR retu
     expect(chkRes.flags.some((f) => f.code === "PAYROLL_DUPLICATE_BANK_ACCOUNT")).toBe(true);
 
     await transition({ tenantId: T, docType: "hr.payroll_run", docId: String(runDoc._id), action: "approve", actor: { kind: "user", id: approverId, role: "admin" }, idempotencyKey: "hr8-app" });
-    await transition({ tenantId: T, docType: "hr.payroll_run", docId: String(runDoc._id), action: "finalise", actor: { kind: "user", id: approverId, role: "admin" }, idempotencyKey: "hr8-fin" });
 
     // HR-08: Bank file (masked default + revealed with DocumentAudit) & ECR/ESI/PT/TDS returns
     vi.mocked(auth).mockResolvedValue({ user: { id: approverId, tenantId: T, role: "finance" } } as any);

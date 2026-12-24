@@ -280,7 +280,7 @@ async function planMoneyEntry(tenantId: string, input: MoneyInput, session: Clie
     write: async (ctx) => {
       const written = await post(ctx, lines, `${label}${paid.length ? `: ${paid.map((i) => i.number).join(", ")}` : ""}`.slice(0, 300));
       for (const { doc, s } of settled) {
-        applySettlement(doc, s, date);
+        applySettlement(doc, s, date, written.journalId);
         await doc.save({ session: ctx.tx.session });
         if (out) {
           await enqueueModuleEvent(tenantId, "purchase.bill.payment_posted", `${written.journalId}:${doc._id}`, {

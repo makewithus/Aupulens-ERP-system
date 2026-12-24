@@ -17,6 +17,7 @@ import JournalEntry from "@/models/finance/JournalEntry";
 import JournalLine from "@/models/finance/JournalLine";
 import LedgerBalance from "@/models/finance/LedgerBalance";
 import PostingRule from "@/models/finance/PostingRule";
+import TransactionLock from "@/models/finance/TransactionLock";
 import Attendance from "@/models/hr/Attendance";
 import Department from "@/models/hr/Department";
 import Employee from "@/models/hr/Employee";
@@ -309,8 +310,16 @@ describe.skipIf(!run)("Stage 7 HR-01..06: Party privacy, safe formulas, statutor
       }),
     ).rejects.toMatchObject({ code: "SOD_VIOLATION", status: 403 });
 
-    // Second user approves -> finalise (under enforce) -> mark_paid
-    await transition({
+    // A locked month saves neither the approval nor a journal.
+    const locked = await TransactionLock.create({ tenantId: T, module: "accountant", isLocked: true, lockedUpToDate: new Date("2026-12-01"), createdBy: adminId } as any);
+    await expect(
+      transition({ tenantId: T, docType: "hr.payroll_run", docId: String(createdRun._id), action: "approve", actor: { kind: "user", id: approverId, role: "admin" }, idempotencyKey: "hr-appr-locked" }),
+    ).rejects.toMatchObject({ code: "PERIOD_CLOSED", status: 422 });
+    expect((await Payroll.findById(createdRun._id).lean<any>()).status).toBe("computed");
+    await TransactionLock.deleteOne({ _id: locked._id });
+
+    // Second user approves, which posts the journal (under enforce) -> mark_paid
+    const finRes = await transition({
       tenantId: T,
       docType: "hr.payroll_run",
       docId: String(createdRun._id),
@@ -319,14 +328,6 @@ describe.skipIf(!run)("Stage 7 HR-01..06: Party privacy, safe formulas, statutor
       idempotencyKey: "hr-appr-bob",
     });
 
-    const finRes = await transition({
-      tenantId: T,
-      docType: "hr.payroll_run",
-      docId: String(createdRun._id),
-      action: "finalise",
-      actor: { kind: "user", id: approverId, role: "admin" },
-      idempotencyKey: "hr-fin-nov",
-    });
     expect(finRes.doc.status).toBe("finalised");
 
     const je: any = await JournalEntry.findById(finRes.doc.salaryExpenseJournalId).lean();

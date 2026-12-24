@@ -21,12 +21,13 @@ import {
 import { validateJournalLinesForPosting } from "@/lib/accounting/journal-validation";
 import { PaymentValidationError, postInvoicePayment } from "@/lib/accounting/payments";
 import { documentFxRate, inrMinor, normalizeCurrency, resolveFxRate } from "@/lib/accounting/fxRate";
-import { createPostedJournalEntry, PostingRuleError, updateJournalEntry, type PostingTx } from "@/lib/accounting/posting";
+import { createPostedJournalEntry, PostingRuleError, reverseJournal, updateJournalEntry, type PostingTx } from "@/lib/accounting/posting";
 import { FiscalYearClosedError } from "@/lib/accounting/fiscalYearLock";
 import { FinancialTransactionError, reloadUnchanged, runFinancialTransaction } from "@/lib/accounting/financialTransaction";
 import { assertTransactionNotLocked, TransactionLockError } from "@/lib/accounting/transactionLock";
 import { allocateGrniToBill } from "@/lib/accounting/grniClearing";
 import { businessDate } from "@/lib/accounting/reportDate";
+import { recomputePOBilledQty } from "@/lib/accounting/matching";
 import { comparePurchaseLineTax } from "@/lib/tax/purchaseTaxCompare";
 import { enqueueModuleEvent } from "@/lib/events/outbox";
 import { appendAudit } from "@/lib/audit/chain";
@@ -59,7 +60,7 @@ async function ensureBillPostingJournal(
   tx: PostingTx | null = null,
 ) {
   if (!currentBill.invoiceLines?.length) {
-    throw new Error("At least one bill line is required before posting.");
+    throw new FinancialTransactionError("At least one bill line is required before posting.", 422);
   }
 
   let payableAccountId = currentBill.payableAccountId;
@@ -83,7 +84,7 @@ async function ensureBillPostingJournal(
   );
   const rawTotal = roundCurrency(Number(currentBill.amountTotal) || 0);
   const rawInputTax = currentBill.gstInputEligible ? roundCurrency(Number(currentBill.amountTax) || 0) : 0;
-  if (rawInputTax < 0 || rawInputTax > rawTotal) throw new Error("Input GST must be between zero and the bill total.");
+  if (rawInputTax < 0 || rawInputTax > rawTotal) throw new FinancialTransactionError("Input GST must be between zero and the bill total.", 422);
   const total = roundCurrency(rawTotal * fxRate);
   const inputTax = roundCurrency(rawInputTax * fxRate);
   const expenseTotal = roundCurrency(total - inputTax);
@@ -138,7 +139,7 @@ async function ensureBillPostingJournal(
 
   const validationError = validateJournalLinesForPosting(lineIds);
   if (validationError) {
-    throw new Error(validationError);
+    throw new FinancialTransactionError(validationError, 422);
   }
 
   const entryName = `JE/${currentBill.name}`;
@@ -279,6 +280,26 @@ export async function PATCH(
         return NextResponse.json({ error: lockError.message }, { status: 403 });
       }
       throw lockError;
+    }
+
+    // Cancelling a posted bill reverses its journal in the same transaction. Nothing else in the request applies.
+    if (currentBill.state === DOCUMENT_STATUS.POSTED && body.state === DOCUMENT_STATUS.CANCELLED) {
+      const today = new Date();
+      await assertTransactionNotLocked(tenantId, "purchases", today);
+      const item = await runFinancialTransaction(async (tx) => {
+        const bill: any = tx ? await reloadUnchanged(Invoice, { _id: id, tenantId }, currentBill, tx) : currentBill;
+        const total = Number(bill.amountTotal) || 0;
+        if ((bill.paymentState ?? PAYMENT_STATE.NOT_PAID) === PAYMENT_STATE.PAID || Math.abs((bill.amountResidual ?? total) - total) > 0.005) {
+          throw new FinancialTransactionError("This bill has payments, so it can't be cancelled. Reverse its payments first.", 409);
+        }
+        const journalId = bill.journalId ?? bill.journalEntryId;
+        if (!journalId) throw new FinancialTransactionError("This bill has no linked journal. Reverse its entry with an adjustment journal.", 409);
+        await reverseJournal(tenantId, journalId, { date: today, ref: `Cancelled: ${bill.name}`, createdBy: session.user.id }, tx);
+        Object.assign(bill, { state: DOCUMENT_STATUS.CANCELLED, amountResidual: 0, paymentState: PAYMENT_STATE.NOT_PAID });
+        return bill.save();
+      });
+      await recomputePOBilledQty(item.poReference, tenantId).catch((e) => console.error("PO billed quantity refresh failed on bill cancel:", e));
+      return NextResponse.json({ success: true, item });
     }
 
     // MA-2: the residual and the move type are server-owned (the form echoes them back; never trusted).
@@ -447,6 +468,13 @@ export async function PATCH(
 
     // C-21 (D-14): posting, payment and the bill update run as one transaction (see lib/accounting/financialTransaction.ts).
     const postPayAndUpdate = async (currentBill: any, body: any, tx: PostingTx | null, unchanged: object = {}): Promise<{ bill?: any; response?: NextResponse }> => {
+      // Approval is the only approval: it posts the journal in the same transaction, so a refused posting leaves the bill unapproved.
+      if (body.state === DOCUMENT_STATUS.APPROVED && currentBill.state !== DOCUMENT_STATUS.APPROVED) {
+        for (const key of ["name", "invoiceDate", "dueDate", "poReference", "payableAccountId"]) if (key in body) currentBill[key] = body[key];
+        Object.assign(currentBill, { state: DOCUMENT_STATUS.APPROVED, approvedBy: body.approvedBy, approvedAt: body.approvedAt });
+        body.state = DOCUMENT_STATUS.POSTED;
+      }
+
       if (body.state === DOCUMENT_STATUS.POSTED && currentBill.state !== DOCUMENT_STATUS.POSTED) {
         if (currentBill.state !== DOCUMENT_STATUS.APPROVED) {
           return { response: NextResponse.json(
@@ -529,7 +557,7 @@ export async function PATCH(
       return { bill };
     };
 
-    const wantsPosting = body.state === DOCUMENT_STATUS.POSTED && currentBill.state !== DOCUMENT_STATUS.POSTED;
+    const wantsPosting = (body.state === DOCUMENT_STATUS.APPROVED || body.state === DOCUMENT_STATUS.POSTED) && currentBill.state !== DOCUMENT_STATUS.POSTED;
     // C-39 (D-13): a PO bill entering approval is re-checked, saved and matched in one transaction that first writes
     // the PO, so concurrent approvals on one PO write-conflict and the retried one sees the other bill as matched.
     const matchOnApproval = Boolean(poReference) && currentBill.state !== DOCUMENT_STATUS.POSTED &&

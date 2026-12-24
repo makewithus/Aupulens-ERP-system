@@ -138,7 +138,9 @@ export default function BankReconciliationPage() {
 
       if (!res.ok) throw new Error("Failed to import statement");
 
-      toast.success("Statement imported successfully");
+      const { bankRules } = await res.json();
+      toast.success(bankRules?.posted ? `Statement imported. ${bankRules.posted} line(s) posted by your bank rules.` : "Statement imported successfully");
+      if (bankRules?.held?.length) toast.warning(`${bankRules.held.length} line(s) need you: ${bankRules.held[0].reason}`);
       setIsModalOpen(false);
       load();
     } catch (error: any) {

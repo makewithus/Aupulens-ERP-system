@@ -184,10 +184,11 @@ function ExpensesPageInner() {
       });
 
       if (res.ok) {
-        toast.success(`Expense ${newStatus}`);
-        setFormData((prev: any) => ({ ...prev, status: newStatus }));
+        const { expense } = await res.json();
+        toast.success(newStatus === "approved" ? "Expense approved and posted" : `Expense ${newStatus}`);
+        setFormData((prev: any) => ({ ...prev, status: expense?.status ?? newStatus }));
         load();
-        if (newStatus === "posted" || newStatus === "refused") {
+        if (["approved", "posted", "refused", "cancelled"].includes(newStatus)) {
           setIsModalOpen(false);
         }
       } else {

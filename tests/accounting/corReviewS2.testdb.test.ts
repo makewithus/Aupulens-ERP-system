@@ -381,12 +381,19 @@ describe.skipIf(!run)("F47: review S2/S3 findings", () => {
     expect((await act("approve")).status).toBe(403);
     await User.updateOne({ _id: maker }, { $set: { status: "active" } });
     await User.updateOne({ _id: colleague }, { $set: { status: "inactive" } });
+    // An admin's approval posts the journal, so without payslips nothing is approved and nothing is recorded.
+    expect(await act("approve")).toMatchObject({ status: 422, json: { details: { code: "NO_PAYSLIPS" } } });
+    expect((await Payroll.findById(doc._id).lean<any>()).status).toBe("computed");
+    expect(await audits()).toHaveLength(0);
+    // HR may approve but not post: the run waits for finance.
+    as(T, maker, "hr");
     const ok = await act("approve");
     expect(ok.status).toBe(200);
     expect(ok.json.doc.status).toBe("approved");
     expect(ok.json.notice).toMatch(/only active user/i);
     expect(await audits()).toMatchObject([{ docType: PAY, reasonCode: "SOLE_USER", actor: { id: maker } }]);
 
+    as(T, maker, "admin");
     expect(await act("finalise")).toMatchObject({ status: 422, json: { details: { code: "NO_PAYSLIPS" } } });
     expect((await Payroll.findById(doc._id).lean<any>()).status).toBe("approved");
   });

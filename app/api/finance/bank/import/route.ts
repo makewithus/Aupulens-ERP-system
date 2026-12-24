@@ -6,6 +6,7 @@ import BankStatement from "@/models/finance/BankStatement";
 import { safeEmitEvent } from "@/lib/aiRuntime/runtime/safeEmit";
 import { checkBalance, StatementError } from "@/lib/connect/connectors/bank_statement/normalize";
 import { parseMoney } from "@/lib/parse/money";
+import { applyBankRules } from "@/lib/accounting/bankRules";
 
 /** Rupees as the screen sends them → exact paise; anything unreadable or past 2 decimals throws. */
 const paise = (v: unknown, what: string) => {
@@ -50,6 +51,8 @@ export async function POST(req: NextRequest) {
     // Create a new bank statement
     const statement = new BankStatement({
       ...body,
+      // Only a match reconciles a line, never the upload.
+      lineIds: (body.lineIds ?? []).map((l: Record<string, unknown>) => ({ ...l, isReconciled: false, journalEntryId: undefined })),
       tenantId,
     });
 
@@ -61,7 +64,10 @@ export async function POST(req: NextRequest) {
       actingUserId: (session.user as any).id,
     });
 
-    return NextResponse.json(statement);
+    // The statement stays imported whatever a rule does; a line that could not post says why and waits for a person.
+    const bankRules = await applyBankRules(tenantId, statement._id, (session.user as any).id);
+    const saved = bankRules.posted ? await BankStatement.findOne({ _id: statement._id, tenantId }) : statement;
+    return NextResponse.json({ ...(saved ?? statement).toObject(), bankRules });
   } catch (error: any) {
     return NextResponse.json({ error: error.message }, { status: 500 });
   }

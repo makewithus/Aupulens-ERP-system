@@ -97,6 +97,8 @@ export interface IInvoice extends Document {
   poMatchStatus?: "pending" | "matched" | "mismatch" | "hold" | "overridden";
   poMatchDetails?: Record<string, unknown>;
   journalEntryId?: mongoose.Types.ObjectId;
+  /** Journals of the payments posted against this document. */
+  paymentJournalIds?: mongoose.Types.ObjectId[];
   tdsSection?: string;
   tdsMinor?: number;
   rcmApplicable?: boolean;
@@ -214,6 +216,7 @@ const InvoiceSchema: Schema<IInvoice> = new Schema(
     },
     poMatchDetails: { type: Schema.Types.Mixed },
     journalEntryId: { type: Schema.Types.ObjectId, ref: "JournalEntry" },
+    paymentJournalIds: { type: [{ type: Schema.Types.ObjectId, ref: "JournalEntry" }], default: undefined },
     tdsSection: { type: String, trim: true },
     tdsMinor: { type: Number, default: 0 },
     rcmApplicable: { type: Boolean, default: false },

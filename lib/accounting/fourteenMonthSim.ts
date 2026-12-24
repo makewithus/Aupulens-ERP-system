@@ -530,7 +530,7 @@ export async function runFourteenMonthSimulation(tenantId: string): Promise<Four
       realBankLinesMatched += 1;
     }
 
-    // 3. Real HR Payroll Run (`hr.payroll_run`: lock_inputs -> compute -> approve(SoD) -> finalise)
+    // 3. Real HR Payroll Run (`hr.payroll_run`: lock_inputs -> compute -> approve(SoD, posts the journal))
     const wdays = weekdaysInMonth(y, m);
     await Attendance.insertMany(wdays.map((d) => ({ tenantId, employeeId: emp._id, date: d, status: "present" })));
     const periodStart = new Date(Date.UTC(y, m - 1, 1, 0, 0, 0));
@@ -557,8 +557,7 @@ export async function runFourteenMonthSimulation(tenantId: string): Promise<Four
       actor: adminActor,
       idempotencyKey: `sim-pr-comp-${ym}`,
     });
-    await transition({ tenantId, docType: "hr.payroll_run", docId: String(pr._id), action: "approve", actor: cfoActor, idempotencyKey: `sim-pr-app-${ym}` });
-    const finPr = await transition({ tenantId, docType: "hr.payroll_run", docId: String(pr._id), action: "finalise", actor: cfoActor, idempotencyKey: `sim-pr-fin-${ym}` });
+    const finPr = await transition({ tenantId, docType: "hr.payroll_run", docId: String(pr._id), action: "approve", actor: cfoActor, idempotencyKey: `sim-pr-app-${ym}` });
     realPayrollRunsFinalised += 1;
     if (trackFy && finPr.doc.salaryExpenseJournalId) {
       const prJe = await JournalEntry.findById(finPr.doc.salaryExpenseJournalId).lean<any>();

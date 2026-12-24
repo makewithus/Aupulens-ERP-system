@@ -20,6 +20,8 @@ export interface IBankStatement extends Document {
     partnerId?: mongoose.Types.ObjectId;
     amount: number;
     isReconciled: boolean;
+    /** The journal this line is matched with (the first one, when it settles several). */
+    journalEntryId?: mongoose.Types.ObjectId;
   }[];
   status: DocumentStatus;
   tenantId: string;
@@ -48,6 +50,7 @@ const BankStatementSchema = new Schema<IBankStatement>(
         partnerId: { type: Schema.Types.ObjectId, ref: "Customer" },
         amount: { type: Number, required: true },
         isReconciled: { type: Boolean, default: false },
+        journalEntryId: { type: Schema.Types.ObjectId, ref: "JournalEntry" },
       },
     ],
     status: {

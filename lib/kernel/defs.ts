@@ -508,7 +508,15 @@ export function registerCoreDocTypes(): void {
     },
   });
 
-  // 3. purchase.bill
+  // 3. purchase.bill: approving posts the journal, which only the bill's own route does.
+  const billTransitions = makeStandardDocumentTransitions({
+    module: "purchases",
+    statusEventKey: "purchase.bill.status_changed",
+    getDate: (d) => d.invoiceDate,
+  });
+  billTransitions.approve.guard = billTransitions.post.guard = () => {
+    throw new KernelError("GUARD_FAILED", "Approve the bill in Finance > Bills so its journal posts with it.", { subCode: "USE_POSTING_API" });
+  };
   registerDocType({
     type: "purchase.bill",
     model: Invoice,
@@ -551,11 +559,7 @@ export function registerCoreDocTypes(): void {
       [DOCUMENT_STATUS.CLOSED]: "close",
       [DOCUMENT_STATUS.CANCELLED]: "cancel",
     },
-    transitions: makeStandardDocumentTransitions({
-      module: "purchases",
-      statusEventKey: "purchase.bill.status_changed",
-      getDate: (d) => d.invoiceDate,
-    }),
+    transitions: billTransitions,
   });
 
   // 4. sales.order
@@ -682,7 +686,9 @@ export function registerCoreDocTypes(): void {
         label: "Save / Finalize",
         from: [SALES_INVOICE_STATUS.DRAFT],
         to: SALES_INVOICE_STATUS.SAVED,
-        periodCheck: { module: "sales", checkFiscalYear: true, getDate: (d) => d.invoiceDate },
+        guard: () => {
+          throw new KernelError("GUARD_FAILED", "Save the invoice in Sales so its journal posts with it.", { subCode: "USE_POSTING_API" });
+        },
       },
       mark_overdue: {
         name: "mark_overdue",
@@ -695,6 +701,9 @@ export function registerCoreDocTypes(): void {
         label: "Cancel",
         from: [SALES_INVOICE_STATUS.DRAFT, SALES_INVOICE_STATUS.SAVED],
         to: SALES_INVOICE_STATUS.CANCELLED,
+        guard: (ctx) => {
+          if (ctx.previousState !== SALES_INVOICE_STATUS.DRAFT) throw new KernelError("GUARD_FAILED", "Cancel the invoice in Sales so its journal is reversed with it.", { subCode: "USE_POSTING_API" });
+        },
       },
     },
   });
@@ -749,7 +758,12 @@ export function registerCoreDocTypes(): void {
         from: ["draft", "ready", "qc"],
         to: "done",
         roles: INVENTORY_TRANSFER_ROLES,
-        periodCheck: { module: "accountant", checkFiscalYear: true, getDate: (d, p) => (p?.doneAt as string) ?? d.scheduledAt },
+        // The lock follows the journal: receipts are purchases, deliveries sales, the rest the accountant's. No date means today.
+        periodCheck: {
+          module: (d) => (["receipt", "return_out"].includes(d.operation) ? "purchases" : ["delivery", "return_in"].includes(d.operation) ? "sales" : "accountant"),
+          checkFiscalYear: true,
+          getDate: (d, p) => (p?.doneAt as string) || d.scheduledAt || new Date(),
+        },
         effects: validateTransferEffects,
       },
       cancel: {
@@ -842,6 +856,17 @@ export function registerCoreDocTypes(): void {
   });
 
   // 9. hr.payroll_run
+  const payrollPostedEvent: NonNullable<TransitionDef["outboxEvent"]> = {
+    eventKey: "hr.payroll.posted",
+    buildPayload: (ctx) => ({
+      version: 1,
+      documentId: String(ctx.doc._id),
+      documentNumber: ctx.doc.payrollCode,
+      status: ctx.toState,
+      previousStatus: ctx.previousState,
+      occurredAt: new Date().toISOString(),
+    }),
+  };
   registerDocType({
     type: "hr.payroll_run",
     model: Payroll,
@@ -940,6 +965,14 @@ export function registerCoreDocTypes(): void {
           notSameActorAs: ["create", "compute", "review", "lock_inputs"],
           soleUserNotice: "You are the only active user, so you approved your own payroll run. This is recorded in the audit log.",
         },
+        periodCheck: { module: "accountant", checkFiscalYear: true, getDate: (d) => d.payrollPeriod?.endDate },
+        // Approval posts the payroll journal. An HR approver may not post, so that run stays approved until finance finalises it.
+        effects: payrollEffects(async (ctx) => {
+          const kernelRun = ctx.doc.kernelMode || (await isKernelHrEnabled(ctx.tenantId, ctx.session));
+          if (!kernelRun || (ctx.actor.kind !== "system" && !PAYROLL_PAYOUT_ROLES.includes(ctx.actor.role ?? ""))) return {};
+          return { ...(await finalisePayrollRunEffects(ctx)), __toState: PAYROLL_KERNEL_STATE.FINALISED };
+        }),
+        outboxEvent: { ...payrollPostedEvent, when: (ctx) => ctx.toState === PAYROLL_KERNEL_STATE.FINALISED },
       },
       finalise: {
         name: "finalise",
@@ -949,17 +982,7 @@ export function registerCoreDocTypes(): void {
         roles: PAYROLL_PAYOUT_ROLES,
         periodCheck: { module: "accountant", checkFiscalYear: true, getDate: (d) => d.payrollPeriod?.endDate },
         effects: payrollEffects(finalisePayrollRunEffects),
-        outboxEvent: {
-          eventKey: "hr.payroll.posted",
-          buildPayload: (ctx) => ({
-            version: 1,
-            documentId: String(ctx.doc._id),
-            documentNumber: ctx.doc.payrollCode,
-            status: ctx.toState,
-            previousStatus: ctx.previousState,
-            occurredAt: new Date().toISOString(),
-          }),
-        },
+        outboxEvent: payrollPostedEvent,
       },
       mark_paid: {
         name: "mark_paid",

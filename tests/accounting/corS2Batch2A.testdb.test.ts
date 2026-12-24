@@ -280,11 +280,12 @@ describe.skipIf(!run)("§61.14 Batch 2A (DB)", () => {
       await addUser(T, new mongoose.Types.ObjectId().toString(), "finance", "inactive");
       const id = await draftBill(T);
       const approved = await bill(id, { state: "approved" });
-      expect(approved).toMatchObject({ status: 200, json: { item: { state: "approved" }, notice: expect.stringMatching(/only active user/) } });
-      expect(await audits(T)).toMatchObject([{ reasonCode: "SOLE_USER", fromState: "pending_approval", toState: "approved", actor: { id: MAKER } }]);
+      expect(approved).toMatchObject({ status: 200, json: { item: { state: "posted" }, notice: expect.stringMatching(/only active user/) } });
+      expect(await audits(T)).toMatchObject([{ reasonCode: "SOLE_USER", fromState: "pending_approval", toState: "posted", actor: { id: MAKER } }]);
 
+      const second = await draftBill(T);
       await addUser(T, CHECKER);
-      expect(await bill(id, { state: "posted" })).toMatchObject({ status: 403, json: { code: "SOD_VIOLATION" } });
+      expect(await bill(second, { state: "approved" })).toMatchObject({ status: 403, json: { code: "SOD_VIOLATION" } });
       expect(await audits(T)).toHaveLength(1);
     }, 60_000);
 

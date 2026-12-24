@@ -32,6 +32,8 @@ export interface BankingRuleMatch {
   ruleName: string;
   accountId: string;
   associatedAccountIds: string[];
+  associateAccountsMode: string;
+  transactionHandling: string;
 }
 
 function fieldValue(subject: ClassificationSubject, field: string): string | number | undefined {
@@ -121,6 +123,8 @@ export async function matchBankingRule(
         ruleName: rule.ruleName,
         accountId: String(rule.accountId),
         associatedAccountIds: (rule.associatedAccountIds ?? []).map(String),
+        associateAccountsMode: rule.associateAccountsMode,
+        transactionHandling: rule.transactionHandling,
       };
     }
   }

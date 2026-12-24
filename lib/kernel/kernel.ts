@@ -116,16 +116,17 @@ async function runPeriodCheck(
   if (!config) return;
   const dateVal = config.getDate(doc, payload);
   if (!dateVal) return;
+  const lockModule = typeof config.module === "function" ? config.module(doc) : config.module;
   try {
     if (config.checkFiscalYear !== false) {
       await assertFiscalYearsOpen(tenantId, [dateVal as Date | string], session);
     }
-    if (config.module) {
-      await assertTransactionNotLocked(tenantId, config.module, dateVal as Date | string);
+    if (lockModule) {
+      await assertTransactionNotLocked(tenantId, lockModule, dateVal as Date | string);
     }
   } catch (err) {
     if (err instanceof TransactionLockError) {
-      throw new KernelError("PERIOD_CLOSED", err.message, { module: config.module });
+      throw new KernelError("PERIOD_CLOSED", err.message, { module: lockModule });
     }
     throw err;
   }
@@ -536,8 +537,8 @@ export async function transition(input: TransitionDocumentInput) {
       collectedEventIds.push(mainEvent.eventId);
     }
 
-    if (tDef.outboxEvent) {
-      const updatedCtx: TransitionContext = { ...ctx, toState: targetState, doc: updatedDoc };
+    const updatedCtx: TransitionContext = { ...ctx, toState: targetState, doc: updatedDoc };
+    if (tDef.outboxEvent && (tDef.outboxEvent.when?.(updatedCtx) ?? true)) {
       const suffix = tDef.outboxEvent.idempotencySuffix
         ? tDef.outboxEvent.idempotencySuffix(updatedCtx)
         : `${oid}:${action}:${idempotencyKey}`;

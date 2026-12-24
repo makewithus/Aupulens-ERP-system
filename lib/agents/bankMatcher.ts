@@ -22,6 +22,7 @@ import { resolveToolName } from "@/lib/aiRuntime/tools/registry";
 import { disabledAgentScope } from "@/lib/aiRuntime/runtime/killSwitch";
 import { agentAutonomy, propose, raiseAttention } from "@/lib/agents/proposals";
 import { DEFAULT_STAGE6_ROUTINE_CAP_MINOR, loadPolicies } from "@/lib/agents/autonomy";
+import { bankRuleJournal } from "@/lib/accounting/bankRules";
 import { createPostedJournalEntry } from "@/lib/accounting/posting";
 import { runFinancialTransaction } from "@/lib/accounting/financialTransaction";
 import { AUTO_POST_ACTION_CLASS, postingKillReason } from "@/lib/agents/proactive/killSwitches";
@@ -782,20 +783,10 @@ export async function processBankStatementWithMatcher(input: {
       if (decision.kind === "banking_rule" && decision.ruleMatch) {
         const feeAccount = await Account.findOne({ _id: decision.ruleMatch.accountId, tenantId }).lean();
         if (feeAccount) {
-          const amtMajor = Math.abs(amountMinor) / 100;
-          const isDeposit = amountMinor > 0;
           const res = await runFinancialTransaction(async (tx) => {
             const je = await createPostedJournalEntry(
               {
-                tenantId,
-                origin: "banking",
-                voucherType: "journal",
-                header: { journalType: "bank", date: new Date(sLine.date), ref: paymentRef || decision.ruleMatch!.ruleName },
-                lineIds: [
-                  { accountId: bankAccountId, debit: isDeposit ? amtMajor : 0, credit: isDeposit ? 0 : amtMajor, label: paymentRef || decision.ruleMatch!.ruleName },
-                  { accountId: decision.ruleMatch!.accountId, debit: isDeposit ? 0 : amtMajor, credit: isDeposit ? amtMajor : 0, label: decision.ruleMatch!.ruleName },
-                ],
-                createdBy: ownerId,
+                ...bankRuleJournal({ tenantId, statement, line: sLine, rule: decision.ruleMatch!, createdBy: ownerId }),
                 actors: {
                   requestedBy: { kind: "agent", id: "bank-matcher", name: "Bank matcher" },
                   postedBy: { kind: "agent", id: "bank-matcher", name: "Bank matcher" },

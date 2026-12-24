@@ -252,7 +252,7 @@ describe.skipIf(!run)("F43 Wave 2 S1 regressions (HR #1-#5, MFG #6-#7, CRM #8-#9
 
     await transition({ tenantId: T, docType: "hr.payroll_run", docId: String(runDoc._id), action: "lock_inputs", actor: { kind: "user", id: adminId, role: "admin" }, idempotencyKey: "f43-lock" });
     await transition({ tenantId: T, docType: "hr.payroll_run", docId: String(runDoc._id), action: "compute", actor: { kind: "user", id: adminId, role: "admin" }, idempotencyKey: "f43-comp" });
-    await transition({ tenantId: T, docType: "hr.payroll_run", docId: String(runDoc._id), action: "approve", actor: { kind: "user", id: approverId, role: "admin" }, idempotencyKey: "f43-app" });
+    await transition({ tenantId: T, docType: "hr.payroll_run", docId: String(runDoc._id), action: "approve", actor: { kind: "user", id: approverId, role: "hr" }, idempotencyKey: "f43-app" });
 
     await expect(
       transition({ tenantId: T, docType: "hr.payroll_run", docId: String(runDoc._id), action: "mark_paid", actor: { kind: "user", id: approverId, role: "admin" }, idempotencyKey: "f43-skip-fin" }),

@@ -96,7 +96,7 @@ export interface SodRule {
 export type KernelPeriodModule = "accountant" | "sales" | "purchases" | "banking";
 
 export interface PeriodCheckConfig {
-  module?: KernelPeriodModule;
+  module?: KernelPeriodModule | ((doc: Record<string, any>) => KernelPeriodModule);
   checkFiscalYear?: boolean;
   getDate: (doc: Record<string, any>, payload?: Record<string, unknown>) => Date | string | null | undefined;
 }
@@ -121,6 +121,8 @@ export interface OutboxEventHook {
   eventKey: string;
   buildPayload: (ctx: TransitionContext) => unknown;
   idempotencySuffix?: (ctx: TransitionContext) => string;
+  /** Send the event only when this holds for the finished transition. */
+  when?: (ctx: TransitionContext) => boolean;
 }
 
 export interface TransitionDef {

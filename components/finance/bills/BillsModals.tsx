@@ -8,6 +8,7 @@ import { InvoicePopupContent } from "@/components/accounting/InvoicePopupContent
 import { DOCUMENT_STATUS, PAYMENT_STATE } from "@/lib/constants/statuses";
 import { businessDate } from "@/lib/accounting/reportDate";
 import { AssistHintBar } from "@/components/finance/AssistHintBar";
+import { confirmDialog } from "@/components/providers/ConfirmRoot";
 import { toast } from "sonner";
 
 interface BillsModalsProps {
@@ -53,9 +54,11 @@ export function BillsModals({
   const [paymentRate, setPaymentRate] = useState("");
   const [paidDate, setPaidDate] = useState("");
   const billCurrency = String(formData?.currencyId || "INR").toUpperCase();
+  // Approval posts the bill; "approved" is a bill approved before that.
+  const canPay = formData?.state === DOCUMENT_STATUS.POSTED || formData?.state === DOCUMENT_STATUS.APPROVED;
   const showPayAccount =
     isModalOpen &&
-    formData?.state === DOCUMENT_STATUS.APPROVED &&
+    canPay &&
     formData?.paymentState === PAYMENT_STATE.IN_PAYMENT;
 
   useEffect(() => {
@@ -162,13 +165,13 @@ export function BillsModals({
                   variant="outline"
                   className="rounded-none text-xs text-[#8AE06C] hover:bg-white/5 border border-border/40"
                   disabled={isSubmitting}
-                  onClick={() => patchBill({ state: DOCUMENT_STATUS.APPROVED }, "Bill approved")}
+                  onClick={() => patchBill({ state: DOCUMENT_STATUS.APPROVED }, "Bill approved and posted")}
                 >
                   Approve
                 </Button>
               )}
 
-              {formData?.state === DOCUMENT_STATUS.APPROVED &&
+              {canPay &&
                 (formData?.paymentState || PAYMENT_STATE.NOT_PAID) === PAYMENT_STATE.NOT_PAID && (
                   <Button
                     variant="outline"
@@ -183,7 +186,7 @@ export function BillsModals({
                   </Button>
                 )}
 
-              {formData?.state === DOCUMENT_STATUS.APPROVED &&
+              {canPay &&
                 formData?.paymentState === PAYMENT_STATE.IN_PAYMENT && (
                   <div className="flex items-center gap-2">
                     <Select value={paymentAccountId} onValueChange={setPaymentAccountId}>
@@ -233,15 +236,29 @@ export function BillsModals({
                   </div>
                 )}
 
-              {formData?.state === DOCUMENT_STATUS.APPROVED &&
-                formData?.paymentState === PAYMENT_STATE.PAID && (
+              {formData?.state === DOCUMENT_STATUS.APPROVED && (
+                <Button
+                  variant="outline"
+                  className="rounded-none text-xs text-[#8AE06C] hover:bg-white/5 border border-border/40"
+                  disabled={isSubmitting}
+                  onClick={() => handleSubmit(DOCUMENT_STATUS.POSTED)}
+                >
+                  Post to GL
+                </Button>
+              )}
+
+              {formData?.state === DOCUMENT_STATUS.POSTED &&
+                Number(formData?.amountResidual) === Number(formData?.amountTotal) && (
                   <Button
                     variant="outline"
-                    className="rounded-none text-xs text-[#8AE06C] hover:bg-white/5 border border-border/40"
+                    className="rounded-none text-xs text-[#F56868] hover:bg-white/5 border border-border/40"
                     disabled={isSubmitting}
-                    onClick={() => handleSubmit(DOCUMENT_STATUS.POSTED)}
+                    onClick={async () => {
+                      if (await confirmDialog({ title: "Cancel this bill?", description: "Its journal is reversed today." }))
+                        patchBill({ state: DOCUMENT_STATUS.CANCELLED }, "Bill cancelled and its journal reversed");
+                    }}
                   >
-                    Post to GL
+                    Cancel Bill
                   </Button>
                 )}
             </div>

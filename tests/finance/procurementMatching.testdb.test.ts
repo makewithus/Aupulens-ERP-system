@@ -14,6 +14,7 @@ import Customer from "@/models/sales/Customer";
 import Product from "@/models/inventory/Product";
 import Invoice from "@/models/finance/Invoice";
 import PurchaseOrder from "@/models/finance/PurchaseOrder";
+import { applyStartingChart, inStartingChart } from "@/lib/accounting/startingChart";
 import { runPOMatching } from "@/lib/accounting/matching";
 import { makeRequest } from "../accounting/_helpers/routeTestUtils";
 
@@ -48,6 +49,7 @@ describe.skipIf(!run)("procurement matching and PO integrity (P1-05)", () => {
     await connectDB();
     expect(mongoose.connection.name).toMatch(/^aupulens_test_/);
     await Promise.all([Invoice.init(), PurchaseOrder.init()]);
+    await applyStartingChart({ tenantId: T, createdBy: USER, rows: inStartingChart(["ind-as"]) });
     vi.mocked(auth).mockResolvedValue({ user: { id: USER, tenantId: T, role: "admin" } } as any);
     partnerId = (await Customer.create({ tenantId: T, header: { name: "Supplier Co", displayName: "Supplier Co", is_company: true }, createdBy: new mongoose.Types.ObjectId() }))._id as any;
     productId = (await Product.create({ createdBy: USER, tenantId: T, header: { name: "Widget" }, tab_general_information: { type: "consu", default_code: "W-1", list_price: 150, standard_price: 100 } }))._id as any;
@@ -150,7 +152,7 @@ describe.skipIf(!run)("procurement matching and PO integrity (P1-05)", () => {
     expect((await Invoice.findById(b._id))!.poMatchStatus).toBe("matched");
     const approve = await PATCH(makeRequest(`http://localhost/api/finance/bills/${b._id}`, json({ state: "approved" })), params(b._id));
     expect(approve.status).toBe(200);
-    expect((await Invoice.findById(b._id))!.state).toBe("approved");
+    expect((await Invoice.findById(b._id))!.state).toBe("posted");
   });
 
   describe("C-38: saving without a state change", () => {
