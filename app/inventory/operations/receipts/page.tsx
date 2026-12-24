@@ -43,7 +43,7 @@ import {
 import { ModularModal } from "@/components/dashboard/ModularModal";
 import { DateRangeFilter } from "@/components/shared/DateRangeFilter";
 import { StockTransferPopup } from "@/app/inventory/operations/popups/StockTransferPopup";
-import { loadVendors } from "@/lib/purchase/buyClient";
+import { loadProducts, loadVendors } from "@/lib/purchase/buyClient";
 import { CustomerPopupContent } from "@/app/sales/customers/popup/CustomerPopup";
 import { toast } from "sonner";
 import { StatCard } from "@/components/admin/StatCard";
@@ -135,7 +135,7 @@ function ReceiptsPageInner() {
 
   // Resources
   const [partners, setPartners] = useState<any[]>([]);
-  const [products, setProducts] = useState([]);
+  const [products, setProducts] = useState<any[]>([]);
   const [users, setUsers] = useState([]);
 
   // Customer Modal
@@ -176,15 +176,9 @@ function ReceiptsPageInner() {
 
   const fetchResources = async () => {
     loadVendors().then(setPartners, (e) => toast.error(e.message));
+    loadProducts().then(setProducts, (e) => toast.error(e.message));
     try {
-      const [pRes, uRes] = await Promise.all([
-        cachedFetch("/api/sales/products?limit=100"),
-        cachedFetch("/api/users"),
-      ]);
-      if (pRes.ok) {
-        const d = await pRes.json();
-        setProducts(d.items || []);
-      }
+      const uRes = await cachedFetch("/api/users");
       if (uRes.ok) {
         const d = await uRes.json();
         setUsers(d.users || []);

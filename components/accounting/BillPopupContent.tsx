@@ -20,7 +20,7 @@ import {
 } from "lucide-react";
 import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
-import { loadVendors } from "@/lib/purchase/buyClient";
+import { loadProducts, loadVendors } from "@/lib/purchase/buyClient";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import {
@@ -65,23 +65,21 @@ export default function BillPopupContent({
   useEffect(() => {
     let active = true;
     loadVendors().then((items) => active && setVendors(items), (e) => toast.error(e.message));
+    loadProducts().then((items) => active && setProducts(items), (e) => toast.error(e.message));
     const loadData = async () => {
       try {
-        const [accRes, productRes, poRes] = await Promise.all([
+        const [accRes, poRes] = await Promise.all([
           fetch("/api/accounting/accounts"),
-          fetch("/api/sales/products"),
           fetch("/api/finance/purchase-orders"),
         ]);
 
-        const [accData, productData, poData] = await Promise.all([
+        const [accData, poData] = await Promise.all([
           accRes.json(),
-          productRes.json(),
           poRes.json(),
         ]);
 
         if (!active) return;
         setAccounts(accData.items || []);
-        setProducts(productData.items || []);
         setPurchaseOrders(poData.items || []);
       } catch (e) {
         console.error("Fetch bill popup resources error:", e);

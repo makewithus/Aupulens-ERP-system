@@ -18,10 +18,14 @@ import PurchaseOrder from "@/models/finance/PurchaseOrder";
 import PurchaseRequisition from "@/models/purchase/PurchaseRequisition";
 import PurchaseRfq from "@/models/purchase/PurchaseRfq";
 import Customer from "@/models/sales/Customer";
+import Product from "@/models/inventory/Product";
+import User from "@/models/auth/User";
+import DocumentAudit from "@/models/shared/DocumentAudit";
 import { GET as listPos, POST as createPo } from "@/app/api/finance/purchase-orders/route";
 import { GET as listBills, POST as createBill } from "@/app/api/finance/bills/route";
 import { GET as listReceipts, POST as createReceipt } from "@/app/api/inventory/operations/transfers/route";
 import { POST as createDoc } from "@/app/api/v2/docs/[type]/route";
+import { PATCH as patchDoc } from "@/app/api/v2/docs/[type]/[id]/route";
 import { POST as runAction } from "@/app/api/v2/docs/[type]/[id]/actions/[action]/route";
 
 const run = process.env.QA_RUN_DB_TESTS === "1";
@@ -74,6 +78,51 @@ describe.skipIf(!run)("COR-25 and COR-26", () => {
     }
     as("sales");
     expect((await vendorsRoute()).status).toBe(403);
+  });
+
+  it("lists this company's products, without sales prices, to the roles that fill purchase forms", async () => {
+    const product = (tenantId: string, name: string) =>
+      Product.create({ tenantId, header: { name }, tab_general_information: { type: "consu", standard_price: 80, list_price: 120, gstRate: 18, hsnSacCode: "7214" }, createdBy: BUYER });
+    await Promise.all([product(T, "Steel Rod"), product(T, "Payment received from Shah"), product(OTHER, "Another company's product")]);
+    const productsRoute = async () => read(await (await import("@/app/api/v2/purchase/products/route")).GET(req() as any, { params: Promise.resolve({}) } as any));
+    for (const role of ["finance", "inventory", "procurement"]) {
+      as(role);
+      const { status, json } = await productsRoute();
+      expect(status).toBe(200);
+      expect(json.items.map((p: any) => p.header.name)).toEqual(["Steel Rod"]);
+      expect(json.items[0].tab_general_information).toMatchObject({ standard_price: 80, gstRate: 18, hsnSacCode: "7214" });
+      expect(json.items[0].tab_general_information).not.toHaveProperty("list_price");
+    }
+    as("sales");
+    expect((await productsRoute()).status).toBe(403);
+  });
+
+  it("whoever edited a submitted requisition can't approve it, unless they are the only active user", async () => {
+    const { createBuyDoc, runDocAction } = await client();
+    const type = "purchase.requisition";
+    const edit = async (id: string, qty: number) =>
+      read(await patchDoc(new NextRequest("http://localhost/x", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ lines: [{ description: "Rod", qty }] }) }), { params: Promise.resolve({ type, id }) }));
+    const approve = async (id: string) => read(await runAction(req({}, undefined, { "Idempotency-Key": oid() }), { params: Promise.resolve({ type, id, action: "approve" }) }));
+    const submitted = async () => runDocAction(type, await createBuyDoc(type, { lines: [{ description: "Rod", qty: 1 }] }), "submit");
+
+    const pr = await submitted();
+    as("finance", BOSS);
+    expect((await edit(pr._id, 500)).status).toBe(200);
+    const refused = await approve(pr._id);
+    expect([refused.status, refused.json.code]).toEqual([403, "SOD_VIOLATION"]);
+    expect((await PurchaseRequisition.findById(pr._id).lean<any>()).state).toBe("submitted");
+    as("finance", oid());
+    expect((await approve(pr._id)).status).toBe(200); // a third person
+
+    const SOLO = `t-cor26-solo-${RUN}`;
+    const only = await User.collection.insertOne({ tenantId: SOLO, email: `solo-${RUN}@example.com`, status: "active", role: "admin" } as any);
+    as("admin", String(only.insertedId), SOLO);
+    const own = await submitted();
+    expect((await edit(own._id, 2)).status).toBe(200);
+    const alone = await approve(own._id);
+    expect(alone.status, JSON.stringify(alone.json)).toBe(200);
+    expect(alone.json.notice).toMatch(/only active user/);
+    expect(await DocumentAudit.countDocuments({ tenantId: SOLO, action: "self_approval" })).toBe(1);
   });
 
   it("an order, a bill and a receipt for a vendor show its name, and another company's vendor is refused", async () => {

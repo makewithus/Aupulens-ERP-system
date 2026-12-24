@@ -72,8 +72,9 @@ export default function ProcurementWorkspacePage() {
   async function transitionDoc(docType: string, doc: any, action: string, done: string, payload?: Record<string, unknown>) {
     setBusyId(`${doc._id}:${action}`);
     try {
-      await runDocAction(docType, doc, action, payload);
+      const { notice } = await runDocAction(docType, doc, action, payload);
       toast.success(done);
+      if (notice) toast.info(notice);
       await loadWorkspace();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not update");

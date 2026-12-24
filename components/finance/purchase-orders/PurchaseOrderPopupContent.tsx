@@ -4,7 +4,7 @@ import React, { useEffect, useState } from "react";
 import { Building, Calendar, Package, Trash2, Plus } from "lucide-react";
 import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
-import { loadVendors } from "@/lib/purchase/buyClient";
+import { loadProducts, loadVendors } from "@/lib/purchase/buyClient";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -35,15 +35,7 @@ export default function PurchaseOrderPopupContent({
   useEffect(() => {
     let active = true;
     loadVendors().then((items) => active && setVendors(items), (e) => toast.error(e.message));
-    (async () => {
-      try {
-        const productData = await (await fetch("/api/sales/products")).json();
-        if (!active) return;
-        setProducts(productData.items || []);
-      } catch (e) {
-        console.error("Fetch purchase order popup resources error:", e);
-      }
-    })();
+    loadProducts().then((items) => active && setProducts(items), (e) => toast.error(e.message));
     return () => {
       active = false;
     };

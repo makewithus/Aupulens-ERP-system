@@ -484,7 +484,11 @@ export function registerCoreDocTypes(): void {
         label: "Approve Requisition",
         from: ["submitted"],
         to: "approved",
-        sod: { notSameActorAs: ["create", "submit"], message: "Requester/submitter cannot self-approve requisition." },
+        sod: {
+          notSameActorAs: ["create", "submit", "update"],
+          message: "Requester/submitter cannot self-approve requisition, and neither can anyone who edited it. Ask someone else to approve.",
+          soleUserNotice: "You are the only active user, so you approved your own requisition. This is recorded in the audit log.",
+        },
         guard: (ctx) => assertRequisitionApprover(ctx.actor), // a guard, not `roles`: the self-approval refusal comes first
       },
       reject: { name: "reject", label: "Reject Requisition", from: ["submitted"], to: "rejected", roles: ["admin", "master-admin", "finance", "manager"], requireReason: true },
