@@ -150,30 +150,46 @@ export async function resolveAccumulatedDepreciationAccount(
     if (candidateAccounts.length === 1) return candidateAccounts[0]._id;
   }
 
-  const code = await allocateBlock12Code(tenantId, preferredNum);
-  const name = await uniqueContraName(tenantId, displayName(assetAccount), code);
+  const baseName = `Accumulated Depreciation: ${displayName(assetAccount) || "Fixed Asset"}`;
+  const createContra = (code: string, name: string) =>
+    Account.create({
+      tenantId,
+      code,
+      accountCode: code,
+      name,
+      accountName: name,
+      accountClass: "accumulated_depreciation",
+      parentId: assetAccount?._id ?? assetAccountId,
+      ...(assetAccount?.parentAccountId ? { parentAccountId: assetAccount.parentAccountId } : {}),
+      isPosting: true,
+      isSystem: true,
+      isActive: true,
+      status: "active",
+      provenance: { source: "system", reason: "Auto-created Accumulated Depreciation contra account (B4/G8)" },
+    });
 
-  // Two first postings at once build the same account: the one that loses the unique index uses the winner's.
-  const created = await Account.create({
-    tenantId,
-    code,
-    accountCode: code,
-    name,
-    accountName: name,
-    accountClass: "accumulated_depreciation",
-    parentId: assetAccount?._id ?? assetAccountId,
-    ...(assetAccount?.parentAccountId ? { parentAccountId: assetAccount.parentAccountId } : {}),
-    isPosting: true,
-    isSystem: true,
-    isActive: true,
-    status: "active",
-    provenance: { source: "system", reason: "Auto-created Accumulated Depreciation contra account (B4/G8)" },
-  }).catch(async (error: { code?: number }) => {
-    const other = error?.code === 11000 ? await findLinked() : null;
-    if (!other) throw error;
-    return other;
-  });
+  // Try the deterministic code/name before scanning for free slots: two first postings at once
+  // then collide on the unique index instead of each picking a different code/name and creating two.
+  const tryCreate = async (code: string, name: string): Promise<mongoose.Types.ObjectId | null> => {
+    try {
+      return (await createContra(code, name))._id as mongoose.Types.ObjectId;
+    } catch (error: any) {
+      if (error?.code !== 11000) throw error;
+      return (await findLinked())?._id ?? null;
+    }
+  };
 
-  return created._id as mongoose.Types.ObjectId;
+  if (preferredNum !== null && Number.isInteger(preferredNum) && preferredNum >= BLOCK_12_MIN && preferredNum <= BLOCK_12_MAX) {
+    const id = await tryCreate(String(preferredNum), baseName);
+    if (id) return id;
+  }
+
+  const code = await allocateBlock12Code(tenantId, null);
+  const id = await tryCreate(code, baseName);
+  if (id) return id;
+  const fallbackName = await uniqueContraName(tenantId, displayName(assetAccount), code);
+  const fallbackId = await tryCreate(code, fallbackName);
+  if (fallbackId) return fallbackId;
+  throw new Error(`Could not create Accumulated Depreciation contra account for "${displayName(assetAccount) || code}".`);
 }
 
