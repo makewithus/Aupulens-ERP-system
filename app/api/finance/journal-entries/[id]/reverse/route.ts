@@ -8,7 +8,9 @@ import { assertTransactionNotLocked, TransactionLockError } from "@/lib/accounti
 import { reverseJournal, PostingRuleError } from "@/lib/accounting/posting";
 import { FiscalYearClosedError } from "@/lib/accounting/fiscalYearLock";
 import { runFinancialTransaction } from "@/lib/accounting/financialTransaction";
-import mongoose from "mongoose";
+import { reverseOnProblem } from "@/lib/finance/journalForm";
+import { dayToDate, planReversal } from "@/lib/accounting/scheduledReversals";
+import { businessDate } from "@/lib/accounting/reportDate";
 
 export async function POST(
   req: NextRequest,
@@ -49,10 +51,27 @@ export async function POST(
       );
     }
 
-    // C-20: the reversal is a new journal entry dated today (the original is not edited), so the Accountant lock is
+    // JRN-03: `date` (YYYY-MM-DD) reverses on that day: a later day is planned, null clears the plan. No date means today.
+    const body = await req.json().catch(() => ({}));
+    const day: unknown = body?.date;
+    if (day === null) {
+      await planReversal(tenantId, id, null, userId);
+      return NextResponse.json({ success: true, message: "Planned reversal cancelled." });
+    }
+    const today = businessDate(new Date());
+    if (day !== undefined) {
+      const problem = reverseOnProblem(day, originalEntry.header?.date, true);
+      if (problem) return NextResponse.json({ error: problem }, { status: 400 });
+      if ((day as string) > today) {
+        await planReversal(tenantId, id, day as string, userId);
+        return NextResponse.json({ success: true, message: "Reversal planned.", reverseOn: day });
+      }
+    }
+
+    // C-20: the reversal is a new journal entry dated today, or the day asked for (the original is not edited), so the Accountant lock is
     // checked on the reversal date, as the journal-entry routes do. Reversing an entry from a closed period into an open
     // one stays possible: that is the correction the bills route points users to.
-    const reversalDate = new Date();
+    const reversalDate = day === undefined || day === today ? new Date() : dayToDate(day as string);
     try {
       await assertTransactionNotLocked(tenantId, TRANSACTION_LOCK_MODULE.ACCOUNTANT, reversalDate);
     } catch (lockError) {

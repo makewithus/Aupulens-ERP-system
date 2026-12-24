@@ -18,8 +18,11 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { AdjustmentFields, JournalPartyField, PARTY_LABEL, type PartyOption } from "@/components/accounting/JournalFormFields";
-import { journalAdjustment, linePartyType, needsAdjustment } from "@/lib/finance/journalForm";
+import { JournalReversePanel } from "@/components/accounting/JournalReversePanel";
+import { JournalSentenceBox, type SentenceFill } from "@/components/accounting/JournalSentenceBox";
+import { businessDate } from "@/lib/accounting/reportDate";
+import { AdjustmentFields, JournalEffect, JournalPartyField, PARTY_LABEL, type PartyOption } from "@/components/accounting/JournalFormFields";
+import { journalAdjustment, linePartyType, needsAdjustment, reverseOnProblem } from "@/lib/finance/journalForm";
 import type { PartyType } from "@/lib/accounting/classes/registry";
 import { SelectSearchAdd } from "@/components/dashboard/SelectSearchAdd";
 import { toast } from "sonner";
@@ -44,12 +47,15 @@ interface JournalEntryPopupContentProps {
   formData: any;
   setFormData: (data: any) => void;
   isViewOnly?: boolean;
+  /** Called after a posted entry was reversed or its reversal planned; without it the panel is not shown. */
+  onReversed?: () => void;
 }
 
 export function JournalEntryPopupContent({
   formData,
   setFormData,
   isViewOnly = false,
+  onReversed,
 }: JournalEntryPopupContentProps) {
   const [accounts, setAccounts] = React.useState<any[]>([]);
   const [accountsLoading, setAccountsLoading] = React.useState(true);
@@ -280,6 +286,22 @@ export function JournalEntryPopupContent({
     }));
   };
 
+  const applySentence = (fill: SentenceFill) => {
+    setFormData((prev: any) => ({
+      ...prev,
+      header: { ...prev.header, date: fill.date },
+      reverseOn: fill.reverseOn ?? "",
+      lineIds: fill.lineIds.map((l) => (linePartyType(classOf(l.accountId)) === null ? { ...l, partnerId: "" } : l)),
+    }));
+    calculateTotals(fill.lineIds);
+  };
+  const nameOfParty = (l: any) => l.partnerId?.name || Object.values(partners).flat().find((p) => p._id === idOf(l.partnerId))?.name;
+  const effectLines = (formData.lineIds || []).map((l: any) => ({
+    name: accountOptions.find((a) => a._id === idOf(l.accountId))?.name || l.accountId?.accountName || l.accountId?.name || "",
+    accountClass: classOf(l.accountId), party: nameOfParty(l), debit: l.debit, credit: l.credit,
+  }));
+  const reverseProblem = formData.reverseOn && !isViewOnly ? reverseOnProblem(formData.reverseOn, formData.header?.date || new Date()) : null;
+
   const onAddAccount = async (newAcc: any) => {
     try {
       const res = await fetch("/api/accounting/accounts", {
@@ -303,6 +325,9 @@ export function JournalEntryPopupContent({
 
   return (
     <div className="space-y-8 py-4 max-h-[70vh] overflow-y-auto px-1">
+      {!isViewOnly && <JournalSentenceBox onFill={applySentence} />}
+      {formData.status === "posted" && onReversed && <JournalReversePanel key={formData._id} entry={formData} onDone={onReversed} />}
+
       {/* Header Info */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
         <div className="space-y-2">
@@ -331,7 +356,7 @@ export function JournalEntryPopupContent({
             type="date"
             value={
               formData.header?.date
-                ? new Date(formData.header.date).toISOString().split("T")[0]
+                ? businessDate(formData.header.date) ?? ""
                 : ""
             }
             onChange={(e) =>
@@ -363,7 +388,22 @@ export function JournalEntryPopupContent({
           />
         </div>
 
-
+        {!isViewOnly && (
+          <div className="space-y-2">
+            <Label htmlFor="journal-reverse-on" className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-2">
+              <CalendarIcon className="h-3 w-3" /> Reverse on (optional)
+            </Label>
+            <Input
+              id="journal-reverse-on"
+              type="date"
+              value={formData.reverseOn || ""}
+              onChange={(e) => setFormData({ ...formData, reverseOn: e.target.value })}
+              aria-invalid={Boolean(reverseProblem)}
+              className="rounded-none border-t-0 border-x-0 border-b-2 bg-transparent focus-visible:ring-0 px-0 h-9"
+            />
+            {reverseProblem && <p role="alert" className="text-xs text-(--negative-text)">{reverseProblem}</p>}
+          </div>
+        )}
       </div>
 
       {/* Journal Lines */}
@@ -537,6 +577,8 @@ export function JournalEntryPopupContent({
             )}
           </Table>
         </div>
+
+        <JournalEffect lines={effectLines} />
 
         <AdjustmentFields
           on={adjustmentRequired || adjustment.isAdjustment}

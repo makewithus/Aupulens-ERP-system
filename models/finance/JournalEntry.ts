@@ -45,6 +45,8 @@ export interface IJournalEntry extends Document {
   /** JRN-02: a manual correction of an account a module normally owns, and why it was made. */
   isAdjustment?: boolean;
   adjustmentReason?: string;
+  /** JRN-03: the business day (YYYY-MM-DD) this journal is to be reversed on; lib/accounting/scheduledReversals.ts posts it. */
+  reverseOn?: string;
   // ─── Posting guard (PRD §66.3, ACC-05): written by lib/accounting/posting.ts, never from a request ───
   origin?: string; // module that wrote the journal (registry SourceModule)
   payrollRunId?: mongoose.Types.ObjectId; // §67.10 D2: the Payroll run a payroll journal posts
@@ -135,6 +137,7 @@ const JournalEntrySchema = new Schema<IJournalEntry>(
     },
     isAdjustment: { type: Boolean },
     adjustmentReason: { type: String },
+    reverseOn: { type: String },
     // ─── Existing fields ───
     origin: { type: String },
     payrollRunId: { type: Schema.Types.ObjectId, ref: "Payroll" },
@@ -205,6 +208,7 @@ JournalEntrySchema.index({ voucherType: 1, tenantId: 1 });
 JournalEntrySchema.index({ voucherStatus: 1, tenantId: 1 });
 JournalEntrySchema.index({ tenantId: 1, createdAt: -1 });
 JournalEntrySchema.index({ tenantId: 1, "header.date": 1 });
+JournalEntrySchema.index({ reverseOn: 1, tenantId: 1 }, { partialFilterExpression: { reverseOn: { $type: "string" } } });
 // ACC-05/COA-06: the posting guard reads each account's posted balance; without this every posting scans the tenant's journals.
 JournalEntrySchema.index({ tenantId: 1, "lineIds.accountId": 1, status: 1 });
 // Every Finance report builder (lib/accounting/reports.ts) filters posted

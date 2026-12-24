@@ -1,8 +1,12 @@
 /** JRN-01..04 (§61.12.7): what the journal form shows for an account, and the pure rules behind it. No DB. */
 import { describe, it, expect } from "vitest";
+import { readFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
-import { AdjustmentFields, JournalPartyField } from "@/components/accounting/JournalFormFields";
-import { journalAdjustment, linePartyType, needsAdjustment } from "@/lib/finance/journalForm";
+import { JournalEntryPopupContent } from "@/components/accounting/JournalEntryPopupContent";
+import { JournalViewTabs, RecurringSchedules } from "@/components/accounting/JournalViews";
+import { AdjustmentFields, JournalEffect, JournalPartyField } from "@/components/accounting/JournalFormFields";
+import { fillFromRun } from "@/components/accounting/JournalSentenceBox";
+import { journalAdjustment, journalEffect, linePartyType, needsAdjustment, reversalDay, reverseOnProblem, splitReversal } from "@/lib/finance/journalForm";
 
 const options = {
   customer: [{ _id: "c1", name: "Customer Co", partyType: "Customer" }],
@@ -39,5 +43,66 @@ describe("JRN-01/02 journal form", () => {
     expect(journalAdjustment({ isAdjustment: true, adjustmentReason: " waived " })).toEqual({ isAdjustment: true, reason: "waived" });
     expect(journalAdjustment({ header: { ref: "Adjustment: opening correction" } })).toEqual({ isAdjustment: true, reason: "opening correction" });
     expect(journalAdjustment({ adjustmentReason: "waived" })).toEqual({ isAdjustment: false, reason: "" });
+  });
+});
+
+describe("JRN-03 effect line and Reverse on", () => {
+  const payables = { name: "Trade payables", accountClass: "trade_payable", party: "Sharma Traders" };
+
+  it("says what the entry does in plain English", () => {
+    expect(journalEffect([{ ...payables, debit: 1000 }, { name: "Other income", accountClass: "other_income", credit: 1000 }]))
+      .toEqual(["You owe Sharma Traders ₹1,000.00 less.", "Other income goes up by ₹1,000.00."]);
+    expect(journalEffect([{ name: "Trade receivables", accountClass: "trade_receivable", party: "Acme", debit: 0.1 }, { name: "Rent", accountClass: "other_expense", credit: 0.1 }]))
+      .toEqual(["Acme owes you ₹0.10 more.", "Rent goes down by ₹0.10."]);
+  });
+
+  it("does not guess: an unbalanced entry and an account with no class are said plainly", () => {
+    expect(journalEffect([{ ...payables, debit: 1000 }, { name: "Rent", accountClass: "other_expense", credit: 900 }])).toEqual(["Debits and credits differ by ₹100.00, so this cannot post yet."]);
+    expect(journalEffect([{ name: "Old account", debit: 5 }, { name: "Rent", accountClass: "other_expense", credit: 5 }])[0]).toMatch(/effect is not known/);
+    expect(renderToStaticMarkup(<JournalEffect lines={[]} />)).toBe("");
+  });
+
+  it("keeps the reversal date of a sentence, and never moves a date that has gone by", () => {
+    expect(splitReversal("Accrue November electricity ₹7,00,000, reverse it on 1 December.")).toEqual({ text: "Accrue November electricity ₹7,00,000", reversal: "1 December" });
+    expect(splitReversal("Accrue ₹45,000 audit fee")).toEqual({ text: "Accrue ₹45,000 audit fee", reversal: null });
+    const now = new Date("2026-12-24T06:00:00Z");
+    expect(reversalDay("1 December", "2026-11-30", now)).toBe("2026-12-01");
+    expect(reversalDay("1 January", "2026-12-24", now)).toBe("2027-01-01");
+    expect(reversalDay("1 December", "2026-12-24", now)).toBe("2026-12-01"); // shown as a problem, not pushed to 2027
+    expect(reversalDay("the March entry", "2026-12-24", now)).toBeNull();
+    expect(reverseOnProblem("2026-12-01", "2026-12-24")).toMatch(/after the entry's date \(24\/12\/2026\)/);
+    expect(reverseOnProblem("2026-02-30", "2026-01-01")).toMatch(/not a valid date/);
+    expect(reverseOnProblem("2026-12-24", "2026-12-24", true)).toBeNull();
+  });
+
+  it("does not fill the form when the reversal date cannot be read", () => {
+    const run = { _id: "r", draft: { date: "2026-12-24" }, preview: { lines: [{ accountId: "a", debitMinor: 100, creditMinor: 0 }, { accountId: "b", debitMinor: 0, creditMinor: 100 }] } };
+    expect(fillFromRun(run, "Accrue", "whenever")).toEqual({ problem: expect.stringMatching(/whenever/) });
+    expect(fillFromRun(run, "Accrue", null)).toMatchObject({ fill: { date: "2026-12-24", lineIds: [{ debit: 1, credit: 0 }, { debit: 0, credit: 1 }] } });
+    expect(fillFromRun({ _id: "r" }, "Accrue", null)).toHaveProperty("problem");
+  });
+});
+
+describe("JRN-03/04 screen parts", () => {
+  it("a new entry shows the sentence box, Reverse on and the adjustment switch; a posted one shows the reverse panel instead", () => {
+    const form = (status: string, extra: object = {}) => renderToStaticMarkup(
+      <JournalEntryPopupContent formData={{ _id: "j1", status, header: { date: "2026-12-24" }, lineIds: [{ accountId: "", debit: 0, credit: 0 }], ...extra }} setFormData={() => {}} isViewOnly={status === "posted"} onReversed={() => {}} />,
+    );
+    const draft = form("draft", { reverseOn: "2026-12-01" });
+    for (const text of ["Describe the entry", "Reverse on (optional)", "must be after the entry", "Adjustment"]) expect(draft).toContain(text);
+    expect(draft).not.toContain("Reverse now");
+    const posted = form("posted", { reverseOn: "2027-01-05" });
+    expect(posted).toContain("Reverses on 05/01/2027.");
+    expect(posted).toContain("Cancel the planned reversal");
+    expect(posted).not.toContain("Describe the entry");
+    expect(form("posted", { isReversed: true })).toContain("has been reversed");
+  });
+
+  it("the list has its four views, opens on Needs action, and says when no schedule exists", () => {
+    const tabs = renderToStaticMarkup(<JournalViewTabs view="action" onChange={() => {}} />);
+    expect(tabs).toMatch(/aria-pressed="true"[^>]*>Needs action</);
+    for (const label of ["All", "Templates", "Recurring"]) expect(tabs).toContain(`>${label}<`);
+    expect(readFileSync("app/finance/accounting/journal-entries/page.tsx", "utf8")).toContain('useState<JournalView>("action")');
+    expect(renderToStaticMarkup(<RecurringSchedules schedules={[]} />)).toContain("No recurring schedules");
   });
 });

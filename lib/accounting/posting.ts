@@ -87,6 +87,8 @@ export type JournalPostingInput = {
   /** JRN-02: a tagged adjustment and why it was made (ADJUSTMENT_ONLY classes need both). */
   isAdjustment?: boolean;
   adjustmentReason?: string;
+  /** JRN-03: the business day (YYYY-MM-DD) to reverse this journal on. */
+  reverseOn?: string;
   /** ACC-05: the module writing the journal; derived from the voucher/journal type when omitted. */
   origin?: JournalOrigin;
   reversedEntryId?: string | mongoose.Types.ObjectId;

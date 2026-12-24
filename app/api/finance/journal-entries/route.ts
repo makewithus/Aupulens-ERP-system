@@ -10,6 +10,9 @@ import {
   VOUCHER_TYPE,
 } from "@/lib/constants/statuses";
 import { manualJournalRefusal } from "@/lib/accounting/manualJournal";
+import { needsActionFilter, plannedReversalFilter, reverseIfDue } from "@/lib/accounting/scheduledReversals";
+import { reverseOnProblem } from "@/lib/finance/journalForm";
+import AiSchedule, { AI_SCHEDULE_STATUS } from "@/models/ai/AiSchedule";
 import { createJournalEntry, isAwaitingReview, PostingRuleError } from "@/lib/accounting/posting";
 import { FiscalYearClosedError } from "@/lib/accounting/fiscalYearLock";
 import { getJournalLineTotals, journalLinesAreBalanced } from "@/lib/accounting/journal-validation";
@@ -64,6 +67,11 @@ export async function GET(req: NextRequest) {
       if (Object.keys(range).length > 0) filter["header.date"] = range;
     }
 
+    // JRN-04: the list by what needs action, and what repeats or reverses on its own.
+    const view = searchParams.get("view");
+    if (view === "action") filter.$and = [needsActionFilter()];
+    if (view === "recurring") Object.assign(filter, plannedReversalFilter());
+
     const [total, items] = await Promise.all([
       JournalEntry.countDocuments(filter),
       JournalEntry.find(filter)
@@ -75,7 +83,11 @@ export async function GET(req: NextRequest) {
     ]);
 
     await loadJournalParties(items, tenantId);
-    return NextResponse.json({ items, total, page, totalPages: Math.ceil(total / limit) });
+    const schedules = view === "recurring"
+      ? await AiSchedule.find({ tenantId, status: { $nin: [AI_SCHEDULE_STATUS.COMPLETED, AI_SCHEDULE_STATUS.CANCELLED] } }, "scheduleType status frequency totalAmount remaining nextRunDate endDate")
+          .sort({ nextRunDate: 1 }).limit(100).lean()
+      : undefined;
+    return NextResponse.json({ items, total, page, totalPages: Math.ceil(total / limit), ...(schedules ? { schedules } : {}) });
   } catch (error: any) {
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
@@ -128,6 +140,10 @@ export async function POST(req: NextRequest) {
       throw lockError;
     }
 
+    if (!body.reverseOn) delete body.reverseOn;
+    const reverseProblem = body.reverseOn ? reverseOnProblem(body.reverseOn, body.header?.date || new Date()) : null;
+    if (reverseProblem) return NextResponse.json({ error: reverseProblem }, { status: 400 });
+
     // Apply Smart Rules
     const classification = await applySemanticRulesAndClassify(body, tenantId);
     if (!classification.ok) {
@@ -155,7 +171,7 @@ export async function POST(req: NextRequest) {
     if (isAwaitingReview(entry)) {
       return NextResponse.json({ error: "NEEDS_REVIEW", message: "Saved as a draft: another user must clear the review flags before it posts.", journal: entry, flags: entry.ruleFlags }, { status: 409 });
     }
-    return NextResponse.json(entry);
+    return NextResponse.json(await reverseIfDue(tenantId, entry));
   } catch (error: any) {
     if (error instanceof PostingRuleError) return NextResponse.json(error.body, { status: error.status });
     if (error instanceof FiscalYearClosedError) return NextResponse.json(error.body, { status: error.status });

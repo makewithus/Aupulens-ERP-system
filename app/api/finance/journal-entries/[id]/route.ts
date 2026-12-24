@@ -18,6 +18,8 @@ import {
 } from "@/lib/accounting/journal-validation";
 import { applySemanticRulesAndClassify } from "@/lib/accounting/smart-rules";
 import { manualJournalRefusal } from "@/lib/accounting/manualJournal";
+import { reverseIfDue } from "@/lib/accounting/scheduledReversals";
+import { reverseOnProblem } from "@/lib/finance/journalForm";
 import { AdjustmentApprovalError, clearJournalFlags, deleteDraftJournalEntry, isAwaitingReview, PostingRuleError, updateJournalEntry } from "@/lib/accounting/posting";
 import { FiscalYearClosedError } from "@/lib/accounting/fiscalYearLock";
 import { assertTransactionNotLocked, TransactionLockError } from "@/lib/accounting/transactionLock";
@@ -146,6 +148,11 @@ export async function PATCH(
     // MA-7: approval and validation stamps are set only by the transitions and quick-post below.
     dropFields(body, JOURNAL_AUDIT_FIELDS);
 
+    if (body.reverseOn === "") body.reverseOn = null;
+    const reverseOn = body.reverseOn === undefined ? existing.reverseOn : body.reverseOn;
+    const reverseProblem = reverseOn && !existingIsPosted ? reverseOnProblem(reverseOn, body.header?.date ?? existing.header?.date) : null;
+    if (reverseProblem) return NextResponse.json({ error: reverseProblem }, { status: 400 });
+
     const quickPostRequested =
       body.status === DOCUMENT_STATUS.POSTED &&
       !body.voucherStatus &&
@@ -246,7 +253,7 @@ export async function PATCH(
     if (wantsPost && isAwaitingReview(item)) {
       return NextResponse.json({ error: "NEEDS_REVIEW", message: "Another user must clear the review flags before this journal posts.", journal: item, flags: item?.ruleFlags }, { status: 409 });
     }
-    return NextResponse.json(item);
+    return NextResponse.json(wantsPost && item ? await reverseIfDue(tenantId, item) : item);
   } catch (error: any) {
     if (error instanceof PostingRuleError) return NextResponse.json(error.body, { status: error.status });
     if (error instanceof FiscalYearClosedError) return NextResponse.json(error.body, { status: error.status });

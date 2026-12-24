@@ -3,8 +3,8 @@
 import { SelectSearchAdd } from "@/components/dashboard/SelectSearchAdd";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
-import { inputClass } from "@/components/finance/statements/shared";
-import { linePartyType } from "@/lib/finance/journalForm";
+import { infoBannerClass, inputClass } from "@/components/finance/statements/shared";
+import { journalEffect, linePartyType, type EffectLine } from "@/lib/finance/journalForm";
 import type { PartyType } from "@/lib/accounting/classes/registry";
 
 export type PartyOption = { _id: string; name: string; partyType: string };
@@ -26,7 +26,10 @@ export function JournalPartyField({ hasAccount, accountClass, partner, options, 
   const type = hasAccount ? linePartyType(accountClass) : null;
   const partnerId = typeof partner === "string" ? partner : partner?._id ? String(partner._id) : "";
   // No party for this class. One stored earlier (by a module) is shown, not offered for editing.
-  if (type === null) return partner?.name ? <span className="px-3 text-xs text-muted-foreground">{partner.name}</span> : null;
+  if (type === null) {
+    const stored = partner?.name || Object.values(options).flat().find((p) => p._id === partnerId)?.name;
+    return stored ? <span className="px-3 text-xs text-muted-foreground">{stored}</span> : null;
+  }
 
   const label = type ? PARTY_LABEL[type] : "Party";
   const types: PartyType[] = type ? [type] : ["customer", "vendor", "employee"];
@@ -90,6 +93,18 @@ export function AdjustmentFields({ on, required, reason, disabled, onToggle, onR
           />
         </div>
       )}
+    </div>
+  );
+}
+
+/** JRN-03: what the entry does, in plain English, under its lines. */
+export function JournalEffect({ lines }: { lines: EffectLine[] }) {
+  const effect = journalEffect(lines);
+  if (!effect.length) return null;
+  return (
+    <div role="status" aria-label="Effect of this entry" className={infoBannerClass}>
+      <span className="font-medium text-foreground">Effect: </span>
+      {effect.join(" ")}
     </div>
   );
 }

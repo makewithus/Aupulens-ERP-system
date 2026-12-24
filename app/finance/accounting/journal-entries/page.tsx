@@ -50,6 +50,10 @@ import {
   Ban,
 } from "lucide-react";
 import { ModularModal } from "@/components/dashboard/ModularModal";
+import { JournalTemplates, JournalViewTabs, RecurringSchedules, type JournalView } from "@/components/accounting/JournalViews";
+import { alertBannerClass, dayLabel, today } from "@/components/finance/statements/shared";
+import { formatBusinessDate } from "@/lib/accounting/reportDate";
+import { journalNeeds } from "@/lib/finance/journalForm";
 import { JournalEntryPopupContent } from "@/components/accounting/JournalEntryPopupContent";
 import {
   VOUCHER_STATUS,
@@ -69,7 +73,10 @@ const LIMIT = 10;
 export default function JournalEntriesPage() {
   const { data: session, status } = useSession();
   const router = useRouter();
+  const [view, setView] = useState<JournalView>("action");
   const [items, setItems] = useState<any[]>([]);
+  const [schedules, setSchedules] = useState<any[]>([]);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
@@ -94,32 +101,38 @@ export default function JournalEntriesPage() {
 
   useEffect(() => {
     setPage(1);
-  }, [debouncedQuery, voucherTypeFilter, voucherStatusFilter, dateFrom, dateTo]);
+  }, [debouncedQuery, voucherTypeFilter, voucherStatusFilter, dateFrom, dateTo, view]);
 
-  const load = useCallback(async (currentPage = 1, search = "", voucherType = "", voucherStatus = "", from = "", to = "") => {
+  const load = useCallback(async () => {
+    if (view === "templates") return;
     try {
       setLoading(true);
-      const params = new URLSearchParams({ page: String(currentPage), limit: String(LIMIT) });
-      if (search) params.set("search", search);
-      if (voucherType) params.set("voucherType", voucherType);
-      if (voucherStatus) params.set("voucherStatus", voucherStatus);
-      if (from) params.set("dateFrom", from);
-      if (to) params.set("dateTo", to);
+      const params = new URLSearchParams({ page: String(page), limit: String(LIMIT) });
+      if (view !== "all") params.set("view", view);
+      if (debouncedQuery) params.set("search", debouncedQuery);
+      if (voucherTypeFilter) params.set("voucherType", voucherTypeFilter);
+      if (voucherStatusFilter) params.set("voucherStatus", voucherStatusFilter);
+      if (dateFrom) params.set("dateFrom", dateFrom);
+      if (dateTo) params.set("dateTo", dateTo);
       const res = await cachedFetch(`/api/finance/journal-entries?${params.toString()}`);
+      if (!res.ok) throw new Error("load failed");
       const json = await res.json();
+      setLoadFailed(false);
       setItems(json.items || []);
+      setSchedules(json.schedules || []);
       setTotal(json.total ?? 0);
       setTotalPages(json.totalPages ?? 1);
     } catch (error) {
+      setLoadFailed(true);
       toast.error("Failed to load journal entries");
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [view, page, debouncedQuery, voucherTypeFilter, voucherStatusFilter, dateFrom, dateTo]);
 
   useEffect(() => {
-    if (status === "authenticated") load(page, debouncedQuery, voucherTypeFilter, voucherStatusFilter, dateFrom, dateTo);
-  }, [status, router, load, page, debouncedQuery, voucherTypeFilter, voucherStatusFilter, dateFrom, dateTo]);
+    if (status === "authenticated") load();
+  }, [status, load]);
 
   const hasActiveFilters = !!(query || voucherTypeFilter || voucherStatusFilter || dateFrom || dateTo);
   const resetFilters = () => {
@@ -130,15 +143,15 @@ export default function JournalEntriesPage() {
     setDateTo("");
   };
 
-  const handleOpenCreate = () => {
+  const handleOpenCreate = (from?: { ref: string; lineIds: any[] }) => {
     setFormData({
       header: {
         name: "", // Will be auto-generated if empty
         date: new Date(),
-        ref: "",
+        ref: from?.ref ?? "",
         journalType: "general",
       },
-      lineIds: [
+      lineIds: from?.lineIds.length ? from.lineIds : [
         { accountId: "", partnerId: "", label: "", debit: 0, credit: 0 },
         { accountId: "", partnerId: "", label: "", debit: 0, credit: 0 },
       ],
@@ -270,13 +283,15 @@ export default function JournalEntriesPage() {
         }
       }
 
+      const saved = await res.json().catch(() => ({}));
+      if (saved.reversalProblem) toast.error(`Posted, but not reversed yet: ${saved.reversalProblem}`);
       toast.success(
-        payload.status === "posted"
-          ? "Journal entry posted successfully"
-          : "Journal entry saved as draft",
+        payload.status !== "posted" ? "Journal entry saved as draft"
+          : saved.isReversed ? `Journal entry posted and reversed on ${dayLabel(saved.reverseOn)}`
+          : "Journal entry posted successfully",
       );
       setIsModalOpen(false);
-      load(page, debouncedQuery, voucherTypeFilter, voucherStatusFilter);
+      load();
     } catch (error: any) {
       toast.error(error.message);
     } finally {
@@ -293,7 +308,7 @@ export default function JournalEntriesPage() {
       });
       if (res.ok) {
         toast.success("Entry deleted");
-        load(page, debouncedQuery, voucherTypeFilter, voucherStatusFilter);
+        load();
       } else {
         const error = await res.json();
         toast.error(error.error || "Failed to delete entry");
@@ -320,7 +335,7 @@ export default function JournalEntriesPage() {
       userEmail={session?.user?.email ?? ""}
       userRole={(session?.user as any)?.role ?? "finance"}
       onSignOut={() => signOut({ callbackUrl: "/auth/finance" })}
-      onRefresh={() => load(page, debouncedQuery, voucherTypeFilter, voucherStatusFilter, dateFrom, dateTo)}
+      onRefresh={() => load()}
     >
       <div className="p-4 sm:p-6 lg:p-8 space-y-6 min-w-0 max-w-full">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -404,7 +419,7 @@ export default function JournalEntriesPage() {
                 Record View
               </Button>
             )}
-            <Button onClick={handleOpenCreate} className="w-full sm:w-auto">
+            <Button onClick={() => handleOpenCreate()} className="w-full sm:w-auto">
               <Plus className="h-4 w-4 mr-2" /> New Entry
             </Button>
           </div>
@@ -442,9 +457,14 @@ export default function JournalEntriesPage() {
           />
         )}
 
-        <Card className="border-none shadow-none bg-transparent">
-          <CardContent className="p-0">
-            {loading ? (
+        <JournalViewTabs view={view} onChange={setView} />
+
+        {view === "templates" ? <JournalTemplates onUse={handleOpenCreate} /> : <Card className="border-none shadow-none bg-transparent">
+          <CardContent className="p-0 space-y-4">
+            {view === "recurring" && !loading && !loadFailed && <RecurringSchedules schedules={schedules} />}
+            {loadFailed ? (
+              <p role="alert" className={alertBannerClass}>The journal entries did not load. Refresh to try again.</p>
+            ) : loading ? (
               <div className="space-y-4">
                 <Skeleton className="h-12 w-full" />
                 <Skeleton className="h-12 w-full" />
@@ -453,7 +473,10 @@ export default function JournalEntriesPage() {
               <div className="flex flex-col items-center justify-center py-20 bg-background rounded-xl border border-dashed">
                 <BookOpen className="h-12 w-12 text-muted-foreground mb-4 opacity-20" />
                 <p className="text-muted-foreground">
-                  No journal entries found
+                  {hasActiveFilters ? "No journal entries match these filters"
+                    : view === "action" ? "Nothing needs action"
+                    : view === "recurring" ? "No reversals are planned"
+                    : "No journal entries found"}
                 </p>
               </div>
             ) : (
@@ -477,10 +500,15 @@ export default function JournalEntriesPage() {
                         className="hover:bg-muted/20 transition-colors text-sm group"
                       >
                         <TableCell className="px-3 sm:px-6 py-3 sm:py-4 whitespace-nowrap text-muted-foreground">
-                          {new Date(item.header?.date).toLocaleDateString()}
+                          {formatBusinessDate(item.header?.date)}
                         </TableCell>
                         <TableCell className="px-3 sm:px-6 py-3 sm:py-4 whitespace-nowrap font-bold text-primary">
                           {item.header?.name}
+                          {(journalNeeds(item, today()) || (item.reverseOn && !item.isReversed)) && (
+                            <p className="max-w-xs whitespace-normal text-xs font-normal text-muted-foreground">
+                              {journalNeeds(item, today()) ?? `Reverses on ${dayLabel(item.reverseOn)}.`}
+                            </p>
+                          )}
                         </TableCell>
                         <TableCell className="px-3 sm:px-6 py-3 sm:py-4 whitespace-nowrap text-muted-foreground">
                           {item.header?.ref || "-"}
@@ -566,7 +594,7 @@ export default function JournalEntriesPage() {
               </div>
             )}
           </CardContent>
-        </Card>
+        </Card>}
       </div>
 
       <ModularModal
@@ -625,6 +653,10 @@ export default function JournalEntriesPage() {
               formData={formData}
               setFormData={setFormData}
               isViewOnly={formData.status === "posted"}
+              onReversed={() => {
+                setIsModalOpen(false);
+                load();
+              }}
             />
           </>
         )}

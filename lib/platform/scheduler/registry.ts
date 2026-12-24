@@ -832,6 +832,19 @@ export const JOB_REGISTRY: JobDefinition[] = [
       return { tenantsScanned: orgs.length, flagsRaised, proposalsCreated };
     },
   },
+  {
+    // JRN-03: a journal with "Reverse on" gets its reversal on that day.
+    jobId: "journal-reversals",
+    description: "Post the reversals planned on journals once their day arrives; one in a locked period stays overdue.",
+    owner: "finance",
+    scheduleLabel: "hourly",
+    intervalMinutes: 60,
+    handler: async () => {
+      await connectDB();
+      const { runDueReversals } = await import("@/lib/accounting/scheduledReversals");
+      return runDueReversals();
+    },
+  },
 ];
 
 export function getJobDefinition(jobId: string): JobDefinition | undefined {
