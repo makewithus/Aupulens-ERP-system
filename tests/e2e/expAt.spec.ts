@@ -229,7 +229,7 @@ test("EXP-AT-020: every COR case in a new company", async ({ browser }) => {
     await open("/finance/bills");
     await own.page.getByText("Goods 1000").or(own.page.locator("table tbody tr").filter({ hasText: "1,180" })).first().waitFor();
     const before = (await ledger(T)).id(m.second.glAccountId);
-    ok(await own.call("PATCH", paidBill.url, { paymentAmount: 1180, paymentAccountId: m.second.glAccountId, paymentDate: "2026-11-20" }));
+    ok(await own.call("PATCH", paidBill.url, { paymentAmount: 1180, paymentAccountId: m.second.glAccountId, paidDate: "2026-11-20" }));
     expect(r2((await ledger(T)).id(m.second.glAccountId) - before)).toBe(-1180);
     return "picker defaults to the main bank; payment left the chosen bank";
   });
@@ -431,7 +431,7 @@ test("EXP-AT-021: one month ties to the ledger", async ({ browser }) => {
   const po = await poFor(own, m, 50, 100);
   await transfer(own, "incoming", m.supplier, m.rod, 50, { sourceDocument: po.name });
   const bill = await postBill(own, own, billBody(m, 5000, 900, { poReference: po.name, invoiceLines: [{ productId: m.rod, name: "Rod", quantity: 50, priceUnit: 100, priceSubtotal: 5000, accountId: m.expenseAccount }] }));
-  ok(await own.call("PATCH", bill.url, { paymentAmount: 2000, paymentAccountId: m.main.glAccountId, paymentDate: "2026-11-20" }));
+  ok(await own.call("PATCH", bill.url, { paymentAmount: 2000, paymentAccountId: m.main.glAccountId, paidDate: "2026-11-20" }));
   await transfer(own, "outgoing", m.buyer, m.rod, 20);
   const sale = await invoice(own, m, 100_000);
   await invoice(own, m, 4000, { invoiceDate: "2026-11-21" });
@@ -445,12 +445,12 @@ test("EXP-AT-021: one month ties to the ledger", async ({ browser }) => {
   ok(await own.call("POST", "/api/finance/assets/compute", { assetId: asset._id, date: "2026-11-30" }));
   const p = await payroll(own, own, m, { employeeId: emp._id, overtimeDay: "2026-11-10" });
 
-  const monthEnd = { "header.date": { $lte: new Date("2026-11-30T23:59:59+05:30") } };
+  const monthEnd = { "header.date": { $lte: new Date("2026-11-30T23:59:59.999+05:30") } };
   const l = await ledger(T, monthEnd);
   const id = async (r: string) => l.id(await role(T, r));
 
   await check("Every entry is in the month", async () => {
-    expect(await db.collection("journalentries").countDocuments({ tenantId: T, status: "posted", $nor: [{ "header.date": { $gte: new Date("2026-11-01T00:00:00+05:30"), $lte: new Date("2026-11-30T23:59:59+05:30") } }] })).toBe(0);
+    expect(await db.collection("journalentries").countDocuments({ tenantId: T, status: "posted", $nor: [{ "header.date": { $gte: new Date("2026-11-01T00:00:00+05:30"), $lte: new Date("2026-11-30T23:59:59.999+05:30") } }] })).toBe(0);
     return `${await db.collection("journalentries").countDocuments({ tenantId: T, status: "posted" })} posted journals, all dated November`;
   });
   await check("Aged receivables", async () => {
@@ -497,6 +497,8 @@ test("EXP-AT-021: one month ties to the ledger", async ({ browser }) => {
       const st = ok(await own.call("GET", `/api/finance/statements/${type}?from=2026-11-01&to=2026-11-30`));
       expect(JSON.stringify(st.checks ?? st.statement?.checks ?? st).slice(0, 4000)).not.toMatch(/"ok":false|"balanced":false/);
     }
+    // Payroll posts at the last millisecond of the month: the month's own report must include it.
+    expect(JSON.stringify(ok(await own.call("GET", "/api/finance/statements/tb?from=2026-11-01&to=2026-11-30")))).toMatch(/\b2660000\b/);
     return "both load and balance";
   });
   await check("Screens", async () => {
