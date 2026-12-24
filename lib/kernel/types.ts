@@ -20,6 +20,9 @@ export const INVENTORY_TRANSFER_ROLES = [
   "master-admin",
 ];
 
+/** Who runs quotes and turns requisitions into orders. */
+export const BUYER_ROLES = ["admin", "master-admin", "manager", "finance", "accountant", "procurement", "buyer"];
+
 /** Payroll holds everyone's pay: only these roles see or prepare a run. */
 export const HR_PAYROLL_ROLES = ["master-admin", "admin", "hr", "finance"];
 /** Posting the payroll journal and paying it out. */

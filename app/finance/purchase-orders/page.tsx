@@ -5,6 +5,7 @@ import { useAiPrefill } from "@/lib/hooks/useAiPrefill";
 
 import React, { Suspense, useState, useEffect } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
+import Link from "next/link";
 import { DashboardLayout } from "@/components/dashboard/DashboardLayout";
 import { financeSidebarConfig } from "@/config/sidebar/finance";
 import {
@@ -318,6 +319,9 @@ function PurchaseOrdersPageInner() {
             onDateFromChange={setDateFrom}
             onDateToChange={setDateTo}
           />
+          <Button variant="outline" asChild className="h-11">
+            <Link href="/procurement">Buy Workspace</Link>
+          </Button>
           <Button
             onClick={handleOpenCreate}
             className="none-xl h-11 px-6 shadow-lg shadow-primary/20 hover:shadow-primary/40 transition-all font-black uppercase tracking-tighter group"

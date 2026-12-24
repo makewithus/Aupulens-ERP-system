@@ -3,10 +3,14 @@ import PurchaseOrder, { PURCHASE_ORDER_EXTENDED_STATUSES } from "@/models/financ
 import PurchaseRequisition, { REQUISITION_STATES } from "@/models/purchase/PurchaseRequisition";
 import PurchaseRfq, { RFQ_STATES } from "@/models/purchase/PurchaseRfq";
 import {
+  assertRequesterOrBuyer,
+  assertRequisitionApprover,
   awardRfqToSupplier,
   beforeCreatePurchaseOrder,
   beforeCreateRequisition,
   beforeCreateRfq,
+  beforePatchRequisition,
+  beforePatchRfq,
   normalizePurchaseOrderLinesAndTotals,
   recordRfqReplyEffect,
 } from "@/lib/purchase/poEngine";
@@ -80,7 +84,7 @@ import {
   STOCK_MOVE_STATUS_VALUES,
 } from "@/lib/constants/statuses";
 import { registerDocType } from "./kernel";
-import { INVENTORY_TRANSFER_ROLES, KernelError, type KernelPeriodModule, type PeriodCheckConfig, type TransitionDef } from "./types";
+import { BUYER_ROLES, INVENTORY_TRANSFER_ROLES, KernelError, type KernelPeriodModule, type PeriodCheckConfig, type TransitionDef } from "./types";
 import PlatformApprovalPolicy, { PlatformApprovalRequest } from "@/models/platform/ApprovalPolicy";
 
 /**
@@ -472,18 +476,20 @@ export function registerCoreDocTypes(): void {
     getDocNumber: (d) => (d.number ? String(d.number) : undefined),
     defaultPeriodCheck: { module: "purchases", checkFiscalYear: true, getDate: (d) => d.createdAt },
     beforeCreate: beforeCreateRequisition,
+    beforePatch: beforePatchRequisition,
     transitions: {
-      submit: { name: "submit", label: "Submit Requisition", from: ["draft"], to: "submitted" },
+      submit: { name: "submit", label: "Submit Requisition", from: ["draft"], to: "submitted", guard: (ctx) => assertRequesterOrBuyer(ctx.actor, ctx.doc) },
       approve: {
         name: "approve",
         label: "Approve Requisition",
         from: ["submitted"],
         to: "approved",
         sod: { notSameActorAs: ["create", "submit"], message: "Requester/submitter cannot self-approve requisition." },
+        guard: (ctx) => assertRequisitionApprover(ctx.actor), // a guard, not `roles`: the self-approval refusal comes first
       },
-      reject: { name: "reject", label: "Reject Requisition", from: ["submitted"], to: "rejected", requireReason: true },
-      mark_ordered: { name: "mark_ordered", label: "Mark Ordered", from: ["approved"], to: "ordered" },
-      cancel: { name: "cancel", label: "Cancel Requisition", from: ["draft", "submitted", "approved"], to: "cancelled" },
+      reject: { name: "reject", label: "Reject Requisition", from: ["submitted"], to: "rejected", roles: ["admin", "master-admin", "finance", "manager"], requireReason: true },
+      mark_ordered: { name: "mark_ordered", label: "Mark Ordered", from: ["approved"], to: "ordered", roles: BUYER_ROLES },
+      cancel: { name: "cancel", label: "Cancel Requisition", from: ["draft", "submitted", "approved"], to: "cancelled", guard: (ctx) => assertRequesterOrBuyer(ctx.actor, ctx.doc) },
     },
   });
 
@@ -499,12 +505,13 @@ export function registerCoreDocTypes(): void {
     getDocNumber: (d) => (d.number ? String(d.number) : undefined),
     defaultPeriodCheck: { module: "purchases", checkFiscalYear: true, getDate: (d) => d.createdAt },
     beforeCreate: beforeCreateRfq,
+    beforePatch: beforePatchRfq,
     transitions: {
-      send: { name: "send", label: "Send RFQ", from: ["draft"], to: "sent" },
-      record_reply: { name: "record_reply", label: "Record Supplier Reply", from: ["sent", "closed"], to: "closed", effects: recordRfqReplyEffect },
-      close: { name: "close", label: "Close RFQ", from: ["sent"], to: "closed" },
-      award: { name: "award", label: "Award RFQ & Create PO", from: ["sent", "closed"], to: "awarded", effects: awardRfqToSupplier },
-      cancel: { name: "cancel", label: "Cancel RFQ", from: ["draft", "sent"], to: "cancelled" },
+      send: { name: "send", label: "Send RFQ", from: ["draft"], to: "sent", roles: BUYER_ROLES },
+      record_reply: { name: "record_reply", label: "Record Supplier Reply", from: ["sent", "closed"], to: "closed", roles: BUYER_ROLES, effects: recordRfqReplyEffect },
+      close: { name: "close", label: "Close RFQ", from: ["sent"], to: "closed", roles: BUYER_ROLES },
+      award: { name: "award", label: "Award RFQ & Create PO", from: ["sent", "closed"], to: "awarded", roles: BUYER_ROLES, effects: awardRfqToSupplier },
+      cancel: { name: "cancel", label: "Cancel RFQ", from: ["draft", "sent"], to: "cancelled", roles: BUYER_ROLES },
     },
   });
 

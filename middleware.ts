@@ -455,6 +455,7 @@ export default auth(async (req) => {
   // an unauthenticated visitor (the API calls 401, leaving a blank/loading page).
   if (
     pathname.startsWith("/inbox") ||
+    pathname.startsWith("/procurement") ||
     pathname.startsWith("/calendar") ||
     pathname.startsWith("/marketplace") ||
     pathname.startsWith("/migration") ||

@@ -11,7 +11,7 @@ import PartyRole from "@/models/shared/PartyRole";
 import { DOCUMENT_STATUS } from "@/lib/constants/statuses";
 import { fiscalYearLabel } from "@/lib/accounting/ledgerStore";
 import { getNextSequenceAtLeast } from "@/lib/sales/invoiceNumbering";
-import { KernelError, type KernelActor, type TransitionContext } from "@/lib/kernel/types";
+import { BUYER_ROLES, KernelError, type KernelActor, type TransitionContext } from "@/lib/kernel/types";
 import { createDocument } from "@/lib/kernel";
 import { isKernelModuleEnabled } from "@/lib/platform/featureFlags";
 import { loadInventoryItemMeta } from "@/lib/inventory/locations";
@@ -28,8 +28,13 @@ export async function assertVendorPartyAllowed(
   tenantId: string,
   partyId: unknown,
   session?: ClientSession | null,
+  mustExist = false,
 ): Promise<void> {
-  if (!partyId || !mongoose.isValidObjectId(String(partyId))) return;
+  const missing = () => new KernelError("VALIDATION_ERROR", "Supplier not found among this company's vendors.", { code: "INVALID_VENDOR_PARTY", partyId: String(partyId) });
+  if (!partyId || !mongoose.isValidObjectId(String(partyId))) {
+    if (mustExist) throw missing();
+    return;
+  }
   const oid = new mongoose.Types.ObjectId(String(partyId));
   const [vendor, partyVendor, customer] = await Promise.all([
     mongoose.models?.Vendor ? Vendor.findOne({ _id: oid, tenantId }).select("_id").session(session ?? null).lean() : null,
@@ -41,6 +46,7 @@ export async function assertVendorPartyAllowed(
       : null,
     mongoose.models?.Customer ? Customer.findOne({ _id: oid, tenantId }).select("_id").session(session ?? null).lean() : null,
   ]);
+  if (mustExist && !customer && !vendor && !partyVendor) throw missing();
   if (customer && !vendor && !partyVendor && (await customersNotVendors(tenantId, [String(oid)])).length) {
     throw new KernelError("VALIDATION_ERROR", "Supplier on procurement documents cannot be a Sales-only customer.", {
       code: "INVALID_VENDOR_PARTY",
@@ -112,14 +118,86 @@ export function normalizePurchaseOrderLinesAndTotals(lines: any[]) {
   };
 }
 
+const isBuyer = (actor: KernelActor) => actor.kind === "system" || BUYER_ROLES.includes(actor.role ?? "");
+
+/** Submitting, changing or cancelling a requisition is for the person who raised it, or a buyer. */
+export async function assertRequesterOrBuyer(actor: KernelActor, doc: Record<string, any>) {
+  if (isBuyer(actor) || String(doc.requestedBy?.id) === actor.id) return;
+  throw new KernelError("FORBIDDEN", "Only the person who raised this requisition, or a buyer, can do this.");
+}
+
+export function assertRequisitionApprover(actor: KernelActor) {
+  if (actor.kind === "system" || ["admin", "master-admin", "finance", "manager"].includes(actor.role ?? "")) return;
+  throw new KernelError("FORBIDDEN", `Role "${actor.role ?? "none"}" is not permitted to approve requisitions.`);
+}
+
+/** Requisition and RFQ lines: a positive quantity, whole-paise prices, and only this company's items (which fill a missing name and unit). */
+async function checkBuyLines(tenantId: string, raw: unknown, priceField: "estUnitPriceMinor" | "targetUnitPriceMinor", session: ClientSession | null) {
+  const lines: any[] = Array.isArray(raw) ? raw : [];
+  if (!lines.length) throw new KernelError("VALIDATION_ERROR", "Add at least one line.");
+  const checked = [];
+  for (const [i, line] of lines.entries()) {
+    const refuse = (why: string) => new KernelError("VALIDATION_ERROR", `Line ${i + 1}: ${why}`);
+    const item = line?.itemId ? await loadInventoryItemMeta(tenantId, String(line.itemId), session) : null;
+    if (line?.itemId && !item) throw refuse("item not found.");
+    const description = String(line?.description ?? "").trim() || item?.name;
+    if (!description) throw refuse("say what is needed.");
+    const qty = Number(line.qty);
+    if (!(qty > 0) || !Number.isFinite(qty)) throw refuse("quantity must be more than zero.");
+    const price = line[priceField] ?? undefined;
+    if (price !== undefined && (!Number.isSafeInteger(price) || price < 0)) throw refuse("price must be a whole number of paise, zero or more.");
+    checked.push({ ...line, itemId: line.itemId || undefined, description, qty, uom: String(line.uom || item?.baseUom || "PCS"), [priceField]: price });
+  }
+  return checked;
+}
+
+/** The parts of an RFQ a person sends: lines, approved requisitions and invited vendors. */
+async function checkRfqInput(tenantId: string, input: Record<string, unknown>, session: ClientSession | null) {
+  const out: Record<string, unknown> = {};
+  if ("lines" in input) out.lines = await checkBuyLines(tenantId, input.lines, "targetUnitPriceMinor", session);
+  if (input.requisitionIds !== undefined) {
+    const ids = [...new Set((Array.isArray(input.requisitionIds) ? input.requisitionIds : [input.requisitionIds]).map(String))];
+    const approved = ids.every((id) => mongoose.isValidObjectId(id))
+      ? await PurchaseRequisition.countDocuments({ _id: { $in: ids }, tenantId, state: "approved" }).session(session)
+      : 0;
+    if (approved !== ids.length) throw new KernelError("VALIDATION_ERROR", "Quotes can be requested only for approved requisitions that are not ordered yet.");
+    out.requisitionIds = ids;
+  }
+  if (input.invitedPartyIds !== undefined) {
+    const ids = [...new Set((Array.isArray(input.invitedPartyIds) ? input.invitedPartyIds : [input.invitedPartyIds]).map(String))];
+    for (const id of ids) await assertVendorPartyAllowed(tenantId, id, session, true);
+    out.invitedPartyIds = ids;
+  }
+  return out;
+}
+
+export async function beforePatchRequisition(
+  patch: Record<string, unknown>,
+  existing: Record<string, any>,
+  ctx: { tenantId: string; actor: KernelActor; session: ClientSession | null },
+) {
+  await assertRequesterOrBuyer(ctx.actor, existing);
+  return "lines" in patch ? { ...patch, lines: await checkBuyLines(ctx.tenantId, patch.lines, "estUnitPriceMinor", ctx.session) } : patch;
+}
+
+export async function beforePatchRfq(
+  patch: Record<string, unknown>,
+  existing: Record<string, any>,
+  ctx: { tenantId: string; actor: KernelActor; session: ClientSession | null },
+) {
+  if (!isBuyer(ctx.actor)) throw new KernelError("FORBIDDEN", "Only a buyer can change a request for quotes.");
+  if (existing.state !== "draft") throw new KernelError("INVALID_TRANSITION", "A request for quotes can't be changed after it is sent.");
+  return checkRfqInput(ctx.tenantId, patch, ctx.session);
+}
+
 export async function beforeCreateRequisition(
   input: Record<string, unknown>,
   ctx: { tenantId: string; actor: KernelActor; session: ClientSession | null },
 ) {
-  const lines = Array.isArray(input.lines) ? input.lines : [];
-  if (lines.length === 0) {
-    throw new KernelError("VALIDATION_ERROR", "Requisition needs at least one line.");
+  if (ctx.actor.kind !== "system" && ctx.actor.role === "auditor") {
+    throw new KernelError("FORBIDDEN", "Auditors can read requisitions but not raise them.");
   }
+  const lines = await checkBuyLines(ctx.tenantId, input.lines, "estUnitPriceMinor", ctx.session);
   const number = input.number ? String(input.number).trim() : undefined;
   let finalNumber = number;
   if (!finalNumber) {
@@ -127,10 +205,13 @@ export async function beforeCreateRequisition(
     const seq = await getNextSequenceAtLeast(ctx.tenantId, `purchase_req:${fy}`, 1, ctx.session ?? undefined);
     finalNumber = `PR/${fy}/${String(seq).padStart(5, "0")}`;
   }
+  // Only these come from the caller: who asked and which orders followed are the server's.
   return {
-    ...input,
+    ...(input.orgUnitId ? { orgUnitId: input.orgUnitId } : {}),
+    ...(input.source ? { source: input.source } : {}),
+    lines,
     number: finalNumber,
-    requestedBy: input.requestedBy ?? { kind: ctx.actor.kind, id: ctx.actor.id, ...(ctx.actor.name ? { name: ctx.actor.name } : {}) },
+    requestedBy: { kind: ctx.actor.kind, id: ctx.actor.id, ...(ctx.actor.name ? { name: ctx.actor.name } : {}) },
   };
 }
 
@@ -138,17 +219,16 @@ export async function beforeCreateRfq(
   input: Record<string, unknown>,
   ctx: { tenantId: string; actor: KernelActor; session: ClientSession | null },
 ) {
-  const lines = Array.isArray(input.lines) ? input.lines : [];
-  if (lines.length === 0) {
-    throw new KernelError("VALIDATION_ERROR", "RFQ needs at least one line.");
-  }
+  if (!isBuyer(ctx.actor)) throw new KernelError("FORBIDDEN", "Only a buyer can request quotes.");
+  // Replies, the winner and the order come only from the actions, never from the caller.
+  const checked = await checkRfqInput(ctx.tenantId, { ...input, lines: input.lines }, ctx.session);
   let finalNumber = input.number ? String(input.number).trim() : "";
   if (!finalNumber) {
     const fy = fiscalYearLabel(new Date());
     const seq = await getNextSequenceAtLeast(ctx.tenantId, `purchase_rfq:${fy}`, 1, ctx.session ?? undefined);
     finalNumber = `RFQ/${fy}/${String(seq).padStart(5, "0")}`;
   }
-  return { ...input, number: finalNumber };
+  return { ...checked, number: finalNumber };
 }
 
 export async function beforeCreatePurchaseOrder(
@@ -190,7 +270,7 @@ export async function awardRfqToSupplier(ctx: TransitionContext) {
   if (!partyId || !mongoose.isValidObjectId(partyId)) {
     throw new KernelError("VALIDATION_ERROR", "Awarding an RFQ requires payload.partyId.");
   }
-  await assertVendorPartyAllowed(tenantId, partyId, session);
+  await assertVendorPartyAllowed(tenantId, partyId, session, true);
 
   const reply = (doc.replies ?? []).find((r: any) => String(r.partyId) === partyId);
   if (!reply) {
@@ -233,11 +313,14 @@ export async function awardRfqToSupplier(ctx: TransitionContext) {
   });
 
   if (Array.isArray(doc.requisitionIds) && doc.requisitionIds.length > 0) {
-    await PurchaseRequisition.updateMany(
+    const ordered = await PurchaseRequisition.updateMany(
       { _id: { $in: doc.requisitionIds }, tenantId, state: "approved" },
       { $set: { state: "ordered" }, $addToSet: { orderedPoIds: (poDoc as any)._id } },
       { session: session ?? undefined },
     );
+    if (ordered.matchedCount !== doc.requisitionIds.length) {
+      throw new KernelError("INVALID_TRANSITION", "A requisition on this RFQ is already ordered or no longer approved.");
+    }
   }
 
   return {
@@ -465,19 +548,30 @@ export async function recordRfqReplyEffect(ctx: TransitionContext) {
   if (!partyId || !mongoose.isValidObjectId(partyId)) {
     throw new KernelError("VALIDATION_ERROR", "RFQ reply requires partyId.");
   }
-  await assertVendorPartyAllowed(tenantId, partyId, session);
+  await assertVendorPartyAllowed(tenantId, partyId, session, true);
 
   const rawLines = Array.isArray(payload?.lines) ? (payload.lines as any[]) : [];
   if (rawLines.length === 0) {
     throw new KernelError("VALIDATION_ERROR", "RFQ reply requires quoted lines.");
+  }
+  const priceOf = (rl: any) => Math.round(Number(rl?.unitPriceMinor ?? Number(rl?.unitPrice ?? NaN) * 100));
+  // Every line needs its own price: awarding a line without one would order it at the target price, or at zero.
+  for (const line of doc.lines ?? []) {
+    const quoted = rawLines.filter((rl) => String(rl?.lineRef) === String(line._id));
+    if (quoted.length !== 1 || !Number.isSafeInteger(priceOf(quoted[0])) || priceOf(quoted[0]) < 0) {
+      throw new KernelError("VALIDATION_ERROR", `Enter one quoted price for "${line.description}".`);
+    }
+  }
+  if (rawLines.length !== (doc.lines ?? []).length) {
+    throw new KernelError("VALIDATION_ERROR", "The quote has a line that is not on this RFQ.");
   }
 
   const normalizedReply = {
     partyId: new mongoose.Types.ObjectId(partyId),
     lines: rawLines.map((rl) => ({
       lineRef: new mongoose.Types.ObjectId(String(rl.lineRef)),
-      unitPriceMinor: Math.round(Number(rl.unitPriceMinor ?? (Number(rl.unitPrice ?? 0) * 100))),
-      leadTimeDays: Math.max(0, Number(rl.leadTimeDays ?? 7)),
+      unitPriceMinor: priceOf(rl),
+      leadTimeDays: Math.max(0, Number(rl.leadTimeDays ?? 7) || 0),
     })),
     terms: payload?.terms ? String(payload.terms) : undefined,
     receivedAt: new Date(),

@@ -4,6 +4,7 @@ import { useEffect, useState, useCallback } from 'react';
 import { cachedFetch } from "@/lib/api/cachedFetch";
 import { useSession, signOut } from 'next-auth/react';
 import { useRouter } from 'next/navigation';
+import Link from 'next/link';
 import { DashboardLayout } from '@/components/dashboard/DashboardLayout';
 import { financeSidebarConfig } from '@/config/sidebar/finance';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -328,6 +329,9 @@ export default function PayablesPage() {
           description="Manage vendor bills and track payments"
           actions={
             <>
+              <Button variant="outline" asChild>
+                <Link href="/procurement">Buy Workspace</Link>
+              </Button>
               <Dialog open={isAddDialogOpen} onOpenChange={setIsAddDialogOpen}>
                 <DialogTrigger asChild>
                   <Button>

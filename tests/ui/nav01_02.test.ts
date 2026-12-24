@@ -36,6 +36,10 @@ describe("NAV-01 & NAV-02: unconditional 14-item Finance sidebar and complete pa
     }
   });
 
+  it("finds the Buy Workspace, which has no menu item of its own", () => {
+    expect(FINANCE_SEARCH_INDEX.find((e) => e.keywords.includes("requisition"))?.href).toBe("/procurement");
+  });
+
   it("finds folded pages by common terms for finance/admin roles and hides them from non-finance roles", () => {
     expect(roleAllowsFinanceSearch("finance")).toBe(true);
     expect(roleAllowsFinanceSearch("accountant")).toBe(true);

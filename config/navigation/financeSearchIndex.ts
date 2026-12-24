@@ -73,6 +73,7 @@ export const FINANCE_SEARCH_INDEX: SearchablePageEntry[] = [
   { title: "Payables", href: "/finance/payables", section: "Money", keywords: ["payables", "ap", "accounts payable", "vendor dues"], icon: ArrowUpRight },
   { title: "Vendor Bills", href: "/finance/bills", section: "Money", keywords: ["vendor bills", "bills", "supplier invoices", "purchases"], icon: Receipt },
   { title: "Purchase Orders", href: "/finance/purchase-orders", section: "Money", keywords: ["purchase orders", "po", "procurement", "buy"], icon: Package },
+  { title: "Buy Workspace", href: "/procurement", section: "Money", keywords: ["buy workspace", "requisition", "purchase requisition", "rfq", "request for quotes", "supplier quotes"], icon: Package },
   { title: "Receivables", href: "/finance/receivables", section: "Money", keywords: ["receivables", "ar", "accounts receivable", "customer dues"], icon: ArrowDownLeft },
   { title: "Expenses", href: "/finance/expenses", section: "Money", keywords: ["expenses", "employee expenses", "claims", "reimbursements"], icon: CreditCard },
   { title: "Fixed Assets", href: "/finance/accounting/fixed-assets", section: "Money", keywords: ["fixed assets", "assets", "depreciation", "register"], icon: Building2 },
