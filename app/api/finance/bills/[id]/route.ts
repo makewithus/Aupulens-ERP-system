@@ -18,14 +18,13 @@ import {
   isValidTransition,
   type DocumentStatus,
 } from "@/lib/constants/statuses";
-import { validateJournalLinesForPosting } from "@/lib/accounting/journal-validation";
 import { PaymentValidationError, postInvoicePayment } from "@/lib/accounting/payments";
-import { documentFxRate, inrMinor, normalizeCurrency, resolveFxRate } from "@/lib/accounting/fxRate";
+import { inrMinor, normalizeCurrency, resolveFxRate } from "@/lib/accounting/fxRate";
 import { createPostedJournalEntry, PostingRuleError, reverseJournal, updateJournalEntry, type PostingTx } from "@/lib/accounting/posting";
 import { FiscalYearClosedError } from "@/lib/accounting/fiscalYearLock";
 import { FinancialTransactionError, reloadUnchanged, runFinancialTransaction } from "@/lib/accounting/financialTransaction";
 import { assertTransactionNotLocked, TransactionLockError } from "@/lib/accounting/transactionLock";
-import { allocateGrniToBill } from "@/lib/accounting/grniClearing";
+import { billJournalLines } from "@/lib/accounting/billPosting";
 import { businessDate } from "@/lib/accounting/reportDate";
 import { recomputePOBilledQty } from "@/lib/accounting/matching";
 import { comparePurchaseLineTax } from "@/lib/tax/purchaseTaxCompare";
@@ -33,10 +32,8 @@ import { enqueueModuleEvent } from "@/lib/events/outbox";
 import { appendAudit } from "@/lib/audit/chain";
 import { billApprovalRule, SOLE_USER_NOTICE } from "@/lib/accounting/billApproval";
 
-import { splitGst, GST_INPUT_ROLES, GstValidationError } from "@/lib/accounting/gst";
-import { AccountRoleError, getRoleAccount } from "@/lib/accounting/accountRoles";
-
-const roundCurrency = (value: number) => Number(value.toFixed(2));
+import { GstValidationError } from "@/lib/accounting/gst";
+import { AccountRoleError } from "@/lib/accounting/accountRoles";
 
 /** What an approver signs off, in one comparable form: the screen sends every field back, so only a changed value is an edit. */
 function approvedContent(bill: any, body: any = {}) {
@@ -59,88 +56,7 @@ async function ensureBillPostingJournal(
   createdByUserId: string,
   tx: PostingTx | null = null,
 ) {
-  if (!currentBill.invoiceLines?.length) {
-    throw new FinancialTransactionError("At least one bill line is required before posting.", 422);
-  }
-
-  let payableAccountId = currentBill.payableAccountId;
-  if (!payableAccountId) {
-    const defaultPayable = await getRoleAccount(tenantId, "ap_control", { session: tx?.session });
-    payableAccountId = defaultPayable._id;
-    currentBill.payableAccountId = defaultPayable._id;
-  }
-
-  // §66.4 default_expense: the fallback when a bill line has no account (F4: the tech guide's B3 would block instead).
-  for (const line of currentBill.invoiceLines || []) {
-    if (line.accountId) continue;
-    line.accountId = (await getRoleAccount(tenantId, "default_expense", { session: tx?.session }))._id as any;
-  }
-
-  const fxRate = documentFxRate(currentBill);
-
-  const subtotal = currentBill.invoiceLines.reduce(
-    (sum: number, line: any) => sum + (Number(line.priceSubtotal) || 0),
-    0,
-  );
-  const rawTotal = roundCurrency(Number(currentBill.amountTotal) || 0);
-  const rawInputTax = currentBill.gstInputEligible ? roundCurrency(Number(currentBill.amountTax) || 0) : 0;
-  if (rawInputTax < 0 || rawInputTax > rawTotal) throw new FinancialTransactionError("Input GST must be between zero and the bill total.", 422);
-  const total = roundCurrency(rawTotal * fxRate);
-  const inputTax = roundCurrency(rawInputTax * fxRate);
-  const expenseTotal = roundCurrency(total - inputTax);
-  const baseUntaxed = roundCurrency((Number(currentBill.amountUntaxed) || 0) * fxRate);
-  const baseTax = roundCurrency((Number(currentBill.amountTax) || 0) * fxRate);
-  const inputLines: any[] = [];
-  if (inputTax > 0) {
-    const parts = splitGst(inputTax, currentBill.supplierState, currentBill.placeOfSupply);
-    for (const head of ["cgst", "sgst", "igst"] as const) {
-      if (!parts[head]) continue;
-      const account = await getRoleAccount(tenantId, GST_INPUT_ROLES[head], { session: tx?.session });
-      inputLines.push({ accountId: account._id, debit: parts[head], credit: 0, label: `${head.toUpperCase()} input credit — ${currentBill.name}`, sourceDocument: currentBill.name, sourceId: currentBill._id });
-    }
-  }
-  const grni = await allocateGrniToBill(currentBill, tenantId, tx?.session ?? null);
-  let allocated = 0;
-  const expenseLines = currentBill.invoiceLines.flatMap((line: any, index: number) => {
-    const amount =
-      index === currentBill.invoiceLines.length - 1
-        ? roundCurrency(expenseTotal - allocated)
-        : roundCurrency(
-            subtotal > 0
-              ? ((Number(line.priceSubtotal) || 0) / subtotal) * expenseTotal
-              : expenseTotal / currentBill.invoiceLines.length,
-          );
-    allocated = roundCurrency(allocated + amount);
-
-    // Received goods clear GRNI at the receipt's value; a price difference or tax without credit stays on the line's account.
-    const clears = grni ? (line.grniClearedMinor ?? 0) / 100 : 0;
-    const rest = roundCurrency(amount - clears);
-    const source = { sourceDocument: currentBill.name, sourceId: currentBill._id };
-    return [
-      ...(clears ? [{ accountId: grni!._id, label: `Goods received: ${line.name || currentBill.name}`, debit: clears, credit: 0, ...source }] : []),
-      ...(rest || !clears ? [{ accountId: line.accountId, label: line.name || currentBill.name, debit: Math.max(rest, 0), credit: Math.max(-rest, 0), ...source }] : []),
-    ];
-  });
-
-  const lineIds = [
-    ...expenseLines,
-    ...inputLines,
-    {
-      accountId: payableAccountId,
-      partnerId: currentBill.partnerId,
-      label: `Payable for ${currentBill.name}`,
-      debit: 0,
-      credit: total,
-      maturityDate: currentBill.dueDate,
-      sourceDocument: currentBill.name,
-      sourceId: currentBill._id,
-    },
-  ];
-
-  const validationError = validateJournalLinesForPosting(lineIds);
-  if (validationError) {
-    throw new FinancialTransactionError(validationError, 422);
-  }
+  const { lineIds, total, baseUntaxed, baseTax } = await billJournalLines(currentBill, tenantId, tx?.session ?? null);
 
   const entryName = `JE/${currentBill.name}`;
   const existingEntry = await JournalEntry.findOne({

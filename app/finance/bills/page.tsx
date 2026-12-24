@@ -5,6 +5,8 @@ import { cachedFetch } from "@/lib/api/cachedFetch";
 import { useAiPrefill } from "@/lib/hooks/useAiPrefill";
 import React, { Suspense, useState, useEffect, useMemo } from "react";
 import { useSearchParams } from "next/navigation";
+import { useSession } from "next-auth/react";
+import { isBusinessOwnerL0Role } from "@/lib/finance/displayLabels";
 import { DashboardLayout } from "@/components/dashboard/DashboardLayout";
 import { financeSidebarConfig } from "@/config/sidebar/finance";
 import { Button } from "@/components/ui/button";
@@ -20,6 +22,7 @@ import { ExplainButton } from "@/components/agents/ExplainButton";
 
 // Extracted Subcomponents
 import { BillsTable } from "@/components/finance/bills/BillsTable";
+import { BillIntake } from "@/components/finance/bills/BillIntake";
 import { BillsModals } from "@/components/finance/bills/BillsModals";
 import { useSyncStateFromSearchParams } from "@/lib/hooks/useSyncStateFromSearchParams";
 
@@ -33,6 +36,7 @@ export default function VendorBillsPage() {
 
 function VendorBillsPageInner() {
   const searchParams = useSearchParams();
+  const { data: session } = useSession();
   const [bills, setBills] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   // AI-native "redirect with filters" — seed filter state from the URL
@@ -146,6 +150,11 @@ function VendorBillsPageInner() {
     setIsModalOpen(true);
   };
 
+  const handleEditProposal = (draft: any) => {
+    setFormData({ ...draft, paymentState: PAYMENT_STATE.NOT_PAID, poMatchType: "2_way", poMatchStatus: "pending", manualReviewRequired: false });
+    setIsModalOpen(true);
+  };
+
   const handleOpenEdit = (bill: any) => {
     setFormData({ ...bill });
     setIsModalOpen(true);
@@ -186,7 +195,7 @@ function VendorBillsPageInner() {
   });
 
   const handleSubmit = async (statusOverride?: string) => {
-    if (!formData.partnerId) {
+    if (!formData.partnerId && !formData.vendorName) {
       toast.error("Vendor is required");
       return;
     }
@@ -347,6 +356,7 @@ function VendorBillsPageInner() {
             onClose={() => setInspectedBill(null)}
           />
         )}
+        <BillIntake hideAccountCodes={isBusinessOwnerL0Role((session?.user as { role?: string } | undefined)?.role)} onSaved={() => load()} onEdit={handleEditProposal} />
         {/* Table & Filtering Card */}
         <Card className="overflow-hidden border border-border/40 shadow-none bg-background rounded-none">
           {/* Card Toolbar */}
@@ -393,10 +403,12 @@ function VendorBillsPageInner() {
                   </Button>
                 )}
                 <Button
+                  type="button"
+                  variant="outline"
                   onClick={handleOpenCreate}
-                  className="h-11 px-4 sm:px-6 text-primary bg-tertiary border-secondary border hover:bg-muted transition-all rounded-none shrink-0 cursor-pointer"
+                  className="h-11 px-3 border-border/60 rounded-none text-xs font-mono shrink-0 cursor-pointer"
                 >
-                  <Plus className="h-4 w-4 mr-2" /> New Bill
+                  <Plus className="h-3.5 w-3.5 mr-1.5" /> Enter by hand
                 </Button>
               </div>
             </div>

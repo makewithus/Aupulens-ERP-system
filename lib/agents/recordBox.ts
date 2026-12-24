@@ -100,7 +100,7 @@ const CATEGORY_PATTERNS: Array<[string, RegExp]> = [
   ["office", /\b(stationery|office|supplies|pantry)\b/i],
 ];
 
-function extractAmountMinor(text: string, override?: number): number {
+export function extractAmountMinor(text: string, override?: number): number {
   if (typeof override === "number" && Number.isSafeInteger(override) && override > 0) return override;
   const currencyMatch = text.match(/(?:₹|rs\.?|inr)\s*([\d,]+(?:\.\d{1,2})?)/i);
   const rawMatch = currencyMatch ?? text.match(/\b(\d[\d,]*(?:\.\d{1,2})?)\b/);
@@ -117,7 +117,7 @@ const NAME_END = "(?=\\s+(?:for|on|against|via|with|incl|plus|at|from|to|into|by
 /** "by UPI" or "from bank" says how it was paid, not who was paid. */
 const PAYMENT_MEANS = /^(?:upi|neft|rtgs|imps|cash|petty cash|bank|card|credit card|debit card|cheque|check)(?:\s+(?:transfer|account|payment|a\/c))?$/i;
 
-function extractCounterparty(text: string, flow: RecordFlow, override?: string): { name: string | null; via: string | null } {
+export function extractCounterparty(text: string, flow: RecordFlow, override?: string): { name: string | null; via: string | null } {
   if (override?.trim()) return { name: override.trim(), via: null };
   // A payment goes "to" its party and "from" a bank; a receipt or a bill comes "from" its party.
   for (const via of flow === "expense_payment" ? ["to", "by", "from"] : ["from", "by", "to"]) {
@@ -184,7 +184,7 @@ async function resolvePayingAccount(input: {
   return account ? { account, why: `${said ? `${said}; this is` : "This is"} your default account` } : ask(pool, verb);
 }
 
-function detectCategory(text: string, override?: string): string {
+export function detectCategory(text: string, override?: string): string {
   if (override?.trim()) return override.trim().toLowerCase();
   for (const [cat, re] of CATEGORY_PATTERNS) {
     if (re.test(text)) return cat;
@@ -192,13 +192,13 @@ function detectCategory(text: string, override?: string): string {
   return "other";
 }
 
-function detectGstRate(text: string): { ratePct: number; inclusive: boolean } {
+export function detectGstRate(text: string): { ratePct: number; inclusive: boolean } {
   const m = text.match(/\b(incl(?:uding|\.)?|plus|\+)?\s*(5|12|18|28)\s*%\s*gst\b/i);
   if (!m) return { ratePct: 0, inclusive: false };
   return { ratePct: Number(m[2]), inclusive: Boolean(m[1] && /incl/i.test(m[1])) };
 }
 
-function evaluateTaxChecks(amountMinor: number, category: string, text: string, asOf: Date): TaxCheckDetail {
+export function evaluateTaxChecks(amountMinor: number, category: string, text: string, asOf: Date): TaxCheckDetail {
   const tdsRows = builtInRates<{ legacy?: string; rate?: number }>("IN", "tds_rates", asOf);
   let tdsSection = "none";
   let tdsRatePct = 0;
@@ -252,6 +252,44 @@ function evaluateTaxChecks(amountMinor: number, category: string, text: string, 
   }
 
   return { tdsSection, tdsRatePct, tdsThresholdMinor, tdsDueMinor, tdsNote, gstMinor, gstRatePct: gst.ratePct, gstNote };
+}
+
+export const isExpenseAccount = (a: Acct) =>
+  a.element === "EXPENSE" || /^expense/.test(a.account_type ?? "") || /expense|cost|depreciation/.test(a.accountClass ?? "");
+
+/**
+ * DEC-DA-03: the expense account a sentence names, or none. Never the first expense account, and never a non-expense
+ * account that happens to share the word.
+ */
+export function pickExpenseAccount(expenseAccounts: Acct[], text: string, category: string, chosenId?: string): { account?: Acct; why: string; matches: Acct[] } {
+  const catRe = new RegExp(`\\b${category.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i");
+  const matches = category === "other" ? [] : expenseAccounts.filter((a) => catRe.test(`${a.accountName ?? ""} ${a.name ?? ""}`));
+  if (chosenId) {
+    const account = expenseAccounts.find((a) => String(a._id) === String(chosenId));
+    if (!account) throw new RecordBoxError("INVALID_EXPENSE_ACCOUNT", 422, "The chosen account is not an active expense account.");
+    return { account, why: "You chose this account", matches };
+  }
+  const why = `"${category}" in your sentence matches this account`;
+  if (matches.length <= 1) return { account: matches[0], why, matches };
+  // Several match the category: take the one whose whole name the sentence spells out ("office rent" -> Office Rent,
+  // not Rent), and only when exactly one has the longest such name; otherwise ask.
+  const lc = text.toLowerCase();
+  const spelled = matches
+    .map((a) => ({ a, w: `${a.accountName ?? ""} ${a.name ?? ""}`.toLowerCase().match(/[a-z0-9]+/g) ?? [] }))
+    .filter(({ w }) => w.length > 0 && w.every((x) => new RegExp(`\\b${x}\\b`).test(lc)));
+  const longest = Math.max(0, ...spelled.map(({ w }) => new Set(w).size));
+  const best = spelled.filter(({ w }) => new Set(w).size === longest);
+  return { account: best.length === 1 ? best[0].a : undefined, why, matches };
+}
+
+export function expenseAccountQuestion(matches: Acct[], expenseAccounts: Acct[], category: string) {
+  const options = (matches.length > 1 ? matches : expenseAccounts).slice(0, 4).map((a) => ({ id: String(a._id), code: a.code, label: accountLabel(a) }));
+  return new RecordBoxError(
+    "EXPENSE_ACCOUNT_REQUIRED",
+    422,
+    matches.length > 1 ? `More than one expense account matches "${category}". Which one should be debited?` : "Which expense account should this be booked to?",
+    { slot: "expenseAccountId", options },
+  );
 }
 
 function buildChecks(c: {
@@ -348,32 +386,11 @@ export async function recordTransactionIntent(
       ? pickAcct((a) => a.controlRole === "AP" || a.account_type === "liability_payable" || a.accountClass === "trade_payable")
       : paying?.account;
 
-  const isExpenseAcct = (a: Record<string, any>) =>
-    a.element === "EXPENSE" || /^expense/.test(a.account_type ?? "") || /expense|cost|depreciation/.test(a.accountClass ?? "");
-  const catRe = new RegExp(`\\b${category.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i");
-  // DEC-DA-03: only an expense account named for the category is taken; otherwise ask (never the first expense
-  // account, never a non-expense account that happens to share the word).
-  const expenseAccounts = accounts.filter((a) => String(a._id) !== String(bankOrPayable?._id) && isExpenseAcct(a));
-  const named = category === "other" ? [] : expenseAccounts.filter((a) => catRe.test(`${a.accountName ?? ""} ${a.name ?? ""}`));
-  let expenseAcct: Record<string, any> | undefined;
-  let expenseWhy = `"${category}" in your sentence matches this account`;
-  if (input.expenseAccountId) {
-    expenseAcct = expenseAccounts.find((a) => String(a._id) === String(input.expenseAccountId));
-    if (!expenseAcct) throw new RecordBoxError("INVALID_EXPENSE_ACCOUNT", 422, "The chosen account is not an active expense account.");
-    expenseWhy = "You chose this account";
-  } else if (named.length === 1) {
-    expenseAcct = named[0];
-  } else if (named.length > 1) {
-    // Several match the category: take the one whose whole name the sentence spells out ("office rent" -> Office Rent,
-    // not Rent), and only when exactly one has the longest such name; otherwise ask.
-    const lc = text.toLowerCase();
-    const spelled = named
-      .map((a) => ({ a, w: `${a.accountName ?? ""} ${a.name ?? ""}`.toLowerCase().match(/[a-z0-9]+/g) ?? [] }))
-      .filter(({ w }) => w.length > 0 && w.every((x) => new RegExp(`\\b${x}\\b`).test(lc)));
-    const longest = Math.max(0, ...spelled.map(({ w }) => new Set(w).size));
-    const best = spelled.filter(({ w }) => new Set(w).size === longest);
-    if (best.length === 1) expenseAcct = best[0].a;
-  }
+  // Only an expense account named for the category is taken; otherwise ask, after the missing-account checks below.
+  const expenseAccounts = accounts.filter((a) => String(a._id) !== String(bankOrPayable?._id) && isExpenseAccount(a));
+  const picked = pickExpenseAccount(expenseAccounts, text, category, input.expenseAccountId);
+  const expenseAcct = picked.account;
+  let expenseWhy = picked.why;
 
   const arOrIncome =
     pickAcct((a) => a.controlRole === "AR" || a.accountClass === "trade_receivable") ?? pickAcct((a) => a.element === "INCOME");
@@ -381,15 +398,7 @@ export async function recordTransactionIntent(
   if (!bankOrPayable || (flow === "receipt" && !arOrIncome) || (flow !== "receipt" && expenseAccounts.length === 0)) {
     throw new RecordBoxError("ACCOUNTS_NOT_CONFIGURED", 422, "Chart of accounts is missing a required bank, AP, or expense account.");
   }
-  if (flow !== "receipt" && !expenseAcct) {
-    const options = (named.length > 1 ? named : expenseAccounts).slice(0, 4).map((a) => ({ id: String(a._id), code: a.code, label: label(a) }));
-    throw new RecordBoxError(
-      "EXPENSE_ACCOUNT_REQUIRED",
-      422,
-      named.length > 1 ? `More than one expense account matches "${category}". Which one should be debited?` : "Which expense account should this be booked to?",
-      { slot: "expenseAccountId", options },
-    );
-  }
+  if (flow !== "receipt" && !expenseAcct) throw expenseAccountQuestion(picked.matches, expenseAccounts, category);
 
   // Tax lines go only to a tax account of the right kind; a missing one is refused, never booked to the bank or AP.
   const nameOf = (a: Record<string, any>) => `${a.accountName ?? ""} ${a.name ?? ""}`;

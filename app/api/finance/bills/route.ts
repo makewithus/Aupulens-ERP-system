@@ -8,6 +8,10 @@ import { requireTenantId } from "@/lib/auth/requireTenantId";
 import { auth } from "@/auth";
 import dbConnect from "@/lib/db";
 import Invoice from "@/models/finance/Invoice";
+import ExtractedDocument from "@/models/ai/ExtractedDocument";
+import { DOC_INTEL_STATUS, DOC_INTEL_TYPE } from "@/lib/docIntel/extractionSchemas";
+import { findPartnerByName } from "@/lib/finance/billIntake";
+import mongoose from "mongoose";
 import { ageingDueFilter } from "@/lib/analytics/metrics/ageing";
 import { getNextSequenceAtLeast } from "@/lib/sales/invoiceNumbering";
 import Customer from "@/models/sales/Customer";
@@ -239,6 +243,8 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+  // An uploaded bill claimed below; given back when no bill was created from it.
+  let releaseDocument: (() => Promise<unknown>) | null = null;
   try {
     const session = await auth();
     if (!session) {
@@ -252,6 +258,8 @@ export async function POST(req: NextRequest) {
 
     await dbConnect();
 
+    const documentId = body.extractedDocumentId;
+    if (documentId && !mongoose.isValidObjectId(documentId)) return NextResponse.json({ error: "Unknown uploaded document." }, { status: 400 });
     let partnerId = body.partnerId;
     const foreignPartner = await rejectForeignCustomer(partnerId, tenantId);
     if (foreignPartner) return foreignPartner;
@@ -265,7 +273,7 @@ export async function POST(req: NextRequest) {
             tenantId,
             "contact_details.email": vendorEmail.toLowerCase(),
           })
-        : null;
+        : await findPartnerByName(tenantId, vendorName, body.vendorGstin);
 
       if (!vendor) {
         vendor = await Customer.create({
@@ -277,6 +285,7 @@ export async function POST(req: NextRequest) {
           contact_details: {
             email: vendorEmail,
           },
+          gstin: body.vendorGstin || undefined,
           createdBy: session.user.id,
         });
       }
@@ -354,8 +363,22 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "New bills are created as drafts. Send the draft for approval, then approve and post it." }, { status: 400 });
     }
     const { currencyId, exchangeRate } = await resolveFxRate(tenantId, body.currencyId || body.currency, body.exchangeRate);
+    const billId = new mongoose.Types.ObjectId();
+    // One uploaded document makes one bill, however often Save is pressed or wherever it is confirmed. The claim already
+    // names the bill, so no later write can leave the document confirmed without a link.
+    if (documentId) {
+      const claim = { _id: documentId, tenantId, docType: DOC_INTEL_TYPE.VENDOR_BILL };
+      const claimed = await ExtractedDocument.updateOne({ ...claim, status: DOC_INTEL_STATUS.EXTRACTED }, { $set: { status: DOC_INTEL_STATUS.CONFIRMED, createdRecordModel: "Invoice", createdRecordId: billId } });
+      if (claimed.modifiedCount !== 1) return NextResponse.json({ error: "A bill was already made from this document. Open it in the list below.", code: "ALREADY_CONFIRMED" }, { status: 409 });
+      releaseDocument = async () => {
+        // The bill can exist although saving it reported an error; then the document stays linked to it.
+        if (await Invoice.exists({ _id: billId, tenantId })) return;
+        await ExtractedDocument.updateOne({ ...claim, createdRecordId: billId }, { $set: { status: DOC_INTEL_STATUS.EXTRACTED }, $unset: { createdRecordModel: 1, createdRecordId: 1 } });
+      };
+    }
     const bill = await Invoice.create({
       ...body,
+      _id: billId,
       name,
       partnerId,
       moveType: "in_invoice",
@@ -395,6 +418,7 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ success: true, item: finalBill || bill });
   } catch (error: any) {
+    if (releaseDocument) await releaseDocument().catch((e) => console.error("Could not release the uploaded bill:", e));
     if (error instanceof PaymentValidationError) return NextResponse.json({ error: error.message }, { status: error.status });
     return NextResponse.json({ error: error.message }, { status: 500 });
   }

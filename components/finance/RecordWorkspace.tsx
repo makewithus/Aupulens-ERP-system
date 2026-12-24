@@ -25,6 +25,37 @@ const STATUS_CLASS: Record<RecordCheck["status"], string> = {
   info: "text-muted-foreground",
 };
 
+export function ChecksList({ checks }: { checks: RecordCheck[] }) {
+  return (
+    <ul className="divide-y divide-border">
+      {checks.map((c) => (
+        <li key={c.id} className="space-y-0.5 py-2 first:pt-0">
+          <div className="flex items-baseline justify-between gap-3">
+            <span>{c.label}</span>
+            <span className={`shrink-0 font-mono text-xs tabular-nums ${STATUS_CLASS[c.status]}`}>{c.value}</span>
+          </div>
+          {c.detail ? <p className="text-xs text-muted-foreground">{c.detail}</p> : null}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+export function QuestionCard({ message, options, busy, hideAccountCodes, onAnswer }: Pick<Question, "message" | "options"> & { busy: boolean; hideAccountCodes: boolean; onAnswer: (id: string) => void }) {
+  return (
+    <div role="group" aria-label={message} className={`${cardSurfaceClass} space-y-3 p-4`}>
+      <p className="text-sm">{message}</p>
+      <div className="flex flex-wrap gap-2">
+        {options.map((o) => (
+          <Button key={o.id} type="button" size="sm" variant="outline" disabled={busy} onClick={() => onAnswer(o.id)} className="rounded-none text-xs">
+            {!hideAccountCodes && o.code ? `${o.code} ` : ""}{o.label}
+          </Button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 /** The proposed entry, its checks and the duplicate warning, all shown before anything is posted (SCR-02). */
 export function RecordPreview({
   preview,
@@ -62,17 +93,8 @@ export function RecordPreview({
           <CardTitle className="text-base font-medium">Checks before posting</CardTitle>
         </CardHeader>
         <CardContent className="space-y-4 p-4 text-sm">
-          <ul className="divide-y divide-border">
-            {preview.checks.map((c) => (
-              <li key={c.id} className="space-y-0.5 py-2 first:pt-0">
-                <div className="flex items-baseline justify-between gap-3">
-                  <span>{c.label}</span>
-                  <span className={`shrink-0 font-mono text-xs tabular-nums ${STATUS_CLASS[c.status]}`}>{c.value}</span>
-                </div>
-                {c.detail && c.id !== "duplicate" ? <p className="text-xs text-muted-foreground">{c.detail}</p> : null}
-              </li>
-            ))}
-          </ul>
+          {/* The duplicate has its own banner below. */}
+          <ChecksList checks={preview.checks.map((c) => (c.id === "duplicate" ? { ...c, detail: undefined } : c))} />
           {preview.duplicate ? (
             <div role="alert" className={warningBannerClass}>
               Possible duplicate:{" "}
@@ -192,16 +214,7 @@ export function RecordWorkspace({ hideAccountCodes = false }: { hideAccountCodes
       {error ? <p role="alert" className={alertBannerClass}>{error}</p> : null}
 
       {question ? (
-        <div role="group" aria-label={question.message} className={`${cardSurfaceClass} space-y-3 p-4`}>
-          <p className="text-sm">{question.message}</p>
-          <div className="flex flex-wrap gap-2">
-            {question.options.map((o) => (
-              <Button key={o.id} type="button" size="sm" variant="outline" disabled={busy} onClick={() => answer(question.slot, o.id)} className="rounded-none text-xs">
-                {!hideAccountCodes && o.code ? `${o.code} ` : ""}{o.label}
-              </Button>
-            ))}
-          </div>
-        </div>
+        <QuestionCard message={question.message} options={question.options} busy={busy} hideAccountCodes={hideAccountCodes} onAnswer={(id) => answer(question.slot, id)} />
       ) : null}
 
       {done ? (

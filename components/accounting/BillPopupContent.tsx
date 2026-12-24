@@ -236,6 +236,9 @@ export default function BillPopupContent({
                 labelField="header.name"
                 className="border-none bg-transparent font-bold h-auto p-0 shadow-none focus-visible:ring-0 text-primary uppercase tracking-tight"
               />
+              {!formData.partnerId && formData.vendorName ? (
+                <span className="text-xs text-muted-foreground">New vendor {formData.vendorName}, added when you save</span>
+              ) : null}
             </div>
             <div className="flex items-center gap-2">
               <Calendar className="h-4 w-4 text-muted-foreground" />
