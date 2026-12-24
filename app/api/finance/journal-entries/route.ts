@@ -84,7 +84,7 @@ export async function GET(req: NextRequest) {
 
     await loadJournalParties(items, tenantId);
     const schedules = view === "recurring"
-      ? await AiSchedule.find({ tenantId, status: { $nin: [AI_SCHEDULE_STATUS.COMPLETED, AI_SCHEDULE_STATUS.CANCELLED] } }, "scheduleType status frequency totalAmount remaining nextRunDate endDate")
+      ? await AiSchedule.find({ tenantId, status: { $nin: [AI_SCHEDULE_STATUS.COMPLETED, AI_SCHEDULE_STATUS.CANCELLED] } }, "scheduleType status approvedBy frequency totalAmount remaining nextRunDate endDate")
           .sort({ nextRunDate: 1 }).limit(100).lean()
       : undefined;
     return NextResponse.json({ items, total, page, totalPages: Math.ceil(total / limit), ...(schedules ? { schedules } : {}) });

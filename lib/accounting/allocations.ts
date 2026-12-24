@@ -5,8 +5,10 @@ import AllocationSchedule, {
 } from "@/models/finance/AllocationSchedule";
 import JournalEntry from "@/models/finance/JournalEntry";
 import { createPostedJournalEntry } from "@/lib/accounting/posting";
+import { runFinancialTransaction } from "@/lib/accounting/financialTransaction";
+import { assertTransactionNotLocked } from "@/lib/accounting/transactionLock";
 import { appendAudit } from "@/lib/audit/chain";
-import { DOCUMENT_STATUS, VOUCHER_TYPE } from "@/lib/constants/statuses";
+import { DOCUMENT_STATUS, TRANSACTION_LOCK_MODULE, VOUCHER_TYPE } from "@/lib/constants/statuses";
 
 /**
  * §67.17 FIN-E07 / GT-FIN-E07: Driver-based shared-cost & recurring allocation engine.
@@ -109,74 +111,83 @@ export async function executeDriverAllocation(
   if (!mongoose.isValidObjectId(scheduleId)) {
     throw new AllocationError(400, "INVALID_SCHEDULE_ID", "Invalid allocation schedule ID.");
   }
-  const schedule = await AllocationSchedule.findOne({ _id: scheduleId, tenantId, active: true }).lean<IAllocationSchedule | null>();
-  if (!schedule) throw new AllocationError(404, "ALLOCATION_NOT_FOUND", "Allocation schedule not found.");
+  if (Number.isNaN(input.date.getTime())) throw new AllocationError(400, "INVALID_DATE", "The allocation date is not valid.");
+  await assertTransactionNotLocked(tenantId, TRANSACTION_LOCK_MODULE.ACCOUNTANT, input.date);
 
-  const periodKey = allocationPeriodKey(schedule.frequency, input.date);
-  const periodRef = input.ref?.trim() || `ALLOC-${schedule.name}-${periodKey}`;
-  const alreadyRun = await JournalEntry.exists({
-    tenantId,
-    status: DOCUMENT_STATUS.POSTED,
-    "header.ref": periodRef,
-  });
-  if (alreadyRun) {
-    throw new AllocationError(
-      409,
-      "ALLOCATION_ALREADY_RUN",
-      `Allocation "${schedule.name}" has already been posted for ${periodKey} (${periodRef}).`,
-    );
-  }
+  return runFinancialTransaction(async (tx) => {
+    const session = tx?.session ?? null;
+    // Writing the schedule first makes a second run of it wait, then see the first one's journal.
+    const schedule = await AllocationSchedule.findOneAndUpdate({ _id: scheduleId, tenantId, active: true }, { $set: { lastRunAt: new Date() } }, { new: true, session }).lean<IAllocationSchedule | null>();
+    if (!schedule) throw new AllocationError(404, "ALLOCATION_NOT_FOUND", "Allocation schedule not found.");
 
-  const splits = splitPoolByWeights(input.poolMinor, schedule.targets);
-  const lineIds = [
-    ...schedule.targets.map((t, idx) => ({
-      accountId: schedule.targetAccountId,
-      debit: splits[idx] / 100,
-      credit: 0,
-      label: `${schedule.name} (${t.label})`,
-      dimensions: t.dimensions,
-    })),
-    {
-      accountId: schedule.offsetAccountId,
-      debit: 0,
-      credit: input.poolMinor / 100,
-      label: `${schedule.name} pool credit`,
-    },
-  ];
-
-  const je = await createPostedJournalEntry(
-    {
+    const periodKey = allocationPeriodKey(schedule.frequency, input.date);
+    const defaultRef = `ALLOC-${schedule.name}-${periodKey}`;
+    const runKey = `allocation:${scheduleId}:${periodKey}`;
+    const alreadyRun = await JournalEntry.exists({
       tenantId,
-      origin: "manual",
-      voucherType: VOUCHER_TYPE.JOURNAL,
-      header: { journalType: "general", date: input.date, ref: periodRef },
-      lineIds,
-      createdBy: input.userId,
-    },
-    null,
-    { emitEvent: false },
-  );
+      status: DOCUMENT_STATUS.POSTED,
+      isReversed: { $ne: true },
+      reversedEntryId: null,
+      $or: [{ "source.eventId": runKey }, { "header.ref": defaultRef }],
+    }).session(session);
+    if (alreadyRun) {
+      throw new AllocationError(409, "ALLOCATION_ALREADY_RUN", `Allocation "${schedule.name}" has already been posted for ${periodKey}.`);
+    }
 
-  await AllocationSchedule.updateOne(
-    { _id: schedule._id, tenantId },
-    { $set: { lastRunAt: new Date(), lastJournalId: je._id } },
-  );
-  await appendAudit({
-    tenantId,
-    objectType: "allocation_schedule",
-    objectId: schedule._id,
-    action: "run",
-    actor: { kind: "user", id: input.userId },
-    after: { poolMinor: input.poolMinor, periodKey, journalId: String(je._id) },
+    const splits = splitPoolByWeights(input.poolMinor, schedule.targets);
+    const lineIds = [
+      ...schedule.targets.map((t, idx) => ({
+        accountId: schedule.targetAccountId,
+        debit: splits[idx] / 100,
+        credit: 0,
+        label: `${schedule.name} (${t.label})`,
+        dimensions: t.dimensions,
+      })),
+      {
+        accountId: schedule.offsetAccountId,
+        debit: 0,
+        credit: input.poolMinor / 100,
+        label: `${schedule.name} pool credit`,
+      },
+    ];
+
+    const je = await createPostedJournalEntry(
+      {
+        tenantId,
+        origin: "manual",
+        voucherType: VOUCHER_TYPE.JOURNAL,
+        header: { journalType: "general", date: input.date, ref: input.ref?.trim() || defaultRef },
+        source: { eventId: runKey, eventType: "allocation.run", module: "finance", docId: scheduleId, docNumber: schedule.name },
+        lineIds,
+        createdBy: input.userId,
+      },
+      tx,
+      { emitEvent: false },
+    );
+
+    await AllocationSchedule.updateOne(
+      { _id: schedule._id, tenantId },
+      { $set: { lastJournalId: je._id } },
+      { session },
+    );
+    await appendAudit({
+      tenantId,
+      objectType: "allocation_schedule",
+      objectId: schedule._id,
+      action: "run",
+      actor: { kind: "user", id: input.userId },
+      after: { poolMinor: input.poolMinor, periodKey, journalId: String(je._id) },
+      session,
+    });
+
+    return {
+      journalId: String(je._id),
+      sharesMinor: schedule.targets.map((t, i) => ({
+        label: t.label,
+        amountMinor: splits[i],
+        dimensions: t.dimensions,
+      })),
+    };
   });
-
-  return {
-    journalId: String(je._id),
-    sharesMinor: schedule.targets.map((t, i) => ({
-      label: t.label,
-      amountMinor: splits[i],
-      dimensions: t.dimensions,
-    })),
-  };
 }
 

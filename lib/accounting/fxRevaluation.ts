@@ -11,8 +11,7 @@ import JournalEntry from "@/models/finance/JournalEntry";
 import { DOCUMENT_STATUS } from "@/lib/constants/statuses";
 
 export class FxRevaluationError extends Error {
-  readonly status = 422;
-  constructor(message: string, readonly code: string, readonly accounts: Array<{ glAccountId: string; name: string }> = []) {
+  constructor(message: string, readonly code: string, readonly accounts: Array<{ glAccountId: string; name: string }> = [], readonly status = 422) {
     super(message);
     this.name = "FxRevaluationError";
   }

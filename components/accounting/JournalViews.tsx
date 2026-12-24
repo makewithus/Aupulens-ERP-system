@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { alertBannerClass, cardSurfaceClass, dayLabel, infoBannerClass } from "@/components/finance/statements/shared";
 import { businessDate } from "@/lib/accounting/reportDate";
@@ -23,14 +24,36 @@ const TYPE: Record<string, string> = { prepaid: "Prepaid expense", deferred_reve
 const STATUS: Record<string, string> = { draft: "Waiting for approval", approved: "Running", suspended: "Paused" };
 const rupees = (n: unknown) => `₹${(Number(n) || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-export function RecurringSchedules({ schedules }: { schedules: any[] }) {
+/** Nobody approved it yet, so nothing posts on its own. */
+const waits = (s: any) => ["prepaid", "depreciation"].includes(s.scheduleType) && ["draft", "approved"].includes(s.status) && !s.approvedBy;
+
+export function RecurringSchedules({ schedules, onChanged }: { schedules: any[]; onChanged: () => void }) {
+  const [busy, setBusy] = React.useState("");
+  const approve = async (id: string) => {
+    setBusy(id);
+    try {
+      const res = await fetch(`/api/finance/schedules/${id}/approve`, { method: "POST" });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error || "The schedule was not approved.");
+      toast.success(json.posted ? `Approved. ${json.posted} due entries posted.` : "Approved. Entries post on their dates.");
+      if (json.held?.length) toast.warning(`Not posted: ${json.held[0]}`);
+      onChanged();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "The schedule was not approved.");
+    } finally {
+      setBusy("");
+    }
+  };
   if (!schedules.length) return <p className={infoBannerClass}>No recurring schedules. Prepaid and deferred amounts spread over months appear here.</p>;
   return (
     <ul className={`${cardSurfaceClass} divide-y divide-border`} aria-label="Recurring schedules">
       {schedules.map((s) => (
         <li key={s._id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-sm">
           <span>{TYPE[s.scheduleType] ?? s.scheduleType}, {s.frequency}, {rupees(s.totalAmount)}</span>
-          <span className="text-muted-foreground">{STATUS[s.status] ?? s.status}{s.nextRunDate ? `. Next on ${dayLabel(businessDate(s.nextRunDate))}` : ""}</span>
+          <span className="flex items-center gap-3">
+            <span className="text-muted-foreground">{waits(s) ? STATUS.draft : STATUS[s.status] ?? s.status}{s.nextRunDate ? `. Next on ${dayLabel(businessDate(s.nextRunDate))}` : ""}</span>
+            {waits(s) && <Button type="button" size="sm" variant="outline" className="rounded-none" disabled={busy === String(s._id)} onClick={() => approve(String(s._id))}>Approve</Button>}
+          </span>
         </li>
       ))}
     </ul>

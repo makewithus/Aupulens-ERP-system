@@ -79,8 +79,17 @@ async function approvedBill(T: string, partnerId: unknown, body: Record<string, 
   const id = made.json.item._id;
   expect(await patchBill(id, { state: "pending_approval" })).toMatchObject({ status: 200 });
   as(T, CHECKER);
-  expect(await patchBill(id, { state: "approved" })).toMatchObject({ status: 200 });
+  expect(await patchBill(id, { state: "approved" })).toMatchObject({ status: 200, json: { item: { state: "posted" } } });
   return id as string;
+}
+/** A bill approved before approval posted the journal: approved, nothing in the ledger. */
+async function oldApprovedBill(T: string, partnerId: unknown, body: Record<string, unknown>) {
+  as(T, MAKER);
+  const made = await read(await createBill(req({ partnerId, poMatchStatus: "matched", ...body }, "POST")));
+  expect(made.status, JSON.stringify(made.json)).toBe(200);
+  await Invoice.updateOne({ _id: made.json.item._id }, { $set: { state: "approved", approvedBy: CHECKER, approvedAt: new Date() } });
+  as(T, CHECKER);
+  return made.json.item._id as string;
 }
 
 describe.skipIf(!run)("§61.14 S1 blockers (DB)", () => {
@@ -206,13 +215,14 @@ describe.skipIf(!run)("§61.14 S1 blockers (DB)", () => {
     expect(first.json.data.gainOrLoss).toBe(0); // -400 on A, +400 on B
     expect(first.json.data.balances.map((b: any) => [b.units, b.gainOrLoss])).toEqual([[100, -400], [200, 400]]);
     expect(first.json.data.journalEntryIds).toHaveLength(2);
+    expect((await JournalEntry.find({ _id: { $in: first.json.data.journalEntryIds } }).lean<any[]>()).map((j) => j.source.docId)).toEqual([first.json.data._id, first.json.data._id]);
     expect(await balance(glB)).toBe(17_200);
     expect(await balance(glA)).toBe(58_600);
 
-    // The same day again changes nothing; two at once post one set of journals.
-    expect((await revalue(86, "2026-06-30")).json.data.journalEntryIds).toHaveLength(0);
+    // The same month again is refused; two at once post one set of journals.
+    expect(await revalue(87, "2026-06-15")).toMatchObject({ status: 409, json: { code: "REVALUATION_ALREADY_POSTED" } });
     const both = await Promise.all([revalue(88, "2026-07-31"), revalue(88, "2026-07-31")]);
-    expect(both.map((r) => r.status)).toEqual([201, 201]);
+    expect(both.map((r) => r.status).sort()).toEqual([201, 409]);
     expect(await balance(glA)).toBe(52_800); // 600 × 88
     expect(await balance(glB)).toBe(17_600);
 
@@ -260,7 +270,7 @@ describe.skipIf(!run)("§61.14 S1 blockers (DB)", () => {
     const pay = { paymentState: "paid", paymentAccountId: String(bank._id) };
     const stored = (id: unknown) => Invoice.findById(id).lean<any>();
 
-    const id = await approvedBill(T, partnerId, body);
+    const id = await oldApprovedBill(T, partnerId, body);
     expect(String((await stored(id)).approvedBy)).toBe(CHECKER);
     as(T, MAKER);
     for (const attempt of [pay, { paymentAmount: 10, paymentAccountId: String(bank._id) }, { status: "paid", paymentAccountId: String(bank._id) }])
@@ -301,10 +311,12 @@ describe.skipIf(!run)("§61.14 S1 blockers (DB)", () => {
     const made = await read(await createBill(req({ partnerId, poMatchStatus: "matched", ...body }, "POST")));
     await patchBill(made.json.item._id, { state: "pending_approval" });
     as(T, CHECKER);
-    const write = Invoice.findOneAndUpdate.bind(Invoice);
-    const spy = vi.spyOn(Invoice, "findOneAndUpdate").mockImplementationOnce(((...args: Parameters<typeof write>) =>
-      Invoice.collection.updateOne({ _id: new mongoose.Types.ObjectId(String(made.json.item._id)) }, { $set: { amountTotal: 9_000, updatedAt: new Date() } })
-        .then(() => write(...args))) as any);
+    // The edit lands after the approval read the bill and before its transaction starts.
+    const start = mongoose.startSession.bind(mongoose);
+    const spy = vi.spyOn(mongoose, "startSession").mockImplementationOnce(async (...args: Parameters<typeof start>) => {
+      await Invoice.collection.updateOne({ _id: new mongoose.Types.ObjectId(String(made.json.item._id)) }, { $set: { amountTotal: 9_000, updatedAt: new Date() } });
+      return start(...args);
+    });
     expect((await patchBill(made.json.item._id, { state: "approved" })).status).toBe(409);
     spy.mockRestore();
     expect(await stored(made.json.item._id)).toMatchObject({ state: "pending_approval", amountTotal: 9_000 });
@@ -341,7 +353,7 @@ describe.skipIf(!run)("§61.14 S1 blockers (DB)", () => {
         expect(res.status, JSON.stringify(res.json)).toBe(200);
       }
     };
-    const bill = (item: any, qty: number, price: number, poReference: string, extra = {}) => approvedBill(T, partnerId, {
+    const bill = (item: any, qty: number, price: number, poReference: string, extra = {}, approve = approvedBill) => approve(T, partnerId, {
       poReference, invoiceLines: [{ productId: String(item._id), name: item.header.name, quantity: qty, priceUnit: price, priceSubtotal: qty * price, accountId: String(account.default_expense._id) }],
       amountUntaxed: qty * price, amountTax: 0, amountTotal: qty * price, ...extra,
     });
@@ -360,7 +372,7 @@ describe.skipIf(!run)("§61.14 S1 blockers (DB)", () => {
     expect(one.invoiceLines[0]).toMatchObject({ grniClearedMinor: 40_000, grniClearedQty: 4 });
     expect([await balance("grni"), await balance("default_expense")]).toEqual([-600, -4]);
     // The screen sends the whole bill back when posting: what was cleared must survive that.
-    const second = await bill(steel, 6, 100, "PO-S1-1");
+    const second = await bill(steel, 6, 100, "PO-S1-1", {}, oldApprovedBill);
     const { json: echo } = await patchBill(second, {});
     expect((await patchBill(second, { ...echo.item, state: "posted" })).status).toBe(200);
     expect((await Invoice.findById(second).lean<any>()).invoiceLines[0].grniClearedMinor).toBe(60_000);
@@ -379,7 +391,7 @@ describe.skipIf(!run)("§61.14 S1 blockers (DB)", () => {
     const tin = await product("Tin", 50);
     await order("PO-S1-3", tin, 20, 50);
     await move("incoming", tin, 10, "PO-S1-3");
-    const pair = [await bill(tin, 10, 50, "PO-S1-3"), await bill(tin, 10, 50, "PO-S1-3")];
+    const pair = [await bill(tin, 10, 50, "PO-S1-3", {}, oldApprovedBill), await bill(tin, 10, 50, "PO-S1-3", {}, oldApprovedBill)];
     await Promise.all(pair.map(post));
     expect(await balance("grni")).toBe(0);
 

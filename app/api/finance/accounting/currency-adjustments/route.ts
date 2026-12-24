@@ -1,17 +1,21 @@
 import { NextRequest, NextResponse } from "next/server";
+import mongoose from "mongoose";
 import { auth } from "@/auth";
 import connectDB from "@/lib/db";
 import CurrencyAdjustment from "@/models/finance/CurrencyAdjustment";
 import BankAccount from "@/models/finance/BankAccount";
 import AccountingSettings from "@/models/finance/AccountingSettings";
+import JournalEntry from "@/models/finance/JournalEntry";
 import { createPostedJournalEntry, PostingRuleError } from "@/lib/accounting/posting";
 import { FinancialTransactionError, runFinancialTransaction } from "@/lib/accounting/financialTransaction";
 import { FiscalYearClosedError } from "@/lib/accounting/fiscalYearLock";
 import { assertTransactionNotLocked, TransactionLockError } from "@/lib/accounting/transactionLock";
 import { foreignBankPositions, FxRevaluationError } from "@/lib/accounting/fxRevaluation";
-import { BUSINESS_TIMEZONE, toDateEndInTimeZone } from "@/lib/accounting/reportDate";
+import { BUSINESS_TIMEZONE, businessDate, toDateEndInTimeZone } from "@/lib/accounting/reportDate";
 import { fxResultAccount } from "@/lib/accounting/fxRate";
-import { CURRENCY_ADJUSTMENT_FILTER, VOUCHER_TYPE } from "@/lib/constants/statuses";
+import { CURRENCY_ADJUSTMENT_FILTER, DOCUMENT_STATUS, VOUCHER_TYPE } from "@/lib/constants/statuses";
+
+const IST_MS = 330 * 60_000;
 
 function dateRangeForFilter(filter: string | null): { $gte?: Date; $lte?: Date } | undefined {
   if (!filter || filter === CURRENCY_ADJUSTMENT_FILTER.ALL) return undefined;
@@ -121,6 +125,17 @@ export async function POST(req: NextRequest) {
 
       // Two adjustments at once write the same rows, so the second retries and sees the first one's journals.
       await BankAccount.updateMany({ tenantId, currency }, { $set: { updatedAt: new Date() } }, { session: dbSession });
+      // Once per currency and month. A month whose journals were all reversed may be revalued again.
+      const month = businessDate(adjDate).slice(0, 7);
+      const [year, monthNo] = month.split("-").map(Number);
+      const sameMonth = await CurrencyAdjustment.find(
+        { tenantId, currency, dateOfAdjustment: { $gte: new Date(Date.UTC(year, monthNo - 1, 1) - IST_MS), $lt: new Date(Date.UTC(year, monthNo, 1) - IST_MS) } },
+        "journalEntryIds", { session: dbSession },
+      ).lean();
+      const live = await JournalEntry.exists({ tenantId, _id: { $in: sameMonth.flatMap((a) => a.journalEntryIds ?? []) }, status: DOCUMENT_STATUS.POSTED, isReversed: { $ne: true } }).session(dbSession);
+      if (live) throw new FxRevaluationError(`${currency} is already revalued for ${month}. Reverse that adjustment's journals to do it again.`, "REVALUATION_ALREADY_POSTED", [], 409);
+
+      const adjustmentId = new mongoose.Types.ObjectId();
       const stated = body.foreignBalances && typeof body.foreignBalances === "object" ? body.foreignBalances : {};
       const positions = await foreignBankPositions({ tenantId, currency, asOf, stated, session: dbSession });
 
@@ -155,6 +170,7 @@ export async function POST(req: NextRequest) {
           header: { date: adjDate, journalType: "general", ref: `FX/${currency}/${adjDate.toISOString().slice(0, 10)}` },
           lineIds: isGain ? [bankLine, offsetLine] : [offsetLine, bankLine],
           totals: { amountUntaxed: amount, amountTax: 0, amountTotal: amount },
+          source: { eventType: "fx.revaluation", module: "finance", docId: String(adjustmentId), docNumber: `${currency} ${month}` },
         }, tx);
         journalEntryIds.push(je._id);
       }
@@ -162,6 +178,7 @@ export async function POST(req: NextRequest) {
       const [created] = await CurrencyAdjustment.create(
         [
           {
+            _id: adjustmentId,
             tenantId,
             currency,
             baseCurrency,

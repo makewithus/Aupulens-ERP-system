@@ -6,13 +6,13 @@ import JournalEntry from "@/models/finance/JournalEntry";
 import { AI_AUTONOMY_LEVEL, AI_TOOL_SIDE_EFFECT, DOCUMENT_STATUS } from "@/lib/constants/statuses";
 import { registerTool } from "@/lib/aiRuntime/tools/registry";
 import { buildPeriods, sumPeriodAmounts, buildDepreciationPeriods } from "@/lib/aiRuntime/schedules/scheduleMath";
-import { assetDepreciationHistory, depreciationRefusal, depreciationSource } from "@/lib/accounting/assetDepreciation";
+import { assetDepreciationHistory } from "@/lib/accounting/assetDepreciation";
+import { postSchedulePeriod } from "@/lib/accounting/scheduledEntries";
 import { NO_DEPRECIATION_EXPENSE_ACCOUNT, resolveAccumulatedDepreciationAccount, resolveDepreciationExpenseAccount } from "@/lib/accounting/accumulatedDepreciation";
 import { businessDate } from "@/lib/accounting/reportDate";
-import { createJournalEntry, isAwaitingReview, type JournalPostingInput } from "@/lib/accounting/posting";
+import { createJournalEntry, type JournalPostingInput } from "@/lib/accounting/posting";
 import { journalLinesAreBalanced } from "@/lib/accounting/journal-validation";
 import { applySemanticRulesAndClassify } from "@/lib/accounting/smart-rules";
-import { assertTransactionNotLocked, TransactionLockError } from "@/lib/accounting/transactionLock";
 import { isKilled } from "@/lib/agents/proactive/killSwitches";
 
 /**
@@ -33,13 +33,6 @@ export class PostingKilledError extends Error {
   constructor(where: string) {
     super(`post_journal refused: posting is stopped by kill switch ${where}`);
     this.name = "PostingKilledError";
-  }
-}
-
-export class PeriodAlreadyPostedError extends Error {
-  constructor(scheduleId: string, periodKey: string) {
-    super(`AiSchedule ${scheduleId} period ${periodKey} is already posted (or does not exist) — refusing to double-post`);
-    this.name = "PeriodAlreadyPostedError";
   }
 }
 
@@ -288,40 +281,11 @@ async function postJournalHandler(args: PostJournalArgs) {
   const kill = await isKilled(args.tenantId, { isPosting: true, actionClass: "journal.post" });
   if (kill.killed) throw new PostingKilledError(`${kill.scope}:${kill.targetKey}`);
 
-  // Real period-lock check, before anything else (A.4). "accountant" is the module for
-  // general-ledger journal postings not tied to sales/purchases/banking specifically —
-  // TRANSACTION_LOCK_MODULE has no "general" value.
-  try {
-    await assertTransactionNotLocked(args.tenantId, "accountant", args.header.date);
-  } catch (err) {
-    if (err instanceof TransactionLockError) throw err;
-    throw err;
-  }
-
-  // COR-09 / COR-14: the same refusals as the Fixed assets screen, before the period is claimed.
-  const asset = schedule.scheduleType === "depreciation" && schedule.sourceRef?.model === "Asset"
-    ? await Asset.findOne({ _id: schedule.sourceRef.id, tenantId: args.tenantId }).lean()
-    : null;
-  if (asset) {
-    const refusal = await depreciationRefusal(args.tenantId, asset, new Date(args.header.date as Date));
-    if (refusal) throw new Error(refusal.body.error);
-  }
-
-  // Atomic compare-and-swap: only succeeds if the period is not already posted. This is the
-  // real "exactly once" guarantee at the schedule level, on top of AiToolCall's own
-  // {tenantId, toolName, idempotencyKey} unique index at the callTool() layer.
-  const claimed = await AiSchedule.findOneAndUpdate(
-    { _id: args.scheduleId, tenantId: args.tenantId, "periods.periodKey": args.periodKey, "periods.status": { $ne: AI_SCHEDULE_PERIOD_STATUS.POSTED } },
-    { $set: { "periods.$.status": AI_SCHEDULE_PERIOD_STATUS.DRAFTED } },
-    { new: true },
-  );
-  if (!claimed) throw new PeriodAlreadyPostedError(args.scheduleId, args.periodKey);
-
   if (!journalLinesAreBalanced(args.lineIds)) {
     throw new Error("post_journal refuses an unbalanced journal — Dr must equal Cr");
   }
 
-  const body = {
+  const classified = await applySemanticRulesAndClassify({
     tenantId: args.tenantId,
     header: args.header,
     lineIds: args.lineIds,
@@ -329,46 +293,23 @@ async function postJournalHandler(args: PostJournalArgs) {
     voucherStatus: "posted",
     allowNonStandard: args.allowNonStandard,
     overrideReason: args.overrideReason,
-  };
-  const classified = await applySemanticRulesAndClassify(body, args.tenantId);
+  }, args.tenantId);
   if (!classified.ok) throw new Error(`Accounting policy engine vetoed this posting: ${classified.error}`);
 
-  // ACC-05: agent-posted journals go through the guard; in enforce mode a flagged one waits for review.
-  const entry = await createJournalEntry({
+  // Period lock, once-per-period claim, the depreciation refusals, the journal and the link, in one transaction.
+  // ACC-05: agent-posted journals go through the guard; in enforce mode a flagged one waits for review as a linked draft.
+  return postSchedulePeriod({
     tenantId: args.tenantId,
-    header: classified.body.header,
-    lineIds: classified.body.lineIds ?? args.lineIds,
-    status: DOCUMENT_STATUS.POSTED,
-    voucherStatus: "posted",
-    voucherType: classified.body.voucherType,
-    createdBy: args.createdBy,
-    ...(asset ? { source: depreciationSource(asset) } : {}),
-    origin: /revenue/i.test(String(claimed.scheduleType))
-      ? "revenue_recognition"
-      : /depreciation/i.test(String(claimed.scheduleType))
-        ? "depreciation"
-        : /prepaid|accrual/i.test(String(claimed.scheduleType))
-          ? "period_close"
-          : "manual",
-  } as JournalPostingInput, null, { emitEvent: false, strictDraft: true, reviewSoftFlags: true, isAgent: true });
-
-  const period = claimed.periods.find((p) => p.periodKey === args.periodKey)!;
-  if (isAwaitingReview(entry)) {
-    // Same state as a linked human draft (link_schedule_draft): DRAFTED with its journal, posted by a person after review.
-    period.journalEntryId = entry._id as mongoose.Types.ObjectId;
-    await claimed.save();
-    return { journalEntryId: String(entry._id), scheduleId: args.scheduleId, periodKey: args.periodKey, heldForReview: true };
-  }
-  period.status = AI_SCHEDULE_PERIOD_STATUS.POSTED;
-  period.journalEntryId = entry._id as mongoose.Types.ObjectId;
-  claimed.recognisedToDate += period.amount;
-  claimed.remaining = Math.max(0, claimed.remaining - period.amount);
-  const nextPending = claimed.periods.find((p) => p.status === AI_SCHEDULE_PERIOD_STATUS.PENDING);
-  claimed.nextRunDate = nextPending?.dueDate;
-  if (!nextPending) claimed.status = AI_SCHEDULE_STATUS.COMPLETED;
-  await claimed.save();
-
-  return { journalEntryId: String(entry._id), scheduleId: args.scheduleId, periodKey: args.periodKey };
+    schedule,
+    periodKey: args.periodKey,
+    journal: {
+      header: classified.body.header,
+      lineIds: classified.body.lineIds ?? args.lineIds,
+      voucherType: classified.body.voucherType,
+      createdBy: args.createdBy,
+    },
+    isAgent: true,
+  });
 }
 
 // ── link_schedule_draft ───────────────────────────────────────────────────

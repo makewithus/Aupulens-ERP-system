@@ -8,12 +8,23 @@ import Asset, { type IAsset } from "@/models/finance/Asset";
 import AiSchedule from "@/models/ai/AiSchedule";
 import JournalEntry from "@/models/finance/JournalEntry";
 import { DOCUMENT_STATUS } from "@/lib/constants/statuses";
+import { escapeRegex } from "@/lib/utils/regex";
 import { BUSINESS_TIMEZONE, businessDate, toDateEndInTimeZone } from "@/lib/accounting/reportDate";
 
 export const ASSET_DEPRECIATION_EVENT = "asset.depreciation";
 
 export const depreciationSource = (asset: { _id: unknown; name: string }) =>
   ({ eventType: ASSET_DEPRECIATION_EVENT, module: "finance", docId: String(asset._id), docNumber: asset.name });
+
+/**
+ * Unique per asset, month and attempt: two postings at once build the same name, so the second hits the unique index.
+ * Take it before reading the history: an entry posted in between is then either in the history or holds this name.
+ */
+export async function depreciationEntryName(tenantId: string, asset: { _id: unknown; name: string }, date: Date) {
+  const baseName = `DEP/${asset.name}/${businessDate(date).slice(0, 7)}/${String(asset._id).slice(-6)}`;
+  const attempts = await JournalEntry.countDocuments({ tenantId, "header.name": { $regex: new RegExp(`^${escapeRegex(baseName)}(?:/|$)`) } });
+  return attempts ? `${baseName}/${attempts + 1}` : baseName;
+}
 
 type AssetFacts = Pick<IAsset, "name" | "originalValue" | "openingAccumulatedDepreciation" | "accounts"> & { _id: unknown };
 

@@ -486,7 +486,7 @@ export default function JournalEntriesPage() {
 
         {view === "templates" ? <JournalTemplates onUse={handleOpenCreate} /> : <Card className="border-none shadow-none bg-transparent">
           <CardContent className="p-0 space-y-4">
-            {view === "recurring" && !loading && !loadFailed && <RecurringSchedules schedules={schedules} />}
+            {view === "recurring" && !loading && !loadFailed && <RecurringSchedules schedules={schedules} onChanged={load} />}
             {loadFailed ? (
               <p role="alert" className={alertBannerClass}>The journal entries did not load. Refresh to try again.</p>
             ) : loading ? (

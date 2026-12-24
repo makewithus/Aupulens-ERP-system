@@ -104,7 +104,7 @@ describe("JRN-03/04 screen parts", () => {
     expect(tabs).toMatch(/aria-pressed="true"[^>]*>Needs action</);
     for (const label of ["All", "Templates", "Recurring"]) expect(tabs).toContain(`>${label}<`);
     expect(readFileSync("app/finance/accounting/journal-entries/page.tsx", "utf8")).toContain('useState<JournalView>("action")');
-    expect(renderToStaticMarkup(<RecurringSchedules schedules={[]} />)).toContain("No recurring schedules");
+    expect(renderToStaticMarkup(<RecurringSchedules schedules={[]} onChanged={() => {}} />)).toContain("No recurring schedules");
   });
 });
 

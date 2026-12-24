@@ -835,14 +835,15 @@ export const JOB_REGISTRY: JobDefinition[] = [
   {
     // JRN-03: a journal with "Reverse on" gets its reversal on that day.
     jobId: "journal-reversals",
-    description: "Post the reversals planned on journals once their day arrives; one in a locked period stays overdue.",
+    description: "Post the reversals planned on journals and the due entries of approved prepaid and depreciation schedules; one in a locked period waits.",
     owner: "finance",
     scheduleLabel: "hourly",
     intervalMinutes: 60,
     handler: async () => {
       await connectDB();
       const { runDueReversals } = await import("@/lib/accounting/scheduledReversals");
-      return runDueReversals();
+      const { runDueSchedules } = await import("@/lib/accounting/scheduledEntries");
+      return { ...(await runDueReversals()), schedules: await runDueSchedules() };
     },
   },
 ];

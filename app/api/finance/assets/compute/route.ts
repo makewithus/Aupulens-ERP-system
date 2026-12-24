@@ -3,14 +3,11 @@ import { requireTenantId } from "@/lib/auth/requireTenantId";
 import { auth } from "@/auth";
 import dbConnect from "@/lib/db";
 import Asset from "@/models/finance/Asset";
-import JournalEntry from "@/models/finance/JournalEntry";
 import { DOCUMENT_STATUS, VOUCHER_TYPE } from "@/lib/constants/statuses";
 import { createPostedJournalEntry, PostingRuleError } from "@/lib/accounting/posting";
-import { escapeRegex } from "@/lib/utils/regex";
 import { computeMonthlyDepreciation } from "@/lib/accounting/depreciation";
-import { assetDepreciationHistory, depreciationRefusal, depreciationSource } from "@/lib/accounting/assetDepreciation";
+import { assetDepreciationHistory, depreciationEntryName, depreciationRefusal, depreciationSource } from "@/lib/accounting/assetDepreciation";
 import { lockResponse } from "@/lib/accounting/lockResponse";
-import { businessDate } from "@/lib/accounting/reportDate";
 import { NO_DEPRECIATION_EXPENSE_ACCOUNT, resolveAccumulatedDepreciationAccount, resolveDepreciationExpenseAccount } from "@/lib/accounting/accumulatedDepreciation";
 import { assertTransactionNotLocked, TransactionLockError } from "@/lib/accounting/transactionLock";
 
@@ -53,11 +50,7 @@ export async function POST(req: NextRequest) {
       throw lockError;
     }
 
-    // Unique per asset, month and attempt: two requests at once build the same name, so the second hits the unique index.
-    // Counted before the history below: an entry posted in between is then either in the history or holds this name.
-    const baseName = `DEP/${asset.name}/${businessDate(depDate).slice(0, 7)}/${String(asset._id).slice(-6)}`;
-    const attempts = await JournalEntry.countDocuments({ tenantId, "header.name": { $regex: new RegExp(`^${escapeRegex(baseName)}(?:/|$)`) } });
-    entryName = attempts ? `${baseName}/${attempts + 1}` : baseName;
+    entryName = await depreciationEntryName(tenantId, asset, depDate);
 
     // COR-09 / COR-14: one entry per asset per month, and only on a booked cost.
     const history = await assetDepreciationHistory(tenantId, asset);
