@@ -131,7 +131,7 @@ describe.skipIf(!run)("Starting chart loader (COA-05a)", () => {
 
   it("CT-01 (part): an other_expense account from the India pack takes a bill and lands under expenses, no mapping", async () => {
     const T = "t-coa05-ct01";
-    expect(await applyStartingChart({ tenantId: T, createdBy: USER, rows: inStartingChart(["services"]) })).toMatchObject({ created: 67 });
+    expect(await applyStartingChart({ tenantId: T, createdBy: USER, rows: inStartingChart(["services"]) })).toMatchObject({ created: 71 }); // 67 original + 4 split PF/ESI/PT/LWF payables (COR-02)
     const rent = await Account.findOne({ tenantId: T, code: "610310" }).lean<any>();
     const ap = await Account.findOne({ tenantId: T, code: "210110" }).lean<any>();
     expect(rent).toMatchObject({ accountClass: "other_expense", element: "EXPENSE", internal_group: "expense" });

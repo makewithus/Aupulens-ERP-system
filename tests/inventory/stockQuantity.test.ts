@@ -77,12 +77,18 @@ describe("every on-hand reader uses the shared rule (source scan)", () => {
     "lib/inventory/summaryMetrics.ts",
     "app/api/inventory/stock/route.ts",
     "app/api/inventory/operations/transfers/[id]/route.ts",
-    "lib/aiRuntime/inventory/detect.ts",
   ];
   it.each(READERS)("%s sums EFFECTIVE_QUANTITY, never the raw quantity", (file) => {
     const src = read(file);
     expect(src).not.toMatch(/\$sum:\s*"\$quantity"/);
     expect(src).toMatch(/EFFECTIVE_QUANTITY/);
+  });
+
+  it("AI inventory detectors use the shared stock rules (F60)", () => {
+    const src = read("lib/aiRuntime/inventory/detect.ts");
+    expect(src).not.toMatch(/\$sum:\s*"\$quantity"/);
+    expect(src).toMatch(/effectiveQuantity\(/);
+    expect(src).toMatch(/getOnHandQuantity\(/);
   });
 
   it("stock/levels is tenant-scoped and uses the shared rule (C-34)", () => {
