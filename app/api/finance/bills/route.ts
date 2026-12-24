@@ -3,7 +3,7 @@ import { rejectForeignRecords } from "@/lib/tenant/foreignCustomer";
 import { rejectForeignCustomer } from "@/lib/tenant/foreignCustomer";
 import { computeBillTotals } from "@/lib/accounting/billMath";
 import { NextRequest, NextResponse } from "next/server";
-import { PaymentValidationError, resolveFxRate } from "@/lib/accounting/fxRate";
+import { inrMinorExpr, PaymentValidationError, resolveFxRate } from "@/lib/accounting/fxRate";
 import { requireTenantId } from "@/lib/auth/requireTenantId";
 import { auth } from "@/auth";
 import dbConnect from "@/lib/db";
@@ -161,7 +161,8 @@ export async function GET(req: NextRequest) {
                       { $ne: ["$state", DOCUMENT_STATUS.REJECTED] },
                     ],
                   },
-                  { $ifNull: ["$amountTotal", 0] },
+                  // What is still owed, in rupees: a posted bill's balance after part payments, else the bill's total.
+                  { $divide: [inrMinorExpr({ $cond: [{ $eq: ["$state", DOCUMENT_STATUS.POSTED] }, { $ifNull: ["$amountResidual", "$amountTotal"] }, "$amountTotal"] }), 100] },
                   0,
                 ],
               },

@@ -169,6 +169,9 @@ export async function postInvoicePayment({
     };
   }
 
+  // The lock check below lets an unreadable date through.
+  if (Number.isNaN(new Date(paymentDate).getTime())) throw new PaymentValidationError("Payment date is not a valid date.");
+
   // C-20: the payment journal is dated `paymentDate`; refuse it in a locked Sales (invoice) or Purchases (bill) period
   // before anything changes. The finance routes also check this up front, before posting the document itself.
   await assertTransactionNotLocked(tenantId, lockModuleForMoveType(invoice.moveType), paymentDate);

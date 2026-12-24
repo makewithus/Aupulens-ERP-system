@@ -156,6 +156,14 @@ describe.skipIf(!run)("bill payment and accounting fields are server-owned (MA-2
       expect(await paymentJournals()).toBe(1);
     });
 
+    it.each([{ status: "paid" }, { paymentAmount: 40 }])("refuses a payment date that is not a date (%o)", async (payment) => {
+      asAdmin();
+      const b = await bill("posted");
+      expect((await patch(b._id, { ...payment, paidDate: "not-a-date" })).status).toBe(400);
+      expect(await load(b._id)).toMatchObject({ paymentState: "not_paid", amountResidual: 100 });
+      expect(await paymentJournals()).toBe(0);
+    });
+
     it("re-saving a paid bill (the form echoes paymentState: paid) does not pay it again", async () => {
       asAdmin();
       const b = await bill("posted");
@@ -170,6 +178,18 @@ describe.skipIf(!run)("bill payment and accounting fields are server-owned (MA-2
       expect(after).toMatchObject({ paymentState: "paid", amountResidual: 0, discrepancyNotes: "re-saved" });
       expect(+new Date(after.paidDate)).toBe(+new Date(paid.paidDate));
     });
+  });
+
+  it("GET: Total Payable is what is still owed, in rupees", async () => {
+    asAdmin();
+    await bill("posted", { amountResidual: 60, paymentState: "partial" }); // 60
+    await bill("posted", { currencyId: "USD", exchangeRate: 85.5, amountResidual: 40, paymentState: "partial" }); // 3,420
+    await bill("draft", { currencyId: "USD", exchangeRate: 80 }); // 8,000
+    await bill("posted", { amountResidual: 0, paymentState: "paid" });
+    await bill("cancelled");
+    const { GET } = await import("@/app/api/finance/bills/route");
+    const { stats } = await (await GET(makeRequest("http://localhost/api/finance/bills"))).json();
+    expect(stats).toMatchObject({ totalPayable: 11_480, pendingCount: 3, paidCount: 1 });
   });
 
   describe("MA-3: POST", () => {
