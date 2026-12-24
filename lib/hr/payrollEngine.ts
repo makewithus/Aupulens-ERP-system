@@ -130,6 +130,7 @@ export interface ComputedPayslipResult {
   employerMinor: number;
   netMinor: number;
   lopMinor: number;
+  overtimeHours: number;
   assumptions: string[];
 }
 
@@ -365,6 +366,21 @@ export function computePayslip(
     });
   }
 
+  // Same rate as the old engine: full basic / 26 days / 8 hours, times 1.5.
+  const overtimeHours = [...attByDate.values()].reduce((h, a) => h + Math.max(0, Number(a.overtime ?? a.otHours) || 0), 0);
+  const overtimeMinor = Math.round((baseEnv.basic / 26 / 8) * 1.5 * overtimeHours);
+  if (overtimeMinor > 0) {
+    grossMinor += overtimeMinor;
+    fullGrossMinor += overtimeMinor;
+    lines.push({
+      code: "OVERTIME",
+      kind: "earning",
+      amountMinor: overtimeMinor,
+      formula: `basic / 26 / 8 * 1.5 * ${overtimeHours} h`,
+      accountRole: "salary_expense",
+    });
+  }
+
   const lopMinor = Math.max(0, fullGrossMinor - grossMinor);
 
   // Code on Wages 50% rule: if excluded allowances exceed ratio of total remuneration, add excess to PF wages
@@ -490,11 +506,11 @@ export function computePayslip(
     });
   }
 
-  // ESI when earned gross <= threshold
+  // ESI when earned gross without overtime <= threshold; overtime still bears the contribution
   const esiParams = schemes.ESI?.params as
     | { employeeRatePercent: number; employerRatePercent: number; wageThresholdMinor: number }
     | undefined;
-  if (esiParams && grossMinor > 0 && grossMinor <= esiParams.wageThresholdMinor) {
+  if (esiParams && grossMinor > 0 && grossMinor - overtimeMinor <= esiParams.wageThresholdMinor) {
     const empEsi = takeDeduction((grossMinor * esiParams.employeeRatePercent) / 100);
     const emrEsi = Math.round((grossMinor * esiParams.employerRatePercent) / 100);
     deductionsMinor += empEsi;
@@ -600,7 +616,7 @@ export function computePayslip(
   const projMonths = ytdOmitted
     ? Math.max(1, elapsedActiveMonths + remainingMonths)
     : Math.max(1, remainingMonths);
-  const projectedAnnualGross = ytdTaxable + taxableMonthlyEarningsMinor * projMonths;
+  const projectedAnnualGross = ytdTaxable + taxableMonthlyEarningsMinor * projMonths + overtimeMinor; // overtime is not a monthly amount
   const oldExemptions =
     regime === "old"
       ? (employee.declarations?.hraRentYearlyMinor ?? 0) +
@@ -673,6 +689,7 @@ export function computePayslip(
     employerMinor,
     netMinor,
     lopMinor,
+    overtimeHours,
     assumptions,
   };
 }
@@ -893,7 +910,8 @@ export async function computePayrollRunEffects(ctx: {
       hra: findEarn("HRA"),
       da: findEarn("DA"),
       specialAllowance: findEarn("SPECIAL"),
-      grossSalary: computed.grossMinor / 100,
+      // The stored run keeps overtime beside gross, as the old engine does; payslips carry it inside gross.
+      grossSalary: computed.grossMinor / 100 - findEarn("OVERTIME"),
       deductions: {
         pf: findDed("PF_EMP"),
         esi: findDed("ESI_EMP"),
@@ -905,8 +923,8 @@ export async function computePayrollRunEffects(ctx: {
       netSalary: computed.netMinor / 100,
       daysWorked: computed.days.payable,
       daysAbsent: computed.days.lop,
-      overtime: 0,
-      overtimeAmount: 0,
+      overtime: computed.overtimeHours,
+      overtimeAmount: findEarn("OVERTIME"),
       lossOfPay: computed.lopMinor / 100,
     });
 
@@ -917,6 +935,7 @@ export async function computePayrollRunEffects(ctx: {
     lopMinor += computed.lopMinor;
   }
 
+  const totalOvertime = lineItems.reduce((t, l) => t + l.overtimeAmount, 0);
   await Payslip.deleteMany({ tenantId: ctx.tenantId, runId: ctx.doc._id }, { session: ctx.session ?? undefined });
   if (payslipDocs.length) {
     await Payslip.insertMany(payslipDocs, { session: ctx.session ?? undefined });
@@ -927,10 +946,10 @@ export async function computePayrollRunEffects(ctx: {
     assumePresent,
     lineItems,
     totals: {
-      totalGross: grossMinor / 100,
+      totalGross: grossMinor / 100 - totalOvertime,
       totalDeductions: deductionsMinor / 100,
       totalNet: netMinor / 100,
-      totalOvertime: 0,
+      totalOvertime,
       totalLOP: lopMinor / 100,
       currency: "INR",
     },

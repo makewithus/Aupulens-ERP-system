@@ -228,6 +228,23 @@ describe.skipIf(!run)("Stage 7 HR-01..06: Party privacy, safe formulas, statutor
     expect(addBackSlip.wagesForPfMinor).toBe(2500000);
     expect(addBackSlip.lines.find((l) => l.code === "PF_EMP")?.amountMinor).toBe(300000);
 
+    // COR-23: 4 overtime hours on basic 20,800 pay 4 x 20,800/26/8 x 1.5 = 600, and bear ESI but do not end its cover
+    const otSlip = (basic: number, overtime: number) =>
+      computePayslip(
+        { _id: "e-ot", employeeCode: "OT", workStateCode: "KA", dateOfJoining: new Date("2026-01-01"), salary: { basic } },
+        null,
+        periodNov,
+        fullAtt.map((a, i) => (i === 0 ? { ...a, overtime } : a)),
+        { tdsOverrideMinor: 0 },
+        schemesKa,
+      );
+    const ot = otSlip(20800, 4);
+    expect(ot.lines.find((l) => l.code === "OVERTIME")).toMatchObject({ kind: "earning", amountMinor: 60000, accountRole: "salary_expense" });
+    expect(ot.grossMinor).toBe(2140000);
+    expect(ot.wagesForPfMinor).toBe(otSlip(20800, 0).wagesForPfMinor);
+    expect(ot.lines.find((l) => l.code === "ESI_EMP")?.baseMinor).toBe(2140000);
+    expect(otSlip(20800, 0).lines.some((l) => l.code === "OVERTIME")).toBe(false);
+
     // Full kernel flow + GT-PAY-1 + GT-PAY-3 SoD + review console + explain
     const dept = await Department.create({ tenantId: T, name: "Finance", code: "FIN" });
     const bankAcc = await Account.findOne({ tenantId: T, code: "110210" }).lean<any>();
