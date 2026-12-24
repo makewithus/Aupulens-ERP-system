@@ -38,7 +38,6 @@ import {
   RefreshCw,
   Scale,
 } from "lucide-react";
-import { RecordTransactionBox } from "@/components/finance/RecordTransactionBox";
 import { ActivityFeed, DecisionCard, type ActivityEntry } from "@/components/patterns";
 import type { ProposalView } from "@/components/agents/ProposalCard";
 
@@ -236,8 +235,6 @@ export default function FinanceTodayPage() {
                       ) : null}
                     </div>
                   ) : null}
-
-                  <RecordTransactionBox onRecorded={load} />
 
                   {(digest?.needsYou?.length ?? 0) > 0 ? (
                     <div className="space-y-3">

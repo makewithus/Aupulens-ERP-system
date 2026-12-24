@@ -17,12 +17,12 @@ interface QuickRecord {
 }
 
 const FINANCE_QUICK_ACTIONS: Array<{ id: string; label: string; href: string; hint: string; openAi?: boolean }> = [
-  { id: "act-record", label: "Record transaction in natural language", href: "/finance/today", hint: "AGT-05" },
-  { id: "act-ask", label: "Ask Aupulens (Cited Schedule III Q&A)", href: "/finance/today", openAi: true, hint: "AGT-06" },
-  { id: "act-inbox", label: "Open Inbox & Bulk Decide Queue", href: "/inbox", hint: "PLT-10" },
-  { id: "act-close", label: "Open Period Close Cockpit", href: "/finance/accounting/period-closing", hint: "AIN-03" },
-  { id: "act-recon", label: "Bank Reconciliation Queue", href: "/finance/accounting/bank-reconciliation", hint: "AIN-02" },
-  { id: "act-bills", label: "Vendor Bills Workspace", href: "/finance/bills", hint: "UI-07" },
+  { id: "act-record", label: "Record transaction in natural language", href: "/finance/record", hint: "Record" },
+  { id: "act-ask", label: "Ask Aupulens (Cited Schedule III Q&A)", href: "/finance/today", openAi: true, hint: "Ask" },
+  { id: "act-inbox", label: "Open Inbox & Bulk Decide Queue", href: "/inbox", hint: "Inbox" },
+  { id: "act-close", label: "Open Period Close Cockpit", href: "/finance/accounting/period-closing", hint: "Close" },
+  { id: "act-recon", label: "Bank Reconciliation Queue", href: "/finance/accounting/bank-reconciliation", hint: "Bank" },
+  { id: "act-bills", label: "Vendor Bills Workspace", href: "/finance/bills", hint: "Bills" },
 ];
 
 export function CommandBar({ sidebarConfig, userRole }: { sidebarConfig?: SidebarSection[]; userRole?: string }) {

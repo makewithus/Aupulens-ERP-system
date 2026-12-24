@@ -29,6 +29,7 @@ export const POST = withApiRoute({}, async (req, ctx) => {
       counterparty: typeof body.counterparty === "string" ? body.counterparty : undefined,
       category: typeof body.category === "string" ? body.category : undefined,
       expenseAccountId: typeof body.expenseAccountId === "string" ? body.expenseAccountId : undefined,
+      payingAccountId: typeof body.payingAccountId === "string" ? body.payingAccountId : undefined,
       date: typeof body.date === "string" ? body.date : undefined,
       mode,
       idempotencyKey: typeof body.idempotencyKey === "string" ? body.idempotencyKey : undefined,

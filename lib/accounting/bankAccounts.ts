@@ -25,8 +25,8 @@ export const bankPickerFilter = async (tenantId: string) => ({
   isLocked: { $ne: true },
 });
 
-/** The bank a picker preselects: the accounting setting, else the primary bank account, else the first bank. */
-export async function pickDefaultBankAccountId(tenantId: string, accounts: any[]): Promise<string | null> {
+/** The bank the company chose as its default: the accounting setting, else the primary bank account. Null when none is set. */
+export async function configuredBankAccountId(tenantId: string, accounts: any[]): Promise<string | null> {
   if (!accounts.length) return null;
   const ids = new Set(accounts.map((a) => String(a._id)));
   const settings = typeof AccountingSettings?.findOne === "function"
@@ -38,8 +38,13 @@ export async function pickDefaultBankAccountId(tenantId: string, accounts: any[]
     ? await BankAccount.findOne({ tenantId, isPrimary: true, glAccountId: { $ne: null } }).select("glAccountId").lean<{ glAccountId?: unknown } | null>().catch(() => null)
     : null;
   const primaryId = String(primary?.glAccountId ?? "");
-  if (ids.has(primaryId)) return primaryId;
-  return String((accounts.find((a) => a.accountClass === "bank") ?? accounts[0])._id);
+  return ids.has(primaryId) ? primaryId : null;
+}
+
+/** The bank a picker preselects: the configured default, else the first bank. */
+export async function pickDefaultBankAccountId(tenantId: string, accounts: any[]): Promise<string | null> {
+  if (!accounts.length) return null;
+  return (await configuredBankAccountId(tenantId, accounts)) ?? String((accounts.find((a) => a.accountClass === "bank") ?? accounts[0])._id);
 }
 
 /** Active bank and cash accounts for a payout picker: id, code and name only. */

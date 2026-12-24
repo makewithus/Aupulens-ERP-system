@@ -11,6 +11,9 @@ import { parseMoney } from "@/lib/parse/money";
 import { builtInRates } from "@/lib/country-packs/rateTables";
 import { assertFiscalYearsOpen } from "@/lib/accounting/fiscalYearLock";
 import { createPostedJournalEntry } from "@/lib/accounting/posting";
+import { configuredBankAccountId } from "@/lib/accounting/bankAccounts";
+import { evaluateJournal, loadGuardFacts, postingGuardMode, type JournalDraft } from "@/lib/accounting/postingGuard";
+import { businessDate, formatBusinessDate } from "@/lib/accounting/reportDate";
 import { appendAudit } from "@/lib/audit/chain";
 import { disabledAgentScope } from "@/lib/aiRuntime/runtime/killSwitch";
 import { agentAutonomy, propose } from "@/lib/agents/proposals";
@@ -27,6 +30,8 @@ export interface RecordBoxInput {
   category?: string;
   /** Answer to an `EXPENSE_ACCOUNT_REQUIRED` question: the expense account to debit. */
   expenseAccountId?: string;
+  /** Answer to a `PAYING_ACCOUNT_REQUIRED` question: the bank or cash account the money moves through. */
+  payingAccountId?: string;
   date?: string;
   mode?: "preview" | "submit";
   idempotencyKey?: string;
@@ -43,6 +48,15 @@ export interface TaxCheckDetail {
   gstNote: string;
 }
 
+/** One row of "Checks before posting". A `fail` is something the posting guard will refuse. */
+export interface RecordCheck {
+  id: string;
+  label: string;
+  status: "pass" | "warn" | "fail" | "info";
+  value: string;
+  detail?: string;
+}
+
 export interface RecordBoxOutcome {
   mode: "preview" | "checkpoint" | "autonomous";
   summary: string;
@@ -55,6 +69,10 @@ export interface RecordBoxOutcome {
   amountMinor: number;
   taxCheck: TaxCheckDetail;
   duplicateWarning: string | null;
+  duplicate: { journalId: string; number: string | null; date: string; amountMinor: number } | null;
+  checks: RecordCheck[];
+  /** Plain reasons a submit waits for a second person; empty when it posts at once. */
+  approvalReasons: string[];
   balanced: boolean;
   lines: LedgerPreviewLine[];
   proposalId?: string;
@@ -92,10 +110,78 @@ function extractAmountMinor(text: string, override?: number): number {
   return Number(parsed.minor);
 }
 
-function extractCounterparty(text: string, override?: string): string | null {
-  if (override?.trim()) return override.trim();
-  const match = text.match(/\b(?:to|from|by)\s+([A-Z][A-Za-z0-9&.,' -]{1,60}?)(?=\s+(?:for|on|against|via|with|incl|plus|at)\b|$|[.!?,])/);
-  return match?.[1]?.trim() ?? null;
+type RecordFlow = RecordBoxOutcome["flow"];
+
+/** Where a name in the sentence ends: a linking word, an amount, punctuation or the end. */
+const NAME_END = "(?=\\s+(?:for|on|against|via|with|incl|plus|at|from|to|into|by|using|through|in cash|deduct)\\b|\\s*₹|\\s+(?:rs|inr)\\b|\\s+\\d[\\d,]{2,}|\\s*$|\\s*[.!?,])";
+/** "by UPI" or "from bank" says how it was paid, not who was paid. */
+const PAYMENT_MEANS = /^(?:upi|neft|rtgs|imps|cash|petty cash|bank|card|credit card|debit card|cheque|check)(?:\s+(?:transfer|account|payment|a\/c))?$/i;
+
+function extractCounterparty(text: string, flow: RecordFlow, override?: string): { name: string | null; via: string | null } {
+  if (override?.trim()) return { name: override.trim(), via: null };
+  // A payment goes "to" its party and "from" a bank; a receipt or a bill comes "from" its party.
+  for (const via of flow === "expense_payment" ? ["to", "by", "from"] : ["from", "by", "to"]) {
+    const name = text.match(new RegExp(`\\b${via}\\s+([A-Z][A-Za-z0-9&.,' -]{1,60}?)${NAME_END}`))?.[1]?.trim();
+    if (name && !PAYMENT_MEANS.test(name)) return { name, via };
+  }
+  return { name: null, via: null };
+}
+
+type Acct = Record<string, any>;
+const accountLabel = (a: Acct) => String(a.accountName || a.name || a.code || "Account");
+const wordsOf = (s: string) => s.toLowerCase().match(/[a-z0-9]+/g) ?? [];
+/** Words that do not tell one bank or cash account from another. */
+const GENERIC_ACCOUNT_WORDS = new Set("bank account ac a c current savings cash in hand the our my company ltd limited upi neft rtgs imps cheque check card transfer january february march april may june july august september october november december".split(" "));
+const isCashAccount = (a: Acct) => a.accountClass === "cash" || (a.accountClass !== "bank" && a.controlRole !== "BANK" && /cash/i.test(accountLabel(a)));
+
+/**
+ * The bank or cash account the money moves through, and why. The sentence decides ("from HDFC", "from bank", "in cash"),
+ * then the only bank, then the configured default. Anything else is a question, never the first account in the chart.
+ */
+async function resolvePayingAccount(input: {
+  tenantId: string;
+  text: string;
+  flow: RecordFlow;
+  candidates: Acct[];
+  chosenId?: string;
+  /** The party was named with "to", so a "from X" in the same sentence can only be the paying account. */
+  partyIsTo: boolean;
+}): Promise<{ account: Acct; why: string; fromSource?: string }> {
+  const { text, candidates } = input;
+  const ask = (pool: Acct[], message: string): never => {
+    throw new RecordBoxError("PAYING_ACCOUNT_REQUIRED", 422, message, {
+      slot: "payingAccountId",
+      options: pool.slice(0, 6).map((a) => ({ id: String(a._id), code: a.code, label: accountLabel(a) })),
+    });
+  };
+  const verb = input.flow === "receipt" ? "Which account received this money?" : "Which account was this paid from?";
+  if (input.chosenId) {
+    const account = candidates.find((a) => String(a._id) === String(input.chosenId));
+    if (!account) throw new RecordBoxError("INVALID_PAYING_ACCOUNT", 422, "The chosen account is not an active bank or cash account.");
+    return { account, why: "You chose this account" };
+  }
+
+  const links = input.flow === "receipt" ? "into|in|to|via|through" : "from|via|through|using";
+  for (const m of text.matchAll(new RegExp(`\\b(${links})\\s+([A-Za-z][A-Za-z0-9&' -]*?)${NAME_END}`, "gi"))) {
+    const words = wordsOf(m[2]).filter((w) => !GENERIC_ACCOUNT_WORDS.has(w));
+    if (words.length === 0) continue;
+    const hits = candidates.filter((a) => { const name = new Set(wordsOf(accountLabel(a))); return words.every((w) => name.has(w)); });
+    if (hits.length === 1) return { account: hits[0], why: `You said "${m[0].trim()}"`, fromSource: m[2].trim() };
+    if (hits.length > 1) ask(hits, `More than one account matches "${m[2].trim()}". ${verb}`);
+    const link = m[1].toLowerCase();
+    if (link === "into" || (link === "from" && input.partyIsTo)) ask(candidates, `No bank or cash account is called "${m[2].trim()}". ${verb}`);
+  }
+
+  const means = text.match(/\b(?:(?:from|by|via|in|into|through|using)\s+(?:the\s+|our\s+)?)?(?:petty\s+)?(cash|bank|cheque|upi|neft|rtgs|imps)\b/i);
+  const wantsCash = means ? /cash/i.test(means[1]) : false;
+  const banks = candidates.filter((a) => !isCashAccount(a));
+  const pool = means ? (wantsCash ? candidates.filter(isCashAccount) : banks) : banks.length ? banks : candidates;
+  if (pool.length === 0) ask(candidates, `There is no active ${wantsCash ? "cash" : "bank"} account. ${verb}`);
+  const said = means ? `You said "${means[0].trim()}"` : null;
+  if (pool.length === 1) return { account: pool[0], why: said ?? `Your only ${isCashAccount(pool[0]) ? "cash" : "bank"} account` };
+  const defaultId = await configuredBankAccountId(input.tenantId, pool);
+  const account = pool.find((a) => String(a._id) === defaultId);
+  return account ? { account, why: `${said ? `${said}; this is` : "This is"} your default account` } : ask(pool, verb);
 }
 
 function detectCategory(text: string, override?: string): string {
@@ -168,6 +254,45 @@ function evaluateTaxChecks(amountMinor: number, category: string, text: string, 
   return { tdsSection, tdsRatePct, tdsThresholdMinor, tdsDueMinor, tdsNote, gstMinor, gstRatePct: gst.ratePct, gstNote };
 }
 
+function buildChecks(c: {
+  text: string; flow: RecordFlow; isoDate: string; taxCheck: TaxCheckDetail; duplicateWarning: string | null; counterparty: string | null; knownPayee: boolean;
+  guard: ReturnType<typeof evaluateJournal> | null; periodLocked: string | null; balanceAfterMinor: number | null; payingLabel: string | null;
+}): RecordCheck[] {
+  const inr = (minor: number) => `₹${(minor / 100).toLocaleString("en-IN")}`;
+  const period = new Date(`${c.isoDate}T00:00:00Z`).toLocaleDateString("en-GB", { month: "short", year: "numeric", timeZone: "UTC" });
+  const { tdsSection, tdsDueMinor, tdsNote, gstMinor, gstNote } = c.taxCheck;
+  const askedTds = /\bTDS\b/i.test(c.text);
+  const checks: RecordCheck[] = [
+    c.periodLocked
+      ? { id: "period", label: `Period ${period}`, status: "fail", value: "Locked", detail: c.periodLocked }
+      : { id: "period", label: `Period ${period} open`, status: "pass", value: "Pass" },
+    c.duplicateWarning
+      ? { id: "duplicate", label: "Duplicate of an existing entry", status: "warn", value: "Possible", detail: c.duplicateWarning }
+      : c.counterparty
+        ? { id: "duplicate", label: "Duplicate of an existing entry", status: "pass", value: "None found" }
+        : { id: "duplicate", label: "Duplicate of an existing entry", status: "info", value: "Not checked", detail: "Name the party to check for duplicates." },
+    c.counterparty
+      ? { id: "party", label: `Party: ${c.counterparty}`, status: c.knownPayee ? "pass" : "warn", value: c.knownPayee ? "Known" : "New" }
+      : { id: "party", label: "Party", status: "warn", value: "Not named" },
+  ];
+  if (c.flow !== "receipt") {
+    checks.push(
+      { id: "tds", label: tdsSection === "none" ? "TDS" : `TDS (section ${tdsSection})`, status: tdsDueMinor > 0 ? "pass" : askedTds ? "warn" : "info", value: tdsDueMinor > 0 ? `${inr(tdsDueMinor)} deducted` : "Not deducted", detail: tdsNote },
+      { id: "gst", label: "GST", status: gstMinor > 0 ? "pass" : "info", value: gstMinor > 0 ? inr(gstMinor) : "None", detail: gstNote },
+    );
+  }
+  if (c.balanceAfterMinor !== null) {
+    checks.push({ id: "balance", label: `${c.payingLabel} balance after`, status: c.balanceAfterMinor < 0 ? "warn" : "pass", value: c.balanceAfterMinor < 0 ? `-${inr(-c.balanceAfterMinor)}` : inr(c.balanceAfterMinor) });
+  }
+  if (!c.guard) return [...checks, { id: "rules", label: "Posting rules", status: "info", value: "Not checked" }];
+  // The period row already says it when the period is locked.
+  const blocked = c.guard.violations.filter((v) => v.message !== c.periodLocked);
+  if (blocked.length + c.guard.flags.length === 0) checks.push({ id: "rules", label: "Posting rules", status: "pass", value: "Pass" });
+  blocked.forEach((v, i) => checks.push({ id: `rule-${i}`, label: "Posting rules", status: "fail", value: "Blocked", detail: `${v.message} ${v.fix}` }));
+  c.guard.flags.forEach((v, i) => checks.push({ id: `flag-${i}`, label: "Posting rules", status: "warn", value: "Needs review", detail: v.message }));
+  return checks;
+}
+
 /**
  * AGT-05 / EXP-AT-002 / X-03: parses a natural-language financial event into a balanced journal
  * with explicit GST/TDS and period/duplicate checks. Guarantees `preview lines === posted lines`.
@@ -183,13 +308,14 @@ export async function recordTransactionIntent(
   const text = input.text.trim();
   const mode = input.mode ?? "preview";
   const amountMinor = extractAmountMinor(text, input.amountMinor);
-  const counterparty = extractCounterparty(text, input.counterparty);
   const category = detectCategory(text, input.category);
   const flow: RecordBoxOutcome["flow"] = /\b(received|collected)\b/i.test(text)
     ? "receipt"
     : /\b(bill|invoice)\b/i.test(text)
       ? "vendor_bill"
       : "expense_payment";
+  const partyHint = extractCounterparty(text, flow, input.counterparty);
+  let counterparty = partyHint.name;
 
   const entryDate = input.date ? new Date(input.date) : new Date();
   if (Number.isNaN(entryDate.getTime())) throw new RecordBoxError("BAD_REQUEST", 400, "Invalid date.");
@@ -209,12 +335,18 @@ export async function recordTransactionIntent(
     .lean<Array<Record<string, any>>>();
 
   const pickAcct = (pred: (a: Record<string, any>) => boolean) => accounts.find(pred);
-  const label = (a: Record<string, any>) => String(a.accountName || a.name || a.code || "Account");
+  const label = accountLabel;
 
+  const payingCandidates = accounts.filter((a) => a.controlRole === "BANK" || a.accountClass === "bank" || a.accountClass === "cash" || a.account_type === "asset_cash");
+  const paying = flow !== "vendor_bill" && payingCandidates.length > 0
+    ? await resolvePayingAccount({ tenantId, text, flow, candidates: payingCandidates, chosenId: input.payingAccountId, partyIsTo: partyHint.via === "to" })
+    : null;
+  // "Paid office rent from HDFC": HDFC is the bank, not the payee.
+  if (paying?.fromSource && partyHint.via === "from" && flow === "expense_payment") counterparty = null;
   const bankOrPayable =
     flow === "vendor_bill"
       ? pickAcct((a) => a.controlRole === "AP" || a.account_type === "liability_payable" || a.accountClass === "trade_payable")
-      : pickAcct((a) => a.controlRole === "BANK" || a.accountClass === "bank" || a.accountClass === "cash" || a.account_type === "asset_cash");
+      : paying?.account;
 
   const isExpenseAcct = (a: Record<string, any>) =>
     a.element === "EXPENSE" || /^expense/.test(a.account_type ?? "") || /expense|cost|depreciation/.test(a.accountClass ?? "");
@@ -224,9 +356,11 @@ export async function recordTransactionIntent(
   const expenseAccounts = accounts.filter((a) => String(a._id) !== String(bankOrPayable?._id) && isExpenseAcct(a));
   const named = category === "other" ? [] : expenseAccounts.filter((a) => catRe.test(`${a.accountName ?? ""} ${a.name ?? ""}`));
   let expenseAcct: Record<string, any> | undefined;
+  let expenseWhy = `"${category}" in your sentence matches this account`;
   if (input.expenseAccountId) {
     expenseAcct = expenseAccounts.find((a) => String(a._id) === String(input.expenseAccountId));
     if (!expenseAcct) throw new RecordBoxError("INVALID_EXPENSE_ACCOUNT", 422, "The chosen account is not an active expense account.");
+    expenseWhy = "You chose this account";
   } else if (named.length === 1) {
     expenseAcct = named[0];
   } else if (named.length > 1) {
@@ -242,7 +376,7 @@ export async function recordTransactionIntent(
   }
 
   const arOrIncome =
-    pickAcct((a) => a.controlRole === "AR" || a.accountClass === "trade_receivable" || a.element === "INCOME");
+    pickAcct((a) => a.controlRole === "AR" || a.accountClass === "trade_receivable") ?? pickAcct((a) => a.element === "INCOME");
 
   if (!bankOrPayable || (flow === "receipt" && !arOrIncome) || (flow !== "receipt" && expenseAccounts.length === 0)) {
     throw new RecordBoxError("ACCOUNTS_NOT_CONFIGURED", 422, "Chart of accounts is missing a required bank, AP, or expense account.");
@@ -291,6 +425,19 @@ export async function recordTransactionIntent(
     }
   }
 
+  // How this payee was booked before, from posted journals only.
+  const escapedParty = counterparty?.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const partyMatch = escapedParty
+    ? { $or: [{ "header.ref": new RegExp(escapedParty, "i") }, ...(resolvedCounterpartyId ? [{ "lineIds.partnerId": resolvedCounterpartyId }] : [])] }
+    : null;
+  if (partyMatch && expenseAcct && !input.expenseAccountId) {
+    const expenseIds = new Set(expenseAccounts.map((a) => String(a._id)));
+    const past = await JournalEntry.find({ tenantId, status: DOCUMENT_STATUS.POSTED, isReversed: { $ne: true }, ...partyMatch })
+      .sort({ "header.date": -1 }).limit(50).select("lineIds.accountId lineIds.debit").lean<Array<{ lineIds?: Array<Record<string, any>> }>>();
+    const debits = past.map((j) => (j.lineIds ?? []).filter((l) => Number(l.debit) > 0 && expenseIds.has(String(l.accountId))).map((l) => String(l.accountId))).filter((ids) => ids.length > 0);
+    if (debits.length > 0) expenseWhy += `; same payee booked here ${debits.filter((ids) => ids.includes(String(expenseAcct!._id))).length} of ${debits.length} times`;
+  }
+
   // Build exact balanced Dr/Cr preview lines + posting payload lines
   const lines: Array<LedgerPreviewLine & { accountId: string; partnerId?: mongoose.Types.ObjectId }> = [];
   if (flow === "receipt") {
@@ -300,8 +447,8 @@ export async function recordTransactionIntent(
       accountName: label(bankOrPayable),
       debitMinor: totalOutMinor,
       creditMinor: 0,
-      partyName: counterparty ?? undefined,
       narration: text,
+      why: paying!.why,
     });
     lines.push({
       accountId: String(arOrIncome!._id),
@@ -314,6 +461,7 @@ export async function recordTransactionIntent(
         : {}),
       partyName: counterparty ?? undefined,
       narration: text,
+      why: arOrIncome!.element === "INCOME" ? "No receivables account is set up, so this is booked as income" : "Money received reduces what the customer owes",
     });
   } else {
     lines.push({
@@ -324,6 +472,7 @@ export async function recordTransactionIntent(
       creditMinor: 0,
       partyName: counterparty ?? undefined,
       narration: text,
+      why: expenseWhy,
     });
     if (taxCheck.gstMinor > 0 && gstInputAcct) {
       lines.push({
@@ -333,6 +482,7 @@ export async function recordTransactionIntent(
         debitMinor: taxCheck.gstMinor,
         creditMinor: 0,
         narration: taxCheck.gstNote,
+        why: `${taxCheck.gstRatePct}% GST you can claim back as input credit`,
       });
     }
     if (taxCheck.tdsDueMinor > 0 && tdsPayableAcct) {
@@ -343,6 +493,7 @@ export async function recordTransactionIntent(
         debitMinor: 0,
         creditMinor: taxCheck.tdsDueMinor,
         narration: `TDS ${taxCheck.tdsSection}`,
+        why: `Deducted at ${taxCheck.tdsRatePct}% under section ${taxCheck.tdsSection}, owed to the government`,
       });
     }
     const netSettlementMinor = totalOutMinor - taxCheck.tdsDueMinor;
@@ -355,8 +506,9 @@ export async function recordTransactionIntent(
       ...(resolvedCounterpartyId && (flow === "vendor_bill" || bankOrPayable.controlRole === "AP" || bankOrPayable.accountClass === "trade_payable")
         ? { partnerId: resolvedCounterpartyId }
         : {}),
-      partyName: counterparty ?? undefined,
+      ...(flow === "vendor_bill" ? { partyName: counterparty ?? undefined } : {}),
       narration: text,
+      why: paying?.why ?? "The bill is not paid yet, so this is owed to the vendor",
     });
   }
 
@@ -365,17 +517,24 @@ export async function recordTransactionIntent(
   const balanced = sumDr === sumCr && sumDr > 0;
 
   const refText = `RecordBox: ${counterparty ?? category} (${text.slice(0, 60)})`;
-  const sevenDaysAgo = new Date(entryDate.getTime() - 7 * 86_400_000);
-  const dupExists = counterparty
-    ? await JournalEntry.exists({
+  const week = 7 * 86_400_000;
+  // A reversed entry no longer counts, so posting its replacement is not a duplicate.
+  const dup = partyMatch
+    ? await JournalEntry.findOne({
         tenantId,
         status: DOCUMENT_STATUS.POSTED,
-        "header.date": { $gte: sevenDaysAgo, $lte: entryDate },
-        "header.ref": new RegExp(counterparty.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i"),
+        isReversed: { $ne: true },
+        "header.date": { $gte: new Date(entryDate.getTime() - week), $lte: new Date(entryDate.getTime() + week) },
         "lineIds.debit": baseExpenseMinor / 100,
-      })
+        ...partyMatch,
+      }).sort({ "header.date": -1 }).select("header.name header.date").lean<{ _id: unknown; header?: { name?: string; date?: Date } } | null>()
     : null;
-  const duplicateWarning = dupExists ? `Similar posted entry for ${counterparty} within 7 days.` : null;
+  const duplicate = dup
+    ? { journalId: String(dup._id), number: dup.header?.name ?? null, date: businessDate(dup.header?.date ?? entryDate), amountMinor: baseExpenseMinor }
+    : null;
+  const duplicateWarning = duplicate
+    ? `Similar posted entry for ${counterparty} within 7 days: ${duplicate.number ?? "a journal"} for ₹${(baseExpenseMinor / 100).toLocaleString("en-IN")} on ${formatBusinessDate(dup!.header?.date ?? entryDate)}.`
+    : null;
 
   const priorCleanCount = knownPayee
     ? await DocumentAudit.countDocuments({
@@ -387,36 +546,9 @@ export async function recordTransactionIntent(
     : 0;
 
   const summary = `${flow === "receipt" ? "Receipt" : "Expense"} ₹${(totalOutMinor / 100).toLocaleString("en-IN")}${counterparty ? ` — ${counterparty}` : ""}`;
-  const isoDate = entryDate.toISOString().slice(0, 10);
+  const isoDate = businessDate(entryDate);
 
   const previewLines: LedgerPreviewLine[] = lines.map(({ partnerId: _pid, ...rest }) => rest);
-
-  if (mode === "preview") {
-    return {
-      mode: "preview",
-      summary,
-      flow,
-      category,
-      counterparty,
-      knownPayee,
-      priorCleanCount,
-      date: isoDate,
-      amountMinor: totalOutMinor,
-      taxCheck,
-      duplicateWarning,
-      balanced,
-      lines: previewLines,
-    };
-  }
-
-  // Exact line payload passed identically to autonomous posting or human-approved proposal
-  const lineIds = lines.map((l) => ({
-    accountId: new mongoose.Types.ObjectId(l.accountId),
-    ...(l.partnerId ? { partnerId: l.partnerId } : {}),
-    label: l.narration ?? text,
-    debit: l.debitMinor / 100,
-    credit: l.creditMinor / 100,
-  }));
 
   const agent = getAgent("expense-agent")!;
   const [offScope, autonomy, policyRow, actionPolicyRow, postKill] = await Promise.all([
@@ -431,14 +563,63 @@ export async function recordTransactionIntent(
     (v): v is number => typeof v === "number" && Number.isFinite(v),
   );
   const capMinor = caps.length > 0 ? Math.min(...caps) : DEFAULT_STAGE6_ROUTINE_CAP_MINOR;
+  // `reasons` name the exact policy or switch for the audit trail; `approvalReasons` say the same in plain words for the screen.
   const reasons: string[] = [];
-  if (offScope) reasons.push(`kill switch active (${offScope})`);
-  if (postKill) reasons.push(postKill);
-  if (autonomy !== "execute") reasons.push(`autonomy is ${autonomy} (D42h opt-in required)`);
-  if (!knownPayee) reasons.push("first-time or unmatched counterparty");
-  if (totalOutMinor > capMinor) reasons.push(`amount ₹${totalOutMinor / 100} exceeds ₹${capMinor / 100} limit`);
-  if (duplicateWarning) reasons.push(duplicateWarning);
-  if (policyRow?.paused || actionPolicyRow?.paused) reasons.push("expense agent paused");
+  const approvalReasons: string[] = [];
+  const hold = (reason: string, plain = reason) => { reasons.push(reason); approvalReasons.push(plain); };
+  if (offScope) hold(`kill switch active (${offScope})`, "Automatic posting is switched off");
+  if (postKill) hold(postKill, "Automatic posting is paused");
+  if (autonomy !== "execute") hold(`autonomy is ${autonomy} (D42h opt-in required)`, "Automatic posting is not switched on for expenses");
+  if (!knownPayee) hold("first-time or unmatched counterparty", counterparty ? "First entry for this party" : "No party was named");
+  if (totalOutMinor > capMinor) hold(`amount ₹${totalOutMinor / 100} exceeds ₹${capMinor / 100} limit`, `Above the ₹${(capMinor / 100).toLocaleString("en-IN")} posting limit`);
+  if (duplicateWarning) hold(duplicateWarning, "It may be a duplicate");
+  if (policyRow?.paused || actionPolicyRow?.paused) hold("expense agent paused", "Automatic posting is paused");
+
+  // The same rules the posting engine applies, run before anything is written.
+  const draft: JournalDraft = {
+    date: entryDate,
+    origin: "expenses",
+    voucherType: "journal",
+    createdBy: actor.id,
+    lines: lines.map((l) => ({ accountId: l.accountId, debitMinor: l.debitMinor, creditMinor: l.creditMinor, partyId: l.partnerId ? String(l.partnerId) : null })),
+  };
+  const facts = await loadGuardFacts(draft, { tenantId });
+  const guard = postingGuardMode() === "off" ? null : evaluateJournal(draft, facts);
+  for (const v of guard?.violations ?? []) hold(v.message);
+  const checks = buildChecks({ text, flow, isoDate, taxCheck, duplicateWarning, counterparty, knownPayee, guard, periodLocked: facts.periodLockMessage,
+    balanceAfterMinor: paying ? (facts.accounts.get(String(paying.account._id))?.balanceMinor ?? 0) + lines.filter((l) => l.accountId === String(paying.account._id)).reduce((n, l) => n + l.debitMinor - l.creditMinor, 0) : null,
+    payingLabel: paying ? label(paying.account) : null });
+
+  if (mode === "preview") {
+    return {
+      mode: "preview",
+      summary,
+      flow,
+      category,
+      counterparty,
+      knownPayee,
+      priorCleanCount,
+      date: isoDate,
+      amountMinor: totalOutMinor,
+      taxCheck,
+      duplicateWarning,
+      duplicate,
+      checks,
+      approvalReasons,
+      balanced,
+      lines: previewLines,
+    };
+  }
+
+  // Exact line payload passed identically to autonomous posting or human-approved proposal
+  const lineIds = lines.map((l) => ({
+    accountId: new mongoose.Types.ObjectId(l.accountId),
+    ...(l.partnerId ? { partnerId: l.partnerId } : {}),
+    label: l.narration ?? text,
+    debit: l.debitMinor / 100,
+    credit: l.creditMinor / 100,
+  }));
+
   if (reasons.length === 0) {
     const entry = await createPostedJournalEntry({
       tenantId,
@@ -475,6 +656,9 @@ export async function recordTransactionIntent(
       amountMinor: totalOutMinor,
       taxCheck,
       duplicateWarning,
+      duplicate,
+      checks,
+      approvalReasons,
       balanced,
       lines: previewLines,
       journalId: String(entry._id),
@@ -527,6 +711,9 @@ export async function recordTransactionIntent(
     amountMinor: totalOutMinor,
     taxCheck,
     duplicateWarning,
+    duplicate,
+    checks,
+    approvalReasons,
     balanced,
     lines: previewLines,
     reasons,
