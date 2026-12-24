@@ -70,7 +70,7 @@ export const FINANCE_SEARCH_INDEX: SearchablePageEntry[] = [
   { title: "Bank Reconciliation", href: "/finance/accounting/bank-reconciliation", section: "Money", keywords: ["cash & bank", "bank reconciliation", "reconcile", "statement"], icon: Landmark },
   { title: "Bank Accounts", href: "/finance/accounting/banking", section: "Money", keywords: ["banking", "bank accounts", "cash accounts"], icon: Landmark },
   { title: "Banking Rules", href: "/finance/accounting/banking/rules", section: "Money", keywords: ["banking rules", "auto match", "bank rules"], icon: Landmark },
-  { title: "Payables", href: "/finance/payables", section: "Money", keywords: ["payables", "ap", "accounts payable", "vendor dues"], icon: ArrowUpRight },
+  { title: "Purchases & Payables", href: "/finance/payables", section: "Money", keywords: ["payables", "ap", "accounts payable", "vendor dues"], icon: ArrowUpRight },
   { title: "Vendor Bills", href: "/finance/bills", section: "Money", keywords: ["vendor bills", "bills", "supplier invoices", "purchases"], icon: Receipt },
   { title: "Purchase Orders", href: "/finance/purchase-orders", section: "Money", keywords: ["purchase orders", "po", "procurement", "buy"], icon: Package },
   { title: "Buy Workspace", href: "/procurement", section: "Money", keywords: ["buy workspace", "requisition", "purchase requisition", "rfq", "request for quotes", "supplier quotes"], icon: Package },

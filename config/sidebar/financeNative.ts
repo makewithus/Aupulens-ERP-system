@@ -39,7 +39,7 @@ export const financeNativeSidebarConfig: SidebarSection[] = [
     title: "Money",
     items: [
       { title: "Cash & bank", href: "/finance/accounting/bank-reconciliation", icon: Landmark },
-      { title: "Payables", href: "/finance/payables", icon: ArrowUpRight },
+      { title: "Purchases & Payables", href: "/finance/payables", icon: ArrowUpRight },
       { title: "Receivables", href: "/finance/receivables", icon: ArrowDownLeft },
       { title: "Expenses", href: "/finance/expenses", icon: CreditCard },
       { title: "Fixed assets", href: "/finance/accounting/fixed-assets", icon: Building2 },
