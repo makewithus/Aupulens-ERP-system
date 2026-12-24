@@ -14,7 +14,7 @@ vi.mock("@/components/accounting/PrintToolbar", () => ({ PrintToolbar: () => nul
 import InvoicePrintPage from "@/app/sales/invoices/print/[id]/page";
 import { InvoiceTemplate } from "@/components/accounting/InvoiceTemplate";
 
-const INVENTED = /HDFC|50200012345678|Main Branch|27AABCU9603R1ZM|9999999999|billing@|Aupulens|Pune|27-MAHARASHTRA|digitally signed|undefined|null/i;
+const INVENTED = /HDFC|50200012345678|Main Branch|27AABCU9603R1ZM|9999999999|billing@|Aupulens|Pune|27-MAHARASHTRA|digitally signed|Thank you for shopping|Terms and Conditions|All disputes|undefined|null/i;
 const page = async () => renderToStaticMarkup(await InvoicePrintPage({ params: Promise.resolve({ id: "i1" }) }));
 
 beforeEach(() => {
@@ -38,7 +38,12 @@ describe("F55 finance invoice print", () => {
     db.invoice.partnerId.address_tab = {};
     const html = await page();
     expect(html).not.toMatch(INVENTED);
-    expect(html).not.toMatch(/Bank Details|Pay using UPI|Place of Supply/);
+    expect(html).not.toMatch(/Bank Details|Pay using UPI|Place of Supply|Notes:/);
+  });
+
+  it("prints the invoice's own note", async () => {
+    db.invoice.narration = "Deliver to gate 2";
+    expect(await page()).toMatch(/Notes:.*Deliver to gate 2/);
   });
 
   it("has no UPI code on a foreign or fully paid invoice, and never puts our bank on a vendor's bill", async () => {

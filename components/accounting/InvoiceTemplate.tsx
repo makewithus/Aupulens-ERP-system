@@ -317,21 +317,12 @@ export function InvoiceTemplate({
           </div>
         </div>
 
-        <div className="p-4 bg-gray-50/50">
-          <div className="font-bold mb-1 text-[10px] text-gray-800">Notes:</div>
-          <div className="mb-4 text-gray-700 italic">
-            {data.narration || "Thank you for shopping with us! We appreciate your business."}
+        {data.narration && (
+          <div className="p-4 bg-gray-50/50">
+            <div className="font-bold mb-1 text-[10px] text-gray-800">Notes:</div>
+            <div className="text-gray-700 italic">{data.narration}</div>
           </div>
-          <div className="font-bold mb-1 text-[10px] text-gray-800">
-            Terms and Conditions:
-          </div>
-          <ol className="list-decimal list-inside text-gray-600 text-[9.5px] leading-relaxed">
-            <li>All disputes must be reported within 15 days of invoice receipt.</li>
-            <li>Accepted payment methods include bank transfer, credit card, and UPI.</li>
-            <li>In case of exchange, we only accept original receipt.</li>
-            <li>Subject to local Jurisdiction.</li>
-          </ol>
-        </div>
+        )}
       </div>
 
       <div className="mt-4 flex justify-between text-[9px] text-gray-500 font-medium">
