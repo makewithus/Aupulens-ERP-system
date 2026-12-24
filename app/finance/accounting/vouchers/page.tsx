@@ -40,6 +40,8 @@ import {
 } from "lucide-react";
 import { ModularModal } from "@/components/dashboard/ModularModal";
 import { JournalEntryPopupContent } from "@/components/accounting/JournalEntryPopupContent";
+import { MoneyEntryForm } from "@/components/finance/MoneyEntryForm";
+import { ENTRY_KINDS, type MoneyPrefill } from "@/lib/finance/moneyEntryForm";
 import { DateRangeFilter } from "@/components/shared/DateRangeFilter";
 import {
   Select,
@@ -258,6 +260,11 @@ export default function VouchersPage() {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formData, setFormData] = useState<any>(null);
+  /** Set when a draft journal is being recorded as the payment, receipt or transfer it really is. */
+  const [converting, setConverting] = useState<MoneyPrefill | null>(null);
+  useEffect(() => {
+    if (!isModalOpen) setConverting(null);
+  }, [isModalOpen]);
 
   useEffect(() => {
     const t = setTimeout(() => setDebouncedQuery(query), 300);
@@ -605,15 +612,15 @@ export default function VouchersPage() {
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
           {[
             { id: "Record Expense", icon: FileText, color: "bg-orange-100 text-orange-700 hover:border-orange-500" },
-            { id: "Receive Payment", icon: Plus, color: "bg-green-100 text-green-700 hover:border-green-500" },
-            { id: "Make Payment", icon: Send, color: "bg-blue-100 text-blue-700 hover:border-blue-500" },
+            { id: "Receive Payment", href: "/finance/accounting/journal-entries?new=payment_received", icon: Plus, color: "bg-green-100 text-green-700 hover:border-green-500" },
+            { id: "Make Payment", href: "/finance/accounting/journal-entries?new=payment_made", icon: Send, color: "bg-blue-100 text-blue-700 hover:border-blue-500" },
             { id: "Manual Journal", icon: BookOpen, color: "bg-purple-100 text-purple-700 hover:border-purple-500" },
           ].map((action) => {
             const Icon = action.icon;
             return (
               <button
                 key={action.id}
-                onClick={() => handleOpenAction(action.id)}
+                onClick={() => ("href" in action ? router.push(action.href!) : handleOpenAction(action.id))}
                 className={`p-4 rounded-xl border-2 border-dashed transition-all text-center group ${action.color} hover:shadow-md`}
               >
                 <Icon className="h-5 w-5 mx-auto mb-1 opacity-80 group-hover:opacity-100" />
@@ -743,7 +750,9 @@ export default function VouchersPage() {
       <ModularModal
         open={isModalOpen}
         onOpenChange={setIsModalOpen}
+        preventOutsideClose={!!converting}
         title={
+          (converting && ENTRY_KINDS.find(([id]) => id === converting.kind)![1]) ||
           formData?.header?.name ||
           formData?.actionName ||
           (formData?.voucherType && formData.voucherType !== "journal"
@@ -751,7 +760,7 @@ export default function VouchersPage() {
             : "New Transaction")
         }
         className="max-w-[90vw] w-full"
-        footer={
+        footer={converting ? undefined : (
           <div className="flex items-center justify-between w-full px-6 py-4">
             <div>
               {formData?.voucherStatus && (
@@ -788,9 +797,20 @@ export default function VouchersPage() {
               )}
             </div>
           </div>
-        }
+        )}
       >
-        {formData && (
+        {converting && (
+          <MoneyEntryForm
+            kind={converting.kind}
+            prefill={converting}
+            onDone={(posted) => {
+              toast.success(posted.heldForReview ? "Saved and waiting for another user to review it" : `Posted ${posted.journalNumber}`);
+              setIsModalOpen(false);
+              load();
+            }}
+          />
+        )}
+        {formData && !converting && (
           <div className="space-y-4">
             {/* Voucher type + approval badge */}
             <div className="flex items-center gap-3 px-1">
@@ -828,6 +848,8 @@ export default function VouchersPage() {
                 formData.voucherStatus === VOUCHER_STATUS.POSTED ||
                 formData.voucherStatus === VOUCHER_STATUS.CANCELLED
               }
+              userId={session?.user?.id}
+              onConvert={formData.approvalRequired || formData.voucherStatus !== VOUCHER_STATUS.DRAFT ? undefined : setConverting}
             />
           </div>
         )}

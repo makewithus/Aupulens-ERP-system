@@ -4,9 +4,9 @@ import { cachedFetch } from "@/lib/api/cachedFetch";
 import { useAiPrefill } from "@/lib/hooks/useAiPrefill";
 
 
-import { useEffect, useState, useCallback } from "react";
+import { Suspense, useEffect, useState, useCallback } from "react";
 import { useSession, signOut } from "next-auth/react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { DashboardLayout } from "@/components/dashboard/DashboardLayout";
 import { financeSidebarConfig } from "@/config/sidebar/finance";
 import { RecordInspectorPanel } from "@/components/finance/RecordInspectorPanel";
@@ -53,7 +53,9 @@ import { ModularModal } from "@/components/dashboard/ModularModal";
 import { JournalTemplates, JournalViewTabs, RecurringSchedules, type JournalView } from "@/components/accounting/JournalViews";
 import { alertBannerClass, dayLabel, today } from "@/components/finance/statements/shared";
 import { formatBusinessDate } from "@/lib/accounting/reportDate";
-import { journalNeeds } from "@/lib/finance/journalForm";
+import { journalDifference, journalNeeds } from "@/lib/finance/journalForm";
+import { ENTRY_KINDS, type EntryKind, type MoneyKind, type MoneyPrefill } from "@/lib/finance/moneyEntryForm";
+import { EntryKindTabs, MoneyEntryForm } from "@/components/finance/MoneyEntryForm";
 import { JournalEntryPopupContent } from "@/components/accounting/JournalEntryPopupContent";
 import {
   VOUCHER_STATUS,
@@ -69,6 +71,19 @@ import {
 } from "@/lib/constants/statuses";
 
 const LIMIT = 10;
+
+/** `?new=payment_made` (or another choice) opens the New screen there. */
+function OpenFromLink({ onOpen }: { onOpen: (kind: EntryKind) => void }) {
+  const router = useRouter();
+  const wanted = useSearchParams().get("new");
+  useEffect(() => {
+    const kind = ENTRY_KINDS.find(([id]) => id === wanted)?.[0];
+    if (!kind) return;
+    onOpen(kind);
+    router.replace("/finance/accounting/journal-entries");
+  }, [wanted]);
+  return null;
+}
 
 export default function JournalEntriesPage() {
   const { data: session, status } = useSession();
@@ -93,6 +108,13 @@ export default function JournalEntriesPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formData, setFormData] = useState<any>(null);
   const [inspectedEntry, setInspectedEntry] = useState<any>(null);
+  /** Set while the New screen is on a payment, receipt or transfer; null is the journal grid. */
+  const [moneyEntry, setMoneyEntry] = useState<{ kind: MoneyKind; prefill?: MoneyPrefill } | null>(null);
+  useEffect(() => {
+    if (!isModalOpen) setMoneyEntry(null);
+  }, [isModalOpen]);
+  const chooseKind = (kind: EntryKind) => setMoneyEntry(kind === "journal" ? null : { kind });
+  const difference = journalDifference(formData?.lineIds);
 
   useEffect(() => {
     const t = setTimeout(() => setDebouncedQuery(query), 300);
@@ -337,6 +359,9 @@ export default function JournalEntriesPage() {
       onSignOut={() => signOut({ callbackUrl: "/auth/finance" })}
       onRefresh={() => load()}
     >
+      <Suspense>
+        <OpenFromLink onOpen={(kind) => { handleOpenCreate(); chooseKind(kind); }} />
+      </Suspense>
       <div className="p-4 sm:p-6 lg:p-8 space-y-6 min-w-0 max-w-full">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
@@ -420,7 +445,7 @@ export default function JournalEntriesPage() {
               </Button>
             )}
             <Button onClick={() => handleOpenCreate()} className="w-full sm:w-auto">
-              <Plus className="h-4 w-4 mr-2" /> New Entry
+              <Plus className="h-4 w-4 mr-2" /> New
             </Button>
           </div>
         </div>
@@ -600,9 +625,10 @@ export default function JournalEntriesPage() {
       <ModularModal
         open={isModalOpen}
         onOpenChange={setIsModalOpen}
-        title={formData?.header?.name || "New Journal Entry"}
+        title={moneyEntry ? ENTRY_KINDS.find(([id]) => id === moneyEntry.kind)![1] : formData?.header?.name || "New Journal Entry"}
+        preventOutsideClose={!!moneyEntry}
         className="max-w-[95vw] sm:max-w-[90vw] w-full p-3 sm:p-6"
-        footer={
+        footer={moneyEntry ? undefined : (
           <div className="flex justify-end gap-3 px-6 py-4">
             <Button variant="outline" onClick={() => setIsModalOpen(false)}>
               Discard
@@ -618,7 +644,7 @@ export default function JournalEntriesPage() {
                 </Button>
                 <Button
                   onClick={() => handleSubmit("posted")}
-                  disabled={isSubmitting}
+                  disabled={isSubmitting || difference !== 0}
                 >
                   {isSubmitting ? "Processing..." : "Post Entry"}
                 </Button>
@@ -631,9 +657,22 @@ export default function JournalEntriesPage() {
               </p>
             )}
           </div>
-        }
+        )}
       >
-        {formData && (
+        {formData && !formData._id && !moneyEntry?.prefill && <EntryKindTabs kind={moneyEntry?.kind ?? "journal"} onChange={chooseKind} />}
+        {moneyEntry && (
+          <MoneyEntryForm
+            key={moneyEntry.kind}
+            kind={moneyEntry.kind}
+            prefill={moneyEntry.prefill}
+            onDone={(posted) => {
+              toast.success(posted.heldForReview ? "Saved and waiting for another user to review it" : `Posted ${posted.journalNumber}`);
+              setIsModalOpen(false);
+              load();
+            }}
+          />
+        )}
+        {formData && !moneyEntry && (
           <>
             <AssistHintBar
               form="journal"
@@ -657,6 +696,8 @@ export default function JournalEntriesPage() {
                 setIsModalOpen(false);
                 load();
               }}
+              userId={session?.user?.id}
+              onConvert={formData.approvalRequired ? undefined : (prefill) => setMoneyEntry({ kind: prefill.kind, prefill })}
             />
           </>
         )}

@@ -6,7 +6,8 @@ import { JournalEntryPopupContent } from "@/components/accounting/JournalEntryPo
 import { JournalViewTabs, RecurringSchedules } from "@/components/accounting/JournalViews";
 import { AdjustmentFields, JournalEffect, JournalPartyField } from "@/components/accounting/JournalFormFields";
 import { fillFromRun } from "@/components/accounting/JournalSentenceBox";
-import { journalAdjustment, journalEffect, linePartyType, needsAdjustment, reversalDay, reverseOnProblem, splitReversal } from "@/lib/finance/journalForm";
+import { fillOtherSide, journalAdjustment, journalDifference, journalEffect, linePartyType, putDifferenceOn, typeAmount, needsAdjustment, reversalDay, reverseOnProblem, splitReversal } from "@/lib/finance/journalForm";
+import { applyOldestFirst, documentOffer, typedMinor } from "@/lib/finance/moneyEntryForm";
 
 const options = {
   customer: [{ _id: "c1", name: "Customer Co", partyType: "Customer" }],
@@ -104,5 +105,69 @@ describe("JRN-03/04 screen parts", () => {
     for (const label of ["All", "Templates", "Recurring"]) expect(tabs).toContain(`>${label}<`);
     expect(readFileSync("app/finance/accounting/journal-entries/page.tsx", "utf8")).toContain('useState<JournalView>("action")');
     expect(renderToStaticMarkup(<RecurringSchedules schedules={[]} />)).toContain("No recurring schedules");
+  });
+});
+
+describe("JRN-06 fill the other side", () => {
+  const cls = (l: any) => l.accountId;
+  const fill = (lines: any[]) => fillOtherSide(lines, true, cls);
+  const type = (lines: any[], i: number, side: "debit" | "credit", v: number) => fill(lines.map((l, n) => (n === i ? typeAmount(l, side, v) : l)));
+  const blank = (accountId = "other_expense") => ({ accountId, debit: 0, credit: 0 });
+  const start = () => type(type([blank(), blank(), blank("bank")], 0, "debit", 40000), 1, "debit", 15000);
+
+  it("EXP-AT-022: the blank line takes 55,000 credit marked Auto, and follows the first debit to 65,000", () => {
+    expect(start()[2]).toMatchObject({ credit: 55000, debit: 0, auto: "credit", accountId: "bank" });
+    const next = type(start(), 0, "debit", 50000);
+    expect(next[2]).toMatchObject({ credit: 65000, auto: "credit" });
+    expect(journalDifference(next)).toBe(0);
+  });
+
+  it("EXP-AT-023: a typed 50,000 stays when a debit changes and the difference shows; clearing it brings Auto back", () => {
+    const typed = type(start(), 2, "credit", 50000);
+    const changed = type(typed, 0, "debit", 45000);
+    expect(changed[2]).toMatchObject({ credit: 50000, auto: undefined });
+    expect(journalDifference(changed)).toBe(10000_00);
+    expect(type(changed, 2, "credit", 0)[2]).toMatchObject({ credit: 60000, auto: "credit" });
+    expect(putDifferenceOn(changed, 2)[2]).toMatchObject({ credit: 60000 });
+    expect(putDifferenceOn(changed, 0)[0]).toMatchObject({ debit: 35000 });
+
+    const html = renderToStaticMarkup(<JournalEntryPopupContent formData={{ status: "draft", lineIds: changed }} setFormData={() => {}} />);
+    for (const text of ["Credits are short by ₹10,000.00", "Put it on this line", "Add a line for it", "Fill the other side"]) expect(html).toContain(text);
+    expect(readFileSync("app/finance/accounting/journal-entries/page.tsx", "utf8")).toContain("disabled={isSubmitting || difference !== 0}");
+  });
+
+  it("never fills a GST or TDS line, never picks an account, and does nothing when switched off", () => {
+    expect(type([blank(), blank("tax_input")], 0, "debit", 100)[1]).toMatchObject({ debit: 0, credit: 0 });
+    expect(type([blank(), blank("bank"), blank("tax_output")], 0, "debit", 100).map((l) => l.credit)).toEqual([0, 100, 0]);
+    expect(type([blank(), blank("")], 0, "debit", 0.1)[1]).toMatchObject({ accountId: "", credit: 0.1 });
+    const off = [typeAmount(blank(), "debit", 100), blank("bank")];
+    expect(fillOtherSide(off, false, cls)).toBe(off);
+  });
+});
+
+describe("JRN-05/07 the document a journal really is", () => {
+  const l = (accountClass: string, debit: number, credit: number, partnerId = "", accountId = accountClass) => ({ accountId, accountClass, partnerId, debit, credit });
+
+  it("names payment, receipt, transfer and refunds from the bank side and the party", () => {
+    expect(documentOffer([l("trade_payable", 500, 0, "v"), l("bank", 0, 500)])).toEqual({ kind: "payment_made", party: { type: "vendor", id: "v" }, bankAccountId: "bank", amountMinor: 500_00 });
+    expect(documentOffer([l("bank", 500, 0), l("trade_receivable", 0, 500, "c")])).toMatchObject({ kind: "payment_received", party: { type: "customer", id: "c" } });
+    expect(documentOffer([l("bank", 500, 0, "", "b2"), l("cash", 0, 500, "", "b1")])).toEqual({ kind: "bank_transfer", bankAccountId: "b1", toAccountId: "b2", amountMinor: 500_00 });
+    expect(documentOffer([l("bank", 5, 0), l("trade_payable", 0, 5, "v")])).toEqual({ refund: "vendor" });
+    expect(documentOffer([l("trade_receivable", 5, 0, "c"), l("bank", 0, 5)])).toEqual({ refund: "customer" });
+  });
+
+  it("offers nothing for an unfinished, mixed, two-party or unbalanced journal", () => {
+    for (const lines of [
+      [l("trade_payable", 5, 0), l("bank", 0, 5)],
+      [l("trade_payable", 5, 0, "v"), l("bank", 0, 4)],
+      [l("trade_payable", 5, 0, "v"), l("other_expense", 1, 0), l("bank", 0, 6)],
+      [l("trade_payable", 5, 0, "v"), l("trade_payable", 5, 0, "w"), l("bank", 0, 10)],
+      [l("other_expense", 5, 0), l("bank", 0, 5)],
+    ]) expect(documentOffer(lines)).toBeNull();
+  });
+
+  it("spreads oldest first and reads typed money exactly", () => {
+    expect(applyOldestFirst([7080000, 4720000], 10000000)).toEqual([7080000, 2920000]);
+    expect([typedMinor("1,00,000.5"), typedMinor("0.29"), typedMinor("1.234"), typedMinor("-5"), typedMinor("")]).toEqual([10000050, 29, null, null, null]);
   });
 });
