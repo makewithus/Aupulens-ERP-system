@@ -18,7 +18,7 @@ import type { StagingIssue } from "@/models/admin/MigrationV2";
 import type { DateFormat } from "@/lib/parse/date";
 import { runFinancialTransaction } from "@/lib/accounting/financialTransaction";
 import { getAccountClass, isAccountClassId } from "@/lib/accounting/classes/registry";
-import { classifyAccountName } from "@/lib/accounting/classes/classificationRules";
+import { classifyAccountName, SURE } from "@/lib/accounting/classes/classificationRules";
 import { TEMPLATES, mapHeader, missingRequired, normalizeRow, type ColumnMapEntry, type HeaderMapping } from "./templates";
 import { issue, partyIdIssues } from "./validation";
 import { accountDoc, customerDoc } from "./opening";
@@ -96,11 +96,11 @@ export async function importSingleEntity(input: SingleImportInput): Promise<Sing
     if (Number(fields.openingMinor)) issues.push(issue("MIG-ONE-OPENING", "Opening balances load through a migration project (/migration/v2), which posts the opening journal.", "openingMinor"));
     if (entityType === "party") {
       if (fields.kind === "vendor") issues.push(block("MIG-SHAPE-TYPE", "kind", "Vendors load through /migration/v2."));
-    } else if (str(fields.class) && !isAccountClassId(str(fields.class))) {
-      const proposal = classifyAccountName(str(fields.name))?.accountClass;
-      issues.push(issue("MIG-REF-CLASS", `"${str(fields.class)}" is not an Aupulens account class.`, "class", proposal ? { field: "class", value: proposal, note: "Suggested from the account name." } : undefined));
-    } else if (!str(fields.class)) {
-      issues.push(issue("MIG-REF-CLASS", "Account class is required.", "class"));
+    } else if (!isAccountClassId(str(fields.class))) {
+      const c = classifyAccountName(str(fields.name));
+      const proposal = c && c.confidence >= SURE ? c.accountClass : undefined; // COA-20: an unsure guess is not offered
+      const problem = str(fields.class) ? `"${str(fields.class)}" is not an Aupulens account class.` : "Account class is required.";
+      issues.push(issue("MIG-REF-CLASS", proposal ? `${problem} Suggested from the name: ${proposal}.` : problem, "class", proposal ? { field: "class", value: proposal, note: "Suggested from the account name." } : undefined));
     }
     read.push({ row, fields, issues });
   });

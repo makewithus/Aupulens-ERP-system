@@ -18,15 +18,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { ModularModal } from "./ModularModal";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { NewAccountFields, type NewAccount } from "@/components/finance/accounting/NewAccountFields";
 import { toast } from "sonner";
 
 interface Item {
@@ -94,7 +86,7 @@ export function SelectSearchAdd({
   }, [items, keyField, labelField, secondaryField, badgeField]);
 
   // New Account State
-  const [newAccount, setNewAccount] = React.useState({
+  const [newAccount, setNewAccount] = React.useState<NewAccount>({
     code: "",
     name: "",
     account_type: defaultAccountType,
@@ -240,82 +232,17 @@ export function SelectSearchAdd({
           </Button>
         }
       >
-        <div className="grid gap-4 py-4">
-          <div className="grid grid-cols-4 items-center gap-4">
-            <Label htmlFor="code" className="text-right">
-              Code
-            </Label>
-            <Input
-              id="code"
-              value={newAccount.code}
-              onChange={(e) =>
-                setNewAccount({ ...newAccount, code: e.target.value })
-              }
-              className="col-span-3"
-              placeholder="e.g. 400005"
-            />
-          </div>
-          <div className="grid grid-cols-4 items-center gap-4">
-            <Label htmlFor="name" className="text-right">
-              Name
-            </Label>
-            <Input
-              id="name"
-              value={newAccount.name}
-              onChange={(e) =>
-                setNewAccount({ ...newAccount, name: e.target.value })
-              }
-              className="col-span-3"
-              placeholder="e.g. Sales"
-            />
-          </div>
-          <div className="grid grid-cols-4 items-center gap-4">
-            <Label htmlFor="type" className="text-right">
-              Type
-            </Label>
-            <Select
-              value={newAccount.account_type}
-              onValueChange={(v) =>
-                setNewAccount({ ...newAccount, account_type: v })
-              }
-            >
-              <SelectTrigger className="col-span-3">
-                <SelectValue placeholder="Select type" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="income">Income</SelectItem>
-                <SelectItem value="income_other">Other Income</SelectItem>
-                <SelectItem value="expense">Expense</SelectItem>
-                <SelectItem value="expense_depreciation">
-                  Depreciation
-                </SelectItem>
-                <SelectItem value="expense_direct_cost">Direct Cost</SelectItem>
-                <SelectItem value="asset_receivable">Receivable</SelectItem>
-                <SelectItem value="asset_cash">Cash</SelectItem>
-                <SelectItem value="asset_current">Current Asset</SelectItem>
-                <SelectItem value="asset_non_current">
-                  Non-current Asset
-                </SelectItem>
-                <SelectItem value="asset_prepayments">Prepayments</SelectItem>
-                <SelectItem value="asset_fixed">Fixed Asset</SelectItem>
-                <SelectItem value="liability_payable">Payable</SelectItem>
-                <SelectItem value="liability_credit_card">
-                  Credit Card
-                </SelectItem>
-                <SelectItem value="liability_current">
-                  Current Liability
-                </SelectItem>
-                <SelectItem value="liability_non_current">
-                  Non-current Liability
-                </SelectItem>
-                <SelectItem value="equity">Equity</SelectItem>
-                <SelectItem value="equity_unaffected">
-                  Current Year Earnings
-                </SelectItem>
-                <SelectItem value="off_balance">Off-Balance Sheet</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
+        <div className="py-4">
+          <NewAccountFields
+            value={newAccount}
+            onChange={setNewAccount}
+            onUseExisting={(id) => {
+              if (!normalizedItems.some((item) => item.value === id)) return false; // the field lists only some accounts
+              onValueChange(id);
+              setIsDialogOpen(false);
+              setOpen(false);
+            }}
+          />
         </div>
       </ModularModal>
     </div>

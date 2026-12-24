@@ -23,11 +23,12 @@ import { Lightbulb } from "lucide-react";
 import { DateField } from "@/components/finance/accounting/DateField";
 import { useAccountingCurrencyStore } from "@/store/useAccountingCurrencyStore";
 import { AccountPicker } from "@/components/finance/accounting/AccountPicker";
+import { AccountSuggestion, codeFor } from "@/components/finance/accounting/AccountSuggestion";
 import { StatCard } from "@/components/admin/StatCard";
 import { cn } from "@/lib/utils";
 import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
-import { ACCOUNT_CLASSES, ACCOUNT_CLASS_IDS, isAccountClassId } from "@/lib/accounting/classes/registry";
+import { ACCOUNT_CLASSES, ACCOUNT_CLASS_IDS, getAccountClass, isAccountClassId } from "@/lib/accounting/classes/registry";
 
 const CLASS_GROUPS = (["ASSET", "LIABILITY", "EQUITY", "INCOME", "EXPENSE", "GROUP"] as const).map((grp) => ({
   group: grp,
@@ -355,6 +356,7 @@ export default function ChartOfAccountsPage() {
 }
 
 function ChartOfAccountsPageInner() {
+  const router = useRouter();
   const { data: session } = useSession();
   const [accounts, setAccounts] = useState<any[]>([]);
   const [accountTypes, setAccountTypes] = useState<any[]>([]);
@@ -936,6 +938,17 @@ function ChartOfAccountsPageInner() {
           </DialogHeader>
           <div className="space-y-4 py-4">
             <div className="space-y-2">
+              <label className="text-xs font-bold uppercase tracking-wider text-muted-foreground/70 font-mono">Account Name*</label>
+              <Input value={formData.accountName} onChange={(e) => setFormData({...formData, accountName: e.target.value})} className="rounded-none" />
+            </div>
+            {!editAccountId && (
+              <AccountSuggestion
+                name={formData.accountName}
+                onPick={(c) => setFormData((f) => ({ ...f, accountClass: c.accountClass, accountType: "", accountCode: codeFor(f.accountCode, c, getAccountClass(c.accountClass).codeBlocks) }))}
+                onUseExisting={(id) => router.push(`/finance/accounting/accounts/${id}`)}
+              />
+            )}
+            <div className="space-y-2">
               <label className="text-xs font-bold uppercase tracking-wider text-muted-foreground/70 font-mono">Account Class*</label>
               <Select value={formData.accountClass} onValueChange={(v) => setFormData({...formData, accountClass: v})}>
                 <SelectTrigger className="rounded-none">
@@ -975,10 +988,6 @@ function ChartOfAccountsPageInner() {
                 </Select>
               </div>
             )}
-            <div className="space-y-2">
-              <label className="text-xs font-bold uppercase tracking-wider text-muted-foreground/70 font-mono">Account Name*</label>
-              <Input value={formData.accountName} onChange={(e) => setFormData({...formData, accountName: e.target.value})} className="rounded-none" />
-            </div>
             <div className="space-y-2">
               <label className="text-xs font-bold uppercase tracking-wider text-muted-foreground/70 font-mono">Account Code</label>
               <Input value={formData.accountCode} onChange={(e) => setFormData({...formData, accountCode: e.target.value})} className="rounded-none" />

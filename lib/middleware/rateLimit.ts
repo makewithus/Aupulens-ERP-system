@@ -33,6 +33,7 @@ const RULES: RateLimitRule[] = [
   { pattern: "/api/tax/hsn-sac-lookup", limit: 20, windowMs: 60_000 },
   { pattern: "/api/crm/accounts", limit: 60, windowMs: 60_000 },
   { pattern: "/api/finance/assets/compute", limit: 20, windowMs: 60_000 },
+  { pattern: "/accounting/accounts/suggest", isSuffix: true, limit: 60, windowMs: 60_000 },
   { pattern: "/ai-assistant", isSuffix: true, limit: 20, windowMs: 60_000 },
 ];
 

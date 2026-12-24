@@ -28,7 +28,7 @@ describe.skipIf(!run)("country pack seeder", () => {
     expect(dry.map((p) => [p.collection, p.same, p.drift.length])).toEqual([["country_packs", 0, 0], ["country_pack_rates", 0, 0], ["statement_templates", 0, 0], ["classification_rules", 0, 0], ["coa_archetypes", 0, 0]]);
     const templateCount = listTemplates().length + listSoceTemplates().length + listNoteTemplates().length;
     expect(dry[2].missing).toHaveLength(templateCount);
-    expect(dry[3].missing).toEqual(["in.classification/1"]);
+    expect(dry[3].missing).toEqual(["in.classification/2"]);
     expect(dry[4].missing).toHaveLength(8); // base + 7 additions (§62.3.2 archetypes)
     expect(await StatementTemplate.countDocuments()).toBe(0); // dry run wrote nothing
 

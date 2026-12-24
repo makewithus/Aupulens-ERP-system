@@ -50,17 +50,34 @@ export function taxonomyGaps(t: Pick<AccountTaxonomy, "element" | "subtype" | "s
   return gaps;
 }
 
+/** COA-20 (§67.11.7b): below this a class is asked about, never suggested. */
+export const SURE = 0.8;
+
 export type Classification = AccountTaxonomy & { confidence: number; reasons: string[] };
 
-/** §62.3.3 / coa.classify_account: a name (and optional context) → class with confidence and reasons; null when no rule fits (a person decides). */
-export function classifyAccountName(name: string, context = "", packId = "IN"): Classification | null {
-  const text = `${name} ${context}`.toLowerCase();
+/** Lower case, "a/c" as account, no punctuation: what the name rules match on. */
+export const normalizeAccountName = (name: string) =>
+  name.toLowerCase().replace(/\ba\s*\/\s*c\b/g, "account").replace(/['’]/g, "").replace(/&/g, " and ").replace(/[^a-z0-9]+/g, " ").trim();
+
+/** One pack name rule: a class, or (COA-20) a question when the name fits more than one class. */
+export type NameRuleMatch =
+  | { matched: string; accountClass: AccountClassId; confidence: number; reason: string }
+  | { matched: string; question: string; options: Array<{ label: string; accountClass: AccountClassId }> };
+
+/** The first pack name rule that fits; the order in rules.json matters (specific names before the words inside them). */
+export function matchNameRule(text: string, packId = "IN"): NameRuleMatch | null {
+  const normalized = normalizeAccountName(text);
   for (const rule of classificationRules(packId).nameRules) {
-    if (!isAccountClassId(rule.accountClass)) continue;
-    const m = new RegExp(rule.pattern, "i").exec(text);
-    if (!m) continue;
-    const t = deriveTaxonomy(rule.accountClass, null, packId);
-    return { ...t, confidence: rule.confidence, reasons: [`"${m[0]}" in the name: ${rule.reason}`, `Placed on ${Object.entries(t.statementLines).map(([l, id]) => `${l} ${id}`).join(", ")} by mapping version 0.`] };
+    const m = new RegExp(rule.pattern).exec(normalized);
+    if (m) return { ...rule, matched: m[0].trim() } as NameRuleMatch;
   }
   return null;
+}
+
+/** §62.3.3 / coa.classify_account: a name (and optional context) → class with confidence and reasons; null when no rule fits or the name fits two classes (a person decides). */
+export function classifyAccountName(name: string, context = "", packId = "IN"): Classification | null {
+  const rule = matchNameRule(`${name} ${context}`, packId);
+  if (!rule || "question" in rule) return null;
+  const t = deriveTaxonomy(rule.accountClass, null, packId);
+  return { ...t, confidence: rule.confidence, reasons: [`"${rule.matched}" in the name: ${rule.reason}`, `Placed on ${Object.entries(t.statementLines).map(([l, id]) => `${l} ${id}`).join(", ")} by mapping version 0.`] };
 }

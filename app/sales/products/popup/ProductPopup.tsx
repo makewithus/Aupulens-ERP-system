@@ -17,6 +17,7 @@ import { SelectSearchAdd } from "@/components/dashboard/SelectSearchAdd";
 import { useState, useEffect } from "react";
 import { toast } from "sonner";
 import { ModularModal } from "@/components/dashboard/ModularModal";
+import { NewAccountFields } from "@/components/finance/accounting/NewAccountFields";
 import { PricelistPopupContent } from "../../pricelist/popup/PricelistPopup";
 import { CURRENCIES } from "@/config/currencies";
 import { cachedFetch } from "@/lib/api/cachedFetch";
@@ -980,62 +981,8 @@ export function ProductPopupContent({
           </div>
         }
       >
-        <div className="space-y-4 p-6">
-          <div className="space-y-2">
-            <Label>Account Code *</Label>
-            <Input
-              value={accountFormData.code}
-              onChange={(e) =>
-                setAccountFormData({
-                  ...accountFormData,
-                  code: e.target.value,
-                })
-              }
-              placeholder="e.g., 4000"
-            />
-          </div>
-          <div className="space-y-2">
-            <Label>Account Name *</Label>
-            <Input
-              value={accountFormData.name}
-              onChange={(e) =>
-                setAccountFormData({
-                  ...accountFormData,
-                  name: e.target.value,
-                })
-              }
-              placeholder="e.g., 410110 Sales"
-            />
-          </div>
-          <div className="space-y-2">
-            <Label>Account Type</Label>
-            <Select
-              value={accountFormData.account_type}
-              onValueChange={(val) =>
-                setAccountFormData({ ...accountFormData, account_type: val })
-              }
-            >
-              <SelectTrigger>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent className="z-[70]">
-                <SelectItem value="income">Income</SelectItem>
-                <SelectItem value="income_other">Income (Other)</SelectItem>
-                <SelectItem value="expense">Expense</SelectItem>
-                <SelectItem value="expense_direct_cost">
-                  Expense (Direct Cost)
-                </SelectItem>
-                <SelectItem value="asset_receivable">
-                  Asset (Receivable)
-                </SelectItem>
-                <SelectItem value="asset_current">Asset (Current)</SelectItem>
-                <SelectItem value="liability_payable">
-                  Liability (Payable)
-                </SelectItem>
-                <SelectItem value="equity">Equity</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
+        <div className="p-6">
+          <NewAccountFields value={accountFormData} onChange={setAccountFormData} />
         </div>
       </ModularModal>
     </div>
