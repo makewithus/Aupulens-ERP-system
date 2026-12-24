@@ -8,6 +8,7 @@ import { requireTenantId } from "@/lib/auth/requireTenantId";
 import { auth } from "@/auth";
 import connectDB from "@/lib/db";
 import StockTransfer from "@/models/inventory/StockTransfer";
+import InventoryTransfer from "@/models/inventory/InventoryTransfer";
 import Customer from "@/models/sales/Customer";
 import Product from "@/models/inventory/Product"; // Ensure model registration
 import { DOCUMENT_STATUS } from "@/lib/constants/statuses";
@@ -90,7 +91,8 @@ export async function GET(req: NextRequest) {
     // this follows the same safe convention used everywhere else.
     const pageParam = searchParams.get("page");
     // #19: kernel transfers are listed with the old ones, so nothing disappears when a company is switched over.
-    const kernelOn = await isKernelModuleEnabled(tenantId, "inventory");
+    // I-31: they stay listed after the module is switched off, so they can still be finished.
+    const kernelOn = (await isKernelModuleEnabled(tenantId, "inventory")) || !!(await InventoryTransfer.exists({ tenantId }));
     if (!pageParam) {
       const transfers: any[] = await named(await baseQuery.lean());
       if (kernelOn) transfers.push(...(await listKernelTransfers(tenantId, searchParams)).transfers);

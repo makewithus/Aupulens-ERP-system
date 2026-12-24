@@ -10,7 +10,7 @@ import { getCountryInfo } from "@/lib/constants/countries";
 import { buildInitialCountryPack } from "@/lib/country-packs/contract";
 import { isReservedSubdomain } from "@/lib/tenant/reservedSubdomains";
 import { createSignupToken } from "@/lib/auth/signupToken";
-import { NEW_COMPANY_KERNEL_SETTINGS } from "@/lib/platform/featureFlags";
+import { defaultKernelSettings } from "@/lib/platform/switchovers";
 
 const subdomainTaken = () =>
   NextResponse.json(
@@ -51,7 +51,7 @@ export async function POST(req: NextRequest) {
     const { newCompanyChartRows, StartingChartError, applyStartingChartWithRetry, removeStartingChart } = await import("@/lib/accounting/startingChart");
     let startingRows: ReturnType<typeof newCompanyChartRows>;
     try {
-      startingRows = newCompanyChartRows(coaAdditions, NEW_COMPANY_KERNEL_SETTINGS, industry);
+      startingRows = newCompanyChartRows(coaAdditions, defaultKernelSettings(), industry);
     } catch (chartError) {
       if (chartError instanceof StartingChartError) {
         return NextResponse.json({ error: chartError.message }, { status: 422 });
@@ -121,7 +121,7 @@ export async function POST(req: NextRequest) {
           isGstRegistered: !!isGstRegistered,
           enabledModules: enabledModules || [],
           ledger: { v2: { reports: true } }, // D13: new workspaces start on the ledger store
-          kernel: NEW_COMPANY_KERNEL_SETTINGS, // COR-20: new workspaces start on core kernel engines
+          kernel: defaultKernelSettings(), // COR-20: new workspaces start on core kernel engines
           countryPack: buildInitialCountryPack(country),
         },
       });

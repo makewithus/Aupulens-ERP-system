@@ -14,7 +14,7 @@ export async function POST(
     const ctx = await requireKernelSession(type);
     if (ctx.error) return ctx.error;
 
-    const modErr = await checkDocTypeModuleEnabled(ctx.tenantId, type);
+    const modErr = await checkDocTypeModuleEnabled(ctx.tenantId, type, id);
     if (modErr) return modErr;
 
     const idempotencyKey = readIdempotencyKey(req);

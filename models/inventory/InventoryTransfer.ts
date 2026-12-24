@@ -1,4 +1,5 @@
 import mongoose, { Schema, type Document, type Model } from "mongoose";
+import { DOCUMENT_ENGINES, type DocumentEngine } from "@/lib/platform/documentEngine";
 
 /**
  * INV-01 (Cross-module 06 pp. 2-3): Kernel-governed inventory transfer document (`inventory_transfers`).
@@ -62,6 +63,8 @@ export interface IInventoryTransfer extends Document {
   stockMoveIds?: mongoose.Types.ObjectId[];
   reversedTransferId?: mongoose.Types.ObjectId;
   legacyTransferId?: mongoose.Types.ObjectId;
+  /** I-31: these documents exist only on the kernel. */
+  engine?: DocumentEngine;
   createdBy?: mongoose.Types.ObjectId;
   createdAt: Date;
   updatedAt: Date;
@@ -114,6 +117,7 @@ const InventoryTransferSchema = new Schema<IInventoryTransfer>(
     stockMoveIds: [{ type: Schema.Types.ObjectId, ref: "StockLedgerMove" }],
     reversedTransferId: { type: Schema.Types.ObjectId, ref: "InventoryTransfer" },
     legacyTransferId: { type: Schema.Types.ObjectId, ref: "StockTransfer" },
+    engine: { type: String, enum: DOCUMENT_ENGINES, default: "kernel", immutable: true },
     createdBy: { type: Schema.Types.ObjectId, ref: "User" },
   },
   { collection: "inventory_transfers", timestamps: true },

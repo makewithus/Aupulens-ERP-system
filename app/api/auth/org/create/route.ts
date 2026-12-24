@@ -18,7 +18,7 @@ function isValidSubdomain(value: string): boolean {
 
 import { isReservedSubdomain } from "@/lib/tenant/reservedSubdomains";
 import { buildInitialCountryPack } from "@/lib/country-packs/contract";
-import { NEW_COMPANY_KERNEL_SETTINGS } from "@/lib/platform/featureFlags";
+import { defaultKernelSettings } from "@/lib/platform/switchovers";
 
 export async function POST(req: NextRequest) {
   try {
@@ -55,7 +55,7 @@ export async function POST(req: NextRequest) {
     const { applyStartingChartWithRetry, newCompanyChartRows, removeStartingChart, StartingChartError } = await import("@/lib/accounting/startingChart");
     let startingRows: ReturnType<typeof newCompanyChartRows>;
     try {
-      startingRows = newCompanyChartRows(coaAdditions, NEW_COMPANY_KERNEL_SETTINGS);
+      startingRows = newCompanyChartRows(coaAdditions, defaultKernelSettings());
     } catch (chartError) {
       if (chartError instanceof StartingChartError) {
         return NextResponse.json({ error: chartError.message }, { status: 422 });
@@ -89,7 +89,7 @@ export async function POST(req: NextRequest) {
       // tier / maxUsers / aiCallsPerMonth use schema defaults (starter)
       settings: {
         ledger: { v2: { reports: true } }, // D13: new workspaces start on the ledger store
-        kernel: NEW_COMPANY_KERNEL_SETTINGS, // COR-20: new workspaces start on core kernel engines
+        kernel: defaultKernelSettings(), // COR-20: new workspaces start on core kernel engines
         countryPack: buildInitialCountryPack(country),
       },
     });

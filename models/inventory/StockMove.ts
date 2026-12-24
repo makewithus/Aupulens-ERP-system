@@ -1,4 +1,5 @@
 import mongoose, { Schema, Document, model, Model } from "mongoose";
+import { DOCUMENT_ENGINES, type DocumentEngine } from "@/lib/platform/documentEngine";
 import { MessageSchema } from "../shared/Common";
 import {
   STOCK_MOVE_STATUS,
@@ -20,6 +21,8 @@ export interface IStockMoveLine {
 
 export interface IStockMove extends Document {
   tenantId: string;
+  /** I-31: the kernel keeps its moves in `stock_moves` (StockLedgerMove). */
+  engine?: DocumentEngine;
   reference: string;
   moveType: "internal" | "incoming" | "outgoing" | "adjustment";
   sourceLocation: {
@@ -78,6 +81,7 @@ const StockMoveLineSchema = new Schema({
 const StockMoveSchema = new Schema<IStockMove>(
   {
     tenantId: { type: String, required: true, index: true },
+    engine: { type: String, enum: DOCUMENT_ENGINES, default: "legacy", immutable: true },
     reference: { type: String, required: true },
     moveType: {
       type: String,

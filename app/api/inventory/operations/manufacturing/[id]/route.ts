@@ -81,11 +81,13 @@ export async function PATCH(
     if (expectedStage !== undefined && existing.productionStatus !== expectedStage)
       return NextResponse.json({ error: "The order's stage has changed since it was checked." }, { status: 409 });
 
-    // F50: an order runs on the kernel stock engine from the moment its material leaves kernel stock. An order whose
-    // material already left the old stock table finishes there.
+    // I-31: an order finishes on the engine it is stamped with. F50, orders saved before the stamp: the kernel stock engine
+    // from the moment material leaves kernel stock; an order whose material already left the old stock table finishes there.
     const issuedOnKernel =
       !!existing.materialIssue?.issuedAt && !!(await StockLedgerMove.exists({ tenantId, transferId: existing._id }));
-    const kernelProduction = issuedOnKernel || (!existing.materialIssue?.issuedAt && (await runsKernelProduction(tenantId)));
+    const kernelProduction = existing.engine
+      ? existing.engine === "kernel"
+      : issuedOnKernel || (!existing.materialIssue?.issuedAt && (await runsKernelProduction(tenantId)));
     if (kernelProduction && body.status === DOCUMENT_STATUS.CLOSED && existing.status !== DOCUMENT_STATUS.CLOSED && !body.productionStatus)
       return NextResponse.json({ error: "Finish this order through its production stages." }, { status: 409 });
     if (issuedOnKernel) {
@@ -174,6 +176,7 @@ export async function PATCH(
             });
           }
         });
+        body.engine = kernelProduction ? "kernel" : "legacy";
         if (kernelProduction) {
           body.kernelMode = true;
           body.components_tab = components.map((c: any) => ({ productId: c.productId, toConsume: c.toConsume, consumed: 0 }));

@@ -144,7 +144,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ order: doc }, { status: 201 });
     }
 
-    const order = await ManufacturingOrder.create({ ...body, tenantId, chatter });
+    const order = await ManufacturingOrder.create({ ...body, engine: "legacy", tenantId, chatter });
 
     return NextResponse.json({ order }, { status: 201 });
   } catch (error: any) {

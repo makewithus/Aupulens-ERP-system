@@ -1,4 +1,5 @@
 import mongoose, { Schema, Document, Model } from "mongoose";
+import { DOCUMENT_ENGINES, type DocumentEngine } from "@/lib/platform/documentEngine";
 import {
   DOCUMENT_STATUS_VALUES,
   DOCUMENT_STATUS,
@@ -73,6 +74,8 @@ export interface IManufacturingOrder extends Document {
   }[];
   /** Stamp for Stage 7 Kernel Manufacturing Orders */
   kernelMode?: boolean;
+  /** I-31: the engine this order started on and finishes on. */
+  engine?: DocumentEngine;
   orgUnitId?: mongoose.Types.ObjectId;
   number?: string;
   itemId?: mongoose.Types.ObjectId;
@@ -151,6 +154,7 @@ const ManufacturingOrderSchema: Schema<IManufacturingOrder> = new Schema(
       default: PRODUCTION_STATUS.DEMAND_FORECAST,
     },
     kernelMode: { type: Boolean, default: false },
+    engine: { type: String, enum: DOCUMENT_ENGINES },
     orgUnitId: { type: Schema.Types.ObjectId, ref: "OrgUnit" },
     number: { type: String, trim: true },
     itemId: { type: Schema.Types.ObjectId },

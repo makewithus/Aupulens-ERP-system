@@ -7,7 +7,7 @@ import OrganizationType from "@/models/platform/OrganizationType";
 import { appendSubscriptionEvent } from "@/lib/billing/appendSubscriptionEvent";
 import { getCountryInfo } from "@/lib/constants/countries";
 import { buildInitialCountryPack } from "@/lib/country-packs/contract";
-import { NEW_COMPANY_KERNEL_SETTINGS } from "@/lib/platform/featureFlags";
+import { defaultKernelSettings } from "@/lib/platform/switchovers";
 import {
   ADMIN_CAPABILITY,
   ENTITY_STATUS,
@@ -87,7 +87,7 @@ export async function createOrganization(
   }
   let startingRows: ReturnType<typeof newCompanyChartRows>;
   try {
-    startingRows = newCompanyChartRows(input.coaAdditions, NEW_COMPANY_KERNEL_SETTINGS, input.industry);
+    startingRows = newCompanyChartRows(input.coaAdditions, defaultKernelSettings(), input.industry);
   } catch (err) {
     if (err instanceof StartingChartError) throw new OrganizationCreateError(err.message, 422);
     throw err;
@@ -133,7 +133,7 @@ export async function createOrganization(
       enabledModules: orgType?.defaultConfig.enabledModules ?? [],
       taxJurisdiction: input.taxJurisdiction || countryInfo.taxJurisdictionLabel,
       ledger: { v2: { reports: true } }, // D13: new workspaces start on the ledger store
-      kernel: NEW_COMPANY_KERNEL_SETTINGS, // COR-20: new workspaces start on core kernel engines
+      kernel: defaultKernelSettings(), // COR-20: new workspaces start on core kernel engines
       countryPack: buildInitialCountryPack(input.country),
     },
   });

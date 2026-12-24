@@ -1,4 +1,5 @@
 import mongoose, { Schema, Document, Model } from "mongoose";
+import { DOCUMENT_ENGINES, type DocumentEngine } from "@/lib/platform/documentEngine";
 import {
   DOCUMENT_STATUS_VALUES,
   DOCUMENT_STATUS,
@@ -38,6 +39,8 @@ export interface IStockTransfer extends Document {
   dispatchDate?: Date;
   backorderCreated?: boolean;
   legacy?: boolean;
+  /** I-31: these documents exist only on the old engine. */
+  engine?: DocumentEngine;
   status: DocumentStatus;
   chatter: {
     authorId: mongoose.Types.ObjectId;
@@ -116,6 +119,7 @@ const StockTransferSchema: Schema<IStockTransfer> = new Schema(
     dispatchDate: { type: Date },
     backorderCreated: { type: Boolean, default: false },
     legacy: { type: Boolean, default: false },
+    engine: { type: String, enum: DOCUMENT_ENGINES, default: "legacy", immutable: true },
 
     status: {
       type: String,

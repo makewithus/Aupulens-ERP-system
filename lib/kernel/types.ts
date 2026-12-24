@@ -1,5 +1,6 @@
 import type mongoose from "mongoose";
 import type { ClientSession } from "mongoose";
+import type { DocumentEngine } from "@/lib/platform/documentEngine";
 
 /**
  * PLT-05 (CM03 pp. 7-9, 26-34): shared document kernel types.
@@ -48,6 +49,7 @@ export type KernelErrorCode =
   | "CONFLICT"
   | "PERIOD_CLOSED"
   | "VALIDATION_ERROR"
+  | "ENGINE_MISMATCH"
   | "GUARD_FAILED";
 
 const ERROR_STATUS: Record<KernelErrorCode, number> = {
@@ -61,6 +63,7 @@ const ERROR_STATUS: Record<KernelErrorCode, number> = {
   FORBIDDEN: 403,
   SOD_VIOLATION: 403,
   CONFLICT: 409,
+  ENGINE_MISMATCH: 409,
   PERIOD_CLOSED: 422,
   VALIDATION_ERROR: 422,
   GUARD_FAILED: 422,
@@ -161,6 +164,8 @@ export interface DocTypeDef {
   immutableStates?: readonly string[];
   getDocNumber?: (doc: Record<string, any>) => string | undefined;
   defaultPeriodCheck?: PeriodCheckConfig;
+  /** I-31: the engine a document belongs to. Omitted: its `engine` stamp. The kernel refuses to move a legacy document. */
+  engineOf?: (doc: Record<string, any>, ctx: { tenantId: string; session: ClientSession | null }) => Promise<DocumentEngine>;
   beforeCreate?: (
     input: Record<string, unknown>,
     ctx: { tenantId: string; actor: KernelActor; session: ClientSession | null },

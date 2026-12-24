@@ -121,6 +121,7 @@ export async function POST(req: NextRequest) {
 
     const transfer = await StockTransfer.create({
       ...body,
+      engine: "legacy",
       tenantId,
       chatter: [
         {

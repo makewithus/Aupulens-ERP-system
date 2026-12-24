@@ -17,7 +17,7 @@ import { isValidSubdomainSlug, normalizeSubdomainSlug } from "@/lib/tenant/host"
 import { requireMasterAdminSession } from "@/lib/tenant/masterAdminAuth";
 import { emitPlatformAuditEvent } from "@/lib/platform/audit/emit";
 import { buildInitialCountryPack } from "@/lib/country-packs/contract";
-import { NEW_COMPANY_KERNEL_SETTINGS } from "@/lib/platform/featureFlags";
+import { defaultKernelSettings } from "@/lib/platform/switchovers";
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -88,7 +88,7 @@ export async function POST(req: NextRequest) {
     const { applyStartingChartWithRetry, newCompanyChartRows, removeStartingChart, StartingChartError } = await import("@/lib/accounting/startingChart");
     let startingRows: ReturnType<typeof newCompanyChartRows>;
     try {
-      startingRows = newCompanyChartRows(body.coaAdditions, NEW_COMPANY_KERNEL_SETTINGS);
+      startingRows = newCompanyChartRows(body.coaAdditions, defaultKernelSettings());
     } catch (chartError) {
       if (chartError instanceof StartingChartError) {
         return NextResponse.json({ error: chartError.message }, { status: 422 });
@@ -127,7 +127,7 @@ export async function POST(req: NextRequest) {
       ownerUserId: temporaryOwnerUserId,
       settings: {
         ledger: { v2: { reports: true } }, // D13: new workspaces start on the ledger store
-        kernel: NEW_COMPANY_KERNEL_SETTINGS, // COR-20: new workspaces start on core kernel engines
+        kernel: defaultKernelSettings(), // COR-20: new workspaces start on core kernel engines
         countryPack: buildInitialCountryPack(typeof body.country === "string" ? body.country : undefined),
       },
     });

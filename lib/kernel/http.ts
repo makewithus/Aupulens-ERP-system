@@ -8,9 +8,12 @@ import { isKernelModuleEnabled, isOptionalModuleEnabled } from "@/lib/platform/f
 import { assertDocTypeAccess } from "@/lib/kernel";
 import { KernelError, type KernelActor } from "./types";
 
-/** Returns a 403 MODULE_DISABLED response when a Stage 7 module docType's tenant flag is off. */
-export async function checkDocTypeModuleEnabled(tenantId: string, docType: string): Promise<NextResponse | null> {
-  if (docType === "inventory.transfer" && !(await isKernelModuleEnabled(tenantId, "inventory"))) {
+/**
+ * Returns a 403 MODULE_DISABLED response when a Stage 7 module docType's tenant flag is off.
+ * I-31: pass `docId` for an existing document; a transfer started on the kernel is finished there whatever the flag says now.
+ */
+export async function checkDocTypeModuleEnabled(tenantId: string, docType: string, docId?: string): Promise<NextResponse | null> {
+  if (docType === "inventory.transfer" && !docId && !(await isKernelModuleEnabled(tenantId, "inventory"))) {
     return NextResponse.json({ error: "Module inventory is not enabled for this tenant", code: "MODULE_DISABLED" }, { status: 403 });
   }
   if (docType.startsWith("logistics.")) {

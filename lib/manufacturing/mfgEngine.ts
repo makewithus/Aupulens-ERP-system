@@ -22,6 +22,7 @@ import { ensureDefaultLocations, loadInventoryItemMeta, productStockAccountId } 
 import { consumeOutboundLayers, createInboundLayer, InventoryValuationError, syncQuantSlice } from "@/lib/inventory/valuation";
 import { resolveItemAccount } from "@/lib/masters/itemService";
 import { KernelError, type KernelActor, type TransitionContext } from "@/lib/kernel/types";
+import { ENGINE_MISMATCH, engineMismatchMessage } from "@/lib/platform/documentEngine";
 
 /**
  * MFG-01..05 (Cross-module 10 pp. 2-4):
@@ -269,6 +270,7 @@ export async function beforeCreateManufacturingOrder(
   return {
     ...input,
     kernelMode,
+    engine: kernelMode ? "kernel" : "legacy",
     number,
     itemId: new mongoose.Types.ObjectId(String(productId)),
     bomIdV2,
@@ -320,7 +322,8 @@ async function assertMfgOrderActionable(
   session: ClientSession | null,
   stage?: ProductionStatus,
 ) {
-  if (!(await isKernelMfgEnabled(tenantId, session))) {
+  if (mo.engine === "legacy") throw new MfgEngineError(ENGINE_MISMATCH, 409, engineMismatchMessage("legacy"));
+  if (mo.engine !== "kernel" && !(await isKernelMfgEnabled(tenantId, session))) {
     throw new MfgEngineError("MODULE_DISABLED", 403, "Manufacturing kernel module is not enabled for this workspace.");
   }
   if (mo.kernelMode === false) {

@@ -1,4 +1,5 @@
 import mongoose, { Schema, Document, Model } from "mongoose";
+import { DOCUMENT_ENGINES, type DocumentEngine } from "@/lib/platform/documentEngine";
 import { JournalLineSchema, MonetarySummarySchema } from "../shared/FinanceBase";
 import {
   PAYROLL_ACTIVE_STATUS_VALUES,
@@ -44,6 +45,8 @@ export interface IPayroll extends Document {
   };
   departmentId?: mongoose.Types.ObjectId;
   kernelMode?: boolean;
+  /** I-31: the engine this run started on and finishes on. */
+  engine?: DocumentEngine;
   assumePresent?: boolean;
   scope?: {
     orgUnitIds?: mongoose.Types.ObjectId[];
@@ -145,6 +148,7 @@ const PayrollSchema = new Schema<IPayroll>(
     },
     departmentId: { type: Schema.Types.ObjectId, ref: "Department" },
     kernelMode: { type: Boolean, default: false },
+    engine: { type: String, enum: DOCUMENT_ENGINES },
     assumePresent: { type: Boolean, default: false },
     scope: {
       orgUnitIds: [{ type: Schema.Types.ObjectId, ref: "OrgUnit" }],

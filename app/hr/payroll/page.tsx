@@ -62,6 +62,7 @@ interface PayrollRun {
     employeeCount: number;
   };
   kernelMode?: boolean;
+  engine?: "legacy" | "kernel";
   computedAt?: string;
   approvedAt?: string;
   disbursedAt?: string;
@@ -200,18 +201,24 @@ export default function PayrollPage() {
         .then((d) => {
           if (d?.report?.steps?.kernelEnabled) {
             setKernelHrEnabled(true);
-            fetch("/api/v2/hr/bank-accounts")
-              .then((br) => (br.ok ? br.json() : null))
-              .then((bd) => {
-                setBankAccounts(bd?.items || []);
-                setPayoutBankId((cur) => cur || bd?.defaultBankAccountId || "");
-              })
-              .catch(() => undefined);
           }
         })
         .catch(() => undefined);
     }
   }, [status, router, load]);
+
+  // A run started on kernel HR is paid from a bank account even after the module is switched off.
+  const needsPayoutBank = kernelHrEnabled || payrolls.some((run) => runsOnKernel(run, false));
+  useEffect(() => {
+    if (!needsPayoutBank) return;
+    fetch("/api/v2/hr/bank-accounts")
+      .then((br) => (br.ok ? br.json() : null))
+      .then((bd) => {
+        setBankAccounts(bd?.items || []);
+        setPayoutBankId((cur) => cur || bd?.defaultBankAccountId || "");
+      })
+      .catch(() => undefined);
+  }, [needsPayoutBank]);
 
   const handleOpenCreate = () => {
     const now = new Date();

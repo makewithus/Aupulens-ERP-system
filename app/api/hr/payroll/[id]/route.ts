@@ -13,6 +13,7 @@ import { lockResponse } from "@/lib/accounting/lockResponse";
 import { assertTransactionNotLocked, TransactionLockError } from "@/lib/accounting/transactionLock";
 // ACC-08: payroll asks for account roles and never creates accounts (Acc-5100 and C-36 rules live in accountRoles.ts).
 import { AccountRoleError, getRoleAccounts } from "@/lib/accounting/accountRoles";
+import { ENGINE_MISMATCH, engineMismatchMessage, payrollEngineOf } from "@/lib/platform/documentEngine";
 
 const PAYROLL_EVENT = { approved: "hr.payroll.approved", disbursed: "hr.payroll.disbursed", posted_to_gl: "hr.payroll.posted" } as const;
 
@@ -107,6 +108,10 @@ export async function PATCH(
 
     // Handle status transitions
     if (body.status && body.status !== payroll.status) {
+      if (payrollEngineOf(payroll, false) === "kernel") {
+        return NextResponse.json({ error: engineMismatchMessage("kernel"), code: ENGINE_MISMATCH }, { status: 409 });
+      }
+      payroll.engine = "legacy"; // I-31: a run saved before the stamp belongs to the engine that takes its first step
       const allowed = validTransitions[payroll.status] || [];
       if (!allowed.includes(body.status)) {
         return NextResponse.json(

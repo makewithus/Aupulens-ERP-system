@@ -33,6 +33,7 @@ const {
   mockAssertTransactionNotLocked: vi.fn(),
 }));
 
+vi.mock("@/lib/platform/featureFlags", async (orig) => ({ ...(await orig<object>()), isKernelModuleEnabled: async () => false })); // no database here
 vi.mock("@/auth", () => ({ auth: mockAuth }));
 vi.mock("@/lib/db", () => ({ default: vi.fn().mockResolvedValue(true) }));
 // EVT-02..07: the business_events outbox write is covered by tests/events/moduleEvents.testdb.test.ts.

@@ -42,7 +42,7 @@ export async function PATCH(
     const ctx = await requireKernelSession(type);
     if (ctx.error) return ctx.error;
 
-    const modErr = await checkDocTypeModuleEnabled(ctx.tenantId, type);
+    const modErr = await checkDocTypeModuleEnabled(ctx.tenantId, type, id);
     if (modErr) return modErr;
     if (type === "inventory.transfer") {
       if (ctx.actor.kind !== "system" && !INVENTORY_TRANSFER_ROLES.includes(ctx.actor.role ?? "")) {

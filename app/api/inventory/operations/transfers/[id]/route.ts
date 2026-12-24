@@ -21,7 +21,6 @@ import { nextDocumentName } from "@/lib/sales/invoiceNumbering";
 import Product from "@/models/inventory/Product";
 import StockMove from "@/models/inventory/StockMove";
 import InventoryTransfer from "@/models/inventory/InventoryTransfer";
-import { isKernelModuleEnabled } from "@/lib/platform/featureFlags";
 import { patchDocument, transition } from "@/lib/kernel";
 import { KernelError } from "@/lib/kernel/types";
 import { postStockMoveAccounting } from "@/lib/accounting/inventory";
@@ -146,10 +145,8 @@ export async function GET(
       .lean();
 
     if (!transfer) {
-      if (await isKernelModuleEnabled(tenantId, "inventory")) {
-        const kTransfer = await InventoryTransfer.findOne({ _id: id, tenantId }).lean();
-        if (kTransfer) return NextResponse.json({ transfer: (await toLegacyTransfers(tenantId, [kTransfer]))[0] });
-      }
+      const kTransfer = await InventoryTransfer.findOne({ _id: id, tenantId }).lean();
+      if (kTransfer) return NextResponse.json({ transfer: (await toLegacyTransfers(tenantId, [kTransfer]))[0] });
       return NextResponse.json({ error: "Not found" }, { status: 404 });
     }
     if ((transfer as any).header) await loadDocParties([(transfer as any).header], tenantId);
@@ -182,8 +179,9 @@ export async function PATCH(
     const foreignPartner = await rejectForeignRecords([Customer, Vendor, Party].map((model) => [model, [body.header?.partnerId]]), sessionTenantId);
     if (foreignPartner) return foreignPartner;
 
-    // IM5 translation when `kernel.inventory.enabled` is true for docs created as `inventory.transfer`.
-    if (await isKernelModuleEnabled(sessionTenantId, "inventory")) {
+    // IM5 translation for docs created as `inventory.transfer`. I-31: the document decides, not the company's current flag.
+    const existing = await StockTransfer.findOne({ _id: id, tenantId: sessionTenantId });
+    if (!existing) {
       let kTransfer = await InventoryTransfer.findOne({ _id: id, tenantId: sessionTenantId }).lean<any>().catch(() => null);
       if (kTransfer) {
         const actor = {
@@ -231,7 +229,6 @@ export async function PATCH(
       }
     }
 
-    const existing = await StockTransfer.findOne({ _id: id, tenantId: sessionTenantId });
     if (!existing)
       return NextResponse.json({ error: "Not found" }, { status: 404 });
     if (existing.legacy) {

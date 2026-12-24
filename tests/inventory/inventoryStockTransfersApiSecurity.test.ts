@@ -120,6 +120,10 @@ vi.mock("@/models/inventory/StockMove", () => ({
   },
 }));
 
+vi.mock("@/models/inventory/InventoryTransfer", () => ({
+  default: { findOne: () => ({ lean: async () => null }), exists: async () => null },
+}));
+
 vi.mock("@/models/inventory/StockTransfer", () => ({
   default: {
     find: mockStockTransferFind,

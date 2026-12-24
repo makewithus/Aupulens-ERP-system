@@ -8,6 +8,7 @@ import { isSoleActiveUser } from "@/lib/accounting/billApproval";
 import { assertFiscalYearsOpen } from "@/lib/accounting/fiscalYearLock";
 import { assertTransactionNotLocked, TransactionLockError } from "@/lib/accounting/transactionLock";
 import { enqueueBusinessEvent } from "@/lib/events/outbox";
+import { ENGINE_MISMATCH, engineMismatchMessage } from "@/lib/platform/documentEngine";
 import {
   KernelError,
   type AvailableAction,
@@ -176,6 +177,12 @@ async function checkSod(
   }
 }
 
+/** I-31: a document started on the old engine is moved, cancelled and reversed only there. */
+async function assertKernelDocument(tenantId: string, def: DocTypeDef, doc: Record<string, any>, session: ClientSession | null): Promise<void> {
+  const engine = def.engineOf ? await def.engineOf(doc, { tenantId, session }) : doc.engine;
+  if (engine === "legacy") throw new KernelError(ENGINE_MISMATCH, engineMismatchMessage(engine), { engine });
+}
+
 function getBlockedStateFields(def: DocTypeDef): Set<string> {
   const set = new Set(STANDARD_STATE_KEYS);
   set.add(def.statusField);
@@ -191,9 +198,11 @@ export async function createDocument(input: CreateDocumentInput) {
   assertDocTypeAccess(docType, actor);
   await ensureKernelReady();
 
+  const data = { ...input.data };
+  delete data.engine; // I-31: stamped by the server, never by the caller
   const prepared = def.beforeCreate
-    ? await def.beforeCreate({ ...input.data }, { tenantId, actor, session: input.session ?? null })
-    : { ...input.data };
+    ? await def.beforeCreate(data, { tenantId, actor, session: input.session ?? null })
+    : data;
 
   const blockedStates = getBlockedStateFields(def);
   for (const k of blockedStates) {
@@ -442,6 +451,8 @@ export async function transition(input: TransitionDocumentInput) {
       throw new KernelError("DOC_NOT_FOUND", `${docType} "${docId}" was not found.`);
     }
 
+    await assertKernelDocument(tenantId, def, existingDoc, session);
+
     const fromState = String(existingDoc[def.statusField]);
     if (!tDef.from.includes(fromState)) {
       throw new KernelError(
@@ -499,7 +510,7 @@ export async function transition(input: TransitionDocumentInput) {
     const updatedDoc = await def.model
       .findOneAndUpdate(
         { _id: oid, tenantId, [def.statusField]: fromState },
-        { $set: { ...extraSet, [def.statusField]: targetState } },
+        { $set: { ...extraSet, ...(def.engineOf && !existingDoc.engine ? { engine: "kernel" } : {}), [def.statusField]: targetState } },
         { new: true, runValidators: true, session },
       )
       .lean<Record<string, any>>();
@@ -656,6 +667,7 @@ export async function availableActions(
     let blockedCode: KernelError["code"] | undefined;
 
     try {
+      await assertKernelDocument(tenantId, def, doc, null);
       assertRoleAllowed(def, tDef, actor);
       await checkSod(tenantId, def, tDef, doc, actor, null);
     } catch (err) {

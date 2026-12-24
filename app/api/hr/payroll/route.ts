@@ -6,6 +6,7 @@ import Payroll from "@/models/hr/Payroll";
 import Employee from "@/models/hr/Employee";
 import Attendance from "@/models/hr/Attendance";
 import { PAYROLL_ACTIVE_STATUS_VALUES } from "@/lib/constants/statuses";
+import { isKernelModuleEnabled } from "@/lib/platform/featureFlags";
 
 export async function GET(req: NextRequest) {
   try {
@@ -164,6 +165,7 @@ export async function POST(req: NextRequest) {
 
     const payroll = new Payroll({
       payrollCode,
+      engine: (await isKernelModuleEnabled(tenantId, "hr")) ? "kernel" : "legacy", // I-31: the flag decides for new runs only
       payrollPeriod: {
         month,
         year,

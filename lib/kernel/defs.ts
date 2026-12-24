@@ -84,6 +84,7 @@ import {
   STOCK_MOVE_STATUS_VALUES,
 } from "@/lib/constants/statuses";
 import { registerDocType } from "./kernel";
+import { payrollEngineOf } from "@/lib/platform/documentEngine";
 import { BUYER_ROLES, INVENTORY_TRANSFER_ROLES, KernelError, type KernelPeriodModule, type PeriodCheckConfig, type TransitionDef } from "./types";
 import PlatformApprovalPolicy, { PlatformApprovalRequest } from "@/models/platform/ApprovalPolicy";
 
@@ -826,7 +827,7 @@ export function registerCoreDocTypes(): void {
     statusField: "productionStatus",
     initialState: PRODUCTION_STATUS.DEMAND_FORECAST,
     states: PRODUCTION_ALL_STATUS_VALUES,
-    editableFields: ["header", "components_tab", "miscellaneous", "demandSource", "orgUnitId", "bomIdV2", "routingId", "warehouseId", "plannedStart", "plannedEnd", "dims", "kernelMode"],
+    editableFields: ["header", "components_tab", "miscellaneous", "demandSource", "orgUnitId", "bomIdV2", "routingId", "warehouseId", "plannedStart", "plannedEnd", "dims"],
     immutableStates: [PRODUCTION_STATUS.FINISHED, MFG_KERNEL_STATE.CLOSED, PRODUCTION_STATUS.CANCELLED],
     getDocNumber: (d) => (d.number ? String(d.number) : d.header?.name ? String(d.header.name) : undefined),
     defaultPeriodCheck: { checkFiscalYear: true, getDate: (d) => d.header?.scheduledDate },
@@ -885,7 +886,7 @@ export function registerCoreDocTypes(): void {
     initialState: PAYROLL_STATUS.DRAFT,
     states: PAYROLL_ALL_STATUS_VALUES,
     roles: HR_PAYROLL_ROLES,
-    editableFields: ["payrollCode", "payrollPeriod", "departmentId", "scope", "assumePresent", "kernelMode", "lineItems", "totals", "notes"],
+    editableFields: ["payrollCode", "payrollPeriod", "departmentId", "scope", "assumePresent", "lineItems", "totals", "notes"],
     immutableStates: [
       PAYROLL_STATUS.APPROVED,
       PAYROLL_STATUS.DISBURSED,
@@ -896,9 +897,11 @@ export function registerCoreDocTypes(): void {
     ],
     getDocNumber: (d) => (d.payrollCode ? String(d.payrollCode) : undefined),
     defaultPeriodCheck: { checkFiscalYear: true, getDate: (d) => d.payrollPeriod?.endDate },
+    engineOf: async (doc, ctx) => payrollEngineOf(doc as { status: string }, await isKernelHrEnabled(ctx.tenantId, ctx.session)),
     beforeCreate: async (input, ctx) => {
       const next: Record<string, unknown> = { ...input, payrollPeriod: payrollMonthPeriod(input.payrollPeriod) };
-      if (next.kernelMode === undefined && (await isKernelHrEnabled(ctx.tenantId, ctx.session))) next.kernelMode = true;
+      if (!next.kernelMode && (await isKernelHrEnabled(ctx.tenantId, ctx.session))) next.kernelMode = true;
+      next.engine = next.kernelMode ? "kernel" : "legacy";
       await assertNoActivePayrollRun(ctx.tenantId, next, ctx.session);
       return next;
     },
@@ -917,11 +920,8 @@ export function registerCoreDocTypes(): void {
         label: "Lock attendance",
         from: [PAYROLL_STATUS.DRAFT],
         to: PAYROLL_STATUS.ATTENDANCE_LOCKED,
-        effects: async (ctx) => {
-          if (ctx.doc.kernelMode || (await isKernelHrEnabled(ctx.tenantId, ctx.session))) {
-            throw new KernelError("INVALID_TRANSITION", "Use lock_inputs on kernel payroll runs.", { subCode: "KERNEL_MODE_REQUIRED" });
-          }
-          return {};
+        effects: () => {
+          throw new KernelError("INVALID_TRANSITION", "Use lock_inputs on kernel payroll runs.", { subCode: "KERNEL_MODE_REQUIRED" });
         },
       },
       lock_inputs: {
@@ -937,12 +937,7 @@ export function registerCoreDocTypes(): void {
         label: "Compute payroll",
         from: [PAYROLL_STATUS.ATTENDANCE_LOCKED, PAYROLL_KERNEL_STATE.INPUTS_LOCKED],
         to: PAYROLL_STATUS.COMPUTED,
-        effects: payrollEffects(async (ctx) => {
-          if (!ctx.doc.kernelMode && !(await isKernelHrEnabled(ctx.tenantId, ctx.session))) {
-            return {};
-          }
-          return computePayrollRunEffects(ctx);
-        }),
+        effects: payrollEffects(computePayrollRunEffects),
         outboxEvent: {
           eventKey: "hr.payroll.computed",
           buildPayload: (ctx) => ({
@@ -960,11 +955,8 @@ export function registerCoreDocTypes(): void {
         label: "Review",
         from: [PAYROLL_STATUS.COMPUTED],
         to: PAYROLL_STATUS.REVIEWED,
-        effects: async (ctx) => {
-          if (ctx.doc.kernelMode || (await isKernelHrEnabled(ctx.tenantId, ctx.session))) {
-            throw new KernelError("INVALID_TRANSITION", "Kernel payroll runs skip legacy review; use approve.", { subCode: "KERNEL_MODE_REQUIRED" });
-          }
-          return {};
+        effects: () => {
+          throw new KernelError("INVALID_TRANSITION", "Kernel payroll runs skip legacy review; use approve.", { subCode: "KERNEL_MODE_REQUIRED" });
         },
       },
       approve: {
@@ -979,8 +971,7 @@ export function registerCoreDocTypes(): void {
         periodCheck: { module: "accountant", checkFiscalYear: true, getDate: (d) => d.payrollPeriod?.endDate },
         // Approval posts the payroll journal. An HR approver may not post, so that run stays approved until finance finalises it.
         effects: payrollEffects(async (ctx) => {
-          const kernelRun = ctx.doc.kernelMode || (await isKernelHrEnabled(ctx.tenantId, ctx.session));
-          if (!kernelRun || (ctx.actor.kind !== "system" && !PAYROLL_PAYOUT_ROLES.includes(ctx.actor.role ?? ""))) return {};
+          if (ctx.actor.kind !== "system" && !PAYROLL_PAYOUT_ROLES.includes(ctx.actor.role ?? "")) return {};
           return { ...(await finalisePayrollRunEffects(ctx)), __toState: PAYROLL_KERNEL_STATE.FINALISED };
         }),
         outboxEvent: { ...payrollPostedEvent, when: (ctx) => ctx.toState === PAYROLL_KERNEL_STATE.FINALISED },
@@ -1030,11 +1021,8 @@ export function registerCoreDocTypes(): void {
         to: PAYROLL_STATUS.DISBURSED,
         roles: PAYROLL_PAYOUT_ROLES,
         checkpoint: "always",
-        effects: async (ctx) => {
-          if (ctx.doc.kernelMode || (await isKernelHrEnabled(ctx.tenantId, ctx.session))) {
-            throw new KernelError("INVALID_TRANSITION", "Use finalise then mark_paid on kernel payroll runs.", { subCode: "KERNEL_MODE_REQUIRED" });
-          }
-          return {};
+        effects: () => {
+          throw new KernelError("INVALID_TRANSITION", "Use finalise then mark_paid on kernel payroll runs.", { subCode: "KERNEL_MODE_REQUIRED" });
         },
       },
       post_to_gl: {
@@ -1043,11 +1031,8 @@ export function registerCoreDocTypes(): void {
         from: [PAYROLL_STATUS.DISBURSED],
         to: PAYROLL_STATUS.POSTED_TO_GL,
         roles: PAYROLL_PAYOUT_ROLES,
-        effects: async (ctx) => {
-          if (ctx.doc.kernelMode || (await isKernelHrEnabled(ctx.tenantId, ctx.session))) {
-            throw new KernelError("INVALID_TRANSITION", "Use finalise then mark_paid on kernel payroll runs.", { subCode: "KERNEL_MODE_REQUIRED" });
-          }
-          return {};
+        effects: () => {
+          throw new KernelError("INVALID_TRANSITION", "Use finalise then mark_paid on kernel payroll runs.", { subCode: "KERNEL_MODE_REQUIRED" });
         },
       },
       cancel: {
