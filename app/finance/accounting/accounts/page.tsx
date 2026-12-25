@@ -15,7 +15,10 @@ import { financeSidebarConfig } from "@/config/sidebar/finance";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { ChevronDown, ChevronRight, RefreshCw } from "lucide-react";
+import { ChevronDown, ChevronRight, Plus, RefreshCw } from "lucide-react";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { NewAccountFields, type NewAccount } from "@/components/finance/accounting/NewAccountFields";
+import { toast } from "sonner";
 import { getAccountClass } from "@/lib/accounting/classes/registry";
 import { YearEndControl } from "@/components/finance/accounting/YearEndControl";
 import {
@@ -89,6 +92,53 @@ export default function AccountsPage() {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  const [addOpen, setAddOpen] = useState(false);
+  const [savingAccount, setSavingAccount] = useState(false);
+  const [addError, setAddError] = useState<string | null>(null);
+  const [draftAccount, setDraftAccount] = useState<NewAccount>({ code: "", name: "" });
+
+  const openAddAccount = () => {
+    setDraftAccount({ code: "", name: "" });
+    setAddError(null);
+    setAddOpen(true);
+  };
+
+  const createAccount = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!draftAccount.name.trim() || !draftAccount.code.trim() || (!draftAccount.account_type && !draftAccount.accountClass)) {
+      setAddError("Name, code, and account type (or a picked suggestion) are required.");
+      return;
+    }
+    setSavingAccount(true);
+    setAddError(null);
+    try {
+      const res = await fetch("/api/accounting/accounts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          code: draftAccount.code.trim(),
+          name: draftAccount.name.trim(),
+          ...(draftAccount.account_type ? { account_type: draftAccount.account_type } : {}),
+          ...(draftAccount.accountClass ? { accountClass: draftAccount.accountClass } : {}),
+        }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setAddError(body.error || `Could not create account (${res.status}).`);
+        return;
+      }
+      const created = body.account ?? body;
+      toast.success(`Created account ${created.code ?? draftAccount.code.trim()} ${created.name ?? draftAccount.name.trim()}`);
+      setAddOpen(false);
+      // Show the new zero-balance account right away instead of hiding it behind the default filter.
+      setHideZero(false);
+      await load();
+    } catch {
+      setAddError("Could not reach the server.");
+    } finally {
+      setSavingAccount(false);
+    }
+  };
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -196,7 +246,11 @@ export default function AccountsPage() {
             <h1 className={PAGE_TITLE_CLASS}>Accounts</h1>
             <p className={PAGE_SUBTITLE_CLASS}>Hierarchical balances across assets, liabilities, equity, income, and expenses.</p>
           </div>
-          <DashboardActionGroup count={3}>
+          <DashboardActionGroup count={4}>
+            <Button size="sm" onClick={openAddAccount} className={DASHBOARD_ACTION_BUTTON_CLASS}>
+              <Plus className="h-3.5 w-3.5" aria-hidden />
+              Add account
+            </Button>
             <Button asChild variant="outline" size="sm" className={DASHBOARD_ACTION_BUTTON_CLASS}>
               <Link href="/finance/accounting/opening-balances">Opening balances</Link>
             </Button>
@@ -309,6 +363,25 @@ export default function AccountsPage() {
           </div>
         )}
       </div>
+
+      <Dialog open={addOpen} onOpenChange={setAddOpen}>
+        <DialogContent className="sm:max-w-md rounded-none">
+          <DialogHeader>
+            <DialogTitle>Create New Account</DialogTitle>
+            <DialogDescription>Enter a name to get a suggested account class, or choose a type yourself.</DialogDescription>
+          </DialogHeader>
+          <form onSubmit={createAccount} className="space-y-4">
+            <NewAccountFields value={draftAccount} onChange={setDraftAccount} />
+            {addError && <p role="alert" className={alertBannerClass}>{addError}</p>}
+            <DialogFooter className="gap-2">
+              <Button type="button" variant="outline" onClick={() => setAddOpen(false)} className="rounded-none">Cancel</Button>
+              <Button type="submit" disabled={savingAccount} className="rounded-none">
+                {savingAccount ? "Creating..." : "Create account"}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
     </DashboardLayout>
   );
 }
