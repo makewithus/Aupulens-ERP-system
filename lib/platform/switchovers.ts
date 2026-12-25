@@ -25,14 +25,12 @@ export const SWITCHOVERS: Record<KernelModuleName, Switchover> = {
     status: "default_on",
     owner: "Inventory",
     removeBy: "2027-06-30",
-    legacyRoutes: ["/api/inventory/stock-moves", "/api/inventory/operations/returns"],
+    legacyRoutes: ["/api/inventory/stock-moves"],
     newRoutes: ["/api/v2/docs/inventory.transfer", "/api/v2/inventory/moves", "/api/v2/inventory/quants", "/api/v2/inventory/valuation"],
     screenExceptions: {
       "app/inventory/stock-moves/page.tsx": "Lists and finishes old moves; creating one is refused on the kernel (KERNEL_USE_TRANSFERS).",
       "app/inventory/dashboard/page.tsx": "Reads old moves for the activity chart.",
       "app/inventory/reports/page.tsx": "Reads old moves for the movement report.",
-      "app/inventory/operations/returns/page.tsx": "Returns have no kernel screen yet.",
-      "app/finance/returns/page.tsx": "Returns have no kernel screen yet.",
     },
   },
   procurement: {

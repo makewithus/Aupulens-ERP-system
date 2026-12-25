@@ -131,10 +131,11 @@ export async function draftEditToKernelPatch(tenantId: string, draft: any, body:
 }
 
 /** The kernel transfers that match the old list's filters: the newest `take`, in the old shape, and how many match. */
-export async function listKernelTransfers(tenantId: string, params: URLSearchParams, take?: number) {
+export async function listKernelTransfers(tenantId: string, params: URLSearchParams, take?: number, operations?: readonly string[]) {
   const and: Record<string, unknown>[] = [{ tenantId }];
   const type = params.get("type");
-  if (type) and.push({ operation: { $in: TYPE_OPERATIONS[type] ?? [] } });
+  if (operations?.length) and.push({ operation: { $in: [...operations] } });
+  else if (type) and.push({ operation: { $in: TYPE_OPERATIONS[type] ?? [] } });
   const status = params.get("status");
   if (status && status !== "all") and.push({ state: { $in: Object.keys(STATE_STATUS).filter((s) => STATE_STATUS[s] === status) } });
   const partnerId = params.get("customerId");
@@ -147,7 +148,7 @@ export async function listKernelTransfers(tenantId: string, params: URLSearchPar
       Vendor.find({ tenantId, name: re }).select("_id").lean<any[]>(),
       Party.find({ tenantId, displayName: re }).select("_id").lean<any[]>(),
     ]);
-    and.push({ $or: [{ number: re }, { partyId: { $in: found.flat().map((p) => p._id) } }] });
+    and.push({ $or: [{ number: re }, { "source.number": re }, { partyId: { $in: found.flat().map((p) => p._id) } }] });
   }
   const from = params.get("dateFrom");
   const to = params.get("dateTo");
