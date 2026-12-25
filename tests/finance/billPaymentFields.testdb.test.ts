@@ -180,16 +180,16 @@ describe.skipIf(!run)("bill payment and accounting fields are server-owned (MA-2
     });
   });
 
-  it("GET: Total Payable is what is still owed, in rupees", async () => {
+  it("GET: Total Payable counts posted unpaid bills only, in rupees (matches Payables ageing, F67)", async () => {
     asAdmin();
     await bill("posted", { amountResidual: 60, paymentState: "partial" }); // 60
     await bill("posted", { currencyId: "USD", exchangeRate: 85.5, amountResidual: 40, paymentState: "partial" }); // 3,420
-    await bill("draft", { currencyId: "USD", exchangeRate: 80 }); // 8,000
+    await bill("draft", { currencyId: "USD", exchangeRate: 80 }); // 8,000 — not posted yet, excluded from Total Payable
     await bill("posted", { amountResidual: 0, paymentState: "paid" });
     await bill("cancelled");
     const { GET } = await import("@/app/api/finance/bills/route");
     const { stats } = await (await GET(makeRequest("http://localhost/api/finance/bills"))).json();
-    expect(stats).toMatchObject({ totalPayable: 11_480, pendingCount: 3, paidCount: 1 });
+    expect(stats).toMatchObject({ totalPayable: 3_480, pendingCount: 3, paidCount: 1 });
   });
 
   describe("MA-3: POST", () => {

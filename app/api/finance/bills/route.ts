@@ -162,13 +162,12 @@ export async function GET(req: NextRequest) {
                 $cond: [
                   {
                     $and: [
+                      { $eq: ["$state", DOCUMENT_STATUS.POSTED] },
                       { $ne: ["$paymentState", PAYMENT_STATE.PAID] },
-                      { $ne: ["$state", DOCUMENT_STATUS.CANCELLED] },
-                      { $ne: ["$state", DOCUMENT_STATUS.REJECTED] },
                     ],
                   },
-                  // What is still owed, in rupees: a posted bill's balance after part payments, else the bill's total.
-                  { $divide: [inrMinorExpr({ $cond: [{ $eq: ["$state", DOCUMENT_STATUS.POSTED] }, { $ifNull: ["$amountResidual", "$amountTotal"] }, "$amountTotal"] }), 100] },
+                  // F67: posted unpaid bills only (in rupees), matching Payables ageing on the same screen.
+                  { $divide: [inrMinorExpr({ $ifNull: ["$amountResidual", "$amountTotal"] }), 100] },
                   0,
                 ],
               },
