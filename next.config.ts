@@ -38,7 +38,7 @@ const securityHeaders = [
 ];
 
 const nextConfig: NextConfig = {
-  output: process.env.ELECTRON_BUILD === "true" ? "export" : undefined,
+  output: process.env.ELECTRON_BUILD === "true" ? "export" : process.env.AZURE_STANDALONE === "true" ? "standalone" : undefined,
   distDir: process.env.NEXT_DIST_DIR || ".next",
   experimental: {
     middlewareClientMaxBodySize: "100mb",
