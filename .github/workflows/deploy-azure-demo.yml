@@ -18,7 +18,6 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
-      NODE_ENV: production
       AZURE_STANDALONE: "true"
       NODE_OPTIONS: "--max-old-space-size=4096"
       NEXT_TELEMETRY_DISABLED: "1"
@@ -43,6 +42,8 @@ jobs:
 
       - name: Build Next.js standalone bundle
         run: npm run build
+        env:
+          NODE_ENV: production
 
       - name: Assemble standalone zip
         run: |
