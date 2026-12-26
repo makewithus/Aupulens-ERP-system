@@ -1,0 +1,60 @@
+name: Deploy Aupulens-ERP to Azure
+
+on:
+  push:
+    branches: [akshit-dev]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-azure-erp
+  cancel-in-progress: true
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      NODE_ENV: production
+      AZURE_STANDALONE: "true"
+      NODE_OPTIONS: "--max-old-space-size=4096"
+      NEXT_TELEMETRY_DISABLED: "1"
+      # Build-time placeholders (real runtime values come from Azure App Service settings).
+      MONGODB_URI: "mongodb://127.0.0.1:27017/aupulens_build"
+      NEXT_PUBLIC_APP_BASE_URL: "https://aupulens-erp-cmakgpg0fahgghah.centralindia-01.azurewebsites.net"
+      NEXT_PUBLIC_APP_ROOT_DOMAIN: "aupulens-erp-cmakgpg0fahgghah.centralindia-01.azurewebsites.net"
+      NEXT_PUBLIC_SUPPORT_EMAIL: "support@aupulens.online"
+      NEXT_PUBLIC_CLOUD_NAME: ${{ vars.NEXT_PUBLIC_CLOUD_NAME }}
+      NEXT_PUBLIC_UPLOAD_PRESET: ${{ vars.NEXT_PUBLIC_UPLOAD_PRESET }}
+      NEXT_PUBLIC_CLOUDINARY_API_KEY: ${{ vars.NEXT_PUBLIC_CLOUDINARY_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - run: npm ci
+
+      - name: Generate build-only auth secret
+        run: node -e "require('fs').appendFileSync(process.env.GITHUB_ENV, 'AUTH_SECRET=' + require('crypto').randomBytes(32).toString('hex') + '\n')"
+
+      - name: Build Next.js standalone bundle
+        run: npm run build
+
+      - name: Assemble standalone zip
+        run: |
+          cp -r .next/static .next/standalone/.next/static
+          cp -r public .next/standalone/public
+          (cd .next/standalone && zip -rq ../azure-deploy.zip .)
+          ls -lh .next/azure-deploy.zip
+
+      - name: Deploy to Azure App Service (Aupulens-ERP)
+        uses: azure/webapps-deploy@v3
+        with:
+          app-name: Aupulens-ERP
+          publish-profile: ${{ secrets.AZURE_WEBAPP_PUBLISH_PROFILE }}
+          package: .next/azure-deploy.zip

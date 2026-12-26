@@ -46,7 +46,7 @@ const securityHeaders = [
 const nextConfig: NextConfig = {
   // CH-14 (AC-CH-14a): `page.dev.tsx` pages (/charts-demo, /ui-kit) exist only outside production builds.
   pageExtensions: process.env.NODE_ENV === "production" ? ["tsx", "ts", "jsx", "js"] : ["dev.tsx", "tsx", "ts", "jsx", "js"],
-  output: process.env.ELECTRON_BUILD === "true" ? "export" : undefined,
+  output: process.env.ELECTRON_BUILD === "true" ? "export" : process.env.AZURE_STANDALONE === "true" ? "standalone" : undefined,
   distDir: process.env.NEXT_DIST_DIR || ".next",
   experimental: {
     middlewareClientMaxBodySize: "100mb",
