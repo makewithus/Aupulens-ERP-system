@@ -69,7 +69,7 @@ jobs:
       - name: Start disposable transaction-capable MongoDB
         # enableTestCommands: failpoint tests (e.g. billPaymentAtomicity) inject transient errors.
         run: |
-          docker run --detach --name aup-ci-mongo --publish 127.0.0.1:27262:27262 mongo:7.0 --replSet aupCi --bind_ip_all --port 27262 --setParameter enableTestCommands=1
+          docker run --detach --name aup-ci-mongo --publish 127.0.0.1:27262:27262 mongo:7.0 --replSet aupCi --bind_ip_all --port 27262 --wiredTigerCacheSizeGB 1 --setParameter enableTestCommands=1
           node --input-type=module <<'JS'
           import { MongoClient } from 'mongodb';
           const client = new MongoClient('mongodb://127.0.0.1:27262/?directConnection=true', {serverSelectionTimeoutMS: 1000});
@@ -86,7 +86,12 @@ jobs:
           path: ci-tests-${{ matrix.shard }}.json
       - name: Stop disposable database
         if: always()
-        run: docker rm --force aup-ci-mongo || true
+        run: |
+          if [ "${{ job.status }}" = "failure" ]; then
+            docker inspect --format 'status={{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}}' aup-ci-mongo || true
+            docker logs --tail 50 aup-ci-mongo || true
+          fi
+          docker rm --force aup-ci-mongo || true
 
   # Keeps the exact required check name "build-and-test" for branch protection on main.
   build-and-test:
