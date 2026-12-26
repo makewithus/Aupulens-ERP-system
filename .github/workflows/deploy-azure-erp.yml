@@ -14,6 +14,7 @@ concurrency:
 
 jobs:
   build-and-deploy:
+    if: github.repository == 'makewithus/Aupulens-ERP-system'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
@@ -28,7 +29,6 @@ jobs:
       NEXT_PUBLIC_SUPPORT_EMAIL: "support@aupulens.online"
       NEXT_PUBLIC_CLOUD_NAME: ${{ vars.NEXT_PUBLIC_CLOUD_NAME }}
       NEXT_PUBLIC_UPLOAD_PRESET: ${{ vars.NEXT_PUBLIC_UPLOAD_PRESET }}
-      NEXT_PUBLIC_CLOUDINARY_API_KEY: ${{ vars.NEXT_PUBLIC_CLOUDINARY_API_KEY }}
     steps:
       - uses: actions/checkout@v4
 
@@ -58,3 +58,4 @@ jobs:
           app-name: Aupulens-ERP
           publish-profile: ${{ secrets.AZURE_WEBAPP_PUBLISH_PROFILE }}
           package: .next/azure-deploy.zip
+
